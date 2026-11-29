@@ -61,7 +61,19 @@ impl Editor {
                                 }
                                 editor.workspace.undo_file_operation = None;
                                 editor.workspace.pinned_empty_directories.remove(&plan.path);
-                                tree_updated = editor.workspace.remove_path(&plan.path);
+                                let show_hidden_files =
+                                    crate::config::EditorSettings::show_hidden_files(cx);
+                                let hidden_from_tree = editor.workspace.root.as_deref()
+                                    == Some(plan.root.as_path())
+                                    && editor.workspace.file_tree.is_some()
+                                    && (workspace_path_is_git_metadata_dir(&plan.root, &plan.path)
+                                        || (!show_hidden_files
+                                            && workspace_path_has_dot_hidden_component(
+                                                &plan.root,
+                                                &plan.path,
+                                            )));
+                                tree_updated =
+                                    editor.workspace.remove_path(&plan.path) || hidden_from_tree;
                             } else {
                                 editor.workspace.undo_file_operation =
                                     Some(WorkspaceUndoOperation::Create(plan.clone()));

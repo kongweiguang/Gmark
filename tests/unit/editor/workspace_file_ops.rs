@@ -289,12 +289,17 @@ fn ignored_markdown_is_not_rewritten() {
     write(&root.join(".gitignore"), "ignored.md\n");
     write(&root.join("ignored.md"), "[old](old.md)\n");
     write(&root.join("tracked.md"), "[old](old.md)\n");
+    write(&root.join(".git/internal.md"), "[old](../old.md)\n");
 
     let plan = plan_workspace_move(root, &source, &destination).unwrap();
     plan.execute().unwrap();
     assert_eq!(
         fs::read_to_string(root.join("ignored.md")).unwrap(),
         "[old](old.md)\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(".git/internal.md")).unwrap(),
+        "[old](../old.md)\n"
     );
     assert_eq!(
         fs::read_to_string(root.join("tracked.md")).unwrap(),

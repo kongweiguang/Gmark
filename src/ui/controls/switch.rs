@@ -87,11 +87,10 @@ impl RenderOnce for Switch {
         let disabled = self.disabled;
 
         let thumb_color = if disabled {
-            c.dialog_secondary_button_text
-        } else if checked {
-            c.dialog_primary_button_text
+            c.dialog_secondary_button_text.opacity(0.6)
         } else {
-            c.dialog_secondary_button_text
+            // 无论开启或关闭，开关滑块都保持高对比亮色表面，避免浅色主题下出现黑球白轨反差。
+            c.dialog_primary_button_text
         };
 
         let target = if checked { 1.0 } else { 0.0 };
@@ -108,17 +107,22 @@ impl RenderOnce for Switch {
         } else if checked {
             workbench.accent
         } else {
-            workbench.control_surface
+            workbench.control_pressed
+        };
+        let track_border = if checked {
+            hsla(0.0, 0.0, 0.0, 0.0)
+        } else {
+            workbench.border_subtle
         };
         let track_hover = if checked {
             workbench.accent_hover
         } else {
-            workbench.control_hover
+            workbench.text_secondary.opacity(0.32)
         };
         let track_pressed = if checked {
             workbench.accent_pressed
         } else {
-            workbench.control_pressed
+            workbench.text_secondary.opacity(0.42)
         };
         let now = Instant::now();
         let toggle_state =
@@ -146,6 +150,7 @@ impl RenderOnce for Switch {
             .h(px(16.0))
             .rounded(px(8.0))
             .bg(thumb_color)
+            .shadow_xs()
             .map(|mut this| {
                 if needs_animation {
                     this.with_animation(
@@ -178,7 +183,7 @@ impl RenderOnce for Switch {
             .items_center()
             .rounded(px(10.0))
             .border(px(1.0))
-            .border_color(hsla(0.0, 0.0, 0.0, 0.0))
+            .border_color(track_border)
             .bg(track_color)
             .when(!disabled, |this| {
                 this.cursor_pointer()

@@ -23,8 +23,16 @@ impl PreferencesWindow {
                 let legacy_alias = matches!(item.nav, PreferencesNav::Image)
                     .then_some(" image 图片")
                     .unwrap_or_default();
-                let searchable =
-                    format!("{} {}{}", item.category, item.label, legacy_alias).to_lowercase();
+                let hint_alias = if item.label == strings.preferences_show_hidden_files {
+                    strings.preferences_show_hidden_files_hint.as_str()
+                } else {
+                    ""
+                };
+                let searchable = format!(
+                    "{} {} {}{}",
+                    item.category, item.label, hint_alias, legacy_alias
+                )
+                .to_lowercase();
                 tokens.iter().all(|token| searchable.contains(token))
             })
             .collect()

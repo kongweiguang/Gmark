@@ -458,14 +458,9 @@ fn ensure_within_root(root: &Path, path: &Path, label: &str) -> Result<()> {
 }
 
 fn markdown_files(root: &Path) -> Vec<PathBuf> {
-    ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .follow_links(false)
-        .git_ignore(true)
-        .git_exclude(true)
-        .require_git(false)
-        .parents(true)
-        .build()
+    // 复用工作区同源遍历器：允许重写隐藏笔记目录中的相对链接，同时始终排除 `.git` 元数据目录，
+    // 避免大型 Git 仓库在重命名或移动文件时全盘遍历 `.git/objects`。
+    super::workspace::build_workspace_walker(root, true, true)
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .map(|entry| entry.into_path())

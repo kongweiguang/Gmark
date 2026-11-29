@@ -329,6 +329,10 @@
                     .iter()
                     .any(|path| path.file_name().and_then(|n| n.to_str()) == Some(".hidden.md"))
             );
+            // 模拟用户已打开 .hidden.md 后再关闭“显示隐藏文件”，重扫后不得残留悬空树选中态。
+            let canonical_hidden = dunce::canonicalize(root.join(".hidden.md")).unwrap();
+            editor.file_path = Some(canonical_hidden.clone());
+            editor.workspace.selected = Some(WorkspaceSelection::File(canonical_hidden));
         });
 
         visual.update(|_window, cx| {
@@ -342,9 +346,35 @@
                 .as_ref()
                 .expect("re-hidden workspace tree");
             assert!(tree.children.iter().all(|node| node.label != ".hidden.md"));
+            assert_eq!(editor.workspace.selected, None);
         });
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    /// 锁定工作区根目录本身位于隐藏父目录下时，默认隐藏模式仍能正常扫描与搜索其可见内容。
+    #[test]
+    fn workspace_inside_hidden_ancestor_scans_and_searches_normally() {
+        let base = std::env::temp_dir().join(format!(
+            "gmark-workspace-hidden-ancestor-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let root = base.join(".hidden-container").join("notes");
+        fs::create_dir_all(&root).expect("create root inside hidden ancestor");
+        fs::write(root.join("visible.md"), "needle inside visible").expect("write visible");
+        fs::write(root.join(".secret.md"), "needle inside secret").expect("write secret");
+
+        let tree = scan_workspace_dir(&root).expect("scan tree inside hidden ancestor");
+        let labels: Vec<&str> = tree.children.iter().map(|n| n.label.as_str()).collect();
+        assert_eq!(labels, vec!["visible.md"]);
+
+        let matches =
+            search_workspace(&root, "needle", WorkspaceSearchOptions::default(), false)
+                .expect("search inside hidden ancestor");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].relative_path, "visible.md");
+
+        let _ = fs::remove_dir_all(base);
     }
 
     /// 锁定隐藏模式下新建隐藏文件或目录时，文件照常打开且树状态不残留不可见的悬空选择或 pinned 目录。
@@ -412,19 +442,34 @@
         )
         .expect("plan hidden file");
         let hidden_file_path = hidden_file_plan.path.clone();
-        editor.update(visual, |editor, cx| {
+        let undo_plan = hidden_file_plan.clone();
+        let generation_before_create = editor.update(visual, |editor, cx| {
+            let generation = editor.workspace.file_scan_generation;
             editor.execute_workspace_create_plan(hidden_file_plan, false, cx);
+            generation
         });
         visual.run_until_parked();
         editor.update(visual, |editor, _cx| {
             assert!(hidden_file_path.is_file());
             assert_eq!(editor.file_path.as_ref(), Some(&hidden_file_path));
+            assert_eq!(editor.workspace.file_scan_generation, generation_before_create);
             assert_ne!(
                 editor.workspace.selected,
                 Some(WorkspaceSelection::File(hidden_file_path.clone()))
             );
             let tree = editor.workspace.file_tree.as_ref().expect("workspace tree");
             assert!(tree.children.iter().all(|node| node.label != ".env"));
+        });
+
+        // 撤销新建隐藏文件时同样不得误触发整棵文件树作废与重扫。
+        editor.update(visual, |editor, cx| {
+            editor.execute_workspace_create_plan(undo_plan, true, cx);
+        });
+        visual.run_until_parked();
+        editor.update(visual, |editor, _cx| {
+            assert!(!hidden_file_path.exists());
+            assert_eq!(editor.workspace.file_scan_generation, generation_before_create);
+            assert!(editor.workspace.file_tree.is_some());
         });
 
         let _ = fs::remove_dir_all(root);

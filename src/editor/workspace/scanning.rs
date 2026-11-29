@@ -26,7 +26,7 @@ pub(super) fn collect_markdown_paths(node: &WorkspaceTreeNode, paths: &mut Vec<P
 
 /// 构建工作区目录遍历器；始终跳过 `.git` 内部元数据目录，避免开启显示隐藏文件后
 /// 被 Git 对象库耗尽扫描条目预算，同时保留 `.gitignore`、`.github` 等常规隐藏项。
-pub(super) fn build_workspace_walker(
+pub(in crate::editor) fn build_workspace_walker(
     root: &Path,
     show_hidden_files: bool,
     parents: bool,

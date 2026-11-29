@@ -499,6 +499,7 @@ impl Editor {
                         editor.workspace.selected = editor
                             .file_path
                             .as_ref()
+                            .filter(|path| editor.workspace.snapshot_path_is_file(path))
                             .map(|path| WorkspaceSelection::File(path.clone()));
                     }
                     Err(error) => {
