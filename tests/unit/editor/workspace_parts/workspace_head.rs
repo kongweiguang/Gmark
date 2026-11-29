@@ -63,6 +63,13 @@
         fs::create_dir_all(root.join("nested")).expect("create dirs");
         fs::write(root.join("a.md"), "a").expect("write md");
         fs::write(root.join("a.txt"), "text").expect("write txt");
+        fs::write(root.join(".secret.md"), "secret").expect("write hidden md");
+        fs::create_dir_all(root.join(".private")).expect("create hidden dir");
+        fs::write(root.join(".private").join("note.md"), "private")
+            .expect("write file in hidden dir");
+        fs::create_dir_all(root.join(".git").join("objects")).expect("create git dir");
+        fs::write(root.join(".git").join("HEAD"), "ref: refs/heads/main\n")
+            .expect("write git HEAD");
         fs::write(root.join("ignored.md"), "ignored").expect("write ignored md");
         fs::write(root.join(".gitignore"), "ignored.md\n").expect("write gitignore");
         fs::write(root.join("nested").join("b.md"), "b").expect("write nested md");
@@ -73,7 +80,7 @@
             .iter()
             .map(|node| node.label.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(labels, vec!["nested", ".gitignore", "a.md", "a.txt"]);
+        assert_eq!(labels, vec!["nested", "a.md", "a.txt"]);
         assert!(matches!(
             tree.children[0].kind,
             WorkspaceTreeKind::Directory(_)
@@ -98,6 +105,93 @@
             None
         );
 
+        let cancelled = AtomicBool::new(false);
+        let visible = scan_workspace(&root, &[], true, &cancelled).expect("scan hidden files");
+        let visible_labels = visible
+            .tree
+            .children
+            .iter()
+            .map(|node| node.label.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_labels,
+            vec![
+                ".private",
+                "nested",
+                ".gitignore",
+                ".secret.md",
+                "a.md",
+                "a.txt"
+            ]
+        );
+        assert!(
+            visible_labels.iter().all(|label| *label != ".git"),
+            ".git metadata directory must stay excluded even when hidden files are shown"
+        );
+        assert!(
+            visible
+                .quick_open_paths
+                .contains(&canonical_root.join(".secret.md"))
+        );
+        assert!(
+            visible
+                .quick_open_paths
+                .contains(&canonical_root.join(".private").join("note.md"))
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn workspace_scan_filters_windows_hidden_attribute_entries_and_pinned_dirs() {
+        fn mark_hidden(path: &std::path::Path) {
+            let status = std::process::Command::new("attrib")
+                .arg("+H")
+                .arg(path)
+                .status()
+                .expect("attrib should execute");
+            assert!(status.success(), "attrib +H should succeed");
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "gmark-workspace-win-hidden-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let hidden_dir = root.join("win-hidden-dir");
+        let visible_dir = root.join("visible-dir");
+        fs::create_dir_all(&hidden_dir).expect("create hidden dir");
+        fs::create_dir_all(&visible_dir).expect("create visible dir");
+        let hidden_file = root.join("win-hidden.md");
+        fs::write(&hidden_file, "hidden").expect("write hidden file");
+        fs::write(root.join("normal.md"), "normal").expect("write normal file");
+        mark_hidden(&hidden_dir);
+        mark_hidden(&hidden_file);
+
+        let cancelled = AtomicBool::new(false);
+        let default_scan = scan_workspace(&root, &[hidden_dir.clone(), visible_dir.clone()], false, &cancelled)
+            .expect("scan without hidden files");
+        let default_labels: Vec<&str> = default_scan
+            .tree
+            .children
+            .iter()
+            .map(|node| node.label.as_str())
+            .collect();
+        assert_eq!(default_labels, vec!["visible-dir", "normal.md"]);
+
+        let shown_scan = scan_workspace(&root, &[hidden_dir.clone(), visible_dir.clone()], true, &cancelled)
+            .expect("scan with hidden files");
+        let shown_labels: Vec<&str> = shown_scan
+            .tree
+            .children
+            .iter()
+            .map(|node| node.label.as_str())
+            .collect();
+        assert_eq!(
+            shown_labels,
+            vec!["visible-dir", "win-hidden-dir", "normal.md", "win-hidden.md"]
+        );
+
         let _ = fs::remove_dir_all(root);
     }
 
@@ -113,7 +207,7 @@
         let canonical_root = dunce::canonicalize(&root).expect("canonical root");
 
         let cancelled = AtomicBool::new(false);
-        let result = scan_workspace(&root, &[], &cancelled).expect("scan workspace");
+        let result = scan_workspace(&root, &[], false, &cancelled).expect("scan workspace");
         assert_eq!(
             result.quick_open_paths,
             vec![
@@ -123,7 +217,7 @@
         );
 
         cancelled.store(true, std::sync::atomic::Ordering::Release);
-        assert!(scan_workspace(&root, &[], &cancelled).is_err());
+        assert!(scan_workspace(&root, &[], false, &cancelled).is_err());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -136,7 +230,7 @@
         let pinned = vec![root.clone(); WORKSPACE_SCAN_MAX_ENTRIES + 1];
         let cancelled = AtomicBool::new(false);
 
-        let error = match scan_workspace(&root, &pinned, &cancelled) {
+        let error = match scan_workspace(&root, &pinned, false, &cancelled) {
             Ok(_) => panic!("pinned limit should reject excess work"),
             Err(error) => error,
         };
@@ -148,6 +242,15 @@
     #[gpui::test]
     async fn rendering_an_open_workspace_does_not_start_a_scan(cx: &mut gpui::TestAppContext) {
         init_workspace_test_app(cx);
+        cx.update(|cx| {
+            crate::config::EditorSettings::init(
+                cx,
+                true,
+                crate::config::AutoSavePreference::Off,
+                true,
+            );
+            crate::config::EditorSettings::set_show_hidden_files_for_test(cx, true);
+        });
         let root =
             std::env::temp_dir().join(format!("gmark-workspace-render-scan-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).expect("create root");
@@ -164,6 +267,166 @@
             assert!(editor.workspace.file_scan_task.is_none());
             assert_eq!(editor.workspace.file_scan_state, WorkspaceScanState::Idle);
         });
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 锁定全局设置变更通过 GPUI global observer 主动触发重扫，而不依赖额外渲染轮询。
+    #[gpui::test]
+    async fn changing_hidden_file_preference_rescans_open_workspace_via_global_observer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        init_workspace_test_app(cx);
+        cx.update(|cx| {
+            crate::config::EditorSettings::init(
+                cx,
+                true,
+                crate::config::AutoSavePreference::Off,
+                true,
+            );
+        });
+        let root = std::env::temp_dir().join(format!(
+            "gmark-workspace-hidden-refresh-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).expect("create root");
+        fs::write(root.join("visible.md"), "visible").expect("write visible file");
+        fs::write(root.join(".hidden.md"), "hidden").expect("write hidden file");
+        let (editor, visual) = cx.add_window_view(|_window, cx| {
+            super::Editor::from_markdown(cx, "document".to_owned(), None)
+        });
+        editor.update(visual, |editor, cx| {
+            editor.set_explicit_workspace_root(root.clone(), cx);
+        });
+        visual.run_until_parked();
+        editor.update(visual, |editor, _cx| {
+            let tree = editor.workspace.file_tree.as_ref().expect("workspace tree");
+            assert!(tree.children.iter().all(|node| node.label != ".hidden.md"));
+            assert!(
+                editor
+                    .workspace
+                    .quick_open_paths
+                    .iter()
+                    .all(|path| path.file_name().and_then(|n| n.to_str()) != Some(".hidden.md"))
+            );
+        });
+
+        // 仅更新全局配置，不手动驱动 window.draw，验证观察者直接完成后台重扫。
+        visual.update(|_window, cx| {
+            crate::config::EditorSettings::set_show_hidden_files_for_test(cx, true);
+        });
+        visual.run_until_parked();
+        editor.update(visual, |editor, _cx| {
+            let tree = editor
+                .workspace
+                .file_tree
+                .as_ref()
+                .expect("rescanned workspace tree");
+            assert!(tree.children.iter().any(|node| node.label == ".hidden.md"));
+            assert!(
+                editor
+                    .workspace
+                    .quick_open_paths
+                    .iter()
+                    .any(|path| path.file_name().and_then(|n| n.to_str()) == Some(".hidden.md"))
+            );
+        });
+
+        visual.update(|_window, cx| {
+            crate::config::EditorSettings::set_show_hidden_files_for_test(cx, false);
+        });
+        visual.run_until_parked();
+        editor.update(visual, |editor, _cx| {
+            let tree = editor
+                .workspace
+                .file_tree
+                .as_ref()
+                .expect("re-hidden workspace tree");
+            assert!(tree.children.iter().all(|node| node.label != ".hidden.md"));
+        });
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// 锁定隐藏模式下新建隐藏文件或目录时，文件照常打开且树状态不残留不可见的悬空选择或 pinned 目录。
+    #[gpui::test]
+    async fn creating_hidden_entries_when_hidden_is_off_keeps_tree_state_clean(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        init_workspace_test_app(cx);
+        cx.update(|cx| {
+            crate::config::EditorSettings::init(
+                cx,
+                true,
+                crate::config::AutoSavePreference::Off,
+                true,
+            );
+        });
+        let root = std::env::temp_dir().join(format!(
+            "gmark-workspace-create-hidden-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).expect("create root");
+        fs::write(root.join("visible.md"), "visible").expect("write visible file");
+        let canonical_root = dunce::canonicalize(&root).expect("canonical root");
+        let (editor, visual) = cx.add_window_view(|_window, cx| {
+            super::Editor::from_markdown(cx, "document".to_owned(), None)
+        });
+        editor.update(visual, |editor, cx| {
+            editor.set_explicit_workspace_root(root.clone(), cx);
+        });
+        visual.run_until_parked();
+
+        let hidden_dir_plan = super::workspace_file_ops::plan_workspace_create(
+            &canonical_root,
+            &canonical_root,
+            ".notes",
+            super::workspace_file_ops::WorkspaceCreateKind::Directory,
+        )
+        .expect("plan hidden directory");
+        let hidden_dir_path = hidden_dir_plan.path.clone();
+        editor.update(visual, |editor, cx| {
+            editor.execute_workspace_create_plan(hidden_dir_plan, false, cx);
+        });
+        visual.run_until_parked();
+        editor.update(visual, |editor, _cx| {
+            assert!(hidden_dir_path.is_dir());
+            assert!(
+                !editor
+                    .workspace
+                    .pinned_empty_directories
+                    .contains(&hidden_dir_path)
+            );
+            assert_ne!(
+                editor.workspace.selected,
+                Some(WorkspaceSelection::File(hidden_dir_path.clone()))
+            );
+            let tree = editor.workspace.file_tree.as_ref().expect("workspace tree");
+            assert!(tree.children.iter().all(|node| node.label != ".notes"));
+        });
+
+        let hidden_file_plan = super::workspace_file_ops::plan_workspace_create(
+            &canonical_root,
+            &canonical_root,
+            ".env",
+            super::workspace_file_ops::WorkspaceCreateKind::File,
+        )
+        .expect("plan hidden file");
+        let hidden_file_path = hidden_file_plan.path.clone();
+        editor.update(visual, |editor, cx| {
+            editor.execute_workspace_create_plan(hidden_file_plan, false, cx);
+        });
+        visual.run_until_parked();
+        editor.update(visual, |editor, _cx| {
+            assert!(hidden_file_path.is_file());
+            assert_eq!(editor.file_path.as_ref(), Some(&hidden_file_path));
+            assert_ne!(
+                editor.workspace.selected,
+                Some(WorkspaceSelection::File(hidden_file_path.clone()))
+            );
+            let tree = editor.workspace.file_tree.as_ref().expect("workspace tree");
+            assert!(tree.children.iter().all(|node| node.label != ".env"));
+        });
+
         let _ = fs::remove_dir_all(root);
     }
 
@@ -278,11 +541,15 @@
         let created = root.join("created.md");
         fs::write(&created, "created").unwrap();
 
-        assert!(workspace.insert_created_path(
-            &root,
-            &created,
-            crate::editor::workspace_file_ops::WorkspaceCreateKind::File,
-        ));
+        assert_eq!(
+            workspace.insert_created_path(
+                &root,
+                &created,
+                crate::editor::workspace_file_ops::WorkspaceCreateKind::File,
+                false,
+            ),
+            super::WorkspaceTreeInsertOutcome::Inserted
+        );
         assert_eq!(workspace.file_scan_generation, 17);
         assert_eq!(workspace.quick_open_paths, vec![existing.clone(), created.clone()]);
         let labels = workspace

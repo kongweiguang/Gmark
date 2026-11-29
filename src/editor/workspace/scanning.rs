@@ -24,10 +24,33 @@ pub(super) fn collect_markdown_paths(node: &WorkspaceTreeNode, paths: &mut Vec<P
     }
 }
 
+/// 构建工作区目录遍历器；始终跳过 `.git` 内部元数据目录，避免开启显示隐藏文件后
+/// 被 Git 对象库耗尽扫描条目预算，同时保留 `.gitignore`、`.github` 等常规隐藏项。
+pub(super) fn build_workspace_walker(
+    root: &Path,
+    show_hidden_files: bool,
+    parents: bool,
+) -> ignore::Walk {
+    ignore::WalkBuilder::new(root)
+        .hidden(!show_hidden_files)
+        .follow_links(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .require_git(false)
+        .parents(parents)
+        .filter_entry(|entry| {
+            !(entry.depth() > 0
+                && entry.file_type().is_some_and(|kind| kind.is_dir())
+                && entry.file_name() == ".git")
+        })
+        .build()
+}
+
 /// 在后台一次性建立规范化树和 Quick Open 平面索引，避免 UI 线程接触目录 IO 或递归排序。
 pub(super) fn scan_workspace(
     path: &Path,
     pinned_empty_directories: &[PathBuf],
+    show_hidden_files: bool,
     cancelled: &AtomicBool,
 ) -> Result<WorkspaceScanResult> {
     if cancelled.load(Ordering::Acquire) {
@@ -46,13 +69,7 @@ pub(super) fn scan_workspace(
         kind: WorkspaceTreeKind::Directory(root_path.clone()),
         children: Vec::new(),
     };
-    let walker = ignore::WalkBuilder::new(&root_path)
-        .hidden(false)
-        .follow_links(false)
-        .git_ignore(true)
-        .git_exclude(true)
-        .require_git(false)
-        .build();
+    let walker = build_workspace_walker(&root_path, show_hidden_files, true);
     let mut entry_count = 0usize;
     // 将恢复路径的 canonicalize 计入同一工作量预算，避免旧会话绕过 20,000 上限。
     let mut work_count = 0usize;
@@ -116,6 +133,11 @@ pub(super) fn scan_workspace(
         let Ok(directory) = dunce::canonicalize(directory) else {
             continue;
         };
+        if workspace_path_is_git_metadata_dir(&root_path, &directory)
+            || (!show_hidden_files && workspace_path_is_hidden(&root_path, &directory))
+        {
+            continue;
+        }
         if directory.starts_with(&root_path) && directory.is_dir() {
             let relative_depth = directory
                 .strip_prefix(&root_path)
@@ -171,7 +193,53 @@ pub(super) fn scan_workspace(
 #[cfg(test)]
 pub(super) fn scan_workspace_dir(path: &Path) -> Result<WorkspaceTreeNode> {
     let cancelled = AtomicBool::new(false);
-    Ok(scan_workspace(path, &[], &cancelled)?.tree)
+    Ok(scan_workspace(path, &[], false, &cancelled)?.tree)
+}
+
+/// 纯路径判断相对路径段中是否包含 `.git` 元数据目录，可在 UI 线程零 IO 调用。
+pub(super) fn workspace_path_is_git_metadata_dir(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        relative
+            .components()
+            .any(|component| component.as_os_str() == ".git")
+    })
+}
+
+/// 纯路径判断相对路径段中是否包含以 `.` 开头的隐藏项，供 UI 线程增量同步安全复用。
+pub(super) fn workspace_path_has_dot_hidden_component(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        relative.components().any(|component| {
+            component
+                .as_os_str()
+                .to_str()
+                .is_some_and(|name| name.starts_with('.') && name != "." && name != "..")
+        })
+    })
+}
+
+/// 在后台扫描阶段判断工作区相对路径是否隐藏；Windows 额外对齐 `FILE_ATTRIBUTE_HIDDEN`，
+/// 使 pinned 空目录与 `ignore::WalkBuilder::hidden(true)` 保持完全一致的过滤口径。
+pub(super) fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {
+    if workspace_path_has_dot_hidden_component(root, path) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Ok(relative) = path.strip_prefix(root) {
+            let mut current = root.to_path_buf();
+            for component in relative.components() {
+                current.push(component.as_os_str());
+                if fs::symlink_metadata(&current)
+                    .is_ok_and(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 pub(super) fn insert_workspace_file(root: &mut WorkspaceTreeNode, base: &Path, file: &Path) {

@@ -301,6 +301,7 @@ impl Editor {
         self.workspace.file_scanning = false;
         self.workspace.file_scan_state = WorkspaceScanState::Idle;
         self.workspace.file_scan_requested_root = None;
+        self.workspace.file_scan_show_hidden_files = None;
         self.workspace.root = None;
         self.workspace.file_tree = None;
         self.workspace.file_error = None;
@@ -391,19 +392,26 @@ impl Editor {
     /// 为当前显式目录启动唯一代次的可取消后台扫描，防止渲染重复启动或卡住窗口。
     pub(super) fn sync_workspace_file_tree(&mut self, cx: &mut Context<Self>) {
         let next_root = self.workspace_root_for_current_file();
+        let show_hidden_files = crate::config::EditorSettings::show_hidden_files(cx);
         if self.workspace.root == next_root
             && self.workspace.file_tree.is_some()
             && self.workspace.file_scan_requested_root.is_none()
             && self.workspace.file_scan_task.is_none()
+            && self
+                .workspace
+                .file_scan_show_hidden_files
+                .is_none_or(|cached| cached == show_hidden_files)
         {
-            // 测试/恢复路径可能已经安装快照；模型版本未变化时不能重复扫描。
+            // 测试/恢复路径可能已经安装快照；模型版本和隐藏策略未变化时不能重复扫描。
             self.workspace.file_scan_requested_root = next_root.clone();
+            self.workspace.file_scan_show_hidden_files = Some(show_hidden_files);
             self.workspace.file_scan_state = WorkspaceScanState::Ready {
                 generation: self.workspace.file_scan_generation,
             };
             return;
         }
         if self.workspace.file_scan_requested_root.as_ref() == next_root.as_ref()
+            && self.workspace.file_scan_show_hidden_files == Some(show_hidden_files)
             && (matches!(
                 self.workspace.file_scan_state,
                 WorkspaceScanState::Scanning { .. }
@@ -412,7 +420,7 @@ impl Editor {
                 WorkspaceScanState::Ready { .. }
             ) && self.workspace.file_tree.is_some()))
         {
-            // 只有仍在运行或拥有完整树快照的请求才复用；Failed 必须允许用户对同一路径显式重试。
+            // 只有仍在运行或拥有完整树快照且隐藏策略一致的请求才复用；Failed 必须允许显式重试。
             return;
         }
 
@@ -431,6 +439,7 @@ impl Editor {
             self.workspace.selected = None;
             self.workspace.file_scanning = false;
             self.workspace.file_scan_requested_root = None;
+            self.workspace.file_scan_show_hidden_files = None;
             self.workspace.file_scan_state = WorkspaceScanState::Idle;
             return;
         };
@@ -443,6 +452,7 @@ impl Editor {
             .collect::<Vec<_>>();
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.workspace.file_scan_requested_root = Some(root.clone());
+        self.workspace.file_scan_show_hidden_files = Some(show_hidden_files);
         self.workspace.file_scan_cancel = Some(cancelled.clone());
         self.workspace.file_scan_state = WorkspaceScanState::Scanning { generation };
         self.workspace.file_scanning = true;
@@ -451,7 +461,12 @@ impl Editor {
             let worker_cancelled = cancelled.clone();
             let result = cx
                 .background_spawn(async move {
-                    scan_workspace(&scan_root, &pinned_empty_directories, &worker_cancelled)
+                    scan_workspace(
+                        &scan_root,
+                        &pinned_empty_directories,
+                        show_hidden_files,
+                        &worker_cancelled,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |editor, cx| {
@@ -503,6 +518,31 @@ impl Editor {
         }));
         cx.notify();
         cx.refresh_windows();
+    }
+
+    /// 响应全局 `EditorSettings` 变更：仅当隐藏文件策略确实改变时重扫已打开工作区并刷新搜索，
+    /// 避免在 `Render::render` 中轮询或触发渲染期副作用。
+    pub(in crate::editor) fn on_editor_settings_changed(&mut self, cx: &mut Context<Self>) {
+        if self.pane_canvas || self.workspace.explicit_root.is_none() {
+            return;
+        }
+        let show_hidden_files = crate::config::EditorSettings::show_hidden_files(cx);
+        if self.workspace.file_scan_show_hidden_files == Some(show_hidden_files) {
+            return;
+        }
+        if self.workspace.file_scan_show_hidden_files.is_none() && !self.workspace.is_open {
+            return;
+        }
+        self.invalidate_workspace_file_tree();
+        self.sync_workspace_file_tree(cx);
+        self.workspace.search_generation = self.workspace.search_generation.wrapping_add(1);
+        self.workspace.search_task = None;
+        self.workspace.search_running = false;
+        self.workspace.search_results.clear();
+        self.workspace.search_error = None;
+        if self.workspace.active_tab == WorkspaceTab::Search {
+            self.schedule_workspace_search(cx);
+        }
     }
 
     pub(in crate::editor) fn sync_workspace_outline(&mut self, cx: &mut Context<Self>) {
@@ -636,10 +676,13 @@ impl Editor {
         self.workspace.search_running = true;
         let generation = self.workspace.search_generation;
         let options = self.workspace.search_options;
+        let show_hidden_files = crate::config::EditorSettings::show_hidden_files(cx);
         self.workspace.search_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
             cx.background_executor().timer(SEARCH_DEBOUNCE).await;
             let result = cx
-                .background_spawn(async move { search_workspace(&root, &query, options) })
+                .background_spawn(async move {
+                    search_workspace(&root, &query, options, show_hidden_files)
+                })
                 .await;
             let _ = this.update(cx, |editor, cx| {
                 if editor.workspace.search_generation != generation {

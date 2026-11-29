@@ -65,17 +65,31 @@ impl Editor {
                             } else {
                                 editor.workspace.undo_file_operation =
                                     Some(WorkspaceUndoOperation::Create(plan.clone()));
+                                let show_hidden_files =
+                                    crate::config::EditorSettings::show_hidden_files(cx);
+                                let insert_outcome = editor.workspace.insert_created_path(
+                                    &plan.root,
+                                    &plan.path,
+                                    plan.kind,
+                                    show_hidden_files,
+                                );
                                 if plan.kind == super::workspace_file_ops::WorkspaceCreateKind::File
                                 {
-                                    editor.workspace.selected =
-                                        Some(WorkspaceSelection::File(plan.path.clone()));
+                                    if insert_outcome
+                                        != WorkspaceTreeInsertOutcome::HiddenByPreference
+                                    {
+                                        editor.workspace.selected =
+                                            Some(WorkspaceSelection::File(plan.path.clone()));
+                                    }
                                     // 所有扩展名都走统一打开策略：Markdown 使用常驻编辑器，
                                     // 代码/数据文件使用安全源码或结构化视图，行为与文件树双击一致。
                                     editor.open_path_in_tab(plan.path.clone(), cx);
                                     crate::app_menu::record_recent_file_from_editor(&plan.path, cx);
-                                } else {
-                                    // 只有磁盘创建成功后才更新目录的选中/展开状态，避免
-                                    // 失败时留下指向不存在路径的视觉选择。
+                                } else if insert_outcome
+                                    != WorkspaceTreeInsertOutcome::HiddenByPreference
+                                {
+                                    // 只有磁盘创建成功且当前设置允许展示该目录时才更新选中、展开与 pinned，
+                                    // 避免隐藏模式下在文件树状态中留下不可见的悬空节点。
                                     editor.workspace.selected =
                                         Some(WorkspaceSelection::File(plan.path.clone()));
                                     editor
@@ -87,9 +101,8 @@ impl Editor {
                                         .pinned_empty_directories
                                         .insert(plan.path.clone());
                                 }
-                                tree_updated = editor
-                                    .workspace
-                                    .insert_created_path(&plan.root, &plan.path, plan.kind);
+                                tree_updated =
+                                    insert_outcome != WorkspaceTreeInsertOutcome::Unavailable;
                             }
                             if !tree_updated {
                                 editor.invalidate_workspace_file_tree();

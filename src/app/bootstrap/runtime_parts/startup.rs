@@ -455,17 +455,7 @@ pub(crate) fn run_app() {
         cx.set_global(crate::editor::markdown_view_state::SharedMarkdownViewState::default());
         cx.set_global(crate::editor::render_asset_manager::SharedRenderAssetManager::default());
         VisualPreferencesManager::init(cx, preferences.visual_accessibility);
-        config::EditorSettings::init_with_typography(
-            cx,
-            preferences.show_table_headers,
-            preferences.auto_save,
-            preferences.spell_check,
-            preferences.editor_font_size,
-            preferences.editor_line_height_percent,
-            preferences.editor_content_width,
-            &preferences.editor_font_family,
-            preferences.show_tab_bar_actions,
-        );
+        config::EditorSettings::init_from_preferences(cx, &preferences);
         DocumentService::init(cx);
         net::install_http_client(cx);
         let relaunched_update_transaction = update_acknowledgement.as_deref().and_then(|path| {

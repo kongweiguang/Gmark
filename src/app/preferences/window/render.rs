@@ -62,7 +62,8 @@ impl Render for PreferencesWindow {
                     .h_full()
                     .when(compact, |this| {
                         this.w_full()
-                            .h(px(284.0))
+                            .h_auto()
+                            .pb(px(12.0))
                             .border_r(px(0.0))
                             .border_b(px(d.dialog_border_width))
                     })

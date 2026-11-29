@@ -698,6 +698,10 @@ impl Editor {
             editor.start_shared_event_pump(cx);
         }
         editor.schedule_active_block_spellcheck(cx);
+        // 监听全局编辑器设置变更，使“显示隐藏文件”等运行态配置立即驱动工作区重扫，
+        // 无需在 Render 阶段做状态轮询或触发渲染期副作用。
+        cx.observe_global::<crate::config::EditorSettings>(Self::on_editor_settings_changed)
+            .detach();
         if let Some(started) = construction_started {
             perf::emit(
                 "editor_construct",

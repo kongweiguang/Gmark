@@ -301,6 +301,7 @@ pub(super) struct WorkspaceState {
     file_scanning: bool,
     file_scan_state: WorkspaceScanState,
     file_scan_requested_root: Option<PathBuf>,
+    file_scan_show_hidden_files: Option<bool>,
     file_scan_cancel: Option<Arc<AtomicBool>>,
     quick_open_paths: Vec<PathBuf>,
     outline_tree: Vec<WorkspaceTreeNode>,
@@ -375,9 +376,17 @@ mod tooltip;
 #[cfg(test)]
 use scanning::{collect_markdown_paths, scan_workspace_dir};
 use scanning::{
-    insert_workspace_directory, insert_workspace_file, remove_workspace_path, scan_workspace,
-    sort_workspace_tree, stable_node_hash,
+    build_workspace_walker, insert_workspace_directory, insert_workspace_file,
+    remove_workspace_path, scan_workspace, sort_workspace_tree, stable_node_hash,
+    workspace_path_has_dot_hidden_component, workspace_path_is_git_metadata_dir,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WorkspaceTreeInsertOutcome {
+    Inserted,
+    HiddenByPreference,
+    Unavailable,
+}
 
 use tooltip::render_workspace_tooltip;
 
@@ -496,18 +505,25 @@ impl WorkspaceState {
         matches!(self.snapshot_path_is_directory(target), Some(false))
     }
 
-    /// 增量同步新建路径，避免小型文件操作为了 Quick Open 再次触发整棵目录扫描。
+    /// 增量同步新建路径，避免小型文件操作为了 Quick Open 再次触发整棵目录扫描；
+    /// 隐藏策略阻止展示时显式返回 `HiddenByPreference`，便于调用方保持选中与 pinned 状态闭环。
     pub(super) fn insert_created_path(
         &mut self,
         root: &Path,
         path: &Path,
         kind: super::workspace_file_ops::WorkspaceCreateKind,
-    ) -> bool {
+        show_hidden_files: bool,
+    ) -> WorkspaceTreeInsertOutcome {
         if self.root.as_deref() != Some(root) {
-            return false;
+            return WorkspaceTreeInsertOutcome::Unavailable;
+        }
+        if workspace_path_is_git_metadata_dir(root, path)
+            || (!show_hidden_files && workspace_path_has_dot_hidden_component(root, path))
+        {
+            return WorkspaceTreeInsertOutcome::HiddenByPreference;
         }
         let Some(tree) = self.file_tree.as_mut() else {
-            return false;
+            return WorkspaceTreeInsertOutcome::Unavailable;
         };
         match kind {
             super::workspace_file_ops::WorkspaceCreateKind::File => {
@@ -526,7 +542,7 @@ impl WorkspaceState {
             }
         }
         sort_workspace_tree(tree);
-        true
+        WorkspaceTreeInsertOutcome::Inserted
     }
 
     /// 从树和 Markdown 平面索引同时移除路径，保持后续导航不读到已删除文件。
@@ -578,6 +594,7 @@ fn search_workspace(
     root: &Path,
     query: &str,
     options: WorkspaceSearchOptions,
+    show_hidden_files: bool,
 ) -> Result<Vec<WorkspaceSearchMatch>, String> {
     let source_pattern = if options.regex {
         query.to_owned()
@@ -595,14 +612,7 @@ fn search_workspace(
         .build()
         .map_err(|error| error.to_string())?;
     let mut results = Vec::new();
-    let walker = ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .follow_links(false)
-        .git_ignore(true)
-        .git_exclude(true)
-        .require_git(false)
-        .parents(true)
-        .build();
+    let walker = build_workspace_walker(root, show_hidden_files, true);
 
     for entry in walker {
         if results.len() >= SEARCH_MAX_RESULTS {
