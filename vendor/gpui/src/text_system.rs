@@ -1,3 +1,4 @@
+// GMark Linux font fallback patch: @author kongweiguang
 mod font_fallbacks;
 mod font_features;
 mod line;
@@ -81,7 +82,8 @@ impl TextSystem {
                 font("Cantarell"),    // Gnome
                 font("Noto Sans"),    // KDE
                 font("DejaVu Sans"),
-                font("Arial"), // macOS, Windows
+                font("Liberation Sans"), // Common Linux fallback
+                font("Arial"),           // macOS, Windows
             ],
         }
     }
@@ -141,18 +143,25 @@ impl TextSystem {
             .next()
     }
 
-    /// Resolves the specified font, falling back to the default font stack if
-    /// the font fails to load.
+    /// Resolves the specified font, falling back to the default font stack and then
+    /// any available installed system font before panicking.
     ///
     /// # Panics
     ///
-    /// Panics if the font and none of the fallbacks can be resolved.
+    /// Panics if the font, the default fallback stack, and every installed system font
+    /// all fail to resolve.
     pub fn resolve_font(&self, font: &Font) -> FontId {
         if let Ok(font_id) = self.font_id(font) {
             return font_id;
         }
         for fallback in &self.fallback_font_stack {
             if let Ok(font_id) = self.font_id(fallback) {
+                return font_id;
+            }
+        }
+        // 最小化 Linux 桌面可能未安装上述预设字体家族；在放弃前遍历系统已安装字体兜底。
+        for family in self.platform_text_system.all_font_names() {
+            if let Ok(font_id) = self.font_id(&crate::font(family)) {
                 return font_id;
             }
         }

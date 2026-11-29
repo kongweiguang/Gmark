@@ -1,3 +1,4 @@
+// GMark Linux startup resilience patch: @author kongweiguang
 use crate::{Capslock, xcb_flush};
 use anyhow::{Context as _, anyhow};
 use ashpd::WindowIdentifier;
@@ -338,9 +339,11 @@ impl X11Client {
             || "XInput XiQueryVersion failed",
             xcb_connection.xinput_xi_query_version(2, 1),
         )?;
-        assert!(
+        anyhow::ensure!(
             xinput_version.major_version >= 2,
-            "XInput version >= 2 required."
+            "XInput version >= 2 required (got {}.{}).",
+            xinput_version.major_version,
+            xinput_version.minor_version
         );
 
         let pointer_device_states =
@@ -367,7 +370,10 @@ impl X11Client {
             xcb_connection
                 .xkb_use_extension(XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSION),
         )?;
-        assert!(xkb.supported);
+        anyhow::ensure!(
+            xkb.supported,
+            "X11 server does not support the required XKB extension."
+        );
 
         let events = xkb::EventType::STATE_NOTIFY
             | xkb::EventType::MAP_NOTIFY

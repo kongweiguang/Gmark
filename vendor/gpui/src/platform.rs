@@ -96,6 +96,62 @@ pub(crate) fn current_platform(headless: bool) -> Rc<dyn Platform> {
     Rc::new(MacPlatform::new(headless))
 }
 
+/// 组织 Linux 图形后端启动失败时的可读错误提示；识别 Vulkan/GPU 缺失并附带修复建议。
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn format_linux_launch_error(detail: &str) -> String {
+    let lower = detail.to_ascii_lowercase();
+    if lower.contains("gpu context")
+        || lower.contains("nosupporteddevicefound")
+        || lower.contains("vulkan")
+    {
+        format!(
+            "Gmark 无法初始化 Linux Vulkan 图形上下文。\n\n\
+             请确认系统已安装可用的 Vulkan 运行时与显卡驱动（例如 Debian/Ubuntu/Linux Mint 可安装 libvulkan1 与 mesa-vulkan-drivers）。\n\n\
+             详细错误：{detail}"
+        )
+    } else {
+        format!("Gmark 无法初始化 Linux 图形显示后端。\n\n详细错误：{detail}")
+    }
+}
+
+/// 在桌面双击启动失败且无终端可见时，尽力以非阻塞方式弹出系统原生错误提示。
+///
+/// 原因：双击 AppImage 时 stderr 通常不可见；使用非阻塞 spawn 并在测试/CI/无头环境下跳过，
+/// 既能让普通用户直接看到可操作提示，也不会挂起自动化验证。
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn show_linux_launch_error(detail: &str) {
+    let message = format_linux_launch_error(detail);
+    eprintln!("{message}");
+
+    if cfg!(test) || std::env::var_os("CI").is_some() || std::env::var_os("ZED_HEADLESS").is_some()
+    {
+        return;
+    }
+    let has_gui_env = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    if !has_gui_env {
+        return;
+    }
+
+    let candidates: [(&str, [&str; 4]); 3] = [
+        ("zenity", ["--error", "--title=Gmark", "--text", &message]),
+        ("kdialog", ["--error", &message, "--title", "Gmark"]),
+        ("notify-send", ["-u", "critical", "Gmark", &message]),
+    ];
+    for (program, args) in candidates {
+        if std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            break;
+        }
+    }
+}
+
 /// 初始化 Linux/FreeBSD 图形后端；Wayland 在协议版本不兼容或会话不可用时，
 /// 若存在有效 `DISPLAY` 则自动回退到 X11，避免直接 abort 闪退。
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -122,27 +178,33 @@ pub(crate) fn current_platform(headless: bool) -> Rc<dyn Platform> {
                         eprintln!(
                             "Wayland initialization failed ({wayland_err:#}); falling back to X11"
                         );
-                        return Rc::new(
-                            X11Client::new()
-                                .with_context(|| {
-                                    format!(
-                                        "Failed to initialize X11 client after Wayland failure: {wayland_err:#}"
-                                    )
-                                })
-                                .unwrap(),
-                        );
+                        return match X11Client::new().with_context(|| {
+                            format!(
+                                "Failed to initialize X11 client after Wayland failure: {wayland_err:#}"
+                            )
+                        }) {
+                            Ok(client) => Rc::new(client),
+                            Err(err) => {
+                                show_linux_launch_error(&format!("{err:#}"));
+                                panic!("{err:#}");
+                            }
+                        };
                     }
                 }
-                panic!("Failed to initialize Wayland client: {wayland_err:#}");
+                let detail = format!("Failed to initialize Wayland client: {wayland_err:#}");
+                show_linux_launch_error(&detail);
+                panic!("{detail}");
             }
         },
 
         #[cfg(feature = "x11")]
-        "X11" => Rc::new(
-            X11Client::new()
-                .context("Failed to initialize X11 client.")
-                .unwrap(),
-        ),
+        "X11" => match X11Client::new().context("Failed to initialize X11 client.") {
+            Ok(client) => Rc::new(client),
+            Err(err) => {
+                show_linux_launch_error(&format!("{err:#}"));
+                panic!("{err:#}");
+            }
+        },
 
         "Headless" => Rc::new(HeadlessClient::new()),
         _ => unreachable!(),
@@ -1936,5 +1998,27 @@ impl From<String> for ClipboardString {
             text: value,
             metadata: None,
         }
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]
+mod linux_launch_error_tests {
+    use super::format_linux_launch_error;
+
+    #[test]
+    fn vulkan_failures_include_driver_guidance() {
+        let message = format_linux_launch_error(
+            "Failed to initialize X11 client: Unable to init GPU context: NoSupportedDeviceFound",
+        );
+        assert!(message.contains("libvulkan1"));
+        assert!(message.contains("mesa-vulkan-drivers"));
+        assert!(message.contains("NoSupportedDeviceFound"));
+    }
+
+    #[test]
+    fn non_vulkan_failures_keep_original_detail() {
+        let message = format_linux_launch_error("Failed to connect to X11 server");
+        assert!(!message.contains("libvulkan1"));
+        assert!(message.contains("Failed to connect to X11 server"));
     }
 }
