@@ -69,8 +69,7 @@ impl Editor {
                                     && (workspace_path_is_git_metadata_dir(&plan.root, &plan.path)
                                         || (!show_hidden_files
                                             && workspace_path_has_dot_hidden_component(
-                                                &plan.root,
-                                                &plan.path,
+                                                &plan.root, &plan.path,
                                             )));
                                 tree_updated =
                                     editor.workspace.remove_path(&plan.path) || hidden_from_tree;

@@ -201,18 +201,18 @@ impl PreferencesWindow {
                             )
                             .child(
                                 div()
-                                    .text_size(px((theme.typography.dialog_body_size - 1.0).max(11.0)))
+                                    .text_size(px(
+                                        (theme.typography.dialog_body_size - 1.0).max(11.0)
+                                    ))
                                     .text_color(theme.colors.dialog_muted)
                                     .child(strings.preferences_show_hidden_files_hint.clone()),
                             ),
                     )
-                    .child(
-                        div().flex_shrink_0().child(self.preference_switch(
-                            PreferencesSwitch::ShowHiddenFiles,
-                            self.show_hidden_files,
-                            cx,
-                        )),
-                    ),
+                    .child(div().flex_shrink_0().child(self.preference_switch(
+                        PreferencesSwitch::ShowHiddenFiles,
+                        self.show_hidden_files,
+                        cx,
+                    ))),
             )
             .child(
                 div()

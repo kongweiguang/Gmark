@@ -373,9 +373,9 @@ mod search_view;
 #[path = "workspace_parts/tooltip.rs"]
 mod tooltip;
 
+pub(super) use scanning::build_workspace_walker;
 #[cfg(test)]
 use scanning::{collect_markdown_paths, scan_workspace_dir};
-pub(super) use scanning::build_workspace_walker;
 use scanning::{
     insert_workspace_directory, insert_workspace_file, remove_workspace_path, scan_workspace,
     sort_workspace_tree, stable_node_hash, workspace_path_has_dot_hidden_component,

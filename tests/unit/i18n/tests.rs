@@ -85,7 +85,11 @@ fn built_in_chinese_strings_are_utf8() {
         "Show Hidden Files"
     );
     assert!(!strings.preferences_show_hidden_files_hint.is_empty());
-    assert!(!I18nStrings::en_us().preferences_show_hidden_files_hint.is_empty());
+    assert!(
+        !I18nStrings::en_us()
+            .preferences_show_hidden_files_hint
+            .is_empty()
+    );
     assert_eq!(
         I18nStrings::en_us().preferences_reduced_transparency,
         "Reduce Transparency"
