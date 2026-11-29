@@ -1,3 +1,4 @@
+// GMark Linux Vulkan compatibility patch: @author kongweiguang
 // Doing `if let` gives you nice scoping with passes/encoders
 #![allow(irrefutable_let_patterns)]
 
@@ -343,16 +344,48 @@ pub struct BladeRenderer {
     rendering_parameters: RenderingParameters,
 }
 
+/// 为目标平台选择 Vulkan 呈现同步模式。
+///
+/// 原因：`blade-graphics` 0.7.1 的 `DisplaySync::Recent` 仅匹配
+/// `[MAILBOX, FIFO_RELAXED, IMMEDIATE]` 且未回退到 `FIFO`，而 Vulkan 规范只强制保证
+/// `FIFO` 存在；在仅暴露 `FIFO` 的 Linux 合成器或驱动上会直接 unwrap panic。
+fn preferred_display_sync_for_target_os(target_os: &str) -> gpu::DisplaySync {
+    match target_os {
+        "linux" | "freebsd" => gpu::DisplaySync::Block,
+        _ => gpu::DisplaySync::Recent,
+    }
+}
+
+/// 根据平台与驱动计算路径光栅化的默认 MSAA 采样数。
+///
+/// 原因：Linux AMD RADV 驱动在默认 4x MSAA 路径渲染下存在已知 GPU hang 风险
+/// （zed-industries/zed#26143）；未显式指定 `ZED_PATH_SAMPLE_COUNT` 时默认退回 1x，
+/// 同时保留环境变量供需要时覆盖。
+fn default_path_sample_count(target_os: &str, driver_name: &str, sample_count_mask: u32) -> u32 {
+    if matches!(target_os, "linux" | "freebsd") && driver_name.eq_ignore_ascii_case("radv") {
+        return 1;
+    }
+    [4, 2, 1]
+        .into_iter()
+        .find(|&n| (sample_count_mask & n) != 0)
+        .unwrap_or(1)
+}
+
 impl BladeRenderer {
     pub fn new<I: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle>(
         context: &BladeContext,
         window: &I,
         config: BladeSurfaceConfig,
     ) -> anyhow::Result<Self> {
+        let initial_size = gpu::Extent {
+            width: config.size.width.max(1),
+            height: config.size.height.max(1),
+            depth: config.size.depth.max(1),
+        };
         let surface_config = gpu::SurfaceConfig {
-            size: config.size,
+            size: initial_size,
             usage: gpu::TextureUsage::TARGET,
-            display_sync: gpu::DisplaySync::Recent,
+            display_sync: preferred_display_sync_for_target_os(std::env::consts::OS),
             color_space: gpu::ColorSpace::Srgb,
             allow_exclusive_full_screen: false,
             transparent: config.transparent,
@@ -389,15 +422,15 @@ impl BladeRenderer {
             create_path_intermediate_texture(
                 &context.gpu,
                 surface.info().format,
-                config.size.width,
-                config.size.height,
+                initial_size.width,
+                initial_size.height,
             );
         let (path_intermediate_msaa_texture, path_intermediate_msaa_texture_view) =
             create_msaa_texture_if_needed(
                 &context.gpu,
                 surface.info().format,
-                config.size.width,
-                config.size.height,
+                initial_size.width,
+                initial_size.height,
                 rendering_parameters.path_sample_count,
             )
             .unzip();
@@ -468,6 +501,9 @@ impl BladeRenderer {
     }
 
     fn update_drawable_size_impl(&mut self, size: Size<DevicePixels>, always_resize: bool) {
+        if size.width.0 <= 0 || size.height.0 <= 0 {
+            return;
+        }
         let gpu_size = gpu::Extent {
             width: size.width.0 as u32,
             height: size.height.0 as u32,
@@ -1012,12 +1048,13 @@ impl RenderingParameters {
         let path_sample_count = env::var("ZED_PATH_SAMPLE_COUNT")
             .ok()
             .and_then(|v| v.parse().ok())
-            .or_else(|| {
-                [4, 2, 1]
-                    .into_iter()
-                    .find(|&n| (context.gpu.capabilities().sample_count_mask & n) != 0)
-            })
-            .unwrap_or(1);
+            .unwrap_or_else(|| {
+                default_path_sample_count(
+                    std::env::consts::OS,
+                    &context.gpu.device_information().driver_name,
+                    context.gpu.capabilities().sample_count_mask,
+                )
+            });
         let gamma = env::var("ZED_FONTS_GAMMA")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -1068,5 +1105,35 @@ impl RenderingParameters {
             ratios[2] * NORM13,
             ratios[3] * NORM24,
         ]
+    }
+}
+
+#[cfg(test)]
+mod linux_vulkan_compat_tests {
+    use super::*;
+
+    #[test]
+    fn linux_uses_guaranteed_fifo_display_sync() {
+        assert_eq!(
+            preferred_display_sync_for_target_os("linux"),
+            gpu::DisplaySync::Block
+        );
+        assert_eq!(
+            preferred_display_sync_for_target_os("freebsd"),
+            gpu::DisplaySync::Block
+        );
+        assert_eq!(
+            preferred_display_sync_for_target_os("macos"),
+            gpu::DisplaySync::Recent
+        );
+    }
+
+    #[test]
+    fn radv_defaults_to_single_sample_path_rasterization() {
+        assert_eq!(default_path_sample_count("linux", "radv", 0b1111), 1);
+        assert_eq!(default_path_sample_count("linux", "RADV", 0b1111), 1);
+        assert_eq!(default_path_sample_count("linux", "anv", 0b1111), 4);
+        assert_eq!(default_path_sample_count("linux", "llvmpipe", 0b0011), 2);
+        assert_eq!(default_path_sample_count("macos", "radv", 0b1111), 4);
     }
 }

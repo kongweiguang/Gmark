@@ -219,7 +219,7 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libx11-dev libxcb1-dev libxrandr-dev \
             libxi-dev libxcursor-dev libxdamage-dev libxfixes-dev libxrender-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev \
-            libvulkan-dev desktop-file-utils
+            libvulkan-dev desktop-file-utils patchelf
       - name: Expose update verification key
         env:
           UPDATE_PUBLIC_KEY_BASE64: ${{ vars.GMARK_UPDATE_PUBLIC_KEY_BASE64 }}

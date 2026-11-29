@@ -1,3 +1,4 @@
+// GMark Linux startup resilience patch: @author kongweiguang
 use std::{
     cell::{RefCell, RefMut},
     hash::Hash,
@@ -7,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::{Context as _, anyhow};
 use ashpd::WindowIdentifier;
 use calloop::{
     EventLoop, LoopHandle,
@@ -120,23 +122,49 @@ pub struct Globals {
     pub executor: ForegroundExecutor,
 }
 
+struct CoreGlobals {
+    compositor: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    wm_base: xdg_wm_base::XdgWmBase,
+}
+
 impl Globals {
+    /// 先绑定必需的 Wayland 核心全局对象；在启动任何后台线程或加载字体前暴露协议版本不兼容。
+    ///
+    /// 原因：`xdg_wm_base` 允许从 v1 起步，因为 GPUI 及派生的 `xdg_surface` / `xdg_toplevel`
+    /// 仅调用 v1 已定义的请求，而高版本事件仅在接收端被动匹配。
+    fn bind_core(
+        globals: &GlobalList,
+        qh: &QueueHandle<WaylandClientStatePtr>,
+    ) -> anyhow::Result<CoreGlobals> {
+        Ok(CoreGlobals {
+            compositor: globals
+                .bind(
+                    qh,
+                    wl_surface::REQ_SET_BUFFER_SCALE_SINCE
+                        ..=wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE,
+                    (),
+                )
+                .context("Failed to bind wl_compositor")?,
+            shm: globals
+                .bind(qh, 1..=1, ())
+                .context("Failed to bind wl_shm")?,
+            wm_base: globals
+                .bind(qh, 1..=5, ())
+                .context("Failed to bind xdg_wm_base")?,
+        })
+    }
+
     fn new(
         globals: GlobalList,
+        core: CoreGlobals,
         executor: ForegroundExecutor,
         qh: QueueHandle<WaylandClientStatePtr>,
         seat: wl_seat::WlSeat,
     ) -> Self {
         Globals {
             activation: globals.bind(&qh, 1..=1, ()).ok(),
-            compositor: globals
-                .bind(
-                    &qh,
-                    wl_surface::REQ_SET_BUFFER_SCALE_SINCE
-                        ..=wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE,
-                    (),
-                )
-                .unwrap(),
+            compositor: core.compositor,
             cursor_shape_manager: globals.bind(&qh, 1..=1, ()).ok(),
             data_device_manager: globals
                 .bind(
@@ -146,9 +174,9 @@ impl Globals {
                 )
                 .ok(),
             primary_selection_manager: globals.bind(&qh, 1..=1, ()).ok(),
-            shm: globals.bind(&qh, 1..=1, ()).unwrap(),
+            shm: core.shm,
             seat,
-            wm_base: globals.bind(&qh, 2..=5, ()).unwrap(),
+            wm_base: core.wm_base,
             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
             decoration_manager: globals.bind(&qh, 1..=1, ()).ok(),
@@ -415,72 +443,101 @@ impl Drop for WaylandClient {
 
 const WL_DATA_DEVICE_MANAGER_VERSION: u32 = 3;
 
-fn wl_seat_version(version: u32) -> u32 {
+/// 校验 `wl_seat` 协议版本；版本过低时返回错误以便上层回退到 X11，而不是直接 abort。
+fn wl_seat_version(version: u32) -> anyhow::Result<u32> {
     // We rely on the wl_pointer.frame event
     const WL_SEAT_MIN_VERSION: u32 = 5;
     const WL_SEAT_MAX_VERSION: u32 = 9;
 
     if version < WL_SEAT_MIN_VERSION {
-        panic!(
+        return Err(anyhow!(
             "wl_seat below required version: {} < {}",
-            version, WL_SEAT_MIN_VERSION
-        );
+            version,
+            WL_SEAT_MIN_VERSION
+        ));
     }
 
-    version.clamp(WL_SEAT_MIN_VERSION, WL_SEAT_MAX_VERSION)
+    Ok(version.clamp(WL_SEAT_MIN_VERSION, WL_SEAT_MAX_VERSION))
 }
 
-fn wl_output_version(version: u32) -> u32 {
+/// 校验 `wl_output` 协议版本；版本过低时返回错误以便上层回退到 X11，而不是直接 abort。
+fn wl_output_version(version: u32) -> anyhow::Result<u32> {
     const WL_OUTPUT_MIN_VERSION: u32 = 2;
     const WL_OUTPUT_MAX_VERSION: u32 = 4;
 
     if version < WL_OUTPUT_MIN_VERSION {
-        panic!(
+        return Err(anyhow!(
             "wl_output below required version: {} < {}",
-            version, WL_OUTPUT_MIN_VERSION
-        );
+            version,
+            WL_OUTPUT_MIN_VERSION
+        ));
     }
 
-    version.clamp(WL_OUTPUT_MIN_VERSION, WL_OUTPUT_MAX_VERSION)
+    Ok(version.clamp(WL_OUTPUT_MIN_VERSION, WL_OUTPUT_MAX_VERSION))
 }
 
 impl WaylandClient {
-    pub(crate) fn new() -> Self {
-        let conn = Connection::connect_to_env().unwrap();
+    /// 初始化 Wayland 客户端；任何协议版本、连接或 GPU 上下文错误均向上返回，
+    /// 由平台入口决定是否回退至 X11。
+    pub(crate) fn new() -> anyhow::Result<Self> {
+        let conn = Connection::connect_to_env().context("Failed to connect to Wayland display")?;
 
-        let (globals, mut event_queue) =
-            registry_queue_init::<WaylandClientStatePtr>(&conn).unwrap();
+        let (globals, mut event_queue) = registry_queue_init::<WaylandClientStatePtr>(&conn)
+            .context("Failed to initialize Wayland registry")?;
         let qh = event_queue.handle();
 
         let mut seat: Option<wl_seat::WlSeat> = None;
         #[allow(clippy::mutable_key_type)]
         let mut in_progress_outputs = HashMap::default();
+        let mut bind_error: Option<anyhow::Error> = None;
         globals.contents().with_list(|list| {
             for global in list {
                 match &global.interface[..] {
-                    "wl_seat" => {
-                        seat = Some(globals.registry().bind::<wl_seat::WlSeat, _, _>(
-                            global.name,
-                            wl_seat_version(global.version),
-                            &qh,
-                            (),
-                        ));
-                    }
-                    "wl_output" => {
-                        let output = globals.registry().bind::<wl_output::WlOutput, _, _>(
-                            global.name,
-                            wl_output_version(global.version),
-                            &qh,
-                            (),
-                        );
-                        in_progress_outputs.insert(output.id(), InProgressOutput::default());
-                    }
+                    "wl_seat" => match wl_seat_version(global.version) {
+                        Ok(version) => {
+                            seat = Some(globals.registry().bind::<wl_seat::WlSeat, _, _>(
+                                global.name,
+                                version,
+                                &qh,
+                                (),
+                            ));
+                        }
+                        Err(err) => {
+                            bind_error = Some(err);
+                            break;
+                        }
+                    },
+                    "wl_output" => match wl_output_version(global.version) {
+                        Ok(version) => {
+                            let output = globals.registry().bind::<wl_output::WlOutput, _, _>(
+                                global.name,
+                                version,
+                                &qh,
+                                (),
+                            );
+                            in_progress_outputs.insert(output.id(), InProgressOutput::default());
+                        }
+                        Err(err) => {
+                            bind_error = Some(err);
+                            break;
+                        }
+                    },
                     _ => {}
                 }
             }
         });
+        if let Some(err) = bind_error {
+            return Err(err);
+        }
 
-        let event_loop = EventLoop::<WaylandClientStatePtr>::try_new().unwrap();
+        // 先完成必需 Wayland 协议绑定和 GPU 初始化，再创建事件循环与 LinuxCommon，
+        // 避免 Wayland 初始化失败回退到 X11 时泄漏后台 Timer 线程或重复加载系统字体。
+        let seat = seat.ok_or_else(|| anyhow!("Wayland compositor did not advertise wl_seat"))?;
+        let core_globals = Globals::bind_core(&globals, &qh)?;
+        let gpu_context = BladeContext::new().context("Unable to init GPU context")?;
+
+        let event_loop = EventLoop::<WaylandClientStatePtr>::try_new()
+            .context("Failed to create Wayland event loop")?;
 
         let (common, main_receiver) = LinuxCommon::new(event_loop.get_signal());
 
@@ -496,13 +553,11 @@ impl WaylandClient {
                     }
                 }
             })
-            .unwrap();
+            .map_err(|err| anyhow!("Failed to register Wayland foreground task source: {err:?}"))?;
 
-        let gpu_context = BladeContext::new().expect("Unable to init GPU context");
-
-        let seat = seat.unwrap();
         let globals = Globals::new(
             globals,
+            core_globals,
             common.foreground_executor.clone(),
             qh.clone(),
             seat.clone(),
@@ -548,7 +603,7 @@ impl WaylandClient {
                     }
                 }
             })
-            .unwrap();
+            .map_err(|err| anyhow!("Failed to initialize XDP event source: {err:?}"))?;
 
         let mut state = Rc::new(RefCell::new(WaylandClientState {
             serial_tracker: SerialTracker::new(),
@@ -619,9 +674,9 @@ impl WaylandClient {
 
         WaylandSource::new(conn, event_queue)
             .insert(handle)
-            .unwrap();
+            .map_err(|err| anyhow!("Failed to insert Wayland event source: {err:?}"))?;
 
-        Self(state)
+        Ok(Self(state))
     }
 }
 
@@ -896,33 +951,35 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 interface,
                 version,
             } => match &interface[..] {
-                "wl_seat" => {
-                    if let Some(wl_pointer) = state.wl_pointer.take() {
-                        wl_pointer.release();
+                "wl_seat" => match wl_seat_version(version) {
+                    Ok(bound_version) => {
+                        if let Some(wl_pointer) = state.wl_pointer.take() {
+                            wl_pointer.release();
+                        }
+                        if let Some(wl_keyboard) = state.wl_keyboard.take() {
+                            wl_keyboard.release();
+                        }
+                        state.wl_seat.release();
+                        state.wl_seat =
+                            registry.bind::<wl_seat::WlSeat, _, _>(name, bound_version, qh, ());
                     }
-                    if let Some(wl_keyboard) = state.wl_keyboard.take() {
-                        wl_keyboard.release();
+                    Err(err) => {
+                        log::warn!("Skipping incompatible hot-plugged wl_seat: {err}");
                     }
-                    state.wl_seat.release();
-                    state.wl_seat = registry.bind::<wl_seat::WlSeat, _, _>(
-                        name,
-                        wl_seat_version(version),
-                        qh,
-                        (),
-                    );
-                }
-                "wl_output" => {
-                    let output = registry.bind::<wl_output::WlOutput, _, _>(
-                        name,
-                        wl_output_version(version),
-                        qh,
-                        (),
-                    );
+                },
+                "wl_output" => match wl_output_version(version) {
+                    Ok(bound_version) => {
+                        let output =
+                            registry.bind::<wl_output::WlOutput, _, _>(name, bound_version, qh, ());
 
-                    state
-                        .in_progress_outputs
-                        .insert(output.id(), InProgressOutput::default());
-                }
+                        state
+                            .in_progress_outputs
+                            .insert(output.id(), InProgressOutput::default());
+                    }
+                    Err(err) => {
+                        log::warn!("Skipping incompatible hot-plugged wl_output: {err}");
+                    }
+                },
                 _ => {}
             },
             wl_registry::Event::GlobalRemove { name: _ } => {
@@ -2155,5 +2212,24 @@ impl Dispatch<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1, ()>
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod wayland_version_tests {
+    use super::*;
+
+    #[test]
+    fn wl_seat_version_returns_err_instead_of_panicking() {
+        assert!(wl_seat_version(4).is_err());
+        assert_eq!(wl_seat_version(5).unwrap(), 5);
+        assert_eq!(wl_seat_version(12).unwrap(), 9);
+    }
+
+    #[test]
+    fn wl_output_version_returns_err_instead_of_panicking() {
+        assert!(wl_output_version(1).is_err());
+        assert_eq!(wl_output_version(2).unwrap(), 2);
+        assert_eq!(wl_output_version(7).unwrap(), 4);
     }
 }

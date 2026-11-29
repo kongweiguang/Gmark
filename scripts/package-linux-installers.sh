@@ -27,12 +27,32 @@ VPK_OUTPUT="$STAGE/vpk"
 DEBROOT="$STAGE/deb"
 VPK="${VPK_PATH:-vpk}"
 
+command -v patchelf >/dev/null 2>&1 || {
+    echo "patchelf is required to configure AppImage runtime library RUNPATH" >&2
+    exit 1
+}
+
 # The stage path is fixed beneath the resolved output root so cleanup cannot follow caller-controlled traversal.
 rm -rf "$STAGE"
-mkdir -p "$INPUT" "$VPK_OUTPUT"
+mkdir -p "$INPUT/lib" "$VPK_OUTPUT"
 install -Dm755 "$ROOT/target/release/gmark" "$INPUT/gmark"
 install -Dm644 "$ROOT/README.md" "$INPUT/README.md"
 install -Dm644 "$ROOT/LICENSE" "$INPUT/LICENSE"
+
+# 将不在 AppImage 宿主机基线内的 XKB 共享库打入包内并用 $ORIGIN/lib 绑定 RUNPATH，
+# 避免在未预装 libxkbcommon-x11-0 的 GTK 桌面发行版（如 Linux Mint）上启动即缺失库失败，
+# 同时避免设置全局 LD_LIBRARY_PATH 污染子进程环境。
+for soname in libxkbcommon-x11.so.0 libxkbcommon.so.0 libxcb-xkb.so.1; do
+    resolved="$(ldd "$ROOT/target/release/gmark" | awk -v lib="$soname" '$1 == lib && $2 == "=>" && $3 != "not" { print $3; exit }')"
+    [[ -n "$resolved" && -f "$resolved" ]] || {
+        echo "failed to resolve required runtime library $soname from gmark binary" >&2
+        ldd "$ROOT/target/release/gmark" >&2
+        exit 1
+    }
+    install -Dm644 "$(readlink -f "$resolved")" "$INPUT/lib/$soname"
+done
+patchelf --set-rpath '$ORIGIN/lib' "$INPUT/gmark"
+patchelf --set-rpath '$ORIGIN' "$INPUT/lib/libxkbcommon-x11.so.0"
 
 "$VPK" pack \
     --packId GMark \
@@ -77,6 +97,8 @@ Section: editors
 Priority: optional
 Architecture: amd64
 Maintainer: kongweiguang
+Depends: libc6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libxcb-xkb1, libvulkan1
+Recommends: mesa-vulkan-drivers
 Description: Native Markdown and large text editor built with Rust and GPUI
 EOF
 dpkg-deb --root-owner-group --build "$DEBROOT" "$OUT/gmark-v$VERSION-linux-x86_64.deb"

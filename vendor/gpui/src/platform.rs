@@ -96,6 +96,8 @@ pub(crate) fn current_platform(headless: bool) -> Rc<dyn Platform> {
     Rc::new(MacPlatform::new(headless))
 }
 
+/// 初始化 Linux/FreeBSD 图形后端；Wayland 在协议版本不兼容或会话不可用时，
+/// 若存在有效 `DISPLAY` 则自动回退到 X11，避免直接 abort 闪退。
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) fn current_platform(headless: bool) -> Rc<dyn Platform> {
     #[cfg(feature = "x11")]
@@ -107,7 +109,33 @@ pub(crate) fn current_platform(headless: bool) -> Rc<dyn Platform> {
 
     match guess_compositor() {
         #[cfg(feature = "wayland")]
-        "Wayland" => Rc::new(WaylandClient::new()),
+        "Wayland" => match WaylandClient::new() {
+            Ok(client) => Rc::new(client),
+            Err(wayland_err) => {
+                #[cfg(feature = "x11")]
+                {
+                    let has_x11 = std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty());
+                    if has_x11 {
+                        log::warn!(
+                            "Wayland initialization failed ({wayland_err:#}); falling back to X11"
+                        );
+                        eprintln!(
+                            "Wayland initialization failed ({wayland_err:#}); falling back to X11"
+                        );
+                        return Rc::new(
+                            X11Client::new()
+                                .with_context(|| {
+                                    format!(
+                                        "Failed to initialize X11 client after Wayland failure: {wayland_err:#}"
+                                    )
+                                })
+                                .unwrap(),
+                        );
+                    }
+                }
+                panic!("Failed to initialize Wayland client: {wayland_err:#}");
+            }
+        },
 
         #[cfg(feature = "x11")]
         "X11" => Rc::new(
