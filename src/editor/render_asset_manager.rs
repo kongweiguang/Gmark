@@ -62,6 +62,10 @@ pub(crate) struct AssetValue {
     /// bytes means a render pass never falls back to an unbounded native path
     /// decode after the manager has accepted a local image.
     pub(crate) render_image: Option<Arc<RenderImage>>,
+    /// Decoded pixel dimensions used to fit transparency backdrops to `ObjectFit::Contain`.
+    pub(crate) pixel_size: Option<(u32, u32)>,
+    /// Whether any decoded pixel carries alpha < 255, so opaque photos skip checkerboard chrome.
+    pub(crate) has_transparency: bool,
 }
 
 impl AssetValue {
@@ -78,6 +82,8 @@ impl AssetValue {
             bytes,
             resident_bytes,
             render_image: None,
+            pixel_size: None,
+            has_transparency: false,
         })
     }
 
@@ -118,16 +124,31 @@ impl AssetValue {
         // GPUI renders. Account for both so the LRU budget is a hard resident
         // memory ceiling instead of only measuring the larger representation.
         value.resident_bytes = value.resident_bytes.saturating_add(decoded_bytes);
+        let pixel_size = (decoded.width(), decoded.height());
+        let mut has_transparency = false;
         for pixel in decoded.as_flat_samples_mut().samples.chunks_exact_mut(4) {
+            if pixel[3] < 255 {
+                has_transparency = true;
+            }
             // GPUI's RenderImage stores BGRA while image crate exposes RGBA.
             pixel.swap(0, 2);
         }
+        value.pixel_size = Some(pixel_size);
+        value.has_transparency = has_transparency;
         value.render_image = Some(Arc::new(RenderImage::new(smallvec![Frame::new(decoded)])));
         Ok(value)
     }
 
     pub(crate) fn render_image(&self) -> Option<Arc<RenderImage>> {
         self.render_image.clone()
+    }
+
+    pub(crate) fn pixel_size(&self) -> Option<(u32, u32)> {
+        self.pixel_size
+    }
+
+    pub(crate) fn has_transparency(&self) -> bool {
+        self.has_transparency
     }
 }
 

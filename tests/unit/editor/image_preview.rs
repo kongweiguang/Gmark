@@ -118,9 +118,25 @@ fn small_png_uses_the_bounded_tile_decoder_too() {
     let asset = load_image_preview_asset(&path).expect("load small PNG preview");
     let ImagePreviewContent::Tiled(rows) = asset.content;
     assert_eq!((asset.width, asset.height), (8, 4));
+    assert!(!asset.has_transparency);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].tiles.len(), 1);
     assert!(!rows[0].tiles[0].source.png.is_empty());
+}
+
+#[test]
+fn transparent_png_sets_has_transparency_for_backdrop_rendering() {
+    let dir = tempfile::tempdir().expect("image preview tempdir");
+    let path = dir.path().join("transparent.png");
+    let mut buffer = ImageBuffer::from_pixel(8, 8, Rgba([0u8, 0, 0, 0]));
+    buffer.put_pixel(3, 3, Rgba([20u8, 24, 28, 255]));
+    buffer.save(&path).expect("write transparent png fixture");
+
+    let asset = load_image_preview_asset(&path).expect("load transparent PNG preview");
+    assert!(
+        asset.has_transparency,
+        "PNG with alpha < 255 pixels must enable the transparency backdrop"
+    );
 }
 
 #[test]

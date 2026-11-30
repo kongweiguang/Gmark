@@ -26,16 +26,30 @@ impl Block {
         let managed_local = matches!(source, ImageResolvedSource::Local(_))
             && runtime.local_asset_state().is_some();
         let image = if managed_local {
-            if let Some(render_image) = runtime
-                .asset_state
-                .last_good()
-                .and_then(crate::editor::render_asset_manager::AssetValue::render_image)
+            if let Some(asset) = runtime.asset_state.last_good()
+                && let Some(render_image) = asset.render_image()
             {
-                img(render_image)
+                let image_el = img(render_image)
                     .max_w(max_width)
                     .max_h(max_height)
-                    .object_fit(ObjectFit::Contain)
-                    .into_any_element()
+                    .object_fit(ObjectFit::Contain);
+                if asset.has_transparency() {
+                    let c = &theme.colors;
+                    div()
+                        .relative()
+                        .max_w(max_width)
+                        .max_h(max_height)
+                        .child(crate::ui::transparency_backdrop_canvas(
+                            c.media_backdrop_light,
+                            c.media_backdrop_dark,
+                            c.media_backdrop_border,
+                            asset.pixel_size(),
+                        ))
+                        .child(image_el)
+                        .into_any_element()
+                } else {
+                    image_el.into_any_element()
+                }
             } else if runtime.asset_state.error_message().is_some()
                 && !runtime.asset_state.is_loading()
             {

@@ -240,11 +240,12 @@ impl Editor {
         theme: &Theme,
         pane_width: f32,
         fallback_viewport_height: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.is_svg_document() {
             let strings = cx.global::<I18nManager>().strings_arc();
-            return Some(self.render_svg_document_preview(theme, &strings, true, cx));
+            return Some(self.render_svg_document_preview(theme, &strings, true, window, cx));
         }
         if let Some(state) = self.split_preview.as_mut() {
             if let (Some(PendingSplitDragScroll::SourceAnchor(source_offset)), Some(surface)) =

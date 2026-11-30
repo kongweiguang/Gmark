@@ -40,6 +40,8 @@
 | 语义分组 | 核心 Token | 设计规则 |
 | :--- | :--- | :--- |
 | **画布与正文** | `editor_background`, `text_default`, `text_placeholder`, `cursor`, `selection`, `active_line_bg` | 正文与底色保持舒适高对比（≥ 10:1），深色尽量避免纯黑 `#000` 配纯白 `#FFF`；`active_line_bg` 在 Markdown 源码模式与独立源码视图间统一消费。 |
+| **查找命中高亮** | `find_match_bg`, `find_match_active_bg` | 与蓝色/主题色文本选区 `selection` 解耦：所有匹配项使用柔和琥珀底 `find_match_bg`，当前聚焦命中升级为高辨识暖琥珀底 `find_match_active_bg` 加 1px 细描边；当选区与当前命中完全重合时抑制重复选区叠加，避免蓝橙混色发灰；同步覆盖 Markdown 渲染/源码/分屏、大文档源码视图与 JSON 图谱节点。 |
+| **透明媒体底纹** | `media_backdrop_light`, `media_backdrop_dark`, `media_backdrop_border` | 仅当解码后的本地 PNG/SVG 实际包含透明像素（`alpha < 255`）时按图片等比矩形铺设 12px 柔和棋盘底纹与 1px 细描边，不透明照片零附加框线；深色主题使用中性雾灰棋盘（对纯黑描边 ≥ 5.5:1 且对纯白描边 ≥ 3.0:1），既防止黑线透明图消失，也不出现刺眼纯白方块。 |
 | **标题与层级** | `text_h1`..`text_h6` | 不做彩虹标题；H1–H2 可比正文深/亮半档强化锚点，H5–H6 略降对比。 |
 | **行内强调** | `text_link`, `inline_code_bg`, `inline_code_text`, `highlight_bg` | 链接在深色模式下提亮降饱和防发糊；行内代码与代码块解耦，使用独立圆角胶囊背景 + 专属字色（不与 `TextRun.background_color` 叠加双层底色）；Markdown `==highlight==` 与 HTML `<mark>` 共用 `highlight_bg` 暖荧光底色。 |
 | **结构退后元素** | `list_marker`, `task_checked_text`, `text_quote`, `border_quote`, `separator_color` | 列表圆点与序号用 `list_marker` 降一阶明度，不与正文粘连；已完成任务项使用 `task_checked_text` 柔化并带柔和删除线。 |
@@ -58,7 +60,7 @@
 | **偏好设置 & 弹窗** | 偏好设置页、选项按钮、下拉列表、确认弹窗 | `workbench.material(Elevated/Solid)` + `workbench.accent` / `text_inverse` | 全部收口到 `workbench`，消除旧 `dialog_*` 双轨 |
 | **瞬态浮层** | Tooltip、命令面板、Slash 菜单、选中浮动栏、查找替换栏、右键菜单 | `workbench.material(Elevated/Glass)` | 统一边框、阴影与高对比度降级 |
 | **Markdown 渲染** | 标题、段落、行内代码、高亮、链接、列表、任务、引用、Callout、代码块、表格、脚注、HTML、注释 | `ThemeColors` 文档语义 Token | 内容主角、结构退后、语义不跨界借用 |
-| **源码与结构化视图** | 源码视图、JSON 图谱、LaTeX 公式、Mermaid、导出 HTML | `ThemeColors` + `workbench` | 源码当前行统一用 `active_line_bg`；Mermaid 按当前调色板派生 `MermaidThemePalette`（节点、边框、连线、标签底、子图、时序图便签、12 色饼图与 GitGraph），并进入缓存键与导出链路同步 |
+| **源码与结构化视图** | 源码视图、JSON 图谱、LaTeX 公式、Mermaid、图片/SVG 预览、导出 HTML | `ThemeColors` + `workbench` | 源码当前行统一用 `active_line_bg`；查找命中统一消费 `find_match_bg` / `find_match_active_bg`；独立图片/SVG 预览与文档内嵌透明 PNG/SVG 统一消费 `media_backdrop_*`；图片缩放工具栏经 `workbench.material(Glass)` 解析；Mermaid 按当前调色板派生 `MermaidThemePalette`（节点、边框、连线、标签底、子图、时序图便签、12 色饼图与 GitGraph），并进入缓存键与导出链路同步 |
 
 ---
 
@@ -82,6 +84,8 @@
    * 主按钮 `workbench.text_inverse` on `workbench.accent` ≥ `3.8:1`（大字重按钮清晰可读，Paper ≥ `4.5:1`）
    * 行内代码 `inline_code_text` on `inline_code_bg` ≥ `4.5:1`
    * 代码语法高亮（除注释外的全部核心语法类）on `code_bg` ≥ `4.0:1`
+   * 查找当前活跃命中叠加底色（`find_match_active_bg` over `editor_background`）与正文 `text_default` 对比度 ≥ `4.5:1`，且 `find_match_bg` / `find_match_active_bg` / `selection` 三者互异
+   * 深色主题透明媒体棋盘双色块对纯黑描边 ≥ `4.5:1`、对纯白描边 ≥ `3.0:1`
 2. **表面分层护栏**：所有内置深/浅主题均满足 `tab_strip_background != workbench.editor_surface`。
-3. **无障碍闭环护栏**：`reduced_transparency` 与 `high_contrast` 必须作用于所有浮层材质（含 Tooltip、偏好设置与文档宿主菜单）。
-4. **序列化向后兼容**：新增 Token（`inline_code_bg`, `inline_code_text`, `highlight_bg`, `list_marker`, `task_checked_text`, `active_line_bg`）在旧主题 JSON 反序列化时均提供安全派生默认值，旧用户 TOML 配置中的 `xcode` / `fleet` / `obsidian` / `claude` 100% 保持原选择。
+3. **无障碍闭环护栏**：`reduced_transparency` 与 `high_contrast` 必须作用于所有浮层材质（含 Tooltip、偏好设置、图片缩放工具栏与文档宿主菜单）。
+4. **序列化向后兼容**：新增 Token（`inline_code_bg`, `inline_code_text`, `highlight_bg`, `list_marker`, `task_checked_text`, `active_line_bg`, `find_match_bg`, `find_match_active_bg`, `media_backdrop_light`, `media_backdrop_dark`, `media_backdrop_border`）在旧主题 JSON 反序列化时均提供安全派生默认值，旧用户 TOML 配置中的 `xcode` / `fleet` / `obsidian` / `claude` 100% 保持原选择。

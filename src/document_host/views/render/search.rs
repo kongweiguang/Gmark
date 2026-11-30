@@ -106,7 +106,7 @@ impl DocumentHost {
                         .bg(input_material.background)
                         .border(px(1.0))
                         .border_color(input_material.border)
-                        .child(self.search_input.clone()),
+                        .child(div().flex_1().min_w(px(0.0)).child(self.search_input.clone())),
                 )
                 .child(
                     div()

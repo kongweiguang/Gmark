@@ -43,6 +43,7 @@ pub(super) enum ImagePreviewZoomAction {
 pub(super) struct ImagePreviewAsset {
     pub(super) width: u32,
     pub(super) height: u32,
+    pub(super) has_transparency: bool,
     pub(super) content: ImagePreviewContent,
 }
 
@@ -230,7 +231,7 @@ pub(super) fn load_image_preview_asset(path: &Path) -> Result<ImagePreviewAsset>
         bail!("image dimensions must be non-zero");
     }
     let mut tile_budget = TileBudget::default();
-    let rows = if format == Some(ImageFormat::Png) {
+    let (rows, has_transparency) = if format == Some(ImageFormat::Png) {
         validate_image_preview_tiled_dimensions(width, height)?;
         load_oversized_png_tiles(path, width, height, &mut tile_budget)?
     } else {
@@ -240,6 +241,7 @@ pub(super) fn load_image_preview_asset(path: &Path) -> Result<ImagePreviewAsset>
     Ok(ImagePreviewAsset {
         width,
         height,
+        has_transparency,
         content: ImagePreviewContent::Tiled(rows.into()),
     })
 }
@@ -267,7 +269,7 @@ fn load_oversized_png_tiles(
     expected_width: u32,
     expected_height: u32,
     tile_budget: &mut TileBudget,
-) -> Result<Vec<ImagePreviewTileRow>> {
+) -> Result<(Vec<ImagePreviewTileRow>, bool)> {
     let file = File::open(path)
         .with_context(|| format!("failed to open oversized PNG '{}'", path.display()))?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
@@ -293,6 +295,7 @@ fn load_oversized_png_tiles(
 
     let column_widths = tile_column_widths(width);
     let mut rows = Vec::new();
+    let mut has_transparency = false;
     let mut band_height = 0u32;
     let band_capacity_height = bounded_tile_band_height(width, height);
     let mut buffers = tile_band_buffers(&column_widths, band_capacity_height)?;
@@ -300,7 +303,13 @@ fn load_oversized_png_tiles(
         .next_row()
         .with_context(|| format!("failed to decode oversized PNG '{}'", path.display()))?
     {
-        append_png_row(row.data(), color_type, &column_widths, &mut buffers)?;
+        append_png_row(
+            row.data(),
+            color_type,
+            &column_widths,
+            &mut buffers,
+            &mut has_transparency,
+        )?;
         band_height += 1;
         if band_height == band_capacity_height {
             rows.push(finish_tile_row(
@@ -329,7 +338,7 @@ fn load_oversized_png_tiles(
             path.display()
         );
     }
-    Ok(rows)
+    Ok((rows, has_transparency))
 }
 
 fn load_oversized_generic_tiles(
@@ -337,7 +346,7 @@ fn load_oversized_generic_tiles(
     expected_width: u32,
     expected_height: u32,
     tile_budget: &mut TileBudget,
-) -> Result<Vec<ImagePreviewTileRow>> {
+) -> Result<(Vec<ImagePreviewTileRow>, bool)> {
     let mut reader = ImageReader::open(path)
         .with_context(|| format!("failed to open image '{}'", path.display()))?
         .with_guessed_format()?;
@@ -354,6 +363,10 @@ fn load_oversized_generic_tiles(
             path.display()
         );
     }
+    let has_transparency = image
+        .as_raw()
+        .chunks_exact(4)
+        .any(|pixel| pixel[3] < 255);
     let mut rows = Vec::new();
     for top in (0..expected_height).step_by(IMAGE_PREVIEW_TILE_EDGE as usize) {
         let tile_height = (expected_height - top).min(IMAGE_PREVIEW_TILE_EDGE);
@@ -381,7 +394,7 @@ fn load_oversized_generic_tiles(
             tiles: tiles.into(),
         });
     }
-    Ok(rows)
+    Ok((rows, has_transparency))
 }
 
 fn tile_column_widths(width: u32) -> Vec<u32> {
@@ -423,6 +436,7 @@ fn append_png_row(
     color_type: png::ColorType,
     column_widths: &[u32],
     buffers: &mut [Vec<u8>],
+    has_transparency: &mut bool,
 ) -> Result<()> {
     let channels = match color_type {
         png::ColorType::Grayscale => 1,
@@ -447,6 +461,9 @@ fn append_png_row(
                 png::ColorType::Rgba => (pixel[0], pixel[1], pixel[2], pixel[3]),
                 png::ColorType::Indexed => bail!("normalized PNG retained indexed pixels"),
             };
+            if alpha < 255 {
+                *has_transparency = true;
+            }
             output.extend_from_slice(&[red, green, blue, alpha]);
         }
         source_x = end_x;
@@ -537,17 +554,28 @@ fn image_preview_canvas(
     scale: f32,
     scroll_y: f32,
     viewport_height: f32,
+    theme: &Theme,
     cx: &mut App,
 ) -> AnyElement {
     let dimensions_id = (u64::from(asset.width) << 32) | u64::from(asset.height);
+    let c = &theme.colors;
     let canvas = div()
         .id(("image-preview-canvas", dimensions_id))
         .debug_selector(|| "image-preview-canvas".to_owned())
+        .relative()
         .w(px(canvas_width))
         .min_w(px(1.0))
         .flex_shrink_0()
         .flex()
-        .flex_col();
+        .flex_col()
+        .when(asset.has_transparency, |this| {
+            this.child(crate::ui::transparency_backdrop_canvas(
+                c.media_backdrop_light,
+                c.media_backdrop_dark,
+                c.media_backdrop_border,
+                None,
+            ))
+        });
     let content =
         match &asset.content {
             ImagePreviewContent::Tiled(rows) => {

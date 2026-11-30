@@ -84,9 +84,15 @@ impl Theme {
         colors.image_placeholder_border = Hsla::from(rgba(0x3d3d3aff));
         colors.image_placeholder_text = Hsla::from(rgba(0xb0aea5ff));
         colors.image_caption_text = Hsla::from(rgba(0x87867fff));
+        colors.media_backdrop_light = Hsla::from(rgba(0x94918aff));
+        colors.media_backdrop_dark = Hsla::from(rgba(0x84817aff));
+        colors.media_backdrop_border = Hsla::from(rgba(0xffffff24));
         colors.scrollbar_thumb = Hsla::from(rgba(0x5e5d59b8));
         colors.cursor = Hsla::from(rgba(0xfaf9f5ff));
         colors.selection = Hsla::from(rgba(0xc468494d));
+        // Claude 选区偏陶土红，查找高亮保持金黄色系以形成清晰色相区分。
+        colors.find_match_bg = Hsla::from(rgba(0xeab30836));
+        colors.find_match_active_bg = Hsla::from(rgba(0xf59e0b66));
         colors.dialog_backdrop = Hsla::from(rgba(0x000000b8));
         colors.dialog_surface = Hsla::from(rgba(0x1a1918ff));
         colors.dialog_border = Hsla::from(rgba(0x3d3d3aff));
@@ -193,9 +199,14 @@ impl Theme {
         colors.image_placeholder_border = Hsla::from(rgba(0xd1cfc5ff));
         colors.image_placeholder_text = Hsla::from(rgba(0x30302eff));
         colors.image_caption_text = Hsla::from(rgba(0x5e5d59ff));
+        colors.media_backdrop_light = Hsla::from(rgba(0xefede6ff));
+        colors.media_backdrop_dark = Hsla::from(rgba(0xe1ded5ff));
+        colors.media_backdrop_border = Hsla::from(rgba(0xd2cfc4ff));
         colors.scrollbar_thumb = Hsla::from(rgba(0xb0aea5b8));
         colors.cursor = Hsla::from(rgba(0x141413ff));
         colors.selection = Hsla::from(rgba(0xd9775733));
+        colors.find_match_bg = Hsla::from(rgba(0xeab30838));
+        colors.find_match_active_bg = Hsla::from(rgba(0xd9770666));
         colors.dialog_backdrop = Hsla::from(rgba(0x14141366));
         colors.dialog_surface = Hsla::from(rgba(0xfaf9f5ff));
         colors.dialog_border = Hsla::from(rgba(0xd1cfc5ff));

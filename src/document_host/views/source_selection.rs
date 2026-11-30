@@ -267,15 +267,7 @@ impl DocumentHost {
             .as_ref()
             .is_some_and(|active| active.line == line)
             && !self.selection_spans_multiple_lines(selection);
-        let search_range = normalized
-            .is_empty()
-            .then(|| self.selected_search_range(line))
-            .flatten()
-            .filter(|_| {
-                self.active_edit
-                    .as_ref()
-                    .is_none_or(|active| active.line != line)
-            });
+        let find_matches = self.search_match_ranges_for_line(line);
         block.update(cx, |block, cx| {
             let next = if is_active_local {
                 None
@@ -292,12 +284,17 @@ impl DocumentHost {
                     .saturating_sub(row.content_range.start) as usize;
                 Some(caret..caret)
             } else {
-                search_range
+                None
             };
-            let changed = block.editor_selection_range != next;
-            if changed {
+            let selection_changed = block.editor_selection_range != next;
+            if selection_changed {
                 block.editor_selection_range = next;
             }
+            let find_changed = block.find_match_ranges != find_matches;
+            if find_changed {
+                block.find_match_ranges = find_matches;
+            }
+            let changed = selection_changed || find_changed;
             let previous_owner = block.source_host_input_focus_handle.is_some();
             let next_owner = host_input_owner && !block.is_read_only();
             if previous_owner != next_owner {

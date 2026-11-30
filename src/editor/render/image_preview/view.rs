@@ -113,8 +113,15 @@ impl Editor {
         let center_canvas = canvas_width <= (viewport_width - IMAGE_PREVIEW_PADDING * 2.0).max(1.0);
         let scale = canvas_width / asset.width as f32;
         let scroll_y = (-f32::from(self.scroll_handle.offset().y)).max(0.0);
-        let canvas =
-            image_preview_canvas(&asset, canvas_width, scale, scroll_y, viewport_height, cx);
+        let canvas = image_preview_canvas(
+            &asset,
+            canvas_width,
+            scale,
+            scroll_y,
+            viewport_height,
+            theme,
+            cx,
+        );
         let zoom_toolbar =
             self.render_image_preview_zoom_toolbar(theme, strings, fit_scale, scale, cx);
         div()
@@ -255,6 +262,12 @@ impl Editor {
                     cx.stop_propagation();
                 }
             });
+        let visual_preferences = cx
+            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
+            .unwrap_or_default();
+        let toolbar_material =
+            wb.material(crate::theme::workbench::SurfaceKind::Glass, visual_preferences);
         div()
             .id("image-preview-zoom-toolbar")
             .debug_selector(|| "image-preview-zoom-toolbar".to_owned())
@@ -268,8 +281,8 @@ impl Editor {
             .gap(px(2.0))
             .rounded(px(10.0))
             .border(px(1.0))
-            .border_color(wb.border_subtle)
-            .bg(wb.glass_strong_surface)
+            .border_color(toolbar_material.border)
+            .bg(toolbar_material.background)
             .shadow_md()
             .occlude()
             .child(control(

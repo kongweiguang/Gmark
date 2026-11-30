@@ -260,6 +260,9 @@ impl Editor {
                 revision: prepared.revision,
             });
             self.refresh_split_virtual_preview_runtime(cx);
+            if self.find_panel.is_some() {
+                self.sync_find_match_highlights(cx);
+            }
             return;
         }
 
@@ -321,5 +324,8 @@ impl Editor {
             previous_render_window,
             revision: prepared.revision,
         });
+        if self.find_panel.is_some() {
+            self.sync_find_match_highlights(cx);
+        }
     }
 }

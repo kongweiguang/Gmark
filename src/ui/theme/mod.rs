@@ -196,12 +196,22 @@ pub struct ThemeColors {
     pub image_placeholder_text: Hsla,
     /// Caption text colour shown below rendered images.
     pub image_caption_text: Hsla,
+    /// Lighter square colour of the transparency checkerboard behind transparent PNG/SVG previews.
+    pub media_backdrop_light: Hsla,
+    /// Darker square colour of the transparency checkerboard behind transparent PNG/SVG previews.
+    pub media_backdrop_dark: Hsla,
+    /// Subtle hairline border framing transparent PNG/SVG preview canvases.
+    pub media_backdrop_border: Hsla,
     /// Scrollbar thumb colour for an overlay on the editor background.
     pub scrollbar_thumb: Hsla,
     /// Text-editing cursor (caret) colour.
     pub cursor: Hsla,
     /// Text-selection highlight colour.
     pub selection: Hsla,
+    /// Background highlight for non-active find matches, distinct from text selection.
+    pub find_match_bg: Hsla,
+    /// Higher-emphasis background highlight for the active/focused find match.
+    pub find_match_active_bg: Hsla,
     /// Semi-transparent backdrop behind the unsaved-changes dialog.
     pub dialog_backdrop: Hsla,
     /// Background of the unsaved-changes dialog.

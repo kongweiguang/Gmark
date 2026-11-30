@@ -55,7 +55,7 @@ impl DocumentHost {
                 cx,
                 BlockRecord::with_plain_text(BlockKind::Paragraph, String::new()),
             );
-            block.set_source_raw_mode();
+            block.set_compact_source_host();
             block.set_input_placeholder(search_placeholder);
             block.set_host_submit_enabled(true);
             block
@@ -72,7 +72,7 @@ impl DocumentHost {
                 cx,
                 BlockRecord::with_plain_text(BlockKind::Paragraph, String::new()),
             );
-            block.set_source_raw_mode();
+            block.set_compact_source_host();
             block.set_input_placeholder(navigation_placeholder);
             block.set_host_submit_enabled(true);
             block
@@ -93,7 +93,7 @@ impl DocumentHost {
                 cx,
                 BlockRecord::with_plain_text(BlockKind::Paragraph, String::new()),
             );
-            block.set_source_raw_mode();
+            block.set_compact_source_host();
             block.set_input_placeholder(structured_filter_placeholder);
             block
         });

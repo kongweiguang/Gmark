@@ -115,6 +115,19 @@ fn contrast_ratio(a: gpui::Hsla, b: gpui::Hsla) -> f32 {
     (lighter + 0.05) / (darker + 0.05)
 }
 
+fn composite_over(fg: gpui::Hsla, bg: gpui::Hsla) -> gpui::Hsla {
+    let fg_rgb = gpui::Rgba::from(fg);
+    let bg_rgb = gpui::Rgba::from(bg);
+    let alpha = fg_rgb.a.clamp(0.0, 1.0);
+    let inv = 1.0 - alpha;
+    gpui::Hsla::from(gpui::Rgba {
+        r: fg_rgb.r * alpha + bg_rgb.r * inv,
+        g: fg_rgb.g * alpha + bg_rgb.g * inv,
+        b: fg_rgb.b * alpha + bg_rgb.b * inv,
+        a: 1.0,
+    })
+}
+
 /// 守卫全部 10 套内置主题的核心对比度、主按钮反色文字和行内代码辨识度，从源头防止低对比回退。
 #[test]
 fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
@@ -217,6 +230,59 @@ fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
                 assert_ne!(
                     callout_borders[i], callout_borders[j],
                     "{}: callout border roles {i} and {j} must be distinct",
+                    theme.name
+                );
+            }
+        }
+
+        // 查找普通命中、活跃命中与普通文本选区必须各自区分，且活跃命中叠加底色后正文对比度须达 WCAG AA。
+        assert_ne!(
+            c.find_match_bg, c.find_match_active_bg,
+            "{}: find_match_bg and find_match_active_bg must be distinct",
+            theme.name
+        );
+        assert_ne!(
+            c.find_match_bg, c.selection,
+            "{}: find_match_bg must be distinct from selection",
+            theme.name
+        );
+        assert_ne!(
+            c.find_match_active_bg, c.selection,
+            "{}: find_match_active_bg must be distinct from selection",
+            theme.name
+        );
+        let active_find_surface = composite_over(c.find_match_active_bg, c.editor_background);
+        let active_find_ratio = contrast_ratio(c.text_default, active_find_surface);
+        assert!(
+            active_find_ratio >= 4.5,
+            "{}: body text contrast {:.2} on find_match_active_bg must be >= 4.5",
+            theme.name,
+            active_find_ratio
+        );
+
+        // 透明 PNG/SVG 棋盘底纹双色块须可分辨；深色模式下必须同时兼顾纯黑描边与纯白描边可读性。
+        assert_ne!(
+            c.media_backdrop_light, c.media_backdrop_dark,
+            "{}: media backdrop checkerboard tiles must be distinct",
+            theme.name
+        );
+        if c.editor_background.l < 0.5 {
+            let black = gpui::Hsla::from(gpui::rgba(0x000000ff));
+            let white = gpui::Hsla::from(gpui::rgba(0xffffffff));
+            for (tile_name, tile) in [
+                ("media_backdrop_light", c.media_backdrop_light),
+                ("media_backdrop_dark", c.media_backdrop_dark),
+            ] {
+                let black_ratio = contrast_ratio(black, tile);
+                let white_ratio = contrast_ratio(white, tile);
+                assert!(
+                    black_ratio >= 4.5,
+                    "{}: dark {tile_name} contrast vs black ({black_ratio:.2}) must be >= 4.5",
+                    theme.name
+                );
+                assert!(
+                    white_ratio >= 3.0,
+                    "{}: dark {tile_name} contrast vs white ({white_ratio:.2}) must be >= 3.0",
                     theme.name
                 );
             }

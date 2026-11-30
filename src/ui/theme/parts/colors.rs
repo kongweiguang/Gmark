@@ -81,9 +81,14 @@ struct ThemeColorsDe {
     image_placeholder_border: Option<Hsla>,
     image_placeholder_text: Option<Hsla>,
     image_caption_text: Option<Hsla>,
+    media_backdrop_light: Option<Hsla>,
+    media_backdrop_dark: Option<Hsla>,
+    media_backdrop_border: Option<Hsla>,
     scrollbar_thumb: Hsla,
     cursor: Hsla,
     selection: Hsla,
+    find_match_bg: Option<Hsla>,
+    find_match_active_bg: Option<Hsla>,
     dialog_backdrop: Hsla,
     dialog_surface: Hsla,
     dialog_border: Hsla,
@@ -353,9 +358,44 @@ impl<'de> Deserialize<'de> for ThemeColors {
             image_caption_text: raw
                 .image_caption_text
                 .unwrap_or_else(|| Hsla::from(rgba(0xa1a1aaff))),
+            media_backdrop_light: raw.media_backdrop_light.unwrap_or_else(|| {
+                if is_dark_editor {
+                    Hsla::from(rgba(0x90949cff))
+                } else {
+                    Hsla::from(rgba(0xeef0f4ff))
+                }
+            }),
+            media_backdrop_dark: raw.media_backdrop_dark.unwrap_or_else(|| {
+                if is_dark_editor {
+                    Hsla::from(rgba(0x80848cff))
+                } else {
+                    Hsla::from(rgba(0xdfe3eaff))
+                }
+            }),
+            media_backdrop_border: raw.media_backdrop_border.unwrap_or_else(|| {
+                if is_dark_editor {
+                    Hsla::from(rgba(0xffffff24))
+                } else {
+                    Hsla::from(rgba(0xcfd5e0ff))
+                }
+            }),
             scrollbar_thumb: raw.scrollbar_thumb,
             cursor: raw.cursor,
             selection: raw.selection,
+            find_match_bg: raw.find_match_bg.unwrap_or_else(|| {
+                if is_dark_editor {
+                    Hsla::from(rgba(0xeab30838))
+                } else {
+                    Hsla::from(rgba(0xf59e0b36))
+                }
+            }),
+            find_match_active_bg: raw.find_match_active_bg.unwrap_or_else(|| {
+                if is_dark_editor {
+                    Hsla::from(rgba(0xf59e0b66))
+                } else {
+                    Hsla::from(rgba(0xf9731666))
+                }
+            }),
             dialog_backdrop: raw.dialog_backdrop,
             dialog_surface: raw.dialog_surface,
             dialog_border: raw.dialog_border,

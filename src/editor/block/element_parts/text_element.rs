@@ -409,6 +409,16 @@ impl Element for BlockTextElement {
             })
             .flatten();
 
+        // 如果当前选区与活跃查找命中完全一致，优先展示清晰的查找命中高亮，避免蓝橙半透明叠加发灰。
+        let selection_matches_active_find = !selected_range.is_empty()
+            && input.find_match_ranges.iter().any(|(range, is_active)| {
+                *is_active
+                    && input.ime_visible_range(
+                        &super::BlockImeCompositionOwner::BlockText,
+                        range.clone(),
+                    ) == selected_range
+            });
+
         let (selection_quads, cursor_quad) =
             if (focused || editor_selection_range.is_some()) && !lines.is_empty() {
                 if is_placeholder {
@@ -434,6 +444,8 @@ impl Element for BlockTextElement {
                         vec![],
                         caret_bounds.map(|bounds| fill(bounds, cursor_color)),
                     )
+                } else if selection_matches_active_find {
+                    (vec![], None)
                 } else {
                     let segments = if resident_source {
                         visible_selection_bounds(
@@ -464,6 +476,91 @@ impl Element for BlockTextElement {
             } else {
                 (vec![], None)
             };
+
+        // Compute find-match quads (ordinary matches + higher-emphasis active match).
+        // 大文档常驻源码按当前可见硬行二分裁剪，确保万级命中下每帧仍保持亚毫秒级绘制。
+        let mut find_match_quads = Vec::new();
+        if !input.find_match_ranges.is_empty() && !is_placeholder && !lines.is_empty() {
+            let match_bg = theme.colors.find_match_bg;
+            let active_bg = theme.colors.find_match_active_bg;
+            let mut active_border = active_bg;
+            active_border.a = (active_border.a * 1.9).clamp(0.65, 0.92);
+            let viewport_y = clip.top().max(px(0.0))..clip.bottom().min(viewport_bottom);
+            let (visible_byte_start, visible_byte_end) = if resident_source {
+                let start = visible_lines.first().map_or(0, |row| row.byte_start);
+                let end = visible_lines
+                    .last()
+                    .and_then(|row| lines.get(row.index).map(|line| row.byte_start + line.text.len()))
+                    .unwrap_or(0);
+                (start, end)
+            } else {
+                (0, display_text.len())
+            };
+            let start_index = if resident_source && !input.has_ime_composition() {
+                input
+                    .find_match_ranges
+                    .partition_point(|(range, _)| range.end <= visible_byte_start)
+            } else {
+                0
+            };
+            for (range, is_active) in &input.find_match_ranges[start_index..] {
+                if range.is_empty() {
+                    continue;
+                }
+                let visible_range = input.ime_visible_range(
+                    &super::BlockImeCompositionOwner::BlockText,
+                    range.clone(),
+                );
+                if visible_range.is_empty() {
+                    continue;
+                }
+                if resident_source && visible_range.start >= visible_byte_end {
+                    if !input.has_ime_composition() {
+                        break;
+                    }
+                    continue;
+                }
+                if resident_source && visible_range.end <= visible_byte_start {
+                    continue;
+                }
+                let segments = if resident_source {
+                    visible_selection_bounds(
+                        &lines,
+                        &visible_lines,
+                        text_bounds,
+                        line_height,
+                        visible_range,
+                        text_align,
+                        viewport_y.clone(),
+                    )
+                } else {
+                    range_segment_bounds(
+                        &lines,
+                        text_bounds,
+                        line_height,
+                        display_text.as_ref(),
+                        visible_range,
+                        text_align,
+                    )
+                };
+                for segment in segments {
+                    if *is_active {
+                        find_match_quads.push(PaintQuad {
+                            bounds: segment,
+                            corner_radii: Corners::all(px(2.5)),
+                            background: active_bg.into(),
+                            border_widths: Edges::all(px(1.0)),
+                            border_color: active_border,
+                            border_style: BorderStyle::Solid,
+                        });
+                    } else {
+                        let mut quad = fill(segment, match_bg);
+                        quad.corner_radii = Corners::all(px(2.0));
+                        find_match_quads.push(quad);
+                    }
+                }
+            }
+        }
 
         let active_source_line =
             (focused && input.is_source_raw_mode() && !is_placeholder && !lines.is_empty())
@@ -549,6 +646,7 @@ impl Element for BlockTextElement {
             active_source_line,
             cursor: cursor_quad,
             selection: selection_quads,
+            find_matches: find_match_quads,
             code_backgrounds: code_quads,
             line_height,
             hitbox,
@@ -621,6 +719,10 @@ impl Element for BlockTextElement {
 
         for selection in prepaint.selection.drain(..) {
             window.paint_quad(selection);
+        }
+
+        for find_match in prepaint.find_matches.drain(..) {
+            window.paint_quad(find_match);
         }
 
         let line_height = prepaint.line_height;

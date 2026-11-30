@@ -85,3 +85,22 @@ fn centered_columns_keep_the_existing_viewport_bounds() {
     );
     assert_eq!(centered_column_width(100.0, &dimensions), 52.0);
 }
+
+/// 透明媒体棋盘矩形严格匹配 ObjectFit::Contain 居中尺寸，不溢出留白边距。
+#[test]
+fn transparency_backdrop_contain_bounds_centers_image_without_spilling() {
+    use gpui::{Bounds, point, px, size};
+
+    let container = Bounds::new(point(px(10.0), px(20.0)), size(px(400.0), px(200.0)));
+    let square = crate::ui::transparency_backdrop::contain_bounds(container, (100, 100));
+    assert!((f32::from(square.origin.x) - 110.0).abs() < 0.01);
+    assert!((f32::from(square.origin.y) - 20.0).abs() < 0.01);
+    assert!((f32::from(square.size.width) - 200.0).abs() < 0.01);
+    assert!((f32::from(square.size.height) - 200.0).abs() < 0.01);
+
+    let wide = crate::ui::transparency_backdrop::contain_bounds(container, (800, 200));
+    assert!((f32::from(wide.origin.x) - 10.0).abs() < 0.01);
+    assert!((f32::from(wide.origin.y) - 70.0).abs() < 0.01);
+    assert!((f32::from(wide.size.width) - 400.0).abs() < 0.01);
+    assert!((f32::from(wide.size.height) - 100.0).abs() < 0.01);
+}

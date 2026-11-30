@@ -45,6 +45,7 @@ impl Block {
             selection_reversed: false,
             editor_selection_range: None,
             editor_selection_supports_inline_commands: false,
+            find_match_ranges: Vec::new(),
             marked_range: None,
             ime_composition: None,
             ime_awaiting_end: false,

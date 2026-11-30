@@ -67,6 +67,7 @@ pub struct PrepaintState {
     active_source_line: Option<PaintQuad>,
     cursor: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
+    find_matches: Vec<PaintQuad>,
     code_backgrounds: Vec<PaintQuad>,
     line_height: Pixels,
     hitbox: Hitbox,

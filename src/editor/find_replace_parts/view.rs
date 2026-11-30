@@ -161,7 +161,18 @@ impl Editor {
                         material.border
                     })
                     .bg(solid_material.background)
-                    .child(state.query.clone()),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|editor, _event, window, cx| {
+                            editor.focus_find_keyboard_target(
+                                FindKeyboardTarget::Query,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    // 水平 flex 容器内的 Entity<Block> 必须由 flex_1 + min_w(0) 承接确定宽度，避免退化为 1px 截断输入与占位符。
+                    .child(div().flex_1().min_w(px(0.0)).child(state.query.clone())),
             )
             .child(
                 div()
@@ -318,7 +329,22 @@ impl Editor {
                             },
                         )
                         .bg(solid_material.background)
-                        .child(state.replacement.clone()),
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|editor, _event, window, cx| {
+                                editor.focus_find_keyboard_target(
+                                    FindKeyboardTarget::Replacement,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(state.replacement.clone()),
+                        ),
                 )
                 .child(compact_button(
                     "document-replace-current",

@@ -203,6 +203,8 @@ pub struct Block {
     pub selection_reversed: bool,
     pub(crate) editor_selection_range: Option<Range<usize>>,
     pub(crate) editor_selection_supports_inline_commands: bool,
+    /// Lookup highlight ranges in block display-text coordinates: `(range, is_active)`.
+    pub(crate) find_match_ranges: Vec<(Range<usize>, bool)>,
     pub marked_range: Option<Range<usize>>,
     /// 预编辑属于当前输入目标，不能进入正文记录或共享撤销历史。
     pub(crate) ime_composition: Option<super::input::BlockImeComposition>,

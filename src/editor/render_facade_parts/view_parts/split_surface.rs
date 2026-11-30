@@ -20,7 +20,7 @@ impl Editor {
         let ratio = clamped_split_pane_ratio(self.split_pane_ratio, available_width);
         let preview_width = available_width * (1.0 - ratio);
         let preview = self
-            .render_split_preview_pane(theme, preview_width, viewport_height, cx)
+            .render_split_preview_pane(theme, preview_width, viewport_height, window, cx)
             .unwrap_or_else(|| div().flex_1().into_any_element());
         let divider_editor = cx.entity().downgrade();
         let divider_focused = self.split_divider_focus_handle.is_focused(window);

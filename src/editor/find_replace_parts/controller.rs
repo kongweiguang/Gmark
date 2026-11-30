@@ -155,6 +155,7 @@ impl Editor {
         let Some(state) = self.find_panel.take() else {
             return;
         };
+        self.sync_find_match_highlights(cx);
         let restore = state.restore_focus;
         if let Some(snapshot) = state.view_state_before_expand {
             self.ensure_markdown_view_state();
@@ -455,6 +456,7 @@ impl Editor {
             &UndoSelectionSnapshot::from_range(range, false),
             cx,
         );
+        self.sync_find_match_highlights(cx);
         self.pending_focus = None;
         self.pending_scroll_active_block_into_view = true;
         self.pending_scroll_recheck_after_layout = true;
@@ -703,5 +705,187 @@ impl Editor {
             state.query.read(cx).focus_handle.focus(window);
         }
         cx.notify();
+    }
+
+    /// 将当前查找命中集合投影到已挂载块（含普通命中与当前活跃命中），供渲染层用独立语义色绘制。
+    ///
+    /// 关闭查找面板、清空查询或版本未对齐时统一清空块内范围，避免残留过期高亮；
+    /// 大文档虚拟表面仅映射当前已挂载区域，保持滚动与查找开销有界。
+    pub(in crate::editor) fn sync_find_match_highlights(&self, cx: &mut Context<Self>) {
+        let mut all_blocks: Vec<Entity<Block>> = self
+            .document
+            .flatten_visible_blocks()
+            .into_iter()
+            .map(|visible| visible.entity)
+            .collect();
+        all_blocks.extend(self.table_cells.values().map(|binding| binding.cell.clone()));
+        if let Some(preview) = self.split_preview.as_ref() {
+            all_blocks.extend(
+                preview
+                    .document
+                    .flatten_visible_blocks()
+                    .into_iter()
+                    .map(|visible| visible.entity),
+            );
+            all_blocks.extend(
+                preview
+                    .table_cells
+                    .values()
+                    .map(|binding| binding.cell.clone()),
+            );
+        }
+
+        let Some(state) = self.find_panel.as_ref().filter(|state| {
+            state.revision == self.source_document.revision() && !state.matches.is_empty()
+        }) else {
+            for entity in all_blocks {
+                entity.update(cx, |block, cx| {
+                    if !block.find_match_ranges.is_empty() {
+                        block.find_match_ranges.clear();
+                        cx.notify();
+                    }
+                });
+            }
+            return;
+        };
+
+        let mut projected: std::collections::HashMap<EntityId, Vec<(Range<usize>, bool)>> =
+            std::collections::HashMap::new();
+        let matches = &state.matches;
+        let active_index = state.selected;
+
+        match self.view_mode {
+            ViewMode::Source | ViewMode::Split => {
+                if let Some(root) = self.document.root_blocks().first() {
+                    let text_len = root.read(cx).display_text().len();
+                    let ranges = matches
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, range)| {
+                            let start = range.start.min(text_len);
+                            let end = range.end.min(text_len);
+                            (start < end).then_some((start..end, index == active_index))
+                        })
+                        .collect::<Vec<_>>();
+                    if !ranges.is_empty() {
+                        projected.insert(root.entity_id(), ranges);
+                    }
+                }
+                if self.view_mode == ViewMode::Split
+                    && let Some(preview) = self.split_preview.as_ref()
+                    && preview.revision == state.revision
+                {
+                    let split_mappings = if let Some(surface) = preview.virtual_surface.as_ref() {
+                        let mut mappings = Vec::new();
+                        for (span, roots) in surface.mounted_regions() {
+                            mappings.extend(self.build_source_target_mappings_for_roots(
+                                roots,
+                                span.start,
+                                cx,
+                            ));
+                        }
+                        mappings
+                    } else {
+                        self.build_source_target_mappings_for_roots(
+                            preview.document.root_blocks(),
+                            0,
+                            cx,
+                        )
+                    };
+                    project_find_matches_to_mappings(
+                        matches,
+                        active_index,
+                        &split_mappings,
+                        &mut projected,
+                        cx,
+                    );
+                }
+            }
+            ViewMode::Rendered | ViewMode::Preview => {
+                let mappings = if let Some(surface) = self.virtual_surface.as_ref() {
+                    let mut mappings = Vec::new();
+                    for (span, roots) in surface.mounted_regions() {
+                        mappings.extend(self.build_source_target_mappings_for_roots(
+                            roots,
+                            span.start,
+                            cx,
+                        ));
+                    }
+                    mappings
+                } else {
+                    self.build_source_target_mappings(cx)
+                };
+                project_find_matches_to_mappings(
+                    matches,
+                    active_index,
+                    &mappings,
+                    &mut projected,
+                    cx,
+                );
+            }
+        }
+
+        for entity in all_blocks {
+            let next = projected.remove(&entity.entity_id()).unwrap_or_default();
+            entity.update(cx, |block, cx| {
+                if block.find_match_ranges != next {
+                    block.find_match_ranges = next;
+                    cx.notify();
+                }
+            });
+        }
+    }
+}
+
+/// 将有序源码查找命中集合按 `SourceTargetMapping` 二分投影到各块显示坐标，区分普通命中与活跃命中。
+fn project_find_matches_to_mappings(
+    matches: &[Range<usize>],
+    active_index: usize,
+    mappings: &[super::super::SourceTargetMapping],
+    projected: &mut std::collections::HashMap<EntityId, Vec<(Range<usize>, bool)>>,
+    cx: &App,
+) {
+    if matches.is_empty() {
+        return;
+    }
+    for mapping in mappings {
+        let span = &mapping.full_source_range;
+        if span.is_empty() || mapping.source_to_content.is_empty() {
+            continue;
+        }
+        let first = matches.partition_point(|range| range.end <= span.start);
+        if first >= matches.len() {
+            continue;
+        }
+        let block = mapping.entity.read(cx);
+        let max_local = mapping.source_to_content.len().saturating_sub(1);
+        let mut ranges = Vec::new();
+        for (offset, range) in matches[first..].iter().enumerate() {
+            if range.start >= span.end {
+                break;
+            }
+            let local_start = range.start.saturating_sub(span.start).min(max_local);
+            let local_end = range
+                .end
+                .min(span.end)
+                .saturating_sub(span.start)
+                .min(max_local);
+            if local_start >= local_end {
+                continue;
+            }
+            let content_start = mapping.source_to_content[local_start];
+            let content_end = mapping.source_to_content[local_end];
+            let visible_start = block.markdown_offset_to_current_offset(content_start);
+            let visible_end = block.markdown_offset_to_current_offset(content_end);
+            if visible_start < visible_end {
+                ranges.push((visible_start..visible_end, first + offset == active_index));
+            }
+        }
+        if !ranges.is_empty() {
+            projected
+                .entry(mapping.entity.entity_id())
+                .or_default()
+                .extend(ranges);
+        }
     }
 }

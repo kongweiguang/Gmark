@@ -13,6 +13,7 @@ pub(super) struct JsonGraphPalette {
     pub(super) muted: Hsla,
     pub(super) accent: Hsla,
     pub(super) search: Hsla,
+    pub(super) search_bg: Hsla,
     pub(super) grid: Hsla,
     pub(super) edge: Hsla,
     branches: [Hsla; 6],
@@ -24,6 +25,8 @@ pub(super) struct JsonGraphPalette {
 
 impl JsonGraphPalette {
     pub(super) fn from_theme(colors: &ThemeColors) -> Self {
+        let mut search = colors.find_match_active_bg;
+        search.a = 1.0;
         Self {
             // Graph cards are dense data content: keep the canvas and rows solid,
             // while the controls/inspector layers provide the elevated material.
@@ -32,7 +35,8 @@ impl JsonGraphPalette {
             text: colors.workbench.text_primary,
             muted: colors.workbench.text_tertiary,
             accent: colors.workbench.accent,
-            search: colors.code_syntax_constant,
+            search,
+            search_bg: colors.find_match_bg,
             grid: colors.workbench.border_subtle.opacity(0.22),
             edge: colors.workbench.border_subtle.opacity(0.7),
             branches: [

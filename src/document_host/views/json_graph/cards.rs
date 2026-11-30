@@ -189,7 +189,7 @@ fn render_json_graph_card(
                 .justify_between()
                 .rounded_t(px(9.0 * context.zoom.max(0.75)))
                 .bg(if matches_query && !selected {
-                    context.palette.search.opacity(0.13)
+                    context.palette.search_bg
                 } else {
                     branch_color.opacity(0.18)
                 })

@@ -54,7 +54,7 @@ impl Editor {
             return self.render_file_open_failure(&theme, &strings, cx);
         }
         if self.is_svg_document() && self.view_mode == super::ViewMode::Preview {
-            return self.render_svg_document_preview(&theme, &strings, false, cx);
+            return self.render_svg_document_preview(&theme, &strings, false, window, cx);
         }
 
         let d = &theme.dimensions;

@@ -117,6 +117,9 @@ impl Editor {
             self.set_projection_read_only(true, cx);
         }
         self.sync_cross_block_selection_visuals_for_surface(SelectionSurface::Main, cx);
+        if self.find_panel.is_some() {
+            self.sync_find_match_highlights(cx);
+        }
         self.apply_pending_virtual_footnote_focus(cx);
         self.apply_pending_virtual_footnote_backref_focus(cx);
         true

@@ -425,3 +425,99 @@ async fn find_prefills_live_selection_without_markdown_delimiters(cx: &mut TestA
         );
     });
 }
+
+/// 查找结果同步到所有已挂载块并区分活跃命中与普通命中，导航后切换活跃项，关闭面板后全部清空。
+#[gpui::test]
+async fn find_highlights_all_matches_distinguishes_active_and_clears_on_close(
+    cx: &mut TestAppContext,
+) {
+    init_find_surface_app(cx);
+    let (editor, visual) = cx.add_window_view(|_window, cx| {
+        Editor::from_markdown(
+            cx,
+            "alpha first alpha\n\nsecond alpha paragraph".to_owned(),
+            None,
+        )
+    });
+
+    editor.update_in(visual, |editor, window, cx| {
+        editor.open_find_panel(false, window, cx);
+    });
+    visual.update(|window, cx| window.draw(cx).clear());
+    let input_bounds = visual.debug_bounds("document-find-input");
+    editor.read_with(visual, |editor, cx| {
+        let query = &editor.find_panel.as_ref().expect("Find panel").query;
+        let q = query.read(cx);
+        assert!(
+            q.last_bounds
+                .is_some_and(|b| f32::from(b.size.width) > 20.0 && f32::from(b.size.height) > 5.0),
+            "Find query BlockTextElement must have non-zero visible bounds! input_bounds={input_bounds:?}, last_bounds={:?}, has_layout={}, placeholder={:?}",
+            q.last_bounds,
+            q.last_layout.is_some(),
+            q.input_placeholder(),
+        );
+    });
+    editor.update_in(visual, |editor, _window, cx| {
+        let query = editor
+            .find_panel
+            .as_ref()
+            .expect("Find panel")
+            .query
+            .clone();
+        query.update(cx, |input, cx| {
+            input.replace_text_in_visible_range(0..0, "alpha", None, false, cx);
+        });
+    });
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(45));
+    visual.run_until_parked();
+
+    editor.read_with(visual, |editor, cx| {
+        let blocks = editor.document.visible_blocks();
+        assert_eq!(blocks.len(), 2);
+        let first_block = blocks[0].entity.read(cx);
+        let second_block = blocks[1].entity.read(cx);
+        assert_eq!(first_block.find_match_ranges.len(), 2);
+        assert_eq!(second_block.find_match_ranges.len(), 1);
+        let active_count = first_block
+            .find_match_ranges
+            .iter()
+            .chain(second_block.find_match_ranges.iter())
+            .filter(|(_, is_active)| *is_active)
+            .count();
+        assert_eq!(active_count, 1, "exactly one match must be marked active");
+        assert!(first_block.find_match_ranges[0].1);
+        assert!(!first_block.find_match_ranges[1].1);
+        assert!(!second_block.find_match_ranges[0].1);
+    });
+
+    editor.update_in(visual, |editor, window, cx| {
+        editor.navigate_find_match(1, window, cx);
+        editor.navigate_find_match(1, window, cx);
+    });
+    visual.run_until_parked();
+
+    editor.read_with(visual, |editor, cx| {
+        let blocks = editor.document.visible_blocks();
+        let first_block = blocks[0].entity.read(cx);
+        let second_block = blocks[1].entity.read(cx);
+        assert!(!first_block.find_match_ranges[0].1);
+        assert!(first_block.find_match_ranges[1].1);
+        assert!(!second_block.find_match_ranges[0].1);
+    });
+
+    editor.update_in(visual, |editor, window, cx| {
+        editor.close_find_panel(window, cx);
+    });
+    visual.run_until_parked();
+
+    editor.read_with(visual, |editor, cx| {
+        for visible in editor.document.visible_blocks() {
+            assert!(
+                visible.entity.read(cx).find_match_ranges.is_empty(),
+                "closing Find must clear all block find-match highlights"
+            );
+        }
+    });
+}

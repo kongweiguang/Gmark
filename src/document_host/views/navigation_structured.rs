@@ -216,43 +216,52 @@ impl DocumentHost {
         self.preview_lines.get(line).cloned().unwrap_or_default()
     }
 
-    pub(super) fn selected_search_range(&self, line: usize) -> Option<Range<usize>> {
-        let found = self.search_results.get(self.search_selected)?;
-        let document = self.document.as_ref()?;
-        if document.line_for_offset(found.range.start)? != line as u64 {
-            return None;
+    /// 将当前行窗口内的所有搜索命中投影到局部显示字节坐标，同时标记活跃命中项。
+    ///
+    /// 使用二分定位首个可能相交的命中，避免十万行文件或万级结果下每行线性扫描。
+    pub(super) fn search_match_ranges_for_line(&self, line: usize) -> Vec<(Range<usize>, bool)> {
+        if !self.search_visible || self.search_results.is_empty() {
+            return Vec::new();
         }
-        let window = self.line_window(line)?;
-        if found.range.start >= window.content_range.end
-            || found.range.end <= window.content_range.start
-        {
-            return None;
-        }
+        let Some(window) = self.line_window(line) else {
+            return Vec::new();
+        };
         let rendered = &window.text;
-        let start = usize::try_from(
-            found
-                .range
-                .start
-                .max(window.content_range.start)
-                .saturating_sub(window.content_range.start),
-        )
-        .ok()?;
-        let end = usize::try_from(
-            found
-                .range
-                .end
-                .min(window.content_range.end)
-                .saturating_sub(window.content_range.start),
-        )
-        .ok()?;
-        if start >= end
-            || end > rendered.len()
-            || !rendered.is_char_boundary(start)
-            || !rendered.is_char_boundary(end)
-        {
-            return None;
+        let first = self
+            .search_results
+            .partition_point(|found| found.range.end <= window.content_range.start);
+        let mut ranges = Vec::new();
+        for (offset, found) in self.search_results[first..].iter().enumerate() {
+            if found.range.start >= window.content_range.end {
+                break;
+            }
+            let Ok(start) = usize::try_from(
+                found
+                    .range
+                    .start
+                    .max(window.content_range.start)
+                    .saturating_sub(window.content_range.start),
+            ) else {
+                continue;
+            };
+            let Ok(end) = usize::try_from(
+                found
+                    .range
+                    .end
+                    .min(window.content_range.end)
+                    .saturating_sub(window.content_range.start),
+            ) else {
+                continue;
+            };
+            if start < end
+                && end <= rendered.len()
+                && rendered.is_char_boundary(start)
+                && rendered.is_char_boundary(end)
+            {
+                ranges.push((start..end, first + offset == self.search_selected));
+            }
         }
-        Some(start..end)
+        ranges
     }
 
     /// Routes row commands through the IME queue before handing navigation and editing to the Host.

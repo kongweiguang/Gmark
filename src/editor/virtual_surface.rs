@@ -104,6 +104,16 @@ impl VirtualSurfaceState {
         &self.mount_window
     }
 
+    /// 返回当前所有已挂载区域的规范源码范围与根块切片，供查找高亮投影按视口增量映射。
+    pub(in crate::editor) fn mounted_regions(
+        &self,
+    ) -> impl Iterator<Item = (Range<usize>, &[Entity<Block>])> {
+        self.mounted.iter().filter_map(|(&region, roots)| {
+            let span = self.region_index.source_range(region)?;
+            Some((span, roots.as_slice()))
+        })
+    }
+
     pub(super) fn reconcile_mounts(
         &mut self,
         target: VirtualMountWindow,

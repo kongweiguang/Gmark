@@ -312,14 +312,14 @@ impl Editor {
         let query_placeholder = strings.find_query_placeholder.clone();
         let query = cx.new(|cx| {
             let mut block = Block::with_record(cx, BlockRecord::paragraph(initial_query));
-            block.set_source_raw_mode();
+            block.set_compact_source_host();
             block.set_input_placeholder(query_placeholder);
             block
         });
         let replace_placeholder = strings.find_replace_placeholder.clone();
         let replacement = cx.new(|cx| {
             let mut block = Block::with_record(cx, BlockRecord::paragraph(String::new()));
-            block.set_source_raw_mode();
+            block.set_compact_source_host();
             block.set_input_placeholder(replace_placeholder);
             block
         });
@@ -424,6 +424,7 @@ impl Editor {
                 "查找内容超过 {} KiB 安全限制",
                 MAX_FIND_QUERY_BYTES / 1024
             ));
+            self.sync_find_match_highlights(cx);
             cx.notify();
             return;
         }
@@ -432,6 +433,7 @@ impl Editor {
             state.match_metadata.clear();
             state.selected = 0;
             state.truncated = false;
+            self.sync_find_match_highlights(cx);
             cx.notify();
             return;
         }
@@ -484,6 +486,7 @@ impl Editor {
                     editor.schedule_find(cx);
                     return;
                 }
+                editor.sync_find_match_highlights(cx);
                 cx.notify();
             });
         }));

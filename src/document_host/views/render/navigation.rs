@@ -98,7 +98,12 @@ impl DocumentHost {
                         .bg(input_material.background)
                         .border(px(1.0))
                         .border_color(input_material.border)
-                        .child(self.navigation_input.clone()),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(self.navigation_input.clone()),
+                        ),
                 )
                 .child(
                     div()

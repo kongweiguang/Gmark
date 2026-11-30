@@ -541,6 +541,9 @@ impl Editor {
         self.dismiss_contextual_overlays(cx);
         self.sync_table_axis_visuals(cx);
         self.refresh_stable_document_snapshot(cx);
+        if self.find_panel.is_some() {
+            self.schedule_find(cx);
+        }
         cx.notify();
     }
 

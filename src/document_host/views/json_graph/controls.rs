@@ -182,7 +182,12 @@ pub(super) fn render_json_graph_controls(
                 .size(px(13.0))
                 .text_color(colors.workbench.text_tertiary),
         )
-        .child(host.structured_filter_input.clone());
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(host.structured_filter_input.clone()),
+        );
     let search_count = (!context.query.is_empty()).then(|| {
         div()
             .id("json-graph-search-count")

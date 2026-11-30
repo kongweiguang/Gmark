@@ -30,11 +30,19 @@ pub(super) struct SvgPreviewCache {
     source: SvgPreviewSource,
 }
 
+#[derive(Clone)]
+struct SvgPreviewAsset {
+    image: Arc<RenderImage>,
+    width: u32,
+    height: u32,
+    has_transparency: bool,
+}
+
 enum SvgPreviewAssetLoader {}
 
 impl Asset for SvgPreviewAssetLoader {
     type Source = SvgPreviewSource;
-    type Output = std::result::Result<Arc<RenderImage>, Arc<anyhow::Error>>;
+    type Output = std::result::Result<Arc<SvgPreviewAsset>, Arc<anyhow::Error>>;
 
     // reason: GPUI 的 Asset trait 固定要求返回 impl Future；remove when: trait 接受 async fn 或该 lint 不再触发。
     #[allow(clippy::manual_async_fn)]
@@ -43,7 +51,7 @@ impl Asset for SvgPreviewAssetLoader {
         _cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         async move {
-            let result = (|| -> Result<Arc<RenderImage>> {
+            let result = (|| -> Result<Arc<SvgPreviewAsset>> {
                 let tree = super::svg_raster::parse_restricted_svg(&source.0)
                     .context("failed to parse SVG preview")?;
                 let size = tree.size();
@@ -59,7 +67,11 @@ impl Asset for SvgPreviewAssetLoader {
                 let mut buffer =
                     image::RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take())
                         .context("SVG renderer returned an invalid pixel buffer")?;
+                let mut has_transparency = false;
                 for pixel in buffer.as_flat_samples_mut().samples.chunks_exact_mut(4) {
+                    if pixel[3] < 255 {
+                        has_transparency = true;
+                    }
                     // tiny-skia 输出预乘 RGBA；GPUI RenderImage 接收非预乘 BGRA。
                     pixel.swap(0, 2);
                     if pixel[3] > 0 {
@@ -69,7 +81,12 @@ impl Asset for SvgPreviewAssetLoader {
                         }
                     }
                 }
-                Ok(Arc::new(RenderImage::new(smallvec![Frame::new(buffer)])))
+                Ok(Arc::new(SvgPreviewAsset {
+                    width: raster_size.width,
+                    height: raster_size.height,
+                    has_transparency,
+                    image: Arc::new(RenderImage::new(smallvec![Frame::new(buffer)])),
+                }))
             })();
             result.map_err(Arc::new)
         }
@@ -116,51 +133,66 @@ impl Editor {
         source
     }
 
+    /// 渲染独立或分屏 SVG 预览，当栅格化结果包含透明像素时自动叠加柔和棋盘底纹。
     pub(super) fn render_svg_document_preview(
         &mut self,
         theme: &Theme,
         strings: &I18nStrings,
         split: bool,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let source = self.current_svg_preview_source();
-        let asset_source = source.clone();
-        let fallback_theme = theme.clone();
-        let fallback_strings = strings.clone();
-        let loading_theme = theme.clone();
-        let loading_strings = strings.clone();
-        let image = img(move |window: &mut Window, cx: &mut App| {
-            window
-                .use_asset::<SvgPreviewAssetLoader>(&asset_source, cx)
-                .map(|result| result.map_err(ImageCacheError::Other))
-        })
-        .id(if split {
+        let content_id = if split {
             "split-svg-preview-content"
         } else {
             "svg-preview-content"
-        })
-        .debug_selector(move || {
-            if split {
-                "split-svg-preview-content".to_owned()
-            } else {
-                "svg-preview-content".to_owned()
+        };
+        let asset = window.use_asset::<SvgPreviewAssetLoader>(&source, cx);
+        let content = match asset {
+            Some(Ok(asset)) => {
+                let c = &theme.colors;
+                let mut stage = div()
+                    .id(content_id)
+                    .debug_selector(move || content_id.to_owned())
+                    .relative()
+                    .w_full();
+                if asset.has_transparency {
+                    stage = stage.child(crate::ui::transparency_backdrop_canvas(
+                        c.media_backdrop_light,
+                        c.media_backdrop_dark,
+                        c.media_backdrop_border,
+                        Some((asset.width, asset.height)),
+                    ));
+                }
+                stage
+                    .child(
+                        img(Arc::clone(&asset.image))
+                            .w_full()
+                            .h_auto()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .into_any_element()
             }
-        })
-        .w_full()
-        .h_auto()
-        .object_fit(ObjectFit::Contain)
-        .with_loading(move || {
-            svg_preview_message(
-                loading_strings.image_loading_without_alt.clone(),
-                &loading_theme,
-            )
-        })
-        .with_fallback(move || {
-            svg_preview_message(
-                fallback_strings.file_open_failed_title.clone(),
-                &fallback_theme,
-            )
-        });
+            Some(Err(_)) => div()
+                .id(content_id)
+                .debug_selector(move || content_id.to_owned())
+                .w_full()
+                .child(svg_preview_message(
+                    strings.file_open_failed_title.clone(),
+                    theme,
+                ))
+                .into_any_element(),
+            None => div()
+                .id(content_id)
+                .debug_selector(move || content_id.to_owned())
+                .w_full()
+                .child(svg_preview_message(
+                    strings.image_loading_without_alt.clone(),
+                    theme,
+                ))
+                .into_any_element(),
+        };
 
         div()
             .id(if split {
@@ -188,7 +220,7 @@ impl Editor {
                     .w_full()
                     .max_w(px(if split { 1_200.0 } else { 1_600.0 }))
                     .min_w(px(1.0))
-                    .child(image),
+                    .child(content),
             )
             .into_any_element()
     }
