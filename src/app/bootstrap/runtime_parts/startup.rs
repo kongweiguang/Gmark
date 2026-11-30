@@ -454,7 +454,7 @@ pub(crate) fn run_app() {
         // while the GPUI globals are dropped wholesale on application exit.
         cx.set_global(crate::editor::markdown_view_state::SharedMarkdownViewState::default());
         cx.set_global(crate::editor::render_asset_manager::SharedRenderAssetManager::default());
-        VisualPreferencesManager::init(cx, preferences.visual_accessibility);
+        crate::ui::visual_preferences::init_platform(cx, preferences.visual_accessibility);
         config::EditorSettings::init_from_preferences(cx, &preferences);
         DocumentService::init(cx);
         net::install_http_client(cx);

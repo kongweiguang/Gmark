@@ -6,7 +6,13 @@
 use gmark_config::{AccessibilityOverride, VisualAccessibilityPreferences};
 use gpui::{BorrowAppContext, Fill, Styled, TestAppContext};
 
-use crate::ui::{theme::Theme, visual_preferences::VisualPreferencesManager};
+use crate::ui::{
+    theme::Theme,
+    visual_preferences::{
+        PlatformSystemVisualPreferencesProvider, SystemVisualPreferencesProvider,
+        VisualPreferencesManager, init_platform,
+    },
+};
 
 /// BUG-09 根包集成回归：验证 `dialog_panel`、`dropdown_list` 与 `numeric_stepper` 已接入 `material()` 并清零旧 `c.dialog_*`。
 #[test]
@@ -135,6 +141,42 @@ async fn dialog_and_dropdown_helpers_respect_runtime_high_contrast(cx: &mut Test
                 .as_ref()
                 .is_none_or(|shadows| shadows.is_empty()),
             "dropdown_list must suppress shadow when high_contrast is active"
+        );
+    });
+}
+
+/// 根包启动回归：生产启动必须注入 `PlatformSystemVisualPreferencesProvider`，确保真实 OS 无障碍设置生效。
+#[gpui::test]
+async fn startup_wires_platform_visual_preferences_provider(cx: &mut TestAppContext) {
+    let startup_src = include_str!("../../src/app/bootstrap/runtime_parts/startup.rs");
+    assert!(
+        startup_src.contains("visual_preferences::init_platform("),
+        "startup.rs must initialize VisualPreferencesManager through init_platform()"
+    );
+    assert!(
+        !startup_src.contains("VisualPreferencesManager::init("),
+        "startup.rs must not call default VisualPreferencesManager::init() without platform provider"
+    );
+
+    let expected_system = crate::platform::visual_preferences::read_system_visual_preferences();
+    assert_eq!(
+        PlatformSystemVisualPreferencesProvider.read(),
+        expected_system
+    );
+
+    cx.update(|cx| {
+        let preferences = VisualAccessibilityPreferences::default();
+        init_platform(cx, preferences);
+        assert_eq!(
+            VisualPreferencesManager::resolved_in(cx),
+            preferences.resolve(expected_system)
+        );
+        cx.update_global::<VisualPreferencesManager, _>(|manager, _| {
+            let _ = manager.refresh_system();
+        });
+        assert_eq!(
+            VisualPreferencesManager::resolved_in(cx),
+            preferences.resolve(crate::platform::visual_preferences::read_system_visual_preferences())
         );
     });
 }
