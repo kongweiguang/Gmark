@@ -3,7 +3,6 @@
 use super::*;
 use std::sync::Arc;
 
-#[cfg(test)]
 use gmark_config::read_app_preferences;
 use gpui::{App, Global, WindowAppearance};
 
@@ -43,7 +42,9 @@ pub struct ThemePreference {
 }
 
 impl ThemePreference {
-    pub(crate) const fn new(appearance: ThemeAppearance, palette: ThemePalette) -> Self {
+    /// Creates a theme preference from explicit appearance and palette dimensions.
+    #[must_use]
+    pub const fn new(appearance: ThemeAppearance, palette: ThemePalette) -> Self {
         Self {
             appearance,
             palette,
@@ -52,8 +53,8 @@ impl ThemePreference {
 }
 
 /// Stable identifier for the concrete theme currently rendered by the app.
-#[cfg(test)]
-pub(crate) fn resolved_theme_id(
+#[must_use]
+pub fn resolved_theme_id(
     appearance: ThemeAppearance,
     palette: ThemePalette,
     platform: WindowAppearance,
@@ -144,7 +145,6 @@ impl Default for ThemeManager {
 
 impl ThemeManager {
     /// Installs the configured theme into GPUI's global state.
-    #[cfg(test)]
     pub fn init(cx: &mut App) {
         let preferences = read_app_preferences().unwrap_or_default();
         Self::init_with_preference(cx, preferences.theme_appearance, preferences.theme_palette);
@@ -157,26 +157,28 @@ impl ThemeManager {
         cx.set_global(manager);
     }
 
+    #[must_use]
     pub fn current(&self) -> &Theme {
         &self.current
     }
 
     /// Returns an `Arc` clone for hot render paths without copying theme tokens.
+    #[must_use]
     pub fn current_arc(&self) -> Arc<Theme> {
         self.current.clone()
     }
 
-    #[cfg(test)]
+    #[must_use]
     pub fn current_theme_id(&self) -> &str {
         &self.current_theme_id
     }
 
-    #[cfg(test)]
+    #[must_use]
     pub fn selected_appearance(&self) -> ThemeAppearance {
         self.selected_preference.appearance
     }
 
-    #[cfg(test)]
+    #[must_use]
     pub fn selected_palette(&self) -> ThemePalette {
         self.selected_preference.palette
     }

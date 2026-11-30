@@ -4201,6 +4201,7 @@ dependencies = [
  "gmark-paged-document",
  "gmark-recovery-codec",
  "gmark-source-tools",
+ "gmark-ui",
  "gmark-update-core",
  "gpui",
  "harper-core",
@@ -4448,6 +4449,25 @@ dependencies = [
  "tree-sitter-swift",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
+]
+
+[[package]]
+name = "gmark-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gmark-config",
+ "gmark-export",
+ "gmark-i18n",
+ "gmark-paged-document",
+ "gmark-source-tools",
+ "gpui",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]

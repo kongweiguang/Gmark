@@ -184,43 +184,21 @@ impl DialogTitleIcon {
 
 /// 标准对话框只共享视觉约束；状态切换和副作用仍由各业务模块绑定。
 pub(in crate::editor) fn modal_overlay(id: &'static str, theme: &Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme.colors.workbench.overlay_scrim)
+    gmark_ui::controls::dialog::modal_overlay(id, theme)
 }
 
+/// 弹窗主体统一经 `gmark_ui::controls::dialog_panel` 解析 `material(Elevated)`，响应高对比度与降透明。
 pub(in crate::editor) fn dialog_panel(
     id: &'static str,
     width: f32,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let c = &theme.colors;
-    let d = &theme.dimensions;
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .w(px(width))
-        .max_w(relative(0.92))
-        .max_h(relative(0.9))
-        .p(px(d.dialog_padding))
-        .flex()
-        .flex_col()
-        .gap(px(d.dialog_gap))
-        .bg(c.workbench.elevated_surface)
-        .border(px(d.dialog_border_width))
-        .border_color(c.workbench.border_subtle)
-        .rounded(px(d.dialog_radius))
-        .shadow_lg()
+    gmark_ui::controls::dialog::dialog_panel(
+        id,
+        width,
+        theme,
+        VisualPreferencesManager::thread_current(),
+    )
 }
 
 pub(in crate::editor) fn dialog_content(id: &'static str, theme: &Theme) -> Stateful<Div> {
@@ -302,6 +280,9 @@ pub(in crate::editor) fn dialog_body(label: String, theme: &Theme) -> Div {
 pub(in crate::editor) fn dialog_actions(theme: &Theme) -> Div {
     let c = &theme.colors;
     let d = &theme.dimensions;
+    let material = c
+        .workbench
+        .material(SurfaceKind::Solid, VisualPreferencesManager::thread_current());
     let top_padding = d.dialog_padding;
     div()
         .w_full()
@@ -318,7 +299,7 @@ pub(in crate::editor) fn dialog_actions(theme: &Theme) -> Div {
         .pt(px(top_padding))
         .mb(px(top_padding + d.dialog_border_width))
         .border_t(px(d.dialog_border_width))
-        .border_color(c.workbench.border_subtle)
+        .border_color(material.border)
 }
 
 /// 短固定正文不会像滚动正文一样压缩面板底部 padding，因此只让操作区预留顶部留白。
@@ -342,9 +323,12 @@ pub(in crate::editor) fn dialog_button(
     let c = &theme.colors;
     let d = &theme.dimensions;
     let t = &theme.typography;
+    let material = c
+        .workbench
+        .material(SurfaceKind::Solid, VisualPreferencesManager::thread_current());
     let (background, hover, text, bordered) = match kind {
         DialogButtonKind::Secondary => (
-            c.workbench.control_surface,
+            material.background,
             c.workbench.control_hover,
             c.workbench.text_primary,
             true,
@@ -373,7 +357,7 @@ pub(in crate::editor) fn dialog_button(
         .justify_center()
         .rounded(px((d.dialog_radius - 6.0).clamp(10.0, 12.0)))
         .border(px(if bordered { d.dialog_border_width } else { 0.0 }))
-        .border_color(c.workbench.border_subtle)
+        .border_color(material.border)
         .bg(background)
         .hover(move |this| this.bg(hover))
         .active(|this| this.opacity(0.92))

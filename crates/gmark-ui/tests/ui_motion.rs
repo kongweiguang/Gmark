@@ -1,8 +1,10 @@
 // @author kongweiguang
 
+//! Motion token and interruptible transition tests.
+
 use std::time::{Duration, Instant};
 
-use super::motion::{MotionOrigin, MotionPhase, MotionTokens, TransitionState};
+use gmark_ui::motion::{MotionOrigin, MotionPhase, MotionTokens, TransitionState};
 
 #[test]
 fn transition_retargets_from_the_live_presentation_value() {

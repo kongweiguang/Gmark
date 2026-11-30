@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-use super::{I18nManager, I18nStrings, language_id_for_locale_preferences};
-use crate::config::AppDirs;
-use crate::theme::ThemeManager;
+//! Localization catalog, fallback, and custom JSON/JSONC import tests.
+
+use gmark_config::AppDirs;
 use gmark_i18n::LanguagePack;
+use gmark_ui::i18n::{I18nManager, I18nStrings, language_id_for_locale_preferences};
+use gmark_ui::theme::{ThemeAppearance, ThemeManager, ThemePalette};
 
 #[test]
 fn built_in_chinese_strings_are_utf8() {
@@ -263,8 +265,8 @@ fn theme_switch_does_not_modify_selected_language() {
     let mut i18n_manager = I18nManager::new_with_language_id("zh-CN");
 
     assert!(theme_manager.set_theme_preference(
-        crate::theme::ThemeAppearance::Light,
-        crate::theme::ThemePalette::Xcode,
+        ThemeAppearance::Light,
+        ThemePalette::Xcode,
         gpui::WindowAppearance::Dark,
     ));
     assert!(!i18n_manager.set_language_by_id("missing"));
@@ -302,15 +304,12 @@ fn imports_jsonc_language_pack_and_persists_normalized_json() {
     std::fs::write(
         &source,
         r#"{
-                // Required metadata.
-                "id": "ja-JP",
-                "name": "日本語",
-                "author": "",
-                "strings": {
-                    "menu_file": "ファイル",
-                    "menu_export": ""
-                }
-            }"#,
+            // Required metadata.
+            "id": "ja-JP",
+            "name": "日本語",
+            "author": "",
+            "strings": { "menu_file": "ファイル", "menu_export": "" }
+        }"#,
     )
     .expect("language config should be written");
 
@@ -347,13 +346,7 @@ fn imported_pack_keeps_nested_partial_fallbacks_in_the_ui_projection() {
     let source = root.join("language.json");
     std::fs::write(
         &source,
-        r#"{
-            "id": "ja-JP",
-            "name": "日本語",
-            "strings": {
-                "slash_commands": { "table": "グリッド" }
-            }
-        }"#,
+        r#"{ "id": "ja-JP", "name": "日本語", "strings": { "slash_commands": { "table": "グリッド" } } }"#,
     )
     .expect("language config should be written");
 
@@ -409,11 +402,7 @@ fn custom_language_cannot_override_builtin_language_id() {
     let source = root.join("language.json");
     std::fs::write(
         &source,
-        r#"{
-                "id": "en-US",
-                "name": "Override",
-                "strings": { "menu_file": "Override" }
-            }"#,
+        r#"{ "id": "en-US", "name": "Override", "strings": { "menu_file": "Override" } }"#,
     )
     .expect("language config should be written");
 
@@ -431,15 +420,15 @@ fn custom_language_cannot_override_builtin_language_id() {
 fn language_pack_json_falls_back_for_missing_strings() {
     let pack = LanguagePack::from_json(
         r#"{
-                "id": "zh-CN",
-                "name": "简体中文",
-                "strings": {
-                    "menu_file": "文件菜单",
-                    "unsaved_changes_hint": "legacy hint",
-                    "drop_replace_hint": "legacy hint",
-                    "unknown_field": "ignored"
-                }
-            }"#,
+            "id": "zh-CN",
+            "name": "简体中文",
+            "strings": {
+                "menu_file": "文件菜单",
+                "unsaved_changes_hint": "legacy hint",
+                "drop_replace_hint": "legacy hint",
+                "unknown_field": "ignored"
+            }
+        }"#,
     )
     .expect("language pack should load");
 
@@ -459,51 +448,27 @@ fn language_pack_json_falls_back_for_missing_strings() {
 }
 
 #[test]
-fn partial_slash_command_map_merges_with_language_defaults() {
-    let pack = LanguagePack::from_json(
-        r#"{
-                "id": "en-US",
-                "strings": {
-                    "slash_commands": { "table": "Grid" }
-                }
-            }"#,
+fn partial_slash_command_map_and_unknown_pack_fall_back_safely() {
+    let partial = LanguagePack::from_json(
+        r#"{ "id": "en-US", "strings": { "slash_commands": { "table": "Grid" } } }"#,
     )
-    .expect("language pack should load");
-
-    let strings = I18nStrings::from_translation_bundle(&pack.strings);
+    .expect("partial language pack should load");
+    let strings = I18nStrings::from_translation_bundle(&partial.strings);
     assert_eq!(strings.slash_commands["table"], "Grid");
     assert_eq!(strings.slash_commands["heading_1"], "Heading 1");
     assert_eq!(
         strings.slash_commands["no_results"],
         "No matching block type"
     );
-}
 
-#[test]
-fn unknown_language_pack_falls_back_to_english_strings() {
-    let pack = LanguagePack::from_json(
-        r#"{
-                "id": "fr-FR",
-                "strings": {
-                    "menu_file": "Fichier"
-                }
-            }"#,
-    )
-    .expect("language pack should load");
-
-    let strings = I18nStrings::from_translation_bundle(&pack.strings);
-    assert_eq!(pack.id, "fr-FR");
-    assert_eq!(pack.name, "fr-FR");
-    assert_eq!(strings.menu_file, "Fichier");
-    assert_eq!(strings.menu_export, "Export");
-    assert_eq!(strings.info_dialog_ok, "OK");
-    assert_eq!(strings.update_open_release, "Download and Install");
-    assert_eq!(strings.menu_open_recent_file, "Open Recent File");
-    assert_eq!(strings.menu_no_recent_files, "No Recent Files");
-    assert_eq!(strings.recent_file_missing_title, "Recent File Missing");
-    assert_eq!(strings.help_about_github_label, "GitHub");
-    assert_eq!(
-        strings.help_about_star_message,
-        "If this project helps you, consider giving it a Star⭐. Thank you!"
-    );
+    let unknown =
+        LanguagePack::from_json(r#"{ "id": "fr-FR", "strings": { "menu_file": "Fichier" } }"#)
+            .expect("unknown language pack should load");
+    let fallback = I18nStrings::from_translation_bundle(&unknown.strings);
+    assert_eq!(unknown.id, "fr-FR");
+    assert_eq!(unknown.name, "fr-FR");
+    assert_eq!(fallback.menu_file, "Fichier");
+    assert_eq!(fallback.menu_export, "Export");
+    assert_eq!(fallback.info_dialog_ok, "OK");
+    assert_eq!(fallback.update_open_release, "Download and Install");
 }

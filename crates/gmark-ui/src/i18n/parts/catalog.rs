@@ -4,14 +4,13 @@
 
 use std::{path::Path, sync::Arc};
 
-use gmark_config::AppDirs;
-#[cfg(test)]
-use gmark_config::read_app_preferences;
+use gmark_config::{AppDirs, read_app_preferences};
 use gpui::{App, Global};
 use serde_json::{Map, Value};
 
 use super::super::I18nStrings;
 
+/// Global GPUI manager for localized UI strings and custom language packs.
 pub struct I18nManager {
     catalog: gmark_i18n::I18nCatalog,
     strings: Arc<I18nStrings>,
@@ -27,7 +26,6 @@ impl Default for I18nManager {
 
 impl I18nManager {
     /// Installs the configured UI language into GPUI's global state.
-    #[cfg(test)]
     pub fn init(cx: &mut App) {
         let language_id = read_app_preferences()
             .map(|preferences| preferences.default_language_id)
@@ -48,6 +46,7 @@ impl I18nManager {
     }
 
     /// Creates a manager with a supported built-in language or English fallback.
+    #[must_use]
     pub fn new_with_language_id(language_id: &str) -> Self {
         let catalog = gmark_i18n::I18nCatalog::new_with_language_id(language_id);
         let strings = Arc::new(I18nStrings::from_translation_bundle(catalog.strings()));
@@ -55,21 +54,25 @@ impl I18nManager {
     }
 
     /// Returns the currently selected language identifier.
+    #[must_use]
     pub fn current_language_id(&self) -> &str {
         self.catalog.current_language_id()
     }
 
-    /// Returns the strong UI projection used by existing GPUI render code.
+    /// Returns the strong UI projection used by GPUI render code.
+    #[must_use]
     pub fn strings(&self) -> &I18nStrings {
         &self.strings
     }
 
     /// Returns an O(1) snapshot for render paths that outlive a read borrow.
+    #[must_use]
     pub fn strings_arc(&self) -> Arc<I18nStrings> {
         self.strings.clone()
     }
 
     /// Returns built-in and imported UI languages in legacy menu order.
+    #[must_use]
     pub fn available_languages(&self) -> &[gmark_i18n::LanguageCatalogEntry] {
         self.catalog.available_languages()
     }
@@ -89,7 +92,8 @@ impl I18nManager {
         self.import_language_config_with_dirs(path, &dirs)
     }
 
-    pub(in crate::ui::i18n) fn import_language_config_with_dirs(
+    /// Imports and persists a custom language pack into explicit [`AppDirs`] for testing or custom roots.
+    pub fn import_language_config_with_dirs(
         &mut self,
         path: impl AsRef<Path>,
         dirs: &AppDirs,
@@ -121,10 +125,9 @@ impl I18nManager {
 }
 
 impl I18nStrings {
-    /// Projects a complete domain bundle onto the existing strongly typed UI API.
-    pub(in crate::ui::i18n) fn from_translation_bundle(
-        bundle: &gmark_i18n::TranslationBundle,
-    ) -> Self {
+    /// Projects a complete domain bundle onto the strongly typed UI API.
+    #[must_use]
+    pub fn from_translation_bundle(bundle: &gmark_i18n::TranslationBundle) -> Self {
         let mut values = Map::new();
         for (key, text) in bundle.scalars() {
             values.insert(key.clone(), Value::String(text.clone()));
@@ -145,18 +148,21 @@ impl I18nStrings {
     }
 
     /// Built-in Simplified Chinese strings, sourced from `gmark-i18n`.
+    #[must_use]
     pub fn zh_cn() -> Self {
         Self::for_language_id(gmark_i18n::BUILTIN_LANGUAGE_ZH_CN_ID)
             .expect("the built-in Chinese catalog must exist")
     }
 
     /// Built-in English strings, sourced from `gmark-i18n`.
+    #[must_use]
     pub fn en_us() -> Self {
         Self::for_language_id(gmark_i18n::BUILTIN_LANGUAGE_EN_US_ID)
             .expect("the built-in English catalog must exist")
     }
 
     /// Returns the typed projection of a built-in language.
+    #[must_use]
     pub fn for_language_id(language_id: &str) -> Option<Self> {
         match language_id {
             gmark_i18n::BUILTIN_LANGUAGE_ZH_CN_ID | gmark_i18n::BUILTIN_LANGUAGE_EN_US_ID => {
@@ -168,6 +174,7 @@ impl I18nStrings {
     }
 
     /// Returns an owned large-document translation, preserving missing-key behavior.
+    #[must_use]
     pub fn large_document_text(&self, key: &str) -> String {
         self.large_document
             .get(key)
@@ -176,6 +183,7 @@ impl I18nStrings {
     }
 
     /// Returns an owned formula-palette translation, preserving missing-key behavior.
+    #[must_use]
     pub fn math_palette_text(&self, key: &str) -> String {
         self.math_palette
             .get(key)
@@ -184,6 +192,7 @@ impl I18nStrings {
     }
 
     /// Localizes a paged-document error for the current UI language.
+    #[must_use]
     pub fn large_document_error(&self, error: &gmark_paged_document::PagedDocumentError) -> String {
         use gmark_paged_document::PagedDocumentError;
 

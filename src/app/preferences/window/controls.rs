@@ -67,24 +67,12 @@ impl PreferencesWindow {
             }))
     }
 
-    /// 下拉列表是独立浮层，不能参与设置行布局，否则左侧标签会随列表高度跳动。
-    pub(super) fn dropdown_list(theme: &Theme) -> Div {
-        let workbench = &theme.colors.workbench;
-        let d = &theme.dimensions;
-        div()
-            .absolute()
-            .occlude()
-            .top(px(36.0))
-            .w(px(280.0))
-            .p(px(4.0))
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .rounded(px(10.0))
-            .border(px(d.dialog_border_width))
-            .border_color(workbench.border_subtle)
-            .bg(workbench.elevated_surface)
-            .shadow_lg()
+    /// 下拉列表是独立浮层，不能参与设置行布局，且必须经 `material(Elevated)` 解析材质。
+    pub(crate) fn dropdown_list(theme: &Theme) -> Div {
+        gmark_ui::controls::dropdown::dropdown_list(
+            theme,
+            crate::ui::visual_preferences::VisualPreferencesManager::thread_current(),
+        )
     }
 
     pub(super) fn dropdown_item(
@@ -457,7 +445,13 @@ impl PreferencesWindow {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
+        let visual_preferences =
+            crate::ui::visual_preferences::VisualPreferencesManager::resolved_in(cx);
+        let material = workbench.material(
+            crate::theme::workbench::SurfaceKind::Solid,
+            visual_preferences,
+        );
         let d = &theme.dimensions;
         let t = &theme.typography;
         let input_id = input.input_id();
@@ -482,17 +476,17 @@ impl PreferencesWindow {
                     .justify_center()
                     .rounded(px(d.menu_item_radius))
                     .border(px(d.dialog_border_width))
-                    .border_color(c.dialog_border)
-                    .bg(c.dialog_secondary_button_bg)
-                    .hover(|this| this.bg(c.dialog_secondary_button_hover))
-                    .focus(move |this| this.border_color(c.text_link))
+                    .border_color(material.border)
+                    .bg(material.background)
+                    .hover(|this| this.bg(workbench.control_hover))
+                    .focus(move |this| this.border_color(workbench.focus_ring))
                     .cursor_pointer()
-                    .text_color(c.dialog_secondary_button_text)
+                    .text_color(workbench.text_primary)
                     .child(
                         svg()
                             .path(icon)
                             .size(px(14.0))
-                            .text_color(c.dialog_secondary_button_text),
+                            .text_color(workbench.text_primary),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         pointer_focus_handle.focus(window);
@@ -529,15 +523,15 @@ impl PreferencesWindow {
                     .rounded(px(d.menu_item_radius))
                     .border(px(d.dialog_border_width))
                     .border_color(if input_is_valid {
-                        c.dialog_border
+                        material.border
                     } else {
-                        c.dialog_danger_button_bg
+                        workbench.danger
                     })
-                    .bg(c.dialog_surface)
+                    .bg(workbench.input_surface)
                     .px(px(7.0))
                     .cursor(CursorStyle::IBeam)
                     .text_size(px(t.dialog_body_size))
-                    .text_color(c.dialog_title)
+                    .text_color(workbench.text_primary)
                     .child(
                         div()
                             .flex_1()
@@ -549,7 +543,7 @@ impl PreferencesWindow {
                         div()
                             .flex_shrink_0()
                             .pl(px(3.0))
-                            .text_color(c.dialog_muted)
+                            .text_color(workbench.text_tertiary)
                             .child(unit)
                     }))
                     .on_click(move |_, window, _| input_focus_handle.focus(window)),
