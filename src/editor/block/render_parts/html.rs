@@ -222,13 +222,13 @@ impl Block {
 
         let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
         let available_width = available_width.max(1.0);
-        let theme_mode = MermaidThemeMode::from_theme(theme);
+        let palette = MermaidThemePalette::from_theme(theme);
         let key = preview_key(
             &raw,
             (
                 available_width.to_bits(),
                 viewport_width.to_bits(),
-                theme_mode,
+                palette,
             ),
         );
         if self.mermaid_preview_key != Some(key) {
@@ -246,11 +246,11 @@ impl Block {
                             parse_mermaid_fence_source(&source)
                                 .ok_or_else(|| "invalid Mermaid fence source".to_owned())
                                 .and_then(|parsed| {
-                                    render_mermaid_svg_for_display(
+                                    render_mermaid_svg_for_display_with_palette(
                                         &parsed,
                                         available_width,
                                         viewport_width,
-                                        theme_mode,
+                                        palette,
                                     )
                                     .map_err(|error| error.to_string())
                                 })

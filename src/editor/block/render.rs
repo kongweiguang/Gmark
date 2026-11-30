@@ -19,12 +19,12 @@ use super::{
     ImageRuntime, MermaidViewMode,
 };
 use crate::components::{
-    HtmlCssColor, HtmlDocument, HtmlNode, HtmlNodeKind, InlineScript, MermaidThemeMode,
+    HtmlCssColor, HtmlDocument, HtmlNode, HtmlNodeKind, InlineScript, MermaidThemePalette,
     TableAxisHighlight, TableAxisKind, TableAxisMarker, TableCellInlineImageSegment,
     TableColumnLayout, attr_value, display_math_font_size, inline_math_font_size,
     parse_display_math_source, parse_html_image_block, parse_mermaid_fence_source,
     parse_table_cell_inline_images, render_display_math_svg, render_inline_math_svg,
-    render_mermaid_svg_for_display, resolve_image_source, style_for_node,
+    render_mermaid_svg_for_display_with_palette, resolve_image_source, style_for_node,
 };
 use crate::i18n::{I18nManager, I18nStrings};
 use crate::theme::{Theme, ThemeDimensions, ThemeManager};

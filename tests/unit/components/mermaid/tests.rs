@@ -159,11 +159,13 @@ fn display_cache_key_changes_with_theme() {
 
 #[test]
 fn dark_renderer_uses_dark_mermaid_palette() {
+    let palette = MermaidThemePalette::from_mode(MermaidThemeMode::Dark);
     let svg = render_mermaid_raw_with_theme("flowchart LR\nA --> B", MermaidThemeMode::Dark)
         .expect("dark Mermaid SVG");
 
-    assert!(svg.contains("#1f2020") || svg.contains("#333333"));
-    assert!(svg.contains("#e0dfdf") || svg.contains("#ccc"));
+    assert!(svg.contains(&theme::rgb_to_hex(palette.node_fill)));
+    assert!(svg.contains(&theme::rgb_to_hex(palette.text_color)));
+    assert!(!svg.contains("#333333"));
 }
 
 #[test]
@@ -424,4 +426,56 @@ fn display_scale_change_reuses_base_cache_with_new_display_file() {
     remove_cache_file(&narrow.path);
     remove_cache_file(&wide.path);
     remove_cache_file(&base_path);
+}
+
+#[test]
+fn palette_derivation_distinguishes_same_polarity_themes_and_injects_colors() {
+    let paper_dark = MermaidThemePalette::from_theme(&crate::theme::Theme::paper_dark());
+    let obsidian_dark = MermaidThemePalette::from_theme(&crate::theme::Theme::obsidian_dark());
+    let paper_light = MermaidThemePalette::from_theme(&crate::theme::Theme::paper_light());
+    let claude_light = MermaidThemePalette::from_theme(&crate::theme::Theme::claude_light());
+
+    assert_ne!(paper_dark, obsidian_dark);
+    assert_ne!(paper_light, claude_light);
+
+    let source = "flowchart LR\nA[Input] --> B[Output]";
+    assert_ne!(
+        mermaid_themed_cache_key(source, paper_dark),
+        mermaid_themed_cache_key(source, obsidian_dark),
+        "same-polarity palettes must isolate cached Mermaid SVGs"
+    );
+    assert_ne!(
+        mermaid_display_cache_key(source, 1.0, paper_light),
+        mermaid_display_cache_key(source, 1.0, claude_light)
+    );
+
+    let dark_svg = render_mermaid_raw_with_palette(source, paper_dark).expect("paper dark svg");
+    assert!(
+        dark_svg.contains(&theme::rgb_to_hex(paper_dark.node_fill)),
+        "rendered dark SVG should carry the active theme's node fill"
+    );
+    assert!(
+        dark_svg.contains(&theme::rgb_to_hex(paper_dark.text_color)),
+        "rendered dark SVG should carry the active theme's text color"
+    );
+
+    // 深色饼图不得退回 mermaid-js 默认近黑切片 #0b0000。
+    let dark_renderer_theme = paper_dark.to_renderer_theme();
+    assert!(
+        dark_renderer_theme
+            .pie_colors
+            .iter()
+            .all(|color| color != "#0b0000"),
+        "dark pie palette should derive readable theme colors"
+    );
+}
+
+#[test]
+fn display_transparency_does_not_strip_node_rect_inside_group() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><g class="nodes"><rect x="10" y="10" width="80" height="30" fill="#262932"/></g></svg>"##;
+    let (scaled, _) = scale_mermaid_svg_for_display(svg, 1.0).expect("scaled svg");
+    assert!(
+        scaled.contains(r##"fill="#262932""##),
+        "node rect inside <g> must not be stripped as a canvas background"
+    );
 }

@@ -2,11 +2,22 @@
 
 use super::*;
 
+/// 只透明化紧跟 `<svg>` 根标签之后（尚未进入 `<g`/`<defs`/`<path`）的画布背景 `<rect`，
+/// 避免在无根背景矩形的 SVG 中误伤首个业务节点。
 pub(super) fn make_mermaid_display_background_transparent(svg: &str) -> anyhow::Result<String> {
     let (_, root_end) = svg_root_tag_range(svg)?;
-    let Some(rect_start) = svg[root_end..].find("<rect").map(|index| root_end + index) else {
+    let tail = &svg[root_end..];
+    let Some(rect_offset) = tail.find("<rect") else {
         return Ok(svg.to_string());
     };
+    let prefix_before_rect = &tail[..rect_offset];
+    if prefix_before_rect.contains("<g")
+        || prefix_before_rect.contains("<defs")
+        || prefix_before_rect.contains("<path")
+    {
+        return Ok(svg.to_string());
+    }
+    let rect_start = root_end + rect_offset;
     let Some(rect_end) = svg[rect_start..]
         .find('>')
         .map(|index| rect_start + index + 1)

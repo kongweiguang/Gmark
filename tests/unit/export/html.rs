@@ -236,8 +236,9 @@ fn dark_export_uses_dark_mermaid_palette() {
     )
     .expect("UTF-8 Mermaid SVG");
 
-    assert!(svg.contains("#1f2020") || svg.contains("#333333"));
-    assert!(svg.contains("#e0dfdf") || svg.contains("#ccc"));
+    assert!(svg.contains("#292a30"));
+    assert!(svg.contains("#ffffff"));
+    assert!(!svg.contains("#333333"));
 }
 
 #[test]

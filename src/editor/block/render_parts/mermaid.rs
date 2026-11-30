@@ -73,12 +73,22 @@ impl Block {
                     .items_center()
                     .justify_center()
                     .rounded(px(8.0))
-                    .bg(if active {
-                        wb.control_hover
+                    .border(px(1.0))
+                    .border_color(if active {
+                        wb.accent.opacity(0.65)
                     } else {
                         hsla(0.0, 0.0, 0.0, 0.0)
                     })
-                    .text_color(if active { wb.accent } else { wb.text_tertiary })
+                    .bg(if active {
+                        wb.accent_soft
+                    } else {
+                        hsla(0.0, 0.0, 0.0, 0.0)
+                    })
+                    .text_color(if active {
+                        wb.text_primary
+                    } else {
+                        wb.text_tertiary
+                    })
                     .opacity(if disabled { 0.45 } else { 1.0 })
                     .tooltip(move |_window, cx| crate::ui::ui_tooltip(tooltip.clone(), cx))
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -94,7 +104,7 @@ impl Block {
                             }))
                     })
                     .child(svg().path(icon).size(px(15.0)).text_color(if active {
-                        wb.accent
+                        wb.text_primary
                     } else {
                         wb.text_tertiary
                     }))
@@ -230,7 +240,7 @@ impl Block {
             .rounded(px(8.0))
             .cursor_pointer()
             .text_color(if self.mermaid_copy_feedback {
-                wb.accent
+                wb.success
             } else {
                 wb.text_tertiary
             })
@@ -245,7 +255,7 @@ impl Block {
             }))
             .child(svg().path(copy_icon).size(px(15.0)).text_color(
                 if self.mermaid_copy_feedback {
-                    wb.accent
+                    wb.success
                 } else {
                     wb.text_tertiary
                 },

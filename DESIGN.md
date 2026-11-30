@@ -58,7 +58,7 @@
 | **偏好设置 & 弹窗** | 偏好设置页、选项按钮、下拉列表、确认弹窗 | `workbench.material(Elevated/Solid)` + `workbench.accent` / `text_inverse` | 全部收口到 `workbench`，消除旧 `dialog_*` 双轨 |
 | **瞬态浮层** | Tooltip、命令面板、Slash 菜单、选中浮动栏、查找替换栏、右键菜单 | `workbench.material(Elevated/Glass)` | 统一边框、阴影与高对比度降级 |
 | **Markdown 渲染** | 标题、段落、行内代码、高亮、链接、列表、任务、引用、Callout、代码块、表格、脚注、HTML、注释 | `ThemeColors` 文档语义 Token | 内容主角、结构退后、语义不跨界借用 |
-| **源码与结构化视图** | 源码视图、JSON 图谱、LaTeX 公式、Mermaid、导出 HTML | `ThemeColors` + `workbench` | 源码当前行统一用 `active_line_bg`；导出同步核心文档 Token |
+| **源码与结构化视图** | 源码视图、JSON 图谱、LaTeX 公式、Mermaid、导出 HTML | `ThemeColors` + `workbench` | 源码当前行统一用 `active_line_bg`；Mermaid 按当前调色板派生 `MermaidThemePalette`（节点、边框、连线、标签底、子图、时序图便签、12 色饼图与 GitGraph），并进入缓存键与导出链路同步 |
 
 ---
 

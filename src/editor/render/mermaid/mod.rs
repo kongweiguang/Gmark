@@ -7,6 +7,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context as _, anyhow, bail};
 
@@ -19,15 +20,18 @@ const MERMAID_COMPLEX_TARGET_WIDTH_RATIO: f32 = 0.9;
 const MERMAID_SCALE_PER_EXTRA_LINE: f32 = 0.035;
 const MERMAID_MAX_SCALE: f32 = 1.75;
 // 任何会改变基础 SVG 几何或样式的渲染策略都必须升级此版本，避免沿用旧缓存。
-const MERMAID_RENDER_CACHE_VERSION: u8 = 6;
+const MERMAID_RENDER_CACHE_VERSION: u8 = 7;
 
 // Process-owned fallback cache used only when the persistent cache root is
 // unavailable. TempDir gives each process a unique location and owns its
 // lifecycle instead of sharing a durable temp path between launches.
 static PROCESS_MERMAID_CACHE: OnceLock<Result<tempfile::TempDir, String>> = OnceLock::new();
+static CACHE_TMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 mod flowchart;
 use flowchart::*;
+mod theme;
+pub(crate) use theme::MermaidThemePalette;
 
 /// Mermaid 的颜色模式必须进入缓存身份，避免切换应用主题后复用旧主题 SVG。
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -153,40 +157,57 @@ pub(crate) fn parse_mermaid_fence_source(raw: &str) -> Option<MermaidSource> {
     Some(MermaidSource { raw, body, info })
 }
 
+/// Render Mermaid source into a cached SVG sized for editor display using a
+/// concrete theme palette snapshot.
+pub(crate) fn render_mermaid_svg_for_display_with_palette(
+    source: &MermaidSource,
+    available_width: f32,
+    viewport_width: f32,
+    palette: MermaidThemePalette,
+) -> anyhow::Result<MermaidSvgRender> {
+    render_mermaid_svg_for_display_with(
+        source,
+        available_width,
+        viewport_width,
+        palette,
+        |body| render_mermaid_raw_with_palette(body, palette),
+    )
+}
+
 /// Render Mermaid source into a cached SVG sized for editor display.
+#[cfg(test)]
 pub(crate) fn render_mermaid_svg_for_display(
     source: &MermaidSource,
     available_width: f32,
     viewport_width: f32,
     theme_mode: MermaidThemeMode,
 ) -> anyhow::Result<MermaidSvgRender> {
-    let renderer = match theme_mode {
-        MermaidThemeMode::Light => render_mermaid_raw_light,
-        MermaidThemeMode::Dark => render_mermaid_raw_dark,
-    };
-    render_mermaid_svg_for_display_with(
+    render_mermaid_svg_for_display_with_palette(
         source,
         available_width,
         viewport_width,
-        theme_mode,
-        renderer,
+        MermaidThemePalette::from_mode(theme_mode),
     )
 }
 
-fn render_mermaid_svg_for_display_with(
+fn render_mermaid_svg_for_display_with<F, T>(
     source: &MermaidSource,
     available_width: f32,
     viewport_width: f32,
-    theme_mode: MermaidThemeMode,
-    renderer: MermaidRenderer,
-) -> anyhow::Result<MermaidSvgRender> {
+    theme_identity: T,
+    renderer: F,
+) -> anyhow::Result<MermaidSvgRender>
+where
+    F: Fn(&str) -> anyhow::Result<String>,
+    T: Copy + Hash,
+{
     let persistent_or_process = mermaid_cache_dir()?;
     match render_mermaid_svg_for_display_in_cache(
         source,
         available_width,
         viewport_width,
-        theme_mode,
-        renderer,
+        theme_identity,
+        &renderer,
         &persistent_or_process,
     ) {
         Ok(render) => Ok(render),
@@ -201,8 +222,8 @@ fn render_mermaid_svg_for_display_with(
                 source,
                 available_width,
                 viewport_width,
-                theme_mode,
-                renderer,
+                theme_identity,
+                &renderer,
                 &fallback,
             )
             .with_context(|| {
@@ -214,15 +235,19 @@ fn render_mermaid_svg_for_display_with(
     }
 }
 
-fn render_mermaid_svg_for_display_in_cache(
+fn render_mermaid_svg_for_display_in_cache<F, T>(
     source: &MermaidSource,
     available_width: f32,
     viewport_width: f32,
-    theme_mode: MermaidThemeMode,
-    renderer: MermaidRenderer,
+    theme_identity: T,
+    renderer: F,
     cache_dir: &Path,
-) -> anyhow::Result<MermaidSvgRender> {
-    let base_key = mermaid_themed_cache_key(&source.body, theme_mode);
+) -> anyhow::Result<MermaidSvgRender>
+where
+    F: Fn(&str) -> anyhow::Result<String>,
+    T: Copy + Hash,
+{
+    let base_key = mermaid_themed_cache_key(&source.body, theme_identity);
     let base_path = mermaid_cache_file_path_in(cache_dir, "base", &base_key)?;
     let base_svg = render_mermaid_to_svg_cached_with(&source.body, &base_path, renderer)?;
     let intrinsic = mermaid_svg_intrinsic_size(&base_svg)?;
@@ -234,7 +259,7 @@ fn render_mermaid_svg_for_display_in_cache(
         viewport_width,
     );
 
-    let display_key = mermaid_display_cache_key(&source.body, scale, theme_mode);
+    let display_key = mermaid_display_cache_key(&source.body, scale, theme_identity);
     let display_path = mermaid_cache_file_path_in(cache_dir, "display", &display_key)?;
     if display_path.exists() {
         let svg = fs::read_to_string(&display_path).with_context(|| {
@@ -255,7 +280,7 @@ fn render_mermaid_svg_for_display_in_cache(
     }
 
     let (svg, size) = scale_mermaid_svg_for_display(&base_svg, scale)?;
-    fs::write(&display_path, &svg).with_context(|| {
+    write_cache_file_atomic(&display_path, &svg).with_context(|| {
         format!(
             "failed to write Mermaid display SVG cache '{}'",
             display_path.display()
@@ -270,13 +295,14 @@ fn render_mermaid_svg_for_display_in_cache(
     })
 }
 
-type MermaidRenderer = fn(&str) -> anyhow::Result<String>;
-
-fn render_mermaid_to_svg_cached_with(
+fn render_mermaid_to_svg_cached_with<F>(
     source: &str,
     path: &Path,
-    renderer: MermaidRenderer,
-) -> anyhow::Result<String> {
+    renderer: F,
+) -> anyhow::Result<String>
+where
+    F: Fn(&str) -> anyhow::Result<String>,
+{
     if path.exists() {
         return fs::read_to_string(path).with_context(|| {
             format!("failed to read Mermaid base SVG cache '{}'", path.display())
@@ -284,7 +310,7 @@ fn render_mermaid_to_svg_cached_with(
     }
 
     let svg = renderer(source)?;
-    fs::write(path, &svg).with_context(|| {
+    write_cache_file_atomic(path, &svg).with_context(|| {
         format!(
             "failed to write Mermaid base SVG cache '{}'",
             path.display()
@@ -293,30 +319,50 @@ fn render_mermaid_to_svg_cached_with(
     Ok(svg)
 }
 
+/// 通过同目录临时文件 + 原子重命名落盘缓存，避免多窗格并发渲染同一图表时产生半写或文件锁冲突。
+fn write_cache_file_atomic(path: &Path, content: &str) -> anyhow::Result<()> {
+    let Some(parent) = path.parent() else {
+        fs::write(path, content)?;
+        return Ok(());
+    };
+    let seq = CACHE_TMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".tmp-{}-{seq}.svg", std::process::id()));
+    fs::write(&tmp_path, content)?;
+    match fs::rename(&tmp_path, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(&tmp_path);
+            if path.exists() {
+                Ok(())
+            } else {
+                Err(error.into())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 fn render_mermaid_raw(source: &str) -> anyhow::Result<String> {
     render_mermaid_raw_with_theme(source, MermaidThemeMode::Light)
 }
 
-fn render_mermaid_raw_light(source: &str) -> anyhow::Result<String> {
-    render_mermaid_raw_with_theme(source, MermaidThemeMode::Light)
-}
-
-fn render_mermaid_raw_dark(source: &str) -> anyhow::Result<String> {
-    render_mermaid_raw_with_theme(source, MermaidThemeMode::Dark)
-}
-
+#[cfg(test)]
 fn render_mermaid_raw_with_theme(
     source: &str,
     theme_mode: MermaidThemeMode,
+) -> anyhow::Result<String> {
+    render_mermaid_raw_with_palette(source, MermaidThemePalette::from_mode(theme_mode))
+}
+
+pub(crate) fn render_mermaid_raw_with_palette(
+    source: &str,
+    palette: MermaidThemePalette,
 ) -> anyhow::Result<String> {
     if !looks_like_supported_mermaid_source(source) {
         return Err(anyhow::anyhow!("unsupported Mermaid diagram"));
     }
     let mut options = mermaid_render_options(source);
-    if theme_mode == MermaidThemeMode::Dark {
-        options.theme = mermaid_rs_renderer::Theme::dark();
-    }
+    options.theme = palette.to_renderer_theme();
     let parsed = mermaid_rs_renderer::parse_mermaid_strict(source)
         .map_err(|err| anyhow::anyhow!("{err}"))?;
     let mut layout =
@@ -338,22 +384,22 @@ pub(crate) fn mermaid_cache_key(source: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-fn mermaid_themed_cache_key(source: &str, theme_mode: MermaidThemeMode) -> String {
+fn mermaid_themed_cache_key<T: Hash>(source: &str, theme_identity: T) -> String {
     let mut hasher = DefaultHasher::new();
     MERMAID_RENDER_CACHE_VERSION.hash(&mut hasher);
     mermaid_cache_key(source).hash(&mut hasher);
-    theme_mode.hash(&mut hasher);
+    theme_identity.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
 /// Stable cache key for editor display SVG content and scale.
-pub(crate) fn mermaid_display_cache_key(
+pub(crate) fn mermaid_display_cache_key<T: Hash>(
     source: &str,
     scale: f32,
-    theme_mode: MermaidThemeMode,
+    theme_identity: T,
 ) -> String {
     let mut hasher = DefaultHasher::new();
-    mermaid_themed_cache_key(source, theme_mode).hash(&mut hasher);
+    mermaid_themed_cache_key(source, theme_identity).hash(&mut hasher);
     scale.max(0.01).to_bits().hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
