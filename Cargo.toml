@@ -19,6 +19,7 @@ members = [
     "crates/gmark-export",
     "crates/gmark-fuzz-support",
     "crates/gmark-i18n",
+    "crates/gmark-infrastructure",
     "crates/gmark-json-graph",
     "crates/gmark-markdown",
     "crates/gmark-math-edit",
@@ -52,7 +53,9 @@ ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast
 encoding_rs = "0.8"
 futures = "0.3"
 gpui = "=0.2.2"
+harper-core = { version = "=2.5.0", default-features = false, features = ["concurrent"] }
 mermaid-rs-renderer = { version = "0.3.0", default-features = false }
+notify-debouncer-full = "0.7.0"
 pulldown-cmark = "0.13"
 ratex-layout = "0.1.9"
 ratex-parser = "0.1.9"
@@ -129,7 +132,7 @@ collapsible_if = "allow"
 collapsible_else_if = "allow"
 
 [features]
-updater-e2e = ["gmark-update-core/updater-e2e"]
+updater-e2e = ["gmark-infrastructure/updater-e2e", "gmark-update-core/updater-e2e"]
 default = [
     "code-highlight-core",
     "code-highlight-official",
@@ -142,12 +145,14 @@ code-highlight-core = [
     "dep:tree-sitter",
     "dep:tree-sitter-highlight",
     "gmark-export/code-highlight-core",
+    "gmark-infrastructure/code-highlight-core",
     "gmark-source-tools/code-highlight-core",
 ]
 html-native = [
     "dep:tree-sitter",
     "dep:tree-sitter-html",
     "gmark-export/html-native",
+    "gmark-infrastructure/html-native",
     "gmark-markdown/html-native",
     "native-html-render",
 ]
@@ -155,6 +160,7 @@ native-html-render = []
 code-highlight-official = [
     "code-highlight-core",
     "gmark-export/code-highlight-official",
+    "gmark-infrastructure/code-highlight-official",
     "gmark-source-tools/code-highlight-official",
     "dep:tree-sitter-rust",
     "dep:tree-sitter-javascript",
@@ -176,6 +182,7 @@ code-highlight-official = [
 code-highlight-config = [
     "code-highlight-core",
     "gmark-export/code-highlight-config",
+    "gmark-infrastructure/code-highlight-config",
     "gmark-source-tools/code-highlight-config",
     "dep:tree-sitter-yaml",
     "dep:tree-sitter-toml",
@@ -183,6 +190,7 @@ code-highlight-config = [
 code-highlight-extra = [
     "code-highlight-core",
     "gmark-export/code-highlight-extra",
+    "gmark-infrastructure/code-highlight-extra",
     "gmark-source-tools/code-highlight-extra",
 ]
 
@@ -196,6 +204,7 @@ gmark-document-runtime = { path = "crates/gmark-document-runtime" }
 gmark-config = { path = "crates/gmark-config" }
 gmark-export = { path = "crates/gmark-export", default-features = false }
 gmark-i18n = { path = "crates/gmark-i18n" }
+gmark-infrastructure = { path = "crates/gmark-infrastructure", default-features = false }
 gmark-json-graph = { path = "crates/gmark-json-graph" }
 gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-math-edit = { path = "crates/gmark-math-edit" }
@@ -234,8 +243,8 @@ ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-svg.workspace = true
 mermaid-rs-renderer.workspace = true
-notify-debouncer-full = "0.7.0"
-harper-core = { version = "=2.5.0", default-features = false, features = ["concurrent"] }
+notify-debouncer-full.workspace = true
+harper-core.workspace = true
 reqwest.workspace = true
 rayon = "1"
 regex.workspace = true

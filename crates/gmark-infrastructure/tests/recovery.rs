@@ -1,19 +1,19 @@
 // @author kongweiguang
 
-use super::*;
-use gmark_recovery_codec::RecordKind;
+mod recovery_common;
+
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-#[path = "document_runtime/recovery_fixtures.rs"]
-mod fixtures;
-
-use fixtures::{
+use gmark_infrastructure::recovery::{
+    RecoveryJournal, RecoveryReadStatus, RecoverySelection, load_recovery_documents, replay_journal,
+};
+use gmark_recovery_codec::RecordKind;
+use recovery_common::{
     BaseRecord, EditRecord, RecoveryFormatPatch, RecoveryLineEnding, append_record,
     crc_valid_frame_counts, default_source_format, encode_record, selection,
 };
-pub(crate) use fixtures::{fingerprint_contents, replay_journal};
 
 #[test]
 fn recovery_journal_preserves_source_anchor_affinity_and_direction() {
@@ -167,8 +167,6 @@ fn forced_process_termination_recovers_last_synced_record() {
     let temp = tempfile::tempdir().expect("create parent recovery directory");
     let current_test = std::env::current_exe().expect("resolve current test executable");
     let status = std::process::Command::new(current_test)
-        // Keep this robust when registry wiring moves the test module: the function name is
-        // unique within this binary, so the standard substring filter selects exactly one test.
         .arg("forced_process_termination_recovers_last_synced_record")
         .arg("--nocapture")
         .env(CHILD_DIR_ENV, temp.path())
@@ -283,10 +281,18 @@ fn unsupported_version_is_rejected_instead_of_misparsed() {
 }
 
 #[test]
-fn scan_quarantines_unreadable_versions_and_keeps_valid_sessions() {
+fn scan_quarantines_unreadable_versions_and_skips_suppressed_journals() {
     let temp = tempfile::tempdir().unwrap();
     let mut valid = RecoveryJournal::create(temp.path(), None, String::new()).unwrap();
     valid.record("valid", selection(5), "rendered").unwrap();
+
+    let mut suppressed = RecoveryJournal::create(temp.path(), None, String::new()).unwrap();
+    suppressed
+        .record("suppressed", selection(10), "rendered")
+        .unwrap();
+    let suppressed_marker = suppressed.path().with_extension("journal.suppressed");
+    fs::write(&suppressed_marker, b"gmark-recovery-suppressed-v1\n").unwrap();
+
     let invalid = temp.path().join("old.journal");
     let mut bytes = encode_record(
         RecordKind::Base,

@@ -20,7 +20,7 @@ use gmark_document_runtime::{
 use gmark_paged_document::{OpenProbe, OpenStrategy, PreparedUtf8Source, ProbeOptions};
 use gpui::{App, Global};
 
-use crate::editor::services::file_watch::start_file_watch;
+use gmark_infrastructure::file_watch::start_file_watch;
 
 use super::runtime::{
     build_controller, build_host_controller, display_encoding, file_key, map_registry_error,

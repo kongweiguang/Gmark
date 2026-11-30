@@ -1,10 +1,16 @@
 // @author kongweiguang
 
-use super::*;
+use std::cell::RefCell;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ed25519_dalek::{Signer as _, SigningKey};
+use gmark_infrastructure::net::update::{
+    RemoteFetchFailure, RemoteFetchFailureKind, UpdateCheckError, UpdateCheckResult,
+    UpdateInstallError, UpdateSource, check_latest_version_with, compare_signed_manifest,
+    copy_and_verify, current_artifact_key, verify_signed_manifest, verifying_key_from_base64,
+};
+use gmark_update_core::MAX_ENVELOPE_BYTES;
 use serde_json::{Value, json};
-use std::cell::RefCell;
 
 fn signing_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])

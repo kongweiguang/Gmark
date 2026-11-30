@@ -1,6 +1,8 @@
 // @author kongweiguang
 
-use super::{
+use std::io::{Cursor, Read as _};
+
+use gmark_infrastructure::net::{
     DEFAULT_ACCEPT_LANGUAGE, DEFAULT_CACHE_CONTROL, DEFAULT_IMAGE_ACCEPT,
     REMOTE_IMAGE_MAX_RESPONSE_BYTES, apply_missing_default_headers, default_image_request_headers,
     is_remote_image_source, read_limited_body,
@@ -9,7 +11,6 @@ use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CACHE_CONTROL, CONNECTION,
     CONTENT_LENGTH, COOKIE, HOST, HeaderMap, HeaderValue, PRAGMA, REFERER, USER_AGENT,
 };
-use std::io::Cursor;
 
 const TEST_USER_AGENT: &str = "gmarkTest/1.0";
 
@@ -106,6 +107,14 @@ fn response_body_limit_rejects_declared_oversize() {
         Cursor::new(Vec::<u8>::new()),
         Some(REMOTE_IMAGE_MAX_RESPONSE_BYTES as u64 + 1),
     );
+
+    assert!(result.is_err());
+}
+
+#[test]
+fn response_body_limit_rejects_streaming_oversize_without_content_length() {
+    let oversized = std::io::repeat(0x5a).take(REMOTE_IMAGE_MAX_RESPONSE_BYTES as u64 + 1);
+    let result = read_limited_body(oversized, None);
 
     assert!(result.is_err());
 }
