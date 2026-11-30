@@ -2,11 +2,11 @@
 
 use super::*;
 
-pub(crate) fn shortcut_definitions() -> &'static [ShortcutDefinition] {
+pub fn shortcut_definitions() -> &'static [ShortcutDefinition] {
     super::definitions::all()
 }
 
-pub(crate) fn normalize_shortcut_keys(keys: &[String]) -> Option<Vec<String>> {
+pub fn normalize_shortcut_keys(keys: &[String]) -> Option<Vec<String>> {
     let mut seen = BTreeSet::new();
     let mut normalized = Vec::new();
     for key in keys {
@@ -28,7 +28,7 @@ pub(crate) fn normalize_shortcut_keys(keys: &[String]) -> Option<Vec<String>> {
 /// helper is deliberately display-only: it parses each space-separated
 /// candidate and falls back to the original candidate when GPUI cannot parse
 /// it, so a malformed preference still has a readable representation.
-pub(crate) fn format_shortcut_for_display(raw: &str) -> String {
+pub fn format_shortcut_for_display(raw: &str) -> String {
     if raw.trim().is_empty() {
         return raw.to_owned();
     }
@@ -116,15 +116,11 @@ fn default_keys(definition: ShortcutDefinition) -> Vec<String> {
         .default_keys
         .current()
         .iter()
-        .map(|key| key.to_string())
+        .map(|key| (*key).to_string())
         .collect()
 }
 
 /// Legacy preference keys that should feed a modern shortcut definition.
-///
-/// Select-all used to be represented by separate source/rendered commands. The
-/// editor now cycles those behaviors through one action, so old preferences map
-/// forward to `select_all` instead of being silently discarded on load.
 fn legacy_shortcut_ids(definition: ShortcutDefinition) -> &'static [&'static str] {
     match definition.command {
         ShortcutCommand::SelectAll => LEGACY_SELECT_ALL_IDS,
@@ -158,7 +154,7 @@ fn shortcuts_conflict(
     left.context == right.context && left_keys.iter().any(|key| right_keys.contains(key))
 }
 
-pub(crate) fn normalize_shortcut_config(
+pub fn normalize_shortcut_config(
     config: &BTreeMap<String, Vec<String>>,
 ) -> BTreeMap<String, Vec<String>> {
     let mut effective: BTreeMap<&'static str, (bool, Vec<String>)> = BTreeMap::new();
@@ -210,7 +206,7 @@ pub(crate) fn normalize_shortcut_config(
         .collect()
 }
 
-pub(crate) fn resolved_shortcut_keys(
+pub fn resolved_shortcut_keys(
     config: &BTreeMap<String, Vec<String>>,
     command: ShortcutCommand,
 ) -> Vec<String> {
@@ -225,7 +221,7 @@ pub(crate) fn resolved_shortcut_keys(
         .unwrap_or_else(|| default_keys(*definition))
 }
 
-pub(crate) fn shortcut_conflict_for(
+pub fn shortcut_conflict_for(
     command: ShortcutCommand,
     proposed_keys: &[String],
     config: &BTreeMap<String, Vec<String>>,
@@ -376,7 +372,7 @@ fn key_binding_for(
     }
 }
 
-pub(crate) fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>) -> Vec<KeyBinding> {
+pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>) -> Vec<KeyBinding> {
     let normalized = normalize_shortcut_config(config);
     let mut bindings = Vec::new();
     for definition in shortcut_definitions() {
@@ -392,16 +388,15 @@ pub(crate) fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>) -> Ve
     bindings
 }
 
-pub(crate) fn install_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>) {
+pub fn install_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>) {
     cx.bind_keys(resolved_keybindings(config));
 }
 
 /// Register default key bindings for isolated GPUI tests.
-#[cfg(test)]
 pub(super) fn init(cx: &mut App) {
     install_keybindings(cx, &BTreeMap::new());
 }
 
-pub(crate) fn init_with_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>) {
+pub fn init_with_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>) {
     install_keybindings(cx, config);
 }

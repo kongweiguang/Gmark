@@ -26,6 +26,7 @@ members = [
     "crates/gmark-paged-document",
     "crates/gmark-recovery-codec",
     "crates/gmark-source-tools",
+    "crates/gmark-ui",
     "crates/gmark-update-core",
     "xtask",
 ]
@@ -62,6 +63,7 @@ ratex-parser = "0.1.9"
 ratex-svg = { version = "0.1.9", features = ["embed-fonts", "standalone"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "default-tls"] }
+schemars = "1"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -147,6 +149,7 @@ code-highlight-core = [
     "gmark-export/code-highlight-core",
     "gmark-infrastructure/code-highlight-core",
     "gmark-source-tools/code-highlight-core",
+    "gmark-ui/code-highlight-core",
 ]
 html-native = [
     "dep:tree-sitter",
@@ -162,6 +165,7 @@ code-highlight-official = [
     "gmark-export/code-highlight-official",
     "gmark-infrastructure/code-highlight-official",
     "gmark-source-tools/code-highlight-official",
+    "gmark-ui/code-highlight-official",
     "dep:tree-sitter-rust",
     "dep:tree-sitter-javascript",
     "dep:tree-sitter-typescript",
@@ -184,6 +188,7 @@ code-highlight-config = [
     "gmark-export/code-highlight-config",
     "gmark-infrastructure/code-highlight-config",
     "gmark-source-tools/code-highlight-config",
+    "gmark-ui/code-highlight-config",
     "dep:tree-sitter-yaml",
     "dep:tree-sitter-toml",
 ]
@@ -192,6 +197,7 @@ code-highlight-extra = [
     "gmark-export/code-highlight-extra",
     "gmark-infrastructure/code-highlight-extra",
     "gmark-source-tools/code-highlight-extra",
+    "gmark-ui/code-highlight-extra",
 ]
 
 [dependencies]
@@ -211,6 +217,7 @@ gmark-math-edit = { path = "crates/gmark-math-edit" }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
+gmark-ui = { path = "crates/gmark-ui", default-features = false }
 gmark-update-core = { path = "crates/gmark-update-core" }
 base64.workspace = true
 uuid.workspace = true
@@ -222,7 +229,7 @@ unicode_categories = "0.1.1"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-schemars = "1"
+schemars.workspace = true
 futures.workspace = true
 semver.workspace = true
 toml.workspace = true

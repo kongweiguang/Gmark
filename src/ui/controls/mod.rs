@@ -1,12 +1,9 @@
 // @author kongweiguang
 
-//! Shared UI controls and compact layout primitives.
+//! Thin root-package facade forwarding shared shell controls to `gmark_ui::controls`.
 
-mod layout;
-pub(crate) mod switch;
-mod tooltip;
+pub(crate) use gmark_ui::controls::{centered_column_ratio, centered_column_width, ui_tooltip};
 
-#[cfg(test)]
-pub(crate) use layout::centered_column_ratio;
-pub(crate) use layout::centered_column_width;
-pub(crate) use tooltip::ui_tooltip;
+pub(crate) mod switch {
+    pub(crate) use gmark_ui::controls::switch::Switch;
+}

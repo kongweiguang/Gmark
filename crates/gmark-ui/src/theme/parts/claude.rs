@@ -235,13 +235,14 @@ impl Theme {
     }
 
     /// Test-only compatibility aliases for the historical export fixtures.
+    /// Compatibility theme aliases used by fixtures and tests.
     /// They resolve to Xcode and are not part of the persisted theme model.
-    #[cfg(test)]
+    #[must_use]
     pub fn default_theme() -> Self {
         Self::xcode_dark()
     }
 
-    #[cfg(test)]
+    #[must_use]
     pub fn light_theme() -> Self {
         Self::xcode_light()
     }

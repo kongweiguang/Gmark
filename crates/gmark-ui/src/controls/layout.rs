@@ -2,10 +2,11 @@
 
 //! Content-column sizing shared by editor surfaces.
 
-use crate::ui::theme::ThemeDimensions;
+use crate::theme::ThemeDimensions;
 
 /// 根据视口宽度在全宽与聚焦阅读宽度之间线性插值。
-pub(crate) fn centered_column_ratio(viewport_width: f32, dimensions: &ThemeDimensions) -> f32 {
+#[must_use]
+pub fn centered_column_ratio(viewport_width: f32, dimensions: &ThemeDimensions) -> f32 {
     if viewport_width <= dimensions.centered_shrink_start {
         return 1.0;
     }
@@ -16,7 +17,8 @@ pub(crate) fn centered_column_ratio(viewport_width: f32, dimensions: &ThemeDimen
 }
 
 /// 计算编辑器、块内容与大文件源码面共享的内容列宽度。
-pub(crate) fn centered_column_width(viewport_width: f32, dimensions: &ThemeDimensions) -> f32 {
+#[must_use]
+pub fn centered_column_width(viewport_width: f32, dimensions: &ThemeDimensions) -> f32 {
     let available_content_width = (viewport_width - dimensions.editor_padding * 2.0).max(1.0);
     let centered_ratio = centered_column_ratio(viewport_width, dimensions);
     (available_content_width * centered_ratio)
