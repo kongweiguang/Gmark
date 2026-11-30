@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use crate::{DocumentViewId, ViewDescriptor};
+use crate::{DocumentViewId, FormatDescriptor, FormatId, ViewDescriptor};
 
 pub const MIB: u64 = 1024 * 1024;
 
@@ -11,6 +11,20 @@ pub enum DocumentFormat {
     Json,
     JsonLines,
     Delimited { delimiter: u8 },
+}
+
+impl DocumentFormat {
+    /// 将既有格式枚举桥接到开放 `FormatId`，确保未迁移调用方零破坏接入新格式契约。
+    pub const fn format_id(&self) -> FormatId {
+        match self {
+            Self::PlainText => FormatId::PLAIN_TEXT,
+            Self::Markdown => FormatId::MARKDOWN,
+            Self::Json => FormatId::JSON,
+            Self::JsonLines => FormatId::JSON_LINES,
+            Self::Delimited { delimiter: b'\t' } => FormatId::TSV,
+            Self::Delimited { .. } => FormatId::CSV,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +126,42 @@ pub struct OpenPolicyResolver;
 impl OpenPolicyResolver {
     pub fn resolve(self, policy: OpenPolicy, profile: &DocumentProfile) -> OpenPlan {
         policy.resolve(profile)
+    }
+
+    /// 按开放格式描述解析打开计划：不支持分页降级的格式始终保持 `Resident` 并使用自身默认视图，
+    /// 支持分页降级的格式沿用 `force_safe_source` 与 `max_resident_bytes` 边界切换到 `Paged` 源码视图。
+    pub fn resolve_for_format(
+        self,
+        policy: OpenPolicy,
+        profile: &DocumentProfile,
+        descriptor: &FormatDescriptor,
+    ) -> OpenPlan {
+        let limits = policy.effective_limits();
+        if descriptor.supports_paged_fallback {
+            let reason = if policy.force_safe_source {
+                Some(OpenReason::ForcedSafeSource)
+            } else {
+                limits.exceeded_reason(profile)
+            };
+
+            if let Some(reason) = reason {
+                return OpenPlan {
+                    backend: DocumentBackendKind::Paged,
+                    initial_view: DocumentViewId::source(),
+                    allowed_views: vec![ViewDescriptor::source()],
+                    reason,
+                    limits,
+                };
+            }
+        }
+
+        OpenPlan {
+            backend: DocumentBackendKind::Resident,
+            initial_view: descriptor.default_view.clone(),
+            allowed_views: descriptor.allowed_views.clone(),
+            reason: OpenReason::WithinResidentLimits,
+            limits,
+        }
     }
 }
 
