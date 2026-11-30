@@ -38,6 +38,60 @@ authors = ["kongweiguang"]
 repository = "https://github.com/kongweiguang/gmark"
 license = "GPL-3.0-or-later"
 
+[workspace.dependencies]
+ammonia = "=4.1.3"
+anyhow = "1"
+base64 = "0.22.1"
+chardetng = "0.1"
+chromiumoxide = { version = "0.9.1", default-features = false, features = ["bytes"] }
+crc32fast = "1"
+cssparser = "0.37"
+csv = "1"
+directories = "6"
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
+encoding_rs = "0.8"
+futures = "0.3"
+gpui = "=0.2.2"
+mermaid-rs-renderer = { version = "0.3.0", default-features = false }
+pulldown-cmark = "0.13"
+ratex-layout = "0.1.9"
+ratex-parser = "0.1.9"
+ratex-svg = { version = "0.1.9", features = ["embed-fonts", "standalone"] }
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "default-tls"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+sysinfo = "=0.31.4"
+tempfile = "=3.27.0"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+toml = "1"
+tree-sitter = "0.26.9"
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-cpp = "0.23"
+tree-sitter-css = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-highlight = "0.26.9"
+tree-sitter-html = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-md = "0.5"
+tree-sitter-php = "0.24"
+tree-sitter-python = "0.25"
+tree-sitter-ruby = "0.23"
+tree-sitter-rust = "0.24"
+tree-sitter-toml = { package = "adot-tree-sitter-toml", version = "0.1" }
+tree-sitter-typescript = "0.23"
+tree-sitter-yaml = "0.7"
+unicode-segmentation = "1.13"
+url = "2"
+uuid = { version = "1.23", features = ["v4", "serde"] }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"
@@ -133,9 +187,9 @@ code-highlight-extra = [
 ]
 
 [dependencies]
-anyhow = "1"
-csv = "1"
-tempfile = "=3.27.0"
+anyhow.workspace = true
+csv.workspace = true
+tempfile.workspace = true
 gmark-document = { path = "crates/gmark-document" }
 gmark-document-core = { path = "crates/gmark-document-core" }
 gmark-document-runtime = { path = "crates/gmark-document-runtime" }
@@ -145,46 +199,46 @@ gmark-i18n = { path = "crates/gmark-i18n" }
 gmark-json-graph = { path = "crates/gmark-json-graph" }
 gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-math-edit = { path = "crates/gmark-math-edit" }
-gmark-paged-document = { package = "gmark-paged-document", path = "crates/gmark-paged-document" }
+gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
 gmark-update-core = { path = "crates/gmark-update-core" }
-base64 = "0.22.1"
-uuid = "1.23"
-gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+base64.workspace = true
+uuid.workspace = true
+gpui = { workspace = true, features = ["runtime_shaders"] }
 accesskit = "=0.24.1"
 raw-window-handle = "=0.6.2"
-unicode-segmentation = "1.13"
+unicode-segmentation.workspace = true
 unicode_categories = "0.1.1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10.9"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 schemars = "1"
-futures = "0.3"
-semver = "1"
-toml = "1"
+futures.workspace = true
+semver.workspace = true
+toml.workspace = true
 trash = "5.2.6"
-chromiumoxide = { version = "0.9.1", default-features = false, features = ["bytes"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
-url = "2"
+chromiumoxide.workspace = true
+tokio.workspace = true
+url.workspace = true
 velopack = { version = "=1.2.0", features = ["public-utils"] }
-pulldown-cmark = "0.13"
-cssparser = "0.37"
-ammonia = "=4.1.3"
+pulldown-cmark.workspace = true
+cssparser.workspace = true
+ammonia.workspace = true
 arboard = "3.6.1"
-crc32fast = "1"
-directories = "6"
+crc32fast.workspace = true
+directories.workspace = true
 dunce = "1"
-ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
-ratex-layout = "0.1.9"
-ratex-parser = "0.1.9"
-ratex-svg = { version = "0.1.9", features = ["embed-fonts", "standalone"] }
-mermaid-rs-renderer = { version = "0.3.0", default-features = false }
+ed25519-dalek.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+mermaid-rs-renderer.workspace = true
 notify-debouncer-full = "0.7.0"
 harper-core = { version = "=2.5.0", default-features = false, features = ["concurrent"] }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "default-tls"] }
+reqwest.workspace = true
 rayon = "1"
-regex = "1"
+regex.workspace = true
 ignore = "0.4"
 image = "=0.25.10"
 png = "=0.18.1"
@@ -192,30 +246,30 @@ resvg = { version = "=0.45.1", default-features = false }
 smallvec = "=1.15.2"
 flate2 = "1"
 tar = "0.4"
-sysinfo = "=0.31.4"
-encoding_rs = "0.8"
-chardetng = "0.1"
+sysinfo.workspace = true
+encoding_rs.workspace = true
+chardetng.workspace = true
 sys-locale = "0.3"
-tree-sitter = { version = "0.26.9", optional = true }
-tree-sitter-highlight = { version = "0.26.9", optional = true }
-tree-sitter-rust = { version = "0.24", optional = true }
-tree-sitter-javascript = { version = "0.25", optional = true }
-tree-sitter-typescript = { version = "0.23", optional = true }
-tree-sitter-json = { version = "0.24", optional = true }
-tree-sitter-md = { version = "0.5", optional = true }
-tree-sitter-bash = { version = "0.25", optional = true }
-tree-sitter-c = { version = "0.24", optional = true }
-tree-sitter-cpp = { version = "0.23", optional = true }
-tree-sitter-c-sharp = { version = "0.23", optional = true }
-tree-sitter-css = { version = "0.25", optional = true }
-tree-sitter-go = { version = "0.25", optional = true }
-tree-sitter-html = { version = "0.23", optional = true }
-tree-sitter-java = { version = "0.23", optional = true }
-tree-sitter-php = { version = "0.24", optional = true }
-tree-sitter-python = { version = "0.25", optional = true }
-tree-sitter-ruby = { version = "0.23", optional = true }
-tree-sitter-yaml = { version = "0.7", optional = true }
-tree-sitter-toml = { package = "adot-tree-sitter-toml", version = "0.1", optional = true }
+tree-sitter = { workspace = true, optional = true }
+tree-sitter-highlight = { workspace = true, optional = true }
+tree-sitter-rust = { workspace = true, optional = true }
+tree-sitter-javascript = { workspace = true, optional = true }
+tree-sitter-typescript = { workspace = true, optional = true }
+tree-sitter-json = { workspace = true, optional = true }
+tree-sitter-md = { workspace = true, optional = true }
+tree-sitter-bash = { workspace = true, optional = true }
+tree-sitter-c = { workspace = true, optional = true }
+tree-sitter-cpp = { workspace = true, optional = true }
+tree-sitter-c-sharp = { workspace = true, optional = true }
+tree-sitter-css = { workspace = true, optional = true }
+tree-sitter-go = { workspace = true, optional = true }
+tree-sitter-html = { workspace = true, optional = true }
+tree-sitter-java = { workspace = true, optional = true }
+tree-sitter-php = { workspace = true, optional = true }
+tree-sitter-python = { workspace = true, optional = true }
+tree-sitter-ruby = { workspace = true, optional = true }
+tree-sitter-yaml = { workspace = true, optional = true }
+tree-sitter-toml = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 uds_windows = "=1.2.1"
@@ -230,10 +284,8 @@ accesskit_macos = "=0.26.3"
 accesskit_unix = { version = "=0.22.1", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
-gpui = { version = "=0.2.2", features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support", "html_reports"] }
-sysinfo = "=0.31.4"
-unicode-segmentation = "1.13"
 
 # Cargo auto-discovers each *.rs file in benches/ as its own bench binary.
 # Every Criterion bench needs `harness = false` so Cargo doesn't inject the

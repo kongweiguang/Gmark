@@ -3,6 +3,7 @@
 //! Cargo dependency and source-module architecture boundaries.
 
 use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::metadata::{self, Package, WorkspaceMetadata};
@@ -16,11 +17,14 @@ const DOMAIN_CRATES: &[&str] = &[
     "gmark-source-tools",
     "gmark-export",
     "gmark-update-core",
-];
-const LEGACY_UI_FREE_CRATES: &[&str] = &[
+    "gmark-document-core",
     "gmark-document",
+    "gmark-document-runtime",
     "gmark-paged-document",
     "gmark-recovery-codec",
+    "gmark-math-edit",
+    "gmark-json-graph",
+    "gmark-fuzz-support",
 ];
 const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] = &["gmark-markdown", "gmark-source-tools"];
 const WINDOW_PLATFORM_PACKAGES: &[&str] = &[
@@ -44,23 +48,11 @@ struct ModuleBoundary {
 const MODULE_BOUNDARIES: &[ModuleBoundary] = &[
     ModuleBoundary {
         source: "components",
-        forbidden_targets: &["editor", "app_menu", "large_file"],
-    },
-    ModuleBoundary {
-        source: "config",
-        forbidden_targets: &["editor", "components", "app_menu"],
-    },
-    ModuleBoundary {
-        source: "export",
-        forbidden_targets: &["editor", "app_menu"],
+        forbidden_targets: &["editor", "app"],
     },
     ModuleBoundary {
         source: "net",
-        forbidden_targets: &["editor", "app_menu"],
-    },
-    ModuleBoundary {
-        source: "theme",
-        forbidden_targets: &["editor", "app_menu"],
+        forbidden_targets: &["editor", "app"],
     },
     ModuleBoundary {
         source: "ui",
@@ -80,51 +72,196 @@ const MODULE_BOUNDARIES: &[ModuleBoundary] = &[
     },
 ];
 
+/// 执行全仓 Cargo 依赖方向、五层架构门禁、根包模块边界与源码结构检查。
 pub(crate) fn check(root: &Path) -> Result<(), String> {
     let metadata = metadata::load(root)?;
     let mut violations = Vec::new();
     check_domain_dependencies(root, &metadata, &mut violations)?;
+    check_layered_crate_dependencies(root, &metadata, &mut violations)?;
     check_export_dependencies(root, &metadata, &mut violations);
     check_module_boundaries(root, &mut violations)?;
     quality::check_source_structure(root, &mut violations)?;
     source::finish("architecture", violations)
 }
 
+/// 校验全部 14 个纯域 crate 不依赖 GPUI、AccessKit、窗口平台或上层应用壳。
+///
+/// 纯域 crate 必须可在无窗口环境独立编译复用；同时禁止源码中直接引用平台进程或 UI 根路径。
 fn check_domain_dependencies(
     root: &Path,
     metadata: &WorkspaceMetadata,
     violations: &mut Vec<String>,
 ) -> Result<(), String> {
-    for crate_name in DOMAIN_CRATES.iter().chain(LEGACY_UI_FREE_CRATES).copied() {
+    for crate_name in DOMAIN_CRATES {
         let Some(package) = metadata.package(crate_name) else {
             continue;
         };
+        let manifest = source::relative(root, &package.manifest_path);
         for dependency in &package.dependencies {
             if let Some(category) = forbidden_platform_dependency(dependency) {
                 violations.push(format!(
-                    "{}: domain crate '{}' depends on forbidden {category} package '{dependency}'",
-                    source::relative(root, &package.manifest_path),
+                    "{manifest}: domain crate '{}' depends on forbidden {category} package '{dependency}'",
+                    package.name
+                ));
+            }
+            if dependency == "gmark" {
+                violations.push(format!(
+                    "{manifest}: domain crate '{}' must not depend on main application package 'gmark'",
+                    package.name
+                ));
+            } else if is_higher_layer_crate(dependency) {
+                violations.push(format!(
+                    "{manifest}: domain crate '{}' must not depend on higher-layer package '{dependency}'",
                     package.name
                 ));
             }
         }
-        if DOMAIN_CRATES.contains(&crate_name) {
-            if package.dependencies.contains("gmark") {
+        check_crate_source_paths(root, package, "domain", true, violations)?;
+    }
+    Ok(())
+}
+
+/// 校验目标五层架构（application / infrastructure / ui / workbench / plugin-*）的单向依赖门禁。
+///
+/// 门禁按需对当前工作区已存在的目标层 crate 生效，便于分阶段迁移时提前锁死反向边：
+/// - `gmark-application` 与 `gmark-infrastructure` 禁 GPUI/AccessKit/窗口平台及上层 UI/壳包；
+/// - `gmark-ui` 禁依赖 `gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
+/// - `gmark-workbench` 禁依赖 `gmark-plugin-*` 与 `gmark`；
+/// - `gmark-plugin-*` 禁依赖 `gmark`，插件间仅允许 `gmark-plugin-structured -> gmark-plugin-source`。
+fn check_layered_crate_dependencies(
+    root: &Path,
+    metadata: &WorkspaceMetadata,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
+    for (crate_name, label, forbid_process) in [
+        ("gmark-application", "application", true),
+        ("gmark-infrastructure", "infrastructure", false),
+    ] {
+        check_ui_free_layer_crate(
+            root,
+            metadata,
+            crate_name,
+            label,
+            forbid_process,
+            violations,
+        )?;
+    }
+
+    for (crate_name, label, forbid_workbench) in [
+        ("gmark-ui", "UI", true),
+        ("gmark-workbench", "workbench", false),
+    ] {
+        let Some(package) = metadata.package(crate_name) else {
+            continue;
+        };
+        let manifest = source::relative(root, &package.manifest_path);
+        for dependency in &package.dependencies {
+            if dependency == "gmark"
+                || dependency.starts_with("gmark-plugin-")
+                || (forbid_workbench && dependency == "gmark-workbench")
+            {
                 violations.push(format!(
-                    "{}: domain crate '{}' must not depend on main application package 'gmark'",
-                    source::relative(root, &package.manifest_path),
+                    "{manifest}: {label} crate '{crate_name}' must not depend on higher-layer package '{dependency}'"
+                ));
+            }
+        }
+    }
+
+    for package in discover_plugin_packages(root, metadata)? {
+        let manifest = source::relative(root, &package.manifest_path);
+        for dependency in &package.dependencies {
+            if dependency == "gmark" {
+                violations.push(format!(
+                    "{manifest}: plugin crate '{}' must not depend on main application package 'gmark'",
+                    package.name
+                ));
+            } else if dependency.starts_with("gmark-plugin-")
+                && !(package.name == "gmark-plugin-structured"
+                    && dependency == "gmark-plugin-source")
+            {
+                violations.push(format!(
+                    "{manifest}: plugin crate '{}' must not depend on sibling plugin '{dependency}' (only gmark-plugin-structured -> gmark-plugin-source is allowed)",
                     package.name
                 ));
             }
-            check_domain_source_paths(root, package, violations)?;
         }
     }
     Ok(())
 }
 
-fn check_domain_source_paths(
+/// 校验无 UI 依赖的中层 crate（`gmark-application` 与 `gmark-infrastructure`）。
+///
+/// 两者均禁止 GPUI/AccessKit/窗口平台及上层 UI/壳包；`gmark-infrastructure` 允许按需封装
+/// OS 进程扩展（如外部格式化器/更新器拉起），而 `gmark-application` 保持纯用例与端口定义。
+fn check_ui_free_layer_crate(
+    root: &Path,
+    metadata: &WorkspaceMetadata,
+    crate_name: &str,
+    layer_label: &str,
+    forbid_process_ext: bool,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
+    let Some(package) = metadata.package(crate_name) else {
+        return Ok(());
+    };
+    let manifest = source::relative(root, &package.manifest_path);
+    for dependency in &package.dependencies {
+        if let Some(category) = forbidden_platform_dependency(dependency) {
+            violations.push(format!(
+                "{manifest}: {layer_label} crate '{crate_name}' depends on forbidden {category} package '{dependency}'"
+            ));
+        }
+        if dependency == "gmark"
+            || matches!(dependency.as_str(), "gmark-ui" | "gmark-workbench")
+            || dependency.starts_with("gmark-plugin-")
+        {
+            violations.push(format!(
+                "{manifest}: {layer_label} crate '{crate_name}' must not depend on UI/shell package '{dependency}'"
+            ));
+        }
+    }
+    check_crate_source_paths(root, package, layer_label, forbid_process_ext, violations)
+}
+
+/// 扫描 `crates/` 下的全部 `gmark-plugin-*` 工作区包，无需额外硬编码插件列表。
+fn discover_plugin_packages<'a>(
+    root: &Path,
+    metadata: &'a WorkspaceMetadata,
+) -> Result<Vec<&'a Package>, String> {
+    let crates_root = root.join("crates");
+    if !crates_root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&crates_root)
+        .map_err(|error| format!("failed to read '{}': {error}", crates_root.display()))?
+    {
+        let entry = entry
+            .map_err(|error| format!("failed to inspect '{}': {error}", crates_root.display()))?;
+        let is_dir = entry
+            .file_type()
+            .map_err(|error| format!("failed to inspect '{}': {error}", entry.path().display()))?
+            .is_dir();
+        if is_dir
+            && let Some(name) = entry.file_name().to_str()
+            && name.starts_with("gmark-plugin-")
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names
+        .iter()
+        .filter_map(|name| metadata.package(name))
+        .collect())
+}
+
+/// 扫描无 UI crate 的 `src/` 源码，拦截直接引入 GPUI/AccessKit/窗口平台或进程扩展路径。
+fn check_crate_source_paths(
     root: &Path,
     package: &Package,
+    layer_label: &str,
+    forbid_process_ext: bool,
     violations: &mut Vec<String>,
 ) -> Result<(), String> {
     let source_root = package
@@ -137,15 +274,22 @@ fn check_domain_source_paths(
             continue;
         }
         let tokens = source::rust_tokens(&source::read_text(&path)?);
-        if let Some(forbidden) = forbidden_domain_source_path(&tokens) {
+        if let Some(forbidden) = forbidden_platform_source_path(&tokens, forbid_process_ext) {
             violations.push(format!(
-                "{}: domain crate '{}' references forbidden UI/platform path '{forbidden}'",
+                "{}: {layer_label} crate '{}' references forbidden UI/platform path '{forbidden}'",
                 source::relative(root, &path),
                 package.name
             ));
         }
     }
     Ok(())
+}
+
+fn is_higher_layer_crate(dependency: &str) -> bool {
+    matches!(
+        dependency,
+        "gmark-application" | "gmark-infrastructure" | "gmark-ui" | "gmark-workbench"
+    ) || dependency.starts_with("gmark-plugin-")
 }
 
 fn check_export_dependencies(
@@ -302,11 +446,12 @@ fn is_window_platform_package(dependency: &str) -> bool {
         || dependency.starts_with("windows-")
 }
 
-fn forbidden_domain_source_path(tokens: &[Token]) -> Option<String> {
-    // Domain crates may use OS-specific filesystem extensions for no-follow,
-    // reparse-point, permission, and atomic-I/O guarantees. Process extensions
-    // remain forbidden because they cross the pure-domain/side-effect boundary.
-    if contains_path(tokens, &["std", "os", "windows", "process"]) {
+fn forbidden_platform_source_path(tokens: &[Token], forbid_process_ext: bool) -> Option<String> {
+    // Domain and application crates may use OS-specific filesystem extensions for
+    // no-follow, reparse-point, permission, and atomic-I/O guarantees. Process
+    // extensions remain forbidden there because they cross the pure-domain/side-effect
+    // boundary, while `gmark-infrastructure` is permitted to wrap process launch.
+    if forbid_process_ext && contains_path(tokens, &["std", "os", "windows", "process"]) {
         return Some("std::os::windows::process".to_owned());
     }
     for dependency in ["gpui", "accesskit"]

@@ -14,5 +14,5 @@ publish = false
 workspace = true
 
 [dependencies]
-ratex-layout = "0.1.9"
-ratex-parser = "0.1.9"
+ratex-layout.workspace = true
+ratex-parser.workspace = true

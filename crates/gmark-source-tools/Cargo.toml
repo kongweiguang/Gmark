@@ -50,29 +50,29 @@ code-highlight-extra = [
 ]
 
 [dependencies]
-anyhow = "1"
-regex = "1"
-serde = { version = "1", features = ["derive"] }
-tree-sitter = { version = "0.26.9", optional = true }
-tree-sitter-highlight = { version = "0.26.9", optional = true }
-tree-sitter-rust = { version = "0.24", optional = true }
-tree-sitter-javascript = { version = "0.25", optional = true }
-tree-sitter-typescript = { version = "0.23", optional = true }
-tree-sitter-json = { version = "0.24", optional = true }
-tree-sitter-md = { version = "0.5", optional = true }
-tree-sitter-bash = { version = "0.25", optional = true }
-tree-sitter-c = { version = "0.24", optional = true }
-tree-sitter-cpp = { version = "0.23", optional = true }
-tree-sitter-c-sharp = { version = "0.23", optional = true }
-tree-sitter-css = { version = "0.25", optional = true }
-tree-sitter-go = { version = "0.25", optional = true }
-tree-sitter-html = { version = "0.23", optional = true }
-tree-sitter-java = { version = "0.23", optional = true }
-tree-sitter-php = { version = "0.24", optional = true }
-tree-sitter-python = { version = "0.25", optional = true }
-tree-sitter-ruby = { version = "0.23", optional = true }
-tree-sitter-yaml = { version = "0.7", optional = true }
-tree-sitter-toml = { package = "adot-tree-sitter-toml", version = "0.1", optional = true }
+anyhow.workspace = true
+regex.workspace = true
+serde.workspace = true
+tree-sitter = { workspace = true, optional = true }
+tree-sitter-highlight = { workspace = true, optional = true }
+tree-sitter-rust = { workspace = true, optional = true }
+tree-sitter-javascript = { workspace = true, optional = true }
+tree-sitter-typescript = { workspace = true, optional = true }
+tree-sitter-json = { workspace = true, optional = true }
+tree-sitter-md = { workspace = true, optional = true }
+tree-sitter-bash = { workspace = true, optional = true }
+tree-sitter-c = { workspace = true, optional = true }
+tree-sitter-cpp = { workspace = true, optional = true }
+tree-sitter-c-sharp = { workspace = true, optional = true }
+tree-sitter-css = { workspace = true, optional = true }
+tree-sitter-go = { workspace = true, optional = true }
+tree-sitter-html = { workspace = true, optional = true }
+tree-sitter-java = { workspace = true, optional = true }
+tree-sitter-php = { workspace = true, optional = true }
+tree-sitter-python = { workspace = true, optional = true }
+tree-sitter-ruby = { workspace = true, optional = true }
+tree-sitter-yaml = { workspace = true, optional = true }
+tree-sitter-toml = { workspace = true, optional = true }
 tree-sitter-sequel = { version = "0.3.11", optional = true }
 tree-sitter-lua = { version = "0.5", optional = true }
 tree-sitter-swift = { version = "0.7", optional = true }
@@ -80,4 +80,4 @@ tree-sitter-powershell = { version = "0.26", optional = true }
 tree-sitter-containerfile = { version = "0.9", optional = true }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
+tempfile.workspace = true

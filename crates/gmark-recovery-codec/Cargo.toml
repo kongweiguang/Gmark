@@ -14,5 +14,5 @@ publish = false
 workspace = true
 
 [dependencies]
-crc32fast = "1"
-thiserror = "2"
+crc32fast.workspace = true
+thiserror.workspace = true
