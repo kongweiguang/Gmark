@@ -4195,6 +4195,7 @@ dependencies = [
  "gmark-document-runtime",
  "gmark-export",
  "gmark-i18n",
+ "gmark-infrastructure",
  "gmark-json-graph",
  "gmark-markdown",
  "gmark-math-edit",
@@ -4348,6 +4349,37 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "gmark-infrastructure"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chardetng",
+ "chromiumoxide",
+ "crc32fast",
+ "ed25519-dalek",
+ "futures",
+ "gmark-config",
+ "gmark-document",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-export",
+ "gmark-markdown",
+ "gmark-paged-document",
+ "gmark-recovery-codec",
+ "gmark-update-core",
+ "harper-core",
+ "notify-debouncer-full",
+ "reqwest 0.13.4",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

@@ -1,0 +1,67 @@
+# @author kongweiguang
+
+[package]
+name = "gmark-infrastructure"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+updater-e2e = ["gmark-update-core/updater-e2e"]
+default = [
+    "code-highlight-core",
+    "code-highlight-official",
+    "code-highlight-config",
+    "code-highlight-extra",
+    "html-native",
+]
+code-highlight-core = ["gmark-export/code-highlight-core"]
+code-highlight-official = [
+    "code-highlight-core",
+    "gmark-export/code-highlight-official",
+]
+code-highlight-config = [
+    "code-highlight-core",
+    "gmark-export/code-highlight-config",
+]
+code-highlight-extra = [
+    "code-highlight-core",
+    "gmark-export/code-highlight-extra",
+]
+html-native = ["gmark-export/html-native", "gmark-markdown/html-native"]
+
+[dependencies]
+anyhow.workspace = true
+chardetng.workspace = true
+crc32fast.workspace = true
+ed25519-dalek.workspace = true
+futures.workspace = true
+gmark-config = { path = "../gmark-config" }
+gmark-document = { path = "../gmark-document" }
+gmark-document-core = { path = "../gmark-document-core" }
+gmark-document-runtime = { path = "../gmark-document-runtime" }
+gmark-export = { path = "../gmark-export", default-features = false }
+gmark-markdown = { path = "../gmark-markdown", default-features = false }
+gmark-paged-document = { path = "../gmark-paged-document" }
+gmark-update-core = { path = "../gmark-update-core" }
+harper-core.workspace = true
+notify-debouncer-full.workspace = true
+reqwest.workspace = true
+semver.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+chromiumoxide.workspace = true
+gmark-recovery-codec = { path = "../gmark-recovery-codec" }
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true

@@ -19,7 +19,7 @@ use gmark_document_runtime::{
 };
 use gmark_paged_document::{LineIndex, OpenProbe};
 
-use crate::editor::services::file_watch::FileWatchSignal;
+use gmark_infrastructure::file_watch::FileWatchSignal;
 
 use super::runtime::build_host_session;
 use super::watcher::{ProbeKey, ProbeSlot, WatcherControl, WatcherEntry, WatcherRegistration};

@@ -1,102 +1,20 @@
 // @author kongweiguang
 
-//! Debounced external-file monitoring that survives atomic replacement.
-
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+//! Editor-side GPUI watcher binding forwarding OS watch primitives to `gmark-infrastructure`.
 
 use futures::StreamExt as _;
-use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::*;
-use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
 use super::super::Editor;
 
-const FILE_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
-
-pub(crate) enum FileWatchSignal {
-    Changed,
-    Error(String),
-}
-
-/// Drop 时只发停止信号，不在 GPUI 线程等待 debouncer thread 的 tick。
-pub(crate) struct FileWatchGuard {
-    debouncer: Option<Debouncer<RecommendedWatcher, RecommendedCache>>,
-}
-
-impl Drop for FileWatchGuard {
-    fn drop(&mut self) {
-        if let Some(debouncer) = self.debouncer.take() {
-            debouncer.stop_nonblocking();
-        }
-    }
-}
-
-pub(crate) fn start_file_watch(
-    path: PathBuf,
-) -> anyhow::Result<(FileWatchGuard, UnboundedReceiver<FileWatchSignal>)> {
-    let directory = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
-    let watched_path = path.clone();
-    let (sender, receiver) = unbounded();
-    let mut debouncer = new_debouncer(
-        FILE_WATCH_DEBOUNCE,
-        None,
-        move |result: DebounceEventResult| match result {
-            Ok(events)
-                if events.iter().any(|event| {
-                    event
-                        .event
-                        .paths
-                        .iter()
-                        .any(|event_path| same_watch_path(&watched_path, event_path))
-                }) =>
-            {
-                let _ = sender.unbounded_send(FileWatchSignal::Changed);
-            }
-            Ok(_) => {}
-            Err(errors) => {
-                let mut detail = format!("{errors:?}");
-                detail.truncate(512);
-                let _ = sender.unbounded_send(FileWatchSignal::Error(detail));
-            }
-        },
-    )?;
-    debouncer.watch(directory, RecursiveMode::NonRecursive)?;
-    Ok((
-        FileWatchGuard {
-            debouncer: Some(debouncer),
-        },
-        receiver,
-    ))
-}
-
-fn same_watch_path(expected: &Path, event_path: &Path) -> bool {
-    if expected == event_path {
-        return true;
-    }
-    if let (Ok(expected), Ok(event)) = (expected.canonicalize(), event_path.canonicalize()) {
-        if expected == event {
-            return true;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        expected
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&event_path.to_string_lossy())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
-}
+#[cfg(test)]
+pub(crate) use gmark_infrastructure::file_watch::same_watch_path;
+pub(crate) use gmark_infrastructure::file_watch::{
+    FileWatchGuard, FileWatchSignal, external_conflict_for_snapshot, start_file_watch,
+};
 
 impl Editor {
+    /// Restarts the debounced watcher for the currently open resident file.
     pub(in crate::editor) fn restart_file_watcher(&mut self, cx: &mut Context<Self>) {
         self.file_watch_task = None;
         self.file_watch_guard = None;
@@ -182,22 +100,6 @@ impl Editor {
             }
         }));
     }
-}
-
-fn external_conflict_for_snapshot(
-    active_path: Option<&Path>,
-    active_expected: Option<&crate::recovery::FileFingerprint>,
-    watched_path: &Path,
-    watched_expected: &crate::recovery::FileFingerprint,
-    current: Result<&crate::recovery::FileFingerprint, ()>,
-) -> Option<bool> {
-    if active_path != Some(watched_path) || active_expected != Some(watched_expected) {
-        return None;
-    }
-    Some(match current {
-        Ok(value) => value != watched_expected,
-        Err(_) => true,
-    })
 }
 
 #[cfg(test)]

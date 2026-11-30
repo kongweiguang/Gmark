@@ -1,6 +1,21 @@
 // @author kongweiguang
 
-use super::*;
+use std::io::{Read as _, Write as _};
+use std::net::TcpListener;
+use std::sync::Arc;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use ed25519_dalek::{Signer as _, SigningKey};
+#[cfg(feature = "updater-e2e")]
+use gmark_infrastructure::net::update_v2::validate_updater_e2e_manifest_url;
+use gmark_infrastructure::net::update_v2::{
+    ArtifactFormat, CheckOutcome, DownloadControl, DownloadEvent, SystemTrust, UpdateRelease,
+    UpdateV2Error, compare_signed_manifest_v2, current_artifact_key, download_release_with_client,
+    read_cached_envelope, verify_file, verify_signed_manifest_v2,
+};
+use gmark_update_core::{parse_content_range_start, read_partial_metadata, write_partial_metadata};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 #[cfg(feature = "updater-e2e")]
 #[test]
@@ -13,13 +28,6 @@ fn updater_e2e_manifest_override_is_loopback_only() {
     assert!(validate_updater_e2e_manifest_url("https://example.com/update.json").is_err());
     assert!(validate_updater_e2e_manifest_url("http://user@localhost/update.json").is_err());
 }
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use ed25519_dalek::{Signer as _, SigningKey};
-use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use std::io::Write as _;
-use std::net::TcpListener;
-use std::sync::Arc;
 
 fn signing_key() -> SigningKey {
     SigningKey::from_bytes(&[19; 32])

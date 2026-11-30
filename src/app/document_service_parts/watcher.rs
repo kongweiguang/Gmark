@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, Weak};
 use gmark_document_runtime::{DocumentHandle, DocumentRegistryKey, SaveStateCallbackRegistration};
 use gmark_paged_document::OpenProbe;
 
-use crate::editor::services::file_watch::FileWatchGuard;
+use gmark_infrastructure::file_watch::FileWatchGuard;
 
 pub(super) struct WatcherEntry {
     pub(super) handle: DocumentHandle,
