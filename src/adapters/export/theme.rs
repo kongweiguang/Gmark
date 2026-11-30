@@ -18,7 +18,7 @@ pub(super) fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
         colors: gmark_export::ExportThemeColors {
             background: color(colors.editor_background),
             text: color(colors.text_default),
-            muted: color(colors.dialog_muted),
+            muted: color(colors.workbench.text_tertiary),
             link: color(colors.text_link),
             border: color(colors.table_border),
             code_background: color(colors.code_bg),

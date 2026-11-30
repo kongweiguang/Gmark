@@ -249,7 +249,7 @@ async fn preferences_dropdown_lists_open_below_their_triggers(cx: &mut TestAppCo
 async fn preferences_search_matches_unicode_categories_and_shortcuts(cx: &mut TestAppContext) {
     cx.update(|cx| {
         I18nManager::init_with_language_id(cx, "zh-CN");
-        ThemeManager::init_with_preference(cx, ThemeAppearance::System, ThemePalette::Xcode);
+        ThemeManager::init_with_preference(cx, ThemeAppearance::System, ThemePalette::Paper);
         crate::components::init(cx);
         EditorSettings::init(cx, true, AutoSavePreference::Off, true);
     });
@@ -496,11 +496,11 @@ async fn theme_selection_previews_live_and_unsaved_preview_restores(cx: &mut Tes
         .update(cx, |preferences, _window, cx| {
             preferences.restore_saved_theme(cx);
             assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
-            assert_eq!(preferences.theme_palette, ThemePalette::Xcode);
+            assert_eq!(preferences.theme_palette, ThemePalette::Paper);
             assert!(!preferences.has_unsaved_changes());
             assert_eq!(
                 cx.global::<ThemeManager>().selected_palette(),
-                ThemePalette::Xcode
+                ThemePalette::Paper
             );
         })
         .expect("preferences window should be updateable");
@@ -527,7 +527,7 @@ async fn follow_system_preview_keeps_selection_identity_and_restores(cx: &mut Te
             assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
             assert_eq!(
                 cx.global::<ThemeManager>().selected_palette(),
-                ThemePalette::Xcode
+                ThemePalette::Paper
             );
         })
         .expect("preferences window should be updateable");

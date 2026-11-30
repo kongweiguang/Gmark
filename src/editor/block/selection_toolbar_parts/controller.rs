@@ -547,7 +547,7 @@ impl Block {
                         })
                         .hover(|item| item.bg(palette.control_hover))
                         .cursor_pointer()
-                        .child(svg().path(descriptor.icon_path).size(px(15.0)))
+                        .child(svg().path(descriptor.icon_path).size(px(15.0)).text_color(palette.icon))
                         .child(
                             div()
                                 .min_w(px(0.0))

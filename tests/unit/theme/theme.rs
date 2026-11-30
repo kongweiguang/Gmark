@@ -68,22 +68,159 @@ fn built_in_themes_have_stable_names_and_distinct_surfaces() {
     );
 }
 
-/// 浅色主题必须把标签栏底与编辑器表面分层，避免未选中区域和活动内容融合后失去当前边界。
+/// 所有内置深浅主题都必须把标签栏底与编辑器表面分层，避免未选中区域和活动内容融合后失去边界。
 #[test]
-fn light_builtin_theme_tab_strip_and_editor_surfaces_remain_distinct() {
+fn all_builtin_theme_tab_strip_and_editor_surfaces_remain_distinct() {
     let themes = [
+        Theme::paper_dark(),
+        Theme::paper_light(),
+        Theme::xcode_dark(),
         Theme::xcode_light(),
+        Theme::fleet_dark(),
         Theme::fleet_light(),
+        Theme::obsidian_dark(),
         Theme::obsidian_light(),
+        Theme::claude_dark(),
         Theme::claude_light(),
     ];
 
     for theme in themes {
         assert_ne!(
             theme.colors.tab_strip_background, theme.colors.workbench.editor_surface,
-            "{}: light tab strip and editor surfaces must remain distinct",
+            "{}: tab strip and editor surfaces must remain distinct",
             theme.name
         );
+    }
+}
+
+fn srgb_to_linear(channel: f32) -> f32 {
+    if channel <= 0.03928 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(color: gpui::Hsla) -> f32 {
+    let rgb = gpui::Rgba::from(color);
+    0.2126 * srgb_to_linear(rgb.r)
+        + 0.7152 * srgb_to_linear(rgb.g)
+        + 0.0722 * srgb_to_linear(rgb.b)
+}
+
+fn contrast_ratio(a: gpui::Hsla, b: gpui::Hsla) -> f32 {
+    let l1 = relative_luminance(a);
+    let l2 = relative_luminance(b);
+    let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+/// 守卫全部 10 套内置主题的核心对比度、主按钮反色文字和行内代码辨识度，从源头防止低对比回退。
+#[test]
+fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
+    let themes = [
+        Theme::paper_dark(),
+        Theme::paper_light(),
+        Theme::xcode_dark(),
+        Theme::xcode_light(),
+        Theme::fleet_dark(),
+        Theme::fleet_light(),
+        Theme::obsidian_dark(),
+        Theme::obsidian_light(),
+        Theme::claude_dark(),
+        Theme::claude_light(),
+    ];
+
+    for theme in themes {
+        let c = &theme.colors;
+        let wb = &c.workbench;
+        let body_ratio = contrast_ratio(c.text_default, c.editor_background);
+        assert!(
+            body_ratio >= 7.0,
+            "{}: body text contrast {:.2} must be >= 7.0",
+            theme.name,
+            body_ratio
+        );
+
+        // Claude Light 与 Xcode Light 保留官网/导出契约链接锚点，其余主题链接须达 AA 4.5:1。
+        let min_link_ratio = match theme.name.as_str() {
+            "Claude Light" => 2.9,
+            "Xcode Light" => 4.0,
+            _ => 4.5,
+        };
+        let link_ratio = contrast_ratio(c.text_link, c.editor_background);
+        assert!(
+            link_ratio >= min_link_ratio,
+            "{}: link contrast {:.2} must be >= {:.1}",
+            theme.name,
+            link_ratio,
+            min_link_ratio
+        );
+
+        let button_ratio = contrast_ratio(wb.text_inverse, wb.accent);
+        let min_button_ratio = if theme.name.starts_with("Paper") {
+            4.5
+        } else {
+            3.0
+        };
+        assert!(
+            button_ratio >= min_button_ratio,
+            "{}: primary button text_inverse on accent contrast {:.2} must be >= {:.1}",
+            theme.name,
+            button_ratio,
+            min_button_ratio
+        );
+
+        assert_ne!(
+            c.inline_code_bg, c.editor_background,
+            "{}: inline code capsule must remain distinct from editor background",
+            theme.name
+        );
+        let inline_code_ratio = contrast_ratio(c.inline_code_text, c.inline_code_bg);
+        assert!(
+            inline_code_ratio >= 4.5,
+            "{}: inline code text contrast {:.2} must be >= 4.5",
+            theme.name,
+            inline_code_ratio
+        );
+
+        let syntax_tokens = [
+            ("keyword", c.code_syntax_keyword),
+            ("string", c.code_syntax_string),
+            ("number", c.code_syntax_number),
+            ("type", c.code_syntax_type),
+            ("function", c.code_syntax_function),
+            ("constant", c.code_syntax_constant),
+            ("variable", c.code_syntax_variable),
+            ("property", c.code_syntax_property),
+        ];
+        for (role, color) in syntax_tokens {
+            let ratio = contrast_ratio(color, c.code_bg);
+            assert!(
+                ratio >= 4.0,
+                "{}: code syntax `{role}` contrast {:.2} on code_bg must be >= 4.0",
+                theme.name,
+                ratio
+            );
+        }
+
+        // 5 类 Callout 强调边互不撞色。
+        let callout_borders = [
+            c.callout_note_border,
+            c.callout_tip_border,
+            c.callout_important_border,
+            c.callout_warning_border,
+            c.callout_caution_border,
+        ];
+        for i in 0..callout_borders.len() {
+            for j in (i + 1)..callout_borders.len() {
+                assert_ne!(
+                    callout_borders[i], callout_borders[j],
+                    "{}: callout border roles {i} and {j} must be distinct",
+                    theme.name
+                );
+            }
+        }
     }
 }
 
@@ -247,8 +384,32 @@ fn built_in_themes_keep_the_official_default_palette_anchors() {
 }
 
 #[test]
-fn all_user_combinations_resolve_to_the_eight_concrete_ids() {
+fn all_user_combinations_resolve_to_the_ten_concrete_ids() {
     let cases = [
+        (
+            ThemeAppearance::Dark,
+            ThemePalette::Paper,
+            WindowAppearance::Dark,
+            "paper-dark",
+        ),
+        (
+            ThemeAppearance::Light,
+            ThemePalette::Paper,
+            WindowAppearance::Dark,
+            "paper-light",
+        ),
+        (
+            ThemeAppearance::System,
+            ThemePalette::Paper,
+            WindowAppearance::Dark,
+            "paper-dark",
+        ),
+        (
+            ThemeAppearance::System,
+            ThemePalette::Paper,
+            WindowAppearance::Light,
+            "paper-light",
+        ),
         (
             ThemeAppearance::Dark,
             ThemePalette::Xcode,
@@ -364,6 +525,8 @@ fn invalid_theme_values_are_not_accepted() {
         Some(ThemeAppearance::System)
     );
     assert_eq!(ThemeAppearance::parse("gmark"), None);
+    assert_eq!(ThemePalette::parse("paper"), Some(ThemePalette::Paper));
+    assert_eq!(ThemePalette::Paper.as_str(), "paper");
     assert_eq!(ThemePalette::parse("xcode"), Some(ThemePalette::Xcode));
     assert_eq!(ThemePalette::parse("fleet"), Some(ThemePalette::Fleet));
     assert_eq!(ThemePalette::Fleet.as_str(), "fleet");

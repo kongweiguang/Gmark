@@ -16,10 +16,14 @@ impl Theme {
         colors.workbench = WorkbenchThemeTokens::fleet_dark();
         colors.editor_background = Hsla::from(rgba(0x18191bff));
         colors.source_mode_block_bg = Hsla::from(rgba(0x101112ff));
+        colors.active_line_bg = Hsla::from(rgba(0x24262b88));
         colors.comment_bg = Hsla::from(rgba(0x726cf926));
+        colors.highlight_bg = Hsla::from(rgba(0xeab30833));
         colors.text_default = Hsla::from(rgba(0xe0e1e4ff));
         colors.text_link = Hsla::from(rgba(0x87c3ffff));
         colors.text_placeholder = Hsla::from(rgba(0x898e94cc));
+        colors.list_marker = Hsla::from(rgba(0x898e94ff));
+        colors.task_checked_text = Hsla::from(rgba(0x898e94ff));
         colors.text_h1 = Hsla::from(rgba(0xe0e1e4ff));
         colors.text_h2 = Hsla::from(rgba(0xe0e1e4ff));
         colors.text_h3 = Hsla::from(rgba(0xe0e1e4ff));
@@ -51,6 +55,8 @@ impl Theme {
         colors.separator_color = Hsla::from(rgba(0x363739ff));
         colors.code_bg = Hsla::from(rgba(0x101112ff));
         colors.code_text = Hsla::from(rgba(0xe0e1e4ff));
+        colors.inline_code_bg = Hsla::from(rgba(0x25262aff));
+        colors.inline_code_text = Hsla::from(rgba(0x82d2ceff));
         colors.code_language_input_bg = Hsla::from(rgba(0x202123ff));
         colors.code_language_input_border = Hsla::from(rgba(0x363739ff));
         colors.code_language_input_text = Hsla::from(rgba(0xe0e1e4ff));
@@ -101,8 +107,9 @@ impl Theme {
         colors.chrome_background = Hsla::from(rgba(0x090909ff));
         colors.chrome_hover = Hsla::from(rgba(0x28292bff));
         colors.sidebar_background = Hsla::from(rgba(0x18191bff));
-        colors.tab_strip_background = Hsla::from(rgba(0x18191bff));
-        colors.tab_active_background = Hsla::from(rgba(0x202123ff));
+        // 深色标签栏比编辑区深一档，确保活动 Tab 与正文表面连续分层而不融成一片。
+        colors.tab_strip_background = Hsla::from(rgba(0x111214ff));
+        colors.tab_active_background = Hsla::from(rgba(0x18191bff));
         theme
     }
 
@@ -114,10 +121,14 @@ impl Theme {
         colors.workbench = WorkbenchThemeTokens::fleet_light();
         colors.editor_background = Hsla::from(rgba(0xffffffff));
         colors.source_mode_block_bg = Hsla::from(rgba(0xf2f2f2ff));
+        colors.active_line_bg = Hsla::from(rgba(0xececf280));
         colors.comment_bg = Hsla::from(rgba(0x726cf91f));
+        colors.highlight_bg = Hsla::from(rgba(0xfde68a99));
         colors.text_default = Hsla::from(rgba(0x181818ff));
         colors.text_link = Hsla::from(rgba(0x1565c8ff));
         colors.text_placeholder = Hsla::from(rgba(0x8b8b8bcc));
+        colors.list_marker = Hsla::from(rgba(0x767676ff));
+        colors.task_checked_text = Hsla::from(rgba(0x767676ff));
         colors.text_h1 = Hsla::from(rgba(0x181818ff));
         colors.text_h2 = Hsla::from(rgba(0x181818ff));
         colors.text_h3 = Hsla::from(rgba(0x181818ff));
@@ -149,6 +160,8 @@ impl Theme {
         colors.separator_color = Hsla::from(rgba(0xe2e2e2ff));
         colors.code_bg = Hsla::from(rgba(0xf2f2f2ff));
         colors.code_text = Hsla::from(rgba(0x181818ff));
+        colors.inline_code_bg = Hsla::from(rgba(0xeeeff3ff));
+        colors.inline_code_text = Hsla::from(rgba(0x076e54ff));
         colors.code_language_input_bg = Hsla::from(rgba(0xffffffff));
         colors.code_language_input_border = Hsla::from(rgba(0xe2e2e2ff));
         colors.code_language_input_text = Hsla::from(rgba(0x181818ff));
@@ -156,7 +169,8 @@ impl Theme {
         colors.code_syntax_comment = Hsla::from(rgba(0x666b70ff));
         colors.code_syntax_keyword = Hsla::from(rgba(0x07805fff));
         colors.code_syntax_string = Hsla::from(rgba(0xa842ebff));
-        colors.code_syntax_number = Hsla::from(rgba(0xf8ab17ff));
+        // 原亮黄 #f8ab17 在浅灰底 #f2f2f2 上对比度不足 2:1，加深为琥珀棕以保证可读性。
+        colors.code_syntax_number = Hsla::from(rgba(0xb45309ff));
         colors.code_syntax_type = Hsla::from(rgba(0x1565c8ff));
         colors.code_syntax_function = Hsla::from(rgba(0x07805fff));
         colors.code_syntax_constant = Hsla::from(rgba(0xa842ebff));

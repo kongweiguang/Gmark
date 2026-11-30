@@ -211,7 +211,8 @@ impl Editor {
                                         svg()
                                             .path("icon/ui/chevron-right.svg")
                                             .size(px(14.0))
-                                            .flex_shrink_0(),
+                                            .flex_shrink_0()
+                                            .text_color(palette.icon),
                                     )
                                     .on_hover(cx.listener(Self::on_context_menu_insert_hover)),
                             ),

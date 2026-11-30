@@ -336,7 +336,7 @@ impl Editor {
                             .truncate()
                             .child(submenu.name.to_string()),
                     )
-                    .child(svg().path(CHEVRON_RIGHT_ICON).size(px(14.0)))
+                    .child(svg().path(CHEVRON_RIGHT_ICON).size(px(14.0)).text_color(workbench.icon))
                     .on_hover(move |hovered, _window, cx| {
                         if *hovered {
                             let _ = hover_editor.update(cx, |editor, cx| {

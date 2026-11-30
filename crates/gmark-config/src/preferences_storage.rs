@@ -285,7 +285,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         string_value(value, "theme", "palette").and_then(ThemePalette::parse),
     ) {
         (Some(appearance), Some(palette)) => (appearance, palette),
-        _ => (ThemeAppearance::System, ThemePalette::Xcode),
+        _ => (ThemeAppearance::System, ThemePalette::Paper),
     };
     let keybindings = value
         .get("keybindings")

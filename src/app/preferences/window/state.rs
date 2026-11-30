@@ -292,7 +292,7 @@ pub(crate) struct PreferencesWindow {
     pub(super) nav_focus_handles: [FocusHandle; 6],
     pub(super) dropdown_focus_handles: [FocusHandle; PreferencesDropdown::COUNT],
     pub(super) theme_appearance_focus_handles: [FocusHandle; 3],
-    pub(super) theme_palette_focus_handles: [FocusHandle; 4],
+    pub(super) theme_palette_focus_handles: [FocusHandle; 5],
     pub(super) accessibility_focus_handles:
         [[FocusHandle; 3]; PreferencesAccessibilityControl::COUNT],
     pub(super) dropdown_selected_indices: [usize; PreferencesDropdown::COUNT],

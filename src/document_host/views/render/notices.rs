@@ -68,6 +68,7 @@ impl DocumentHost {
                 let theme = cx.global::<ThemeManager>().current_arc();
                 let strings = cx.global::<I18nManager>().strings_arc();
                 let colors = &theme.colors;
+                let wb = &colors.workbench;
                 let selected_mib = (range.end - range.start) as f64 / (1024.0 * 1024.0);
                 div()
                     .id("document-host-selection-export-notice")
@@ -94,8 +95,9 @@ impl DocumentHost {
                             .py(px(4.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(colors.dialog_primary_button_bg)
-                            .text_color(colors.dialog_primary_button_text)
+                            .bg(wb.accent)
+                            .hover(|this| this.bg(wb.accent_hover))
+                            .text_color(wb.text_inverse)
                             .child(strings.large_document_text("export_selection").to_owned())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.on_export_selection(&ExportSelection, window, cx);
@@ -112,6 +114,7 @@ impl DocumentHost {
             let theme = cx.global::<ThemeManager>().current_arc();
             let strings = cx.global::<I18nManager>().strings_arc();
             let colors = &theme.colors;
+            let wb = &colors.workbench;
             div()
                 .id("document-host-external-change-banner")
                 .debug_selector(|| "document-host-external-change-banner".to_owned())
@@ -137,8 +140,10 @@ impl DocumentHost {
                         .px(px(9.0))
                         .py(px(4.0))
                         .rounded(px(4.0))
-                        .bg(colors.dialog_primary_button_bg)
-                        .text_color(colors.dialog_primary_button_text)
+                        .cursor_pointer()
+                        .bg(wb.accent)
+                        .hover(|this| this.bg(wb.accent_hover))
+                        .text_color(wb.text_inverse)
                         .child(strings.large_document_text("reload").to_owned())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.reload_from_disk(window, cx);
@@ -150,8 +155,10 @@ impl DocumentHost {
                         .px(px(9.0))
                         .py(px(4.0))
                         .rounded(px(4.0))
-                        .bg(colors.dialog_secondary_button_bg)
-                        .text_color(colors.dialog_secondary_button_text)
+                        .cursor_pointer()
+                        .bg(wb.control_surface)
+                        .hover(|this| this.bg(wb.control_hover))
+                        .text_color(wb.text_primary)
                         .child(strings.large_document_text("keep_local").to_owned())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.keep_local_after_external_change(cx);

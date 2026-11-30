@@ -411,7 +411,7 @@ impl Render for Block {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(bulleted_list_marker(render_depth, c.text_default)),
+                            .child(bulleted_list_marker(render_depth, c.list_marker)),
                         if self.record.resource.is_some() && (!focused || self.resource_selected) {
                             div()
                                 .min_w(px(0.0))
@@ -498,6 +498,7 @@ impl Render for Block {
                     div()
                         .debug_selector(|| "numbered-list-marker-slot".to_owned())
                         .min_w(px(d.ordered_list_marker_width))
+                        .text_color(c.list_marker)
                         .child(SharedString::from(numbered_list_marker(
                             self.render_depth,
                             self.list_ordinal.unwrap_or(1),
@@ -688,7 +689,7 @@ impl Render for Block {
             BlockKind::Comment => focused_base
                 .debug_selector(|| "html-comment".to_owned())
                 .text_size(px(t.code_size))
-                .text_color(c.text_link.opacity(0.82))
+                .text_color(c.code_syntax_comment)
                 .line_height(rems(t.text_line_height))
                 .child(BlockTextElement::new(cx.entity(), is_placeholder))
                 .into_any_element(),

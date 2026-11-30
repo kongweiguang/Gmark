@@ -14,10 +14,14 @@ impl Theme {
         // 直接映射 claude.com 的 theme-dark 与品牌色变量，锚点为 gray-950/050 和 clay-dark。
         colors.editor_background = Hsla::from(rgba(0x141413ff));
         colors.source_mode_block_bg = Hsla::from(rgba(0x1a1918ff));
+        colors.active_line_bg = Hsla::from(rgba(0x26252288));
         colors.comment_bg = Hsla::from(rgba(0xc4684926));
+        colors.highlight_bg = Hsla::from(rgba(0xeab30833));
         colors.text_default = Hsla::from(rgba(0xfaf9f5ff));
         colors.text_link = Hsla::from(rgba(0xc46849ff));
         colors.text_placeholder = Hsla::from(rgba(0x87867fcc));
+        colors.list_marker = Hsla::from(rgba(0x87867fff));
+        colors.task_checked_text = Hsla::from(rgba(0x87867fff));
         colors.text_h1 = Hsla::from(rgba(0xfaf9f5ff));
         colors.text_h2 = Hsla::from(rgba(0xfaf9f5ff));
         colors.text_h3 = Hsla::from(rgba(0xfaf9f5ff));
@@ -50,6 +54,8 @@ impl Theme {
         colors.separator_color = Hsla::from(rgba(0x3d3d3aff));
         colors.code_bg = Hsla::from(rgba(0x1a1918ff));
         colors.code_text = Hsla::from(rgba(0xfaf9f5ff));
+        colors.inline_code_bg = Hsla::from(rgba(0x262522ff));
+        colors.inline_code_text = Hsla::from(rgba(0xe3997aff));
         colors.code_language_input_bg = Hsla::from(rgba(0x262624ff));
         colors.code_language_input_border = Hsla::from(rgba(0x3d3d3aff));
         colors.code_language_input_text = Hsla::from(rgba(0xfaf9f5ff));
@@ -116,10 +122,14 @@ impl Theme {
         colors.workbench = WorkbenchThemeTokens::claude_light();
         colors.editor_background = Hsla::from(rgba(0xfaf9f5ff));
         colors.source_mode_block_bg = Hsla::from(rgba(0xf5f4edff));
+        colors.active_line_bg = Hsla::from(rgba(0xe8e5db80));
         colors.comment_bg = Hsla::from(rgba(0xd9775726));
+        colors.highlight_bg = Hsla::from(rgba(0xfde68a99));
         colors.text_default = Hsla::from(rgba(0x141413ff));
         colors.text_link = Hsla::from(rgba(0xd97757ff));
         colors.text_placeholder = Hsla::from(rgba(0x5e5d59cc));
+        colors.list_marker = Hsla::from(rgba(0x7c7a72ff));
+        colors.task_checked_text = Hsla::from(rgba(0x7c7a72ff));
         colors.text_h1 = Hsla::from(rgba(0x141413ff));
         colors.text_h2 = Hsla::from(rgba(0x141413ff));
         colors.text_h3 = Hsla::from(rgba(0x141413ff));
@@ -152,17 +162,20 @@ impl Theme {
         colors.separator_color = Hsla::from(rgba(0xd1cfc5ff));
         colors.code_bg = Hsla::from(rgba(0xf5f4edff));
         colors.code_text = Hsla::from(rgba(0x141413ff));
+        colors.inline_code_bg = Hsla::from(rgba(0xeeece3ff));
+        colors.inline_code_text = Hsla::from(rgba(0xa84424ff));
         colors.code_language_input_bg = Hsla::from(rgba(0xffffffff));
         colors.code_language_input_border = Hsla::from(rgba(0xd1cfc5ff));
         colors.code_language_input_text = Hsla::from(rgba(0x141413ff));
         colors.code_language_input_placeholder = Hsla::from(rgba(0x5e5d59cc));
         colors.code_syntax_comment = Hsla::from(rgba(0x5e5d59ff));
-        colors.code_syntax_keyword = Hsla::from(rgba(0xc46686ff));
-        colors.code_syntax_string = Hsla::from(rgba(0x788c5dff));
-        colors.code_syntax_number = Hsla::from(rgba(0xc46849ff));
-        colors.code_syntax_type = Hsla::from(rgba(0x476f98ff));
-        colors.code_syntax_function = Hsla::from(rgba(0x9a593dff));
-        colors.code_syntax_constant = Hsla::from(rgba(0xc46686ff));
+        // 压沉浅色羊皮纸上的陶土/鼠尾草语法色，保证对比度达标。
+        colors.code_syntax_keyword = Hsla::from(rgba(0xa63a62ff));
+        colors.code_syntax_string = Hsla::from(rgba(0x4f6b34ff));
+        colors.code_syntax_number = Hsla::from(rgba(0xa84424ff));
+        colors.code_syntax_type = Hsla::from(rgba(0x3a618aff));
+        colors.code_syntax_function = Hsla::from(rgba(0x8c4d32ff));
+        colors.code_syntax_constant = Hsla::from(rgba(0xa63a62ff));
         colors.code_syntax_variable = Hsla::from(rgba(0x141413ff));
         colors.code_syntax_property = Hsla::from(rgba(0x476f98ff));
         colors.code_syntax_operator = Hsla::from(rgba(0x30302eff));

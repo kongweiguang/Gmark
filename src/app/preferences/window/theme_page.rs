@@ -16,6 +16,7 @@ impl PreferencesWindow {
         let dark_label = strings.preferences_theme_dark.clone();
         let light_label = strings.preferences_theme_light.clone();
         let system_label = strings.preferences_follow_system_theme.clone();
+        let paper_label = "Paper";
         let xcode_label = "Xcode";
         let fleet_label = "Fleet";
         let obsidian_label = "Obsidian";
@@ -50,10 +51,25 @@ impl PreferencesWindow {
         );
         let appearance_control =
             appearance_control.children([appearance_dark, appearance_light, appearance_system]);
-        let palette_control = div().w(px(360.0)).flex().gap(px(4.0));
+        // 五套调色板紧凑平铺在 380px 内并允许窄窗等比收缩，保持首屏一行完成选择。
+        let palette_control = div()
+            .w(px(380.0))
+            .max_w(relative(1.0))
+            .min_w(px(0.0))
+            .flex()
+            .gap(px(4.0));
+        let palette_paper = self.theme_palette_option(
+            "preferences-theme-palette-paper",
+            0,
+            paper_label.into(),
+            ThemePalette::Paper,
+            self.theme_palette == ThemePalette::Paper,
+            theme,
+            cx,
+        );
         let palette_xcode = self.theme_palette_option(
             "preferences-theme-palette-xcode",
-            0,
+            1,
             xcode_label.into(),
             ThemePalette::Xcode,
             self.theme_palette == ThemePalette::Xcode,
@@ -62,7 +78,7 @@ impl PreferencesWindow {
         );
         let palette_fleet = self.theme_palette_option(
             "preferences-theme-palette-fleet",
-            1,
+            2,
             fleet_label.into(),
             ThemePalette::Fleet,
             self.theme_palette == ThemePalette::Fleet,
@@ -71,7 +87,7 @@ impl PreferencesWindow {
         );
         let palette_obsidian = self.theme_palette_option(
             "preferences-theme-palette-obsidian",
-            2,
+            3,
             obsidian_label.into(),
             ThemePalette::Obsidian,
             self.theme_palette == ThemePalette::Obsidian,
@@ -80,7 +96,7 @@ impl PreferencesWindow {
         );
         let palette_claude = self.theme_palette_option(
             "preferences-theme-palette-claude",
-            3,
+            4,
             claude_label.into(),
             ThemePalette::Claude,
             self.theme_palette == ThemePalette::Claude,
@@ -88,6 +104,7 @@ impl PreferencesWindow {
             cx,
         );
         let palette_control = palette_control.children([
+            palette_paper,
             palette_xcode,
             palette_fleet,
             palette_obsidian,

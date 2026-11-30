@@ -259,7 +259,7 @@ impl Editor {
                                     .justify_center()
                                     .children(
                                         headers_shown
-                                            .then(|| svg().path(CHECK_ICON).size(px(14.0))),
+                                            .then(|| svg().path(CHECK_ICON).size(px(14.0)).text_color(palette.accent)),
                                     ),
                             )
                             .hover(|this| this.bg(palette.control_hover))

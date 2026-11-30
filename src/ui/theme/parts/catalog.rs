@@ -7,6 +7,8 @@ use std::sync::Arc;
 use gmark_config::read_app_preferences;
 use gpui::{App, Global, WindowAppearance};
 
+const PAPER_DARK_ID: &str = "paper-dark";
+const PAPER_LIGHT_ID: &str = "paper-light";
 const XCODE_DARK_ID: &str = "xcode-dark";
 const XCODE_LIGHT_ID: &str = "xcode-light";
 const FLEET_DARK_ID: &str = "fleet-dark";
@@ -58,6 +60,8 @@ pub(crate) fn resolved_theme_id(
 ) -> &'static str {
     let appearance = resolve_theme_appearance(appearance, platform);
     match (palette, appearance) {
+        (ThemePalette::Paper, ThemeAppearance::Dark) => PAPER_DARK_ID,
+        (ThemePalette::Paper, ThemeAppearance::Light) => PAPER_LIGHT_ID,
         (ThemePalette::Xcode, ThemeAppearance::Dark) => XCODE_DARK_ID,
         (ThemePalette::Xcode, ThemeAppearance::Light) => XCODE_LIGHT_ID,
         (ThemePalette::Fleet, ThemeAppearance::Dark) => FLEET_DARK_ID,
@@ -67,7 +71,8 @@ pub(crate) fn resolved_theme_id(
         (ThemePalette::Claude, ThemeAppearance::Dark) => CLAUDE_DARK_ID,
         (ThemePalette::Claude, ThemeAppearance::Light) => CLAUDE_LIGHT_ID,
         (
-            ThemePalette::Xcode
+            ThemePalette::Paper
+            | ThemePalette::Xcode
             | ThemePalette::Fleet
             | ThemePalette::Obsidian
             | ThemePalette::Claude,
@@ -85,6 +90,8 @@ fn build_theme(
 ) -> (String, Theme) {
     let resolved_appearance = resolve_theme_appearance(appearance, platform);
     let (id, theme) = match (palette, resolved_appearance) {
+        (ThemePalette::Paper, ThemeAppearance::Dark) => (PAPER_DARK_ID, Theme::paper_dark()),
+        (ThemePalette::Paper, ThemeAppearance::Light) => (PAPER_LIGHT_ID, Theme::paper_light()),
         (ThemePalette::Xcode, ThemeAppearance::Dark) => (XCODE_DARK_ID, Theme::xcode_dark()),
         (ThemePalette::Xcode, ThemeAppearance::Light) => (XCODE_LIGHT_ID, Theme::xcode_light()),
         (ThemePalette::Fleet, ThemeAppearance::Dark) => (FLEET_DARK_ID, Theme::fleet_dark()),
@@ -98,7 +105,8 @@ fn build_theme(
         (ThemePalette::Claude, ThemeAppearance::Dark) => (CLAUDE_DARK_ID, Theme::claude_dark()),
         (ThemePalette::Claude, ThemeAppearance::Light) => (CLAUDE_LIGHT_ID, Theme::claude_light()),
         (
-            ThemePalette::Xcode
+            ThemePalette::Paper
+            | ThemePalette::Xcode
             | ThemePalette::Fleet
             | ThemePalette::Obsidian
             | ThemePalette::Claude,
@@ -125,8 +133,8 @@ impl Global for ThemeManager {}
 impl Default for ThemeManager {
     fn default() -> Self {
         Self {
-            current: Arc::new(Theme::xcode_dark()),
-            current_theme_id: XCODE_DARK_ID.into(),
+            current: Arc::new(Theme::paper_dark()),
+            current_theme_id: PAPER_DARK_ID.into(),
             selected_preference: ThemePreference::default(),
             editor_typography_override: None,
             editor_content_width_override: None,

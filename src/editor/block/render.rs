@@ -169,7 +169,7 @@ fn render_complex_warning(message: String, theme: &Theme, id: &'static str) -> A
                 .justify_center()
                 .text_color(wb.warning)
                 .debug_selector(move || format!("{id}-icon"))
-                .child(svg().path(CALLOUT_WARNING_ICON).size(px(13.0))),
+                .child(svg().path(CALLOUT_WARNING_ICON).size(px(13.0)).text_color(wb.warning)),
         )
         .child(
             div()
@@ -443,14 +443,16 @@ fn wrap_with_quote_guides(content: AnyElement, quote_depth: usize, theme: &Theme
         .into_any_element()
 }
 
+/// 统一从 `ThemeColors` 的 Callout 语义令牌读取强调色与底色，与导出及壳层分组保持单一事实源，
+/// 避免 `Note` / `Important` 在蓝强调主题下因复用 `workbench.accent` 而撞色。
 fn callout_accent_and_background(variant: super::CalloutVariant, theme: &Theme) -> (Hsla, Hsla) {
-    let wb = &theme.colors.workbench;
+    let c = &theme.colors;
     match variant {
-        super::CalloutVariant::Note => (wb.info, wb.info.opacity(0.12)),
-        super::CalloutVariant::Tip => (wb.success, wb.success.opacity(0.12)),
-        super::CalloutVariant::Important => (wb.accent, wb.accent.opacity(0.14)),
-        super::CalloutVariant::Warning => (wb.warning, wb.warning.opacity(0.14)),
-        super::CalloutVariant::Caution => (wb.danger, wb.danger.opacity(0.14)),
+        super::CalloutVariant::Note => (c.callout_note_border, c.callout_note_bg),
+        super::CalloutVariant::Tip => (c.callout_tip_border, c.callout_tip_bg),
+        super::CalloutVariant::Important => (c.callout_important_border, c.callout_important_bg),
+        super::CalloutVariant::Warning => (c.callout_warning_border, c.callout_warning_bg),
+        super::CalloutVariant::Caution => (c.callout_caution_border, c.callout_caution_bg),
     }
 }
 
@@ -683,7 +685,7 @@ fn html_node_visual_style(
             computed.font_size = t.code_size;
             background = Some(c.code_bg);
         }
-        "mark" => background = Some(c.comment_bg),
+        "mark" => background = Some(c.highlight_bg),
         "figcaption" => {
             computed.color = c.image_caption_text;
             computed.font_size = t.code_size;

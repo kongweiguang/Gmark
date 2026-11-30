@@ -89,7 +89,7 @@ impl PreferencesWindow {
         on_click: fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
         let t = &theme.typography;
         let focus_handle = self.nav_focus_handles[nav.index()].clone();
         let pointer_focus_handle = focus_handle.clone();
@@ -109,23 +109,26 @@ impl PreferencesWindow {
             .text_size(px(t.dialog_body_size))
             .font_weight(t.dialog_button_weight.to_font_weight())
             .text_color(if selected {
-                c.text_default
+                workbench.text_primary
             } else {
-                c.dialog_muted
+                workbench.text_secondary
             })
             .bg(if selected {
-                c.text_link.opacity(0.14)
+                workbench.accent_soft
             } else {
                 hsla(0.0, 0.0, 0.0, 0.0)
             })
             .hover(move |this| {
                 this.bg(if selected {
-                    c.selection
+                    workbench.selection
                 } else {
-                    c.chrome_hover
+                    workbench.control_hover
                 })
             })
-            .focus(move |this| this.bg(c.chrome_hover).border_color(c.text_link))
+            .focus(move |this| {
+                this.bg(workbench.control_hover)
+                    .border_color(workbench.focus_ring)
+            })
             .id(id)
             .debug_selector(move || id.to_owned())
             .child(
@@ -134,9 +137,9 @@ impl PreferencesWindow {
                     .size(px(16.0))
                     .flex_shrink_0()
                     .text_color(if selected {
-                        c.text_default
+                        workbench.text_primary
                     } else {
-                        c.dialog_muted
+                        workbench.icon
                     }),
             )
             .child(

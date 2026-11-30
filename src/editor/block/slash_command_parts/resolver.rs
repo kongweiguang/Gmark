@@ -748,7 +748,7 @@ impl Block {
                         .items_center()
                         .justify_center()
                         .text_color(palette.icon)
-                        .child(svg().path(descriptor.icon_path).size(px(16.0))),
+                        .child(svg().path(descriptor.icon_path).size(px(16.0)).text_color(palette.icon)),
                 )
                 .child(
                     div()

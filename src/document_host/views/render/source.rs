@@ -113,7 +113,7 @@ impl DocumentHost {
         let line_text_color = colors.text_default;
         let line_number_color = colors.text_placeholder;
         let gutter_separator_color = source_material.border.opacity(0.7);
-        let active_line_color = colors.source_mode_block_bg.opacity(0.55);
+        let active_line_color = colors.active_line_bg;
         let source_background = source_material.background;
         let fold_placeholder_accent_color = colors.code_syntax_property;
         let fold_placeholder_punctuation_color = colors.code_syntax_punctuation;

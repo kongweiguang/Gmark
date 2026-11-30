@@ -14,7 +14,15 @@ impl DocumentHost {
         self.source_context_menu.map(|position| {
             let theme = cx.global::<ThemeManager>().current_arc();
             let strings = cx.global::<I18nManager>().strings_arc();
-            let colors = &theme.colors;
+            let wb = &theme.colors.workbench;
+            let visual_preferences = cx
+                .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+                .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
+                .unwrap_or_default();
+            let menu_material = wb.material(
+                crate::theme::workbench::SurfaceKind::Elevated,
+                visual_preferences,
+            );
             let selected_bytes = self
                 .selected_source_byte_range()
                 .map(|range| range.end.saturating_sub(range.start));
@@ -39,13 +47,13 @@ impl DocumentHost {
                         .items_center()
                         .rounded(px(4.0))
                         .text_color(if enabled {
-                            colors.dialog_body
+                            wb.text_primary
                         } else {
-                            colors.text_placeholder
+                            wb.text_tertiary
                         })
                         .when(enabled, |row| {
                             row.cursor_pointer()
-                                .hover(|row| row.bg(colors.dialog_secondary_button_hover))
+                                .hover(|row| row.bg(wb.control_hover))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.run_source_context_command(command, window, cx);
                                 }))
@@ -73,9 +81,9 @@ impl DocumentHost {
                 .occlude()
                 .rounded(px(6.0))
                 .border(px(1.0))
-                .border_color(colors.dialog_border)
-                .bg(colors.dialog_surface)
-                .shadow_lg()
+                .border_color(menu_material.border)
+                .bg(menu_material.background)
+                .when(!visual_preferences.high_contrast, |this| this.shadow_lg())
                 .child(item(
                     "large-source-context-copy",
                     strings.large_document_text("copy").to_owned(),

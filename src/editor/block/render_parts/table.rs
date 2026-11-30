@@ -477,7 +477,7 @@ impl Block {
                             .block_mouse_except_scroll()
                             .on_hover(cx.listener(Self::on_table_append_column_button_hover))
                             .on_click(cx.listener(Self::on_append_table_column))
-                            .child(svg().path(PLUS_ICON).size(px(14.0))),
+                            .child(svg().path(PLUS_ICON).size(px(14.0)).text_color(wb.text_primary)),
                     )
                 } else {
                     base
@@ -524,7 +524,7 @@ impl Block {
                             .block_mouse_except_scroll()
                             .on_hover(cx.listener(Self::on_table_append_row_button_hover))
                             .on_click(cx.listener(Self::on_append_table_row))
-                            .child(svg().path(PLUS_ICON).size(px(14.0))),
+                            .child(svg().path(PLUS_ICON).size(px(14.0)).text_color(wb.text_primary)),
                     )
                 } else {
                     base

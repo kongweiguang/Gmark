@@ -12,7 +12,19 @@ impl DocumentHost {
         self.navigation_visible.then(|| {
             let theme = cx.global::<ThemeManager>().current_arc();
             let strings = cx.global::<I18nManager>().strings_arc();
-            let colors = &theme.colors;
+            let wb = &theme.colors.workbench;
+            let visual_preferences = cx
+                .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+                .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
+                .unwrap_or_default();
+            let overlay_material = wb.material(
+                crate::theme::workbench::SurfaceKind::Elevated,
+                visual_preferences,
+            );
+            let input_material = wb.material(
+                crate::theme::workbench::SurfaceKind::Solid,
+                visual_preferences,
+            );
             div()
                 .id("document-host-navigation-panel")
                 .debug_selector(|| "document-host-navigation-panel".to_owned())
@@ -27,11 +39,11 @@ impl DocumentHost {
                 .items_center()
                 .gap(px(6.0))
                 .occlude()
-                .bg(colors.dialog_surface)
+                .bg(overlay_material.background)
                 .border(px(1.0))
-                .border_color(colors.dialog_border)
+                .border_color(overlay_material.border)
                 .rounded(px(7.0))
-                .shadow_md()
+                .when(!visual_preferences.high_contrast, |this| this.shadow_md())
                 .child(
                     div()
                         .id("document-host-navigation-kind")
@@ -42,10 +54,10 @@ impl DocumentHost {
                         .justify_center()
                         .rounded(px(5.0))
                         .cursor_pointer()
-                        .bg(colors.dialog_secondary_button_bg)
-                        .hover(|button| button.bg(colors.dialog_secondary_button_hover))
+                        .bg(wb.control_surface)
+                        .hover(|button| button.bg(wb.control_hover))
                         .text_size(px(12.0))
-                        .text_color(colors.dialog_secondary_button_text)
+                        .text_color(wb.text_primary)
                         .child(
                             strings
                                 .large_document_text(if self.navigation_is_byte {
@@ -83,8 +95,9 @@ impl DocumentHost {
                         .items_center()
                         .overflow_hidden()
                         .rounded(px(5.0))
+                        .bg(input_material.background)
                         .border(px(1.0))
-                        .border_color(colors.dialog_border)
+                        .border_color(input_material.border)
                         .child(self.navigation_input.clone()),
                 )
                 .child(
@@ -97,12 +110,12 @@ impl DocumentHost {
                         .justify_center()
                         .rounded(px(4.0))
                         .cursor_pointer()
-                        .hover(|button| button.bg(colors.dialog_secondary_button_hover))
+                        .hover(|button| button.bg(wb.control_hover))
                         .child(
                             svg()
                                 .path(CLOSE_ICON)
                                 .size(px(15.0))
-                                .text_color(colors.dialog_body),
+                                .text_color(wb.icon),
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigation_visible = false;

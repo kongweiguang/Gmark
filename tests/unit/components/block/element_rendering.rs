@@ -27,14 +27,13 @@ async fn text_runs_apply_inline_html_color_and_background(cx: &mut TestAppContex
             underline: None,
             strikethrough: None,
         };
+        let theme = crate::theme::Theme::paper_dark();
         let runs = super::super::build_text_runs(
             block,
             &display_text,
             &base_run,
             px(1.0),
-            Hsla::from(rgba(0x0066ccff)),
-            Hsla::from(rgba(0x111111ff)),
-            Hsla::from(rgba(0xdc2626ff)),
+            &theme.colors,
             true,
         );
         let marked_run = runs.last().expect("styled text should create a final run");
@@ -52,7 +51,8 @@ async fn text_runs_apply_inline_html_color_and_background(cx: &mut TestAppContex
 #[gpui::test]
 async fn spelling_diagnostic_uses_wavy_danger_underline(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();
-    let danger = Hsla::from(rgba(0xdc2626ff));
+    let theme = crate::theme::Theme::paper_dark();
+    let danger = theme.colors.workbench.danger;
     let block = cx.new(|cx| {
         let mut block = Block::with_record(cx, BlockRecord::paragraph("bad wrd".to_owned()));
         block.spelling_diagnostics = vec![crate::spellcheck::SpellingDiagnostic {
@@ -80,9 +80,7 @@ async fn spelling_diagnostic_uses_wavy_danger_underline(cx: &mut TestAppContext)
             &display_text,
             &base_run,
             px(1.0),
-            Hsla::from(rgba(0x0066ccff)),
-            Hsla::from(rgba(0x111111ff)),
-            danger,
+            &theme.colors,
             true,
         );
         let underline = runs
@@ -114,14 +112,13 @@ async fn text_runs_reject_stale_non_utf8_composition_boundaries(cx: &mut TestApp
             underline: None,
             strikethrough: None,
         };
+        let theme = crate::theme::Theme::paper_dark();
         let runs = super::super::build_text_runs(
             block,
             &display_text,
             &base_run,
             px(1.0),
-            Hsla::from(rgba(0x0066ccff)),
-            Hsla::from(rgba(0x111111ff)),
-            Hsla::from(rgba(0xdc2626ff)),
+            &theme.colors,
             true,
         );
 
@@ -233,4 +230,63 @@ async fn wrapped_hard_line_top_accumulates_soft_wrap_height(cx: &mut TestAppCont
         super::super::wrapped_line_top(&lines, px(20.0), 1),
         first_height
     );
+}
+
+#[gpui::test]
+async fn inline_code_uses_dedicated_text_color_without_duplicate_run_background(
+    cx: &mut TestAppContext,
+) {
+    let cx = cx.add_empty_window();
+    let theme = crate::theme::Theme::paper_light();
+    let block = cx.new(|cx| {
+        Block::with_record(
+            cx,
+            BlockRecord::new(
+                BlockKind::Paragraph,
+                InlineTextTree::from_markdown("run `cargo test` and ==mark=="),
+            ),
+        )
+    });
+
+    block.read_with(cx, |block, _cx| {
+        let display_text: SharedString = block.display_text().to_string().into();
+        let base_run = TextRun {
+            len: display_text.len(),
+            font: font(".SystemUIFont"),
+            color: theme.colors.text_default,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs = super::super::build_text_runs(
+            block,
+            &display_text,
+            &base_run,
+            px(1.0),
+            &theme.colors,
+            true,
+        );
+
+        let mut offset = 0usize;
+        let mut code_run = None;
+        let mut mark_run = None;
+        for run in runs {
+            let run_len = run.len;
+            let slice = &display_text[offset..offset + run_len];
+            if slice == "cargo test" {
+                code_run = Some(run);
+            } else if slice == "mark" {
+                mark_run = Some(run);
+            }
+            offset += run_len;
+        }
+
+        let code_run = code_run.expect("inline code run should exist");
+        assert_eq!(code_run.color, theme.colors.inline_code_text);
+        // 渲染态圆角胶囊由 BlockTextElement::prepaint 绘制，避免 TextRun 再叠一层尖角矩形。
+        assert_eq!(code_run.background_color, None);
+
+        let mark_run = mark_run.expect("highlight run should exist");
+        assert_eq!(mark_run.background_color, None);
+    });
 }

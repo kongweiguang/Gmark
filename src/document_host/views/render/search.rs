@@ -12,7 +12,19 @@ impl DocumentHost {
         self.search_visible.then(|| {
             let theme = cx.global::<ThemeManager>().current_arc();
             let strings = cx.global::<I18nManager>().strings_arc();
-            let colors = &theme.colors;
+            let wb = &theme.colors.workbench;
+            let visual_preferences = cx
+                .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+                .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
+                .unwrap_or_default();
+            let overlay_material = wb.material(
+                crate::theme::workbench::SurfaceKind::Elevated,
+                visual_preferences,
+            );
+            let input_material = wb.material(
+                crate::theme::workbench::SurfaceKind::Solid,
+                visual_preferences,
+            );
             let count: SharedString = if let Some(error) = &self.search_error {
                 error.clone()
             } else if self.search_running {
@@ -36,7 +48,6 @@ impl DocumentHost {
                 div()
                     .id(id)
                     .debug_selector(move || id.to_owned())
-                    .debug_selector(move || id.to_owned())
                     .size(px(26.0))
                     .flex()
                     .items_center()
@@ -44,25 +55,25 @@ impl DocumentHost {
                     .rounded(px(4.0))
                     .border(px(1.0))
                     .border_color(if active {
-                        colors.text_link
+                        wb.accent
                     } else {
                         hsla(0.0, 0.0, 0.0, 0.0)
                     })
                     .bg(if active {
-                        colors.dialog_secondary_button_hover
+                        wb.accent_soft
                     } else {
-                        colors.dialog_surface
+                        overlay_material.background
                     })
-                    .hover(|button| button.bg(colors.dialog_secondary_button_hover))
+                    .hover(|button| button.bg(wb.control_hover))
                     .cursor_pointer()
                     .child(
                         svg()
                             .path(icon)
                             .size(px(15.0))
-                            .text_color(colors.dialog_body),
+                            .text_color(if active { wb.text_primary } else { wb.icon }),
                     )
             };
-            div()
+            let panel = div()
                 .id("document-host-find-panel")
                 .debug_selector(|| "document-host-find-panel".to_owned())
                 .absolute()
@@ -76,11 +87,11 @@ impl DocumentHost {
                 .items_center()
                 .gap(px(4.0))
                 .occlude()
-                .bg(colors.dialog_surface)
+                .bg(overlay_material.background)
                 .border(px(1.0))
-                .border_color(colors.dialog_border)
+                .border_color(overlay_material.border)
                 .rounded(px(7.0))
-                .shadow_md()
+                .when(!visual_preferences.high_contrast, |this| this.shadow_md())
                 .child(
                     div()
                         .id("document-host-search-input")
@@ -92,8 +103,9 @@ impl DocumentHost {
                         .items_center()
                         .overflow_hidden()
                         .rounded(px(5.0))
+                        .bg(input_material.background)
                         .border(px(1.0))
-                        .border_color(colors.dialog_border)
+                        .border_color(input_material.border)
                         .child(self.search_input.clone()),
                 )
                 .child(
@@ -103,9 +115,10 @@ impl DocumentHost {
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_size(px(12.0))
-                        .text_color(colors.dialog_muted)
+                        .text_color(wb.text_tertiary)
                         .child(count),
-                )
+                );
+            panel
                 .child(
                     option_button(
                         "document-host-search-case",

@@ -274,15 +274,19 @@ fn grouped_surfaces_own_their_horizontal_padding() {
 }
 
 #[test]
-fn callout_surfaces_use_workbench_semantic_roles() {
-    let theme = Theme::default_theme();
-    let (accent, background) =
+fn callout_surfaces_use_theme_callout_semantic_roles_without_collisions() {
+    let theme = Theme::paper_dark();
+    let (warning_accent, warning_bg) =
         super::callout_accent_and_background(CalloutVariant::Warning, &theme);
+    let (note_accent, _) = super::callout_accent_and_background(CalloutVariant::Note, &theme);
+    let (important_accent, _) =
+        super::callout_accent_and_background(CalloutVariant::Important, &theme);
 
-    assert_eq!(accent, theme.colors.workbench.warning);
-    assert_eq!(background.h, accent.h);
-    assert_eq!(background.s, accent.s);
-    assert!(background.a < accent.a);
+    assert_eq!(warning_accent, theme.colors.callout_warning_border);
+    assert_eq!(warning_bg, theme.colors.callout_warning_bg);
+    assert!(warning_bg.a < warning_accent.a);
+    // 蓝色主题下 Note 与 Important 必须保持独立色相，不再因复用 workbench.accent 而撞色。
+    assert_ne!(note_accent, important_accent);
 }
 
 fn assert_color_near(color: Hsla, red: u8, green: u8, blue: u8, alpha: u8) {

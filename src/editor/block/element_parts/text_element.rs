@@ -24,7 +24,6 @@ impl Element for BlockTextElement {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let theme = cx.global::<ThemeManager>().current_arc();
-        let wb = &theme.colors.workbench;
         let input = self.input.read(cx);
         let shared_text = input.display_text_with_ime();
         let is_placeholder = self.is_placeholder && shared_text.is_empty();
@@ -85,7 +84,6 @@ impl Element for BlockTextElement {
         };
 
         let input_entity = self.input.clone();
-        let danger = wb.danger;
 
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
@@ -192,9 +190,7 @@ impl Element for BlockTextElement {
                             &display_text,
                             &run,
                             px(theme.dimensions.underline_thickness),
-                            theme.colors.text_link,
-                            theme.colors.code_bg,
-                            danger,
+                            &theme.colors,
                             show_inline_code_backgrounds,
                         )
                     }
@@ -478,24 +474,35 @@ impl Element for BlockTextElement {
                                 point(bounds.left(), caret.top()),
                                 size(bounds.size.width, caret.size.height),
                             ),
-                            wb.accent_soft,
+                            theme.colors.active_line_bg,
                         )
                     })
                 })
                 .flatten();
 
-        // Compute code-span background quads with rounded corners and padding.
+        // Compute inline code and semantic highlight capsule quads with rounded corners.
         let mut code_quads = Vec::new();
         if show_inline_code_backgrounds && !is_placeholder {
             let text = display_text.as_ref();
-            let code_color = theme.colors.code_bg;
+            let inline_code_color = theme.colors.inline_code_bg;
+            let highlight_color = theme.colors.highlight_bg;
             let pad_x = px(theme.dimensions.code_bg_pad_x);
             let pad_y = px(theme.dimensions.code_bg_pad_y);
             let radius = px(theme.dimensions.code_bg_radius);
             for span in input.inline_spans() {
-                if !span.style.code || span.range.is_empty() {
+                if span.range.is_empty() {
                     continue;
                 }
+                let capsule_color = if span.style.code {
+                    Some(inline_code_color)
+                } else if span.style.highlight {
+                    Some(highlight_color)
+                } else {
+                    None
+                };
+                let Some(capsule_color) = capsule_color else {
+                    continue;
+                };
                 let visible_range = input.ime_visible_range(
                     &super::BlockImeCompositionOwner::BlockText,
                     span.range.clone(),
@@ -516,7 +523,7 @@ impl Element for BlockTextElement {
                         point(segment.right() + pad_x, segment.bottom() + pad_y),
                     );
                     code_quads.push({
-                        let mut q = fill(quad_bounds, code_color);
+                        let mut q = fill(quad_bounds, capsule_color);
                         q.corner_radii = Corners::all(radius);
                         q
                     });

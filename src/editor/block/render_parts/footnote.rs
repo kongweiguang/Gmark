@@ -92,6 +92,7 @@ impl Block {
                             svg()
                                 .path(FOOTNOTE_BACKREF_ICON)
                                 .size(px(14.0))
+                                .text_color(wb.text_tertiary)
                                 .debug_selector(|| "footnote-backref-icon".to_owned()),
                         ),
                 )

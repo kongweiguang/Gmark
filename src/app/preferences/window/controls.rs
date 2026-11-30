@@ -11,7 +11,15 @@ impl PreferencesWindow {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
+        let visual_preferences = cx
+            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
+            .unwrap_or_default();
+        let material = workbench.material(
+            crate::theme::workbench::SurfaceKind::Solid,
+            visual_preferences,
+        );
         let d = &theme.dimensions;
         let t = &theme.typography;
         let focus_handle = self.dropdown_focus_handles[dropdown.index()].clone();
@@ -27,13 +35,13 @@ impl PreferencesWindow {
             .justify_between()
             .rounded(px(d.menu_item_radius))
             .border(px(d.dialog_border_width))
-            .border_color(c.dialog_border)
-            .bg(c.dialog_surface)
-            .hover(|this| this.bg(c.chrome_hover))
-            .focus(move |this| this.border_color(c.text_link))
+            .border_color(material.border)
+            .bg(material.background)
+            .hover(|this| this.bg(workbench.control_hover))
+            .focus(move |this| this.border_color(workbench.focus_ring))
             .cursor_pointer()
             .text_size(px(t.dialog_body_size))
-            .text_color(c.dialog_body)
+            .text_color(workbench.text_primary)
             .id(id)
             .debug_selector(move || id.to_owned())
             .child(
@@ -48,7 +56,7 @@ impl PreferencesWindow {
                 svg()
                     .path(CHEVRON_DOWN_ICON)
                     .size(px(14.0))
-                    .text_color(c.dialog_body),
+                    .text_color(workbench.icon),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 pointer_focus_handle.focus(window);
@@ -61,7 +69,7 @@ impl PreferencesWindow {
 
     /// 下拉列表是独立浮层，不能参与设置行布局，否则左侧标签会随列表高度跳动。
     pub(super) fn dropdown_list(theme: &Theme) -> Div {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
         let d = &theme.dimensions;
         div()
             .absolute()
@@ -74,8 +82,8 @@ impl PreferencesWindow {
             .gap(px(2.0))
             .rounded(px(10.0))
             .border(px(d.dialog_border_width))
-            .border_color(c.dialog_border)
-            .bg(c.dialog_surface)
+            .border_color(workbench.border_subtle)
+            .bg(workbench.elevated_surface)
             .shadow_lg()
     }
 
@@ -88,7 +96,7 @@ impl PreferencesWindow {
         on_click: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
         let d = &theme.dimensions;
         let t = &theme.typography;
         div()
@@ -101,13 +109,13 @@ impl PreferencesWindow {
             .rounded(px(d.menu_item_radius))
             .cursor_pointer()
             .bg(if highlighted {
-                c.text_link.opacity(0.14)
+                workbench.accent_soft
             } else {
                 hsla(0.0, 0.0, 0.0, 0.0)
             })
-            .hover(|this| this.bg(c.dialog_secondary_button_hover))
+            .hover(|this| this.bg(workbench.control_hover))
             .text_size(px(t.dialog_body_size))
-            .text_color(c.dialog_body)
+            .text_color(workbench.text_primary)
             .id(id)
             .child(
                 div()
@@ -125,14 +133,14 @@ impl PreferencesWindow {
                         svg()
                             .path(CHECK_ICON)
                             .size(px(14.0))
-                            .text_color(c.dialog_body)
+                            .text_color(workbench.accent)
                     })),
             )
             .on_click(cx.listener(on_click))
     }
 
     pub(super) fn labeled_row(&self, label: &str, control: impl IntoElement, theme: &Theme) -> Div {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
         let t = &theme.typography;
         div()
             .w_full()
@@ -147,7 +155,7 @@ impl PreferencesWindow {
                     .min_w(px(0.0))
                     .text_size(px(t.dialog_body_size))
                     .font_weight(t.dialog_button_weight.to_font_weight())
-                    .text_color(c.dialog_title)
+                    .text_color(workbench.text_primary)
                     .child(SharedString::from(label.to_string())),
             )
             .child(control)
@@ -202,7 +210,15 @@ impl PreferencesWindow {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
+        let visual_preferences = cx
+            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
+            .unwrap_or_default();
+        let material = workbench.material(
+            crate::theme::workbench::SurfaceKind::Solid,
+            visual_preferences,
+        );
         let d = &theme.dimensions;
         let t = &theme.typography;
         let focus_handle = self.theme_appearance_focus_handles[index].clone();
@@ -222,20 +238,29 @@ impl PreferencesWindow {
             .rounded(px(d.menu_item_radius))
             .border(px(d.dialog_border_width))
             .border_color(if selected {
-                c.text_link
+                workbench.accent
             } else {
-                c.dialog_border
+                material.border
             })
             .bg(if selected {
-                c.text_link.opacity(0.16)
+                workbench.accent_soft
             } else {
-                c.dialog_surface
+                material.background
             })
-            .hover(|this| this.bg(c.chrome_hover))
-            .focus(|this| this.border_color(c.text_link))
+            .hover(|this| this.bg(workbench.control_hover))
+            .focus(|this| this.border_color(workbench.focus_ring))
             .cursor_pointer()
             .text_size(px(t.dialog_body_size))
-            .text_color(if selected { c.text_link } else { c.dialog_body })
+            .font_weight(if selected {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if selected {
+                workbench.text_primary
+            } else {
+                workbench.text_secondary
+            })
             .child(
                 div()
                     .min_w(px(0.0))
@@ -266,7 +291,15 @@ impl PreferencesWindow {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let c = &theme.colors;
+        let workbench = &theme.colors.workbench;
+        let visual_preferences = cx
+            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
+            .unwrap_or_default();
+        let material = workbench.material(
+            crate::theme::workbench::SurfaceKind::Solid,
+            visual_preferences,
+        );
         let d = &theme.dimensions;
         let t = &theme.typography;
         let focus_handle = self.theme_palette_focus_handles[index].clone();
@@ -282,24 +315,33 @@ impl PreferencesWindow {
             .flex()
             .items_center()
             .justify_center()
-            .px(px(8.0))
+            .px(px(6.0))
             .rounded(px(d.menu_item_radius))
             .border(px(d.dialog_border_width))
             .border_color(if selected {
-                c.text_link
+                workbench.accent
             } else {
-                c.dialog_border
+                material.border
             })
             .bg(if selected {
-                c.text_link.opacity(0.16)
+                workbench.accent_soft
             } else {
-                c.dialog_surface
+                material.background
             })
-            .hover(|this| this.bg(c.chrome_hover))
-            .focus(|this| this.border_color(c.text_link))
+            .hover(|this| this.bg(workbench.control_hover))
+            .focus(|this| this.border_color(workbench.focus_ring))
             .cursor_pointer()
             .text_size(px(t.dialog_body_size))
-            .text_color(if selected { c.text_link } else { c.dialog_body })
+            .font_weight(if selected {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(if selected {
+                workbench.text_primary
+            } else {
+                workbench.text_secondary
+            })
             .child(
                 div()
                     .min_w(px(0.0))
@@ -374,8 +416,13 @@ impl PreferencesWindow {
             .focus(|this| this.border_color(workbench.focus_ring))
             .cursor_pointer()
             .text_size(px(theme.typography.dialog_body_size))
+            .font_weight(if selected {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
             .text_color(if selected {
-                workbench.accent
+                workbench.text_primary
             } else {
                 workbench.text_secondary
             })

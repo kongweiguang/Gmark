@@ -196,7 +196,7 @@ max_resident_mib = 0
     let preferences = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(preferences.default_language_id, "en-US");
     assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
-    assert_eq!(preferences.theme_palette, ThemePalette::Xcode);
+    assert_eq!(preferences.theme_palette, ThemePalette::Paper);
     assert_eq!(
         preferences.image_paste_behavior,
         ResourceInsertBehavior::CopyToAssetsFolder

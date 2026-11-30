@@ -438,7 +438,7 @@ impl Editor {
                     .justify_center()
                     .text_color(c.workbench.accent)
                     .debug_selector(|| "export-progress-icon".to_owned())
-                    .child(svg().path(EXPORT_PROGRESS_ICON).size(px(16.0))),
+                    .child(svg().path(EXPORT_PROGRESS_ICON).size(px(16.0)).text_color(c.workbench.accent)),
             )
             .child(
                 div()

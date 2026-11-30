@@ -5,19 +5,24 @@ use super::*;
 #[path = "../render/file_open_failure.rs"]
 mod file_open_failure;
 
-/// Resolves grouped Markdown callouts through the shared workbench roles so
-/// the outer surface and block-local header always use the same theme accent.
+/// 与块内 Callout 标题和导出共用 `ThemeColors` 的 Callout 语义令牌，避免外框与标题割裂或撞色。
 fn markdown_callout_colors(
     variant: crate::components::CalloutVariant,
     theme: &Theme,
 ) -> (Hsla, Hsla) {
-    let wb = &theme.colors.workbench;
+    let c = &theme.colors;
     match variant {
-        crate::components::CalloutVariant::Note => (wb.info, wb.info.opacity(0.12)),
-        crate::components::CalloutVariant::Tip => (wb.success, wb.success.opacity(0.12)),
-        crate::components::CalloutVariant::Important => (wb.accent, wb.accent.opacity(0.14)),
-        crate::components::CalloutVariant::Warning => (wb.warning, wb.warning.opacity(0.14)),
-        crate::components::CalloutVariant::Caution => (wb.danger, wb.danger.opacity(0.14)),
+        crate::components::CalloutVariant::Note => (c.callout_note_border, c.callout_note_bg),
+        crate::components::CalloutVariant::Tip => (c.callout_tip_border, c.callout_tip_bg),
+        crate::components::CalloutVariant::Important => {
+            (c.callout_important_border, c.callout_important_bg)
+        }
+        crate::components::CalloutVariant::Warning => {
+            (c.callout_warning_border, c.callout_warning_bg)
+        }
+        crate::components::CalloutVariant::Caution => {
+            (c.callout_caution_border, c.callout_caution_bg)
+        }
     }
 }
 

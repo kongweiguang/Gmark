@@ -10,11 +10,15 @@ struct ThemeColorsDe {
     workbench: Option<WorkbenchThemeTokens>,
     editor_background: Hsla,
     source_mode_block_bg: Option<Hsla>,
+    active_line_bg: Option<Hsla>,
     block_focused_bg: Option<Hsla>,
     comment_bg: Option<Hsla>,
+    highlight_bg: Option<Hsla>,
     text_default: Hsla,
     text_link: Option<Hsla>,
     text_placeholder: Hsla,
+    list_marker: Option<Hsla>,
+    task_checked_text: Option<Hsla>,
     text_h1: Hsla,
     text_h2: Hsla,
     text_h3: Hsla,
@@ -47,6 +51,8 @@ struct ThemeColorsDe {
     separator_color: Option<Hsla>,
     code_bg: Option<Hsla>,
     code_text: Hsla,
+    inline_code_bg: Option<Hsla>,
+    inline_code_text: Option<Hsla>,
     code_language_input_bg: Option<Hsla>,
     code_language_input_border: Option<Hsla>,
     code_language_input_text: Option<Hsla>,
@@ -157,21 +163,36 @@ impl<'de> Deserialize<'de> for ThemeColors {
                 .unwrap_or(raw.dialog_primary_button_bg),
             shadow: raw.dialog_backdrop,
         });
+        let source_mode_block_bg = raw
+            .source_mode_block_bg
+            .or(raw.block_focused_bg)
+            .unwrap_or_else(|| Hsla::from(rgba(0x313131ff)));
+        let is_dark_editor = raw.editor_background.l < 0.5;
+        let code_bg = raw.code_bg.unwrap_or_else(|| Hsla::from(rgba(0x111827ff)));
         Ok(Self {
             workbench,
             editor_background: raw.editor_background,
-            source_mode_block_bg: raw
-                .source_mode_block_bg
-                .or(raw.block_focused_bg)
-                .unwrap_or_else(|| Hsla::from(rgba(0x313131ff))),
+            source_mode_block_bg,
+            active_line_bg: raw
+                .active_line_bg
+                .unwrap_or_else(|| source_mode_block_bg.opacity(0.55)),
             comment_bg: raw
                 .comment_bg
                 .unwrap_or_else(|| Hsla::from(rgba(0xfbbf2426))),
+            highlight_bg: raw.highlight_bg.unwrap_or_else(|| {
+                if is_dark_editor {
+                    Hsla::from(rgba(0xeab30833))
+                } else {
+                    Hsla::from(rgba(0xfde68a99))
+                }
+            }),
             text_default: raw.text_default,
             text_link: raw
                 .text_link
                 .unwrap_or_else(|| Hsla::from(rgba(0x60a5faff))),
             text_placeholder: raw.text_placeholder,
+            list_marker: raw.list_marker.unwrap_or(raw.text_quote),
+            task_checked_text: raw.task_checked_text.unwrap_or(raw.text_placeholder),
             text_h1: raw.text_h1,
             text_h2: raw.text_h2,
             text_h3: raw.text_h3,
@@ -244,8 +265,10 @@ impl<'de> Deserialize<'de> for ThemeColors {
             separator_color: raw
                 .separator_color
                 .unwrap_or_else(|| Hsla::from(rgba(0x71717aff))),
-            code_bg: raw.code_bg.unwrap_or_else(|| Hsla::from(rgba(0x111827ff))),
+            code_bg,
             code_text: raw.code_text,
+            inline_code_bg: raw.inline_code_bg.unwrap_or(code_bg),
+            inline_code_text: raw.inline_code_text.unwrap_or(raw.code_text),
             code_language_input_bg: raw
                 .code_language_input_bg
                 .unwrap_or_else(|| Hsla::from(rgba(0x343941ff))),

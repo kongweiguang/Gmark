@@ -53,9 +53,14 @@ impl Block {
                     cx.listener(Self::on_task_checkbox_mouse_up),
                 )
         };
+        let task_text_color = if checked {
+            c.task_checked_text
+        } else {
+            c.text_default
+        };
         focused_base
             .text_size(px(t.text_size))
-            .text_color(c.text_default)
+            .text_color(task_text_color)
             .line_height(rems(t.text_line_height))
             .w_full()
             .flex()
@@ -74,6 +79,7 @@ impl Block {
                         svg()
                             .path(CHECK_ICON)
                             .size(px(d.task_checkbox_check_size))
+                            .text_color(c.task_checkbox_check)
                             .debug_selector(|| "task-checkbox-check".to_owned())
                     }))),
                 if self.record.resource.is_some() && (!focused || self.resource_selected) {
@@ -112,7 +118,7 @@ impl Block {
                                 is_placeholder,
                                 None,
                                 None,
-                                c.text_default,
+                                task_text_color,
                                 t.text_size,
                                 FontWeight::NORMAL,
                                 cx,
@@ -127,7 +133,7 @@ impl Block {
                             is_placeholder,
                             None,
                             None,
-                            c.text_default,
+                            task_text_color,
                             t.text_size,
                             FontWeight::NORMAL,
                             cx,

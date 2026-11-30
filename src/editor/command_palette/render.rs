@@ -120,7 +120,7 @@ impl Editor {
                                         .tooltip(move |_window, cx| {
                                             crate::ui::ui_tooltip(close_tooltip.clone(), cx)
                                         })
-                                        .child(svg().path(CLOSE_ICON).size(px(15.0)))
+                                        .child(svg().path(CLOSE_ICON).size(px(15.0)).text_color(palette.icon))
                                         .on_click(move |_event, window, cx| {
                                             let _ = close_editor.update(cx, |editor, cx| {
                                                 editor.request_command_palette_close(window, cx);

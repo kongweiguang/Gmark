@@ -56,14 +56,22 @@ pub struct ThemeColors {
     pub editor_background: Hsla,
     /// Background of the focused raw block in source-editing mode.
     pub source_mode_block_bg: Hsla,
+    /// Subtle active-line highlight shared by Markdown source mode and the standalone source view.
+    pub active_line_bg: Hsla,
     /// Background used for visible Markdown comment blocks.
     pub comment_bg: Hsla,
+    /// Warm semantic highlight background shared by Markdown `==highlight==` and HTML `<mark>`.
+    pub highlight_bg: Hsla,
     /// Default paragraph / body text colour.
     pub text_default: Hsla,
     /// Inline link text colour in rendered mode.
     pub text_link: Hsla,
     /// Placeholder text shown in empty focused blocks.
     pub text_placeholder: Hsla,
+    /// Quiet structural colour for bulleted and ordered list markers.
+    pub list_marker: Hsla,
+    /// Softened body text colour for completed task-list items.
+    pub task_checked_text: Hsla,
     /// H1 heading text colour.
     pub text_h1: Hsla,
     /// H2 heading text colour.
@@ -124,10 +132,14 @@ pub struct ThemeColors {
     pub task_checkbox_check: Hsla,
     /// Colour of the separator block line.
     pub separator_color: Hsla,
-    /// Background of inline code and code-block quads.
+    /// Background of code blocks.
     pub code_bg: Hsla,
     /// Text colour inside code blocks.
     pub code_text: Hsla,
+    /// Capsule background for inline code spans, decoupled from fenced code blocks.
+    pub inline_code_bg: Hsla,
+    /// Text colour for inline code spans.
+    pub inline_code_text: Hsla,
     /// Background of the focused code-block language input.
     pub code_language_input_bg: Hsla,
     /// Border colour of the focused code-block language input.
@@ -258,6 +270,8 @@ mod claude;
 mod fleet;
 #[path = "parts/obsidian.rs"]
 mod obsidian;
+#[path = "parts/paper.rs"]
+mod paper;
 #[path = "parts/xcode.rs"]
 mod xcode;
 

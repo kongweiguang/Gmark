@@ -142,8 +142,10 @@ impl ThemeAppearance {
 /// 内建主题调色板。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemePalette {
-    /// Xcode 风格调色板。
+    /// GMark 原生纸墨（Paper & Ink）调色板，兼顾长文护眼与清晰层级。
     #[default]
+    Paper,
+    /// Xcode 风格调色板。
     Xcode,
     /// Fleet 风格调色板。
     Fleet,
@@ -158,6 +160,7 @@ impl ThemePalette {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Paper => "paper",
             Self::Xcode => "xcode",
             Self::Fleet => "fleet",
             Self::Obsidian => "obsidian",
@@ -169,6 +172,7 @@ impl ThemePalette {
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
+            "paper" => Some(Self::Paper),
             "xcode" => Some(Self::Xcode),
             "fleet" => Some(Self::Fleet),
             "obsidian" => Some(Self::Obsidian),
@@ -409,7 +413,7 @@ impl Default for AppPreferences {
             auto_check_updates: true,
             default_language_id: DEFAULT_LANGUAGE_ID.into(),
             theme_appearance: ThemeAppearance::System,
-            theme_palette: ThemePalette::Xcode,
+            theme_palette: ThemePalette::Paper,
             visual_accessibility: VisualAccessibilityPreferences::default(),
             show_table_headers: true,
             show_hidden_files: false,

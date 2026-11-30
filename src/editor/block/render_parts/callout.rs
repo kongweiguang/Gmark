@@ -74,7 +74,7 @@ impl Block {
                     .items_center()
                     .justify_center()
                     .text_color(accent)
-                    .child(svg().path(callout_icon(variant)).size(px(15.0))),
+                    .child(svg().path(callout_icon(variant)).size(px(15.0)).text_color(accent)),
             )
             .child(header_text)
             .into_any_element()

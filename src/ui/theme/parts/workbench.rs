@@ -103,6 +103,20 @@ impl WorkbenchThemeTokens {
         }
     }
 
+    pub(super) fn paper_dark() -> Self {
+        dark_palette(
+            0x16181dff, 0x1e2026ff, 0x17191fff, 0x191b21ff, 0x262932ff, 0xdce1eaff, 0x9ea6b5ff,
+            0x7a8394ff, 0x2563ebff, 0x3b82f6ff, 0x1d4ed8ff, 0x60a5faff, 0x333742b3, 0x666e80ff,
+        )
+    }
+
+    pub(super) fn paper_light() -> Self {
+        light_palette(
+            0xefece6ff, 0xfaf9f6ff, 0xf3f1ebff, 0xf4f2ecff, 0xffffffff, 0x24272bff, 0x575d66ff,
+            0x7e8590ff, 0x2563ebff, 0x1d4ed8ff, 0x1e40afff, 0x2563ebff, 0xdedad0cc, 0x9a9589ff,
+        )
+    }
+
     pub(super) fn xcode_dark() -> Self {
         dark_palette(
             0x1c1d2aff, 0x292a30ff, 0x21222eff, 0x1c1d2aff, 0x303139ff, 0xffffffff, 0xd1d1d6ff,
@@ -160,6 +174,10 @@ impl WorkbenchThemeTokens {
     }
 }
 
+/// 构造深色工作台语义色板。
+///
+/// 显式传递 `is_dark = true` 控制遮罩强度，不再借 `text_inverse` 推断明暗；
+/// 主操作与危险操作按钮在深色主题下统一使用纯白反色文字以保证高对比可读性。
 fn dark_palette(
     app: u32,
     editor: u32,
@@ -177,6 +195,7 @@ fn dark_palette(
     border_strong: u32,
 ) -> WorkbenchThemeTokens {
     palette(
+        true,
         app,
         editor,
         solid,
@@ -185,20 +204,21 @@ fn dark_palette(
         text_primary,
         text_secondary,
         text_tertiary,
-        0x000000ff,
+        0xffffffff,
         accent,
         accent_hover,
         accent_pressed,
         info,
         border_subtle,
         border_strong,
-        0xff6961ff,
-        0xffb340ff,
-        0x30d158ff,
+        0xe5484dff,
+        0xf0a83aff,
+        0x34c759ff,
         0x00000070,
     )
 }
 
+/// 构造浅色工作台语义色板。
 fn light_palette(
     app: u32,
     editor: u32,
@@ -216,6 +236,7 @@ fn light_palette(
     border_strong: u32,
 ) -> WorkbenchThemeTokens {
     palette(
+        false,
         app,
         editor,
         solid,
@@ -233,12 +254,14 @@ fn light_palette(
         border_strong,
         0xd70015ff,
         0xb25000ff,
-        0x248a3dff,
-        0x0000002e,
+        0x1e7e45ff,
+        0x00000024,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn palette(
+    is_dark: bool,
     app: u32,
     editor: u32,
     solid: u32,
@@ -267,12 +290,12 @@ fn palette(
         solid_surface: color(solid),
         navigation_surface: color(navigation),
         elevated_surface: elevated,
-        glass_surface: alpha(elevated, 0.86),
-        glass_strong_surface: alpha(elevated, 0.95),
-        overlay_scrim: color(if text_inverse == 0x000000ff {
+        glass_surface: alpha(elevated, 0.88),
+        glass_strong_surface: alpha(elevated, 0.96),
+        overlay_scrim: color(if is_dark {
             0x0000008f
         } else {
-            0x1d1d1f52
+            0x1d1d1f47
         }),
         text_primary: color(text_primary),
         text_secondary: color(text_secondary),

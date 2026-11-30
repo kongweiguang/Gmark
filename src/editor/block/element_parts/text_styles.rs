@@ -3,14 +3,15 @@
 use super::*;
 
 /// 输入法候选范围与布局共用虚拟文本坐标，避免样式边界错位。
+///
+/// 行内代码与语义高亮在渲染态由 `BlockTextElement` 统一绘制圆角胶囊背景，
+/// 此处不再给 `TextRun.background_color` 叠加尖角矩形，避免半透明色双重加深或露边。
 pub(super) fn build_text_runs(
     input: &Block,
     display_text: &SharedString,
     base_run: &TextRun,
     underline_thickness: Pixels,
-    link_color: Hsla,
-    code_bg: Hsla,
-    spelling_color: Hsla,
+    colors: &ThemeColors,
     show_inline_code_backgrounds: bool,
 ) -> Vec<TextRun> {
     let spans = input
@@ -85,9 +86,14 @@ pub(super) fn build_text_runs(
         if inline_style.italic {
             font.style = FontStyle::Italic;
         }
+        if show_inline_code_backgrounds && inline_style.code {
+            font.family = crate::document_host::source_monospace_font_family().into();
+        }
 
         let mut run_color = if is_link || is_footnote {
-            link_color
+            colors.text_link
+        } else if show_inline_code_backgrounds && inline_style.code {
+            colors.inline_code_text
         } else {
             base_run.color
         };
@@ -104,7 +110,7 @@ pub(super) fn build_text_runs(
             })
         } else if is_misspelled {
             Some(UnderlineStyle {
-                color: Some(spelling_color),
+                color: Some(colors.workbench.danger),
                 thickness: underline_thickness,
                 wavy: true,
             })
@@ -116,12 +122,8 @@ pub(super) fn build_text_runs(
             thickness: underline_thickness,
         });
 
-        let mut background_color = if show_inline_code_backgrounds && inline_style.code {
-            Some(code_bg)
-        } else if inline_style.highlight {
-            // 高亮是内容语义而非临时选区；沿用主题感知的行内代码底色，保证
-            // 自定义浅/深主题下仍有可读对比度，后续主题令牌可无损替换。
-            Some(code_bg.opacity(0.72))
+        let mut background_color = if !show_inline_code_backgrounds && inline_style.highlight {
+            Some(colors.highlight_bg)
         } else {
             base_run.background_color
         };
