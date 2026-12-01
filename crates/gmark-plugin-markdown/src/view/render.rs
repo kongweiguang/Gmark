@@ -35,6 +35,12 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.flush_pending_overlay_requests(window, cx);
+        if matches!(
+            self.view_mode,
+            MarkdownViewMode::Live | MarkdownViewMode::Preview | MarkdownViewMode::Split
+        ) {
+            self.sync_render_asset_lifecycle(window, cx);
+        }
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
 
@@ -42,12 +48,14 @@ impl MarkdownView {
         let find_bar = self.render_find_bar(cx);
         let go_to_bar = self.render_go_to_bar(cx);
         let body = match self.view_mode {
-            MarkdownViewMode::Live => self.render_rendered_column("markdown-live-surface", cx),
+            MarkdownViewMode::Live => {
+                self.render_rendered_column("markdown-live-surface", window, cx)
+            }
             MarkdownViewMode::Preview => {
-                self.render_rendered_column("markdown-preview-surface", cx)
+                self.render_rendered_column("markdown-preview-surface", window, cx)
             }
             MarkdownViewMode::Source => self.render_source_column("markdown-source-surface", cx),
-            MarkdownViewMode::Split => self.render_split_surface(cx),
+            MarkdownViewMode::Split => self.render_split_surface(window, cx),
         };
 
         let view_id_key = self.item_id.as_uuid().as_u128() as u64;
@@ -257,10 +265,27 @@ impl MarkdownView {
         )
     }
 
-    fn render_rendered_column(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_rendered_column(
+        &self,
+        id: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.global::<ThemeManager>().current_arc();
         let visible_blocks = self.visible_blocks_after_folds(cx);
         let max_width = theme.dimensions.centered_max_width.max(360.0);
+        let is_preview = self.is_rendered_read_only();
+        let focused_entity_id = visible_blocks
+            .iter()
+            .find(|visible| visible.entity.read(cx).focus_handle.is_focused(window))
+            .map(|visible| visible.entity.entity_id());
+        let rows = super::render_rows::render_grouped_document_rows(
+            &visible_blocks,
+            is_preview,
+            focused_entity_id,
+            &theme,
+            cx,
+        );
 
         div()
             .id(id)
@@ -281,8 +306,8 @@ impl MarkdownView {
                     .max_w(px(max_width))
                     .flex()
                     .flex_col()
-                    .gap(px(theme.dimensions.block_gap.max(2.0)))
-                    .children(visible_blocks.into_iter().map(|visible| visible.entity)),
+                    .gap(px(0.0))
+                    .children(rows),
             )
             .into_any_element()
     }
@@ -347,7 +372,7 @@ impl MarkdownView {
             .into_any_element()
     }
 
-    fn render_split_surface(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_split_surface(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
@@ -366,7 +391,7 @@ impl MarkdownView {
         .size_full();
 
         let left_source = self.render_source_column("markdown-split-source", cx);
-        let right_rendered = self.render_rendered_column("markdown-split-rendered", cx);
+        let right_rendered = self.render_rendered_column("markdown-split-rendered", window, cx);
 
         let divider = div()
             .id("markdown-split-divider")

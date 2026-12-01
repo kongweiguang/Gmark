@@ -24,7 +24,7 @@ pub use editing_command::*;
 pub use element::{BlockTextElement, CodeLanguageInputElement, source_line_number_digits_width};
 pub use input::{BlockImeComposition, BlockImeCompositionOwner};
 pub use pointer_selection::{PointerSelectionGranularity, PointerSelectionSession};
-pub use render::rendered_content_inset;
+pub use render::{natural_image_frame_width_px, rendered_content_inset};
 pub use runtime::*;
 pub use slash_command::*;
 pub use state::*;

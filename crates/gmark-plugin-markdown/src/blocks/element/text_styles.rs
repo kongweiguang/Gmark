@@ -117,10 +117,22 @@ pub(crate) fn build_text_runs(
         } else {
             None
         };
-        let strikethrough = inline_style.strikethrough.then_some(StrikethroughStyle {
-            color: Some(run_color),
-            thickness: underline_thickness,
-        });
+        // 已完成任务项在 Live/Preview 渲染态除使用 `task_checked_text` 柔化字色外，
+        // 同步绘制柔和删除线（与 DESIGN.md 及混合行内路径保持一致）。
+        let is_checked_task = show_inline_code_backgrounds
+            && matches!(
+                input.kind(),
+                crate::blocks::BlockKind::TaskListItem { checked: true }
+            );
+        let strikethrough =
+            (inline_style.strikethrough || is_checked_task).then_some(StrikethroughStyle {
+                color: Some(if inline_style.strikethrough {
+                    run_color
+                } else {
+                    colors.task_checked_text
+                }),
+                thickness: underline_thickness,
+            });
 
         let mut background_color = if !show_inline_code_backgrounds && inline_style.highlight {
             Some(colors.highlight_bg)

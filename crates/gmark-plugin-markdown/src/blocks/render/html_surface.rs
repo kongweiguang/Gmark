@@ -287,11 +287,17 @@ impl Block {
             .filter(|value| value.is_finite() && *value > 0.0)
             .map(|value| value.clamp(24.0, 8_192.0))
             .unwrap_or(theme.dimensions.image_root_max_height * zoom * width_factor);
+        let explicit_width = parsed_image
+            .as_ref()
+            .is_some_and(|image| image.width_percent.is_some())
+            || (zoom - 1.0).abs() > f32::EPSILON
+            || attr_value(node, "width").is_some();
         let mut runtime = ImageRuntime {
             alt,
             src: src.to_string(),
             title: parsed_image.as_ref().and_then(|image| image.title.clone()),
             width_percent: 100,
+            has_explicit_width: explicit_width,
             resolved_source: resolve_image_source(src, self.image_base_dir()),
             asset_key: None,
             asset_state: crate::assets::AssetState::Idle,
@@ -307,6 +313,7 @@ impl Block {
             runtime,
             ImageBoxLayout {
                 max_width: Length::Definite(relative((zoom * width_factor).min(3.0))),
+                explicit_width,
                 max_height: px(height_factor),
                 placeholder_height: px(theme.dimensions.image_root_placeholder_height
                     * zoom

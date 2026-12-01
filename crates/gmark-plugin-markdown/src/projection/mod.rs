@@ -8,6 +8,8 @@ use std::sync::Arc;
 use gmark_document::{DocumentSnapshot, Revision};
 
 pub mod block_rules;
+mod fallback_list;
+mod fallback_quote;
 pub mod nodes;
 pub mod region_rules;
 pub mod scanner;

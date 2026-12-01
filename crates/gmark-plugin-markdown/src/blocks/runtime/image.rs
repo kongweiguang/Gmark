@@ -11,6 +11,8 @@ pub struct ImageRuntime {
     pub src: String,
     pub title: Option<String>,
     pub width_percent: u8,
+    /// Whether the Markdown source explicitly declared `{width=N%}`.
+    pub has_explicit_width: bool,
     pub resolved_source: ImageResolvedSource,
     /// Process-local bounded image preparation identity. Remote sources leave
     /// this unset and continue through GPUI's URL/resource loader unchanged.
@@ -200,6 +202,7 @@ impl Block {
             src: resolved_target.src.clone(),
             title: resolved_target.title.clone(),
             width_percent: syntax.width_percent,
+            has_explicit_width: syntax.has_explicit_width,
             resolved_source: resolve_image_source(&resolved_target.src, base_dir),
             asset_key: None,
             asset_state: crate::assets::AssetState::Idle,
@@ -344,6 +347,15 @@ impl Block {
             })
             .unwrap_or(100)
             .clamp(10, 100)
+    }
+
+    /// 返回当前图片是否具有显式缩放宽度（源码 `{width=N%}` 或正在拖拽缩放）。
+    pub fn has_explicit_image_width(&self) -> bool {
+        self.image_preview_width_percent.is_some()
+            || self
+                .image_runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.has_explicit_width)
     }
 
     pub fn start_image_resize(

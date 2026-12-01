@@ -92,9 +92,12 @@ pub(super) fn render_loading_placeholder(
         .into_any_element()
 }
 
+/// 为引用块及其子块包裹逐层左边框引导线；位于 Callout/脚注分组壳内时外层已提供内容列 inset，
+/// 因此不再重复累加 `rendered_content_inset`，确保引用线始终紧贴容器正文起点。
 pub(super) fn wrap_with_quote_guides(
     content: AnyElement,
     quote_depth: usize,
+    grouped_surface: bool,
     theme: &Theme,
 ) -> AnyElement {
     if quote_depth == 0 {
@@ -105,7 +108,11 @@ pub(super) fn wrap_with_quote_guides(
     let d = &theme.dimensions;
     let guide_offset = d.quote_padding_left;
     let total_padding = guide_offset * quote_depth as f32;
-    let gutter_inset = rendered_content_inset(d);
+    let gutter_inset = if grouped_surface {
+        0.0
+    } else {
+        rendered_content_inset(d)
+    };
 
     div()
         .w_full()

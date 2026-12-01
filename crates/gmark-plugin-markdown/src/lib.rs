@@ -52,8 +52,8 @@ pub use blocks::{
     EditingCommandSpec, EditingCommandSurfaces, EditingContext, EditingSelectionContext,
     EditingViewMode, INLINE_COMMANDS, INSERT_COMMANDS, ImageRuntime, InlineFormat, LineEdit,
     LineOperation, MathPalettePage, MermaidSvgExportRequest, MermaidViewMode, PastedImageSource,
-    SLASH_COMMANDS, TRANSFORM_COMMANDS, TocRuntimeEntry, UndoCaptureKind, plan_line_operation,
-    rendered_content_inset,
+    SLASH_COMMANDS, TRANSFORM_COMMANDS, TocRuntimeEntry, UndoCaptureKind,
+    natural_image_frame_width_px, plan_line_operation, rendered_content_inset,
 };
 pub use find_replace::{
     FindReplaceBarCallbacks, MarkdownFindMatch, MarkdownFindOptions, MarkdownFindState,

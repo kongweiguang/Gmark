@@ -7,14 +7,17 @@
 //! - 基于 `gmark-document-runtime` 的 [`SharedMarkdownDocument`] 支持同文档多窗格实时同步编辑与 `fork_view`；
 //! - 所有模态弹窗与瞬态浮层全部经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 唯一 `OverlayStack` 承载（根治 BUG-08）。
 
+mod asset_sync;
 mod block_events;
 mod commands;
 mod find_ops;
+mod footnote_sync;
 mod io;
 mod mode;
 mod overlays;
 mod projection_sync;
 mod render;
+mod render_rows;
 mod session_and_a11y;
 mod shared_doc;
 mod shared_doc_ops;
@@ -37,8 +40,10 @@ use gpui::{
 };
 use uuid::Uuid;
 
+use crate::assets::{AssetKey, AssetLoadToken, SharedRenderAssetManager};
 use crate::find_replace::MarkdownFindState;
 use crate::link_completion::{WorkspaceLinkCompletionState, WorkspaceMarkdownProvider};
+use crate::markdown::footnote::FootnoteRegistry;
 use crate::projection::PreparedSplitProjection;
 use crate::table::TableCellRectangle;
 use crate::tree::DocumentTree;
@@ -80,6 +85,9 @@ pub struct MarkdownView {
     pub(super) rendered_scroll_handle: ScrollHandle,
     pub(super) source_scroll_handle: UniformListScrollHandle,
     pub(super) tree: DocumentTree,
+    pub(super) footnote_registry: Arc<FootnoteRegistry>,
+    pub(super) render_assets: SharedRenderAssetManager,
+    pub(super) render_asset_tasks: HashMap<AssetKey, (Task<()>, AssetLoadToken)>,
     pub(super) prepared_projection: Option<PreparedSplitProjection>,
     pub(super) block_subscriptions: Vec<Subscription>,
     pub(super) source_line_views: HashMap<usize, Entity<SourceLine>>,
@@ -167,6 +175,9 @@ impl MarkdownView {
             rendered_scroll_handle: ScrollHandle::new(),
             source_scroll_handle: UniformListScrollHandle::new(),
             tree: DocumentTree::new(Vec::new()),
+            footnote_registry: Arc::new(FootnoteRegistry::default()),
+            render_assets: SharedRenderAssetManager::default(),
+            render_asset_tasks: HashMap::new(),
             prepared_projection: None,
             block_subscriptions: Vec::new(),
             source_line_views: HashMap::new(),

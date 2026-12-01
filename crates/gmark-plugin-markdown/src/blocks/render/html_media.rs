@@ -12,6 +12,35 @@ fn preview_key(source: &str, parameters: impl Hash) -> u64 {
     hasher.finish()
 }
 
+/// 计算未显式声明宽度的图片在内容列中的自然展示宽度（像素）。
+///
+/// 显式声明 `{width=N%}` 或正在拖拽缩放时返回 `None`（交由外层按显式比例铺宽）；
+/// 未声明宽度时返回受 `max_height_px` 等比约束后的固有逻辑宽，再配合外层 `max_w(100%)`
+/// 实现 `min(固有逻辑宽, 内容列可用宽)`，避免 256px 图标被拉大模糊铺满整列。
+#[must_use]
+pub fn natural_image_frame_width_px(
+    explicit_width: bool,
+    intrinsic_logical_size: Option<(u32, u32)>,
+    max_height_px: f32,
+) -> Option<f32> {
+    if explicit_width {
+        return None;
+    }
+    let (width, height) = intrinsic_logical_size?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let width = width as f32;
+    let height = height as f32;
+    let max_height = max_height_px.max(1.0);
+    let fitted_width = if height > max_height {
+        width * (max_height / height)
+    } else {
+        width
+    };
+    Some(fitted_width.max(1.0))
+}
+
 impl Block {
     #[cfg(feature = "native-html-render")]
     pub(super) fn on_html_details_toggle_mouse_down(
@@ -53,6 +82,7 @@ impl Block {
     ) -> AnyElement {
         let ImageBoxLayout {
             max_width,
+            explicit_width,
             max_height,
             placeholder_height,
             resize_basis_width,
@@ -75,12 +105,20 @@ impl Block {
 
         let managed_local = matches!(source, ImageResolvedSource::Local(_))
             && runtime.local_asset_state().is_some();
+        let mut frame_width: Option<Length> = explicit_width.then_some(max_width);
         let image = if managed_local {
             if let Some(asset) = runtime.asset_state.last_good()
                 && let Some(render_image) = asset.render_image()
             {
+                if let Some(natural_w) = natural_image_frame_width_px(
+                    explicit_width,
+                    asset.intrinsic_logical_size(),
+                    f32::from(max_height),
+                ) {
+                    frame_width = Some(Length::Definite(px(natural_w).into()));
+                }
                 let image_el = img(render_image)
-                    .w_full()
+                    .when(frame_width.is_some(), |el| el.w_full())
                     .max_w(Length::Definite(relative(1.0)))
                     .max_h(max_height)
                     .object_fit(ObjectFit::Contain);
@@ -88,7 +126,7 @@ impl Block {
                     // 仅对存在透明通道的本地 PNG/SVG 垫棋盘底纹，且按图片实际等比矩形绘制。
                     div()
                         .relative()
-                        .w_full()
+                        .when(frame_width.is_some(), |el| el.w_full())
                         .max_w(Length::Definite(relative(1.0)))
                         .max_h(max_height)
                         .child(gmark_ui::transparency_backdrop_canvas(
@@ -105,6 +143,7 @@ impl Block {
             } else if runtime.asset_state.error_message().is_some()
                 && !runtime.asset_state.is_loading()
             {
+                frame_width = Some(max_width);
                 render_image_placeholder_with_retry(
                     &runtime,
                     Length::Definite(relative(1.0)),
@@ -114,6 +153,7 @@ impl Block {
                     retry_block,
                 )
             } else {
+                frame_width = Some(max_width);
                 render_loading_placeholder(
                     &runtime,
                     Length::Definite(relative(1.0)),
@@ -127,7 +167,7 @@ impl Block {
                 ImageResolvedSource::Local(path) => img(path),
                 ImageResolvedSource::Remote(uri) => img(uri),
             }
-            .w_full()
+            .when(explicit_width, |el| el.w_full())
             .max_w(Length::Definite(relative(1.0)))
             .max_h(max_height)
             .object_fit(ObjectFit::Contain)
@@ -159,7 +199,7 @@ impl Block {
             .id("rendered-image-frame")
             .debug_selector(|| "rendered-image-frame".to_owned())
             .relative()
-            .w(max_width)
+            .when_some(frame_width, |frame, width| frame.w(width))
             .max_w(Length::Definite(relative(1.0)))
             .child(image);
         if selected {

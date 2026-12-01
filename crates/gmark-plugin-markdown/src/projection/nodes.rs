@@ -56,22 +56,29 @@ pub fn prepare_projection_region(
         ProjectionRegionKind::Blank => return None,
         ProjectionRegionKind::Frontmatter => vec![BlockRecord::raw_markdown(markdown())],
         ProjectionRegionKind::FootnoteDefinition => {
-            if allow_root_footnote_definitions {
-                return prepare_footnote_node(region_lines)
-                    .map(|node| Arc::from(vec![node].into_boxed_slice()));
+            if allow_root_footnote_definitions
+                && let Some(node) = prepare_footnote_node(region_lines)
+            {
+                return Some(Arc::from(vec![node].into_boxed_slice()));
             }
             vec![BlockRecord::raw_markdown(markdown())]
         }
         ProjectionRegionKind::List => {
-            return prepare_simple_list_nodes(region_lines)
-                .map(|nodes| Arc::from(nodes.into_boxed_slice()));
+            let nodes = prepare_simple_list_nodes(region_lines)
+                .unwrap_or_else(|| super::fallback_list::collect_list_nodes(region_lines, 0).0);
+            return Some(Arc::from(nodes.into_boxed_slice()));
         }
         ProjectionRegionKind::Quote => {
-            return prepare_simple_quote_node(region_lines)
-                .map(|node| Arc::from(vec![node].into_boxed_slice()));
+            let node = prepare_simple_quote_node(region_lines)
+                .unwrap_or_else(|| super::fallback_quote::collect_quote_node(region_lines, 0).0);
+            return Some(Arc::from(vec![node].into_boxed_slice()));
         }
         ProjectionRegionKind::FencedCode => {
-            vec![collect_fenced_code_record(region_lines, 0)?.0]
+            vec![
+                collect_fenced_code_record(region_lines, 0)
+                    .map(|(record, _)| record)
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
         }
         ProjectionRegionKind::Comment => vec![BlockRecord::comment(markdown())],
         ProjectionRegionKind::Html => vec![html_or_raw_record(markdown())],
@@ -81,24 +88,41 @@ pub fn prepare_projection_region(
         ProjectionRegionKind::SetextHeading => {
             let level = region_lines
                 .get(1)
-                .and_then(|line| BlockKind::parse_setext_underline(line))?;
-            let title = region_lines.first()?.trim_end().to_string();
-            vec![native_record(BlockKind::Heading { level }, title)]
+                .and_then(|line| BlockKind::parse_setext_underline(line));
+            if let (Some(level), Some(title)) = (level, region_lines.first()) {
+                vec![native_record(
+                    BlockKind::Heading { level },
+                    title.trim_end().to_string(),
+                )]
+            } else {
+                vec![native_record(BlockKind::Paragraph, markdown())]
+            }
         }
         ProjectionRegionKind::StandaloneImage => {
             vec![BlockRecord::paragraph(markdown().trim().to_string())]
         }
         ProjectionRegionKind::StandaloneResource => {
-            vec![record_from_markdown_value(markdown().trim())?]
+            vec![
+                record_from_markdown_value(markdown().trim())
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
         }
         ProjectionRegionKind::IndentedCode => {
-            vec![collect_indented_code_record(region_lines, 0)?.0]
+            vec![
+                collect_indented_code_record(region_lines, 0)
+                    .map(|(record, _)| record)
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
         }
         ProjectionRegionKind::AtxHeading => {
-            let (level, content) = region_lines
+            if let Some((level, content)) = region_lines
                 .first()
-                .and_then(|line| BlockKind::parse_atx_heading_line(line))?;
-            vec![native_record(BlockKind::Heading { level }, content)]
+                .and_then(|line| BlockKind::parse_atx_heading_line(line))
+            {
+                vec![native_record(BlockKind::Heading { level }, content)]
+            } else {
+                vec![native_record(BlockKind::Paragraph, markdown())]
+            }
         }
         ProjectionRegionKind::Separator => vec![BlockRecord::new(
             BlockKind::Separator,
@@ -118,7 +142,10 @@ pub fn prepare_projection_region(
             }
         }
         ProjectionRegionKind::PipelessTable => {
-            vec![record_from_markdown_value(&markdown())?]
+            vec![
+                record_from_markdown_value(&markdown())
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
         }
         ProjectionRegionKind::DisplayMath => vec![math_or_raw_record(markdown())],
         ProjectionRegionKind::Paragraph => {

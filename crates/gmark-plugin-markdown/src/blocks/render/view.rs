@@ -154,12 +154,14 @@ impl Render for Block {
 
             if showing_rendered_image && let Some(mut runtime) = self.image_runtime().cloned() {
                 let width_percent = self.current_image_width_percent();
+                let explicit_width = self.has_explicit_image_width();
                 runtime.width_percent = width_percent;
                 return cell_base
                     .child(self.render_image_content(
                         runtime,
                         ImageBoxLayout {
                             max_width: Length::Definite(relative(f32::from(width_percent) / 100.0)),
+                            explicit_width,
                             max_height: px(d.image_cell_max_height),
                             placeholder_height: px(d.image_cell_placeholder_height),
                             resize_basis_width: f32::from(
@@ -340,6 +342,7 @@ impl Render for Block {
             let resize_basis_width = effective_image_width(self, viewport_width, d);
             if let Some(mut runtime) = self.image_runtime().cloned() {
                 let width_percent = self.current_image_width_percent();
+                let explicit_width = self.has_explicit_image_width();
                 runtime.width_percent = width_percent;
                 // 相对父内容列定宽，工作区侧栏打开时也不会按整个窗口宽度溢出。
                 let max_width = Length::Definite(relative(f32::from(width_percent) / 100.0));
@@ -348,6 +351,7 @@ impl Render for Block {
                         runtime,
                         ImageBoxLayout {
                             max_width,
+                            explicit_width,
                             max_height: px(d.image_root_max_height),
                             placeholder_height: px(d.image_root_placeholder_height),
                             resize_basis_width,
@@ -390,7 +394,8 @@ impl Render for Block {
         } else {
             content
         };
-        let content = wrap_with_quote_guides(content, visible_quote_guides(self), &theme);
+        let content =
+            wrap_with_quote_guides(content, visible_quote_guides(self), grouped_surface, &theme);
         let viewport = window.viewport_size();
         let selection_toolbar = contextual_editing_focused
             .then(|| self.render_selection_toolbar(&theme, viewport, cx))
