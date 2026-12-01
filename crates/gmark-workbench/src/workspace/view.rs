@@ -270,10 +270,16 @@ impl WorkspaceSidebarView {
     }
 
     /// 绑定所属 `Workbench` 弱引用，供删除前跨整棵 `PaneTree` 检查脏标签并与窗口级浮层栈保持互斥。
+    ///
+    /// 当 `Workbench` 打开任意模态弹窗或瞬态浮层（如命令面板、QuickOpen）时，自动收起侧栏上下文菜单，
+    /// 避免侧栏右键菜单与窗口级浮层残留叠加。
     pub fn set_workbench(&mut self, workbench: WeakEntity<Workbench>, cx: &mut Context<Self>) {
         if let Some(wb) = workbench.upgrade() {
             let sub = cx.observe(&wb, |view, wb, cx| {
-                if wb.read(cx).overlays().has_modal() && view.context_menu.take().is_some() {
+                let overlays = wb.read(cx).overlays();
+                if (overlays.has_modal() || overlays.has_transient())
+                    && view.context_menu.take().is_some()
+                {
                     cx.notify();
                 }
             });

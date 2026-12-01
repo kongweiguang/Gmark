@@ -27,6 +27,8 @@ use super::view::{WorkspaceOperationDialogState, WorkspaceOperationKind, Workspa
 
 impl WorkspaceSidebarView {
     /// 打开基于 `gmark-ui::text::TextInput` 的新建/重命名/移动弹窗并聚焦输入框。
+    ///
+    /// 若所属 `Workbench` 当前已存在窗口级模态弹窗则拒绝打开，维护全窗口模态互斥。
     pub fn open_text_operation_dialog(
         &mut self,
         kind: WorkspaceOperationKind,
@@ -36,6 +38,9 @@ impl WorkspaceSidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workbench_has_modal(cx) {
+            return;
+        }
         let placeholder = match kind {
             WorkspaceOperationKind::NewFile => "File name...",
             WorkspaceOperationKind::NewFolder => "Folder name...",
@@ -86,12 +91,18 @@ impl WorkspaceSidebarView {
     }
 
     /// 打开删除确认弹窗并在后台执行边界/符号链接规划校验。
+    ///
+    /// 若所属 `Workbench` 当前已存在窗口级模态弹窗则直接忽略；打开后显式将窗口键盘焦点
+    /// 切到侧栏 `focus_handle`，确保即使原焦点在编辑区，按 `Escape`/`Enter` 也能触达弹窗键盘闭环。
     pub fn open_delete_dialog(
         &mut self,
         target_path: PathBuf,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workbench_has_modal(cx) {
+            return;
+        }
         let Some(root) = self.root.clone() else {
             return;
         };
@@ -112,6 +123,7 @@ impl WorkspaceSidebarView {
             running: true,
         });
         self.operation_error = None;
+        window.focus(&self.focus_handle);
         let generation = self.operation_generation.wrapping_add(1);
         self.operation_generation = generation;
         self.operation_task = Some(cx.spawn(async move |this, cx| {

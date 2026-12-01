@@ -20,12 +20,18 @@ const WARNING_ICON: &str = "icon/ui/triangle-alert.svg";
 const FILES_ICON: &str = "icon/ui/files.svg";
 
 /// 渲染工作区右键上下文菜单浮层（如打开）。
+///
+/// 通过 `deferred(...)` 脱离 256px 侧栏的 `overflow_hidden()` 裁剪层，并使用全窗口遮罩与
+/// `anchored().position(menu.anchor).snap_to_window_with_margin(...)` 按窗口坐标防溢出定位；
+/// 外部遮罩对左右键按下均收起菜单，菜单面板内部阻止冒泡。
 pub(super) fn render_context_menu_layer(
     view: &WorkspaceSidebarView,
     _theme: &Theme,
+    window: &Window,
     cx: &Context<WorkspaceSidebarView>,
 ) -> Option<AnyElement> {
     let menu = view.context_menu.as_ref()?;
+    let viewport = window.viewport_size();
     let mut popup =
         PopupMenu::new("wb-workspace-context-menu").debug_selector("wb-workspace-context-menu");
     for (idx, item) in menu.items.iter().copied().enumerate() {
@@ -42,41 +48,58 @@ pub(super) fn render_context_menu_layer(
         popup = popup.child(row);
     }
 
-    let anchor_x = f32::from(menu.anchor.x).max(0.0);
-    let anchor_y = f32::from(menu.anchor.y).max(0.0);
-    Some(
-        div()
-            .id("wb-workspace-context-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.dismiss_context_menu(cx);
-                }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(anchor_x))
-                    .top(px(anchor_y))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(popup),
-            )
-            .into_any_element(),
-    )
+    let overlay = anchored()
+        .position(point(px(0.0), px(0.0)))
+        .snap_to_window()
+        .child(
+            div()
+                .id("wb-workspace-context-backdrop")
+                .debug_selector(|| "wb-workspace-context-backdrop".to_owned())
+                .relative()
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.dismiss_context_menu(cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        this.dismiss_context_menu(cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    anchored()
+                        .position(menu.anchor)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                                .child(popup),
+                        ),
+                ),
+        );
+    Some(deferred(overlay).with_priority(50).into_any_element())
 }
 
 /// 渲染工作区新建/重命名/移动/删除确认弹窗（全部输入框采用 `TextInput`）。
+///
+/// 通过 `deferred(...)` 与按 `window.viewport_size()` 锚定的全窗口容器脱离侧栏裁剪层，
+/// 使 `Dialog` 的 `modal_overlay` 覆盖整窗并让 420px 弹窗在窗口内居中呈现而非被侧栏压扁。
 pub(super) fn render_operation_dialog_layer(
     view: &WorkspaceSidebarView,
     theme: &Theme,
+    window: &Window,
     cx: &Context<WorkspaceSidebarView>,
 ) -> Option<AnyElement> {
     let dialog = view.operation_dialog.as_ref()?;
+    let viewport = window.viewport_size();
     let wb = &theme.colors.workbench;
     let t = &theme.typography;
 
@@ -207,15 +230,64 @@ pub(super) fn render_operation_dialog_layer(
                 }),
         );
 
-    Some(
-        Dialog::new("wb-workspace-op-dialog")
-            .width(420.0)
-            .child(DialogHeader::new(title).icon(icon).warning(is_warning))
-            .child(body)
-            .when_some(status_el, |dlg, status| dlg.child(status))
-            .child(footer)
-            .into_any_element(),
-    )
+    let overlay = anchored()
+        .position(point(px(0.0), px(0.0)))
+        .snap_to_window()
+        .child(
+            div()
+                .id("wb-workspace-op-dialog-viewport")
+                .debug_selector(|| "wb-workspace-op-dialog-viewport".to_owned())
+                .relative()
+                .w(viewport.width)
+                .h(viewport.height)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Dialog::new("wb-workspace-op-dialog")
+                        .width(420.0)
+                        .child(DialogHeader::new(title).icon(icon).warning(is_warning))
+                        .child(body)
+                        .when_some(status_el, |dlg, status| dlg.child(status))
+                        .child(footer),
+                ),
+        );
+    Some(deferred(overlay).with_priority(60).into_any_element())
+}
+
+/// 渲染侧栏单行状态提示（空目录、扫描中、操作报错等），确保 SVG 图标显式设置 `.text_color(...)`。
+pub(super) fn render_status_message(
+    id: &'static str,
+    icon: &'static str,
+    message: &str,
+    color: Hsla,
+    font_size: f32,
+) -> AnyElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .w_full()
+        .py(px(12.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(font_size))
+        .text_color(color)
+        .child(
+            svg()
+                .path(icon)
+                .size(px(14.0))
+                .flex_shrink_0()
+                .text_color(color),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .child(message.to_owned()),
+        )
+        .into_any_element()
 }
 
 const fn context_menu_label(item: WorkspaceContextMenuItem) -> &'static str {
