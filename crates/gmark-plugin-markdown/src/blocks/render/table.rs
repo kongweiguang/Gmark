@@ -54,15 +54,29 @@ impl Block {
         }
 
         // The window viewport also includes docked workspace/sidebar panels;
-        // prefer the block's measured content width so a wide table cannot
-        // place append controls outside the actual document column.
+        // prefer the block's measured host content width (captured by the
+        // non-scrolling wrapper canvas probe and clamped to the rendered
+        // column budget) so Live, Split, Narrow, and Callout-nested tables
+        // match their true column width without overflowing or oscillating.
         let window_width = f32::from(window.viewport_size().width.max(px(1.0)));
         let docked_workspace = fallback_docked_workspace_width(window_width);
-        let viewport_width = self
+        let column_count = runtime.header.len().max(1);
+        let min_table_width = ((d.table_cell_padding_x * 2.0 + 48.0) * column_count as f32)
+            .max((d.table_cell_padding_x * 2.0 + 80.0).max(120.0));
+        let max_column_budget = max_table_column_budget(self, window_width, d).max(min_table_width);
+        let base_table_width = self
             .last_bounds
-            .map(|bounds| f32::from(bounds.size.width))
-            .unwrap_or((window_width - docked_workspace).max(1.0));
-        let base_table_width = effective_table_width(self, viewport_width, d);
+            .filter(|bounds| f32::from(bounds.size.width) > 1.0)
+            .map(|bounds| {
+                f32::from(bounds.size.width)
+                    .min(max_column_budget)
+                    .max(min_table_width)
+            })
+            .unwrap_or_else(|| {
+                effective_table_width(self, (window_width - docked_workspace).max(1.0), d)
+                    .min(max_column_budget)
+                    .max(min_table_width)
+            });
         let table_width = self
             .record
             .table
@@ -86,6 +100,8 @@ impl Block {
         if self.table_column_layout.is_none() {
             self.table_column_layout = Some(measured_layout);
         }
+        let column_widths =
+            table_rows::column_pixel_widths(&column_layout, column_count, table_width);
         let preview_marker = self.table_axis_preview;
         let selected_marker = self.table_axis_selection;
         let body_row_count = runtime.rows.len();
@@ -116,12 +132,12 @@ impl Block {
         };
         let weak_table_block = cx.entity().downgrade();
         let table_entity_id = self.record.id;
-        let column_count = runtime.header.len();
         let divider_hover = wb.control_hover;
 
         let (column_axis_row, header_row, body_rows) = self.render_table_header_and_body_rows(
             runtime,
-            &column_layout,
+            &column_widths,
+            table_width,
             table_rows::TableRowsRenderSpec {
                 preview_marker,
                 selected_marker,
@@ -267,17 +283,17 @@ impl Block {
                 }
             };
 
-            let mut divider_offset = 0.0f32;
+            let mut divider_offset_px = 0.0f32;
             let divider_focus_handle = self.table_column_resize_focus_handle.clone();
             let divider_block = weak_table_block.clone();
-            let dividers = column_layout
-                .fractions()
-                .into_iter()
+            let dividers = column_widths
+                .iter()
+                .copied()
                 .enumerate()
                 .take(column_count.saturating_sub(1))
-                .map(move |(boundary, fraction)| {
-                    divider_offset += fraction;
-                    let offset = divider_offset;
+                .map(move |(boundary, col_width)| {
+                    divider_offset_px += col_width;
+                    let offset_px = divider_offset_px;
                     let focus_handle = divider_focus_handle.clone();
                     let block = divider_block.clone();
                     let key_block = divider_block.clone();
@@ -288,7 +304,7 @@ impl Block {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .left(relative(offset))
+                        .left(px(offset_px))
                         .w(px(6.0))
                         .cursor_col_resize()
                         .tab_index(0)
@@ -322,14 +338,12 @@ impl Block {
 
             let table_surface = div()
                 .debug_selector(|| "table-surface".to_owned())
-                .w_full()
-                // Keep the table's measured content width stable when a
-                // narrow viewport cannot fit all columns.  The parent scroll
-                // container below owns horizontal movement; the Markdown
-                // source and column semantics remain unchanged.
-                // The right append gutter is inside this surface; adding it to
-                // min-width would move controls outside the document column.
+                // Use definite pixel width inside `overflow_x_scroll` so Taffy
+                // never degrades cell columns to MinContent (1px) in Split or
+                // expands them past the centered column in Live/Preview.
+                .w(px(table_width))
                 .min_w(px(table_width))
+                .flex_shrink_0()
                 .relative()
                 .flex()
                 .flex_col()
@@ -365,7 +379,42 @@ impl Block {
                 .overflow_x_scroll()
                 .child(table_surface);
             horizontal_scroll.style().restrict_scroll_to_axis = Some(true);
-            focused_base.child(horizontal_scroll).into_any_element()
+            let bounds_probe_block = weak_table_block.clone();
+            let host_bounds_probe = canvas(
+                move |bounds, window, cx| {
+                    if bounds.size.width <= px(1.0) {
+                        return;
+                    }
+                    let clamped_width = f32::from(bounds.size.width).min(max_column_budget);
+                    let mut clamped_bounds = bounds;
+                    clamped_bounds.size.width = px(clamped_width);
+                    let changed = bounds_probe_block
+                        .update(cx, |block, _cx| {
+                            let changed = block.last_bounds.is_none_or(|prev| {
+                                (f32::from(prev.size.width) - clamped_width).abs() > 1.0
+                            });
+                            block.last_bounds = Some(clamped_bounds);
+                            changed
+                        })
+                        .unwrap_or(false);
+                    if changed {
+                        let notify_block = bounds_probe_block.clone();
+                        window.defer(cx, move |_window, cx| {
+                            let _ = notify_block.update(cx, |_block, cx| cx.notify());
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full();
+            let host_wrapper = div()
+                .relative()
+                .w_full()
+                .min_w(px(0.0))
+                .child(host_bounds_probe)
+                .child(horizontal_scroll);
+            focused_base.child(host_wrapper).into_any_element()
         }
     }
 }
@@ -377,6 +426,26 @@ fn table_has_unbreakable_content(table: &TableData) -> bool {
         .chain(table.rows.iter().flat_map(|row| row.iter()))
         .map(|cell| cell.visible_text())
         .any(|text| text.split_whitespace().any(|token| token.len() > 32))
+}
+
+/// 计算当前表格在渲染正文居中列内允许占用的最大内容宽度，避免 GPUI 局部重绘与全量重绘之间出现宽度振荡。
+fn max_table_column_budget(block: &Block, window_width: f32, d: &ThemeDimensions) -> f32 {
+    const RENDERED_COLUMN_HORIZONTAL_PADDING: f32 = 80.0;
+    let column_outer = d
+        .centered_max_width
+        .max(360.0)
+        .min((window_width - RENDERED_COLUMN_HORIZONTAL_PADDING).max(1.0));
+    let quote_inset = d.quote_padding_left * visible_quote_guides(block) as f32;
+    let callout_inset = if block.callout_depth > 0 {
+        d.callout_padding_x * 2.0 + d.callout_border_width
+    } else {
+        0.0
+    };
+    column_outer
+        - rendered_content_inset(d) * 2.0
+        - d.nested_block_indent * block.render_depth as f32
+        - quote_inset
+        - callout_inset
 }
 
 /// 仅当表格块尚未完成首帧测量时，用于估算窗口内被工作区侧栏占用的默认宽度。

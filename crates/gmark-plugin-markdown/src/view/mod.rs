@@ -22,6 +22,7 @@ mod session_and_a11y;
 mod shared_doc;
 mod shared_doc_ops;
 mod state;
+mod table_runtime;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -45,9 +46,10 @@ use crate::find_replace::MarkdownFindState;
 use crate::link_completion::{WorkspaceLinkCompletionState, WorkspaceMarkdownProvider};
 use crate::markdown::footnote::FootnoteRegistry;
 use crate::projection::PreparedSplitProjection;
-use crate::table::TableCellRectangle;
+use crate::table::{TableCellBinding, TableCellRectangle};
 use crate::tree::DocumentTree;
 use crate::view_state::{MarkdownTabIdentity, MarkdownViewState, SharedMarkdownViewState};
+use table_runtime::TableAxisSelection;
 
 pub use mode::{
     DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, MarkdownNavigationEntry,
@@ -95,6 +97,9 @@ pub struct MarkdownView {
     pub(super) active_block_id: Option<EntityId>,
     pub(super) active_source_line: usize,
     pub(super) cross_block_selection: Option<CrossBlockSelection>,
+    pub(super) table_cells: HashMap<EntityId, TableCellBinding>,
+    pub(super) table_axis_preview: Option<TableAxisSelection>,
+    pub(super) table_axis_selection: Option<TableAxisSelection>,
     pub(super) table_selection: Option<(EntityId, TableCellRectangle)>,
     pub(super) find_state: MarkdownFindState,
     pub(super) go_to_visible: bool,
@@ -185,6 +190,9 @@ impl MarkdownView {
             active_block_id: None,
             active_source_line: 0,
             cross_block_selection: None,
+            table_cells: HashMap::new(),
+            table_axis_preview: None,
+            table_axis_selection: None,
             table_selection: None,
             find_state,
             go_to_visible: false,

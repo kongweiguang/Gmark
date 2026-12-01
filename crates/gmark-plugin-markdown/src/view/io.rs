@@ -28,12 +28,7 @@ impl MarkdownView {
         self.status_message = Some("Converted encoding to UTF-8 (unsaved)".into());
 
         let block_read_only = self.is_rendered_read_only();
-        for visible in self.tree.visible_blocks() {
-            visible.entity.update(cx, |block, cx| {
-                block.set_read_only(block_read_only);
-                cx.notify();
-            });
-        }
+        self.set_all_blocks_read_only(block_read_only, cx);
         for line in self.source_line_views.values() {
             line.update(cx, |source_line, _| {
                 source_line.set_read_only(false);

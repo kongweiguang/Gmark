@@ -17,15 +17,20 @@ use super::MarkdownView;
 use super::overlays::{build_diagram_overlay_request, build_table_axis_context_menu_request};
 
 impl MarkdownView {
-    /// 为 `DocumentTree` 中所有可见块重新建立 `BlockEvent` 订阅。
+    /// 为 `DocumentTree` 中所有可见块与表格单元格重新建立 `BlockEvent` 订阅。
     pub(super) fn resubscribe_blocks(&mut self, cx: &mut Context<Self>) {
         self.block_subscriptions.clear();
-        let blocks: Vec<Entity<Block>> = self
+        let mut blocks: Vec<Entity<Block>> = self
             .tree
             .visible_blocks()
             .iter()
             .map(|visible| visible.entity.clone())
             .collect();
+        blocks.extend(
+            self.table_cells
+                .values()
+                .map(|binding| binding.cell.clone()),
+        );
         for block in blocks {
             let entity_id = block.entity_id();
             let sub = cx.subscribe(&block, move |this, block, event, cx| {
@@ -35,7 +40,7 @@ impl MarkdownView {
         }
     }
 
-    /// 消费单个块发射的 `BlockEvent`，并将变更回写共享文档或更新视图状态。
+    /// 消费单个块（含表格单元格）发射的 `BlockEvent`，并将变更回写共享文档或更新视图状态。
     fn handle_block_event(
         &mut self,
         entity_id: EntityId,
@@ -46,6 +51,9 @@ impl MarkdownView {
         match event {
             BlockEvent::Changed => {
                 self.active_block_id = Some(entity_id);
+                if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+                    self.sync_table_record_from_runtime(&binding.table_block, cx);
+                }
                 self.refresh_workspace_link_completion(&block, cx);
                 self.commit_tree_to_shared_document(cx);
             }
@@ -130,11 +138,25 @@ impl MarkdownView {
                 ));
                 cx.notify();
             }
+            BlockEvent::RequestAppendTableColumn => {
+                self.append_table_column(&block, cx);
+            }
+            BlockEvent::RequestAppendTableRow => {
+                self.append_table_row(&block, cx);
+            }
+            BlockEvent::RequestTableAxisPreview {
+                kind,
+                index,
+                hovered,
+            } => {
+                self.preview_table_axis(entity_id, *kind, *index, *hovered, cx);
+            }
             BlockEvent::RequestOpenTableAxisMenu {
                 kind,
                 index,
                 position,
             } => {
+                self.select_table_axis(entity_id, *kind, *index, cx);
                 let request = build_table_axis_context_menu_request(
                     *kind,
                     *index,

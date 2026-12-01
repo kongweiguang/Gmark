@@ -340,12 +340,7 @@ impl MarkdownView {
             .collect();
 
         let read_only = self.is_rendered_read_only();
-        for visible in self.tree.visible_blocks() {
-            visible.entity.update(cx, |block, cx| {
-                block.set_read_only(read_only);
-                cx.notify();
-            });
-        }
+        self.set_all_blocks_read_only(read_only, cx);
         self.apply_presentation_state_to_blocks(cx);
         self.bump_accessibility_revision();
         cx.notify();
