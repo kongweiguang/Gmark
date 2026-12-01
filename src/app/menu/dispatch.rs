@@ -406,6 +406,20 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
             toggle_document_sidebar_for_window(window.window_id(), cx);
             cx.refresh_windows();
         }
+    } else if action.as_any().is::<CommandPalette>() {
+        if let Some(window) = cx.active_window() {
+            let window_id = window.window_id();
+            let _ = window.update(cx, |_view, window, cx| {
+                let _ = DesktopComposition::open_command_palette_for_window(window_id, window, cx);
+            });
+        }
+    } else if action.as_any().is::<QuickOpen>() {
+        if let Some(window) = cx.active_window() {
+            let window_id = window.window_id();
+            let _ = window.update(cx, |_view, window, cx| {
+                let _ = DesktopComposition::open_quick_open_for_window(window_id, window, cx);
+            });
+        }
     } else if action.as_any().is::<CloseTab>() {
         let _ = with_active_workbench(cx, |wb, window, cx| {
             let pane_id = wb.focused_pane_id();

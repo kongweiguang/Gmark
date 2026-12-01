@@ -4,30 +4,34 @@
 //!
 //! 集中装配进程级共享服务（`DocumentService`、`DocumentPluginRegistry`、`FormatRegistry`、
 //! `OpenRouter`、`SharedMarkdownViewState`、`SharedRenderAssetManager`、原生 `SystemTrashPort`）
-//! 与窗口级 `Entity<Workbench>`（`StandardChromeSlot`、`WorkspaceSidebarSlot`、菜单/标题栏/
-//! 状态栏/更新协调器订阅、窗口外观联动、关闭拦截与原生 `AccessibilityBridge`）。
+//! 与窗口级 `Entity<Workbench>`（`StandardChromeSlot`、`CommandPaletteView`、`QuickOpenView`、
+//! `UpdatePanelView`、`WorkspaceSidebarSlot`、菜单/标题栏/状态栏/交互式大纲、更新协调器订阅、
+//! 窗口外观联动、关闭拦截与原生 `AccessibilityBridge`）。
 
 #[path = "composition_accessibility.rs"]
 mod accessibility_wiring;
 #[path = "composition_ports.rs"]
 mod ports;
+#[path = "composition_update.rs"]
+mod update_wiring;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicBool};
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
-use gmark_document_core::{FormatId, FormatRegistry, LoadingPolicy};
-use gmark_plugin_markdown::{SharedMarkdownViewState, SharedRenderAssetManager};
-use gmark_plugin_media::{MediaHostHooks, StdSystemActionPort};
-use gmark_workbench::chrome::UpdatePanelView;
+use gmark_application::{DocumentPluginRegistry, OpenRouter};
+use gmark_document_core::{FormatRegistry, LoadingPolicy};
+use gmark_plugin_markdown::{
+    MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
+};
+use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory};
+use gmark_plugin_source::SourceOpenOptions;
+use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView, UpdatePanelView};
 use gmark_workbench::workspace::{
     WorkspacePathOpen, WorkspaceSidebarSlot, WorkspaceSidebarView, WorkspaceTrashPort,
 };
-use gmark_workbench::{
-    DocumentOpenRequest, PaneItemEventSink, PluginFactoryRegistry, Workbench, WorkbenchEvent,
-};
+use gmark_workbench::{PaneItemEventSink, PluginFactoryRegistry, Workbench, WorkbenchEvent};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Entity, Global, WeakEntity, Window, WindowHandle,
     WindowId, WindowOptions,
@@ -40,18 +44,21 @@ use crate::builtin_plugins::{
 use crate::theme::ThemeManager;
 use crate::updater::UpdateCoordinator;
 use ports::{
-    CompositionProbePort, CompositionReaderPort, SystemTrashPort, build_chrome_slot,
-    build_menu_bar, build_update_panel, sync_update_panel,
+    ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
+    build_chrome_slot, build_menu_bar, build_shell_action_callback, collect_quick_open_candidates,
 };
+use update_wiring::{build_media_hooks, build_update_panel, sync_update_panel};
 
-/// 每个桌面窗口在组合根侧保留的轻量插槽控制柄，供菜单命令切换侧栏与打开目录。
+/// 每个桌面窗口在组合根侧保留的轻量插槽控制柄，供菜单命令与端到端测试访问侧栏与浮层视图。
 #[derive(Clone)]
 pub(crate) struct WindowSlotHandles {
     pub(crate) workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
     pub(crate) document_sidebar_open: Arc<AtomicBool>,
+    pub(crate) command_palette: WeakEntity<CommandPaletteView>,
+    pub(crate) quick_open: WeakEntity<QuickOpenView>,
 }
 
-/// 进程级窗口插槽注册表，将 `WindowId` 映射到该窗口的侧栏句柄并在访问时清理已关闭窗口。
+/// 进程级窗口插槽注册表，将 `WindowId` 映射到该窗口的侧栏/浮层句柄并在窗口关闭时清理。
 #[derive(Default)]
 struct WindowSlotsRegistry {
     windows: HashMap<WindowId, WindowSlotHandles>,
@@ -146,77 +153,84 @@ impl DesktopComposition {
         Arc::clone(&self.trash_port)
     }
 
+    /// 为指定窗口构造防重入 `PaneItemEventSink`，确保任意直建插件项同样连通 `Workbench` 事件流。
+    pub(crate) fn event_sink_for(&self, workbench: WeakEntity<Workbench>) -> PaneItemEventSink {
+        Arc::new(move |event, window, cx| {
+            Workbench::enqueue_item_event(workbench.clone(), event, window, cx);
+        })
+    }
+
+    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、防重入事件通道与失败重试）。
+    pub(crate) fn media_hooks_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> MediaHostHooks {
+        build_media_hooks(
+            workbench.clone(),
+            Arc::clone(&self.open_router),
+            self.event_sink_for(workbench),
+            loading_policy,
+        )
+    }
+
+    /// 为直建或恢复 Markdown 视图构造带完整 `service`/`recovery_dir`/`event_sink` 的打开选项。
+    pub(crate) fn markdown_open_options_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> MarkdownOpenOptions {
+        MarkdownOpenOptions {
+            service: Some(self.document_service.inner().clone()),
+            loading_policy,
+            recovery_dir: self.recovery_dir.clone(),
+            event_sink: Some(self.event_sink_for(workbench)),
+            workspace_markdown_provider: None,
+        }
+    }
+
+    /// 为直建或分页恢复源码视图构造带完整 `service`/`loading_policy`/`recovery_dir`/`event_sink` 的打开选项。
+    pub(crate) fn source_open_options_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> SourceOpenOptions {
+        SourceOpenOptions {
+            service: Some(self.document_service.inner().clone()),
+            loading_policy,
+            recovery_dir: self.recovery_dir.clone(),
+            event_sink: Some(self.event_sink_for(workbench)),
+        }
+    }
+
+    pub(crate) fn recovery_dir(&self) -> Option<PathBuf> {
+        self.recovery_dir.clone()
+    }
+
+    /// 为指定窗口构造携带完整 `MediaHostHooks` 的媒体与失败面插件工厂。
+    pub(crate) fn media_factory_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> MediaPluginFactory {
+        MediaPluginFactory::with_hooks(self.media_hooks_for(workbench, loading_policy))
+    }
+
     /// 为指定窗口构造并校验绑定防重入事件通道的四大内置插件工厂注册表。
     pub(crate) fn build_window_factories(
         &self,
         workbench: WeakEntity<Workbench>,
         loading_policy: LoadingPolicy,
     ) -> Result<Arc<PluginFactoryRegistry>> {
-        let sink_wb = workbench.clone();
-        let event_sink: PaneItemEventSink = Arc::new(move |event, window, cx| {
-            Workbench::enqueue_item_event(sink_wb.clone(), event, window, cx);
-        });
-
-        let retry_wb = workbench.clone();
-        let retry_router = Arc::clone(&self.open_router);
-        let on_open_failure_retry = Arc::new(
-            move |_item_id, path: PathBuf, window: &mut Window, cx: &mut App| {
-                let wb = retry_wb.clone();
-                let router = Arc::clone(&retry_router);
-                window.defer(cx, move |window, cx| {
-                    let _ = wb.update(cx, |this, cx| {
-                        let _ = this.open_path_via_router(
-                            WorkspacePathOpen::new(
-                                path,
-                                None,
-                                OpenEntryPoint::WorkspaceTree,
-                                loading_policy,
-                            ),
-                            router.as_ref(),
-                            window,
-                            cx,
-                        );
-                    });
-                });
-                Ok(())
-            },
-        );
-
-        let svg_wb = workbench;
-        let on_svg_switch_to_source = Arc::new(
-            move |request: gmark_plugin_media::SvgSourceSwitchRequest,
-                  window: &mut Window,
-                  cx: &mut App| {
-                let Some(path) = request.path else {
-                    return;
-                };
-                let wb = svg_wb.clone();
-                window.defer(cx, move |window, cx| {
-                    let _ = wb.update(cx, |this, cx| {
-                        let mut open = DocumentOpenRequest::for_path(
-                            FormatId::PLAIN_TEXT,
-                            path,
-                            OpenEntryPoint::WorkspaceTree,
-                        );
-                        open.view_state = Some(request.view_state);
-                        let _ = this.open_document(open, None, window, cx);
-                    });
-                });
-            },
-        );
-
+        let event_sink = self.event_sink_for(workbench.clone());
+        let media_hooks = self.media_hooks_for(workbench, loading_policy);
         let options = BuiltinPluginOptions {
             service: Some(self.document_service.inner().clone()),
             loading_policy,
             recovery_dir: self.recovery_dir.clone(),
-            event_sink: Some(event_sink.clone()),
+            event_sink: Some(event_sink),
             workspace_markdown_provider: None,
-            media_hooks: MediaHostHooks {
-                system_actions: Arc::new(StdSystemActionPort),
-                event_sink: Some(event_sink),
-                on_svg_switch_to_source: Some(on_svg_switch_to_source),
-                on_open_failure_retry: Some(on_open_failure_retry),
-            },
+            media_hooks,
         };
         let registry = build_builtin_factory_registry(&self.plugins, options)?;
         Ok(Arc::new(registry))
@@ -282,7 +296,7 @@ impl DesktopComposition {
         Ok(handle)
     }
 
-    /// 将 Chrome 插槽、工作区侧栏插槽、更新观察者、主题同步与关闭协调绑定到 `Entity<Workbench>`。
+    /// 将 Chrome 插槽、工作区侧栏、`CommandPaletteView`/`QuickOpenView`、更新观察者与关闭协调绑定到窗口。
     fn wire_window_shell(
         &self,
         workbench: &Entity<Workbench>,
@@ -307,19 +321,53 @@ impl DesktopComposition {
         });
         let workspace_slot = WorkspaceSidebarSlot::new(workspace_sidebar.clone(), cx);
 
-        let menu_bar = build_menu_bar(
+        let quick_open = cx.new(|cx| {
+            let mut view = QuickOpenView::new(weak_wb.clone(), window, cx);
+            let wb = weak_wb.clone();
+            let router = self.open_router();
+            view.set_on_open_file(Arc::new(move |path, entry_point, window, cx| {
+                let wb = wb.clone();
+                let router = Arc::clone(&router);
+                window.defer(cx, move |window, cx| {
+                    let _ = wb.update(cx, |this, cx| {
+                        let _ = this.open_path_via_router(
+                            WorkspacePathOpen::new(path, None, entry_point, loading_policy),
+                            router.as_ref(),
+                            window,
+                            cx,
+                        );
+                    });
+                });
+            }));
+            view
+        });
+
+        let shell_action = build_shell_action_callback(
             weak_wb.clone(),
             workspace_sidebar.downgrade(),
             Arc::clone(&document_sidebar_open),
-            cx,
+            quick_open.downgrade(),
+            self.formats.clone(),
         );
+
+        let command_palette = cx.new(|cx| {
+            let mut view = CommandPaletteView::new(weak_wb.clone(), window, cx);
+            view.set_on_shell_action(Arc::clone(&shell_action));
+            view
+        });
+
+        let menu_bar = build_menu_bar(weak_wb.clone(), shell_action, cx);
         let update_panel = build_update_panel(cx);
-        let chrome_slot = build_chrome_slot(
-            weak_wb,
+        let chrome_slot = build_chrome_slot(ChromeSlotInputs {
+            workbench: weak_wb,
+            workspace_sidebar: workspace_sidebar.downgrade(),
             menu_bar,
-            Arc::clone(&document_sidebar_open),
-            update_panel.clone(),
-        );
+            document_sidebar_open: Arc::clone(&document_sidebar_open),
+            update_panel: update_panel.clone(),
+            command_palette: command_palette.clone(),
+            quick_open: quick_open.clone(),
+            formats: self.formats.clone(),
+        });
 
         workbench.update(cx, |wb, cx| {
             wb.set_workspace_slot(Box::new(workspace_slot), cx);
@@ -332,6 +380,8 @@ impl DesktopComposition {
             WindowSlotHandles {
                 workspace_sidebar: workspace_sidebar.downgrade(),
                 document_sidebar_open,
+                command_palette: command_palette.downgrade(),
+                quick_open: quick_open.downgrade(),
             },
         );
 
@@ -376,8 +426,8 @@ impl DesktopComposition {
 
         let window_id = window.window_handle().window_id();
         window
-            .subscribe(workbench, cx, move |_wb, event, window, cx| {
-                if matches!(event, WorkbenchEvent::WindowCloseCompleted) {
+            .subscribe(workbench, cx, move |_wb, event, window, cx| match event {
+                WorkbenchEvent::WindowCloseCompleted => {
                     if cx.try_global::<WindowSlotsRegistry>().is_some() {
                         cx.global_mut::<WindowSlotsRegistry>()
                             .windows
@@ -388,13 +438,55 @@ impl DesktopComposition {
                         crate::app_menu::continue_pending_quit(cx);
                     }
                 }
+                WorkbenchEvent::WindowCloseAborted => {
+                    if crate::app_menu::QuitCoordinator::is_pending(cx) {
+                        crate::app_menu::abort_pending_quit(cx);
+                    }
+                }
+                WorkbenchEvent::FocusedPaneChanged(_) | WorkbenchEvent::Notice { .. } => {}
             })
             .detach();
     }
 
-    /// 查找指定窗口对应的侧栏与大纲控制柄。
+    /// 查找指定窗口对应的侧栏与浮层控制柄。
     pub(crate) fn window_slots(window_id: WindowId, cx: &App) -> Option<WindowSlotHandles> {
         cx.try_global::<WindowSlotsRegistry>()
             .and_then(|registry| registry.windows.get(&window_id).cloned())
+    }
+
+    /// 打开指定窗口的真实 `CommandPaletteView` 浮层（经 `window.defer` 防重入，依据焦点项实时能力门禁）。
+    pub(crate) fn open_command_palette_for_window(
+        window_id: WindowId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(slots) = Self::window_slots(window_id, cx) else {
+            return false;
+        };
+        window.defer(cx, move |window, cx| {
+            let _ = slots
+                .command_palette
+                .update(cx, |palette, cx| palette.open(window, cx));
+        });
+        true
+    }
+
+    /// 采集工作区候选文件并打开指定窗口的真实 `QuickOpenView` 浮层（经 `window.defer` 防重入）。
+    pub(crate) fn open_quick_open_for_window(
+        window_id: WindowId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(slots) = Self::window_slots(window_id, cx) else {
+            return false;
+        };
+        let formats = Self::ensure(cx).formats().clone();
+        window.defer(cx, move |window, cx| {
+            let candidates = collect_quick_open_candidates(&slots.workspace_sidebar, &formats, cx);
+            let _ = slots.quick_open.update(cx, |view, cx| {
+                view.open_with_candidates(candidates, window, cx)
+            });
+        });
+        true
     }
 }

@@ -21,6 +21,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseStepOutcome {
+        let is_window = workflow.state.scope() == CloseTargetScope::Window;
         loop {
             match step {
                 CloseWorkflowStep::ExecuteSave {
@@ -34,13 +35,23 @@ impl Workbench {
                         let _ = workflow
                             .state
                             .mark_current_failed("document handle missing");
-                        return self.abort_close_modal("document handle missing", window, cx);
+                        return self.abort_close_modal(
+                            is_window,
+                            "document handle missing",
+                            window,
+                            cx,
+                        );
                     };
                     match item.execute_save(&target_path, convert_to_utf8, window, cx) {
                         Ok(()) => match workflow.state.mark_current_saved() {
                             Ok(next) => step = next,
                             Err(error) => {
-                                return self.abort_close_modal(&error.to_string(), window, cx);
+                                return self.abort_close_modal(
+                                    is_window,
+                                    &error.to_string(),
+                                    window,
+                                    cx,
+                                );
                             }
                         },
                         Err(error) => {
@@ -51,7 +62,7 @@ impl Workbench {
                                 SharedString::from(msg.clone()),
                                 cx,
                             );
-                            return self.abort_close_modal(&msg, window, cx);
+                            return self.abort_close_modal(is_window, &msg, window, cx);
                         }
                     }
                 }
@@ -64,7 +75,7 @@ impl Workbench {
                             SharedString::from(reason.clone()),
                             cx,
                         );
-                        return self.abort_close_modal(&reason, window, cx);
+                        return self.abort_close_modal(is_window, &reason, window, cx);
                     }
                     self.complete_close_target(
                         workflow.state.scope(),
@@ -125,7 +136,7 @@ impl Workbench {
                     return CloseStepOutcome::AwaitingUserInput;
                 }
                 CloseWorkflowStep::Aborted { reason } => {
-                    return self.abort_close_modal(&reason, window, cx);
+                    return self.abort_close_modal(is_window, &reason, window, cx);
                 }
             }
         }
@@ -133,11 +144,15 @@ impl Workbench {
 
     fn abort_close_modal(
         &mut self,
+        is_window: bool,
         reason: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseStepOutcome {
         let _ = self.overlays.close_modal(window);
+        if is_window {
+            cx.emit(WorkbenchEvent::WindowCloseAborted);
+        }
         cx.notify();
         CloseStepOutcome::Aborted(reason.to_owned())
     }

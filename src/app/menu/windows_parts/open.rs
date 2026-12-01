@@ -15,13 +15,11 @@ use gmark_document_runtime::{
 };
 use gmark_paged_document::{OpenProbe, OpenStrategy, PagedDocument, ProbeOptions};
 use gmark_plugin_markdown::{
-    MarkdownOpenOptions, MarkdownPaneItemHandle, MarkdownView, MarkdownViewConfig,
-    SharedMarkdownDocument,
+    MarkdownPaneItemHandle, MarkdownView, MarkdownViewConfig, SharedMarkdownDocument,
 };
-use gmark_plugin_media::{MediaPluginFactory, OpenFailureKind};
+use gmark_plugin_media::OpenFailureKind;
 use gmark_plugin_source::{
-    SharedSourceDocument, SourceOpenOptions, SourcePaneItemHandle, SourceSurfaceConfig,
-    SourceSurfaceView,
+    SharedSourceDocument, SourcePaneItemHandle, SourceSurfaceConfig, SourceSurfaceView,
 };
 use gmark_workbench::{DocumentOpenRequest, PaneItemId};
 
@@ -66,6 +64,7 @@ pub(crate) fn open_editor_window(
     file_path: Option<PathBuf>,
 ) -> anyhow::Result<WindowHandle<Workbench>> {
     let composition = DesktopComposition::ensure(cx);
+    let wire_composition = composition.clone();
     let title = window_title(file_path.as_deref());
     let options = window_options_for(cx, title, None);
     let policy = default_loading_policy();
@@ -81,16 +80,18 @@ pub(crate) fn open_editor_window(
                 return;
             }
             if let Ok((doc, probe)) = SharedMarkdownDocument::new_untitled(&markdown) {
+                let weak_wb = cx.entity().downgrade();
+                let open_options = wire_composition.markdown_open_options_for(weak_wb, policy);
                 let item_id = PaneItemId::new();
                 let config = MarkdownViewConfig {
                     item_id,
+                    recovery_dir: open_options.recovery_dir.clone(),
+                    event_sink: open_options.event_sink.clone(),
                     ..MarkdownViewConfig::default()
                 };
                 let view =
                     cx.new(|cx| MarkdownView::new_from_shared(doc, probe, file_path, config, cx));
-                let handle =
-                    MarkdownPaneItemHandle::new(item_id, view, MarkdownOpenOptions::default())
-                        .into_any();
+                let handle = MarkdownPaneItemHandle::new(item_id, view, open_options).into_any();
                 let _ = wb.open_item_in_focused_pane(handle, cx);
             }
         })?;
@@ -105,14 +106,17 @@ pub(super) fn open_file_failure_window(
     reason: String,
 ) -> anyhow::Result<WindowHandle<Workbench>> {
     let composition = DesktopComposition::ensure(cx);
+    let wire_composition = composition.clone();
     let title = window_title(Some(&path));
     let options = window_options_for(cx, title, None);
     let policy = default_loading_policy();
     let handle =
         composition.open_workbench_window(cx, options, policy, move |wb, _window, cx| {
+            let weak_wb = cx.entity().downgrade();
             let ext = path.extension().and_then(|e| e.to_str()).map(str::to_owned);
             let kind = OpenFailureKind::classify(&reason, ext);
-            let item = MediaPluginFactory::new()
+            let item = wire_composition
+                .media_factory_for(weak_wb, policy)
                 .create_open_failure(path, kind, reason, None, cx)
                 .into_any_item();
             let _ = wb.open_item_in_focused_pane(item, cx);
@@ -154,7 +158,9 @@ pub(super) fn recovery_document_id(raw: &str) -> anyhow::Result<DocumentId> {
 
 fn build_recovered_markdown_item(
     prepared: PreparedRecoveredDocument,
-    service: gmark_application::DocumentService,
+    composition: &DesktopComposition,
+    workbench: WeakEntity<Workbench>,
+    policy: LoadingPolicy,
     cx: &mut App,
 ) -> anyhow::Result<gmark_workbench::AnyPaneItem> {
     let PreparedRecoveredDocument { recovered, shared } = prepared;
@@ -177,17 +183,16 @@ fn build_recovered_markdown_item(
         estimated_lines: recovered.source.bytes().filter(|b| *b == b'\n').count() as u64 + 1,
         estimated_structural_units: 0,
     };
+    let options = composition.markdown_open_options_for(workbench, policy);
     let item_id = PaneItemId::new();
     let config = MarkdownViewConfig {
         item_id,
+        recovery_dir: options.recovery_dir.clone(),
+        event_sink: options.event_sink.clone(),
         ..MarkdownViewConfig::default()
     };
     let file_path = recovered.file_path;
     let view = cx.new(|cx| MarkdownView::new_from_shared(doc, probe, file_path, config, cx));
-    let options = MarkdownOpenOptions {
-        service: Some(service),
-        ..MarkdownOpenOptions::default()
-    };
     Ok(MarkdownPaneItemHandle::new(item_id, view, options).into_any())
 }
 
@@ -201,21 +206,29 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
     }
     let first_path = prepared[0].recovered.file_path.clone();
     let composition = DesktopComposition::ensure(cx);
-    let service = composition.document_service().inner().clone();
+    let wire_composition = composition.clone();
     let title = window_title(first_path.as_deref());
     let options = window_options_for(cx, title, None);
     let policy = default_loading_policy();
     let handle = composition
         .open_workbench_window(cx, options, policy, move |wb, window, cx| {
+            let weak_wb = cx.entity().downgrade();
             for (index, item_prepared) in prepared.into_iter().enumerate() {
                 let fallback_path = item_prepared
                     .recovered
                     .file_path
                     .clone()
                     .unwrap_or_default();
-                let item = match build_recovered_markdown_item(item_prepared, service.clone(), cx) {
+                let item = match build_recovered_markdown_item(
+                    item_prepared,
+                    &wire_composition,
+                    weak_wb.clone(),
+                    policy,
+                    cx,
+                ) {
                     Ok(item) => item,
-                    Err(error) => MediaPluginFactory::new()
+                    Err(error) => wire_composition
+                        .media_factory_for(weak_wb.clone(), policy)
                         .create_open_failure(
                             fallback_path,
                             OpenFailureKind::IoOrGeneric,
@@ -312,14 +325,18 @@ pub(crate) fn open_prepared_paged_recovery_window(
     )?;
 
     let composition = DesktopComposition::ensure(cx);
-    let service = composition.document_service().inner().clone();
+    let wire_composition = composition.clone();
     let title = window_title(Some(&path));
     let options = window_options_for(cx, title, None);
     let handle =
         composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
+            let weak_wb = cx.entity().downgrade();
+            let source_options = wire_composition.source_open_options_for(weak_wb, policy);
             let item_id = PaneItemId::new();
             let config = SourceSurfaceConfig {
                 item_id,
+                recovery_dir: wire_composition.recovery_dir(),
+                event_sink: source_options.event_sink.clone(),
                 ..SourceSurfaceConfig::default()
             };
             let surface = cx.new(|cx| {
@@ -332,11 +349,6 @@ pub(crate) fn open_prepared_paged_recovery_window(
                     cx,
                 )
             });
-            let source_options = SourceOpenOptions {
-                service: Some(service),
-                loading_policy: policy,
-                ..SourceOpenOptions::default()
-            };
             let item =
                 SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface, source_options)
                     .into_any();

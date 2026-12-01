@@ -432,3 +432,67 @@ async fn quit_application_update_aborts_on_unresolved_external_conflict(cx: &mut
     assert_eq!(phase, QuitPhase::Idle);
     assert_eq!(outcome, Some(QuitRequestOutcome::Aborted));
 }
+
+#[gpui::test]
+async fn quit_application_cancelled_or_escaped_resets_coordinator_to_idle(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+
+    let handle = cx
+        .update(|cx| {
+            let composition = DesktopComposition::ensure(cx);
+            composition.open_workbench_window(
+                cx,
+                gpui::WindowOptions::default(),
+                gmark_document_core::LoadingPolicy::default(),
+                |wb, _window, cx| {
+                    let item = AnyPaneItem::new(QuitTestPaneItem::new("draft.md", true, cx));
+                    wb.open_item_in_focused_pane(item, cx).unwrap();
+                },
+            )
+        })
+        .expect("open workbench window");
+
+    // 1. 首次 Quit 弹出未保存确认，点击 Cancel（cancel_close_workflow）必须触发 WindowCloseAborted 回到 Idle。
+    cx.update(|cx| {
+        assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::phase(cx)),
+        QuitPhase::AwaitingUser
+    );
+
+    let _ = cx.update(|cx| {
+        handle.update(cx, |wb, window, cx| {
+            wb.cancel_close_workflow(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| QuitCoordinator::phase(cx)), QuitPhase::Idle);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Aborted)
+    );
+
+    // 2. 再次 Quit 必须重新进入 AwaitingUser（不再卡死），按 Escape（dismiss_escape）同样重置为 Idle。
+    cx.update(|cx| {
+        assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::phase(cx)),
+        QuitPhase::AwaitingUser
+    );
+
+    let _ = cx.update(|cx| {
+        handle.update(cx, |wb, window, cx| {
+            let _ = wb.dismiss_escape(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| QuitCoordinator::phase(cx)), QuitPhase::Idle);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Aborted)
+    );
+}

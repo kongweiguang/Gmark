@@ -21,7 +21,7 @@ use crate::contracts::{DetachGuard, NoticeLevel};
 use crate::overlay::{ModalDialogState, UnsavedChangesModal};
 use crate::pane_tree::{PaneId, TabId};
 
-use super::Workbench;
+use super::{Workbench, WorkbenchEvent};
 
 /// 发起关闭请求时的即时结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,12 +208,17 @@ impl Workbench {
         })
     }
 
-    /// 取消当前关闭流程、关闭模态弹窗并恢复原焦点。
+    /// 取消当前关闭流程、关闭模态弹窗并恢复原焦点；若为整窗关闭则通知宿主中止退出队列。
     pub fn cancel_close_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(mut workflow) = self.active_close.take() {
+        let was_window_close = self.active_close.take().is_some_and(|mut workflow| {
+            let is_window = workflow.state.scope() == CloseTargetScope::Window;
             let _ = workflow.state.choose_cancel();
-        }
+            is_window
+        });
         let _ = self.overlays.close_modal(window);
+        if was_window_close {
+            cx.emit(WorkbenchEvent::WindowCloseAborted);
+        }
         cx.notify();
     }
 

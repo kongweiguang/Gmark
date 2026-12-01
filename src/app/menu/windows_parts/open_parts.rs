@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_document_core::{FormatId, LoadingPolicy};
-use gmark_plugin_media::{MediaPluginFactory, MediaRouteOpenResult};
-use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
+use gmark_plugin_media::MediaRouteOpenResult;
+use gmark_plugin_source::SourcePluginFactory;
 use gmark_workbench::DocumentOpenRequest;
 
 use crate::composition::DesktopComposition;
@@ -71,7 +71,6 @@ pub(super) fn install_prepared_file_open(
 ) -> anyhow::Result<bool> {
     let PreparedFileOpen { path, outcome } = prepared;
     let composition = DesktopComposition::ensure(cx);
-    let service = composition.document_service().inner().clone();
     let title = super::window_title(Some(&path));
     let options = super::window_options_for(cx, title, None);
 
@@ -80,8 +79,10 @@ pub(super) fn install_prepared_file_open(
         OpenRouteOutcome::Unsupported { .. } | OpenRouteOutcome::Failed { .. }
     );
 
+    let wire_composition = composition.clone();
     let handle =
         composition.open_workbench_window(cx, options, loading, move |wb, window, cx| {
+            let weak_wb = cx.entity().downgrade();
             match outcome {
                 OpenRouteOutcome::Markdown(route) => {
                     let mut request = DocumentOpenRequest::for_path(
@@ -110,11 +111,9 @@ pub(super) fn install_prepared_file_open(
                         route.open.file_path.clone(),
                         OpenEntryPoint::NewWindow,
                     );
-                    let source_factory = SourcePluginFactory::new(SourceOpenOptions {
-                        service: Some(service.clone()),
-                        loading_policy: loading,
-                        ..SourceOpenOptions::default()
-                    });
+                    let source_factory = SourcePluginFactory::new(
+                        wire_composition.source_open_options_for(weak_wb, loading),
+                    );
                     if let Ok(item) = source_factory.create_paged_fallback_item(request, cx) {
                         let _ = wb.open_item_in_focused_pane(item.into_any(), cx);
                     }
@@ -124,7 +123,7 @@ pub(super) fn install_prepared_file_open(
                 | OpenRouteOutcome::Image(_)
                 | OpenRouteOutcome::Unsupported { .. }
                 | OpenRouteOutcome::Failed { .. }) => {
-                    let media_factory = MediaPluginFactory::new();
+                    let media_factory = wire_composition.media_factory_for(weak_wb, loading);
                     if let MediaRouteOpenResult::Opened(item) =
                         media_factory.open_from_route(media_or_failure, None, None, cx)
                     {

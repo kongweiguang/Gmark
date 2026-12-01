@@ -53,6 +53,7 @@ pub struct ClosedTabRecord {
 pub enum WorkbenchEvent {
     FocusedPaneChanged(PaneId),
     WindowCloseCompleted,
+    WindowCloseAborted,
     Notice {
         level: NoticeLevel,
         message: SharedString,

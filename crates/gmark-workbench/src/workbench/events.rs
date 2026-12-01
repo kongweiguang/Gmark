@@ -11,7 +11,7 @@ use crate::overlay::{
     OverlayDismissOutcome, TransientOverlayState,
 };
 
-use super::Workbench;
+use super::{Workbench, WorkbenchEvent};
 
 impl Workbench {
     /// 汇总窗口级无障碍快照：聚焦项 `PaneAccessibilitySnapshot` + 窗口模态动作列表。
@@ -78,7 +78,12 @@ impl Workbench {
         if outcome == OverlayDismissOutcome::DismissedModal
             && let Some(mut workflow) = self.active_close.take()
         {
+            let is_window =
+                workflow.state.scope() == gmark_application::workflows::CloseTargetScope::Window;
             let _ = workflow.state.choose_cancel();
+            if is_window {
+                cx.emit(WorkbenchEvent::WindowCloseAborted);
+            }
         }
         if outcome != OverlayDismissOutcome::NoneOpen {
             cx.notify();

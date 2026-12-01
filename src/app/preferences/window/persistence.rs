@@ -37,9 +37,7 @@ impl PreferencesWindow {
         self.editor_content_width = self.saved_editor_content_width;
         self.editor_font_family = self.saved_editor_font_family.clone();
         let restored_font = self.saved_editor_font_family.clone();
-        cx.update_global::<EditorSettings, _>(|settings, _cx| {
-            settings.set_editor_font_family(restored_font);
-        });
+        EditorSettings::update_editor_font_family(cx, restored_font);
         cx.refresh_windows();
         cx.notify();
     }
@@ -193,9 +191,7 @@ impl PreferencesWindow {
         cx.clear_key_bindings();
         install_keybindings(cx, &preferences.keybindings);
         crate::app_menu::install_menus(cx);
-        cx.update_global::<EditorSettings, _>(|settings, _cx| {
-            settings.replace_from_preferences(&preferences);
-        });
+        EditorSettings::sync_from_preferences(cx, &preferences);
         crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
         if cx
             .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()

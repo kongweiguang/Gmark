@@ -19,24 +19,24 @@ use crate::i18n::I18nManager;
 use crate::theme::ThemeManager;
 use crate::ui::actions::{
     AddLanguageConfig, BoldSelection, CancelFormatting, CheckForUpdates, CloseTab, CloseWindow,
-    CodeSelection, CollapseAllFolds, CollapseFold, Copy, CopyAsMarkdown, Cut, DeleteLine,
-    DuplicateLine, ExpandAllFolds, ExpandFold, ExportHtml, ExportImage, ExportPdf, ExportSelection,
-    FindInDocument, FindNext, FindPrevious, FocusStructuredColumns, FocusStructuredFilter,
-    FormatDocument, FormatSelection, HighlightSelection, InlineMathSelection, InsertResource,
-    InstallCliTool, ItalicSelection, LinkSelection, MoveLineDown, MoveLineUp, NewTab, NewWindow,
-    NoRecentFiles, NormalizeLineEndingsCr, NormalizeLineEndingsCrLf, NormalizeLineEndingsLf,
-    OpenCrashReports, OpenFile, OpenFolder, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile,
-    OpenSafeSource, Paste, PasteAsPlainText, QuitApplication, Redo, ReopenClosedTab,
-    ReplaceInDocument, SaveDocument, SaveDocumentAs, SelectAll, SelectLanguage, SetBulletedList,
-    SetCodeBlock, SetHeading1, SetHeading2, SetHeading3, SetHeading4, SetHeading5, SetHeading6,
-    SetNumberedList, SetParagraph, SetQuote, SetTaskList, ShowAbout, ShowDocumentInfo,
-    ShowDocumentOutline, ShowStructureView, ShowStructuredInspector, StrikethroughSelection,
-    SubscriptSelection, SuperscriptSelection, ToggleDocumentSidebar, ToggleFocusMode,
-    ToggleTypewriterMode, ToggleViewMode, ToggleWorkspace, UnderlineSelection, Undo,
-    UninstallCliTool,
+    CodeSelection, CollapseAllFolds, CollapseFold, CommandPalette, Copy, CopyAsMarkdown, Cut,
+    DeleteLine, DuplicateLine, ExpandAllFolds, ExpandFold, ExportHtml, ExportImage, ExportPdf,
+    ExportSelection, FindInDocument, FindNext, FindPrevious, FocusStructuredColumns,
+    FocusStructuredFilter, FormatDocument, FormatSelection, HighlightSelection,
+    InlineMathSelection, InsertResource, InstallCliTool, ItalicSelection, LinkSelection,
+    MoveLineDown, MoveLineUp, NewTab, NewWindow, NoRecentFiles, NormalizeLineEndingsCr,
+    NormalizeLineEndingsCrLf, NormalizeLineEndingsLf, OpenCrashReports, OpenFile, OpenFolder,
+    OpenPreferences, OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource, Paste, PasteAsPlainText,
+    QuickOpen, QuitApplication, Redo, ReopenClosedTab, ReplaceInDocument, SaveDocument,
+    SaveDocumentAs, SelectAll, SelectLanguage, SetBulletedList, SetCodeBlock, SetHeading1,
+    SetHeading2, SetHeading3, SetHeading4, SetHeading5, SetHeading6, SetNumberedList, SetParagraph,
+    SetQuote, SetTaskList, ShowAbout, ShowDocumentInfo, ShowDocumentOutline, ShowStructureView,
+    ShowStructuredInspector, StrikethroughSelection, SubscriptSelection, SuperscriptSelection,
+    ToggleDocumentSidebar, ToggleFocusMode, ToggleTypewriterMode, ToggleViewMode, ToggleWorkspace,
+    UnderlineSelection, Undo, UninstallCliTool,
 };
 #[cfg(test)]
-use crate::ui::actions::{CommandPalette, NextTab, PreviousTab, QuickOpen};
+use crate::ui::actions::{NextTab, PreviousTab};
 use crate::window_chrome::{
     gmark_window_options, gmark_window_options_with_bounds, restored_window_bounds,
 };

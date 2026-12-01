@@ -82,7 +82,9 @@ impl EditorSettings {
 
     /// 从已加载的权威偏好一次性初始化运行态与排版参数，避免重复读取磁盘配置并防止漏字段。
     pub fn init_from_preferences(cx: &mut App, preferences: &AppPreferences) {
-        cx.set_global(Self::from_preferences(preferences));
+        let settings = Self::from_preferences(preferences);
+        gmark_plugin_markdown::MarkdownEditorSettings::set(settings.state.clone(), cx);
+        cx.set_global(settings);
         if cx.try_global::<ThemeManager>().is_some() {
             cx.update_global::<ThemeManager, _>(|theme_manager, _cx| {
                 theme_manager.set_editor_typography(
@@ -94,12 +96,37 @@ impl EditorSettings {
         }
     }
 
-    pub(super) fn set_editor_font_family(&mut self, font_family: String) {
-        self.state.editor_font_family = font_family;
+    /// 更新运行态编辑器字体族并同步镜像至 `gmark_plugin_markdown::MarkdownEditorSettings`。
+    pub(super) fn update_editor_font_family(cx: &mut App, font_family: String) {
+        let next_state = if cx.try_global::<Self>().is_some() {
+            cx.update_global::<Self, _>(|settings, _cx| {
+                settings.state.editor_font_family = font_family;
+                settings.state.clone()
+            })
+        } else {
+            let mut state = EditorSettingsState::from_preferences(&AppPreferences::default());
+            state.editor_font_family = font_family;
+            cx.set_global(Self {
+                state: state.clone(),
+            });
+            state
+        };
+        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state, cx);
     }
 
-    pub(super) fn replace_from_preferences(&mut self, preferences: &AppPreferences) {
-        self.state = EditorSettingsState::from_preferences(preferences);
+    /// 用最新保存的偏好全量刷新运行态与 `gmark_plugin_markdown::MarkdownEditorSettings`。
+    pub(super) fn sync_from_preferences(cx: &mut App, preferences: &AppPreferences) {
+        let next_state = EditorSettingsState::from_preferences(preferences);
+        if cx.try_global::<Self>().is_some() {
+            cx.update_global::<Self, _>(|settings, _cx| {
+                settings.state = next_state.clone();
+            });
+        } else {
+            cx.set_global(Self {
+                state: next_state.clone(),
+            });
+        }
+        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state, cx);
     }
 
     #[cfg(test)]

@@ -65,6 +65,8 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &ShowAbout, cx| dispatch_menu_action(&ShowAbout, cx));
     cx.on_action(|_: &ToggleWorkspace, cx| dispatch_menu_action(&ToggleWorkspace, cx));
     cx.on_action(|_: &ToggleDocumentSidebar, cx| dispatch_menu_action(&ToggleDocumentSidebar, cx));
+    cx.on_action(|_: &CommandPalette, cx| dispatch_menu_action(&CommandPalette, cx));
+    cx.on_action(|_: &QuickOpen, cx| dispatch_menu_action(&QuickOpen, cx));
     cx.on_action(|_: &ToggleFocusMode, cx| dispatch_menu_action(&ToggleFocusMode, cx));
     cx.on_action(|_: &ToggleTypewriterMode, cx| dispatch_menu_action(&ToggleTypewriterMode, cx));
     cx.on_action(|_: &BoldSelection, cx| dispatch_menu_action(&BoldSelection, cx));
