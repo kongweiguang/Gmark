@@ -2,6 +2,11 @@
 
 //! GFM 表格轴操作（上方/下方插行、删除行、左/右侧插列、删除列、列对齐）、表格碎片合并与资源标题插入。
 
+use std::path::Path;
+
+use gmark_config::ResourceInsertBehavior;
+use gmark_infrastructure::resource_io::resource_markdown_for_path;
+use gmark_workbench::NoticeLevel;
 use gpui::{Context, Entity, EntityId};
 
 use crate::blocks::{Block, BlockKind};
@@ -265,15 +270,56 @@ impl MarkdownView {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("./{label}"));
         let snippet = format!("[{label}]({target})");
-        let current = self.document.text();
-        let next = if current.trim().is_empty() {
-            format!("{snippet}\n")
-        } else if current.ends_with('\n') {
-            format!("{current}\n{snippet}\n")
-        } else {
-            format!("{current}\n\n{snippet}\n")
-        };
+        let next = append_markdown_snippet(&self.document.text(), &snippet);
         self.commit_replaced_text(&next, next.len(), cx)
+    }
+
+    /// 响应窗口级外部图片拖放命令（`markdown:insert_dropped_image:<path>`）：
+    /// 复用 `resource_markdown_for_path` 落盘并生成相对/本地 Markdown 图片语法，失败时清理临时副本并报错。
+    pub fn insert_dropped_image(&mut self, image_path: &Path, cx: &mut Context<Self>) -> bool {
+        if self.is_editing_blocked() {
+            return false;
+        }
+        let behavior = if self.file_path.is_some() {
+            ResourceInsertBehavior::CopyToAssetsFolder
+        } else {
+            ResourceInsertBehavior::None
+        };
+        let (snippet, materialized) = match resource_markdown_for_path(
+            "",
+            image_path,
+            self.file_path.as_deref(),
+            behavior,
+            None,
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                let ui = crate::i18n::markdown_strings(cx);
+                self.queue_notice(
+                    NoticeLevel::Error,
+                    format!("{}{error}", ui.image_paste_failed_prefix),
+                    cx,
+                );
+                return false;
+            }
+        };
+        let next = append_markdown_snippet(&self.document.text(), &snippet);
+        if self.commit_replaced_text(&next, next.len(), cx) {
+            true
+        } else {
+            materialized.cleanup_if_created();
+            false
+        }
+    }
+}
+
+fn append_markdown_snippet(current: &str, snippet: &str) -> String {
+    if current.trim().is_empty() {
+        format!("{snippet}\n")
+    } else if current.ends_with('\n') {
+        format!("{current}\n{snippet}\n")
+    } else {
+        format!("{current}\n\n{snippet}\n")
     }
 }
 

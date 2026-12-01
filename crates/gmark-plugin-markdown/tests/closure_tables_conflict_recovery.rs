@@ -11,7 +11,7 @@ use gmark_document_runtime::{DocumentEvent, DocumentId, FileIdentity};
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, MermaidSvgExportRequest, SharedMarkdownViewState, SharedRenderAssetManager,
-    events_include_external_conflict, merge_markdown_table_fragments, overlay_kind,
+    events_include_external_conflict, merge_markdown_table_fragments,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -218,7 +218,7 @@ fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut Te
         assert!(md_view.read(cx).has_external_conflict());
         assert!(matches!(
             workbench.read(cx).overlays().modal(),
-            Some(ModalDialogState::Custom(m)) if m.kind.as_ref() == overlay_kind::EXTERNAL_CONFLICT
+            Some(ModalDialogState::ExternalConflict(_))
         ));
     });
 
@@ -421,7 +421,7 @@ fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestApp
     vcx.read(|cx| {
         assert!(matches!(
             workbench.read(cx).overlays().modal(),
-            Some(ModalDialogState::Custom(custom)) if custom.kind.as_ref() == overlay_kind::EXTERNAL_CONFLICT
+            Some(ModalDialogState::ExternalConflict(_))
         ));
     });
 
@@ -475,7 +475,7 @@ fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestApp
     vcx.read(|cx| {
         assert!(matches!(
             workbench.read(cx).overlays().modal(),
-            Some(ModalDialogState::Custom(custom)) if custom.kind.as_ref() == overlay_kind::ENCODING_CONVERSION
+            Some(ModalDialogState::EncodingConversion(_))
         ));
     });
 }

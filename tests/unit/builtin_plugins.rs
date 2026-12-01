@@ -289,8 +289,12 @@ fn open_svg_preview_window(
                     .expect("active svg tab");
                 let item = wb.focused_item().expect("focused svg preview");
                 assert_eq!(item.format_id(), FormatId::SVG);
-                assert!(item.capabilities(cx).read_only_forced);
-                assert!(item.capabilities(cx).supports_view_modes);
+                let caps = item.capabilities(cx);
+                assert!(!caps.editable);
+                assert!(caps.saveable);
+                assert!(!caps.read_only_forced);
+                assert!(caps.can_split_same_document);
+                assert!(caps.supports_view_modes);
                 let doc_id = item
                     .shared_document_id(cx)
                     .expect("SVG preview opened via OpenRouter must hold shared DocumentId");
@@ -381,14 +385,14 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
                 assert_eq!(item.format_id(), FormatId::SVG);
                 assert_eq!(item.file_path(cx).as_deref(), Some(initial_path.as_path()));
                 assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
-                assert!(item.capabilities(cx).read_only_forced);
-                assert_eq!(
+                let caps = item.capabilities(cx);
+                assert!(!caps.editable && caps.saveable && !caps.read_only_forced);
+                assert!(matches!(
                     item.status_bar_contribution(cx)
                         .mode_label
-                        .as_ref()
-                        .map(AsRef::as_ref),
-                    Some("SVG Preview")
-                );
+                        .as_deref(),
+                    Some("SVG Preview" | "SVG 预览")
+                ));
             })
             .expect("verify SVG preview restored");
     });

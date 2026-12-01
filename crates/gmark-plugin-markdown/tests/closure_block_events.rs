@@ -16,7 +16,8 @@ use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gmark_workbench::{
-    DocumentOpenRequest, PaneItemEventSink, PluginFactoryRegistry, Workbench,
+    CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemEventSink,
+    PluginFactoryRegistry, Workbench,
 };
 use gpui::{App, TestAppContext};
 use tempfile::TempDir;
@@ -299,4 +300,83 @@ fn core_block_events_are_wired_end_to_end(cx: &mut TestAppContext) {
     vcx.read(|cx| assert!(!blk.read(cx).children.is_empty()));
     vcx.update(|_, cx| blk.update(cx, |_, cx| cx.emit(BlockEvent::RequestCalloutBreak)));
     vcx.update(|_, cx| blk.update(cx, |_, cx| cx.emit(BlockEvent::RequestQuoteBreak)));
+}
+
+#[gpui::test]
+fn dropped_image_custom_command_inserts_relative_markdown_and_respects_preview_readonly(
+    cx: &mut TestAppContext,
+) {
+    let (dir, workbench, md_view, vcx) = open_md_in_workbench("# Drop Target\n\nIntro", cx);
+    let external_dir = TempDir::new().expect("external image dir");
+    let external_img = external_dir.path().join("diagram.png");
+    std::fs::write(&external_img, b"fake-png-bytes").expect("write external image");
+
+    // 1. 端到端通过 Workbench::handle_external_drop 派发 markdown:insert_dropped_image:<path>。
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.handle_external_drop(vec![external_img.clone()], window, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let source = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            source.contains("![diagram.png](./assets/diagram.png)"),
+            "dropped external image must be copied and inserted as relative markdown: {source}"
+        );
+        assert!(
+            dir.path().join("assets").join("diagram.png").is_file(),
+            "external dropped image should be materialized into assets/"
+        );
+    });
+
+    // 2. 已在 assets 目录且含空格的图片路径：直接复用并按 CommonMark 尖括号转义目标。
+    let spaced_img = dir.path().join("assets").join("my shot.png");
+    std::fs::write(&spaced_img, b"fake-spaced-png").expect("write spaced image");
+    let spaced_result = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.dispatch_document_command(
+                DocumentCommand::Custom(format!(
+                    "markdown:insert_dropped_image:{}",
+                    spaced_img.display()
+                )),
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(matches!(spaced_result, CommandDispatchResult::Handled));
+    vcx.read(|cx| {
+        let source = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            source.contains("![my shot.png](<./assets/my shot.png>)"),
+            "spaced asset path must use angle-bracket escaping: {source}"
+        );
+    });
+
+    // 3. 只读 Preview 模式下拒绝插入并返回 Ignored，不改动源码。
+    let before_readonly = vcx.read(|cx| md_view.read(cx).markdown_source_snapshot(cx));
+    let preview_result = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            let _ = wb.dispatch_document_command(
+                DocumentCommand::SetViewMode("preview".to_owned()),
+                window,
+                cx,
+            );
+            wb.dispatch_document_command(
+                DocumentCommand::Custom(format!(
+                    "markdown:insert_dropped_image:{}",
+                    external_img.display()
+                )),
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(matches!(preview_result, CommandDispatchResult::Ignored));
+    vcx.read(|cx| {
+        assert_eq!(
+            md_view.read(cx).markdown_source_snapshot(cx),
+            before_readonly
+        );
+    });
 }

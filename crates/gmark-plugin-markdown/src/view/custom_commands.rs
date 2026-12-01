@@ -24,6 +24,7 @@ const TABLE_INSERT_MODAL_PREFIX: &str = "markdown:table_insert:";
 const TABLE_INSERT_EXEC_PREFIX: &str = "markdown:insert_table:";
 const RESOURCE_TITLE_MODAL_PREFIX: &str = "markdown:resource_title:";
 const RESOURCE_INSERT_EXEC_PREFIX: &str = "markdown:insert_resource_with_title:";
+const DROPPED_IMAGE_INSERT_PREFIX: &str = "markdown:insert_dropped_image:";
 const SET_BLOCK_PREFIX: &str = "markdown:set_block:";
 const SAVE_AS_PATH_PREFIX: &str = "document:save_as_path:";
 const EXPORT_MERMAID_SVG_PREFIX: &str = "document:export_mermaid_svg:";
@@ -321,6 +322,19 @@ impl MarkdownView {
         }
         if let Some(title) = custom.strip_prefix(RESOURCE_INSERT_EXEC_PREFIX) {
             return Some(if self.insert_resource_with_title(title, cx) {
+                self.emit_dirty_changed(window, cx);
+                CommandDispatchResult::Handled
+            } else {
+                CommandDispatchResult::Ignored
+            });
+        }
+        if let Some(raw_path) = custom.strip_prefix(DROPPED_IMAGE_INSERT_PREFIX) {
+            let trimmed = raw_path.trim();
+            if trimmed.is_empty() {
+                return Some(CommandDispatchResult::Ignored);
+            }
+            let image_path = PathBuf::from(trimmed);
+            return Some(if self.insert_dropped_image(&image_path, cx) {
                 self.emit_dirty_changed(window, cx);
                 CommandDispatchResult::Handled
             } else {

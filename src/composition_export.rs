@@ -352,13 +352,13 @@ fn extract_export_markdown(
 ) -> Option<String> {
     if let Ok(md_view) = item.view().downcast::<MarkdownView>() {
         let view = md_view.read(cx);
-        if selection_only {
-            let selected = extract_markdown_selection(view, cx);
-            if !selected.is_empty() {
-                return Some(selected);
-            }
+        if selection_only
+            && let Some(selected) = view.selected_markdown_snapshot(cx)
+            && !selected.is_empty()
+        {
+            return Some(selected);
         }
-        return Some(view.document().text());
+        return Some(view.markdown_source_snapshot(cx));
     }
     if let Ok(src_view) = item.view().downcast::<SourceSurfaceView>() {
         let view = src_view.read(cx);
@@ -374,26 +374,4 @@ fn extract_export_markdown(
     }
     item.file_path(cx)
         .and_then(|path| fs::read_to_string(path).ok())
-}
-
-fn extract_markdown_selection(view: &MarkdownView, cx: &App) -> String {
-    let mut parts = Vec::new();
-    for visible in view.tree().visible_blocks() {
-        let blk = visible.entity.read(cx);
-        let range = blk
-            .editor_selection_range
-            .as_ref()
-            .filter(|r| !r.is_empty())
-            .or_else(|| (!blk.selected_range.is_empty()).then_some(&blk.selected_range));
-        if let Some(range) = range {
-            let text = blk.record.title.visible_text();
-            if range.end <= text.len()
-                && text.is_char_boundary(range.start)
-                && text.is_char_boundary(range.end)
-            {
-                parts.push(text[range.clone()].to_owned());
-            }
-        }
-    }
-    parts.join("\n\n")
 }

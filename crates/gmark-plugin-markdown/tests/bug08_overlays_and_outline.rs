@@ -160,7 +160,7 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
             "opening modal must dismiss transient overlay"
         );
         assert!(
-            matches!(overlays.modal(), Some(ModalDialogState::Custom(m)) if m.kind.as_ref() == overlay_kind::TABLE_INSERT),
+            matches!(overlays.modal(), Some(ModalDialogState::TableInsert(m)) if m.rows == 4 && m.columns == 3),
             "TableInsert modal must live in Workbench OverlayStack"
         );
     });
@@ -180,9 +180,10 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
     });
     vcx.run_until_parked();
     vcx.read(|cx| {
-        assert!(
-            matches!(workbench.read(cx).overlays().modal(), Some(ModalDialogState::Custom(m)) if m.kind.as_ref() == overlay_kind::TABLE_FRAGMENT_MERGE)
-        );
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::TableFragmentMerge(_))
+        ));
     });
 
     vcx.update(|window, cx| {
@@ -205,9 +206,10 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
     });
     vcx.run_until_parked();
     vcx.read(|cx| {
-        assert!(
-            matches!(workbench.read(cx).overlays().modal(), Some(ModalDialogState::Custom(m)) if m.kind.as_ref() == overlay_kind::RESOURCE_TITLE)
-        );
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::ResourceTitle(m)) if m.default_title.as_ref() == "Spec"
+        ));
     });
 
     vcx.update(|window, cx| {
