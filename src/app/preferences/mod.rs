@@ -8,14 +8,20 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::components::{
-    Block, BlockEvent, BlockRecord, ShortcutCategory, ShortcutCommand, ShortcutDefinition,
-    install_keybindings, normalize_shortcut_config, normalize_shortcut_keys,
-    resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions, switch::Switch,
-};
 use crate::i18n::{I18nManager, LanguageCatalogEntry, language_id_for_locale_preferences};
 use crate::theme::{Theme, ThemeAppearance, ThemeManager, ThemePalette};
 use crate::window_chrome::{custom_titlebar_height, gmark_window_options, render_custom_titlebar};
+use gmark_ui::{
+    actions::{
+        ShortcutCategory, ShortcutCommand, ShortcutDefinition, format_shortcut_for_display,
+        install_keybindings, normalize_shortcut_config, normalize_shortcut_keys,
+        resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions,
+    },
+    controls::switch::Switch,
+    text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions, text_input_host},
+    theme::workbench::{ResolvedVisualPreferences, SurfaceKind},
+    visual_preferences::VisualPreferencesManager,
+};
 
 #[cfg(test)]
 use gmark_application::settings::{

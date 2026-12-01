@@ -108,8 +108,7 @@ async fn numeric_preference_text_input_updates_preview_and_stays_in_sync(cx: &mu
             let input =
                 preferences.numeric_inputs[PreferencesNumericInput::FontSize.index()].clone();
             input.update(cx, |input, cx| {
-                let len = input.visible_len();
-                input.replace_text_in_visible_range(0..len, "20", None, false, cx);
+                input.set_text("20", cx);
             });
         })
         .expect("preferences window should be updateable");
@@ -126,8 +125,7 @@ async fn numeric_preference_text_input_updates_preview_and_stays_in_sync(cx: &mu
             let input =
                 preferences.numeric_inputs[PreferencesNumericInput::FontSize.index()].clone();
             input.update(cx, |input, cx| {
-                let len = input.visible_len();
-                input.replace_text_in_visible_range(0..len, "999", None, false, cx);
+                input.set_text("999", cx);
             });
         })
         .expect("preferences window should remain updateable");
@@ -146,7 +144,7 @@ async fn numeric_preference_text_input_updates_preview_and_stays_in_sync(cx: &mu
             assert_eq!(
                 preferences.numeric_inputs[PreferencesNumericInput::FontSize.index()]
                     .read(cx)
-                    .display_text(),
+                    .text(),
                 "21"
             );
             assert!(!preferences.has_invalid_numeric_input(cx));
@@ -189,10 +187,11 @@ async fn visual_accessibility_drafts_preview_and_restore_with_keyboard_focus(
                 gmark_config::AccessibilityOverride::Enabled
             );
             assert!(preferences.has_unsaved_changes());
-            assert!(cx
-                .global::<crate::ui::visual_preferences::VisualPreferencesManager>()
-                .current()
-                .reduced_motion);
+            assert!(
+                cx.global::<crate::ui::visual_preferences::VisualPreferencesManager>()
+                    .current()
+                    .reduced_motion
+            );
             assert!(preferences.accessibility_focus_handles[0][1].is_focused(window));
 
             preferences.restore_saved_visual_accessibility(cx);
@@ -249,4 +248,201 @@ async fn visual_accessibility_controls_reflow_below_navigation_on_narrow_windows
         assert!(bounds.left() >= page.left(), "{selector} escaped left");
         assert!(bounds.right() <= page.right(), "{selector} escaped right");
     }
+}
+
+/// 回归验证：偏好设置窗口在高对比度与降低透明度同时启用时彻底零旧 `dialog_*` 颜色与 `Block` 依赖，
+/// 浮层材质遵循强边框去阴影契约，且 `TextInput` 搜索与数值输入框在水平布局内不塌缩、校验闭环。
+#[gpui::test]
+async fn preferences_window_high_contrast_reduced_transparency_uses_workbench_tokens_and_text_inputs(
+    cx: &mut TestAppContext,
+) {
+    let preference_sources = [
+        (
+            "mod.rs",
+            include_str!("../../../../src/app/preferences/mod.rs"),
+        ),
+        (
+            "window/state.rs",
+            include_str!("../../../../src/app/preferences/window/state.rs"),
+        ),
+        (
+            "window/constructor.rs",
+            include_str!("../../../../src/app/preferences/window/constructor.rs"),
+        ),
+        (
+            "window/controls.rs",
+            include_str!("../../../../src/app/preferences/window/controls.rs"),
+        ),
+        (
+            "window/option_controls.rs",
+            include_str!("../../../../src/app/preferences/window/option_controls.rs"),
+        ),
+        (
+            "window/input_controls.rs",
+            include_str!("../../../../src/app/preferences/window/input_controls.rs"),
+        ),
+        (
+            "window/editor_page.rs",
+            include_str!("../../../../src/app/preferences/window/editor_page.rs"),
+        ),
+        (
+            "window/render.rs",
+            include_str!("../../../../src/app/preferences/window/render.rs"),
+        ),
+        (
+            "window/search_results.rs",
+            include_str!("../../../../src/app/preferences/window/search_results.rs"),
+        ),
+        (
+            "window/shortcuts.rs",
+            include_str!("../../../../src/app/preferences/window/shortcuts.rs"),
+        ),
+        (
+            "window/shortcut_labels.rs",
+            include_str!("../../../../src/app/preferences/window/shortcut_labels.rs"),
+        ),
+        (
+            "window/startup_page.rs",
+            include_str!("../../../../src/app/preferences/window/startup_page.rs"),
+        ),
+        (
+            "window/status_bar_page.rs",
+            include_str!("../../../../src/app/preferences/window/status_bar_page.rs"),
+        ),
+        (
+            "window/theme_page.rs",
+            include_str!("../../../../src/app/preferences/window/theme_page.rs"),
+        ),
+    ];
+    for (file, source) in preference_sources {
+        assert!(
+            !source.contains("colors.dialog_") && !source.contains("c.dialog_"),
+            "{file} must not read legacy dialog_* color tokens"
+        );
+        assert!(
+            !source.contains("crate::components")
+                && !source.contains("Entity<Block>")
+                && !source.contains("BlockEvent")
+                && !source.contains("BlockRecord"),
+            "{file} must not depend on legacy crate::components::Block"
+        );
+    }
+
+    init_preferences_test_app(cx);
+    let accessibility = gmark_config::VisualAccessibilityPreferences {
+        reduced_motion: gmark_config::AccessibilityOverride::System,
+        reduced_transparency: gmark_config::AccessibilityOverride::Enabled,
+        high_contrast: gmark_config::AccessibilityOverride::Enabled,
+    };
+    cx.update(|cx| {
+        crate::ui::visual_preferences::VisualPreferencesManager::init(cx, accessibility);
+        let resolved = crate::ui::visual_preferences::VisualPreferencesManager::resolved_in(cx);
+        assert!(resolved.high_contrast);
+        assert!(resolved.reduced_transparency);
+
+        let theme = cx.global::<ThemeManager>().current().clone();
+        let wb = &theme.colors.workbench;
+        let mut dropdown = super::PreferencesWindow::dropdown_list(&theme);
+        assert_eq!(
+            dropdown.style().background,
+            Some(gpui::Fill::from(wb.elevated_surface))
+        );
+        assert_eq!(dropdown.style().border_color, Some(wb.border_strong));
+        assert!(
+            dropdown
+                .style()
+                .box_shadow
+                .as_ref()
+                .is_none_or(|shadows| shadows.is_empty()),
+            "dropdown_list must suppress shadows under high_contrast=true"
+        );
+    });
+
+    let preferences = AppPreferences {
+        visual_accessibility: accessibility,
+        ..AppPreferences::default()
+    };
+    let handle =
+        cx.update(|cx| open_preferences_window_with_state(cx, preferences, "Preferences".into()));
+    cx.run_until_parked();
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(860.0), px(620.0)));
+
+    for nav in [
+        PreferencesNav::File,
+        PreferencesNav::Editor,
+        PreferencesNav::Theme,
+        PreferencesNav::Image,
+        PreferencesNav::Shortcuts,
+        PreferencesNav::StatusBar,
+    ] {
+        handle
+            .update(&mut visual, |preferences, _window, cx| {
+                preferences.select_nav(nav, cx);
+            })
+            .expect("preferences window should switch pages");
+        visual.update(|window, cx| window.draw(cx).clear());
+        visual.run_until_parked();
+    }
+
+    handle
+        .update(&mut visual, |preferences, _window, cx| {
+            preferences.select_nav(PreferencesNav::Editor, cx);
+            let search = preferences.search_input.clone();
+            search.update(cx, |input, cx| input.set_text("font", cx));
+        })
+        .expect("search input should accept text");
+    visual.update(|window, cx| window.draw(cx).clear());
+    visual.run_until_parked();
+
+    handle
+        .update(&mut visual, |preferences, _window, cx| {
+            let search_bounds = preferences
+                .search_input
+                .read(cx)
+                .last_bounds()
+                .expect("search TextInput should paint under high contrast");
+            assert!(search_bounds.size.width > px(20.0));
+            let strings = cx.global::<I18nManager>().strings();
+            assert!(
+                !preferences
+                    .preference_search_results(strings, cx)
+                    .is_empty()
+            );
+
+            preferences.clear_search(cx);
+            assert!(preferences.search_query(cx).is_empty());
+
+            let font_input =
+                preferences.numeric_inputs[PreferencesNumericInput::FontSize.index()].clone();
+            font_input.update(cx, |input, cx| input.set_text("19", cx));
+        })
+        .expect("numeric input should accept valid value");
+    visual.update(|window, cx| window.draw(cx).clear());
+    visual.run_until_parked();
+
+    handle
+        .update(&mut visual, |preferences, _window, cx| {
+            assert_eq!(preferences.editor_font_size, 19);
+            assert!(!preferences.has_invalid_numeric_input(cx));
+            let numeric_bounds = preferences.numeric_inputs
+                [PreferencesNumericInput::FontSize.index()]
+            .read(cx)
+            .last_bounds()
+            .expect("numeric TextInput should paint under high contrast");
+            assert!(numeric_bounds.size.width > px(16.0));
+
+            let font_input =
+                preferences.numeric_inputs[PreferencesNumericInput::FontSize.index()].clone();
+            font_input.update(cx, |input, cx| input.set_text("999", cx));
+        })
+        .expect("numeric input should reject out-of-range value");
+    visual.run_until_parked();
+
+    handle
+        .update(&mut visual, |preferences, _window, cx| {
+            assert_eq!(preferences.editor_font_size, 19);
+            assert!(preferences.has_invalid_numeric_input(cx));
+        })
+        .expect("preferences window should remain responsive");
 }

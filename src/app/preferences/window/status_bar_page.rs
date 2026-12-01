@@ -11,7 +11,7 @@ impl PreferencesWindow {
         strings: &crate::i18n::I18nStrings,
         cx: &mut Context<Self>,
     ) -> Div {
-        let c = &theme.colors;
+        let wb = &theme.colors.workbench;
         let t = &theme.typography;
 
         let switch_row =
@@ -24,7 +24,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(t.dialog_body_size))
-                            .text_color(c.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(SharedString::from(label.to_string())),
                     )
                     .child(self.preference_switch(preference, checked, cx))
