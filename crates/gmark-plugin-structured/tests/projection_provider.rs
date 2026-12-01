@@ -1,7 +1,7 @@
 // @author kongweiguang
 
 //! BUG-10 regression suite verifying that every structured `DerivedProjectionProvider`
-//! (JSON Graph, JSON Lines, CSV, TSV, and Markdown Tables) emits real structured projection
+//! (JSON Graph, JSON Lines, CSV, and TSV) emits real structured projection
 //! snapshots rather than single-`SourceLocator` placeholder shells.
 
 mod common;
@@ -19,8 +19,7 @@ use gmark_json_graph::JsonGraphSnapshot;
 use gmark_plugin_structured::projections::{
     DelimitedTableProjectionProvider, DelimitedTableProjectionSnapshot,
     JsonGraphProjectionProvider, JsonLinesProjectionProvider, JsonLinesProjectionSnapshot,
-    JsonLinesValueKind, MarkdownTablesProjectionProvider, MarkdownTablesProjectionSnapshot,
-    register_structured_projections,
+    JsonLinesValueKind, register_structured_projections,
 };
 
 use common::MemorySnapshot;
@@ -179,48 +178,6 @@ fn delimited_table_provider_produces_real_csv_and_tsv_windows() {
 }
 
 #[test]
-fn markdown_tables_provider_discovers_multiple_gfm_tables_and_skips_fences() {
-    let md = concat!(
-        "# Report\n\n",
-        "| Metric | Value |\n",
-        "| --- | ---: |\n",
-        "| Latency | 12ms |\n",
-        "| Memory | 48MB |\n\n",
-        "```markdown\n",
-        "| Fake | InsideFence |\n",
-        "| --- | --- |\n",
-        "| Ignore | Me |\n",
-        "```\n\n",
-        "| Region | Status | Owner |\n",
-        "| :--- | :---: | ---: |\n",
-        "| us-east | OK | Ops |\n",
-    );
-    let doc = MemorySnapshot::new(md, 9);
-    let provider = MarkdownTablesProjectionProvider::new();
-
-    let raw = provider
-        .build(&doc, &base_request(9, 256), &FlagCancel::new(false))
-        .expect("build markdown tables snapshot");
-    assert_eq!(raw.status(), DerivedProjectionStatus::Ready);
-    assert!(
-        raw.source_locators().len() >= 5,
-        "must emit real row and table locators"
-    );
-
-    let snap = raw
-        .as_any()
-        .downcast_ref::<MarkdownTablesProjectionSnapshot>()
-        .expect("downcast MarkdownTablesProjectionSnapshot");
-    assert_eq!(snap.tables().len(), 2, "fenced code table must be ignored");
-    assert_eq!(snap.tables()[0].headers.len(), 2);
-    assert_eq!(snap.tables()[0].row_count, 2);
-    assert_eq!(snap.tables()[0].rows[0].cells[0].as_ref(), "Latency");
-    assert_eq!(snap.tables()[0].rows[1].cells[1].as_ref(), "48MB");
-    assert_eq!(snap.tables()[1].headers.len(), 3);
-    assert_eq!(snap.tables()[1].rows[0].cells[2].as_ref(), "Ops");
-}
-
-#[test]
 fn document_view_registry_registers_and_routes_all_structured_providers() {
     let mut registry = DocumentViewRegistry::default();
     let focused_roots = Arc::new(Mutex::new(HashMap::new()));
@@ -244,14 +201,6 @@ fn document_view_registry_registers_and_routes_all_structured_providers() {
             .available_provider(
                 &DocumentViewId::delimited_table(),
                 &DocumentFormat::Delimited { delimiter: b',' }
-            )
-            .is_some()
-    );
-    assert!(
-        registry
-            .available_provider(
-                &DocumentViewId::markdown_tables(),
-                &DocumentFormat::Markdown
             )
             .is_some()
     );

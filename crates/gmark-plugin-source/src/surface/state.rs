@@ -14,9 +14,7 @@ use gmark_ui::accessibility::{
     PaneAccessibilitySnapshot,
 };
 use gmark_ui::text::SourceLine;
-use gmark_workbench::{
-    DetachGuard, DocumentCommand, StatusBarContribution, ToolbarContribution,
-};
+use gmark_workbench::{DetachGuard, DocumentCommand, StatusBarContribution};
 use gpui::{App, Context, Entity, SharedString, Window, point, px};
 
 use crate::folding::FoldProjectionIndex;
@@ -365,12 +363,6 @@ impl SourceSurfaceView {
             read_only: self.is_read_only(),
             custom_segments: Vec::new(),
         }
-    }
-
-    /// Builds declarative toolbar items for source views.
-    #[must_use]
-    pub fn toolbar_contribution(&self) -> ToolbarContribution {
-        ToolbarContribution::default()
     }
 
     /// Generates a bounded platform-independent accessibility snapshot.

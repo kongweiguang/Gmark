@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Session persistence and shell contributions (status bar, toolbar, outline, accessibility)
+//! Session persistence and shell contributions (status bar, outline, accessibility)
 //! for [`StructuredSurfaceView`].
 
 use gmark_config::WorkspaceSessionPaneViewState;
@@ -8,8 +8,7 @@ use gmark_ui::accessibility::{
     AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,
 };
 use gmark_workbench::{
-    DocumentCommand, OutlineContribution, OutlineEntryContribution, StatusBarContribution,
-    StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
+    OutlineContribution, OutlineEntryContribution, StatusBarContribution, StatusBarSegment,
 };
 use gpui::{App, Context, SharedString, Window};
 
@@ -96,39 +95,6 @@ impl StructuredSurfaceView {
         };
         status.custom_segments.push(summary_segment);
         status
-    }
-
-    /// Contributes localized declarative Source / Structure / Split toggle actions to the toolbar.
-    #[must_use]
-    pub fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        ToolbarContribution {
-            items: vec![
-                ToolbarItemContribution {
-                    id: "structured-mode-source".into(),
-                    label: i18n::mode_source(cx),
-                    icon: Some("icon/ui/code.svg".into()),
-                    command: DocumentCommand::SetViewMode("source".to_owned()),
-                    active: self.mode == StructuredViewMode::Source,
-                    disabled: false,
-                },
-                ToolbarItemContribution {
-                    id: "structured-mode-structure".into(),
-                    label: i18n::domain_structure_label(cx, &self.domain),
-                    icon: Some("icon/ui/table.svg".into()),
-                    command: DocumentCommand::SetViewMode("structure".to_owned()),
-                    active: self.mode == StructuredViewMode::Structure,
-                    disabled: false,
-                },
-                ToolbarItemContribution {
-                    id: "structured-mode-split".into(),
-                    label: i18n::mode_split(cx),
-                    icon: Some("icon/ui/columns.svg".into()),
-                    command: DocumentCommand::SetViewMode("split".to_owned()),
-                    active: self.mode == StructuredViewMode::Split,
-                    disabled: false,
-                },
-            ],
-        }
     }
 
     /// Contributes structured outline entries (JSON top-level nodes, CSV headers, or JSONL records).

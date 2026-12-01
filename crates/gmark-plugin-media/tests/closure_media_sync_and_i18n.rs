@@ -370,12 +370,7 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
         );
 
         let svg_toolbar = svg_handle.toolbar_contribution(cx);
-        let labels: Vec<&str> = svg_toolbar
-            .items
-            .iter()
-            .map(|item| item.label.as_ref())
-            .collect();
-        assert_eq!(labels, vec!["缩小", "100%", "放大", "适配画布", "源码"]);
+        assert!(svg_toolbar.items.is_empty());
 
         let img_status = img_handle.status_bar_contribution(cx);
         assert_eq!(img_status.mode_label.as_deref(), Some("图片"));
@@ -390,12 +385,7 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
         assert_eq!(fail_status.mode_label.as_deref(), Some("打开失败"));
         assert_eq!(fail_status.custom_segments[0].label.as_ref(), "文件不存在");
         let fail_toolbar = failure_handle.toolbar_contribution(cx);
-        let fail_labels: Vec<&str> = fail_toolbar
-            .items
-            .iter()
-            .map(|item| item.label.as_ref())
-            .collect();
-        assert_eq!(fail_labels, vec!["重试", "关闭"]);
+        assert!(fail_toolbar.items.is_empty());
     });
 
     // Switch back to en-US and verify English strings match cleanly.
@@ -413,15 +403,7 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
         );
 
         let svg_toolbar = svg_handle.toolbar_contribution(cx);
-        let labels: Vec<&str> = svg_toolbar
-            .items
-            .iter()
-            .map(|item| item.label.as_ref())
-            .collect();
-        assert_eq!(
-            labels,
-            vec!["Zoom Out", "100%", "Zoom In", "Fit Canvas", "Source"]
-        );
+        assert!(svg_toolbar.items.is_empty());
 
         let fail_status = failure_handle.status_bar_contribution(cx);
         assert_eq!(fail_status.mode_label.as_deref(), Some("Open Failed"));

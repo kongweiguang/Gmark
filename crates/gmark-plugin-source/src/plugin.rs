@@ -220,8 +220,8 @@ impl PaneItemHandle for SourcePaneItemHandle {
         self.surface.read(cx).status_bar_contribution()
     }
 
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.surface.read(cx).toolbar_contribution()
+    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
+        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {
