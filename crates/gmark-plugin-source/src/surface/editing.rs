@@ -1,0 +1,252 @@
+// @author kongweiguang
+
+//! Virtual row cache, `SourceLine` mounting, peer synchronization, and background syntax highlighting.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use gmark_document_runtime::DocumentId;
+use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
+use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy};
+
+use crate::highlight::{compute_highlight_batch, highlight_language_key};
+use crate::shared_doc::events_include_body_change;
+use crate::window::{
+    BoundedLineWindow, MAX_SOURCE_CACHED_ROWS, read_bounded_line_window,
+    source_list_origin_for_target,
+};
+
+use super::SourceSurfaceView;
+
+impl SourceSurfaceView {
+    /// Decodes (or fetches cached) bounded window for logical `line`.
+    pub fn ensure_row_window(&mut self, line: usize) -> Option<Arc<BoundedLineWindow>> {
+        if let Some(existing) = self.row_cache.get(&line) {
+            return Some(Arc::clone(existing));
+        }
+        let window =
+            read_bounded_line_window(&self.document, line as u64, self.source_window_start)
+                .ok()
+                .flatten()?;
+        let arc = Arc::new(window);
+        if self.row_cache.len() >= MAX_SOURCE_CACHED_ROWS
+            && let Some(first_key) = self.row_cache.keys().next().copied()
+        {
+            self.row_cache.remove(&first_key);
+        }
+        self.row_cache.insert(line, Arc::clone(&arc));
+        Some(arc)
+    }
+
+    /// Mounts or refreshes the `Entity<SourceLine>` backing logical `line`.
+    pub(super) fn ensure_row_line(
+        &mut self,
+        line: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<SourceLine>> {
+        let window_row = self.ensure_row_window(line)?;
+        let identity = SourceLayoutIdentity {
+            document_epoch: self.document_epoch,
+            document_revision: self.document.revision(),
+            source_range: window_row.content_range.clone(),
+            column_window_start: self.source_window_start,
+            show_line_endings: self.show_line_endings,
+        };
+        let lang_key = highlight_language_key(self.source_language);
+        let (syntax_ctx, syntax_spans) = self.highlight.line_highlight(line);
+        let read_only = self.is_read_only();
+        let soft_wrap = self.soft_wrap;
+
+        if let Some(existing) = self.row_lines.get(&line).cloned() {
+            let needs_text_sync = existing.read(cx).text() != window_row.text.as_ref()
+                && !existing.read(cx).has_ime_composition();
+            self.suppress_line_edit_sync = true;
+            existing.update(cx, |source_line, cx| {
+                source_line.set_layout_identity(identity);
+                source_line.set_read_only(read_only);
+                source_line.set_soft_wrap(soft_wrap, cx);
+                source_line.set_syntax_highlight(lang_key, syntax_ctx, syntax_spans, cx);
+                if needs_text_sync {
+                    let old_len = source_line.text().len();
+                    let cur = source_line.selected_range();
+                    source_line.replace_text_in_visible_range(
+                        0..old_len,
+                        window_row.text.as_ref(),
+                        Some(cur),
+                        false,
+                        cx,
+                    );
+                }
+            });
+            self.suppress_line_edit_sync = false;
+            return Some(existing);
+        }
+
+        let initial_text = window_row.text.to_string();
+        let entity = cx.new(|cx| {
+            let mut source_line = SourceLine::new(initial_text, cx);
+            source_line.set_layout_identity(identity);
+            source_line.set_read_only(read_only);
+            source_line.set_soft_wrap(soft_wrap, cx);
+            source_line.set_syntax_highlight(lang_key, syntax_ctx, syntax_spans, cx);
+            source_line
+        });
+
+        let weak_self = cx.weak_entity();
+        entity.update(cx, |source_line, _| {
+            source_line.set_host_action_handler(move |action, window, cx| {
+                let _ = weak_self.update(cx, |view, cx| {
+                    view.handle_line_host_action(line, action, window, cx);
+                });
+            });
+        });
+
+        let sub = cx.subscribe(&entity, move |this, _, event: &SourceLineEvent, cx| {
+            this.handle_line_event(line, event, cx);
+        });
+        self.row_lines.insert(line, entity.clone());
+        self.row_subscriptions.insert(line, sub);
+        Some(entity)
+    }
+
+    /// Clears decoded line windows while keeping any `SourceLine` with an active IME session alive.
+    pub(super) fn invalidate_row_cache(&mut self) {
+        self.row_cache.clear();
+        self.highlight.invalidate();
+    }
+
+    /// Drops non-composing `SourceLine` entities (used after fold projection or full reload).
+    pub(super) fn prune_row_lines_except_ime(&mut self, cx: &App) {
+        let keep: Vec<usize> = self
+            .row_lines
+            .iter()
+            .filter_map(|(&line, entity)| entity.read(cx).has_ime_composition().then_some(line))
+            .collect();
+        self.row_lines.retain(|line, _| keep.contains(line));
+        self.row_subscriptions.retain(|line, _| keep.contains(line));
+    }
+
+    /// Pulls peer controller updates immediately (also invoked by background event polling).
+    pub fn sync_from_shared_document(&mut self, cx: &mut Context<Self>) {
+        let current_revision = self.document.revision();
+        if current_revision == self.last_observed_revision {
+            return;
+        }
+        self.last_observed_revision = current_revision;
+        self.document_epoch = self.document_epoch.wrapping_add(1);
+        self.fold_projection.set_real_line_count(self.line_count());
+        self.invalidate_row_cache();
+        let active_lines: Vec<usize> = self.row_lines.keys().copied().collect();
+        for line in active_lines {
+            if line < self.line_count() {
+                let _ = self.ensure_row_line(line, cx);
+            }
+        }
+        self.sync_projected_selections(cx);
+        cx.notify();
+    }
+
+    pub(super) fn poll_shared_document_events(
+        &mut self,
+        document_id: DocumentId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(subscription) = self.controller_events.as_mut() else {
+            return true;
+        };
+        let events = match subscription.poll() {
+            Ok(events) => events,
+            Err(_) => return true,
+        };
+        if events.is_empty() {
+            return false;
+        }
+        if events_include_body_change(&events, document_id) {
+            self.sync_from_shared_document(cx);
+        }
+        false
+    }
+
+    pub(super) fn scroll_to_real_line(&mut self, real_line: usize, strategy: ScrollStrategy) {
+        let visible_total = self.fold_projection.visible_line_count().max(1);
+        let visible_target = self.fold_projection.visible_line_for_real(real_line);
+        self.source_list_origin = source_list_origin_for_target(visible_total, visible_target);
+        let local_idx = visible_target.saturating_sub(self.source_list_origin);
+        self.scroll_handle.scroll_to_item(local_idx, strategy);
+    }
+
+    /// Projects the shared document's cross-line selection onto all currently mounted `SourceLine` rows.
+    pub(super) fn sync_projected_selections(&mut self, cx: &mut Context<Self>) {
+        let selection = self.document.selection();
+        let sel_range = selection.range();
+        let reversed = selection.reversed();
+        let multi_line = self.document.line_for_offset(sel_range.start)
+            != self.document.line_for_offset(sel_range.end);
+
+        for (&line, entity) in &self.row_lines {
+            let projected = if multi_line && !sel_range.is_empty() {
+                self.row_cache.get(&line).and_then(|row_win| {
+                    let start = sel_range.start.max(row_win.content_range.start);
+                    let end = sel_range.end.min(row_win.content_range.end);
+                    (start < end).then(|| {
+                        let local_start = (start - row_win.content_range.start) as usize;
+                        let local_end = (end - row_win.content_range.start) as usize;
+                        local_start..local_end
+                    })
+                })
+            } else {
+                None
+            };
+            entity.update(cx, |source_line, cx| {
+                source_line.set_projected_selection(projected, reversed, cx);
+            });
+        }
+    }
+
+    /// Schedules cancellable background syntax highlighting for the currently visible lines.
+    pub(super) fn schedule_highlight_for_visible(
+        &mut self,
+        visible: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(language) = highlight_language_key(self.source_language) else {
+            return;
+        };
+        let revision = self.document.revision();
+        if self.highlight.covers(revision, &visible) {
+            return;
+        }
+        let mut rows = Vec::with_capacity(visible.len());
+        for line in visible.clone() {
+            if let Some(row_win) = self.ensure_row_window(line) {
+                rows.push((line, row_win.text.to_string()));
+            }
+        }
+        let (generation, cancel_flag) = self.highlight.begin_batch();
+        self.highlight.task = cx.spawn(async move |this, cx| {
+            let output = cx
+                .background_spawn(async move {
+                    compute_highlight_batch(Some(language), revision, &rows, &cancel_flag)
+                })
+                .await;
+            let Some(output) = output else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if view.document.revision() != output.revision {
+                    return;
+                }
+                if view.highlight.install_batch(generation, visible, output) {
+                    let lang_key = highlight_language_key(view.source_language);
+                    for (&line, entity) in &view.row_lines {
+                        let (ctx, spans) = view.highlight.line_highlight(line);
+                        entity.update(cx, |source_line, cx| {
+                            source_line.set_syntax_highlight(lang_key, ctx, spans, cx);
+                        });
+                    }
+                    cx.notify();
+                }
+            });
+        });
+    }
+}
