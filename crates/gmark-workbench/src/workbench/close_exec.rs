@@ -99,7 +99,9 @@ impl Workbench {
                 }
                 CloseWorkflowStep::PromptSaveAs { document_id, .. } => {
                     self.active_close = Some(workflow);
-                    let _ = self.trigger_host_save_as(true, Some(document_id), window, cx);
+                    if self.trigger_host_save_as(true, Some(document_id), window, cx) {
+                        let _ = self.overlays.close_modal(window, cx);
+                    }
                     cx.notify();
                     return CloseStepOutcome::AwaitingUserInput;
                 }
@@ -212,7 +214,7 @@ impl Workbench {
         Ok(())
     }
 
-    fn find_representative_item(
+    pub(super) fn find_representative_item(
         &self,
         document_id: DocumentId,
         single_target: Option<(PaneId, TabId)>,

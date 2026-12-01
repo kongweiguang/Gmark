@@ -130,10 +130,14 @@ impl Workbench {
                     .as_ref()
                     .and_then(|it| it.file_path(cx))
                     .unwrap_or_default();
+                let encoding = item
+                    .as_ref()
+                    .map(|it| it.encoding(cx))
+                    .unwrap_or(TextEncoding::Utf8 { bom: false });
                 ModalDialogState::EncodingConversion(EncodingConversionModal {
                     document_id,
                     target_path,
-                    encoding: TextEncoding::Utf8 { bom: false },
+                    encoding,
                 })
             }
             "table_insert" => {

@@ -1,0 +1,200 @@
+// @author kongweiguang
+
+//! 壳层收口审查回归测试：覆盖非焦点未命名文档关闭 `PromptSaveAs`、非 UTF-8 编码弹窗真实读取、
+//! 导出进度并发完成防误关与 Escape 取消、以及中文/英文状态栏视图模式选择器激活判定。
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_ui::i18n::I18nStrings;
+use gmark_workbench::overlay::is_status_picker_entry_active;
+use gmark_workbench::{
+    CloseRequestOutcome, CloseStepOutcome, ModalDialogState, OverlayDismissOutcome, OverlayRequest,
+    PaneItemEvent, PaneSplitDirection, SaveAsPromptRequest, Workbench,
+};
+use gpui::TestAppContext;
+use tempfile::tempdir;
+
+use common::{MockDocData, MockPaneItem, init_test_app};
+
+#[gpui::test]
+fn close_prompt_save_as_uses_target_document_metadata_and_closes_unsaved_modal(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let dir = tempdir().expect("tempdir");
+    let focused_md_path = dir.path().join("focused.md");
+    let target_json_path = dir.path().join("draft-saved.json");
+
+    let unfocused_json = MockDocData::new("DraftJson", "{\"a\":1}", None, true);
+    let focused_md = MockDocData::new("focused.md", "# Clean", Some(focused_md_path), false);
+    let save_as_requests: Arc<Mutex<Vec<SaveAsPromptRequest>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+
+    visual_cx.update(|window, cx| {
+        let json_item = MockPaneItem::create(
+            FormatId::JSON,
+            DocumentCapabilities::structured(),
+            unfocused_json.clone(),
+            "source",
+            None,
+            cx,
+        );
+        let md_item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            focused_md.clone(),
+            "live",
+            None,
+            cx,
+        );
+        let log = Arc::clone(&save_as_requests);
+        workbench.update(cx, |wb, cx| {
+            wb.set_on_save_as_request(Arc::new(move |req, _window, _cx| {
+                log.lock().expect("save_as_requests").push(req);
+            }));
+            let left = wb.focused_pane_id();
+            wb.open_item_in_pane(left, json_item.into_any(), true, cx)
+                .expect("open unfocused untitled json");
+            let (right, _) = wb
+                .split_focused(PaneSplitDirection::Right, false, None, window, cx)
+                .expect("split right");
+            wb.open_item_in_pane(right, md_item.into_any(), true, cx)
+                .expect("open focused clean md");
+            wb.focus_pane(right, window, cx).expect("focus right md");
+        });
+
+        let req = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
+        assert_eq!(req, CloseRequestOutcome::PromptingUser { dirty_count: 1 });
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::UnsavedChanges(_))
+        ));
+
+        let step = workbench.update(cx, |wb, cx| wb.confirm_close_save(window, cx));
+        assert_eq!(step, CloseStepOutcome::AwaitingUserInput);
+        // 唤起原生 SaveAs 后必须立即收起底层 UnsavedChanges 弹窗，防止重复点击。
+        assert!(!workbench.read(cx).overlays().has_modal());
+
+        let done = workbench.update(cx, |wb, cx| {
+            wb.provide_close_save_as_path(target_json_path.clone(), window, cx)
+        });
+        assert_eq!(done, CloseStepOutcome::Completed);
+    });
+
+    let requests = save_as_requests.lock().expect("save_as_requests");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].is_close_workflow);
+    assert_eq!(requests[0].format_id, Some(FormatId::JSON));
+    assert_eq!(requests[0].suggested_name, "DraftJson.json");
+}
+
+#[gpui::test]
+fn encoding_conversion_custom_modal_reads_real_item_encoding(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let doc = MockDocData::new("legacy.txt", "hello", Some(PathBuf::from("legacy.txt")), true);
+    doc.lock().expect("doc").encoding = TextEncoding::Legacy("GBK".to_owned());
+
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual_cx.update(|window, cx| {
+        let item = MockPaneItem::create(
+            FormatId::PLAIN_TEXT,
+            DocumentCapabilities::source_text(),
+            doc.clone(),
+            "source",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, item.clone().into_any(), true, cx)
+                .expect("open legacy item");
+            wb.handle_item_event(
+                PaneItemEvent::RequestOverlay {
+                    item_id: item.item_id,
+                    request: OverlayRequest::OpenCustomModal {
+                        kind: "encoding_conversion".into(),
+                        title: "Encoding".into(),
+                        detail: String::new().into(),
+                    },
+                },
+                window,
+                cx,
+            );
+            match wb.overlays().modal() {
+                Some(ModalDialogState::EncodingConversion(modal)) => {
+                    assert_eq!(modal.encoding, TextEncoding::Legacy("GBK".to_owned()));
+                }
+                other => panic!("expected EncodingConversion modal, got {other:?}"),
+            }
+        });
+    });
+}
+
+#[gpui::test]
+fn export_progress_prevents_stale_finish_race_and_cancels_on_escape(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+
+    let flag1 = Arc::new(AtomicBool::new(false));
+    let flag2 = Arc::new(AtomicBool::new(false));
+    let flag3 = Arc::new(AtomicBool::new(false));
+
+    visual_cx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            // 1. 导出 #1 取消后启动导出 #2；旧任务 #1 延迟收尾不得误关导出 #2。
+            wb.begin_export_progress("Export 1", Arc::clone(&flag1), cx);
+            wb.cancel_active_export(window, cx);
+            assert!(flag1.load(Ordering::Acquire));
+
+            wb.begin_export_progress("Export 2", Arc::clone(&flag2), cx);
+            assert!(!wb.finish_export_progress(&flag1, window, cx));
+            assert!(matches!(
+                wb.overlays().modal(),
+                Some(ModalDialogState::ExportProgress(_))
+            ));
+            assert!(!flag2.load(Ordering::Acquire));
+
+            assert!(wb.finish_export_progress(&flag2, window, cx));
+            assert!(!wb.overlays().has_modal());
+
+            // 2. Escape 关闭可取消导出进度窗时同步置位取消令牌并提示取消。
+            wb.begin_export_progress("Export 3", Arc::clone(&flag3), cx);
+            let outcome = wb.dismiss_escape(window, cx);
+            assert_eq!(outcome, OverlayDismissOutcome::DismissedModal);
+            assert!(flag3.load(Ordering::Acquire));
+            assert!(!wb.overlays().has_modal());
+        });
+    });
+}
+
+#[test]
+fn status_picker_active_detection_supports_both_zh_cn_and_en_us_mode_labels() {
+    let zh = I18nStrings::zh_cn();
+    let en = I18nStrings::en_us();
+
+    assert!(is_status_picker_entry_active("view_mode", "mode-live", Some("实时"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-source", Some("源码"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-source", Some("分页源码"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-split", Some("分屏"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-split", Some("源码与预览"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-preview", Some("SVG 预览"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("表格"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("JSON 图谱"), None, &zh));
+    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("JSONL"), None, &zh));
+    assert!(!is_status_picker_entry_active("view_mode", "mode-live", Some("源码"), None, &zh));
+
+    assert!(is_status_picker_entry_active("view_mode", "mode-live", Some("Live"), None, &en));
+    assert!(is_status_picker_entry_active("view_mode", "mode-source", Some("Paged Source"), None, &en));
+    assert!(is_status_picker_entry_active("view_mode", "mode-split", Some("Split"), None, &en));
+    assert!(is_status_picker_entry_active("view_mode", "mode-preview", Some("SVG Preview"), None, &en));
+    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("Table"), None, &en));
+    assert!(is_status_picker_entry_active("line_ending", "line-ending-crlf", None, Some("CRLF"), &zh));
+}

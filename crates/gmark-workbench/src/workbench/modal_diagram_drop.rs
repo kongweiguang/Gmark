@@ -114,7 +114,6 @@ impl Workbench {
         cancel_flag: Arc<AtomicBool>,
         cx: &mut Context<Self>,
     ) {
-        self.modal_aux.active_export_cancel = Some(cancel_flag);
         self.open_modal(
             ModalDialogState::ExportProgress(ExportProgressModal {
                 label: label.into(),
@@ -123,10 +122,24 @@ impl Workbench {
             }),
             cx,
         );
+        self.modal_aux.active_export_cancel = Some(cancel_flag);
     }
 
-    /// 结束当前导出进度模态并释放取消令牌。
-    pub fn finish_export_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 仅当传入令牌与当前活动导出一致时结束导出进度模态并释放取消令牌，防止旧任务竞态误关新导出弹窗。
+    pub fn finish_export_progress(
+        &mut self,
+        cancel_flag: &Arc<AtomicBool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let matches_active = self
+            .modal_aux
+            .active_export_cancel
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, cancel_flag));
+        if !matches_active {
+            return false;
+        }
         self.modal_aux.active_export_cancel = None;
         if matches!(
             self.overlays.modal(),
@@ -134,6 +147,7 @@ impl Workbench {
         ) {
             self.close_modal_and_cleanup(window, cx);
         }
+        true
     }
 
     /// 取消当前进行中的导出任务并关闭进度弹窗。
@@ -216,7 +230,13 @@ impl Workbench {
         let Some(handler) = self.host_hooks.on_save_as_request.clone() else {
             return false;
         };
-        let item = self.focused_item();
+        let item = if let Some(doc_id) = document_id {
+            let single_target = self.active_close.as_ref().and_then(|wf| wf.single_target);
+            self.find_representative_item(doc_id, single_target, cx)
+                .or_else(|| self.focused_item())
+        } else {
+            self.focused_item()
+        };
         let format_id = item.as_ref().map(|it| it.format_id());
         let title = item
             .as_ref()

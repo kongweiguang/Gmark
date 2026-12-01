@@ -22,7 +22,9 @@ use gpui::{FocusHandle, SharedString, Window};
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
-pub use render::{DiagramZoomAction, OverlayRenderCallbacks, render_overlay_stack};
+pub use render::{
+    DiagramZoomAction, OverlayRenderCallbacks, is_status_picker_entry_active, render_overlay_stack,
+};
 
 /// 未保存修改确认模态载荷。
 #[derive(Clone, Debug, PartialEq, Eq)]

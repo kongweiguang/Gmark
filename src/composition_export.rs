@@ -12,8 +12,8 @@ use std::sync::{
 use gmark_plugin_markdown::MarkdownView;
 use gmark_plugin_source::SourceSurfaceView;
 use gmark_workbench::{
-    AnyPaneItem, CommandDispatchResult, DocumentCommand, ExportCommandHandler, NoticeLevel,
-    SaveAsPromptHandler, SaveAsPromptRequest, Workbench,
+    AnyPaneItem, CloseStepOutcome, CommandDispatchResult, DocumentCommand, ExportCommandHandler,
+    NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest, Workbench,
 };
 use gpui::{App, AppContext as _, WeakEntity, Window};
 
@@ -89,8 +89,8 @@ fn apply_selected_save_as_path(
     let saved_ok = wb
         .update(cx, |this, cx| {
             if is_close_workflow {
-                let _ = this.provide_close_save_as_path(path.clone(), window, cx);
-                return true;
+                let outcome = this.provide_close_save_as_path(path.clone(), window, cx);
+                return !matches!(outcome, CloseStepOutcome::Aborted(_));
             }
             let cmd = DocumentCommand::Custom(format!("document:save_as_path:{}", path.display()));
             let dispatched = this.dispatch_document_command(cmd, window, cx);
@@ -202,7 +202,7 @@ pub(super) fn build_export_command_handler(
                 let msg = strings
                     .shell
                     .command_unsupported_template
-                    .replace("{detail}", &format!("{command:?}"));
+                    .replace("{detail}", &kind.progress_label(&strings));
                 let _ = workbench.update(cx, |wb, cx| {
                     wb.show_notice(NoticeLevel::Warning, msg, cx);
                 });
@@ -256,13 +256,15 @@ pub(super) fn build_export_command_handler(
                 let _ = window_handle.update(cx, |_, window, cx| {
                     let strings = cx.global::<I18nManager>().strings().clone();
                     let _ = wb.update(cx, |this, cx| {
-                        this.finish_export_progress(window, cx);
+                        let matched_active = this.finish_export_progress(&cancel_flag, window, cx);
                         if was_cancelled {
-                            this.show_notice(
-                                NoticeLevel::Info,
-                                strings.export_cancelled.clone(),
-                                cx,
-                            );
+                            if matched_active {
+                                this.show_notice(
+                                    NoticeLevel::Info,
+                                    strings.export_cancelled.clone(),
+                                    cx,
+                                );
+                            }
                             return;
                         }
                         match result {
