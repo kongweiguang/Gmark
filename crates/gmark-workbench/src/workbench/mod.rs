@@ -1,0 +1,475 @@
+// @author kongweiguang
+
+//! 窗口级唯一工作台总控 `Workbench`。
+//!
+//! 聚合单轨 `PaneTree`、窗口级唯一 `OverlayStack`、插件工厂注册表与可插拔
+//! `Chrome` / `Workspace` 插槽，负责：
+//! - 统一将全部 `DocumentCommand` 路由至当前焦点 `PaneItemHandle`（根治 BUG-05）；
+//! - 保持每个窗格项独立视图状态且绝不广播覆盖（根治 BUG-07）；
+//! - 通过 `window.defer` 异步接收子视图回传的 `PaneItemEvent`，彻底消除持锁重入；
+//! - 委托 `close.rs` 执行按 `DocumentId` 去重的关闭工作流闭环（根治 BUG-01/02）。
+
+mod close;
+mod close_exec;
+mod events;
+mod render;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use gmark_config::{WorkspaceSession, WorkspaceSessionPaneViewState, WorkspaceSessionTab};
+use gmark_document_core::{DocumentCapabilities, FormatId};
+use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window};
+use uuid::Uuid;
+
+use crate::chrome::{ChromeSnapshot, NoopChromeSlot, WorkbenchChromeSlot};
+use crate::contracts::{
+    AnyPaneItem, CommandDispatchResult, DocumentCommand, DocumentOpenRequest, NoticeLevel,
+    PaneItemId, PluginFactoryRegistry,
+};
+use crate::overlay::OverlayStack;
+use crate::pane_tree::{
+    DEFAULT_SPLIT_RATIO, FocusDirection, PaneError, PaneId, PaneSplitDirection, PaneTabEntry,
+    PaneTree, SessionChromeMetadata, TabId, restore_pane_tree_session, serialize_pane_tree_session,
+};
+use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
+
+pub use close::{CloseRequestOutcome, CloseStepOutcome};
+
+/// 关闭标签历史记录，供 `reopen_closed_tab` 完整还原格式与独立视图状态。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClosedTabRecord {
+    pub format_id: FormatId,
+    pub path: Option<PathBuf>,
+    pub recovery_id: Option<Uuid>,
+    pub view_state: WorkspaceSessionPaneViewState,
+    pub pinned: bool,
+    pub original_pane: PaneId,
+}
+
+/// `Workbench` 向宿主窗口或集成测试发出的高层事件。
+#[derive(Clone, Debug, PartialEq)]
+pub enum WorkbenchEvent {
+    FocusedPaneChanged(PaneId),
+    WindowCloseCompleted,
+    Notice {
+        level: NoticeLevel,
+        message: SharedString,
+    },
+}
+
+/// GMark 窗口级唯一工作台视图。
+pub struct Workbench {
+    window_id: Uuid,
+    pub(super) pane_tree: PaneTree,
+    pub(super) overlays: OverlayStack,
+    active_close: Option<close::ActiveCloseWorkflow>,
+    factories: Arc<PluginFactoryRegistry>,
+    chrome_slot: Box<dyn WorkbenchChromeSlot>,
+    workspace_slot: Box<dyn WorkbenchWorkspaceSlot>,
+    focus_handle: FocusHandle,
+    closed_tabs: Vec<ClosedTabRecord>,
+    pub(super) window_close_completed: bool,
+    last_notice: Option<(NoticeLevel, SharedString)>,
+}
+
+impl Workbench {
+    /// 以单叶子 `PaneTree` 与空工厂注册表创建工作台。
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self::with_factories(Arc::new(PluginFactoryRegistry::new()), cx)
+    }
+
+    /// 以单叶子 `PaneTree` 与指定插件工厂注册表创建工作台。
+    pub fn with_factories(factories: Arc<PluginFactoryRegistry>, cx: &mut Context<Self>) -> Self {
+        Self {
+            window_id: Uuid::new_v4(),
+            pane_tree: PaneTree::new(),
+            overlays: OverlayStack::new(),
+            active_close: None,
+            factories,
+            chrome_slot: Box::new(NoopChromeSlot),
+            workspace_slot: Box::new(NoopWorkspaceSlot),
+            focus_handle: cx.focus_handle(),
+            closed_tabs: Vec::new(),
+            window_close_completed: false,
+            last_notice: None,
+        }
+    }
+
+    /// 从强类型 v10 `WorkspaceSession` 完整恢复单轨 `PaneTree` 工作台。
+    pub fn restore_from_session(
+        session: &WorkspaceSession,
+        factories: Arc<PluginFactoryRegistry>,
+        build_request: impl FnMut(&WorkspaceSessionTab) -> DocumentOpenRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self> {
+        let pane_tree = restore_pane_tree_session(session, &factories, build_request, window, cx)?;
+        Ok(Self {
+            window_id: session.id,
+            pane_tree,
+            overlays: OverlayStack::new(),
+            active_close: None,
+            factories,
+            chrome_slot: Box::new(NoopChromeSlot),
+            workspace_slot: Box::new(NoopWorkspaceSlot),
+            focus_handle: cx.focus_handle(),
+            closed_tabs: Vec::new(),
+            window_close_completed: false,
+            last_notice: None,
+        })
+    }
+
+    /// 注入 Chrome 插槽（标题栏/状态栏/文档大纲侧栏）。
+    pub fn set_chrome_slot(&mut self, slot: Box<dyn WorkbenchChromeSlot>, cx: &mut Context<Self>) {
+        self.chrome_slot = slot;
+        cx.notify();
+    }
+
+    /// 注入工作区侧栏插槽。
+    pub fn set_workspace_slot(
+        &mut self,
+        slot: Box<dyn WorkbenchWorkspaceSlot>,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace_slot = slot;
+        cx.notify();
+    }
+
+    #[must_use]
+    pub const fn window_id(&self) -> Uuid {
+        self.window_id
+    }
+
+    #[must_use]
+    pub fn pane_tree(&self) -> &PaneTree {
+        &self.pane_tree
+    }
+
+    #[must_use]
+    pub fn overlays(&self) -> &OverlayStack {
+        &self.overlays
+    }
+
+    #[must_use]
+    pub fn factories(&self) -> &Arc<PluginFactoryRegistry> {
+        &self.factories
+    }
+
+    #[must_use]
+    pub fn focused_pane_id(&self) -> PaneId {
+        self.pane_tree.focused_pane()
+    }
+
+    #[must_use]
+    pub fn focused_item(&self) -> Option<AnyPaneItem> {
+        self.pane_tree.focused_item()
+    }
+
+    #[must_use]
+    pub fn window_close_completed(&self) -> bool {
+        self.window_close_completed
+    }
+
+    #[must_use]
+    pub fn closed_tabs(&self) -> &[ClosedTabRecord] {
+        &self.closed_tabs
+    }
+
+    #[must_use]
+    pub fn last_notice(&self) -> Option<&(NoticeLevel, SharedString)> {
+        self.last_notice.as_ref()
+    }
+
+    /// 按 `PaneItemId` 查询所属 `(PaneId, TabId)`，供测试和事件联动定位使用。
+    #[must_use]
+    pub fn locate_item(&self, item_id: PaneItemId) -> Option<(PaneId, TabId)> {
+        self.pane_tree.find_item(item_id)
+    }
+
+    /// 在指定窗格插入 `AnyPaneItem` 并按需激活，返回稳定 `TabId`。
+    pub fn open_item_in_pane(
+        &mut self,
+        pane_id: PaneId,
+        item: AnyPaneItem,
+        activate: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<TabId, PaneError> {
+        let entry = PaneTabEntry::from_item(item);
+        let tab_id = self.pane_tree.insert_tab(pane_id, entry, activate)?;
+        if activate {
+            cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
+        }
+        cx.notify();
+        Ok(tab_id)
+    }
+
+    /// 在当前焦点窗格打开 `AnyPaneItem` 并激活之。
+    pub fn open_item_in_focused_pane(
+        &mut self,
+        item: AnyPaneItem,
+        cx: &mut Context<Self>,
+    ) -> Result<TabId, PaneError> {
+        let pane_id = self.pane_tree.focused_pane();
+        self.open_item_in_pane(pane_id, item, true, cx)
+    }
+
+    /// 通过 `PluginFactoryRegistry` 按请求创建文档项并打开到目标窗格（若路径已打开则直接复用）。
+    pub fn open_document(
+        &mut self,
+        request: DocumentOpenRequest,
+        target_pane: Option<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(PaneId, TabId)> {
+        if let Some(path) = request.path.as_deref()
+            && let Some((existing_pane, existing_tab)) = self.pane_tree.find_tab_by_path(path, cx)
+        {
+            self.set_active_tab(existing_pane, existing_tab, window, cx)?;
+            return Ok((existing_pane, existing_tab));
+        }
+        let item = self.factories.create_item(request, window, cx)?;
+        let pane_id = target_pane.unwrap_or_else(|| self.pane_tree.focused_pane());
+        let tab_id = self.open_item_in_pane(pane_id, item, true, cx)?;
+        Ok((pane_id, tab_id))
+    }
+
+    /// 切换指定窗格的活动标签并同步焦点句柄。
+    pub fn set_active_tab(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), PaneError> {
+        self.pane_tree.set_active_tab(pane_id, tab_id)?;
+        if let Some(item) = self.pane_tree.focused_item() {
+            let handle = item.focus_handle(cx);
+            window.focus(&handle);
+        }
+        cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
+        cx.notify();
+        Ok(())
+    }
+
+    /// 切换焦点到指定窗格并同步其活动项焦点句柄。
+    pub fn focus_pane(
+        &mut self,
+        pane_id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), PaneError> {
+        self.pane_tree.focus_pane(pane_id)?;
+        if let Some(item) = self.pane_tree.focused_item() {
+            let handle = item.focus_handle(cx);
+            window.focus(&handle);
+        }
+        cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
+        cx.notify();
+        Ok(())
+    }
+
+    /// 按几何方向切换焦点到相邻窗格。
+    pub fn focus_adjacent(
+        &mut self,
+        direction: FocusDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<PaneId, PaneError> {
+        let target = self.pane_tree.focus_adjacent(direction)?;
+        if let Some(item) = self.pane_tree.focused_item() {
+            let handle = item.focus_handle(cx);
+            window.focus(&handle);
+        }
+        cx.emit(WorkbenchEvent::FocusedPaneChanged(target));
+        cx.notify();
+        Ok(target)
+    }
+
+    /// 拆分当前焦点窗格：
+    /// - `fork_current == true` 且当前存在焦点项时，调用 `fork_view` 生成共享同一底层文档的独立视图；
+    /// - 否则使用 `new_item_request` 经工厂在新窗格打开文档（若为 `None` 则保留空叶子）。
+    pub fn split_focused(
+        &mut self,
+        direction: PaneSplitDirection,
+        fork_current: bool,
+        new_item_request: Option<DocumentOpenRequest>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(PaneId, Option<TabId>)> {
+        let source_pane = self.pane_tree.focused_pane();
+        let next_item = if fork_current {
+            if let Some(current) = self.pane_tree.focused_item() {
+                Some(current.fork_view(window, cx)?)
+            } else {
+                None
+            }
+        } else if let Some(request) = new_item_request {
+            Some(self.factories.create_item(request, window, cx)?)
+        } else {
+            None
+        };
+
+        let new_pane = self
+            .pane_tree
+            .split_pane(source_pane, direction, DEFAULT_SPLIT_RATIO)?;
+        let new_tab = if let Some(item) = next_item {
+            let tab_id =
+                self.pane_tree
+                    .insert_tab(new_pane, PaneTabEntry::from_item(item.clone()), true)?;
+            let handle = item.focus_handle(cx);
+            window.focus(&handle);
+            Some(tab_id)
+        } else {
+            None
+        };
+        cx.emit(WorkbenchEvent::FocusedPaneChanged(new_pane));
+        cx.notify();
+        Ok((new_pane, new_tab))
+    }
+
+    /// 跨窗格移动标签（受 `can_detach(cx)` 门禁保护）。
+    pub fn move_tab(
+        &mut self,
+        source: PaneId,
+        target: PaneId,
+        tab_id: TabId,
+        cx: &mut Context<Self>,
+    ) -> Result<(), PaneError> {
+        self.pane_tree.move_tab(source, target, tab_id, cx)?;
+        cx.emit(WorkbenchEvent::FocusedPaneChanged(target));
+        cx.notify();
+        Ok(())
+    }
+
+    /// 平衡整棵 `PaneTree` 的所有拆分比例。
+    pub fn balance_panes(&mut self, cx: &mut Context<Self>) {
+        self.pane_tree.balance();
+        cx.notify();
+    }
+
+    /// 将任意 `DocumentCommand` 统一路由到当前焦点窗格的活动 `PaneItemHandle`（根治 BUG-05）。
+    pub fn dispatch_document_command(
+        &mut self,
+        command: DocumentCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CommandDispatchResult {
+        let Some(item) = self.pane_tree.focused_item() else {
+            return CommandDispatchResult::Ignored;
+        };
+        let result = item.dispatch_command(command, window, cx);
+        cx.notify();
+        result
+    }
+
+    /// 汇聚供 `WorkbenchChromeSlot` 渲染的实时快照（严格只反映焦点项，共享状态只进状态栏）。
+    #[must_use]
+    pub fn chrome_snapshot(&self, cx: &App) -> ChromeSnapshot {
+        let focused_pane = Some(self.pane_tree.focused_pane());
+        let focused_tab = self.pane_tree.focused_tab().map(|entry| entry.tab_id);
+        let Some(item) = self.pane_tree.focused_item() else {
+            return ChromeSnapshot {
+                focused_pane,
+                focused_tab,
+                pane_count: self.pane_tree.pane_count(),
+                notice: self.last_notice.clone(),
+                ..ChromeSnapshot::default()
+            };
+        };
+        let shared_views = item
+            .shared_document_id(cx)
+            .map(|doc_id| self.pane_tree.items_for_document(doc_id, cx).len())
+            .unwrap_or(1);
+        ChromeSnapshot {
+            focused_pane,
+            focused_tab,
+            format_id: Some(item.format_id()),
+            title: item.title(cx),
+            dirty: item.is_dirty(cx),
+            capabilities: item.capabilities(cx),
+            status_bar: item.status_bar_contribution(cx),
+            toolbar: item.toolbar_contribution(cx),
+            outline: item.outline_contribution(cx),
+            shared_views_for_focused_document: shared_views,
+            pane_count: self.pane_tree.pane_count(),
+            notice: self.last_notice.clone(),
+        }
+    }
+
+    /// 返回当前焦点窗格项的真实能力集合（供命令面板与快捷键门禁消费，根治 BUG-06）。
+    #[must_use]
+    pub fn focused_capabilities(&self, cx: &App) -> DocumentCapabilities {
+        self.pane_tree
+            .focused_item()
+            .map(|item| item.capabilities(cx))
+            .unwrap_or_default()
+    }
+
+    /// 序列化当前整棵 `PaneTree` 与 Chrome 停靠状态为 v10 `WorkspaceSession`。
+    #[must_use]
+    pub fn serialize_session(&self, cx: &App) -> WorkspaceSession {
+        let metadata = SessionChromeMetadata {
+            window: None,
+            workspace_panel_width: self.workspace_slot.sidebar_width(),
+            workspace_docked_open: self.workspace_slot.sidebar_open(),
+            document_sidebar_width: self.chrome_slot.document_sidebar_width(),
+            document_sidebar_docked_open: self.chrome_slot.document_sidebar_open(),
+        };
+        serialize_pane_tree_session(
+            &self.pane_tree,
+            self.window_id,
+            self.workspace_slot.workspace_root(),
+            metadata,
+            cx,
+        )
+    }
+
+    pub(crate) fn push_notice(
+        &mut self,
+        level: NoticeLevel,
+        message: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_notice = Some((level, message.clone()));
+        cx.emit(WorkbenchEvent::Notice { level, message });
+        cx.notify();
+    }
+
+    pub(crate) fn current_restore_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.pane_tree
+            .focused_item()
+            .map(|item| item.focus_handle(cx))
+            .or_else(|| Some(self.focus_handle.clone()))
+    }
+
+    pub(crate) fn workspace_slot_snapshot(&self, cx: &App) -> WorkspaceSlotSnapshot {
+        WorkspaceSlotSnapshot {
+            workspace_root: self.workspace_slot.workspace_root(),
+            focused_file_path: self
+                .pane_tree
+                .focused_item()
+                .and_then(|item| item.file_path(cx)),
+        }
+    }
+
+    pub(crate) fn record_closed_tab(&mut self, pane_id: PaneId, entry: &PaneTabEntry, cx: &App) {
+        self.closed_tabs.push(ClosedTabRecord {
+            format_id: entry.item.format_id(),
+            path: entry.item.file_path(cx),
+            recovery_id: entry.recovery_id,
+            view_state: entry.item.serialize_view_state(cx),
+            pinned: entry.pinned,
+            original_pane: pane_id,
+        });
+    }
+}
+
+impl Focusable for Workbench {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl EventEmitter<WorkbenchEvent> for Workbench {}

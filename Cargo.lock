@@ -4205,6 +4205,7 @@ dependencies = [
  "gmark-source-tools",
  "gmark-ui",
  "gmark-update-core",
+ "gmark-workbench",
  "gpui",
  "harper-core",
  "ignore",
@@ -4534,6 +4535,25 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "gmark-workbench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-i18n",
+ "gmark-ui",
+ "gpui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
  "uuid",
 ]
 

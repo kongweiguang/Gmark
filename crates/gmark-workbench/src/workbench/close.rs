@@ -1,0 +1,303 @@
+// @author kongweiguang
+
+//! 单标签、窗格与整窗关闭工作流入口与用户决策推进（根治 BUG-01 与 BUG-02）。
+//!
+//! - 单标签关闭严格锁定目标 `(PaneId, TabId)`，丢弃未保存修改时绝不误伤同窗格的活动脏标签；
+//! - 整窗关闭遍历整棵 `PaneTree`，通过 `gmark_application::workflows::CloseWorkflowState`
+//!   按 `DocumentId` 去重保存每一份脏文档；
+//! - 任一标签处于 `Saving` / `Reloading` / `ActiveIme` 时由 `can_detach(cx)` 明确拦截。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gmark_application::workflows::{
+    CloseTargetScope, CloseWorkflowState, CloseWorkflowStep, EncodingConversionDecision,
+    ExternalConflictDecision,
+};
+use gmark_document_runtime::DocumentId;
+use gpui::{Context, SharedString, Window};
+
+use crate::contracts::{DetachGuard, NoticeLevel};
+use crate::overlay::{ModalDialogState, UnsavedChangesModal};
+use crate::pane_tree::{PaneId, TabId};
+
+use super::Workbench;
+
+/// 发起关闭请求时的即时结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseRequestOutcome {
+    /// 无未保存冲突或共享文档仍有其他视图持有租约，已直接完成关闭。
+    ClosedImmediately,
+    /// 存在需确认的脏文档，已打开窗口级唯一模态弹窗等待用户决策。
+    PromptingUser { dirty_count: usize },
+    /// 被目标项的 `can_detach` 门禁阻止，原状态保持不变。
+    Blocked(DetachGuard),
+    /// 目标窗格或标签不存在。
+    NotFound,
+}
+
+/// 关闭流程单步推进后的结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloseStepOutcome {
+    /// 所有保存/丢弃已完成，目标标签/窗格/窗口已收尾。
+    Completed,
+    /// 当前卡在另存为路径、编码确认或外部冲突决策，等待用户输入。
+    AwaitingUserInput,
+    /// 保存失败或用户取消，关闭流程中止，保留全部未关闭文档。
+    Aborted(String),
+}
+
+/// 工作台当前正在进行的唯一关闭工作流上下文。
+#[derive(Clone, Debug)]
+pub(super) struct ActiveCloseWorkflow {
+    pub(super) state: CloseWorkflowState,
+    pub(super) single_target: Option<(PaneId, TabId)>,
+    pub(super) pane_target: Option<PaneId>,
+}
+
+impl Workbench {
+    /// 请求关闭指定 `(pane_id, tab_id)`；严格锁定目标标签，绝不引用活动标签（根治 BUG-01）。
+    pub fn request_close_tab(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        let Some(entry) = self.pane_tree.tab(pane_id, tab_id) else {
+            return CloseRequestOutcome::NotFound;
+        };
+        let guard = entry.item.can_detach(cx);
+        if !guard.is_allowed() {
+            self.push_notice(NoticeLevel::Warning, SharedString::from(guard.reason()), cx);
+            return CloseRequestOutcome::Blocked(guard);
+        }
+
+        let scope = CloseTargetScope::SingleTab {
+            pane_id: pane_id.short_u64(),
+            tab_id: tab_id.short_u64(),
+        };
+        let candidates =
+            self.pane_tree
+                .collect_dirty_candidates(scope, Some((pane_id, tab_id)), cx);
+        let needs_prompt = candidates
+            .iter()
+            .any(|candidate| candidate.owned_leases >= candidate.total_leases);
+        if !needs_prompt {
+            self.finish_close_single_tab(pane_id, tab_id, cx);
+            return CloseRequestOutcome::ClosedImmediately;
+        }
+
+        let workflow = CloseWorkflowState::begin(scope, candidates);
+        self.begin_close_workflow(workflow, Some((pane_id, tab_id)), None, window, cx)
+    }
+
+    /// 请求关闭指定非根窗格及其全部标签。
+    pub fn request_close_pane(
+        &mut self,
+        pane_id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        let Some(leaf) = self.pane_tree.pane(pane_id) else {
+            return CloseRequestOutcome::NotFound;
+        };
+        for entry in leaf.tabs() {
+            let guard = entry.item.can_detach(cx);
+            if !guard.is_allowed() {
+                self.push_notice(NoticeLevel::Warning, SharedString::from(guard.reason()), cx);
+                return CloseRequestOutcome::Blocked(guard);
+            }
+        }
+        let scope = CloseTargetScope::Pane {
+            pane_id: pane_id.short_u64(),
+        };
+        let candidates = self.pane_tree.collect_dirty_candidates(scope, None, cx);
+        // 先按 DocumentId 聚合本窗格内持有的全部租约，再与整棵树的 total_leases 比较；
+        // 避免同窗格内含同一脏文档的 2+ 视图时，在聚合前因单条 1 < 2 被误过滤而静默丢数据。
+        let mut pane_owned_by_doc: HashMap<DocumentId, usize> = HashMap::new();
+        for candidate in &candidates {
+            *pane_owned_by_doc.entry(candidate.document_id).or_insert(0) += candidate.owned_leases;
+        }
+        let filtered: Vec<_> = candidates
+            .into_iter()
+            .filter(|candidate| {
+                pane_owned_by_doc
+                    .get(&candidate.document_id)
+                    .copied()
+                    .unwrap_or(0)
+                    >= candidate.total_leases
+            })
+            .collect();
+        if filtered.is_empty() {
+            self.finish_close_pane_tabs(pane_id, cx);
+            return CloseRequestOutcome::ClosedImmediately;
+        }
+        let workflow = CloseWorkflowState::begin(scope, filtered);
+        self.begin_close_workflow(workflow, None, Some(pane_id), window, cx)
+    }
+
+    /// 请求关闭整个窗口：遍历整棵 `PaneTree` 并按 `DocumentId` 去重收集全部脏文档（根治 BUG-02）。
+    pub fn request_close_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        for (_, entry) in self.pane_tree.all_tabs() {
+            let guard = entry.item.can_detach(cx);
+            if !guard.is_allowed() {
+                self.push_notice(NoticeLevel::Warning, SharedString::from(guard.reason()), cx);
+                return CloseRequestOutcome::Blocked(guard);
+            }
+        }
+        let scope = CloseTargetScope::Window;
+        let candidates = self.pane_tree.collect_dirty_candidates(scope, None, cx);
+        let workflow = CloseWorkflowState::begin(scope, candidates);
+        self.begin_close_workflow(workflow, None, None, window, cx)
+    }
+
+    /// 用户在未保存确认弹窗选择“保存并关闭”，按 `DocumentId` 去重逐个落盘并完成关闭。
+    pub fn confirm_close_save(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseStepOutcome {
+        self.advance_active_close(window, cx, CloseWorkflowState::choose_save_all)
+    }
+
+    /// 用户在未保存确认弹窗选择“不保存直接丢弃”，严格只丢弃目标范围文档并通知关联视图恢复检查点。
+    pub fn confirm_close_discard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseStepOutcome {
+        self.advance_active_close(window, cx, CloseWorkflowState::choose_discard_all)
+    }
+
+    /// 用户为当前未命名文档提供另存为目标路径并继续保存队列。
+    pub fn provide_close_save_as_path(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseStepOutcome {
+        self.advance_active_close(window, cx, |state| state.provide_save_as_path(path))
+    }
+
+    /// 用户确认当前文档的非 UTF-8 编码转换策略并继续保存队列。
+    pub fn confirm_close_encoding_conversion(
+        &mut self,
+        decision: EncodingConversionDecision,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseStepOutcome {
+        self.advance_active_close(window, cx, |state| {
+            state.confirm_encoding_conversion(decision)
+        })
+    }
+
+    /// 用户决定当前文档的外部磁盘冲突处理方式并继续保存队列。
+    pub fn resolve_close_external_conflict(
+        &mut self,
+        decision: ExternalConflictDecision,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseStepOutcome {
+        self.advance_active_close(window, cx, |state| {
+            state.resolve_external_conflict(decision)
+        })
+    }
+
+    /// 取消当前关闭流程、关闭模态弹窗并恢复原焦点。
+    pub fn cancel_close_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(mut workflow) = self.active_close.take() {
+            let _ = workflow.state.choose_cancel();
+        }
+        let _ = self.overlays.close_modal(window);
+        cx.notify();
+    }
+
+    /// 返回当前等待中关闭工作流所记录的去重脏文档数量。
+    #[must_use]
+    pub fn pending_close_dirty_count(&self) -> usize {
+        self.active_close
+            .as_ref()
+            .map(|workflow| workflow.state.dirty_documents().len())
+            .unwrap_or(0)
+    }
+
+    fn advance_active_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        transition: impl FnOnce(
+            &mut CloseWorkflowState,
+        )
+            -> Result<CloseWorkflowStep, gmark_application::WorkflowTransitionError>,
+    ) -> CloseStepOutcome {
+        let Some(mut workflow) = self.active_close.take() else {
+            return CloseStepOutcome::Aborted("no active close workflow".to_owned());
+        };
+        match transition(&mut workflow.state) {
+            Ok(step) => self.drive_close_step(workflow, step, window, cx),
+            Err(error) => {
+                self.active_close = Some(workflow);
+                CloseStepOutcome::Aborted(error.to_string())
+            }
+        }
+    }
+
+    fn begin_close_workflow(
+        &mut self,
+        workflow: CloseWorkflowState,
+        single_target: Option<(PaneId, TabId)>,
+        pane_target: Option<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        match workflow.initial_step() {
+            CloseWorkflowStep::CloseReady => {
+                self.complete_close_target(
+                    workflow.scope(),
+                    single_target,
+                    pane_target,
+                    window,
+                    cx,
+                );
+                CloseRequestOutcome::ClosedImmediately
+            }
+            CloseWorkflowStep::PromptUser { dirty_count } => {
+                let summary = if dirty_count == 1 {
+                    let name = workflow
+                        .dirty_documents()
+                        .first()
+                        .map(|task| task.display_name.as_str())
+                        .unwrap_or("document");
+                    SharedString::from(format!("Save changes to '{name}' before closing?"))
+                } else {
+                    SharedString::from(format!(
+                        "Save changes to {dirty_count} modified documents before closing?"
+                    ))
+                };
+                let modal = ModalDialogState::UnsavedChanges(UnsavedChangesModal {
+                    scope: workflow.scope(),
+                    target_pane_tab: single_target,
+                    dirty_count,
+                    summary,
+                });
+                self.active_close = Some(ActiveCloseWorkflow {
+                    state: workflow,
+                    single_target,
+                    pane_target,
+                });
+                self.open_modal(modal, cx);
+                CloseRequestOutcome::PromptingUser { dirty_count }
+            }
+            CloseWorkflowStep::Aborted { reason } => {
+                self.push_notice(NoticeLevel::Warning, SharedString::from(reason), cx);
+                CloseRequestOutcome::NotFound
+            }
+            _ => CloseRequestOutcome::NotFound,
+        }
+    }
+}

@@ -1,0 +1,440 @@
+// @author kongweiguang
+
+//! 窗口级唯一模态弹窗与瞬态浮层状态机（根治 BUG-08）。
+//!
+//! 取代旧壳层散落的 25+ 布尔开关：
+//! - 同一窗口内最多只允许存在 1 个 `ModalDialogState`；
+//! - 同一窗口内最多只允许存在 1 个 `TransientOverlayState`；
+//! - 打开模态弹窗时强制自动收起瞬态浮层；模态激活期间拒绝瞬态浮层覆盖其上；
+//! - Escape、失焦收起与原焦点恢复收口在本状态机统一管理。
+
+mod render;
+
+use std::path::PathBuf;
+
+use gmark_application::workflows::CloseTargetScope;
+use gmark_document_core::TextEncoding;
+use gmark_document_runtime::DocumentId;
+use gpui::{FocusHandle, SharedString, Window};
+
+use crate::contracts::{DocumentCommand, OverlayMenuEntry};
+use crate::pane_tree::{PaneId, TabId};
+
+pub use render::{OverlayRenderCallbacks, render_overlay_stack};
+
+/// 未保存修改确认模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsavedChangesModal {
+    pub scope: CloseTargetScope,
+    pub target_pane_tab: Option<(PaneId, TabId)>,
+    pub dirty_count: usize,
+    pub summary: SharedString,
+}
+
+/// 外部磁盘冲突解决模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalConflictModal {
+    pub document_id: DocumentId,
+    pub target_path: PathBuf,
+    pub message: SharedString,
+}
+
+/// 非 UTF-8 编码保存确认模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncodingConversionModal {
+    pub document_id: DocumentId,
+    pub target_path: PathBuf,
+    pub encoding: TextEncoding,
+}
+
+/// 拖放替换确认模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropReplaceModal {
+    pub target_pane: PaneId,
+    pub incoming_paths: Vec<PathBuf>,
+}
+
+/// 导出进度模态载荷（进行中时通常不可由 Esc 静默取消）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportProgressModal {
+    pub label: SharedString,
+    pub progress: Option<f32>,
+    pub cancellable: bool,
+}
+
+/// 通用信息/错误提示模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InfoModal {
+    pub title: SharedString,
+    pub body: SharedString,
+    pub warning: bool,
+}
+
+/// 工作区文件操作确认（新建/重命名/删除确认）模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceOpModal {
+    pub operation: SharedString,
+    pub target_path: PathBuf,
+    pub detail: SharedString,
+    pub destructive: bool,
+}
+
+/// 资源插入标题输入模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceTitleModal {
+    pub source_path: PathBuf,
+    pub default_title: SharedString,
+}
+
+/// 插入表格行列配置模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableInsertModal {
+    pub rows: usize,
+    pub columns: usize,
+}
+
+/// 表格碎片合并确认模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableFragmentMergeModal {
+    pub fragment_count: usize,
+    pub summary: SharedString,
+}
+
+/// 图表（Mermaid/SVG）全屏检视模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagramOverlayModal {
+    pub title: SharedString,
+    pub diagram_kind: SharedString,
+}
+
+/// 插件自定义模态载荷。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomModal {
+    pub kind: SharedString,
+    pub title: SharedString,
+    pub detail: SharedString,
+}
+
+/// 窗口级互斥模态弹窗状态枚举。
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModalDialogState {
+    UnsavedChanges(UnsavedChangesModal),
+    ExternalConflict(ExternalConflictModal),
+    EncodingConversion(EncodingConversionModal),
+    DropReplace(DropReplaceModal),
+    ExportProgress(ExportProgressModal),
+    Info(InfoModal),
+    WorkspaceOp(WorkspaceOpModal),
+    ResourceTitle(ResourceTitleModal),
+    TableInsert(TableInsertModal),
+    TableFragmentMerge(TableFragmentMergeModal),
+    DiagramOverlay(DiagramOverlayModal),
+    Custom(CustomModal),
+}
+
+impl ModalDialogState {
+    /// 返回是否允许通过 Escape 键取消关闭。
+    #[must_use]
+    pub const fn is_escape_dismissible(&self) -> bool {
+        match self {
+            Self::ExportProgress(progress) => progress.cancellable,
+            _ => true,
+        }
+    }
+
+    /// 返回用于调试与断言的稳定模态类别标识。
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::UnsavedChanges(_) => "unsaved_changes",
+            Self::ExternalConflict(_) => "external_conflict",
+            Self::EncodingConversion(_) => "encoding_conversion",
+            Self::DropReplace(_) => "drop_replace",
+            Self::ExportProgress(_) => "export_progress",
+            Self::Info(_) => "info",
+            Self::WorkspaceOp(_) => "workspace_op",
+            Self::ResourceTitle(_) => "resource_title",
+            Self::TableInsert(_) => "table_insert",
+            Self::TableFragmentMerge(_) => "table_fragment_merge",
+            Self::DiagramOverlay(_) => "diagram_overlay",
+            Self::Custom(_) => "custom",
+        }
+    }
+
+    /// 返回供无障碍快照暴露的模态动作标签列表。
+    #[must_use]
+    pub fn accessibility_actions(&self) -> Vec<String> {
+        match self {
+            Self::UnsavedChanges(_) => {
+                vec!["Save".to_owned(), "Discard".to_owned(), "Cancel".to_owned()]
+            }
+            Self::ExternalConflict(_) => vec![
+                "Overwrite".to_owned(),
+                "Save As Copy".to_owned(),
+                "Cancel".to_owned(),
+            ],
+            Self::EncodingConversion(_) => vec![
+                "Convert to UTF-8".to_owned(),
+                "Keep Original".to_owned(),
+                "Cancel".to_owned(),
+            ],
+            Self::ExportProgress(progress) => {
+                if progress.cancellable {
+                    vec!["Cancel".to_owned()]
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => vec!["Confirm".to_owned(), "Cancel".to_owned()],
+        }
+    }
+}
+
+/// 上下文菜单瞬态浮层状态。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextMenuOverlay {
+    pub title: Option<SharedString>,
+    pub anchor_x: f32,
+    pub anchor_y: f32,
+    pub items: Vec<OverlayMenuEntry>,
+}
+
+/// 命令面板瞬态浮层状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandPaletteOverlay {
+    pub query: SharedString,
+    pub selected_index: usize,
+    pub commands: Vec<OverlayMenuEntry>,
+}
+
+/// 快速打开文件浮层状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickOpenOverlay {
+    pub query: SharedString,
+    pub selected_index: usize,
+    pub candidates: Vec<PathBuf>,
+}
+
+/// 状态栏选择器（编码/换行/语言/模式）浮层状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusPickerOverlay {
+    pub category: SharedString,
+    pub options: Vec<OverlayMenuEntry>,
+}
+
+/// 新建标签类型菜单浮层状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTabMenuOverlay {
+    pub target_pane: PaneId,
+    pub options: Vec<OverlayMenuEntry>,
+}
+
+/// 分屏方向菜单浮层状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitMenuOverlay {
+    pub target_pane: PaneId,
+    pub options: Vec<OverlayMenuEntry>,
+}
+
+/// 工作区链接自动补全浮层状态。
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceLinkCompletionOverlay {
+    pub anchor_x: f32,
+    pub anchor_y: f32,
+    pub prefix: SharedString,
+    pub suggestions: Vec<SharedString>,
+    pub selected_index: usize,
+}
+
+/// 窗口级互斥瞬态浮层状态枚举。
+#[derive(Clone, Debug, PartialEq)]
+pub enum TransientOverlayState {
+    ContextMenu(ContextMenuOverlay),
+    CommandPalette(CommandPaletteOverlay),
+    QuickOpen(QuickOpenOverlay),
+    StatusPicker(StatusPickerOverlay),
+    NewTabMenu(NewTabMenuOverlay),
+    SplitMenu(SplitMenuOverlay),
+    WorkspaceLinkCompletion(WorkspaceLinkCompletionOverlay),
+}
+
+impl TransientOverlayState {
+    /// 返回用于调试与断言的稳定瞬态类别标识。
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::ContextMenu(_) => "context_menu",
+            Self::CommandPalette(_) => "command_palette",
+            Self::QuickOpen(_) => "quick_open",
+            Self::StatusPicker(_) => "status_picker",
+            Self::NewTabMenu(_) => "new_tab_menu",
+            Self::SplitMenu(_) => "split_menu",
+            Self::WorkspaceLinkCompletion(_) => "workspace_link_completion",
+        }
+    }
+
+    /// 提取供菜单类浮层执行命令的候选项切片（如有）。
+    #[must_use]
+    pub fn command_entries(&self) -> Option<&[OverlayMenuEntry]> {
+        match self {
+            Self::ContextMenu(menu) => Some(&menu.items),
+            Self::CommandPalette(palette) => Some(&palette.commands),
+            Self::StatusPicker(picker) => Some(&picker.options),
+            Self::NewTabMenu(menu) => Some(&menu.options),
+            Self::SplitMenu(menu) => Some(&menu.options),
+            Self::QuickOpen(_) | Self::WorkspaceLinkCompletion(_) => None,
+        }
+    }
+
+    /// 返回指定命令条目在浮层中携带的文档命令。
+    #[must_use]
+    pub fn command_at(&self, index: usize) -> Option<&DocumentCommand> {
+        self.command_entries()?
+            .get(index)
+            .and_then(|entry| entry.command.as_ref())
+    }
+}
+
+/// Escape 收起动作的执行反馈。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayDismissOutcome {
+    /// 当前无任何浮层打开。
+    NoneOpen,
+    /// 收起了当前瞬态浮层。
+    DismissedTransient,
+    /// 收起了当前可取消模态弹窗。
+    DismissedModal,
+    /// 当前模态弹窗不允许由 Escape 静默关闭。
+    BlockedByNonDismissibleModal,
+}
+
+/// 窗口级唯一浮层栈：统一维护互斥模态弹窗、互斥瞬态浮层与原焦点句柄。
+#[derive(Clone, Debug, Default)]
+pub struct OverlayStack {
+    modal: Option<ModalDialogState>,
+    transient: Option<TransientOverlayState>,
+    saved_focus: Option<FocusHandle>,
+}
+
+impl OverlayStack {
+    /// 创建空浮层栈。
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn modal(&self) -> Option<&ModalDialogState> {
+        self.modal.as_ref()
+    }
+
+    #[must_use]
+    pub fn transient(&self) -> Option<&TransientOverlayState> {
+        self.transient.as_ref()
+    }
+
+    #[must_use]
+    pub fn has_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    #[must_use]
+    pub fn has_transient(&self) -> bool {
+        self.transient.is_some()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.modal.is_none() && self.transient.is_none()
+    }
+
+    /// 返回当前已记录的待恢复焦点句柄（供测试与焦点审计使用）。
+    #[must_use]
+    pub fn saved_focus(&self) -> Option<&FocusHandle> {
+        self.saved_focus.as_ref()
+    }
+
+    /// 打开模态弹窗：自动收起所有瞬态浮层，并仅在首次进入浮层栈时捕获原焦点。
+    pub fn open_modal(&mut self, modal: ModalDialogState, focus_to_restore: Option<FocusHandle>) {
+        if self.saved_focus.is_none() {
+            self.saved_focus = focus_to_restore;
+        }
+        self.transient = None;
+        self.modal = Some(modal);
+    }
+
+    /// 打开瞬态浮层：替换旧瞬态实现互斥；若当前存在模态弹窗则拒绝打开并返回 `false`。
+    pub fn open_transient(
+        &mut self,
+        transient: TransientOverlayState,
+        focus_to_restore: Option<FocusHandle>,
+    ) -> bool {
+        if self.modal.is_some() {
+            return false;
+        }
+        if self.saved_focus.is_none() {
+            self.saved_focus = focus_to_restore;
+        }
+        self.transient = Some(transient);
+        true
+    }
+
+    /// 关闭当前瞬态浮层；若浮层栈随后清空则将焦点恢复到进入浮层前的句柄。
+    pub fn close_transient(&mut self, window: &mut Window) -> bool {
+        if self.transient.take().is_none() {
+            return false;
+        }
+        self.restore_focus_if_empty(window);
+        true
+    }
+
+    /// 关闭当前模态弹窗；若浮层栈随后清空则将焦点恢复到进入浮层前的句柄。
+    pub fn close_modal(&mut self, window: &mut Window) -> Option<ModalDialogState> {
+        let closed = self.modal.take()?;
+        self.restore_focus_if_empty(window);
+        Some(closed)
+    }
+
+    /// 统一处理 Escape：优先收起瞬态浮层，其次收起可取消模态，栈空时自动恢复原焦点。
+    pub fn dismiss_escape(&mut self, window: &mut Window) -> OverlayDismissOutcome {
+        if self.transient.take().is_some() {
+            self.restore_focus_if_empty(window);
+            return OverlayDismissOutcome::DismissedTransient;
+        }
+        if let Some(modal) = &self.modal {
+            if !modal.is_escape_dismissible() {
+                return OverlayDismissOutcome::BlockedByNonDismissibleModal;
+            }
+            self.modal = None;
+            self.restore_focus_if_empty(window);
+            return OverlayDismissOutcome::DismissedModal;
+        }
+        OverlayDismissOutcome::NoneOpen
+    }
+
+    /// 窗口或浮层失焦时自动收起瞬态浮层，保持模态弹窗不受影响且不抢回用户新焦点。
+    pub fn dismiss_on_blur(&mut self) -> bool {
+        if self.transient.take().is_none() {
+            return false;
+        }
+        if self.modal.is_none() {
+            self.saved_focus = None;
+        }
+        true
+    }
+
+    /// 强制清空全部模态与瞬态浮层，并视需要恢复焦点。
+    pub fn clear_all(&mut self, window: &mut Window) {
+        self.transient = None;
+        self.modal = None;
+        self.restore_focus_if_empty(window);
+    }
+
+    fn restore_focus_if_empty(&mut self, window: &mut Window) {
+        if self.is_empty()
+            && let Some(handle) = self.saved_focus.take()
+        {
+            window.focus(&handle);
+        }
+    }
+}
