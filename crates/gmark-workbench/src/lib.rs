@@ -20,11 +20,11 @@ pub mod workspace;
 pub use chrome::{ChromeSnapshot, NoopChromeSlot, WorkbenchChromeSlot};
 pub use contracts::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, NoticeLevel, OutlineContribution,
-    OutlineEntryContribution, OverlayMenuEntry, OverlayRequest, PaneItemEvent, PaneItemEventSink,
-    PaneItemHandle, PaneItemId, PluginFactoryRegistry, PluginFactoryRegistryError, PreparedSave,
-    SaveMode, StatusBarContribution, StatusBarSegment, ToolbarContribution,
-    ToolbarItemContribution,
+    DocumentCommand, DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest,
+    DocumentPluginFactory, NoticeLevel, OutlineContribution, OutlineEntryContribution,
+    OverlayMenuEntry, OverlayRequest, PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId,
+    PluginFactoryRegistry, PluginFactoryRegistryError, PreparedSave, SaveMode,
+    StatusBarContribution, StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
 };
 pub use overlay::{
     CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DiagramZoomAction,

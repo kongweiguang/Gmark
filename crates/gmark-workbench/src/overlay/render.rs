@@ -11,7 +11,8 @@ use gmark_ui::{
     controls::{Popover, PopoverSurfaceKind, PopupMenu, PopupMenuItem},
     i18n::I18nStrings,
     text::TextInput,
-    theme::{Theme, ThemeManager},
+    theme::{SurfaceKind, Theme, ThemeManager},
+    visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
 
@@ -21,6 +22,10 @@ use crate::contracts::DocumentCommand;
 use crate::i18n::current_i18n;
 
 const CHECK_ICON: &str = "icon/ui/check.svg";
+const MODE_LIVE_ICON: &str = "icon/ui/live.svg";
+const MODE_SOURCE_ICON: &str = "icon/ui/source.svg";
+const MODE_SPLIT_ICON: &str = "icon/ui/split.svg";
+const MODE_PREVIEW_ICON: &str = "icon/ui/preview.svg";
 
 type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
@@ -63,6 +68,7 @@ pub struct OverlayRenderCallbacks {
     pub on_export_cancel: Option<ActionHandler>,
     pub active_status_mode: Option<SharedString>,
     pub active_status_line_ending: Option<SharedString>,
+    pub status_picker_selected: Option<usize>,
 }
 
 /// 在窗口根部单点渲染当前激活的瞬态浮层或模态弹窗。
@@ -75,6 +81,7 @@ pub fn render_overlay_stack(
     cx: &App,
 ) -> Option<AnyElement> {
     let theme = cx.global::<ThemeManager>().current_arc();
+    let visual_prefs = VisualPreferencesManager::resolved_in(cx);
     let strings = current_i18n(cx);
 
     if let Some(modal) = stack.modal() {
@@ -85,6 +92,7 @@ pub fn render_overlay_stack(
             transient,
             &mut callbacks,
             &theme,
+            visual_prefs,
             &strings,
         ));
     }
@@ -95,6 +103,7 @@ fn render_transient(
     transient: &TransientOverlayState,
     callbacks: &mut OverlayRenderCallbacks,
     theme: &Theme,
+    visual_prefs: gmark_config::ResolvedVisualPreferences,
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
@@ -166,9 +175,21 @@ fn render_transient(
                 )
                 .into_any_element()
         }
+        TransientOverlayState::StatusPicker(picker) if picker.category.as_ref() == "view_mode" => {
+            render_view_mode_picker_popover(
+                picker,
+                callbacks.active_status_mode.as_deref(),
+                callbacks.status_picker_selected,
+                on_command.clone(),
+                theme,
+                visual_prefs,
+                strings,
+            )
+        }
         TransientOverlayState::StatusPicker(picker) => {
             let active_mode = callbacks.active_status_mode.as_deref();
             let active_eol = callbacks.active_status_line_ending.as_deref();
+            let selected_idx = callbacks.status_picker_selected;
             let mut popup = PopupMenu::new("wb-transient-status-picker")
                 .debug_selector("wb-transient-status-picker");
             for (index, item) in picker.options.iter().enumerate() {
@@ -181,7 +202,7 @@ fn render_transient(
                 );
                 let mut row =
                     PopupMenuItem::new(("wb-status-picker-item", index), item.label.clone())
-                        .highlighted(is_active)
+                        .highlighted(is_active || selected_idx == Some(index))
                         .disabled(item.disabled)
                         .danger(item.danger);
                 if is_active {
@@ -200,7 +221,7 @@ fn render_transient(
             }
             div()
                 .size_full()
-                .pb(px(36.0))
+                .pb(px(theme.dimensions.status_bar_height + 4.0))
                 .pr(px(12.0))
                 .flex()
                 .items_end()
@@ -279,6 +300,111 @@ fn render_transient(
             })
         })
         .child(panel)
+        .into_any_element()
+}
+
+/// 返回视图模式选择器候选项对应的 15px 矢量图标路径。
+#[must_use]
+pub fn mode_picker_icon_for_item_id(item_id: &str) -> &'static str {
+    match item_id {
+        "mode-source" => MODE_SOURCE_ICON,
+        "mode-split" => MODE_SPLIT_ICON,
+        "mode-preview" => MODE_PREVIEW_ICON,
+        _ => MODE_LIVE_ICON,
+    }
+}
+
+fn render_view_mode_picker_popover(
+    picker: &super::StatusPickerOverlay,
+    active_mode: Option<&str>,
+    selected_idx: Option<usize>,
+    on_command: Option<std::rc::Rc<CommandHandler>>,
+    theme: &Theme,
+    visual_prefs: gmark_config::ResolvedVisualPreferences,
+    strings: &I18nStrings,
+) -> AnyElement {
+    let wb = &theme.colors.workbench;
+    let d = &theme.dimensions;
+    let material = wb.material(SurfaceKind::Elevated, visual_prefs);
+    let transparent = material.background.opacity(0.0);
+    let show_shadow = !visual_prefs.high_contrast && material.shadow.a > 0.0;
+
+    let rows = picker.options.iter().enumerate().map(|(index, item)| {
+        let is_active =
+            is_status_picker_entry_active("view_mode", item.id.as_ref(), active_mode, None, strings);
+        let is_highlighted = is_active || selected_idx == Some(index);
+        let icon_path = mode_picker_icon_for_item_id(item.id.as_ref());
+        let row_selector = format!("wb-status-picker-item-{index}");
+        let mut row = div()
+            .id(("wb-status-picker-item", index))
+            .debug_selector(move || row_selector.clone())
+            .h(px(30.0))
+            .w_full()
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(6.0))
+            .bg(if is_highlighted {
+                wb.control_hover
+            } else {
+                transparent
+            })
+            .cursor_pointer()
+            .hover(move |s| s.bg(wb.control_hover))
+            .child(svg().path(icon_path).size(px(15.0)).text_color(wb.icon))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(d.status_bar_text_size))
+                    .text_color(wb.text_primary)
+                    .child(item.label.clone()),
+            )
+            .when(is_active, |this| {
+                this.child(
+                    svg()
+                        .path(CHECK_ICON)
+                        .size(px(14.0))
+                        .text_color(wb.accent)
+                        .debug_selector(move || format!("wb-status-picker-check-{index}")),
+                )
+            });
+
+        if !item.disabled
+            && let (Some(command), Some(handler)) = (item.command.clone(), on_command.clone())
+        {
+            row = row.on_click(move |_, window, cx| handler(command.clone(), window, cx));
+        }
+        row.into_any_element()
+    });
+
+    let popover = div()
+        .id("wb-transient-status-picker")
+        .debug_selector(|| "wb-transient-status-picker".to_owned())
+        .min_w(px(136.0))
+        .occlude()
+        .p(px(4.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .bg(material.background)
+        .border(px(d.dialog_border_width))
+        .border_color(material.border)
+        .rounded(px(10.0))
+        .when(show_shadow, |this| this.shadow_lg())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(rows);
+
+    div()
+        .size_full()
+        .pb(px(d.status_bar_height + 4.0))
+        .pr(px(d.status_bar_padding_x + 32.0))
+        .flex()
+        .items_end()
+        .justify_end()
+        .child(popover)
         .into_any_element()
 }
 

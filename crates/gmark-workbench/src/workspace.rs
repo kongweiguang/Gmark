@@ -13,6 +13,7 @@
 mod context_menu;
 pub mod file_ops;
 pub mod outline;
+mod outline_render;
 mod pane_sync;
 mod paths;
 pub mod render;
@@ -39,10 +40,11 @@ pub use file_ops::{
     sync_pane_tree_path_renamed,
 };
 pub use outline::{
-    OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpHandler, OutlineJumpTarget, OutlineSidebarState,
-    OutlineToggleHandler, OutlineTreeNode, VisibleOutlineRow, build_outline_hierarchy,
-    build_outline_jump_command, dispatch_outline_jump, flatten_outline_rows,
-    parse_outline_jump_command, render_outline_sidebar_panel,
+    DocumentSidebarHeader, OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpHandler, OutlineJumpTarget,
+    OutlineSidebarState, OutlineToggleHandler, OutlineTreeNode, VisibleOutlineRow,
+    build_outline_hierarchy, build_outline_jump_command, dispatch_outline_jump,
+    document_sidebar_header, fallback_document_info_entries, flatten_outline_rows,
+    parse_outline_jump_command, render_document_sidebar_panel, render_outline_sidebar_panel,
 };
 pub use routing::{
     WORKSPACE_JUMP_LINE_COMMAND_PREFIX, WorkspaceAction, WorkspaceActionOutcome,

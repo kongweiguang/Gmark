@@ -1,36 +1,64 @@
 // @author kongweiguang
 
-//! 窗口级自绘标题栏：严格消费 `WorkbenchThemeTokens`，展示焦点文档标题、脏状态与快捷动作。
+//! 极简窗口级自绘标题栏：严格还原原版 `main` 布局与平台拖动/控制按钮策略。
 //!
 //! 关键约束：
-//! - 顶部标题栏仅承载应用导航/菜单入口、焦点文档标题与壳层快捷入口，绝不在 Tab 栏与正文之间插入常驻条；
-//! - 表面色、边框色与悬停态全部经 `WorkbenchThemeTokens::material` 解析，零裸色；
-//! - 全部 `svg()` 显式设置 `.text_color(...)`。
+//! - 固定紧凑高度 `34.0px`（`WORKBENCH_TITLEBAR_HEIGHT`），使用 `SurfaceKind::Glass` 材质与底边细线；
+//! - 左侧仅承载应用菜单栏（macOS 预留原生红绿灯区），中间整片留白作为窗口拖拽区，
+//!   绝不堆叠居中文档标题、格式徽标或多余快捷图标；
+//! - 右侧窗口三键使用原版 `46px` 宽 × 全高按钮与 `12px` 矢量 SVG 图标，显式 `.text_color(...)`，
+//!   关闭按钮悬停使用 `wb.danger` 红底与 `wb.text_inverse` 白色图标；
+//! - Windows/macOS 使用 `WindowControlArea` 平台原生命中（兼容 Win11 Snap Layouts 且不双派发），
+//!   Linux 客户端装饰使用显式 `start_window_move()` 与应用回调。
 
 use std::rc::Rc;
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
-    controls::ui_tooltip,
     theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::ChromeSnapshot;
-use crate::i18n::{current_i18n, is_chinese_strings};
 
-const SEARCH_ICON: &str = "icon/ui/search.svg";
-const COMMAND_ICON: &str = "icon/ui/code.svg";
-const SIDEBAR_ICON: &str = "icon/ui/panel-right.svg";
-const UPDATE_ICON: &str = "icon/ui/refresh.svg";
-const CLOSE_ICON: &str = "icon/ui/close.svg";
-
-/// 窗口标题栏固定高度。
+/// 窗口标题栏固定紧凑高度（对齐原版 `TITLEBAR_MIN_HEIGHT`）。
 pub const WORKBENCH_TITLEBAR_HEIGHT: f32 = 34.0;
+/// 右侧窗口控制按钮宽度（对齐原版 `TITLEBAR_BUTTON_WIDTH`）。
+pub const TITLEBAR_BUTTON_WIDTH: f32 = 46.0;
+/// 右侧窗口控制按钮矢量图标尺寸（对齐原版 `TITLEBAR_ICON_SIZE`）。
+pub const TITLEBAR_ICON_SIZE: f32 = 12.0;
+
+const MAC_TRAFFIC_LIGHT_RESERVED_WIDTH: f32 = 84.0;
+const TITLEBAR_MINIMIZE_ICON: &str = "icon/titlebar/chrome-minimize.svg";
+const TITLEBAR_MAXIMIZE_ICON: &str = "icon/titlebar/chrome-maximize.svg";
+const TITLEBAR_RESTORE_ICON: &str = "icon/titlebar/chrome-restore.svg";
+const TITLEBAR_CLOSE_ICON: &str = "icon/titlebar/chrome-close.svg";
 
 /// 标题栏按钮回调类型。
 pub type TitleBarCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+
+/// 标题栏拖拽机制策略（Windows/macOS 走系统命中区，Linux 客户端装饰显式发起窗口移动）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlebarDragStrategy {
+    PlatformHitTest,
+    ExplicitMoveRequest,
+}
+
+/// 区分系统非客户区命中与应用回调，避免同一次标题栏点击被派发两次。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlebarControlStrategy {
+    SystemHitTest,
+    AppCallback,
+}
+
+/// 标题栏双击策略：服从各平台约定，macOS 遵循系统偏好，Windows 交由 `HTCAPTION` 原生处理。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlebarDoubleClickStrategy {
+    PlatformDefault,
+    SystemPreference,
+    ToggleMaximize,
+}
 
 /// 标题栏可见项配置。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +66,6 @@ pub struct TitleBarConfig {
     pub enabled: bool,
     pub app_name: SharedString,
     pub show_window_controls: bool,
-    pub update_available_badge: bool,
 }
 
 impl Default for TitleBarConfig {
@@ -47,18 +74,13 @@ impl Default for TitleBarConfig {
             enabled: true,
             app_name: "GMark".into(),
             show_window_controls: false,
-            update_available_badge: false,
         }
     }
 }
 
-/// 标题栏宿主交互回调集合。
+/// 标题栏宿主交互回调集合（仅用于 `AppCallback` 平台或测试回退路径）。
 #[derive(Clone, Default)]
 pub struct TitleBarCallbacks {
-    pub on_open_quick_open: Option<TitleBarCallback>,
-    pub on_open_command_palette: Option<TitleBarCallback>,
-    pub on_toggle_document_sidebar: Option<TitleBarCallback>,
-    pub on_check_updates: Option<TitleBarCallback>,
     pub on_minimize_window: Option<TitleBarCallback>,
     pub on_toggle_maximize_window: Option<TitleBarCallback>,
     pub on_close_window: Option<TitleBarCallback>,
@@ -68,296 +90,305 @@ pub struct TitleBarCallbacks {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TitleBarSurfaceStyle {
     pub material: MaterialStyle,
-    pub text_primary: Hsla,
-    pub text_secondary: Hsla,
-    pub badge_surface: Hsla,
-    pub accent: Hsla,
     pub hover_bg: Hsla,
     pub danger_hover: Hsla,
     pub icon: Hsla,
+    pub danger_icon: Hsla,
 }
 
-/// 经 `WorkbenchThemeTokens::material(SurfaceKind::App, ...)` 解析标题栏表面与边框。
+/// 经 `WorkbenchThemeTokens::material(SurfaceKind::Glass, ...)` 解析标题栏表面与边框。
 #[must_use]
 pub fn titlebar_surface_style(
     theme: &Theme,
     visual_preferences: ResolvedVisualPreferences,
 ) -> TitleBarSurfaceStyle {
     let wb = &theme.colors.workbench;
-    let material = wb.material(SurfaceKind::App, visual_preferences);
+    let material = wb.material(SurfaceKind::Glass, visual_preferences);
     TitleBarSurfaceStyle {
         material,
-        text_primary: wb.text_primary,
-        text_secondary: wb.text_secondary,
-        badge_surface: wb.solid_surface,
-        accent: wb.accent,
         hover_bg: wb.control_hover,
         danger_hover: wb.danger,
-        icon: wb.icon,
+        icon: wb.text_primary,
+        danger_icon: wb.text_inverse,
     }
 }
 
-/// 生成焦点文档的窗口标题文案（附脏标记与格式提示）。
+/// 根据目标平台与窗口装饰类型选择拖拽策略。
 #[must_use]
-pub fn format_titlebar_caption(snapshot: &ChromeSnapshot, app_name: &str) -> SharedString {
-    if snapshot.title.is_empty() {
-        return SharedString::from(app_name.to_owned());
+pub fn titlebar_drag_strategy_for_target_os(
+    target_os: &str,
+    decorations: Decorations,
+) -> TitlebarDragStrategy {
+    match target_os {
+        "linux" | "freebsd" if matches!(decorations, Decorations::Client { .. }) => {
+            TitlebarDragStrategy::ExplicitMoveRequest
+        }
+        _ => TitlebarDragStrategy::PlatformHitTest,
     }
-    let dirty_prefix = if snapshot.dirty { "• " } else { "" };
-    SharedString::from(format!("{dirty_prefix}{} — {app_name}", snapshot.title))
 }
 
-/// 将格式标识映射为人类可读的标题栏徽标文案（如 `JSON_LINES` -> `JSONL`）。
+/// 根据目标平台选择窗口三键命中策略，确保 Windows 兼容原生 Snap Layouts 且不双派发。
 #[must_use]
-pub fn format_titlebar_badge(format: gmark_document_core::FormatId) -> SharedString {
-    if format == gmark_document_core::FormatId::JSON_LINES {
-        SharedString::from("JSONL")
+pub fn titlebar_control_strategy_for_target_os(target_os: &str) -> TitlebarControlStrategy {
+    match target_os {
+        "linux" | "freebsd" => TitlebarControlStrategy::AppCallback,
+        _ => TitlebarControlStrategy::SystemHitTest,
+    }
+}
+
+/// 根据目标平台选择标题栏空白区双击行为。
+#[must_use]
+pub fn titlebar_double_click_strategy_for_target_os(
+    target_os: &str,
+) -> TitlebarDoubleClickStrategy {
+    match target_os {
+        "macos" => TitlebarDoubleClickStrategy::SystemPreference,
+        "linux" | "freebsd" => TitlebarDoubleClickStrategy::ToggleMaximize,
+        _ => TitlebarDoubleClickStrategy::PlatformDefault,
+    }
+}
+
+/// 按窗口最大化/全屏状态动态返回最大化或还原矢量图标路径。
+#[must_use]
+pub const fn titlebar_maximize_icon(is_maximized: bool, is_fullscreen: bool) -> &'static str {
+    if is_maximized || is_fullscreen {
+        TITLEBAR_RESTORE_ICON
     } else {
-        SharedString::from(format.as_str().to_ascii_uppercase())
+        TITLEBAR_MAXIMIZE_ICON
     }
 }
 
-/// 渲染窗口标题栏，支持可选左侧嵌入自绘菜单栏。
+/// 渲染极简窗口标题栏：左侧菜单栏 + 中间完整留白拖拽区 + 右侧原生 SVG 三键。
 pub fn render_titlebar(
-    snapshot: &ChromeSnapshot,
+    _snapshot: &ChromeSnapshot,
     config: &TitleBarConfig,
     callbacks: &TitleBarCallbacks,
     menu_bar_slot: Option<AnyElement>,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
-    if !config.enabled {
+    if !config.enabled || (cfg!(target_os = "macos") && window.is_fullscreen()) {
         return None;
     }
 
     let theme = cx.global::<ThemeManager>().current_arc();
     let visual_prefs = VisualPreferencesManager::resolved_in(cx);
-    let strings = current_i18n(cx);
-    let chinese = is_chinese_strings(&strings);
     let style = titlebar_surface_style(&theme, visual_prefs);
-    let caption = format_titlebar_caption(snapshot, config.app_name.as_ref());
-    let caption_tooltip = caption.clone();
-    let format_badge = snapshot.format_id.map(format_titlebar_badge);
+    let target_os = std::env::consts::OS;
+    let decorations = window.window_decorations();
+    let drag_strategy = titlebar_drag_strategy_for_target_os(target_os, decorations);
+    let control_strategy = titlebar_control_strategy_for_target_os(target_os);
+    let double_click_strategy = titlebar_double_click_strategy_for_target_os(target_os);
+    let height = theme
+        .dimensions
+        .menu_bar_height
+        .max(WORKBENCH_TITLEBAR_HEIGHT);
 
-    let left_section = div()
-        .id("wb-titlebar-left")
-        .debug_selector(|| "wb-titlebar-left".to_owned())
-        .h_full()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .when_some(menu_bar_slot, |this, menu| this.child(menu));
-
-    let center_section = div()
-        .id("wb-titlebar-caption")
-        .debug_selector(|| "wb-titlebar-caption".to_owned())
-        .flex_1()
-        .min_w(px(0.0))
-        .px(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .overflow_hidden()
-        .tooltip(move |_window, cx| ui_tooltip(caption_tooltip.clone(), cx))
-        // GPUI 0.2.2 不可在 flex 约束下组合 `whitespace_nowrap()` + `text_ellipsis()`（会命中首轮
-        // `MaxContent` 缓存导致跳过 `truncate_line`），也不可对溢出标题叠加 `text_center()`（负偏移造成左右双裁）；
-        // 外层 `justify_center()` 在宽窗自然居中标题与徽标，窄窗由 `flex_shrink` + `line_clamp(1)` +
-        // `text_ellipsis()` + `text_left()` 严格在右侧尾部截断并产出 `…`。
-        .child(
-            div()
-                .id("wb-titlebar-caption-text")
-                .debug_selector(|| "wb-titlebar-caption-text".to_owned())
-                .flex_shrink_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .text_ellipsis()
-                .line_clamp(1)
-                .text_left()
-                .text_size(px(theme.dimensions.menu_text_size))
-                .font_weight(theme.typography.dialog_button_weight.to_font_weight())
-                .text_color(style.text_primary)
-                .child(caption),
-        )
-        .when_some(format_badge, |this, badge| {
-            this.child(
-                div()
-                    .id("wb-titlebar-format-badge")
-                    .debug_selector(|| "wb-titlebar-format-badge".to_owned())
-                    .flex_shrink_0()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(style.badge_surface)
-                    .border(px(1.0))
-                    .border_color(style.material.border)
-                    .text_size(px(10.0))
-                    .text_color(style.text_secondary)
-                    .child(badge),
-            )
-        });
-
-    let mut right_actions: Vec<AnyElement> = Vec::new();
-    if let Some(cb) = callbacks.on_open_quick_open.clone() {
-        right_actions.push(render_titlebar_icon_button(
-            "wb-titlebar-quick-open",
-            SEARCH_ICON,
-            SharedString::from(format!("{} (Ctrl+P)", strings.quick_open_title)),
-            false,
-            cb,
-            style,
-        ));
-    }
-    if let Some(cb) = callbacks.on_open_command_palette.clone() {
-        right_actions.push(render_titlebar_icon_button(
-            "wb-titlebar-command-palette",
-            COMMAND_ICON,
-            SharedString::from(format!("{} (Ctrl+Shift+P)", strings.command_palette_title)),
-            false,
-            cb,
-            style,
-        ));
-    }
-    if let Some(cb) = callbacks.on_toggle_document_sidebar.clone() {
-        right_actions.push(render_titlebar_icon_button(
-            "wb-titlebar-doc-sidebar",
-            SIDEBAR_ICON,
-            SharedString::from(strings.menu_toggle_document_sidebar.clone()),
-            false,
-            cb,
-            style,
-        ));
-    }
-    if let Some(cb) = callbacks.on_check_updates.clone() {
-        right_actions.push(render_titlebar_icon_button(
-            "wb-titlebar-updates",
-            UPDATE_ICON,
-            SharedString::from(strings.menu_check_updates.clone()),
-            config.update_available_badge,
-            cb,
-            style,
-        ));
-    }
-    if config.show_window_controls {
-        if let Some(cb) = callbacks.on_minimize_window.clone() {
-            right_actions.push(render_window_text_control(
-                "wb-titlebar-min",
-                "—",
-                SharedString::from(if chinese { "最小化" } else { "Minimize" }),
-                false,
-                cb,
-                style,
-            ));
-        }
-        if let Some(cb) = callbacks.on_toggle_maximize_window.clone() {
-            right_actions.push(render_window_text_control(
-                "wb-titlebar-max",
-                "□",
-                SharedString::from(if chinese { "最大化" } else { "Maximize" }),
-                false,
-                cb,
-                style,
-            ));
-        }
-        if let Some(cb) = callbacks.on_close_window.clone() {
-            right_actions.push(render_titlebar_icon_button(
-                "wb-titlebar-close",
-                CLOSE_ICON,
-                SharedString::from(strings.menu_close_window.clone()),
-                false,
-                cb,
-                TitleBarSurfaceStyle {
-                    hover_bg: style.danger_hover,
-                    ..style
-                },
-            ));
-        }
-    }
-
-    Some(
+    let left_section = if cfg!(target_os = "macos") {
         div()
-            .id("wb-titlebar")
-            .debug_selector(|| "wb-titlebar".to_owned())
-            .h(px(WORKBENCH_TITLEBAR_HEIGHT))
-            .w_full()
-            .px(px(8.0))
+            .id("wb-titlebar-left")
+            .debug_selector(|| "wb-titlebar-left".to_owned())
+            .w(px(MAC_TRAFFIC_LIGHT_RESERVED_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+    } else {
+        div()
+            .id("wb-titlebar-left")
+            .debug_selector(|| "wb-titlebar-left".to_owned())
+            .h_full()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .bg(style.material.background)
-            .border_b(px(1.0))
-            .border_color(style.material.border)
-            .child(left_section)
-            .child(center_section)
-            .child(
-                div()
-                    .id("wb-titlebar-right")
-                    .debug_selector(|| "wb-titlebar-right".to_owned())
-                    .h_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .children(right_actions),
-            )
-            .into_any_element(),
-    )
-}
-
-fn render_titlebar_icon_button(
-    id: &'static str,
-    icon_path: &'static str,
-    tooltip: SharedString,
-    accented: bool,
-    on_click: TitleBarCallback,
-    style: TitleBarSurfaceStyle,
-) -> AnyElement {
-    let icon_color = if accented { style.accent } else { style.icon };
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .size(px(26.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(style.hover_bg))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
-        .child(svg().path(icon_path).size(px(14.0)).text_color(icon_color))
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .into_any_element()
-}
-
-fn render_window_text_control(
-    id: &'static str,
-    glyph: &'static str,
-    tooltip: SharedString,
-    danger: bool,
-    on_click: TitleBarCallback,
-    style: TitleBarSurfaceStyle,
-) -> AnyElement {
-    let hover = if danger {
-        style.danger_hover
-    } else {
-        style.hover_bg
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when_some(menu_bar_slot, |this, menu| this.child(menu))
     };
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .w(px(28.0))
-        .h(px(24.0))
+
+    let drag_region = build_drag_region(drag_strategy, double_click_strategy);
+
+    let mut root = div()
+        .id("wb-titlebar")
+        .debug_selector(|| "wb-titlebar".to_owned())
+        .h(px(height))
+        .w_full()
+        .occlude()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .bg(style.material.background)
+        .border_b(px(theme.dimensions.dialog_border_width))
+        .border_color(style.material.border)
+        .child(left_section)
+        .child(drag_region);
+
+    if config.show_window_controls && cfg!(not(target_os = "macos")) {
+        root = root.child(render_window_controls(
+            window,
+            callbacks,
+            control_strategy,
+            style,
+        ));
+    }
+
+    Some(root.into_any_element())
+}
+
+fn build_drag_region(
+    drag_strategy: TitlebarDragStrategy,
+    double_click_strategy: TitlebarDoubleClickStrategy,
+) -> AnyElement {
+    let base = div()
+        .id("wb-titlebar-drag")
+        .debug_selector(|| "wb-titlebar-drag".to_owned())
+        .h_full()
+        .flex_1()
+        .min_w(px(0.0));
+
+    let draggable = match drag_strategy {
+        TitlebarDragStrategy::PlatformHitTest => base.window_control_area(WindowControlArea::Drag),
+        TitlebarDragStrategy::ExplicitMoveRequest => base.on_mouse_move(|event, window, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                window.start_window_move();
+                cx.stop_propagation();
+            }
+        }),
+    };
+
+    draggable
+        .on_click(move |event, window, _cx| {
+            if event.is_right_click() {
+                window.show_window_menu(event.position());
+                return;
+            }
+            if !event.standard_click() || event.click_count() != 2 {
+                return;
+            }
+            match double_click_strategy {
+                TitlebarDoubleClickStrategy::SystemPreference => window.titlebar_double_click(),
+                TitlebarDoubleClickStrategy::ToggleMaximize => window.zoom_window(),
+                TitlebarDoubleClickStrategy::PlatformDefault => {}
+            }
+        })
+        .into_any_element()
+}
+
+fn render_window_controls(
+    window: &Window,
+    callbacks: &TitleBarCallbacks,
+    control_strategy: TitlebarControlStrategy,
+    style: TitleBarSurfaceStyle,
+) -> AnyElement {
+    let controls = window.window_controls();
+    let mut row = div()
+        .id("wb-titlebar-controls")
+        .debug_selector(|| "wb-titlebar-controls".to_owned())
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .items_center();
+
+    if controls.minimize {
+        let on_min = callbacks.on_minimize_window.clone();
+        let min_btn = div()
+            .id("wb-titlebar-min")
+            .debug_selector(|| "wb-titlebar-min".to_owned())
+            .w(px(TITLEBAR_BUTTON_WIDTH))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(style.hover_bg))
+            .child(
+                svg()
+                    .path(TITLEBAR_MINIMIZE_ICON)
+                    .size(px(TITLEBAR_ICON_SIZE))
+                    .text_color(style.icon),
+            );
+        let min_btn = match control_strategy {
+            TitlebarControlStrategy::SystemHitTest => {
+                min_btn.window_control_area(WindowControlArea::Min)
+            }
+            TitlebarControlStrategy::AppCallback => min_btn.on_click(move |event, window, cx| {
+                if event.standard_click() {
+                    if let Some(cb) = on_min.as_ref() {
+                        cb(window, cx);
+                    } else {
+                        window.minimize_window();
+                    }
+                }
+            }),
+        };
+        row = row.child(min_btn);
+    }
+
+    if controls.maximize {
+        let on_max = callbacks.on_toggle_maximize_window.clone();
+        let max_icon = titlebar_maximize_icon(window.is_maximized(), window.is_fullscreen());
+        let max_btn = div()
+            .id("wb-titlebar-max")
+            .debug_selector(|| "wb-titlebar-max".to_owned())
+            .w(px(TITLEBAR_BUTTON_WIDTH))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(style.hover_bg))
+            .child(
+                svg()
+                    .path(max_icon)
+                    .size(px(TITLEBAR_ICON_SIZE))
+                    .text_color(style.icon),
+            );
+        let max_btn = match control_strategy {
+            TitlebarControlStrategy::SystemHitTest => {
+                max_btn.window_control_area(WindowControlArea::Max)
+            }
+            TitlebarControlStrategy::AppCallback => max_btn.on_click(move |event, window, cx| {
+                if event.standard_click() {
+                    if let Some(cb) = on_max.as_ref() {
+                        cb(window, cx);
+                    } else {
+                        window.zoom_window();
+                    }
+                }
+            }),
+        };
+        row = row.child(max_btn);
+    }
+
+    let on_close = callbacks.on_close_window.clone();
+    let close_group = SharedString::from("wb-titlebar-close-group");
+    let close_btn = div()
+        .id("wb-titlebar-close")
+        .group(close_group.clone())
+        .debug_selector(|| "wb-titlebar-close".to_owned())
+        .w(px(TITLEBAR_BUTTON_WIDTH))
+        .h_full()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
-        .text_size(px(12.0))
-        .text_color(style.text_secondary)
-        .child(glyph)
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .into_any_element()
+        .hover(move |s| s.bg(style.danger_hover))
+        .child(
+            svg()
+                .path(TITLEBAR_CLOSE_ICON)
+                .size(px(TITLEBAR_ICON_SIZE))
+                .text_color(style.icon)
+                .group_hover(close_group, move |s| s.text_color(style.danger_icon)),
+        );
+    let close_btn = match control_strategy {
+        TitlebarControlStrategy::SystemHitTest => {
+            close_btn.window_control_area(WindowControlArea::Close)
+        }
+        TitlebarControlStrategy::AppCallback => close_btn.on_click(move |event, window, cx| {
+            if event.standard_click()
+                && let Some(cb) = on_close.as_ref()
+            {
+                cb(window, cx);
+            }
+        }),
+    };
+
+    row.child(close_btn).into_any_element()
 }

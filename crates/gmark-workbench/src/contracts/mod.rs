@@ -22,9 +22,10 @@ use gpui::{AnyView, App, FocusHandle, SharedString, Window};
 pub use registry::{DocumentPluginFactory, PluginFactoryRegistry, PluginFactoryRegistryError};
 pub use types::{
     CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome, DocumentCommand,
-    DocumentOpenRequest, NoticeLevel, OutlineContribution, OutlineEntryContribution,
-    OverlayMenuEntry, OverlayRequest, PaneItemEvent, PaneItemId, PreparedSave, SaveMode,
-    StatusBarContribution, StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
+    DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest, NoticeLevel,
+    OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
+    PaneItemId, PreparedSave, SaveMode, StatusBarContribution, StatusBarSegment,
+    ToolbarContribution, ToolbarItemContribution,
 };
 
 /// 供插件向壳层异步上报 `PaneItemEvent` 的回调句柄类型。
@@ -164,6 +165,11 @@ pub trait PaneItemHandle: Send + Sync {
 
     /// 可选的 Tab 前置图标路径（默认 `None`）。
     fn icon_path(&self, _cx: &App) -> Option<SharedString> {
+        None
+    }
+
+    /// 可选的顶栏专属格式菜单贡献（默认 `None`，由 `gmark-workbench` 按 `FormatId` 自动构建标准菜单）。
+    fn document_menu_contribution(&self, _cx: &App) -> Option<DocumentMenuContribution> {
         None
     }
 }
@@ -359,5 +365,10 @@ impl AnyPaneItem {
     #[must_use]
     pub fn icon_path(&self, cx: &App) -> Option<SharedString> {
         self.0.icon_path(cx)
+    }
+
+    #[must_use]
+    pub fn document_menu_contribution(&self, cx: &App) -> Option<DocumentMenuContribution> {
+        self.0.document_menu_contribution(cx)
     }
 }

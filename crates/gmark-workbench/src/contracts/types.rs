@@ -307,6 +307,32 @@ pub struct OutlineContribution {
     pub active_entry_id: Option<SharedString>,
 }
 
+/// 插件向顶栏专属格式菜单贡献的单条菜单项描述（无 `gmark-plugin-*` 反向依赖）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentMenuEntry {
+    Action {
+        id: SharedString,
+        label: SharedString,
+        shortcut: Option<SharedString>,
+        command: DocumentCommand,
+        disabled: bool,
+    },
+    Submenu {
+        id: SharedString,
+        label: SharedString,
+        items: Vec<DocumentMenuEntry>,
+    },
+    Separator,
+}
+
+/// 插件向顶栏贡献的格式专属顶级菜单载荷（紧贴在「帮助」菜单之前动态插入）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentMenuContribution {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub items: Vec<DocumentMenuEntry>,
+}
+
 /// 提示级别。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeLevel {

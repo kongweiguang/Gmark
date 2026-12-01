@@ -34,6 +34,7 @@ use super::Workbench;
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_tab_scroll_handles();
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let wb = &theme.colors.workbench;
@@ -176,6 +177,11 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &BalancePanes, _window, cx| {
                 this.balance_panes(cx);
             }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.handle_status_picker_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }));
@@ -299,6 +305,12 @@ impl Workbench {
         let weak_new_tab = cx.entity().downgrade();
         let weak_split = cx.entity().downgrade();
 
+        let show_tab_bar_actions = self.chrome_slot.show_tab_bar_actions(cx);
+        let tab_scroll_handle = self.modal_aux.tab_scroll_handles.get(&pane_id).cloned();
+        let weak_quick_open = cx.entity().downgrade();
+        let weak_find = cx.entity().downgrade();
+        let weak_palette = cx.entity().downgrade();
+
         let callbacks = PaneTabStripCallbacks {
             on_select_tab: Rc::new(move |pid, tid, window, cx| {
                 let _ = weak_select.update(cx, |this, cx| {
@@ -332,6 +344,31 @@ impl Workbench {
                     let _ = this.split_focused(PaneSplitDirection::Right, true, None, window, cx);
                 });
             })),
+            on_quick_open: show_tab_bar_actions.then(|| {
+                Rc::new(move |pid, window: &mut Window, cx: &mut App| {
+                    let _ = weak_quick_open.update(cx, |this, cx| {
+                        let _ = this.focus_pane(pid, window, cx);
+                    });
+                    window.dispatch_action(Box::new(gmark_ui::actions::QuickOpen), cx);
+                }) as crate::tabs::PaneAction
+            }),
+            on_find: show_tab_bar_actions.then(|| {
+                Rc::new(move |pid, window: &mut Window, cx: &mut App| {
+                    let _ = weak_find.update(cx, |this, cx| {
+                        let _ = this.focus_pane(pid, window, cx);
+                        let _ = this.dispatch_document_command(DocumentCommand::Find, window, cx);
+                    });
+                }) as crate::tabs::PaneAction
+            }),
+            on_command_palette: show_tab_bar_actions.then(|| {
+                Rc::new(move |pid, window: &mut Window, cx: &mut App| {
+                    let _ = weak_palette.update(cx, |this, cx| {
+                        let _ = this.focus_pane(pid, window, cx);
+                    });
+                    window.dispatch_action(Box::new(gmark_ui::actions::CommandPalette), cx);
+                }) as crate::tabs::PaneAction
+            }),
+            scroll_handle: tab_scroll_handle,
         };
 
         let active_view = leaf.active_tab().map(|entry| entry.item.view());
@@ -450,6 +487,7 @@ impl Workbench {
             on_export_cancel: make(Workbench::cancel_active_export),
             active_status_mode: snapshot.status_bar.mode_label.clone(),
             active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
+            status_picker_selected: self.modal_aux.status_picker_selected,
         }
     }
 }

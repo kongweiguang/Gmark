@@ -2,6 +2,8 @@
 
 //! 自绘菜单栏下拉面板与嵌套子菜单渲染器（`SurfaceKind::Elevated` 不透明表面，零透字）。
 
+use std::rc::Rc;
+
 use gmark_document_core::DocumentCapabilities;
 use gmark_ui::theme::Theme;
 use gpui::{prelude::FluentBuilder, *};
@@ -11,6 +13,111 @@ use super::menu_bar_model::MenuBarItem;
 
 const CHECK_ICON: &str = "icon/ui/check.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
+
+/// 渲染标题栏最左侧的 `GMark` 品牌词标按钮，点击展开或收起右侧菜单项。
+pub(super) fn render_brand_button(
+    theme: &Theme,
+    style: MenuBarSurfaceStyle,
+    cx: &mut Context<MenuBarView>,
+) -> AnyElement {
+    let d = &theme.dimensions;
+    let t = &theme.typography;
+    let transparent = style.bar_material.background.opacity(0.0);
+    div()
+        .id("wb-menubar-brand")
+        .debug_selector(|| "wb-menubar-brand".to_owned())
+        .h(px(d.menu_bar_button_height))
+        .px(px(d.menu_bar_button_padding_x))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(px(d.menu_bar_button_radius))
+        .bg(transparent)
+        .cursor_pointer()
+        .hover(move |s| s.bg(style.hover_bg))
+        .text_size(px(d.menu_text_size))
+        .font_weight(t.dialog_title_weight.to_font_weight())
+        .text_color(style.text_primary)
+        .whitespace_nowrap()
+        .child("GMark")
+        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+            if event.standard_click() {
+                this.toggle_expanded(cx);
+            }
+        }))
+        .into_any_element()
+}
+
+/// 渲染展开态下的一级导航菜单触发按钮（支持点击开关与已展开时的悬停平滑切换）。
+pub(super) fn render_top_level_triggers(
+    view: &MenuBarView,
+    theme: &Theme,
+    style: MenuBarSurfaceStyle,
+    cx: &mut Context<MenuBarView>,
+) -> Vec<AnyElement> {
+    let d = &theme.dimensions;
+    let t = &theme.typography;
+    let transparent = style.bar_material.background.opacity(0.0);
+    let trigger_bounds_store = view.trigger_bounds_store();
+    let focus_handle = view.focus_handle_clone();
+
+    view.menus()
+        .iter()
+        .enumerate()
+        .map(|(index, menu)| {
+            let is_open = view.open_menu_index() == Some(index);
+            let bounds_slot = Rc::clone(&trigger_bounds_store);
+            let bounds_probe = canvas(
+                move |bounds, _window, _cx| {
+                    if let Some(entry) = bounds_slot.borrow_mut().get_mut(index) {
+                        *entry = Some(bounds);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0();
+            let click_focus = focus_handle.clone();
+            div()
+                .id(("wb-menubar-trigger", index))
+                .debug_selector(move || format!("wb-menubar-trigger-{index}"))
+                .relative()
+                .h(px(d.menu_bar_button_height))
+                .px(px(d.menu_bar_button_padding_x))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(px(d.menu_bar_button_radius))
+                .bg(if is_open { style.hover_bg } else { transparent })
+                .cursor_pointer()
+                .hover(move |s| s.bg(style.hover_bg))
+                .text_size(px(d.menu_text_size))
+                .font_weight(t.dialog_button_weight.to_font_weight())
+                .text_color(if is_open {
+                    style.text_primary
+                } else {
+                    style.text_secondary
+                })
+                .whitespace_nowrap()
+                .child(bounds_probe)
+                .child(menu.label.clone())
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.hover_switch_menu(index, cx);
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.toggle_menu(index, cx);
+                    if this.open_menu_index().is_some() {
+                        window.focus(&click_focus, cx);
+                    }
+                }))
+                .into_any_element()
+        })
+        .collect()
+}
 
 #[derive(Clone, Copy)]
 struct MenuRenderCtx<'a> {
@@ -230,6 +337,11 @@ fn render_top_menu_row(
                         .flex_shrink_0()
                         .text_color(ctx.style.icon),
                 )
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.open_submenu(item_index, cx);
+                    }
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_submenu(item_index, cx);
                     cx.stop_propagation();
@@ -242,20 +354,32 @@ fn render_top_menu_row(
             checked,
             requirement,
             ..
-        } => render_action_row(
-            ActionRowSpec {
-                id: ("wb-menubar-item", menu_index * 100 + item_index),
-                selector: format!("wb-menubar-item-{menu_index}-{item_index}"),
-                label: label.clone(),
-                shortcut: shortcut.clone(),
-                checked: *checked,
-                enabled: requirement.is_satisfied_by(ctx.capabilities),
-            },
-            ctx,
-            cx.listener(move |this, _, window, cx| {
-                let _ = this.activate_item(menu_index, item_index, window, cx);
-            }),
-        ),
+        } => {
+            let row = render_action_row(
+                ActionRowSpec {
+                    id: ("wb-menubar-item", menu_index * 100 + item_index),
+                    selector: format!("wb-menubar-item-{menu_index}-{item_index}"),
+                    label: label.clone(),
+                    shortcut: shortcut.clone(),
+                    checked: *checked,
+                    enabled: requirement.is_satisfied_by(ctx.capabilities),
+                },
+                ctx,
+                cx.listener(move |this, _, window, cx| {
+                    let _ = this.activate_item(menu_index, item_index, window, cx);
+                }),
+            );
+            div()
+                .id(("wb-menubar-item-wrap", menu_index * 100 + item_index))
+                .w_full()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if *hovered && this.open_submenu_index().is_some() {
+                        this.close_submenu(cx);
+                    }
+                }))
+                .child(row)
+                .into_any_element()
+        }
     }
 }
 

@@ -59,7 +59,7 @@ pub fn render_status_bar(
                 "wb-status-workspace-search",
                 SEARCH_ICON,
                 SharedString::from(strings.workspace_tab_search.clone()),
-                false,
+                callbacks.workspace_search_active,
                 Some(on_search),
                 d.status_bar_height,
                 style,
@@ -227,16 +227,14 @@ pub fn render_status_bar(
             .as_ref()
             .map_or(mode_label.as_ref(), AsRef::as_ref);
         let mode_icon = icon_for_mode_label(raw_mode);
-        right_items.push(render_picker_button(PickerButtonSpec {
-            id: "wb-status-mode-switch",
-            label: mode_label,
-            icon_path: Some(mode_icon),
-            enabled: summary.mode_picker_enabled,
-            on_click: callbacks.on_open_mode_picker.clone(),
-            height: d.status_bar_height,
-            text_size: d.status_bar_text_size,
+        right_items.push(render_mode_icon_button(
+            mode_icon,
+            mode_label,
+            summary.mode_picker_enabled,
+            callbacks.on_open_mode_picker.clone(),
+            d.status_bar_height,
             style,
-        }));
+        ));
     }
 
     if config.show_document_sidebar_toggle {
@@ -284,17 +282,58 @@ pub fn render_status_bar(
     )
 }
 
-fn icon_for_mode_label(label: &str) -> &'static str {
-    let lower = label.to_ascii_lowercase();
-    if lower.contains("source") {
-        MODE_SOURCE_ICON
-    } else if lower.contains("split") {
+/// 映射当前视图模式文案（含中英文与结构化别名）到对应的 15px 极简图标路径。
+pub(crate) fn icon_for_mode_label(label: &str) -> &'static str {
+    let trimmed = label.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("split") || trimmed.contains("分屏") || trimmed.contains("源码与预览") {
         MODE_SPLIT_ICON
-    } else if lower.contains("preview") {
+    } else if lower.contains("source") || trimmed.contains("源码") {
+        MODE_SOURCE_ICON
+    } else if lower.contains("preview")
+        || lower.contains("image")
+        || trimmed.contains("预览")
+        || trimmed.contains("图片")
+    {
         MODE_PREVIEW_ICON
     } else {
         MODE_LIVE_ICON
     }
+}
+
+/// 渲染右下角原版极简 15px 图标正方形模式切换按钮（绝不在状态栏平铺模式文字）。
+///
+/// 单一模式文档（如光栅图片或大文件分页只读）呈静态单图标，不伪装成可展开下拉按钮。
+fn render_mode_icon_button(
+    icon_path: &'static str,
+    tooltip_label: SharedString,
+    interactive: bool,
+    on_click: Option<StatusBarActionCallback>,
+    height: f32,
+    style: StatusBarSurfaceStyle,
+) -> AnyElement {
+    let base = div()
+        .id("wb-status-mode-switch")
+        .debug_selector(|| "wb-status-mode-switch".to_owned())
+        .size(px(height))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0))
+        .tooltip(move |_window, cx| ui_tooltip(tooltip_label.clone(), cx))
+        .child(svg().path(icon_path).size(px(15.0)).text_color(style.icon));
+
+    if !interactive {
+        return base.into_any_element();
+    }
+
+    base.cursor_pointer()
+        .hover(move |this| this.bg(style.hover_bg))
+        .when_some(on_click, |this, handler| {
+            this.on_click(move |_, window, cx| handler(window, cx))
+        })
+        .into_any_element()
 }
 
 fn render_static_label(

@@ -248,9 +248,8 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
                     .with_quick_open(quick_open.clone());
                 slot.titlebar_config = TitleBarConfig {
                     enabled: true,
-                    app_name: "Gmark".into(),
+                    app_name: "GMark".into(),
                     show_window_controls: true,
-                    update_available_badge: false,
                 };
 
                 let doc = MockDocData::new(
@@ -284,27 +283,17 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
     let quick_open = quick_open_out.expect("quick open created");
     let mut visual_cx = gpui::VisualTestContext::from_window(window.into(), cx);
 
-    // 1. 验证 680x620 窄窗下标题栏与 Tab 几何布局无溢出、无双裁。
+    // 1. 验证 680x620 窄窗下极简标题栏（无居中标题/格式徽标/多余工具按钮，保留拖拽区与品牌词标）与 Tab 几何布局。
     visual_cx.update(|window, cx| window.draw(cx).clear(cx));
-    let caption_container = visual_cx
-        .debug_bounds("wb-titlebar-caption")
-        .expect("titlebar caption container bounds");
-    let caption_text = visual_cx
-        .debug_bounds("wb-titlebar-caption-text")
-        .expect("titlebar caption text bounds");
-    let badge = visual_cx
-        .debug_bounds("wb-titlebar-format-badge")
-        .expect("titlebar format badge bounds");
+    assert!(visual_cx.debug_bounds("wb-titlebar-drag").is_some());
+    assert!(visual_cx.debug_bounds("wb-menubar-brand").is_some());
+    assert!(visual_cx.debug_bounds("wb-titlebar-caption").is_none());
+    assert!(visual_cx.debug_bounds("wb-titlebar-format-badge").is_none());
     assert!(
-        caption_text.left() >= caption_container.left()
-            && caption_text.right() <= badge.left() + px(1.0)
-            && badge.right() <= caption_container.right() + px(1.0),
-        "narrow titlebar text ({caption_text:?}) and badge ({badge:?}) must stay inside container ({caption_container:?})"
-    );
-    assert!(
-        caption_text.size.height <= px(24.0),
-        "narrow titlebar caption must remain single line, got height {:?}",
-        caption_text.size.height
+        visual_cx.debug_bounds("wb-titlebar-quick-open").is_none()
+            && visual_cx.debug_bounds("wb-titlebar-command-palette").is_none()
+            && visual_cx.debug_bounds("wb-titlebar-doc-sidebar").is_none()
+            && visual_cx.debug_bounds("wb-titlebar-updates").is_none()
     );
 
     let tab_bounds = visual_cx.debug_bounds("ui-tab-0").expect("tab 0 bounds");

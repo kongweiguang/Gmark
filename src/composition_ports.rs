@@ -23,7 +23,7 @@ use gmark_workbench::chrome::{
 use gmark_workbench::workspace::{
     OutlineJumpHandler, OutlineSidebarState, OutlineToggleHandler, WorkspaceSidebarTab,
     WorkspaceSidebarView, WorkspaceTrashPort, WorkspaceTreeKind, WorkspaceTreeNode,
-    dispatch_outline_jump, render_outline_sidebar_panel,
+    dispatch_outline_jump, render_document_sidebar_panel,
 };
 use gmark_workbench::{ChromeSnapshot, TransientOverlayState, Workbench};
 use gpui::{
@@ -31,7 +31,6 @@ use gpui::{
     Styled as _, WeakEntity, Window, div,
 };
 
-use crate::i18n::I18nManager;
 use crate::net::update_v2::CheckOrigin;
 use crate::preferences::EditorSettings;
 use crate::updater::UpdateCoordinator;
@@ -123,10 +122,20 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         config.show_mode_switch = sb_settings.show_mode_switch;
 
         let mut callbacks = self.inner.status_bar_callbacks.clone();
-        callbacks.workspace_sidebar_open = self
+        let (ws_open, ws_search_active) = self
             .workspace_sidebar
             .upgrade()
-            .is_some_and(|sidebar| sidebar.read(cx).is_open());
+            .map(|sidebar| {
+                let view = sidebar.read(cx);
+                let open = view.is_open();
+                (
+                    open && view.active_tab() == WorkspaceSidebarTab::Files,
+                    open && view.active_tab() == WorkspaceSidebarTab::Search,
+                )
+            })
+            .unwrap_or((false, false));
+        callbacks.workspace_sidebar_open = ws_open;
+        callbacks.workspace_search_active = ws_search_active;
         callbacks.document_sidebar_open = self.document_sidebar_open.load(Ordering::Acquire);
 
         let status_bar = render_status_bar(snapshot, &config, &callbacks, cx);
@@ -167,11 +176,6 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
             state.prune_against(&snapshot.outline);
             state.clone()
         };
-        let title = cx
-            .try_global::<I18nManager>()
-            .map(|i18n| i18n.strings().workspace_tab_outline.clone())
-            .unwrap_or_else(|| "Outline".to_owned());
-
         let jump_wb = self.workbench.clone();
         let jump_state = Rc::clone(&self.outline_state);
         let on_jump: OutlineJumpHandler = Rc::new(move |entry, window, cx| {
@@ -189,10 +193,9 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
             let _ = toggle_wb.update(cx, |_, cx| cx.notify());
         });
 
-        Some(render_outline_sidebar_panel(
-            &snapshot.outline,
+        Some(render_document_sidebar_panel(
+            snapshot,
             &state_snapshot,
-            title,
             on_jump,
             Some(on_toggle),
             cx,
@@ -214,6 +217,10 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
 
     fn document_sidebar_open(&self) -> Option<bool> {
         Some(self.document_sidebar_open.load(Ordering::Acquire))
+    }
+
+    fn show_tab_bar_actions(&self, cx: &App) -> bool {
+        EditorSettings::show_tab_bar_actions(cx)
     }
 }
 
@@ -351,10 +358,7 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         quick_open,
         formats,
     } = inputs;
-    let quick_open_entity = quick_open.downgrade();
-    let quick_open_sidebar = weak_sidebar.clone();
-    let quick_open_formats = formats;
-    let palette_entity = command_palette.downgrade();
+    let _ = formats;
     let mut standard = StandardChromeSlot::for_workbench(weak_wb.clone())
         .with_menu_bar(menu_bar)
         .with_command_palette(command_palette)
@@ -364,42 +368,10 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         enabled: true,
         app_name: "GMark".into(),
         show_window_controls: cfg!(not(target_os = "macos")),
-        update_available_badge: false,
     };
 
-    let title_doc_wb = weak_wb.clone();
-    let title_doc_flag = Arc::clone(&doc_sidebar_open);
     let close_wb = weak_wb.clone();
     standard.titlebar_callbacks = TitleBarCallbacks {
-        on_open_quick_open: Some(Rc::new(move |window, cx| {
-            let sidebar = quick_open_sidebar.clone();
-            let formats = quick_open_formats.clone();
-            let entity = quick_open_entity.clone();
-            window.defer(cx, move |window, cx| {
-                let candidates = collect_quick_open_candidates(&sidebar, &formats, cx);
-                let _ = entity.update(cx, |view, cx| {
-                    let _ = view.open_with_candidates(candidates, window, cx);
-                });
-            });
-        })),
-        on_open_command_palette: Some(Rc::new(move |window, cx| {
-            let entity = palette_entity.clone();
-            window.defer(cx, move |window, cx| {
-                let _ = entity.update(cx, |view, cx| {
-                    let _ = view.open(window, cx);
-                });
-            });
-        })),
-        on_toggle_document_sidebar: Some(Rc::new(move |_window, cx| {
-            let prev = title_doc_flag.load(Ordering::Acquire);
-            title_doc_flag.store(!prev, Ordering::Release);
-            let _ = title_doc_wb.update(cx, |_, cx| cx.notify());
-        })),
-        on_check_updates: Some(Rc::new(move |_window, cx| {
-            if cx.try_global::<UpdateCoordinator>().is_some() {
-                UpdateCoordinator::check(CheckOrigin::Manual, cx);
-            }
-        })),
         on_minimize_window: Some(Rc::new(|window, _cx| window.minimize_window())),
         on_toggle_maximize_window: Some(Rc::new(|window, _cx| window.zoom_window())),
         on_close_window: Some(Rc::new(move |window, cx| {
@@ -414,7 +386,14 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     standard.status_bar_callbacks.on_toggle_workspace_sidebar =
         Some(Rc::new(move |_window, cx| {
             let _ = sb_ws_sidebar.update(cx, |sidebar, cx| {
-                sidebar.set_open(!sidebar.is_open(), cx);
+                if !sidebar.is_open() {
+                    sidebar.set_open(true, cx);
+                    sidebar.set_active_tab(WorkspaceSidebarTab::Files, cx);
+                } else if sidebar.active_tab() != WorkspaceSidebarTab::Files {
+                    sidebar.set_active_tab(WorkspaceSidebarTab::Files, cx);
+                } else {
+                    sidebar.set_open(false, cx);
+                }
             });
             let _ = sb_ws_wb.update(cx, |_, cx| cx.notify());
         }));
@@ -423,10 +402,14 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     let sb_search_wb = weak_wb.clone();
     standard.status_bar_callbacks.on_open_workspace_search = Some(Rc::new(move |window, cx| {
         let _ = sb_search_sidebar.update(cx, |sidebar, cx| {
-            sidebar.set_open(true, cx);
-            sidebar.set_active_tab(WorkspaceSidebarTab::Search, cx);
-            let focus = sidebar.search_input().focus_handle(cx);
-            window.focus(&focus, cx);
+            if sidebar.is_open() && sidebar.active_tab() == WorkspaceSidebarTab::Search {
+                sidebar.set_open(false, cx);
+            } else {
+                sidebar.set_open(true, cx);
+                sidebar.set_active_tab(WorkspaceSidebarTab::Search, cx);
+                let focus = sidebar.search_input().focus_handle(cx);
+                window.focus(&focus, cx);
+            }
         });
         let _ = sb_search_wb.update(cx, |_, cx| cx.notify());
     }));

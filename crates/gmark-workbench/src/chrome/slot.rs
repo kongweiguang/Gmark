@@ -9,11 +9,7 @@
 
 use std::rc::Rc;
 
-use gmark_ui::{
-    theme::{SurfaceKind, ThemeManager},
-    visual_preferences::VisualPreferencesManager,
-};
-use gpui::{prelude::FluentBuilder, *};
+use gpui::*;
 
 use crate::chrome::{
     ChromeSnapshot, WorkbenchChromeSlot,
@@ -26,12 +22,15 @@ use crate::chrome::{
     },
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
 };
-use crate::i18n::current_i18n;
 use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
+use crate::workspace::{
+    OutlineJumpHandler, OutlineSidebarState, dispatch_outline_jump, render_document_sidebar_panel,
+};
 
 /// 标准窗口级 Chrome 插槽：组合标题栏、菜单栏、底部状态栏、右侧文档大纲侧栏及专用全窗瞬态浮层视图。
 pub struct StandardChromeSlot {
+    pub workbench: Option<WeakEntity<Workbench>>,
     pub titlebar_config: TitleBarConfig,
     pub titlebar_callbacks: TitleBarCallbacks,
     pub menu_bar: Option<Entity<MenuBarView>>,
@@ -46,6 +45,7 @@ pub struct StandardChromeSlot {
 impl Default for StandardChromeSlot {
     fn default() -> Self {
         Self {
+            workbench: None,
             titlebar_config: TitleBarConfig::default(),
             titlebar_callbacks: TitleBarCallbacks::default(),
             menu_bar: None,
@@ -63,21 +63,40 @@ impl StandardChromeSlot {
     /// 创建绑定到指定 `Workbench` 的标准 Chrome 插槽，自动将状态栏模式/行尾选择器接入 `OverlayStack`。
     pub fn for_workbench(workbench: WeakEntity<Workbench>) -> Self {
         let mode_wb = workbench.clone();
-        let eol_wb = workbench;
+        let eol_wb = workbench.clone();
         let status_bar_callbacks = StatusBarCallbacks {
-            on_open_mode_picker: Some(Rc::new(move |_window, cx| {
+            on_open_mode_picker: Some(Rc::new(move |window, cx| {
                 let _ = mode_wb.update(cx, |wb, cx| {
-                    let _ = open_view_mode_picker(wb, cx);
+                    let already_open = matches!(
+                        wb.overlays().transient(),
+                        Some(TransientOverlayState::StatusPicker(picker))
+                            if picker.category.as_ref() == "view_mode"
+                    );
+                    if already_open {
+                        let _ = wb.dismiss_escape(window, cx);
+                    } else {
+                        let _ = open_view_mode_picker(wb, cx);
+                    }
                 });
             })),
-            on_open_line_ending_picker: Some(Rc::new(move |_window, cx| {
+            on_open_line_ending_picker: Some(Rc::new(move |window, cx| {
                 let _ = eol_wb.update(cx, |wb, cx| {
-                    let _ = open_line_ending_picker(wb, cx);
+                    let already_open = matches!(
+                        wb.overlays().transient(),
+                        Some(TransientOverlayState::StatusPicker(picker))
+                            if picker.category.as_ref() == "line_ending"
+                    );
+                    if already_open {
+                        let _ = wb.dismiss_escape(window, cx);
+                    } else {
+                        let _ = open_line_ending_picker(wb, cx);
+                    }
                 });
             })),
             ..StatusBarCallbacks::default()
         };
         Self {
+            workbench: Some(workbench),
             status_bar_callbacks,
             ..Self::default()
         }
@@ -114,7 +133,7 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
     fn render_titlebar(
         &self,
         snapshot: &ChromeSnapshot,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let menu_bar_el = self
@@ -126,6 +145,7 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
             &self.titlebar_config,
             &self.titlebar_callbacks,
             menu_bar_el,
+            window,
             cx,
         )
     }
@@ -153,88 +173,22 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
         if !self.document_sidebar_open {
             return None;
         }
-        let theme = cx.global::<ThemeManager>().current_arc();
-        let visual_prefs = VisualPreferencesManager::resolved_in(cx);
-        let strings = current_i18n(cx);
-        let wb = &theme.colors.workbench;
-        let material = wb.material(SurfaceKind::Navigation, visual_prefs);
-        let text_size = theme.dimensions.menu_text_size;
-        let entries = &snapshot.outline.entries;
-        let active_id = snapshot.outline.active_entry_id.as_ref();
-
-        Some(
-            div()
-                .id("wb-document-sidebar")
-                .debug_selector(|| "wb-document-sidebar".to_owned())
-                .w(px(self.document_sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .bg(material.background)
-                .border_l(px(1.0))
-                .border_color(material.border)
-                .child(
-                    div()
-                        .h(px(34.0))
-                        .px(px(12.0))
-                        .flex()
-                        .items_center()
-                        .border_b(px(1.0))
-                        .border_color(material.border)
-                        .text_size(px(text_size))
-                        .font_weight(theme.typography.dialog_title_weight.to_font_weight())
-                        .text_color(wb.text_primary)
-                        .child(strings.workspace_tab_outline.clone()),
-                )
-                .child(
-                    div()
-                        .id("wb-document-sidebar-entries")
-                        .debug_selector(|| "wb-document-sidebar-entries".to_owned())
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .p(px(8.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .when(entries.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .px(px(6.0))
-                                    .py(px(8.0))
-                                    .text_size(px(text_size))
-                                    .text_color(wb.text_tertiary)
-                                    .child(strings.document_sidebar_empty.clone()),
-                            )
-                        })
-                        .children(entries.iter().enumerate().map(|(index, entry)| {
-                            let indent = f32::from(entry.level.saturating_sub(1)) * 10.0;
-                            let is_active = active_id.is_some_and(|id| id == &entry.id);
-                            div()
-                                .id(("wb-outline-entry", index))
-                                .debug_selector(move || format!("wb-outline-entry-{index}"))
-                                .w_full()
-                                .pl(px(8.0 + indent))
-                                .pr(px(8.0))
-                                .py(px(5.0))
-                                .rounded(px(4.0))
-                                .bg(if is_active {
-                                    wb.accent_soft
-                                } else {
-                                    material.background.opacity(0.0)
-                                })
-                                .text_size(px(text_size))
-                                .text_color(if is_active {
-                                    wb.text_primary
-                                } else {
-                                    wb.text_secondary
-                                })
-                                .truncate()
-                                .child(entry.title.clone())
-                        })),
-                )
-                .into_any_element(),
-        )
+        let state = OutlineSidebarState {
+            is_open: true,
+            width: self.document_sidebar_width,
+            ..OutlineSidebarState::default()
+        };
+        let jump_wb = self.workbench.clone();
+        let on_jump: OutlineJumpHandler = Rc::new(move |entry, window, cx| {
+            if let Some(wb) = jump_wb.as_ref() {
+                let _ = wb.update(cx, |wb, cx| {
+                    let _ = dispatch_outline_jump(wb, &entry, window, cx);
+                });
+            }
+        });
+        Some(render_document_sidebar_panel(
+            snapshot, &state, on_jump, None, cx,
+        ))
     }
 
     fn render_transient_overlay(

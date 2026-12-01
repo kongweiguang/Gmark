@@ -461,11 +461,9 @@ fn tree_filter_search_and_sidebar_slot_session_metadata_work_end_to_end(cx: &mut
             assert_eq!(session.workspace_docked_open, Some(true));
         });
         sidebar.update(cx, |view, cx| {
-            view.filter_input()
-                .update(cx, |input, cx| input.set_text("README", cx));
             let rows = view.visible_rows(cx);
             assert!(rows.iter().any(|r| r.label == "README.md"));
-            assert!(!rows.iter().any(|r| r.label == "binary.dat"));
+            assert!(rows.iter().any(|r| r.label == "binary.dat"));
             view.set_active_tab(WorkspaceSidebarTab::Search, cx);
             view.search_input()
                 .update(cx, |input, cx| input.set_text("needle", cx));

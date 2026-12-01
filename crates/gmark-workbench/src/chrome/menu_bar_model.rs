@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use gmark_document_core::FormatId;
 use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
 
@@ -11,6 +12,8 @@ use crate::chrome::command_palette_catalog::{CommandCapabilityRequirement, Palet
 use crate::chrome::menu_bar_defaults::{
     build_edit_menu, build_file_menu, build_help_menu, build_recent_menu_items, build_view_menu,
 };
+use crate::chrome::menu_bar_format::build_format_top_level_menu;
+use crate::contracts::DocumentMenuContribution;
 
 /// 菜单条目模型：命令项、子菜单或分隔线。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,17 +54,29 @@ pub fn default_top_level_menus_localized(strings: &I18nStrings) -> Vec<TopLevelM
     default_top_level_menus_with_recent(strings, &[])
 }
 
-/// 按当前 `I18nStrings` 与最近文件列表构造完整应用自绘菜单定义。
+/// 按当前 `I18nStrings` 与最近文件列表构造完整应用自绘菜单定义（无焦点文档时附「文本」格式菜单）。
 #[must_use]
 pub fn default_top_level_menus_with_recent(
     strings: &I18nStrings,
     recent_files: &[PathBuf],
+) -> Vec<TopLevelMenu> {
+    default_top_level_menus_for_format(strings, recent_files, None, None)
+}
+
+/// 按焦点文档格式与可选插件菜单贡献构造完整顶栏一级菜单（文件 / 编辑 / 视图 / `<格式>` / 帮助）。
+#[must_use]
+pub fn default_top_level_menus_for_format(
+    strings: &I18nStrings,
+    recent_files: &[PathBuf],
+    format_id: Option<FormatId>,
+    custom_menu: Option<&DocumentMenuContribution>,
 ) -> Vec<TopLevelMenu> {
     let recent_items = build_recent_menu_items(strings, recent_files);
     vec![
         build_file_menu(strings, recent_items),
         build_edit_menu(strings),
         build_view_menu(strings),
+        build_format_top_level_menu(format_id, custom_menu, strings),
         build_help_menu(strings),
     ]
 }
