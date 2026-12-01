@@ -205,8 +205,11 @@ impl QuickOpenView {
         });
 
         self.candidates = candidates;
-        self.input
-            .update(cx, |input, cx| input.set_text_silent("", cx));
+        let prompt: SharedString = current_i18n(cx).quick_open_prompt.clone().into();
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(prompt, cx);
+            input.set_text_silent("", cx);
+        });
         self.filtered = filter_quick_open_candidates(&self.candidates, "");
         self.selected = 0;
 

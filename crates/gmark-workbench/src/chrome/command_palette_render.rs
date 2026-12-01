@@ -258,14 +258,18 @@ impl Render for CommandPaletteView {
                                                     .overflow_hidden()
                                                     .child(
                                                         div()
-                                                            .truncate()
+                                                            .overflow_hidden()
+                                                            .text_ellipsis()
+                                                            .line_clamp(1)
                                                             .text_size(px(t.dialog_body_size))
                                                             .text_color(fg)
                                                             .child(entry.descriptor.label.clone()),
                                                     )
                                                     .child(
                                                         div()
-                                                            .truncate()
+                                                            .overflow_hidden()
+                                                            .text_ellipsis()
+                                                            .line_clamp(1)
                                                             .text_size(
                                                                 px(t.dialog_body_size * 0.82),
                                                             )

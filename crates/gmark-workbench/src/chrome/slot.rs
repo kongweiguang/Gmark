@@ -17,7 +17,9 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::{
     ChromeSnapshot, WorkbenchChromeSlot,
+    command_palette::CommandPaletteView,
     menu_bar::MenuBarView,
+    quick_open::QuickOpenView,
     status_bar::{
         StatusBarCallbacks, StatusBarConfig, open_line_ending_picker, open_view_mode_picker,
         render_status_bar,
@@ -25,13 +27,16 @@ use crate::chrome::{
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
 };
 use crate::i18n::current_i18n;
+use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
 
-/// 标准窗口级 Chrome 插槽：组合标题栏、菜单栏、底部状态栏与可选右侧文档大纲侧栏。
+/// 标准窗口级 Chrome 插槽：组合标题栏、菜单栏、底部状态栏、右侧文档大纲侧栏及专用全窗瞬态浮层视图。
 pub struct StandardChromeSlot {
     pub titlebar_config: TitleBarConfig,
     pub titlebar_callbacks: TitleBarCallbacks,
     pub menu_bar: Option<Entity<MenuBarView>>,
+    pub command_palette: Option<Entity<CommandPaletteView>>,
+    pub quick_open: Option<Entity<QuickOpenView>>,
     pub status_bar_config: StatusBarConfig,
     pub status_bar_callbacks: StatusBarCallbacks,
     pub document_sidebar_open: bool,
@@ -44,6 +49,8 @@ impl Default for StandardChromeSlot {
             titlebar_config: TitleBarConfig::default(),
             titlebar_callbacks: TitleBarCallbacks::default(),
             menu_bar: None,
+            command_palette: None,
+            quick_open: None,
             status_bar_config: StatusBarConfig::default(),
             status_bar_callbacks: StatusBarCallbacks::default(),
             document_sidebar_open: false,
@@ -79,6 +86,18 @@ impl StandardChromeSlot {
     /// 绑定嵌入标题栏左侧的自绘菜单栏实体。
     pub fn with_menu_bar(mut self, menu_bar: Entity<MenuBarView>) -> Self {
         self.menu_bar = Some(menu_bar);
+        self
+    }
+
+    /// 绑定窗口级唯一命令面板视图，使其接管 `TransientOverlayState::CommandPalette` 的单点呈现。
+    pub fn with_command_palette(mut self, command_palette: Entity<CommandPaletteView>) -> Self {
+        self.command_palette = Some(command_palette);
+        self
+    }
+
+    /// 绑定窗口级唯一 QuickOpen 视图，使其接管 `TransientOverlayState::QuickOpen` 的单点呈现。
+    pub fn with_quick_open(mut self, quick_open: Entity<QuickOpenView>) -> Self {
+        self.quick_open = Some(quick_open);
         self
     }
 
@@ -218,6 +237,28 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
         )
     }
 
+    fn render_transient_overlay(
+        &self,
+        transient: &TransientOverlayState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let viewport = window.viewport_size();
+        match transient {
+            TransientOverlayState::CommandPalette(_) => self
+                .command_palette
+                .as_ref()
+                .filter(|view| view.read(cx).is_open())
+                .map(|view| render_full_window_overlay(viewport, view.clone().into_any_element())),
+            TransientOverlayState::QuickOpen(_) => self
+                .quick_open
+                .as_ref()
+                .filter(|view| view.read(cx).is_open())
+                .map(|view| render_full_window_overlay(viewport, view.clone().into_any_element())),
+            _ => None,
+        }
+    }
+
     fn document_sidebar_width(&self) -> Option<f32> {
         Some(self.document_sidebar_width)
     }
@@ -225,4 +266,19 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
     fn document_sidebar_open(&self) -> Option<bool> {
         Some(self.document_sidebar_open)
     }
+}
+
+/// 通过 `deferred(anchored()...)` 将专用全窗浮层置于所有窗格与侧栏弹出层之上（priority=80）。
+fn render_full_window_overlay(viewport: Size<Pixels>, child: AnyElement) -> AnyElement {
+    deferred(
+        anchored().position(point(px(0.0), px(0.0))).child(
+            div()
+                .relative()
+                .w(viewport.width)
+                .h(viewport.height)
+                .child(child),
+        ),
+    )
+    .with_priority(80)
+    .into_any_element()
 }

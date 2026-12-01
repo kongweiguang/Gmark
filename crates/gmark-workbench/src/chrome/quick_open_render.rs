@@ -234,7 +234,9 @@ impl Render for QuickOpenView {
                                                 div()
                                                     .flex_1()
                                                     .min_w(px(0.0))
-                                                    .truncate()
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .line_clamp(1)
                                                     .text_size(px(t.dialog_body_size))
                                                     .text_color(style.text_primary)
                                                     .child(item.relative_path.clone()),

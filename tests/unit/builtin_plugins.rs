@@ -126,76 +126,73 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         .update(|cx| DesktopComposition::window_slots(window_id, cx))
         .expect("window slots registered");
 
-    // 3. 挂载并打开真实 `CommandPaletteView`，断言命令列表基于焦点 Markdown 能力解析且非空。
+    // 3. 挂载并打开真实 `CommandPaletteView`，断言命令列表基于焦点 Markdown 能力解析且单实例无重影。
     let opened_palette = cx
         .update(|cx| {
-            window_handle.update(cx, |_wb, window, cx| {
+            window_handle.update(cx, |_, window, cx| {
                 DesktopComposition::open_command_palette_for_window(window_id, window, cx)
             })
         })
         .expect("update window for command palette");
-    assert!(opened_palette, "command palette should schedule open");
+    assert!(opened_palette);
     cx.run_until_parked();
-    cx.update(|cx| {
-        let palette = slots
-            .command_palette
-            .upgrade()
-            .expect("palette entity alive");
-        assert!(palette.read(cx).is_open());
-        assert!(
-            !palette.read(cx).resolved_commands().is_empty(),
-            "command palette must resolve real commands from focused item capabilities"
-        );
+    let mut vcx = gpui::VisualTestContext::from_window(window_handle.into(), cx);
+    vcx.update(|window, cx| {
+        window.draw(cx).clear();
+        let palette = slots.command_palette.upgrade().expect("palette alive");
+        assert!(palette.read(cx).is_open() && !palette.read(cx).resolved_commands().is_empty());
     });
+    assert!(vcx.debug_bounds("wb-command-palette-dialog").is_some());
+    assert!(vcx.debug_bounds("wb-transient-command-palette").is_none());
+    assert!(vcx.debug_bounds("wb-transient-layer").is_none());
+    drop(vcx);
     let _ = cx.update(|cx| {
-        window_handle.update(cx, |_wb, window, cx| {
+        window_handle.update(cx, |_, window, cx| {
             let palette = slots.command_palette.clone();
             window.defer(cx, move |window, cx| {
-                if let Some(palette) = palette.upgrade() {
-                    let _ = palette.update(cx, |view, cx| {
-                        view.execute_by_id("shell.split_right", window, cx)
-                    });
-                }
+                let _ =
+                    palette.update(cx, |v, cx| v.execute_by_id("shell.split_right", window, cx));
             });
         })
     });
     cx.run_until_parked();
     let pane_count = cx
-        .update(|cx| window_handle.update(cx, |wb, _window, _cx| wb.pane_tree().pane_count()))
+        .update(|cx| window_handle.update(cx, |wb, _, _| wb.pane_tree().pane_count()))
         .expect("read pane count after split");
-    assert_eq!(
-        pane_count, 2,
-        "command palette shell.split_right must split once (1 -> 2), never twice"
-    );
+    assert_eq!(pane_count, 2, "shell.split_right must split once (1 -> 2)");
 
-    // 4. 扫描工作区文件并打开真实 `QuickOpenView`，断言采集到工作区候选文件。
+    // 4. 扫描工作区文件并打开真实 `QuickOpenView`，断言采集到工作区候选文件且单实例无重影。
     let root_path = workspace_dir.path().to_path_buf();
     cx.update(|cx| {
-        let sidebar = slots.workspace_sidebar.upgrade().expect("sidebar alive");
-        sidebar
+        slots
+            .workspace_sidebar
+            .upgrade()
+            .expect("sidebar alive")
             .update(cx, |view, cx| view.scan_root_sync(root_path, cx))
             .expect("scan workspace root");
     });
     let opened_quick_open = cx
         .update(|cx| {
-            window_handle.update(cx, |_wb, window, cx| {
+            window_handle.update(cx, |_, window, cx| {
                 DesktopComposition::open_quick_open_for_window(window_id, window, cx)
             })
         })
         .expect("update window for quick open");
-    assert!(opened_quick_open, "quick open should schedule open");
+    assert!(opened_quick_open);
     cx.run_until_parked();
-    cx.update(|cx| {
+    let mut visual_cx = gpui::VisualTestContext::from_window(window_handle.into(), cx);
+    visual_cx.update(|window, cx| {
+        window.draw(cx).clear();
         let quick_open = slots.quick_open.upgrade().expect("quick open alive");
         assert!(quick_open.read(cx).is_open());
-        assert_eq!(quick_open.read(cx).filtered_candidates().len(), 1);
-        assert_eq!(
-            quick_open.read(cx).filtered_candidates()[0]
-                .display_name
-                .as_ref(),
-            "guide.md"
-        );
+        let candidates = quick_open.read(cx).filtered_candidates();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].display_name.as_ref(), "guide.md");
     });
+    assert!(visual_cx.debug_bounds("wb-quick-open-dialog").is_some());
+    assert!(visual_cx.debug_bounds("wb-transient-quick-open").is_none());
+    assert!(visual_cx.debug_bounds("wb-transient-layer").is_none());
+    drop(visual_cx);
     let _ = cx.update(|cx| {
         window_handle.update(cx, |wb, window, cx| {
             let _ = wb.dismiss_escape(window, cx);
