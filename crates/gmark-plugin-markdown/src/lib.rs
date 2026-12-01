@@ -15,19 +15,29 @@
 //! - [`view_state`]：进程级共享 [`MarkdownViewStateManager`]（折叠/列宽绝不回写 Markdown）；
 //! - [`assets`]：受限图像/SVG 解码与按 `(editor_scope, document_epoch, revision)` 隔离的 [`RenderAssetManager`]。
 
+pub mod accessibility;
 pub mod assets;
 pub mod blocks;
+pub mod find_replace;
+pub mod link_completion;
 pub mod markdown;
 pub mod math_edit;
 pub mod perf_bridge;
+pub mod plugin;
 pub mod projection;
 pub mod render;
 pub mod settings;
 pub mod source_mapping;
 pub mod table;
 pub mod tree;
+pub mod view;
 pub mod view_state;
 
+pub use accessibility::{
+    MarkdownAccessibilityContext, accessibility_math_command,
+    build_markdown_accessibility_snapshot, focus_math_grid_cell, from_block_math_page,
+    to_block_math_page,
+};
 pub use assets::{
     AssetEntry, AssetError, AssetKey, AssetLoadToken, AssetScopeGeneration, AssetState, AssetValue,
     RenderAssetManager, SharedRenderAssetManager, decode_local_image, decode_local_svg,
@@ -44,6 +54,17 @@ pub use blocks::{
     LineOperation, MathPalettePage, MermaidSvgExportRequest, MermaidViewMode, PastedImageSource,
     SLASH_COMMANDS, TRANSFORM_COMMANDS, TocRuntimeEntry, UndoCaptureKind, plan_line_operation,
     rendered_content_inset,
+};
+pub use find_replace::{
+    FindReplaceBarCallbacks, MarkdownFindMatch, MarkdownFindOptions, MarkdownFindState,
+    apply_replace_all, apply_replace_single, compute_find_matches, project_matches_to_lines,
+    render_find_replace_bar,
+};
+pub use link_completion::{
+    LINK_COMPLETE_COMMAND_PREFIX, WorkspaceLinkCandidate, WorkspaceLinkCompletionState,
+    WorkspaceMarkdownProvider, detect_workspace_link_trigger, format_completed_markdown_link,
+    parse_link_complete_command, rank_workspace_link_candidates, relative_markdown_path,
+    workspace_link_block_kind,
 };
 pub use markdown::footnote::{
     FootnoteDefinitionBinding, FootnoteReferenceLocation, FootnoteRegistry,
@@ -81,6 +102,9 @@ pub use markdown::toc::is_toc_marker;
 pub use math_edit::{
     MathDelimiter, MathEditSession, MathEditSessionError, MathSourceEdit, MathSourceSpan,
 };
+pub use plugin::{
+    MarkdownOpenOptions, MarkdownPaneItemHandle, MarkdownPluginFactory, builtin_markdown_descriptor,
+};
 pub use projection::{
     PreparedBlockNode, PreparedSplitProjection, ProjectionRegion, ProjectionRegionKind,
     parse_markdown_value, prepare_projection_nodes, prepare_projection_region,
@@ -112,6 +136,13 @@ pub use table::{TableCellBinding, TableCellRectangle, parse_tsv_matrix};
 pub use tree::{
     BlockLocation, DocumentTree, ResidentSourceRegionChange, ResidentSourceRegionPlan,
     VisibleBlock, VisibleTreeSnapshot,
+};
+pub use view::{
+    CrossBlockSelection, DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+    MarkdownNavigationEntry, MarkdownRecoveryCheckpointState, MarkdownView, MarkdownViewConfig,
+    MarkdownViewEvent, MarkdownViewMode, SharedMarkdownDocument, build_markdown_session_for_path,
+    clamp_split_ratio, events_include_body_change, markdown_encoding_label, markdown_format_id,
+    overlay_kind,
 };
 pub use view_state::{
     MarkdownTabIdentity, MarkdownViewState, MarkdownViewStateManager, SharedMarkdownViewState,
