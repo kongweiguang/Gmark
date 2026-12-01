@@ -482,9 +482,13 @@ pub struct I18nStrings {
     pub preferences_status_bar_show_cursor_position: String,
     pub preferences_status_bar_show_sidebar_toggle: String,
     pub preferences_status_bar_show_mode_switch: String,
+    /// Extended localized strings for shell menus, modals, and update panel.
+    #[serde(flatten)]
+    pub shell: ShellStrings,
 }
 
 mod parts;
 
 pub use gmark_i18n::{LanguageCatalogEntry, language_id_for_locale_preferences};
 pub use parts::catalog::I18nManager;
+pub use parts::shell::ShellStrings;
