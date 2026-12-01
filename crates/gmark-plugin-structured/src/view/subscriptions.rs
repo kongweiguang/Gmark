@@ -105,6 +105,7 @@ pub(super) fn wire_subscriptions(
                     TextInputEvent::Cancelled => {
                         if let StructuredDomain::Tabular(t) = &mut this.domain {
                             t.cancel_cell_edit();
+                            this.pending_focus_restore = true;
                             cx.notify();
                         }
                     }
@@ -147,6 +148,7 @@ pub(super) fn wire_subscriptions(
                         TextInputEvent::Cancelled => {
                             if let StructuredDomain::JsonLines(j) = &mut this.domain {
                                 j.cancel_record_edit();
+                                this.pending_focus_restore = true;
                                 cx.notify();
                             }
                         }

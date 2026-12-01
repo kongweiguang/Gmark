@@ -188,7 +188,8 @@ fn render_card(
                 .border_b_1()
                 .border_color(palette.card_border)
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
                     this.select_json_graph_item(node_id_click.clone(), cx);
                 }))
                 .child(

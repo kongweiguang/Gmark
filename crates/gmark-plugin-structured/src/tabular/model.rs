@@ -260,6 +260,21 @@ impl TabularModel {
         self.recompute_display_rows();
     }
 
+    /// Explicitly sets single-column sort direction and refreshes displayed row ordering.
+    pub fn set_sort(&mut self, column: usize, direction: SortDirection) {
+        if column >= self.column_count() {
+            return;
+        }
+        self.sort = Some(ColumnSort { column, direction });
+        self.recompute_display_rows();
+    }
+
+    /// Restores a previously recorded sort state (used when double-clicking a header to edit).
+    pub fn restore_sort(&mut self, sort: Option<ColumnSort>) {
+        self.sort = sort;
+        self.recompute_display_rows();
+    }
+
     /// Cycles column sort state (`None -> Ascending -> Descending -> None`).
     pub fn toggle_sort(&mut self, column: usize) {
         if column >= self.column_count() {

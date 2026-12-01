@@ -7,14 +7,21 @@
 
 mod actions;
 mod commands;
+mod context_menu;
 mod editing;
 mod io;
 mod panels;
 mod render;
 mod scrollbars;
 mod search;
+mod settings;
 mod state;
 mod tools;
+
+pub use context_menu::{
+    SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
+};
+pub use settings::SourceEditorSettings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -23,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
-use gmark_application::DocumentService;
+use gmark_application::{DocumentService, EditorSettingsState};
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection, TextEncoding};
 use gmark_document_runtime::DocumentEventSubscription;
@@ -53,6 +60,7 @@ pub struct SourceSurfaceConfig {
     pub soft_wrap: bool,
     pub show_line_endings: bool,
     pub embedded_in_split: bool,
+    pub editor_settings: Option<EditorSettingsState>,
     pub event_sink: Option<PaneItemEventSink>,
 }
 
@@ -66,6 +74,7 @@ impl Default for SourceSurfaceConfig {
             soft_wrap: false,
             show_line_endings: false,
             embedded_in_split: false,
+            editor_settings: None,
             event_sink: None,
         }
     }
@@ -115,6 +124,7 @@ pub struct SourceSurfaceView {
     pub(super) highlight: SourceHighlightState,
     pub(super) fold_projection: FoldProjectionIndex,
     pub(super) fold_parser: Arc<Mutex<IncrementalFoldParser>>,
+    pub(super) editor_settings: EditorSettingsState,
     pub(super) folding_enabled: bool,
     pub(super) fold_snapshot_revision: Option<u64>,
     pub(super) fold_window: Option<Range<usize>>,
@@ -271,6 +281,15 @@ impl SourceSurfaceView {
             this.sync_localized_placeholders(cx);
             cx.notify();
         });
+        let sub_settings = cx.observe_global::<SourceEditorSettings>(|this, cx| {
+            if let Some(settings) = cx.try_global::<SourceEditorSettings>().map(|g| g.0.clone()) {
+                this.set_editor_settings(settings, cx);
+            }
+        });
+
+        let editor_settings =
+            settings::resolve_initial_editor_settings(config.editor_settings, config.folding_enabled, cx);
+        let effective_folding = editor_settings.code_folding;
 
         let line_count = document.line_count().min(usize::MAX as u64) as usize;
         let mut fold_projection = FoldProjectionIndex::default();
@@ -310,7 +329,8 @@ impl SourceSurfaceView {
             highlight: SourceHighlightState::new(),
             fold_projection,
             fold_parser: Arc::new(Mutex::new(IncrementalFoldParser::default())),
-            folding_enabled: config.folding_enabled,
+            editor_settings,
+            folding_enabled: effective_folding,
             fold_snapshot_revision: None,
             fold_window: None,
             fold_generation: 0,
@@ -337,7 +357,7 @@ impl SourceSurfaceView {
             go_to_is_byte: false,
             go_to_input,
             go_to_error: None,
-            _input_subscriptions: vec![sub_search, sub_replace, sub_goto, sub_i18n],
+            _input_subscriptions: vec![sub_search, sub_replace, sub_goto, sub_i18n, sub_settings],
             encoding_read_only_locked: encoding_locked,
             saving: false,
             reloading: false,

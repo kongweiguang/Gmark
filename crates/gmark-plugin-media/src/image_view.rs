@@ -10,7 +10,7 @@ mod canvas;
 mod commands;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_ui::theme::{Theme, ThemeManager};
@@ -22,7 +22,9 @@ use crate::i18n::current_strings;
 use crate::image_decode::{
     ImagePreviewAssetLoader, ImagePreviewTileLoader, ImagePreviewTileSource,
 };
-use crate::image_toolbar::{ZoomToolbarProps, render_zoom_toolbar};
+use crate::image_toolbar::{
+    ZoomToolbarProps, render_viewport_bounds_probe, render_zoom_toolbar,
+};
 use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
 use crate::zoom::{
     AnchoredZoomParams, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction,
@@ -49,6 +51,7 @@ pub struct ImagePreviewView {
     deleted_from_disk: bool,
     last_fit_scale: f32,
     last_actual_scale: f32,
+    observed_viewport: Arc<Mutex<Option<(f32, f32)>>>,
 }
 
 impl ImagePreviewView {
@@ -95,6 +98,7 @@ impl ImagePreviewView {
             deleted_from_disk: false,
             last_fit_scale: 1.0,
             last_actual_scale: sanitize_zoom(restored.zoom),
+            observed_viewport: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -284,9 +288,16 @@ impl ImagePreviewView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(next_zoom) = media_zoom_for_key(self.zoom, event.keystroke.key.as_str()) {
+        if event.keystroke.modifiers.alt {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        if let Some(next_zoom) = media_zoom_for_key(self.zoom, key) {
             self.zoom = next_zoom;
             self.last_actual_scale = self.last_fit_scale * self.zoom;
+            if key == "0" {
+                self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+            }
             cx.notify();
             cx.stop_propagation();
         }
@@ -334,17 +345,28 @@ impl Render for ImagePreviewView {
         self.last_has_transparency = Some(asset.has_transparency);
         self.tracked_tile_ids = asset.tile_source_ids();
 
+        let probed_viewport = self
+            .observed_viewport
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .filter(|(w, h)| *w > 1.0 && *h > 1.0);
         let viewport = self.scroll_handle.bounds().size;
         let fallback_viewport = window.viewport_size();
-        let viewport_width = if viewport.width > px(1.0) {
-            f32::from(viewport.width)
+        let (viewport_width, viewport_height) = if let Some((w, h)) = probed_viewport {
+            (w, h)
         } else {
-            f32::from(fallback_viewport.width)
-        };
-        let viewport_height = if viewport.height > px(1.0) {
-            f32::from(viewport.height)
-        } else {
-            (f32::from(fallback_viewport.height) - MEDIA_TOOLBAR_SAFE_HEIGHT).max(1.0)
+            let w = if viewport.width > px(1.0) {
+                f32::from(viewport.width)
+            } else {
+                f32::from(fallback_viewport.width)
+            };
+            let h = if viewport.height > px(1.0) {
+                f32::from(viewport.height)
+            } else {
+                (f32::from(fallback_viewport.height) - MEDIA_TOOLBAR_SAFE_HEIGHT).max(1.0)
+            };
+            (w, h)
         };
         let fit_height = should_fit_image_height(asset.width, asset.height);
         let layout = compute_fit_stage_layout(
@@ -396,6 +418,9 @@ impl Render for ImagePreviewView {
             cx,
         );
 
+        let bounds_probe =
+            render_viewport_bounds_probe(Arc::clone(&self.observed_viewport), cx.weak_entity());
+
         div()
             .id("image-preview")
             .debug_selector(|| "image-preview".to_owned())
@@ -407,30 +432,43 @@ impl Render for ImagePreviewView {
             .bg(theme.colors.editor_background)
             .tab_index(0)
             .track_focus(&self.focus_handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                }),
+            )
             .on_key_down(cx.listener(Self::on_key_down))
             .child(toolbar)
             .child(
                 div()
-                    .id("image-preview-scroll")
-                    .debug_selector(|| "image-preview-scroll".to_owned())
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .overflow_scroll()
-                    .track_scroll(&self.scroll_handle)
-                    .scrollbar_width(px(theme.dimensions.scrollbar_width))
-                    .on_scroll(cx.listener(Self::on_scroll_wheel))
+                    .overflow_hidden()
+                    .child(bounds_probe)
                     .child(
                         div()
-                            .id("image-preview-viewport")
-                            .debug_selector(|| "image-preview-viewport".to_owned())
-                            .w_full()
-                            .min_h_full()
-                            .p(px(MEDIA_PREVIEW_PADDING))
-                            .flex()
-                            .items_start()
-                            .when(layout.center_canvas, |this| this.justify_center())
-                            .child(canvas),
+                            .id("image-preview-scroll")
+                            .debug_selector(|| "image-preview-scroll".to_owned())
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll_handle)
+                            .scrollbar_width(px(theme.dimensions.scrollbar_width))
+                            .on_scroll(cx.listener(Self::on_scroll_wheel))
+                            .child(
+                                div()
+                                    .id("image-preview-viewport")
+                                    .debug_selector(|| "image-preview-viewport".to_owned())
+                                    .w_full()
+                                    .min_h_full()
+                                    .p(px(MEDIA_PREVIEW_PADDING))
+                                    .flex()
+                                    .items_start()
+                                    .when(layout.center_canvas, |this| this.justify_center())
+                                    .child(canvas),
+                            ),
                     ),
             )
             .into_any_element()

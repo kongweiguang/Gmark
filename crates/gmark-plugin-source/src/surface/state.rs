@@ -14,9 +14,7 @@ use gmark_ui::accessibility::{
     PaneAccessibilitySnapshot,
 };
 use gmark_ui::text::SourceLine;
-use gmark_workbench::{
-    DetachGuard, DocumentCommand, StatusBarContribution, ToolbarContribution,
-};
+use gmark_workbench::{DetachGuard, DocumentCommand, StatusBarContribution};
 use gpui::{App, Context, Entity, SharedString, Window, point, px};
 
 use crate::folding::FoldProjectionIndex;
@@ -25,6 +23,11 @@ use crate::shared_doc::SharedSourceDocument;
 use crate::window::text_encoding_label;
 
 use super::SourceSurfaceView;
+
+/// Maximum byte span read synchronously to compute exact UTF-8 character count for the status bar.
+const MAX_SELECTION_CHAR_COUNT_BYTES: u64 = 256 * 1024;
+/// Maximum byte span returned by [`SourceSurfaceView::selected_text_snapshot`].
+const MAX_SELECTED_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 
 impl SourceSurfaceView {
     /// Returns the shared document handle wrapper (for Split embedding and tests).
@@ -340,13 +343,46 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
+    /// Returns the currently selected text snapshot for `ExportSelection`, or `None` when empty.
+    #[must_use]
+    pub fn selected_text_snapshot(&self, _cx: &App) -> Option<String> {
+        let range = self.document.selection().range();
+        if range.is_empty() {
+            return None;
+        }
+        let byte_len = range.end.saturating_sub(range.start);
+        let clamped_end = range
+            .start
+            .saturating_add(byte_len.min(MAX_SELECTED_SNAPSHOT_BYTES));
+        let bytes = self.document.read_range(range.start..clamped_end).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Counts selected Unicode scalar values (characters) rather than raw UTF-8 byte deltas.
+    #[must_use]
+    fn selection_char_count(&self) -> Option<usize> {
+        let sel_range = self.document.selection().range();
+        if sel_range.is_empty() {
+            return None;
+        }
+        let byte_len = sel_range.end.saturating_sub(sel_range.start);
+        if byte_len <= MAX_SELECTION_CHAR_COUNT_BYTES
+            && let Ok(bytes) = self.document.read_range(sel_range)
+        {
+            let count = match std::str::from_utf8(&bytes) {
+                Ok(text) => text.chars().count(),
+                Err(_) => String::from_utf8_lossy(&bytes).chars().count(),
+            };
+            return Some(count);
+        }
+        Some(byte_len.min(usize::MAX as u64) as usize)
+    }
+
     /// Builds bottom status-bar metadata for the focused pane.
     #[must_use]
     pub fn status_bar_contribution(&self) -> StatusBarContribution {
         let (line, col) = self.cursor_line_and_column();
-        let sel_range = self.document.selection().range();
-        let selection_chars = (!sel_range.is_empty())
-            .then_some(sel_range.end.saturating_sub(sel_range.start) as usize);
+        let selection_chars = self.selection_char_count();
         let mode_label = if self.is_paged() {
             "Paged Source"
         } else {
@@ -365,12 +401,6 @@ impl SourceSurfaceView {
             read_only: self.is_read_only(),
             custom_segments: Vec::new(),
         }
-    }
-
-    /// Builds declarative toolbar items for source views.
-    #[must_use]
-    pub fn toolbar_contribution(&self) -> ToolbarContribution {
-        ToolbarContribution::default()
     }
 
     /// Generates a bounded platform-independent accessibility snapshot.

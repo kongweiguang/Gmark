@@ -74,6 +74,12 @@ impl StructuredPaneItemHandle {
         &self.surface
     }
 
+    /// Returns the currently selected text snapshot for `ExportSelection`, or `None` when empty.
+    #[must_use]
+    pub fn selected_text_snapshot(&self, cx: &App) -> Option<String> {
+        self.surface.read(cx).selected_text_snapshot(cx)
+    }
+
     /// Converts this handle into a type-erased `AnyPaneItem`.
     #[must_use]
     pub fn into_any(self) -> AnyPaneItem {
@@ -248,8 +254,8 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         self.surface.read(cx).status_bar_contribution(cx)
     }
 
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.surface.read(cx).toolbar_contribution(cx)
+    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
+        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

@@ -1,11 +1,10 @@
 // @author kongweiguang
 
-//! Status bar, toolbar, and accessibility snapshot builders for [`MediaPaneItemHandle`].
+//! Status bar, document info, and accessibility snapshot builders for [`MediaPaneItemHandle`].
 
 use gmark_ui::accessibility::{AccessibilityMode, PaneAccessibilitySnapshot};
 use gmark_workbench::{
-    DocumentCommand, OutlineContribution, OutlineEntryContribution, StatusBarContribution,
-    StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
+    OutlineContribution, OutlineEntryContribution, StatusBarContribution, StatusBarSegment,
 };
 use gpui::{App, SharedString};
 
@@ -80,51 +79,6 @@ pub(super) fn build_status_bar_contribution(
                 ..StatusBarContribution::default()
             }
         }
-    }
-}
-
-/// Builds the declarative, locale-aware toolbar contribution for any media pane item.
-pub(super) fn build_toolbar_contribution(
-    kind: &MediaPaneItemKind,
-    cx: &App,
-) -> ToolbarContribution {
-    let strings = MediaStrings::for_app(cx);
-    match kind {
-        MediaPaneItemKind::Image(_) => ToolbarContribution {
-            items: zoom_toolbar_contributions(&strings),
-        },
-        MediaPaneItemKind::Svg(_) => {
-            let mut items = zoom_toolbar_contributions(&strings);
-            items.push(ToolbarItemContribution {
-                id: "svg-switch-source".into(),
-                label: strings.source_label(),
-                icon: Some("icon/ui/source.svg".into()),
-                command: DocumentCommand::SetViewMode("source".to_owned()),
-                active: false,
-                disabled: false,
-            });
-            ToolbarContribution { items }
-        }
-        MediaPaneItemKind::OpenFailure(_) => ToolbarContribution {
-            items: vec![
-                ToolbarItemContribution {
-                    id: "open-failure-retry".into(),
-                    label: strings.retry_label(),
-                    icon: Some("icon/ui/refresh.svg".into()),
-                    command: DocumentCommand::Custom("media.retry".to_owned()),
-                    active: false,
-                    disabled: false,
-                },
-                ToolbarItemContribution {
-                    id: "open-failure-close".into(),
-                    label: strings.close_label(),
-                    icon: Some("icon/ui/close.svg".into()),
-                    command: DocumentCommand::Custom("media.close".to_owned()),
-                    active: false,
-                    disabled: false,
-                },
-            ],
-        },
     }
 }
 
@@ -285,41 +239,4 @@ fn deleted_status_segment(strings: &MediaStrings) -> StatusBarSegment {
         label: strings.file_deleted_badge(),
         tooltip: Some(strings.file_deleted_tooltip()),
     }
-}
-
-fn zoom_toolbar_contributions(strings: &MediaStrings) -> Vec<ToolbarItemContribution> {
-    vec![
-        ToolbarItemContribution {
-            id: "media-zoom-out".into(),
-            label: strings.zoom_out_label(),
-            icon: Some("icon/ui/minus.svg".into()),
-            command: DocumentCommand::Custom("media.zoom_out".to_owned()),
-            active: false,
-            disabled: false,
-        },
-        ToolbarItemContribution {
-            id: "media-actual-size".into(),
-            label: "100%".into(),
-            icon: None,
-            command: DocumentCommand::Custom("media.actual_size".to_owned()),
-            active: false,
-            disabled: false,
-        },
-        ToolbarItemContribution {
-            id: "media-zoom-in".into(),
-            label: strings.zoom_in_label(),
-            icon: Some("icon/ui/plus.svg".into()),
-            command: DocumentCommand::Custom("media.zoom_in".to_owned()),
-            active: false,
-            disabled: false,
-        },
-        ToolbarItemContribution {
-            id: "media-fit-width".into(),
-            label: strings.fit_label(),
-            icon: Some("icon/ui/expand.svg".into()),
-            command: DocumentCommand::Custom("media.fit_width".to_owned()),
-            active: false,
-            disabled: false,
-        },
-    ]
 }

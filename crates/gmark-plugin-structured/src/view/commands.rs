@@ -154,6 +154,11 @@ impl StructuredSurfaceView {
             self.jump_to_workspace_line(one_based_line, window, cx);
             return CommandDispatchResult::Handled;
         }
+        if let DocumentCommand::Custom(raw) = &cmd
+            && let Some(result) = self.try_dispatch_context_menu_command(raw, window, cx)
+        {
+            return result;
+        }
         let is_workspace_or_doc_sync = parse_path_renamed_command(&cmd).is_some()
             || parse_path_deleted_command(&cmd).is_some()
             || matches!(

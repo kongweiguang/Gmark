@@ -8,8 +8,10 @@
 
 mod actions;
 mod commands;
+mod context_menu;
 mod contributions;
 mod inspector;
+mod keyboard;
 mod render;
 mod subscriptions;
 
@@ -165,6 +167,8 @@ pub struct StructuredSurfaceView {
     pub(crate) inspector_open: bool,
     pub(crate) document_epoch: u64,
     pub(crate) last_projected_revision: Option<u64>,
+    pub(crate) event_sink: Option<PaneItemEventSink>,
+    pub(crate) pending_focus_restore: bool,
     pub(crate) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -291,6 +295,8 @@ impl StructuredSurfaceView {
             inspector_open: false,
             document_epoch: 1,
             last_projected_revision: None,
+            event_sink: config.event_sink,
+            pending_focus_restore: false,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };

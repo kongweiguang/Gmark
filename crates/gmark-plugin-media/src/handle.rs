@@ -31,7 +31,6 @@ use crate::svg_view::SvgPreviewView;
 
 use chrome::{
     build_accessibility_snapshot, build_outline_contribution, build_status_bar_contribution,
-    build_toolbar_contribution,
 };
 use commands::dispatch_media_command;
 
@@ -362,8 +361,8 @@ impl PaneItemHandle for MediaPaneItemHandle {
         build_status_bar_contribution(&self.kind, cx)
     }
 
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        build_toolbar_contribution(&self.kind, cx)
+    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
+        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

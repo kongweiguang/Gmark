@@ -3,14 +3,12 @@
 //! Real `DerivedProjectionProvider` implementations for structured formats (BUG-10 fix).
 //!
 //! Replaces the legacy single-`SourceLocator` placeholder shell with real format-aware
-//! projection snapshots for JSON Graph, JSON Lines, Delimited CSV/TSV tables, and Markdown GFM
-//! tables. Every provider reads strictly from immutable `DocumentSnapshot`s without GPUI or
-//! storage-engine coupling.
+//! projection snapshots for JSON Graph, JSON Lines, and Delimited CSV/TSV tables. Every provider
+//! reads strictly from immutable `DocumentSnapshot`s without GPUI or storage-engine coupling.
 
 mod delimited;
 mod json_graph;
 mod json_lines;
-mod markdown_tables;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -26,15 +24,11 @@ pub use json_lines::{
     DEFAULT_JSON_LINES_ITEM_LIMIT, JsonLinesProjectionProvider, JsonLinesProjectionSnapshot,
     JsonLinesRecordProjection, JsonLinesValueKind,
 };
-pub use markdown_tables::{
-    DEFAULT_MARKDOWN_TABLES_ITEM_LIMIT, MarkdownTableProjection, MarkdownTableRowProjection,
-    MarkdownTablesProjectionProvider, MarkdownTablesProjectionSnapshot,
-};
 
 /// Upper bound for bounded snapshot reads inside derived projection builders (16 MiB).
 pub(crate) const MAX_PROJECTION_READ_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Registers all four real structured `DerivedProjectionProvider`s into `registry`.
+/// Registers all three real structured `DerivedProjectionProvider`s into `registry`.
 ///
 /// `delimiter` configures the default separator for `DelimitedTableProjectionProvider` (`b','`
 /// for CSV or `b'\t'` for TSV).
@@ -46,7 +40,6 @@ pub fn register_structured_projections(
     let _ = registry.register(Arc::new(JsonGraphProjectionProvider::new(focused_roots)));
     let _ = registry.register(Arc::new(JsonLinesProjectionProvider::new()));
     let _ = registry.register(Arc::new(DelimitedTableProjectionProvider::new(delimiter)));
-    let _ = registry.register(Arc::new(MarkdownTablesProjectionProvider::new()));
 }
 
 /// Validates cancellation, revision match, and root byte range before building a projection.

@@ -13,7 +13,7 @@ mod render;
 mod sync;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_runtime::{DocumentId, DocumentLease};
@@ -29,7 +29,6 @@ use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
 use crate::zoom::{
     AnchoredZoomParams, MediaZoomAction, compute_fit_stage_layout,
     media_offset_after_anchored_zoom, media_zoom_after_wheel, media_zoom_for_action,
-    media_zoom_for_key,
 };
 
 /// Standalone SVG source snapshot `(bytes_or_error, revision)` cloned during `fork_view`.
@@ -68,6 +67,7 @@ pub struct SvgPreviewView {
     pub(super) deleted_from_disk: bool,
     pub(super) last_fit_scale: f32,
     pub(super) last_actual_scale: f32,
+    pub(super) observed_viewport: Arc<Mutex<Option<(f32, f32)>>>,
     pub(super) last_notified_status: Option<(Option<(u32, u32)>, i32)>,
     source_switch_requested_count: usize,
 }
@@ -167,6 +167,7 @@ impl SvgPreviewView {
             deleted_from_disk: false,
             last_fit_scale: 1.0,
             last_actual_scale: sanitize_zoom(restored.zoom),
+            observed_viewport: Arc::new(Mutex::new(None)),
             last_notified_status: None,
             source_switch_requested_count: 0,
         }
@@ -472,20 +473,6 @@ impl SvgPreviewView {
             cx.notify();
         }
         cx.stop_propagation();
-    }
-
-    pub(super) fn on_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(next_zoom) = media_zoom_for_key(self.zoom, event.keystroke.key.as_str()) {
-            self.zoom = next_zoom;
-            self.last_actual_scale = self.last_fit_scale * self.zoom;
-            cx.notify();
-            cx.stop_propagation();
-        }
     }
 }
 

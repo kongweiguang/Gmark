@@ -1,0 +1,200 @@
+// @author kongweiguang
+
+//! Right-click context menu builder and overlay request emitter for [`SourceSurfaceView`].
+//!
+//! Emits declarative `OverlayRequest::OpenContextMenu` payloads through `PaneItemEventSink`
+//! so `Workbench` renders and positions the popup menu without coupling `gmark-plugin-source`
+//! to shell overlay internals.
+
+use gmark_source_tools::SourceLanguage;
+use gmark_workbench::{DocumentCommand, OverlayMenuEntry, OverlayRequest, PaneItemEvent};
+use gpui::{App, Context, Pixels, Point, SharedString, Window};
+
+use crate::i18n;
+
+use super::SourceSurfaceView;
+
+/// Custom command ID for cutting the active source selection via context menu.
+pub const SOURCE_CUT_COMMAND: &str = "source:cut";
+/// Custom command ID for copying the active source selection via context menu.
+pub const SOURCE_COPY_COMMAND: &str = "source:copy";
+/// Custom command ID for pasting clipboard text at the source caret/selection via context menu.
+pub const SOURCE_PASTE_COMMAND: &str = "source:paste";
+/// Custom command ID for selecting the entire source document via context menu.
+pub const SOURCE_SELECT_ALL_COMMAND: &str = "source:select_all";
+
+impl SourceSurfaceView {
+    /// Builds the localized context-menu entries reflecting current selection, read-only,
+    /// formatting, and code-folding availability.
+    #[must_use]
+    pub fn build_context_menu_entries(&self, cx: &App) -> Vec<OverlayMenuEntry> {
+        let zh = i18n::is_chinese(cx);
+        let read_only = self.is_read_only();
+        let has_selection = !self.document.selection().range().is_empty();
+        let supports_builtin_format = matches!(
+            self.source_language,
+            SourceLanguage::Json | SourceLanguage::JsonLines
+        );
+        let can_format = !read_only && !self.is_paged() && supports_builtin_format;
+
+        let fold_entry = self.build_fold_context_entry(zh);
+
+        vec![
+            OverlayMenuEntry {
+                id: "source-ctx-undo".into(),
+                label: SharedString::from(if zh { "撤销" } else { "Undo" }),
+                shortcut: Some("Ctrl+Z".into()),
+                disabled: read_only,
+                danger: false,
+                command: Some(DocumentCommand::Undo),
+            },
+            OverlayMenuEntry {
+                id: "source-ctx-redo".into(),
+                label: SharedString::from(if zh { "重做" } else { "Redo" }),
+                shortcut: Some("Ctrl+Y".into()),
+                disabled: read_only,
+                danger: false,
+                command: Some(DocumentCommand::Redo),
+            },
+            OverlayMenuEntry {
+                id: "source-ctx-cut".into(),
+                label: SharedString::from(if zh { "剪切" } else { "Cut" }),
+                shortcut: Some("Ctrl+X".into()),
+                disabled: read_only || !has_selection,
+                danger: false,
+                command: Some(DocumentCommand::Custom(SOURCE_CUT_COMMAND.to_owned())),
+            },
+            OverlayMenuEntry {
+                id: "source-ctx-copy".into(),
+                label: SharedString::from(if zh { "复制" } else { "Copy" }),
+                shortcut: Some("Ctrl+C".into()),
+                disabled: !has_selection,
+                danger: false,
+                command: Some(DocumentCommand::Custom(SOURCE_COPY_COMMAND.to_owned())),
+            },
+            OverlayMenuEntry {
+                id: "source-ctx-paste".into(),
+                label: SharedString::from(if zh { "粘贴" } else { "Paste" }),
+                shortcut: Some("Ctrl+V".into()),
+                disabled: read_only,
+                danger: false,
+                command: Some(DocumentCommand::Custom(SOURCE_PASTE_COMMAND.to_owned())),
+            },
+            OverlayMenuEntry {
+                id: "source-ctx-select-all".into(),
+                label: SharedString::from(if zh { "全选" } else { "Select All" }),
+                shortcut: Some("Ctrl+A".into()),
+                disabled: false,
+                danger: false,
+                command: Some(DocumentCommand::Custom(
+                    SOURCE_SELECT_ALL_COMMAND.to_owned(),
+                )),
+            },
+            OverlayMenuEntry {
+                id: "source-ctx-format-document".into(),
+                label: SharedString::from(if zh {
+                    "格式化文档"
+                } else {
+                    "Format Document"
+                }),
+                shortcut: Some("Shift+Alt+F".into()),
+                disabled: !can_format,
+                danger: false,
+                command: Some(DocumentCommand::FormatDocument),
+            },
+            OverlayMenuEntry {
+                id: "source-ctx-go-to-line".into(),
+                label: SharedString::from(if zh { "跳至行…" } else { "Go to Line…" }),
+                shortcut: Some("Ctrl+G".into()),
+                disabled: false,
+                danger: false,
+                command: Some(DocumentCommand::GoToLine),
+            },
+            fold_entry,
+        ]
+    }
+
+    /// Emits `OverlayRequest::OpenContextMenu` anchored at window coordinates `position`.
+    ///
+    /// Preserves an existing non-empty selection when right-clicking within it; otherwise updates
+    /// `active_line` to `clicked_line` so fold/context actions target the clicked row.
+    pub fn open_context_menu_at(
+        &mut self,
+        clicked_line: Option<usize>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(line) = clicked_line {
+            let preserve_selection = !self.document.selection().range().is_empty()
+                && self
+                    .selected_lines
+                    .as_ref()
+                    .is_some_and(|range| range.contains(&line));
+            if !preserve_selection {
+                self.active_line = line.min(self.line_count().saturating_sub(1));
+            }
+        }
+        let items = self.build_context_menu_entries(cx);
+        self.emit_pane_event(
+            PaneItemEvent::RequestOverlay {
+                item_id: self.item_id,
+                request: OverlayRequest::OpenContextMenu {
+                    title: None,
+                    anchor_x: f32::from(position.x),
+                    anchor_y: f32::from(position.y),
+                    items,
+                },
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn build_fold_context_entry(&self, zh: bool) -> OverlayMenuEntry {
+        if !self.folding_enabled {
+            return OverlayMenuEntry {
+                id: "source-ctx-fold".into(),
+                label: SharedString::from(if zh { "折叠" } else { "Fold" }),
+                shortcut: None,
+                disabled: true,
+                danger: false,
+                command: Some(DocumentCommand::CollapseFold),
+            };
+        }
+        if let Some(region) = self.fold_projection.region_at_or_enclosing(self.active_line) {
+            let collapsed = self.fold_projection.is_collapsed(region.id);
+            OverlayMenuEntry {
+                id: if collapsed {
+                    "source-ctx-unfold".into()
+                } else {
+                    "source-ctx-fold".into()
+                },
+                label: SharedString::from(match (zh, collapsed) {
+                    (true, true) => "展开折叠",
+                    (true, false) => "折叠",
+                    (false, true) => "Unfold",
+                    (false, false) => "Fold",
+                }),
+                shortcut: None,
+                disabled: false,
+                danger: false,
+                command: Some(if collapsed {
+                    DocumentCommand::ExpandFold
+                } else {
+                    DocumentCommand::CollapseFold
+                }),
+            }
+        } else {
+            OverlayMenuEntry {
+                id: "source-ctx-fold".into(),
+                label: SharedString::from(if zh { "折叠" } else { "Fold" }),
+                shortcut: None,
+                disabled: true,
+                danger: false,
+                command: Some(DocumentCommand::CollapseFold),
+            }
+        }
+    }
+}

@@ -10,7 +10,7 @@ use gmark_ui::actions::{
     ExpandAllFolds, ExpandFold, FindInDocument, FindNext, FindPrevious, FormatDocument,
     FormatSelection, GoToLine, Paste, Redo, ReplaceInDocument, SaveDocument, SelectAll, Undo,
 };
-use gmark_ui::text::{source_line_number_digits_width, source_monospace_font_family};
+use gmark_ui::text::source_line_number_digits_width;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
@@ -223,6 +223,13 @@ impl Render for SourceSurfaceView {
                             }
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_context_menu_at(None, event.position, window, cx);
+                        }),
+                    )
                     .child(list)
                     .children(v_scrollbar)
                     .children(h_scrollbar)
@@ -392,6 +399,18 @@ impl SourceSurfaceView {
                                         }
                                     }),
                                 )
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_context_menu_at(
+                                            Some(line),
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                )
                                 .into_any_element(),
                         );
                     }
@@ -402,7 +421,7 @@ impl SourceSurfaceView {
             ),
         )
         .track_scroll(&self.scroll_handle)
-        .font_family(source_monospace_font_family())
+        .font_family(self.resolved_font_family())
         .size_full()
         .when(has_h_scrollbar, |el| el.pb(px(HORIZONTAL_SCROLLBAR_HEIGHT)))
         .bg(source_bg)

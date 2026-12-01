@@ -1,0 +1,123 @@
+// @author kongweiguang
+
+//! Runtime editor preference injection and consumption for [`SourceSurfaceView`].
+//!
+//! Consumes `gmark_application::EditorSettingsState` (`editor_font_family`, `code_folding`,
+//! `format_on_save`) either via explicit [`SourceSurfaceView::set_editor_settings`] /
+//! `SourceSurfaceConfig::editor_settings` or via the optional GPUI [`SourceEditorSettings`] global.
+
+use gmark_application::{EditorSettingsState, normalize_editor_font_family};
+use gmark_source_tools::{SourceLanguage, format_source};
+use gmark_ui::text::source_monospace_font_family;
+use gpui::{Context, Global, SharedString, Task};
+
+use super::SourceSurfaceView;
+
+/// GPUI global wrapper around [`EditorSettingsState`] so host shells can broadcast editor
+/// preference updates live to every mounted [`SourceSurfaceView`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourceEditorSettings(pub EditorSettingsState);
+
+impl Global for SourceEditorSettings {}
+
+/// Resolves initial normalized [`EditorSettingsState`] from explicit config or GPUI global.
+pub(super) fn resolve_initial_editor_settings(
+    explicit: Option<EditorSettingsState>,
+    config_folding_enabled: bool,
+    cx: &gpui::App,
+) -> EditorSettingsState {
+    let mut settings = explicit
+        .or_else(|| cx.try_global::<SourceEditorSettings>().map(|g| g.0.clone()))
+        .unwrap_or_else(|| EditorSettingsState {
+            code_folding: config_folding_enabled,
+            ..EditorSettingsState::default()
+        });
+    settings.editor_font_family = normalize_editor_font_family(&settings.editor_font_family);
+    if !config_folding_enabled {
+        settings.code_folding = false;
+    }
+    settings
+}
+
+impl SourceSurfaceView {
+    /// Returns the active runtime [`EditorSettingsState`] snapshot applied to this source surface.
+    #[must_use]
+    pub const fn editor_settings(&self) -> &EditorSettingsState {
+        &self.editor_settings
+    }
+
+    /// Applies updated runtime editor settings (`editor_font_family`, `code_folding`, `format_on_save`).
+    ///
+    /// Disabling `code_folding` immediately expands any collapsed regions and cancels pending
+    /// fold discovery so no lines stay hidden; changing `editor_font_family` invalidates the
+    /// horizontal width measurement cache so scrollbar sizing stays accurate.
+    pub fn set_editor_settings(
+        &mut self,
+        mut settings: EditorSettingsState,
+        cx: &mut Context<Self>,
+    ) {
+        settings.editor_font_family = normalize_editor_font_family(&settings.editor_font_family);
+        let font_changed = self.editor_settings.editor_font_family != settings.editor_font_family;
+        let folding_was_enabled = self.folding_enabled;
+        self.editor_settings = settings;
+        self.folding_enabled = self.editor_settings.code_folding;
+
+        if font_changed {
+            self.h_width_cache_key = None;
+        }
+        if folding_was_enabled && !self.folding_enabled {
+            if let Some(cancel) = self.fold_cancellation.take() {
+                cancel.cancel();
+            }
+            self.fold_task = Task::ready(());
+            self.fold_projection.expand_all();
+            self.pending_collapsed_folds.clear();
+            self.prune_row_lines_except_ime(cx);
+        } else if !folding_was_enabled && self.folding_enabled {
+            self.fold_snapshot_revision = None;
+        }
+        cx.notify();
+    }
+
+    /// Resolves the effective monospace font family for source rendering and width measurement.
+    ///
+    /// Uses `editor_settings.editor_font_family` when configured, falling back to the platform
+    /// monospace default when empty.
+    #[must_use]
+    pub fn resolved_font_family(&self) -> SharedString {
+        let configured = self.editor_settings.editor_font_family.trim();
+        if configured.is_empty() {
+            SharedString::from(source_monospace_font_family())
+        } else {
+            SharedString::from(configured.to_owned())
+        }
+    }
+
+    /// Applies built-in source formatting before saving when `format_on_save` is enabled.
+    ///
+    /// Only runs on writable Resident documents whose language supports built-in formatting
+    /// (JSON / JSONL). Syntax errors during draft saves never block persistence.
+    pub(super) fn format_before_save_if_enabled(&mut self, cx: &mut Context<Self>) {
+        if !self.editor_settings.format_on_save || self.is_read_only() || self.is_paged() {
+            return;
+        }
+        if !matches!(
+            self.source_language,
+            SourceLanguage::Json | SourceLanguage::JsonLines
+        ) {
+            return;
+        }
+        let len = self.document.len();
+        let Ok(bytes) = self.document.read_range(0..len) else {
+            return;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return;
+        };
+        if let Ok(result) = format_source(self.source_language, text)
+            && result.changed
+        {
+            let _ = self.replace_document_range(0..len, &result.text, cx);
+        }
+    }
+}
