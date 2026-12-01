@@ -26,6 +26,7 @@ members = [
     "crates/gmark-math-edit",
     "crates/gmark-paged-document",
     "crates/gmark-plugin-media",
+    "crates/gmark-plugin-source",
     "crates/gmark-recovery-codec",
     "crates/gmark-source-tools",
     "crates/gmark-ui",
@@ -155,6 +156,7 @@ code-highlight-core = [
     "dep:tree-sitter-highlight",
     "gmark-export/code-highlight-core",
     "gmark-infrastructure/code-highlight-core",
+    "gmark-plugin-source/code-highlight-core",
     "gmark-source-tools/code-highlight-core",
     "gmark-ui/code-highlight-core",
 ]
@@ -171,6 +173,7 @@ code-highlight-official = [
     "code-highlight-core",
     "gmark-export/code-highlight-official",
     "gmark-infrastructure/code-highlight-official",
+    "gmark-plugin-source/code-highlight-official",
     "gmark-source-tools/code-highlight-official",
     "gmark-ui/code-highlight-official",
     "dep:tree-sitter-rust",
@@ -194,6 +197,7 @@ code-highlight-config = [
     "code-highlight-core",
     "gmark-export/code-highlight-config",
     "gmark-infrastructure/code-highlight-config",
+    "gmark-plugin-source/code-highlight-config",
     "gmark-source-tools/code-highlight-config",
     "gmark-ui/code-highlight-config",
     "dep:tree-sitter-yaml",
@@ -203,6 +207,7 @@ code-highlight-extra = [
     "code-highlight-core",
     "gmark-export/code-highlight-extra",
     "gmark-infrastructure/code-highlight-extra",
+    "gmark-plugin-source/code-highlight-extra",
     "gmark-source-tools/code-highlight-extra",
     "gmark-ui/code-highlight-extra",
 ]
@@ -224,6 +229,7 @@ gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-math-edit = { path = "crates/gmark-math-edit" }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-media = { path = "crates/gmark-plugin-media" }
+gmark-plugin-source = { path = "crates/gmark-plugin-source", default-features = false }
 gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
 gmark-ui = { path = "crates/gmark-ui", default-features = false }

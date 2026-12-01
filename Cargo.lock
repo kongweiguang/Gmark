@@ -4202,6 +4202,7 @@ dependencies = [
  "gmark-math-edit",
  "gmark-paged-document",
  "gmark-plugin-media",
+ "gmark-plugin-source",
  "gmark-recovery-codec",
  "gmark-source-tools",
  "gmark-ui",
@@ -4482,6 +4483,30 @@ dependencies = [
  "smallvec",
  "tempfile",
  "thiserror 2.0.19",
+ "uuid",
+]
+
+[[package]]
+name = "gmark-plugin-source"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-paged-document",
+ "gmark-source-tools",
+ "gmark-ui",
+ "gmark-workbench",
+ "gpui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+ "unicode-segmentation",
  "uuid",
 ]
 
