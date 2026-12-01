@@ -1,0 +1,497 @@
+// @author kongweiguang
+
+//! 统一工作区文件打开路由与动作派发（根治 BUG-03）。
+//!
+//! 工作区文件树点击、回车打开、全文搜索结果跳转、新建零内容文件后打开、外部文件拖放
+//! 均不再直接读盘或操作 legacy `tabs.records`：
+//! 1. 统一产生 `WorkspaceAction`，通过 `window.defer` 防重入投递给 `Workbench`；
+//! 2. 先在整棵单轨 `PaneTree` 按规范化路径查找是否已打开，若已打开则直接复用并聚焦既有 Tab；
+//! 3. 未打开时经唯一 `gmark_application::OpenRouter` + `DocumentService` 决策格式与共享租约，
+//!    并在 `PluginFactoryRegistry::create_item` 完成前保持单飞租约存活，确保零重复 watcher；
+//! 4. 打开完成后显式聚焦新项 `focus_handle(cx)`，保证新建零内容文件首帧即可编辑。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::Result;
+use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
+use gmark_document_core::{FormatId, LoadingPolicy};
+use gpui::{App, Context, SharedString, WeakEntity, Window};
+
+use crate::contracts::{
+    DocumentCommand, DocumentOpenRequest, NoticeLevel, OutlineEntryContribution,
+};
+use crate::pane_tree::{PaneId, TabId};
+use crate::workbench::Workbench;
+
+use super::file_ops::{
+    WorkspacePathSyncReport, sync_pane_tree_path_deleted, sync_pane_tree_path_renamed,
+};
+use super::outline::dispatch_outline_jump;
+use super::tree::{normalize_workspace_path, paths_match};
+
+/// 搜索命中跳转目标行的命令前缀（1-based 行号）。
+pub const WORKSPACE_JUMP_LINE_COMMAND_PREFIX: &str = "workspace:jump_line:";
+
+/// 供工作区侧栏向 `Workbench` 上报高层动作的异步回调句柄。
+pub type WorkspaceActionSink = Arc<dyn Fn(WorkspaceAction, &mut Window, &mut App) + Send + Sync>;
+
+/// 供 `Workbench` 消费的统一文件打开路由契约；`gmark_application::OpenRouter` 直接实现本 trait。
+pub trait WorkspaceOpenRouter: Send + Sync {
+    /// 依据入口来源、路径与加载策略执行唯一打开路由决策并返回共享租约结果。
+    fn prepare_open_for(
+        &self,
+        entry_point: OpenEntryPoint,
+        path: &Path,
+        policy: LoadingPolicy,
+    ) -> OpenRouteOutcome;
+}
+
+impl WorkspaceOpenRouter for OpenRouter {
+    fn prepare_open_for(
+        &self,
+        entry_point: OpenEntryPoint,
+        path: &Path,
+        policy: LoadingPolicy,
+    ) -> OpenRouteOutcome {
+        OpenRouter::prepare_open_for(self, entry_point, path, policy)
+    }
+}
+
+/// 工作区侧栏产生的所有语义动作，统一收口到 `Workbench` 路由。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceAction {
+    /// 文件树点击或键盘回车打开路径。
+    OpenPath {
+        path: PathBuf,
+        target_pane: Option<PaneId>,
+    },
+    /// 外部拖放打开一个或多个路径。
+    OpenDroppedPaths {
+        paths: Vec<PathBuf>,
+        target_pane: Option<PaneId>,
+    },
+    /// 从侧栏全文搜索结果打开文件并跳转到指定 1-based 行号。
+    OpenSearchHit {
+        path: PathBuf,
+        line: usize,
+        target_pane: Option<PaneId>,
+    },
+    /// 新建零内容文件落盘后立即在目标窗格打开并聚焦编辑器。
+    OpenCreatedFile {
+        path: PathBuf,
+        target_pane: Option<PaneId>,
+    },
+    /// 点击文档大纲条目，精准派发给当前焦点窗格。
+    JumpToOutline(OutlineEntryContribution),
+    /// 重命名或移动文件/目录完成后同步整棵 `PaneTree`。
+    PathRenamed { from: PathBuf, to: PathBuf },
+    /// 删除文件/目录完成后同步整棵 `PaneTree`。
+    PathDeleted { path: PathBuf },
+}
+
+/// 通过 `OpenRouter` 打开单个磁盘路径的结构化请求参数。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspacePathOpen {
+    pub path: PathBuf,
+    pub target_pane: Option<PaneId>,
+    pub entry_point: OpenEntryPoint,
+    pub policy: LoadingPolicy,
+}
+
+impl WorkspacePathOpen {
+    /// 构造带默认加载策略的路径打开请求。
+    #[must_use]
+    pub fn new(
+        path: impl Into<PathBuf>,
+        target_pane: Option<PaneId>,
+        entry_point: OpenEntryPoint,
+        policy: LoadingPolicy,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            target_pane,
+            entry_point,
+            policy,
+        }
+    }
+}
+
+/// 经 `OpenRouter` 打开路径后的结构化结果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceOpenResult {
+    /// 路径已在单轨 `PaneTree` 中打开，直接复用既有 `(PaneId, TabId)` 且不新建 watcher。
+    ReusedExisting {
+        pane_id: PaneId,
+        tab_id: TabId,
+        path: PathBuf,
+    },
+    /// 经 `OpenRouter` + `PluginFactoryRegistry` 在目标窗格新建并聚焦 `AnyPaneItem`。
+    OpenedNew {
+        pane_id: PaneId,
+        tab_id: TabId,
+        format_id: FormatId,
+        path: PathBuf,
+    },
+    /// 打开失败或不受支持的格式已降级为真实 `OPEN_FAILURE` 标签。
+    OpenedFailureTab {
+        pane_id: PaneId,
+        tab_id: TabId,
+        path: PathBuf,
+        message: String,
+    },
+    /// 不受支持的二进制或编码格式且未注册 `OPEN_FAILURE` 工厂，仅给出清晰提示。
+    Unsupported {
+        path: PathBuf,
+        extension: String,
+        reason: UnsupportedReason,
+    },
+    /// 打开失败且未注册 `OPEN_FAILURE` 工厂，保留原工作区状态。
+    Failed {
+        path: PathBuf,
+        format_id: FormatId,
+        message: String,
+    },
+}
+
+/// 执行单条 `WorkspaceAction` 后的结构化反馈。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceActionOutcome {
+    Opened(WorkspaceOpenResult),
+    OpenedBatch(Vec<WorkspaceOpenResult>),
+    OutlineDispatched(crate::contracts::CommandDispatchResult),
+    PathSynced(WorkspacePathSyncReport),
+}
+
+/// 构造跳转到指定 1-based 源码行的文档命令。
+#[must_use]
+pub fn build_jump_line_command(line: usize) -> DocumentCommand {
+    DocumentCommand::Custom(format!("{WORKSPACE_JUMP_LINE_COMMAND_PREFIX}{line}"))
+}
+
+/// 解析跳转到源码行命令，返回 1-based 行号。
+#[must_use]
+pub fn parse_jump_line_command(command: &DocumentCommand) -> Option<usize> {
+    let DocumentCommand::Custom(raw) = command else {
+        return None;
+    };
+    raw.strip_prefix(WORKSPACE_JUMP_LINE_COMMAND_PREFIX)?
+        .parse::<usize>()
+        .ok()
+}
+
+impl Workbench {
+    /// 构造绑定到指定 `Workbench` 与 `WorkspaceOpenRouter`（如 `OpenRouter`）的防重入动作回调。
+    #[must_use]
+    pub fn workspace_action_sink(
+        workbench: WeakEntity<Self>,
+        router: Arc<dyn WorkspaceOpenRouter>,
+        policy: LoadingPolicy,
+    ) -> WorkspaceActionSink {
+        Arc::new(move |action, window, cx| {
+            let workbench = workbench.clone();
+            let router = Arc::clone(&router);
+            window.defer(cx, move |window, cx| {
+                let _ = workbench.update(cx, |this, cx| {
+                    let _ =
+                        this.handle_workspace_action(action, router.as_ref(), policy, window, cx);
+                });
+            });
+        })
+    }
+
+    /// 统一处理来自工作区侧栏或外部拖放的 `WorkspaceAction`。
+    pub fn handle_workspace_action(
+        &mut self,
+        action: WorkspaceAction,
+        router: &dyn WorkspaceOpenRouter,
+        policy: LoadingPolicy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<WorkspaceActionOutcome> {
+        match action {
+            WorkspaceAction::OpenPath { path, target_pane } => {
+                let result = self.open_path_via_router(
+                    WorkspacePathOpen::new(
+                        path,
+                        target_pane,
+                        OpenEntryPoint::WorkspaceTree,
+                        policy,
+                    ),
+                    router,
+                    window,
+                    cx,
+                )?;
+                Ok(WorkspaceActionOutcome::Opened(result))
+            }
+            WorkspaceAction::OpenDroppedPaths { paths, target_pane } => {
+                let mut outcomes = Vec::with_capacity(paths.len());
+                for path in paths {
+                    if path.as_os_str().is_empty() {
+                        continue;
+                    }
+                    let outcome = self.open_path_via_router(
+                        WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::FileDrop, policy),
+                        router,
+                        window,
+                        cx,
+                    )?;
+                    outcomes.push(outcome);
+                }
+                Ok(WorkspaceActionOutcome::OpenedBatch(outcomes))
+            }
+            WorkspaceAction::OpenSearchHit {
+                path,
+                line,
+                target_pane,
+            } => {
+                let result = self.open_path_via_router(
+                    WorkspacePathOpen::new(
+                        path,
+                        target_pane,
+                        OpenEntryPoint::WorkspaceTree,
+                        policy,
+                    ),
+                    router,
+                    window,
+                    cx,
+                )?;
+                if matches!(
+                    result,
+                    WorkspaceOpenResult::ReusedExisting { .. }
+                        | WorkspaceOpenResult::OpenedNew { .. }
+                ) {
+                    let _ = self.dispatch_document_command(
+                        build_jump_line_command(line.max(1)),
+                        window,
+                        cx,
+                    );
+                }
+                Ok(WorkspaceActionOutcome::Opened(result))
+            }
+            WorkspaceAction::OpenCreatedFile { path, target_pane } => {
+                let result = self.open_path_via_router(
+                    WorkspacePathOpen::new(
+                        path,
+                        target_pane,
+                        OpenEntryPoint::WorkspaceTree,
+                        policy,
+                    ),
+                    router,
+                    window,
+                    cx,
+                )?;
+                // 严格保证新建文件打开后首帧焦点落在实际可编辑项上。
+                if let Some(item) = self.focused_item() {
+                    let handle = item.focus_handle(cx);
+                    window.focus(&handle);
+                }
+                Ok(WorkspaceActionOutcome::Opened(result))
+            }
+            WorkspaceAction::JumpToOutline(entry) => {
+                let dispatched = dispatch_outline_jump(self, &entry, window, cx);
+                Ok(WorkspaceActionOutcome::OutlineDispatched(dispatched))
+            }
+            WorkspaceAction::PathRenamed { from, to } => {
+                let report = sync_pane_tree_path_renamed(self, &from, &to, window, cx);
+                Ok(WorkspaceActionOutcome::PathSynced(report))
+            }
+            WorkspaceAction::PathDeleted { path } => {
+                let report = sync_pane_tree_path_deleted(self, &path, window, cx);
+                Ok(WorkspaceActionOutcome::PathSynced(report))
+            }
+        }
+    }
+
+    /// 唯一文件打开路径：先复用单轨 `PaneTree` 既有标签，未打开时走 `OpenRouter` + `DocumentService` 单飞创建。
+    pub fn open_path_via_router(
+        &mut self,
+        open: WorkspacePathOpen,
+        router: &dyn WorkspaceOpenRouter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<WorkspaceOpenResult> {
+        let WorkspacePathOpen {
+            path,
+            target_pane,
+            entry_point,
+            policy,
+        } = open;
+        let normalized = normalize_workspace_path(&path);
+        if let Some((existing_pane, existing_tab)) =
+            find_existing_tab_normalized(self, &normalized, target_pane, cx)
+        {
+            self.set_active_tab(existing_pane, existing_tab, window, cx)?;
+            return Ok(WorkspaceOpenResult::ReusedExisting {
+                pane_id: existing_pane,
+                tab_id: existing_tab,
+                path: normalized,
+            });
+        }
+
+        // 保持 `route_outcome`（及其持有的 `DocumentLease`）在工厂创建 `AnyPaneItem` 期间存活，
+        // 使插件向 `DocumentService` 申请同路径租约时 100% 命中 `RegistryOpen::Reused`，
+        // 避免租约归零导致 controller 回收与重复启动 watcher。
+        let route_outcome = router.prepare_open_for(entry_point, &normalized, policy);
+        let pane_id = target_pane
+            .filter(|id| self.pane_tree().pane(*id).is_some())
+            .unwrap_or_else(|| self.focused_pane_id());
+
+        match &route_outcome {
+            OpenRouteOutcome::Markdown(route) => {
+                let resolved_path = normalize_workspace_path(&route.open.file_path);
+                let mut request = DocumentOpenRequest::for_path(
+                    route.format_id,
+                    resolved_path.clone(),
+                    entry_point,
+                );
+                request.initial_view = Some(route.plan.initial_view.clone());
+                self.create_and_focus_routed_item(pane_id, request, resolved_path, window, cx)
+            }
+            OpenRouteOutcome::StructuredOrSource(route) | OpenRouteOutcome::Paged(route) => {
+                let resolved_path = normalize_workspace_path(&route.open.file_path);
+                let mut request = DocumentOpenRequest::for_path(
+                    route.format_id,
+                    resolved_path.clone(),
+                    entry_point,
+                );
+                request.initial_view = Some(route.plan.initial_view.clone());
+                self.create_and_focus_routed_item(pane_id, request, resolved_path, window, cx)
+            }
+            OpenRouteOutcome::Svg(route) => {
+                let resolved_path = normalize_workspace_path(&route.open.file_path);
+                let mut request = DocumentOpenRequest::for_path(
+                    route.format_id,
+                    resolved_path.clone(),
+                    entry_point,
+                );
+                request.initial_view = Some(route.plan.initial_view.clone());
+                self.create_and_focus_routed_item(pane_id, request, resolved_path, window, cx)
+            }
+            OpenRouteOutcome::Image(route) => {
+                let mut request =
+                    DocumentOpenRequest::for_path(route.format_id, route.path.clone(), entry_point);
+                request.initial_view = Some(route.plan.initial_view.clone());
+                self.create_and_focus_routed_item(pane_id, request, route.path.clone(), window, cx)
+            }
+            OpenRouteOutcome::Unsupported {
+                path,
+                extension,
+                reason,
+            } => {
+                let message = format!("Unsupported file '{}': {reason:?}", path.display());
+                if self
+                    .factories()
+                    .factory_for(FormatId::OPEN_FAILURE)
+                    .is_some()
+                {
+                    let request = DocumentOpenRequest::for_path(
+                        FormatId::OPEN_FAILURE,
+                        path.clone(),
+                        entry_point,
+                    );
+                    let item = self.factories().create_item(request, window, cx)?;
+                    let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
+                    let handle = item.focus_handle(cx);
+                    window.focus(&handle);
+                    return Ok(WorkspaceOpenResult::OpenedFailureTab {
+                        pane_id,
+                        tab_id,
+                        path: path.clone(),
+                        message,
+                    });
+                }
+                self.push_notice(NoticeLevel::Warning, SharedString::from(message), cx);
+                Ok(WorkspaceOpenResult::Unsupported {
+                    path: path.clone(),
+                    extension: extension.clone(),
+                    reason: reason.clone(),
+                })
+            }
+            OpenRouteOutcome::Failed {
+                path,
+                format_id,
+                message,
+            } => {
+                if self
+                    .factories()
+                    .factory_for(FormatId::OPEN_FAILURE)
+                    .is_some()
+                {
+                    let request = DocumentOpenRequest::for_path(
+                        FormatId::OPEN_FAILURE,
+                        path.clone(),
+                        entry_point,
+                    );
+                    let item = self.factories().create_item(request, window, cx)?;
+                    let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
+                    let handle = item.focus_handle(cx);
+                    window.focus(&handle);
+                    return Ok(WorkspaceOpenResult::OpenedFailureTab {
+                        pane_id,
+                        tab_id,
+                        path: path.clone(),
+                        message: message.clone(),
+                    });
+                }
+                self.push_notice(NoticeLevel::Error, SharedString::from(message.clone()), cx);
+                Ok(WorkspaceOpenResult::Failed {
+                    path: path.clone(),
+                    format_id: *format_id,
+                    message: message.clone(),
+                })
+            }
+        }
+    }
+
+    fn create_and_focus_routed_item(
+        &mut self,
+        pane_id: PaneId,
+        request: DocumentOpenRequest,
+        resolved_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<WorkspaceOpenResult> {
+        let format_id = request.format_id;
+        let item = self.factories().create_item(request, window, cx)?;
+        let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
+        let handle = item.focus_handle(cx);
+        window.focus(&handle);
+        Ok(WorkspaceOpenResult::OpenedNew {
+            pane_id,
+            tab_id,
+            format_id,
+            path: resolved_path,
+        })
+    }
+}
+
+fn find_existing_tab_normalized(
+    workbench: &Workbench,
+    normalized: &Path,
+    preferred_pane: Option<PaneId>,
+    cx: &App,
+) -> Option<(PaneId, TabId)> {
+    let primary_pane = preferred_pane.unwrap_or_else(|| workbench.focused_pane_id());
+    if let Some(leaf) = workbench.pane_tree().pane(primary_pane) {
+        for entry in leaf.tabs() {
+            if entry
+                .item
+                .file_path(cx)
+                .is_some_and(|open_path| paths_match(&open_path, normalized))
+            {
+                return Some((primary_pane, entry.tab_id));
+            }
+        }
+    }
+    for (pane_id, entry) in workbench.pane_tree().all_tabs() {
+        if entry
+            .item
+            .file_path(cx)
+            .is_some_and(|open_path| paths_match(&open_path, normalized))
+        {
+            return Some((pane_id, entry.tab_id));
+        }
+    }
+    None
+}
