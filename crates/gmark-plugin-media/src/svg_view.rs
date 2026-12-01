@@ -10,24 +10,26 @@
 
 mod persistence;
 mod render;
+mod sync;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_runtime::{DocumentId, DocumentLease};
-use gmark_workbench::PaneItemId;
+use gmark_workbench::{NoticeLevel, PaneItemId};
 use gpui::*;
 
 use crate::actions::{MediaHostHooks, SvgSourceSwitchRequest};
+use crate::i18n::MediaStrings;
 use crate::svg_raster::{
     SvgPreviewAsset, SvgRasterCache, SvgRasterCacheKey, read_bounded_svg_bytes,
 };
 use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
 use crate::zoom::{
-    AnchoredZoomParams, MediaZoomAction, compute_stage_layout, media_offset_after_anchored_zoom,
-    media_zoom_after_wheel, media_zoom_for_action, media_zoom_for_key,
+    AnchoredZoomParams, MediaZoomAction, compute_fit_stage_layout,
+    media_offset_after_anchored_zoom, media_zoom_after_wheel, media_zoom_for_action,
+    media_zoom_for_key,
 };
 
 /// Standalone SVG source snapshot `(bytes_or_error, revision)` cloned during `fork_view`.
@@ -63,6 +65,7 @@ pub struct SvgPreviewView {
     pub(super) last_dimensions: Option<(u32, u32)>,
     pub(super) last_has_transparency: Option<bool>,
     pub(super) last_error: Option<String>,
+    pub(super) deleted_from_disk: bool,
     pub(super) last_fit_scale: f32,
     pub(super) last_actual_scale: f32,
     pub(super) last_notified_status: Option<(Option<(u32, u32)>, i32)>,
@@ -161,6 +164,7 @@ impl SvgPreviewView {
             last_dimensions: None,
             last_has_transparency: None,
             last_error: None,
+            deleted_from_disk: false,
             last_fit_scale: 1.0,
             last_actual_scale: sanitize_zoom(restored.zoom),
             last_notified_status: None,
@@ -270,6 +274,12 @@ impl SvgPreviewView {
         self.last_error.as_deref()
     }
 
+    /// Returns whether the workspace reported that the backing SVG file was deleted from disk.
+    #[must_use]
+    pub const fn is_deleted_from_disk(&self) -> bool {
+        self.deleted_from_disk
+    }
+
     /// Returns the internal `(path, revision)` raster cache for inspection in tests.
     #[must_use]
     pub const fn raster_cache(&self) -> &SvgRasterCache {
@@ -309,21 +319,6 @@ impl SvgPreviewView {
         cx.notify();
     }
 
-    /// Reloads bounded SVG bytes from disk (for standalone views) and clears the raster cache.
-    pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        self.cache.clear();
-        if let SvgSourceBacking::Standalone { bytes, revision } = &mut self.backing
-            && let Some(path) = self.path.as_deref()
-        {
-            let loaded = read_bounded_svg_bytes(path)?;
-            *bytes = Ok(Arc::from(loaded));
-            *revision = revision.saturating_add(1);
-        }
-        self.last_error = None;
-        cx.notify();
-        Ok(())
-    }
-
     /// Sets the independent zoom factor for this SVG preview.
     pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = sanitize_zoom(zoom);
@@ -342,8 +337,7 @@ impl SvgPreviewView {
         self.last_fit_scale = fit_scale;
         self.last_actual_scale = self.last_fit_scale * self.zoom;
         if action == MediaZoomAction::FitWidth {
-            let offset = self.scroll_handle.offset();
-            self.scroll_handle.set_offset(point(px(0.0), offset.y));
+            self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
         }
         cx.notify();
     }
@@ -380,6 +374,8 @@ impl SvgPreviewView {
             cx.notify();
             return true;
         }
+        let message = MediaStrings::for_app(cx).source_switch_unavailable_notice();
+        self.emit_notice(NoticeLevel::Warning, message, window, cx);
         cx.notify();
         false
     }
@@ -441,10 +437,24 @@ impl SvgPreviewView {
             if viewport.size.width > px(1.0)
                 && let Some((width, height)) = self.last_dimensions
             {
-                let old_layout =
-                    compute_stage_layout(f32::from(viewport.size.width), width, self.zoom);
-                let new_layout =
-                    compute_stage_layout(f32::from(viewport.size.width), width, next_zoom);
+                let old_layout = compute_fit_stage_layout(
+                    f32::from(viewport.size.width),
+                    f32::from(viewport.size.height),
+                    width,
+                    height,
+                    0.0,
+                    true,
+                    self.zoom,
+                );
+                let new_layout = compute_fit_stage_layout(
+                    f32::from(viewport.size.width),
+                    f32::from(viewport.size.height),
+                    width,
+                    height,
+                    0.0,
+                    true,
+                    next_zoom,
+                );
                 let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
                     current_offset: self.scroll_handle.offset(),
                     pointer: event.position,

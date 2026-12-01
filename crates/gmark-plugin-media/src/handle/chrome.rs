@@ -10,29 +10,34 @@ use gmark_workbench::{
 use gpui::App;
 
 use super::MediaPaneItemKind;
+use crate::i18n::MediaStrings;
 
-/// Builds the declarative status bar contribution for any media pane item.
+/// Builds the declarative, locale-aware status bar contribution for any media pane item.
 pub(super) fn build_status_bar_contribution(
     kind: &MediaPaneItemKind,
     cx: &App,
 ) -> StatusBarContribution {
+    let strings = MediaStrings::for_app(cx);
     match kind {
         MediaPaneItemKind::Image(view) => {
             let v = view.read(cx);
             let mut custom_segments = vec![StatusBarSegment {
                 id: "media-zoom".into(),
                 label: format!("{}%", (v.actual_scale() * 100.0).round() as i32).into(),
-                tooltip: Some("Zoom".into()),
+                tooltip: Some(strings.zoom_tooltip()),
             }];
             if let Some((w, h)) = v.dimensions() {
                 custom_segments.push(StatusBarSegment {
                     id: "media-dimensions".into(),
                     label: format!("{w}×{h}").into(),
-                    tooltip: Some("Image dimensions".into()),
+                    tooltip: Some(strings.image_dimensions_tooltip()),
                 });
             }
+            if v.is_deleted_from_disk() {
+                custom_segments.push(deleted_status_segment(&strings));
+            }
             StatusBarContribution {
-                mode_label: Some("Image".into()),
+                mode_label: Some(strings.image_mode_label()),
                 read_only: true,
                 custom_segments,
                 ..StatusBarContribution::default()
@@ -43,18 +48,21 @@ pub(super) fn build_status_bar_contribution(
             let mut custom_segments = vec![StatusBarSegment {
                 id: "media-zoom".into(),
                 label: format!("{}%", (v.actual_scale() * 100.0).round() as i32).into(),
-                tooltip: Some("Zoom".into()),
+                tooltip: Some(strings.zoom_tooltip()),
             }];
             if let Some((w, h)) = v.dimensions() {
                 custom_segments.push(StatusBarSegment {
                     id: "media-dimensions".into(),
                     label: format!("{w}×{h}").into(),
-                    tooltip: Some("SVG preview dimensions".into()),
+                    tooltip: Some(strings.svg_dimensions_tooltip()),
                 });
             }
+            if v.is_deleted_from_disk() {
+                custom_segments.push(deleted_status_segment(&strings));
+            }
             StatusBarContribution {
-                mode_label: Some("SVG Preview".into()),
-                read_only: true,
+                mode_label: Some(strings.svg_mode_label()),
+                read_only: v.shared_document_id().is_none(),
                 custom_segments,
                 ..StatusBarContribution::default()
             }
@@ -62,11 +70,11 @@ pub(super) fn build_status_bar_contribution(
         MediaPaneItemKind::OpenFailure(view) => {
             let v = view.read(cx);
             StatusBarContribution {
-                mode_label: Some("Open Failed".into()),
+                mode_label: Some(strings.open_failed_mode_label()),
                 read_only: true,
                 custom_segments: vec![StatusBarSegment {
                     id: "open-failure-kind".into(),
-                    label: v.kind().tag().into(),
+                    label: strings.open_failure_kind_label(v.kind()),
                     tooltip: Some(v.message().to_owned().into()),
                 }],
                 ..StatusBarContribution::default()
@@ -75,17 +83,21 @@ pub(super) fn build_status_bar_contribution(
     }
 }
 
-/// Builds the declarative toolbar contribution for any media pane item.
-pub(super) fn build_toolbar_contribution(kind: &MediaPaneItemKind) -> ToolbarContribution {
+/// Builds the declarative, locale-aware toolbar contribution for any media pane item.
+pub(super) fn build_toolbar_contribution(
+    kind: &MediaPaneItemKind,
+    cx: &App,
+) -> ToolbarContribution {
+    let strings = MediaStrings::for_app(cx);
     match kind {
         MediaPaneItemKind::Image(_) => ToolbarContribution {
-            items: zoom_toolbar_contributions(),
+            items: zoom_toolbar_contributions(&strings),
         },
         MediaPaneItemKind::Svg(_) => {
-            let mut items = zoom_toolbar_contributions();
+            let mut items = zoom_toolbar_contributions(&strings);
             items.push(ToolbarItemContribution {
                 id: "svg-switch-source".into(),
-                label: "Source".into(),
+                label: strings.source_label(),
                 icon: Some("icon/ui/source.svg".into()),
                 command: DocumentCommand::SetViewMode("source".to_owned()),
                 active: false,
@@ -97,7 +109,7 @@ pub(super) fn build_toolbar_contribution(kind: &MediaPaneItemKind) -> ToolbarCon
             items: vec![
                 ToolbarItemContribution {
                     id: "open-failure-retry".into(),
-                    label: "Retry".into(),
+                    label: strings.retry_label(),
                     icon: Some("icon/ui/refresh.svg".into()),
                     command: DocumentCommand::Custom("media.retry".to_owned()),
                     active: false,
@@ -105,7 +117,7 @@ pub(super) fn build_toolbar_contribution(kind: &MediaPaneItemKind) -> ToolbarCon
                 },
                 ToolbarItemContribution {
                     id: "open-failure-close".into(),
-                    label: "Close".into(),
+                    label: strings.close_label(),
                     icon: Some("icon/ui/close.svg".into()),
                     command: DocumentCommand::Custom("media.close".to_owned()),
                     active: false,
@@ -121,14 +133,16 @@ pub(super) fn build_accessibility_snapshot(
     kind: &MediaPaneItemKind,
     cx: &App,
 ) -> PaneAccessibilitySnapshot {
+    let strings = MediaStrings::for_app(cx);
     match kind {
         MediaPaneItemKind::Image(view) => {
             let v = view.read(cx);
             let zoom_pct = (v.actual_scale() * 100.0).round() as i32;
-            let status = match v.dimensions() {
-                Some((w, h)) => format!("Image preview · {zoom_pct}% · {w}×{h}"),
-                None => format!("Image preview · {zoom_pct}%"),
-            };
+            let status = strings.image_accessibility_status(
+                zoom_pct,
+                v.dimensions(),
+                v.is_deleted_from_disk(),
+            );
             PaneAccessibilitySnapshot {
                 title: v.title().to_string(),
                 mode: AccessibilityMode::Preview,
@@ -143,18 +157,19 @@ pub(super) fn build_accessibility_snapshot(
         MediaPaneItemKind::Svg(view) => {
             let v = view.read(cx);
             let zoom_pct = (v.actual_scale() * 100.0).round() as i32;
-            let status = match v.dimensions() {
-                Some((w, h)) => format!("SVG preview · {zoom_pct}% · {w}×{h}"),
-                None => format!("SVG preview · {zoom_pct}%"),
-            };
+            let status = strings.svg_accessibility_status(
+                zoom_pct,
+                v.dimensions(),
+                v.is_deleted_from_disk(),
+            );
             let summary_line = v
                 .path()
                 .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "SVG preview".to_owned());
+                .unwrap_or_else(|| strings.svg_mode_label().to_string());
             PaneAccessibilitySnapshot {
                 title: v.title().to_string(),
                 mode: AccessibilityMode::Preview,
-                dirty: false,
+                dirty: v.is_dirty(),
                 status,
                 error: v.last_error().map(str::to_owned),
                 lines: vec![(1, summary_line)],
@@ -164,7 +179,7 @@ pub(super) fn build_accessibility_snapshot(
         }
         MediaPaneItemKind::OpenFailure(view) => {
             let v = view.read(cx);
-            let status = format!("Open failed ({})", v.kind().tag());
+            let status = strings.open_failure_accessibility_status(v.kind());
             PaneAccessibilitySnapshot {
                 title: v.title().to_string(),
                 mode: AccessibilityMode::Preview,
@@ -182,11 +197,19 @@ pub(super) fn build_accessibility_snapshot(
     }
 }
 
-fn zoom_toolbar_contributions() -> Vec<ToolbarItemContribution> {
+fn deleted_status_segment(strings: &MediaStrings) -> StatusBarSegment {
+    StatusBarSegment {
+        id: "media-deleted".into(),
+        label: strings.file_deleted_badge(),
+        tooltip: Some(strings.file_deleted_tooltip()),
+    }
+}
+
+fn zoom_toolbar_contributions(strings: &MediaStrings) -> Vec<ToolbarItemContribution> {
     vec![
         ToolbarItemContribution {
             id: "media-zoom-out".into(),
-            label: "Zoom Out".into(),
+            label: strings.zoom_out_label(),
             icon: Some("icon/ui/minus.svg".into()),
             command: DocumentCommand::Custom("media.zoom_out".to_owned()),
             active: false,
@@ -202,7 +225,7 @@ fn zoom_toolbar_contributions() -> Vec<ToolbarItemContribution> {
         },
         ToolbarItemContribution {
             id: "media-zoom-in".into(),
-            label: "Zoom In".into(),
+            label: strings.zoom_in_label(),
             icon: Some("icon/ui/plus.svg".into()),
             command: DocumentCommand::Custom("media.zoom_in".to_owned()),
             active: false,
@@ -210,7 +233,7 @@ fn zoom_toolbar_contributions() -> Vec<ToolbarItemContribution> {
         },
         ToolbarItemContribution {
             id: "media-fit-width".into(),
-            label: "Fit Width".into(),
+            label: strings.fit_label(),
             icon: Some("icon/ui/expand.svg".into()),
             command: DocumentCommand::Custom("media.fit_width".to_owned()),
             active: false,

@@ -7,6 +7,7 @@
 //! `Workbench` never suffers mutable re-entrancy while rendering or traversing panes.
 
 mod chrome;
+mod commands;
 
 use std::path::{Path, PathBuf};
 
@@ -27,11 +28,13 @@ use gpui::{
 use crate::image_view::ImagePreviewView;
 use crate::open_failure_view::OpenFailureView;
 use crate::svg_view::SvgPreviewView;
-use crate::zoom::MediaZoomAction;
 
 use chrome::{
     build_accessibility_snapshot, build_status_bar_contribution, build_toolbar_contribution,
 };
+use commands::dispatch_media_command;
+
+pub use commands::{SAVE_AS_PATH_COMMAND_PREFIX, parse_save_as_path_command};
 
 /// Typed GPUI entity wrapped by [`MediaPaneItemHandle`].
 #[derive(Clone)]
@@ -159,15 +162,22 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
+    fn capabilities(&self, cx: &App) -> DocumentCapabilities {
         match &self.kind {
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
                 DocumentCapabilities::read_only_media()
             }
-            MediaPaneItemKind::Svg(_) => DocumentCapabilities {
-                supports_view_modes: true,
-                ..DocumentCapabilities::read_only_media()
-            },
+            MediaPaneItemKind::Svg(view) => {
+                let is_shared_editable = view.read(cx).shared_document_id().is_some();
+                DocumentCapabilities {
+                    editable: false,
+                    saveable: is_shared_editable,
+                    can_split_same_document: true,
+                    supports_view_modes: true,
+                    read_only_forced: !is_shared_editable,
+                    ..DocumentCapabilities::read_only_media()
+                }
+            }
         }
     }
 
@@ -177,80 +187,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         window: &mut Window,
         cx: &mut App,
     ) -> CommandDispatchResult {
-        match (&self.kind, cmd) {
-            (MediaPaneItemKind::Image(view), DocumentCommand::Custom(name)) => {
-                if let Some(action) = parse_zoom_command(&name) {
-                    view.update(cx, |v, cx| v.apply_zoom_action_with_last_fit(action, cx));
-                    CommandDispatchResult::Handled
-                } else {
-                    CommandDispatchResult::Unsupported(format!(
-                        "image preview does not support command '{name}'"
-                    ))
-                }
-            }
-            (MediaPaneItemKind::Svg(view), DocumentCommand::Custom(name)) => {
-                if let Some(action) = parse_zoom_command(&name) {
-                    view.update(cx, |v, cx| v.apply_zoom_action_with_last_fit(action, cx));
-                    CommandDispatchResult::Handled
-                } else {
-                    CommandDispatchResult::Unsupported(format!(
-                        "SVG preview does not support command '{name}'"
-                    ))
-                }
-            }
-            (MediaPaneItemKind::Svg(view), DocumentCommand::Save)
-                if view.read(cx).shared_document_id().is_some() =>
-            {
-                view.update(cx, |v, cx| v.handle_save_command(window, cx));
-                CommandDispatchResult::Handled
-            }
-            (MediaPaneItemKind::Svg(view), DocumentCommand::ToggleViewMode) => {
-                view.update(cx, |v, cx| {
-                    let _ = v.request_switch_to_source(window, cx);
-                });
-                CommandDispatchResult::Handled
-            }
-            (MediaPaneItemKind::Svg(view), DocumentCommand::SetViewMode(mode)) => {
-                if mode.eq_ignore_ascii_case("source") {
-                    view.update(cx, |v, cx| {
-                        let _ = v.request_switch_to_source(window, cx);
-                    });
-                    CommandDispatchResult::Handled
-                } else if matches!(mode.as_str(), "preview" | "svg-preview") {
-                    CommandDispatchResult::Handled
-                } else {
-                    CommandDispatchResult::Unsupported(format!(
-                        "SVG preview does not support view mode '{mode}'"
-                    ))
-                }
-            }
-            (MediaPaneItemKind::OpenFailure(view), DocumentCommand::Custom(name)) => {
-                match name.as_str() {
-                    "media.retry" => {
-                        view.update(cx, |v, cx| v.trigger_retry(window, cx));
-                        CommandDispatchResult::Handled
-                    }
-                    "media.open_with_system" => {
-                        view.update(cx, |v, cx| v.trigger_open_with_system(cx));
-                        CommandDispatchResult::Handled
-                    }
-                    "media.reveal_in_file_manager" => {
-                        view.update(cx, |v, cx| v.trigger_reveal_in_file_manager(cx));
-                        CommandDispatchResult::Handled
-                    }
-                    "media.close" => {
-                        view.update(cx, |v, cx| v.trigger_close(window, cx));
-                        CommandDispatchResult::Handled
-                    }
-                    _ => CommandDispatchResult::Unsupported(format!(
-                        "open failure view does not support command '{name}'"
-                    )),
-                }
-            }
-            (_, other) => CommandDispatchResult::Unsupported(format!(
-                "read-only media view does not support command '{other:?}'"
-            )),
-        }
+        dispatch_media_command(&self.kind, cmd, window, cx)
     }
 
     fn can_detach(&self, _cx: &App) -> DetachGuard {
@@ -273,8 +210,12 @@ impl PaneItemHandle for MediaPaneItemHandle {
         let state = self.serialize_view_state(cx);
         match &self.kind {
             MediaPaneItemKind::Image(view) => {
-                let path = view.read(cx).path().to_path_buf();
-                let forked = cx.new(|cx| ImagePreviewView::new(path, Some(&state), cx));
+                let (path, hooks) = {
+                    let current = view.read(cx);
+                    (current.path().to_path_buf(), current.hooks())
+                };
+                let forked =
+                    cx.new(|cx| ImagePreviewView::with_hooks(next_id, path, Some(&state), hooks, cx));
                 Ok(Self::image(next_id, forked).into_any_item())
             }
             MediaPaneItemKind::Svg(view) => {
@@ -420,8 +361,8 @@ impl PaneItemHandle for MediaPaneItemHandle {
         build_status_bar_contribution(&self.kind, cx)
     }
 
-    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
-        build_toolbar_contribution(&self.kind)
+    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
+        build_toolbar_contribution(&self.kind, cx)
     }
 
     fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
@@ -478,15 +419,5 @@ impl PaneItemHandle for MediaPaneItemHandle {
             }
             MediaPaneItemKind::OpenFailure(_) => Some("icon/ui/triangle-alert.svg".into()),
         }
-    }
-}
-
-fn parse_zoom_command(name: &str) -> Option<MediaZoomAction> {
-    match name {
-        "media.zoom_out" => Some(MediaZoomAction::ZoomOut),
-        "media.actual_size" => Some(MediaZoomAction::ActualSize),
-        "media.zoom_in" => Some(MediaZoomAction::ZoomIn),
-        "media.fit_width" | "media.zoom_reset" => Some(MediaZoomAction::FitWidth),
-        _ => None,
     }
 }

@@ -21,6 +21,7 @@ use gpui::{App, AppContext as _, Window};
 
 use crate::actions::MediaHostHooks;
 use crate::handle::MediaPaneItemHandle;
+use crate::i18n::MediaStrings;
 use crate::image_view::ImagePreviewView;
 use crate::open_failure_view::OpenFailureView;
 use crate::svg_view::SvgPreviewView;
@@ -141,7 +142,8 @@ impl MediaPluginFactory {
         let id = item_id.unwrap_or_default();
         let path = route.path.clone();
         let state = view_state.cloned();
-        let entity = cx.new(|cx| ImagePreviewView::new(path, state.as_ref(), cx));
+        let hooks = self.hooks.clone();
+        let entity = cx.new(|cx| ImagePreviewView::with_hooks(id, path, state.as_ref(), hooks, cx));
         MediaPaneItemHandle::image(id, entity)
     }
 
@@ -249,7 +251,10 @@ impl DocumentPluginFactory for MediaPluginFactory {
                     bail!("image preview requires a file path");
                 };
                 let state = open.view_state;
-                let view = cx.new(|cx| ImagePreviewView::new(path, state.as_ref(), cx));
+                let hooks = self.hooks.clone();
+                let view = cx.new(|cx| {
+                    ImagePreviewView::with_hooks(item_id, path, state.as_ref(), hooks, cx)
+                });
                 Ok(MediaPaneItemHandle::image(item_id, view).into_any_item())
             }
             FormatId::SVG => {
@@ -287,7 +292,7 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 );
                 let message = decoded
                     .failure_message
-                    .unwrap_or_else(|| format!("Failed to open '{}'", path.display()));
+                    .unwrap_or_else(|| MediaStrings::for_app(cx).open_failed_fallback_message(&path));
                 let kind = decoded
                     .failure_kind
                     .unwrap_or_else(|| OpenFailureKind::classify(&message, path_extension(&path)));

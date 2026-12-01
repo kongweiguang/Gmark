@@ -9,9 +9,12 @@ use gmark_workbench::PaneItemEvent;
 use gpui::{prelude::FluentBuilder as _, *};
 
 use super::SvgPreviewView;
+use crate::i18n::current_strings;
 use crate::image_toolbar::{ZoomToolbarExtraAction, ZoomToolbarProps, render_zoom_toolbar};
-use crate::image_view::{current_strings, current_theme};
-use crate::zoom::{MEDIA_PREVIEW_PADDING, MediaZoomAction, compute_stage_layout};
+use crate::image_view::current_theme;
+use crate::zoom::{
+    MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction, compute_fit_stage_layout,
+};
 
 impl Render for SvgPreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -64,7 +67,20 @@ impl Render for SvgPreviewView {
         } else {
             f32::from(fallback_viewport.width)
         };
-        let layout = compute_stage_layout(viewport_width, asset.logical_width, self.zoom);
+        let viewport_height = if viewport.height > px(1.0) {
+            f32::from(viewport.height)
+        } else {
+            (f32::from(fallback_viewport.height) - MEDIA_TOOLBAR_SAFE_HEIGHT).max(1.0)
+        };
+        let layout = compute_fit_stage_layout(
+            viewport_width,
+            viewport_height,
+            asset.logical_width,
+            asset.logical_height,
+            0.0,
+            true,
+            self.zoom,
+        );
         self.last_fit_scale = layout.fit_scale;
         self.last_actual_scale = layout.actual_scale;
         let status_key = (
@@ -122,7 +138,7 @@ impl Render for SvgPreviewView {
             focus_handle: self.source_switch_focus_handle.clone(),
             on_activate: Arc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = weak_source.update(cx, |view, cx| {
-                    let _ = view.request_switch_to_source(window, cx);
+                    view.request_switch_to_source(window, cx);
                 });
             }),
         });
@@ -148,17 +164,21 @@ impl Render for SvgPreviewView {
             .debug_selector(|| "svg-preview-pane".to_owned())
             .size_full()
             .min_w(px(0.0))
-            .relative()
+            .flex()
+            .flex_col()
             .overflow_hidden()
             .bg(theme.colors.editor_background)
             .tab_index(0)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .child(toolbar)
             .child(
                 div()
                     .id("svg-preview-scroll")
                     .debug_selector(|| "svg-preview-scroll".to_owned())
-                    .size_full()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
                     .overflow_scroll()
                     .track_scroll(&self.scroll_handle)
                     .scrollbar_width(px(theme.dimensions.scrollbar_width))
@@ -176,7 +196,6 @@ impl Render for SvgPreviewView {
                             .child(stage),
                     ),
             )
-            .child(toolbar)
             .into_any_element()
     }
 }
