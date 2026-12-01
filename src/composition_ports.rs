@@ -33,6 +33,7 @@ use gpui::{
 
 use crate::i18n::I18nManager;
 use crate::net::update_v2::CheckOrigin;
+use crate::preferences::EditorSettings;
 use crate::updater::UpdateCoordinator;
 
 /// 接入原生 `trash` crate 的工作区回收站端口；由侧栏后台任务调用以保持窗口响应。
@@ -113,6 +114,14 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        let sb_settings = EditorSettings::status_bar_settings(cx);
+        let mut config = self.inner.status_bar_config.clone();
+        config.enabled = sb_settings.enabled;
+        config.show_sidebar_toggle = sb_settings.show_sidebar_toggle;
+        config.show_cursor_position = sb_settings.show_cursor_position;
+        config.show_word_count = sb_settings.show_word_count;
+        config.show_mode_switch = sb_settings.show_mode_switch;
+
         let mut callbacks = self.inner.status_bar_callbacks.clone();
         callbacks.workspace_sidebar_open = self
             .workspace_sidebar
@@ -120,21 +129,27 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
             .is_some_and(|sidebar| sidebar.read(cx).is_open());
         callbacks.document_sidebar_open = self.document_sidebar_open.load(Ordering::Acquire);
 
-        let status_bar =
-            render_status_bar(snapshot, &self.inner.status_bar_config, &callbacks, cx)?;
+        let status_bar = render_status_bar(snapshot, &config, &callbacks, cx);
         let show_update = self.update_panel.read(cx).state().is_visible();
-        if !show_update {
-            return Some(status_bar);
+        match (status_bar, show_update) {
+            (Some(bar), false) => Some(bar),
+            (Some(bar), true) => Some(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(bar)
+                    .child(self.update_panel.clone())
+                    .into_any_element(),
+            ),
+            (None, true) => Some(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(self.update_panel.clone())
+                    .into_any_element(),
+            ),
+            (None, false) => None,
         }
-
-        Some(
-            div()
-                .relative()
-                .w_full()
-                .child(status_bar)
-                .child(self.update_panel.clone())
-                .into_any_element(),
-        )
     }
 
     fn render_document_sidebar(
@@ -282,12 +297,19 @@ pub(super) fn build_shell_action_callback(
         // `CommandPaletteView` 与 `MenuBarView` 在触发宿主回调前已执行窗格拆分与均衡，这里保持幂等空转避免重复分屏。
         ShellChromeAction::SplitRight
         | ShellChromeAction::SplitDown
-        | ShellChromeAction::BalancePanes
-        | ShellChromeAction::Custom(_) => {}
+        | ShellChromeAction::BalancePanes => {}
+        ShellChromeAction::Custom(custom) => {
+            super::lifecycle_wiring::dispatch_custom_shell_action(
+                custom.as_ref(),
+                &weak_wb,
+                window,
+                cx,
+            );
+        }
     })
 }
 
-/// 构造嵌入标题栏的自绘菜单栏视图并绑定共享壳层动作。
+/// 构造嵌入标题栏的自绘菜单栏视图并绑定共享壳层动作与最近文件数据源。
 pub(super) fn build_menu_bar(
     weak_wb: WeakEntity<Workbench>,
     shell_action: ShellActionCallback,
@@ -296,6 +318,11 @@ pub(super) fn build_menu_bar(
     cx.new(|cx| {
         let mut bar = MenuBarView::new(weak_wb, cx);
         bar.set_on_shell_action(shell_action);
+        bar.set_recent_files_provider(Arc::new(|cx| {
+            cx.try_global::<crate::app_menu::AppMenuState>()
+                .map(|state| state.recent_files.clone())
+                .unwrap_or_default()
+        }));
         bar
     })
 }
@@ -335,7 +362,7 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         .with_document_sidebar(true, 248.0);
     standard.titlebar_config = TitleBarConfig {
         enabled: true,
-        app_name: "Gmark".into(),
+        app_name: "GMark".into(),
         show_window_controls: cfg!(not(target_os = "macos")),
         update_available_badge: false,
     };

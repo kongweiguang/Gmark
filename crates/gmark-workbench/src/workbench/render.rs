@@ -10,6 +10,7 @@
 
 use std::rc::Rc;
 
+use gmark_document_core::FormatId;
 use gmark_ui::{
     actions::{
         BalancePanes, CancelFormatting, CloseTab, CloseWindow, CollapseAllFolds, CollapseFold,
@@ -23,7 +24,8 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use crate::contracts::DocumentCommand;
+use crate::chrome::ChromeSnapshot;
+use crate::contracts::{DocumentCommand, DocumentOpenRequest, NoticeLevel};
 use crate::overlay::{OverlayRenderCallbacks, render_overlay_stack};
 use crate::pane_tree::{FocusDirection, PaneId, PaneNode, PaneSplitDirection, SplitAxis};
 use crate::tabs::{PaneTabStripCallbacks, render_pane_tab_strip};
@@ -59,13 +61,13 @@ impl Render for Workbench {
         // 专用视图（CommandPaletteView / QuickOpenView）单点呈现，未接管时再回退至 OverlayStack，
         // 彻底杜绝同一瞬态被绘制两套重影面板。
         let overlay_layer = if self.overlays.has_modal() {
-            let overlay_callbacks = self.build_overlay_callbacks(cx);
+            let overlay_callbacks = self.build_overlay_callbacks(&chrome_snapshot, cx);
             render_overlay_stack(&self.overlays, overlay_callbacks, cx)
         } else if let Some(transient) = self.overlays.transient() {
             self.chrome_slot
                 .render_transient_overlay(transient, window, cx)
                 .or_else(|| {
-                    let overlay_callbacks = self.build_overlay_callbacks(cx);
+                    let overlay_callbacks = self.build_overlay_callbacks(&chrome_snapshot, cx);
                     render_overlay_stack(&self.overlays, overlay_callbacks, cx)
                 })
         } else {
@@ -173,6 +175,9 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &BalancePanes, _window, cx| {
                 this.balance_panes(cx);
+            }))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }));
 
         root.when_some(titlebar, |this, element| this.child(element))
@@ -291,6 +296,7 @@ impl Workbench {
         let wb = &theme.colors.workbench;
         let weak_select = cx.entity().downgrade();
         let weak_close = cx.entity().downgrade();
+        let weak_new_tab = cx.entity().downgrade();
         let weak_split = cx.entity().downgrade();
 
         let callbacks = PaneTabStripCallbacks {
@@ -304,7 +310,22 @@ impl Workbench {
                     let _ = this.request_close_tab(pid, tid, window, cx);
                 });
             }),
-            on_new_tab: None,
+            on_new_tab: Some(Rc::new(move |pid, window, cx| {
+                let _ = weak_new_tab.update(cx, |this, cx| {
+                    if let Err(error) = this.open_document(
+                        DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
+                        Some(pid),
+                        window,
+                        cx,
+                    ) {
+                        this.push_notice(
+                            NoticeLevel::Error,
+                            SharedString::from(error.to_string()),
+                            cx,
+                        );
+                    }
+                });
+            })),
             on_split_right: Some(Rc::new(move |pid, window, cx| {
                 let _ = weak_split.update(cx, |this, cx| {
                     let _ = this.focus_pane(pid, window, cx);
@@ -354,29 +375,34 @@ impl Workbench {
             .into_any_element()
     }
 
-    fn build_overlay_callbacks(&self, cx: &Context<Self>) -> OverlayRenderCallbacks {
-        let weak_save = cx.entity().downgrade();
-        let weak_discard = cx.entity().downgrade();
-        let weak_dismiss_modal = cx.entity().downgrade();
-        let weak_dismiss_transient = cx.entity().downgrade();
-        let weak_command = cx.entity().downgrade();
+    fn build_overlay_callbacks(
+        &self,
+        snapshot: &ChromeSnapshot,
+        cx: &Context<Self>,
+    ) -> OverlayRenderCallbacks {
+        let weak = cx.entity().downgrade();
+        let make = |f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| {
+            let entity = weak.clone();
+            Some(Box::new(move |window: &mut Window, cx: &mut App| {
+                let _ = entity.update(cx, |this, cx| f(this, window, cx));
+            }) as Box<dyn Fn(&mut Window, &mut App) + 'static>)
+        };
+
+        let weak_dismiss_transient = weak.clone();
+        let weak_command = weak.clone();
+        let weak_table_adj = weak.clone();
+        let weak_drop_replace = weak.clone();
+        let weak_drop_new = weak.clone();
+        let weak_zoom = weak.clone();
 
         OverlayRenderCallbacks {
-            on_unsaved_save: Some(Box::new(move |window, cx| {
-                let _ = weak_save.update(cx, |this, cx| {
-                    let _ = this.confirm_close_save(window, cx);
-                });
-            })),
-            on_unsaved_discard: Some(Box::new(move |window, cx| {
-                let _ = weak_discard.update(cx, |this, cx| {
-                    let _ = this.confirm_close_discard(window, cx);
-                });
-            })),
-            on_dismiss_modal: Some(Box::new(move |window, cx| {
-                let _ = weak_dismiss_modal.update(cx, |this, cx| {
-                    this.cancel_close_workflow(window, cx);
-                });
-            })),
+            on_unsaved_save: make(|this, window, cx| {
+                let _ = this.confirm_close_save(window, cx);
+            }),
+            on_unsaved_discard: make(|this, window, cx| {
+                let _ = this.confirm_close_discard(window, cx);
+            }),
+            on_dismiss_modal: make(Workbench::cancel_close_workflow),
             on_dismiss_transient: Some(Box::new(move |window, cx| {
                 let _ = weak_dismiss_transient.update(cx, |this, cx| {
                     let _ = this.overlays.close_transient(window, cx);
@@ -389,6 +415,41 @@ impl Workbench {
                     let _ = this.dispatch_document_command(command, window, cx);
                 });
             })),
+            on_external_conflict_reload: make(Workbench::handle_external_conflict_reload),
+            on_external_conflict_overwrite: make(Workbench::handle_external_conflict_overwrite),
+            on_external_conflict_save_as: make(Workbench::handle_external_conflict_save_as),
+            on_encoding_convert_utf8: make(Workbench::handle_encoding_convert_utf8),
+            on_encoding_keep_original: make(Workbench::handle_encoding_keep_original),
+            on_drop_replace_tab: Some(Box::new(move |window, cx| {
+                let _ = weak_drop_replace.update(cx, |this, cx| {
+                    this.handle_drop_replace_choice(true, window, cx);
+                });
+            })),
+            on_drop_open_new_tab: Some(Box::new(move |window, cx| {
+                let _ = weak_drop_new.update(cx, |this, cx| {
+                    this.handle_drop_replace_choice(false, window, cx);
+                });
+            })),
+            on_table_insert_adjust: Some(Box::new(move |dr, dc, _window, cx| {
+                let _ = weak_table_adj.update(cx, |this, cx| {
+                    this.adjust_table_insert_dimensions(dr, dc, cx);
+                });
+            })),
+            on_table_insert_confirm: make(Workbench::confirm_table_insert),
+            on_table_fragment_merge_confirm: make(Workbench::confirm_table_fragment_merge),
+            on_resource_title_confirm: make(Workbench::confirm_resource_title),
+            resource_title_input: self.modal_aux.resource_title_input.clone(),
+            diagram_zoom: self.modal_aux.diagram_zoom,
+            diagram_svg_path: self.modal_aux.diagram_svg_path.clone(),
+            on_diagram_zoom: Some(Box::new(move |action, _window, cx| {
+                let _ = weak_zoom.update(cx, |this, cx| {
+                    this.adjust_diagram_zoom(action, cx);
+                });
+            })),
+            on_diagram_save_svg: make(Workbench::save_diagram_svg),
+            on_export_cancel: make(Workbench::cancel_active_export),
+            active_status_mode: snapshot.status_bar.mode_label.clone(),
+            active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
         }
     }
 }

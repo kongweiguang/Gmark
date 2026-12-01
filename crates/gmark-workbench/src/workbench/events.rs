@@ -7,8 +7,8 @@ use gpui::{App, Context, WeakEntity, Window};
 
 use crate::contracts::{AnyPaneItem, OverlayRequest, PaneItemEvent};
 use crate::overlay::{
-    ContextMenuOverlay, CustomModal, ExportProgressModal, InfoModal, ModalDialogState,
-    OverlayDismissOutcome, TransientOverlayState,
+    ContextMenuOverlay, ExportProgressModal, InfoModal, ModalDialogState, OverlayDismissOutcome,
+    TransientOverlayState,
 };
 use crate::pane_tree::{PaneError, PaneId, TabId};
 
@@ -74,6 +74,7 @@ impl Workbench {
 
     /// 打开窗口级互斥模态弹窗，自动收起瞬态浮层并保存当前聚焦句柄。
     pub fn open_modal(&mut self, modal: ModalDialogState, cx: &mut Context<Self>) {
+        self.prepare_modal_aux_state(&modal, cx);
         let restore = self.current_restore_focus(cx);
         self.overlays.open_modal(modal, restore);
         cx.notify();
@@ -99,15 +100,31 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> OverlayDismissOutcome {
+        let was_export_progress = matches!(
+            self.overlays.modal(),
+            Some(ModalDialogState::ExportProgress(_))
+        );
         let outcome = self.overlays.dismiss_escape(window, cx);
-        if outcome == OverlayDismissOutcome::DismissedModal
-            && let Some(mut workflow) = self.active_close.take()
-        {
-            let is_window =
-                workflow.state.scope() == gmark_application::workflows::CloseTargetScope::Window;
-            let _ = workflow.state.choose_cancel();
-            if is_window {
-                cx.emit(WorkbenchEvent::WindowCloseAborted);
+        if outcome == OverlayDismissOutcome::DismissedModal {
+            if was_export_progress {
+                self.modal_aux.cancel_export();
+            }
+            self.modal_aux.clear();
+            if was_export_progress {
+                let strings = crate::i18n::current_i18n(cx);
+                self.push_notice(
+                    crate::contracts::NoticeLevel::Info,
+                    gpui::SharedString::from(strings.export_cancelled.clone()),
+                    cx,
+                );
+            }
+            if let Some(mut workflow) = self.active_close.take() {
+                let is_window = workflow.state.scope()
+                    == gmark_application::workflows::CloseTargetScope::Window;
+                let _ = workflow.state.choose_cancel();
+                if is_window {
+                    cx.emit(WorkbenchEvent::WindowCloseAborted);
+                }
             }
         }
         if outcome != OverlayDismissOutcome::NoneOpen {
@@ -234,14 +251,8 @@ impl Workbench {
                 title,
                 detail,
             } => {
-                self.open_modal(
-                    ModalDialogState::Custom(CustomModal {
-                        kind,
-                        title,
-                        detail,
-                    }),
-                    cx,
-                );
+                let modal = self.normalize_custom_modal(kind, title, detail, cx);
+                self.open_modal(modal, cx);
             }
             OverlayRequest::DismissTransient => {
                 if self.overlays.close_transient(window, cx) {

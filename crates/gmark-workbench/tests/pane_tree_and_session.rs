@@ -380,10 +380,11 @@ fn assert_pane_strip_full_width(
         let sel: &'static str = Box::leak(format!("{prefix}-{}", pid.as_uuid()).into_boxed_str());
         vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"))
     };
-    let (leaf, strip, scroll, split) = (
+    let (leaf, strip, scroll, new_tab, split) = (
         pb("wb-pane-leaf"),
         pb("wb-pane-tabs"),
         pb("ui-tabs-scroll"),
+        pb("wb-pane-new-tab"),
         pb("wb-pane-split-right"),
     );
     assert!(
@@ -392,8 +393,9 @@ fn assert_pane_strip_full_width(
     );
     assert!(
         (strip.right() - split.right()).abs() <= px(8.0)
-            && (scroll.right() - split.left()).abs() <= px(8.0),
-        "split button ({split:?}) must hug right edge of strip ({strip:?}) after scroll ({scroll:?})"
+            && (scroll.right() - new_tab.left()).abs() <= px(8.0)
+            && (new_tab.right() - split.left()).abs() <= px(8.0),
+        "new-tab ({new_tab:?}) and split ({split:?}) must hug right edge of strip ({strip:?}) after scroll ({scroll:?})"
     );
     strip
 }

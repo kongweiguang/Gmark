@@ -27,9 +27,9 @@ pub use contracts::{
     ToolbarItemContribution,
 };
 pub use overlay::{
-    CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DropReplaceModal,
-    EncodingConversionModal, ExportProgressModal, ExternalConflictModal, InfoModal,
-    ModalDialogState, NewTabMenuOverlay, OverlayDismissOutcome, OverlayRenderCallbacks,
+    CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DiagramZoomAction,
+    DropReplaceModal, EncodingConversionModal, ExportProgressModal, ExternalConflictModal,
+    InfoModal, ModalDialogState, NewTabMenuOverlay, OverlayDismissOutcome, OverlayRenderCallbacks,
     OverlayStack, QuickOpenOverlay, ResourceTitleModal, SplitMenuOverlay, StatusPickerOverlay,
     TableFragmentMergeModal, TableInsertModal, TransientOverlayState, UnsavedChangesModal,
     WorkspaceLinkCompletionOverlay, WorkspaceOpModal, render_overlay_stack,
@@ -45,6 +45,7 @@ pub use tabs::{
     render_pane_tab_strip,
 };
 pub use workbench::{
-    CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, Workbench, WorkbenchEvent,
+    CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, ExportCommandHandler,
+    ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest, Workbench, WorkbenchEvent,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

@@ -20,6 +20,7 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::update_panel_model::build_presentation;
 pub use crate::chrome::update_panel_model::{UpdatePanelAction, UpdatePanelState};
+use crate::i18n::current_i18n;
 
 const UPDATE_BUTTON_HEIGHT: f32 = 30.0;
 const UPDATE_BUTTON_RADIUS: f32 = 8.0;
@@ -260,7 +261,8 @@ impl Render for UpdatePanelView {
         let style = update_panel_surface_style(&theme, visual_prefs);
         let d = &theme.dimensions;
         let t = &theme.typography;
-        let presentation = build_presentation(&self.state);
+        let strings = current_i18n(cx);
+        let presentation = build_presentation(&self.state, &strings);
 
         let mut actions_row = div().flex().items_center().justify_end().gap(px(8.0));
         if let Some((id, label, action)) = presentation.secondary {

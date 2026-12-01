@@ -129,6 +129,24 @@ impl EditorSettings {
         gmark_plugin_markdown::MarkdownEditorSettings::set(next_state, cx);
     }
 
+    /// 返回运行态自动保存偏好设置。
+    #[must_use]
+    pub(crate) fn auto_save(cx: &App) -> AutoSavePreference {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.auto_save)
+            .unwrap_or(AutoSavePreference::Off)
+    }
+
+    /// 返回运行态状态栏显隐与分段设置快照。
+    #[must_use]
+    pub(crate) fn status_bar_settings(
+        cx: &App,
+    ) -> gmark_application::settings::StatusBarSettingsState {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.status_bar.clone())
+            .unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub(crate) fn editor_font_family(cx: &App) -> String {
         cx.try_global::<Self>()

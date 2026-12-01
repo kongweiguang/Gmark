@@ -1,0 +1,399 @@
+// @author kongweiguang
+
+//! 桌面组合根的另存为（Save As / 关闭 `PromptSaveAs`）与 HTML/PDF/PNG/选区导出接线。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use gmark_plugin_markdown::MarkdownView;
+use gmark_plugin_source::SourceSurfaceView;
+use gmark_workbench::{
+    AnyPaneItem, CloseStepOutcome, CommandDispatchResult, DocumentCommand, ExportCommandHandler,
+    NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest, Workbench,
+};
+use gpui::{App, AppContext as _, WeakEntity, Window};
+
+use crate::i18n::I18nManager;
+use crate::theme::ThemeManager;
+
+/// 构造桌面宿主另存为回调：支持常规 SaveAs、未命名 Save 与关闭流程 `CloseWorkflowStep::PromptSaveAs`。
+pub(super) fn build_save_as_prompt_handler(
+    workbench: WeakEntity<Workbench>,
+) -> SaveAsPromptHandler {
+    Arc::new(
+        move |request: SaveAsPromptRequest, window: &mut Window, cx: &mut App| {
+            let default_dir = request
+                .suggested_dir
+                .clone()
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(std::env::temp_dir);
+            let prompt = cx.prompt_for_new_path(&default_dir, Some(&request.suggested_name));
+            let wb = workbench.clone();
+            let window_handle = window.window_handle();
+            let is_close = request.is_close_workflow;
+
+            cx.spawn(async move |cx| {
+                let response = prompt.await;
+                let _ = window_handle.update(cx, |_, window, cx| match response {
+                    Ok(Ok(Some(path))) => {
+                        apply_selected_save_as_path(&wb, is_close, path, window, cx);
+                    }
+                    Ok(Ok(None)) => {
+                        if is_close {
+                            let _ = wb.update(cx, |this, cx| {
+                                this.cancel_close_workflow(window, cx);
+                            });
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        eprintln!("save-as file dialog failed: {error:#}");
+                        let msg = cx
+                            .global::<I18nManager>()
+                            .strings()
+                            .shell
+                            .save_as_failed_template
+                            .replace("{error}", &error.to_string());
+                        let _ = wb.update(cx, |this, cx| {
+                            if is_close {
+                                this.cancel_close_workflow(window, cx);
+                            }
+                            this.show_notice(NoticeLevel::Error, msg, cx);
+                        });
+                    }
+                    Err(_) => {
+                        if is_close {
+                            let _ = wb.update(cx, |this, cx| {
+                                this.cancel_close_workflow(window, cx);
+                            });
+                        }
+                    }
+                });
+            })
+            .detach();
+        },
+    )
+}
+
+fn apply_selected_save_as_path(
+    wb: &WeakEntity<Workbench>,
+    is_close_workflow: bool,
+    path: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let strings = cx.global::<I18nManager>().strings().clone();
+    let saved_ok = wb
+        .update(cx, |this, cx| {
+            if is_close_workflow {
+                let outcome = this.provide_close_save_as_path(path.clone(), window, cx);
+                return !matches!(outcome, CloseStepOutcome::Aborted(_));
+            }
+            let cmd = DocumentCommand::Custom(format!("document:save_as_path:{}", path.display()));
+            let dispatched = this.dispatch_document_command(cmd, window, cx);
+            match dispatched {
+                CommandDispatchResult::Handled => {
+                    let msg = strings
+                        .shell
+                        .save_as_completed_template
+                        .replace("{path}", &path.display().to_string());
+                    this.show_notice(NoticeLevel::Info, msg, cx);
+                    true
+                }
+                CommandDispatchResult::Unsupported(_) | CommandDispatchResult::Ignored => {
+                    let Some(item) = this.focused_item() else {
+                        return false;
+                    };
+                    match item.execute_save(&path, false, window, cx) {
+                        Ok(()) => {
+                            let msg = strings
+                                .shell
+                                .save_as_completed_template
+                                .replace("{path}", &path.display().to_string());
+                            this.show_notice(NoticeLevel::Info, msg, cx);
+                            true
+                        }
+                        Err(error) => {
+                            eprintln!("save-as fallback failed for '{}': {error:#}", path.display());
+                            let msg = strings
+                                .shell
+                                .save_as_failed_template
+                                .replace("{error}", &error.to_string());
+                            this.show_notice(NoticeLevel::Error, msg, cx);
+                            false
+                        }
+                    }
+                }
+            }
+        })
+        .unwrap_or(false);
+    if saved_ok {
+        crate::app_menu::record_recent_file_and_refresh(&path, cx);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExportKind {
+    Html,
+    Pdf,
+    Image,
+    Selection,
+}
+
+impl ExportKind {
+    fn from_command(command: &DocumentCommand) -> Option<Self> {
+        match command {
+            DocumentCommand::ExportHtml => Some(Self::Html),
+            DocumentCommand::ExportPdf => Some(Self::Pdf),
+            DocumentCommand::ExportImage => Some(Self::Image),
+            DocumentCommand::ExportSelection => Some(Self::Selection),
+            _ => None,
+        }
+    }
+
+    fn default_filename(self, stem: &str) -> String {
+        match self {
+            Self::Html => format!("{stem}.html"),
+            Self::Pdf => format!("{stem}.pdf"),
+            Self::Image => format!("{stem}.png"),
+            Self::Selection => format!("{stem}.selection.html"),
+        }
+    }
+
+    fn progress_label(self, strings: &crate::i18n::I18nStrings) -> String {
+        match self {
+            Self::Html => format!("{} {}", strings.menu_export, strings.menu_export_html),
+            Self::Pdf => format!("{} {}", strings.menu_export, strings.menu_export_pdf),
+            Self::Image => format!("{} {}", strings.menu_export, strings.menu_export_image),
+            Self::Selection => strings.shell.menu_export_selection.clone(),
+        }
+    }
+}
+
+/// 构造桌面宿主导出命令处理器，复用 `src/adapters/export/*` 与 `ExportProgressModal`。
+pub(super) fn build_export_command_handler(
+    workbench: WeakEntity<Workbench>,
+) -> ExportCommandHandler {
+    Arc::new(
+        move |command: DocumentCommand, item: AnyPaneItem, window: &mut Window, cx: &mut App| {
+            let Some(kind) = ExportKind::from_command(&command) else {
+                return;
+            };
+            let source_path = item.file_path(cx);
+            let title = item.title(cx).to_string();
+            let stem = source_path
+                .as_deref()
+                .and_then(Path::file_stem)
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    Path::new(&title)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "document".to_owned())
+                });
+            let markdown = extract_export_markdown(&item, kind == ExportKind::Selection, cx);
+            let Some(markdown) = markdown else {
+                let strings = cx.global::<I18nManager>().strings().clone();
+                let msg = strings
+                    .shell
+                    .command_unsupported_template
+                    .replace("{detail}", &kind.progress_label(&strings));
+                let _ = workbench.update(cx, |wb, cx| {
+                    wb.show_notice(NoticeLevel::Warning, msg, cx);
+                });
+                return;
+            };
+
+            let default_dir = source_path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(std::env::temp_dir);
+            let suggested = kind.default_filename(&stem);
+            let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
+            let theme = cx.global::<ThemeManager>().current_arc();
+            let strings = cx.global::<I18nManager>().strings().clone();
+            let progress_label = kind.progress_label(&strings);
+            let wb = workbench.clone();
+            let window_handle = window.window_handle();
+
+            cx.spawn(async move |cx| {
+                let Ok(Ok(Some(target_path))) = prompt.await else {
+                    return;
+                };
+                let cancel_flag = Arc::new(AtomicBool::new(false));
+                let modal_cancel = Arc::clone(&cancel_flag);
+                let _ = window_handle.update(cx, |_, _window, cx| {
+                    let _ = wb.update(cx, |this, cx| {
+                        this.begin_export_progress(progress_label, modal_cancel, cx);
+                    });
+                });
+
+                let worker_cancel = Arc::clone(&cancel_flag);
+                let worker_path = target_path.clone();
+                let worker_base = source_path.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        run_export_task(
+                            kind,
+                            &markdown,
+                            &theme,
+                            &title,
+                            worker_base.as_deref(),
+                            &worker_path,
+                            &worker_cancel,
+                        )
+                    })
+                    .await;
+
+                let was_cancelled = cancel_flag.load(Ordering::Acquire);
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let strings = cx.global::<I18nManager>().strings().clone();
+                    let _ = wb.update(cx, |this, cx| {
+                        let matched_active = this.finish_export_progress(&cancel_flag, window, cx);
+                        if was_cancelled {
+                            if matched_active {
+                                this.show_notice(
+                                    NoticeLevel::Info,
+                                    strings.export_cancelled.clone(),
+                                    cx,
+                                );
+                            }
+                            return;
+                        }
+                        match result {
+                            Ok(()) => {
+                                let msg = strings
+                                    .export_completed_template
+                                    .replace("{path}", &target_path.display().to_string());
+                                this.show_notice(NoticeLevel::Info, msg, cx);
+                            }
+                            Err(error) => {
+                                eprintln!(
+                                    "export {:?} to '{}' failed: {error:#}",
+                                    kind,
+                                    target_path.display()
+                                );
+                                let msg = strings
+                                    .export_failed_generic_template
+                                    .replace("{error}", &error.to_string());
+                                this.show_notice(NoticeLevel::Error, msg, cx);
+                            }
+                        }
+                    });
+                });
+            })
+            .detach();
+        },
+    )
+}
+
+fn run_export_task(
+    kind: ExportKind,
+    markdown: &str,
+    theme: &crate::theme::Theme,
+    title: &str,
+    base_path: Option<&Path>,
+    target_path: &Path,
+    cancelled: &AtomicBool,
+) -> anyhow::Result<()> {
+    if cancelled.load(Ordering::Acquire) {
+        anyhow::bail!("export cancelled");
+    }
+    match kind {
+        ExportKind::Html | ExportKind::Selection => {
+            if kind == ExportKind::Selection
+                && target_path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
+            {
+                fs::write(target_path, markdown.as_bytes())?;
+            } else {
+                let html = crate::adapters::export::render_html(markdown, theme, title);
+                fs::write(target_path, html.as_bytes())?;
+            }
+            Ok(())
+        }
+        ExportKind::Pdf => {
+            let pdf_bytes = crate::adapters::export::render_pdf_cancellable(
+                markdown, theme, title, base_path, cancelled,
+            )?;
+            if cancelled.load(Ordering::Acquire) {
+                anyhow::bail!("export cancelled");
+            }
+            fs::write(target_path, pdf_bytes)?;
+            Ok(())
+        }
+        ExportKind::Image => {
+            let png_bytes = crate::adapters::export::render_png_cancellable(
+                markdown, theme, title, base_path, cancelled,
+            )?;
+            if cancelled.load(Ordering::Acquire) {
+                anyhow::bail!("export cancelled");
+            }
+            fs::write(target_path, png_bytes)?;
+            Ok(())
+        }
+    }
+}
+
+/// 从活动 `AnyPaneItem` 读取待导出的 Markdown 全文或当前选区文本。
+fn extract_export_markdown(
+    item: &AnyPaneItem,
+    selection_only: bool,
+    cx: &App,
+) -> Option<String> {
+    if let Ok(md_view) = item.view().downcast::<MarkdownView>() {
+        let view = md_view.read(cx);
+        if selection_only {
+            let selected = extract_markdown_selection(view, cx);
+            if !selected.is_empty() {
+                return Some(selected);
+            }
+        }
+        return Some(view.document().text());
+    }
+    if let Ok(src_view) = item.view().downcast::<SourceSurfaceView>() {
+        let view = src_view.read(cx);
+        if let Some(snap) = view
+            .document()
+            .handle()
+            .lock()
+            .ok()
+            .and_then(|ctrl| ctrl.session().resident_snapshot())
+        {
+            return Some(snap.text());
+        }
+    }
+    item.file_path(cx)
+        .and_then(|path| fs::read_to_string(path).ok())
+}
+
+fn extract_markdown_selection(view: &MarkdownView, cx: &App) -> String {
+    let mut parts = Vec::new();
+    for visible in view.tree().visible_blocks() {
+        let blk = visible.entity.read(cx);
+        let range = blk
+            .editor_selection_range
+            .as_ref()
+            .filter(|r| !r.is_empty())
+            .or_else(|| (!blk.selected_range.is_empty()).then_some(&blk.selected_range));
+        if let Some(range) = range {
+            let text = blk.record.title.visible_text();
+            if range.end <= text.len()
+                && text.is_char_boundary(range.start)
+                && text.is_char_boundary(range.end)
+            {
+                parts.push(text[range.clone()].to_owned());
+            }
+        }
+    }
+    parts.join("\n\n")
+}

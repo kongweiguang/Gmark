@@ -8,7 +8,8 @@ use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
 use gmark_document_runtime::DocumentId;
 use gmark_workbench::{
-    CloseRequestOutcome, DocumentOpenRequest, ModalDialogState, workspace::WorkspacePathOpen,
+    CloseRequestOutcome, CommandDispatchResult, DocumentOpenRequest, ModalDialogState, NoticeLevel,
+    workspace::WorkspacePathOpen,
 };
 
 use crate::composition::DesktopComposition;
@@ -310,18 +311,42 @@ fn reopen_closed_tab_on_active_workbench(cx: &mut App) {
             .pane(record.original_pane)
             .map(|_| record.original_pane);
         if let Some(path) = record.path {
-            let _ = wb.open_path_via_router(
-                WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::ReopenClosedTab, policy),
+            if let Err(error) = wb.open_path_via_router(
+                WorkspacePathOpen::new(
+                    path.clone(),
+                    target_pane,
+                    OpenEntryPoint::ReopenClosedTab,
+                    policy,
+                ),
                 router.as_ref(),
                 window,
                 cx,
-            );
+            ) {
+                eprintln!(
+                    "failed to reopen closed tab '{}': {error:#}",
+                    path.display()
+                );
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
         } else {
             let mut request = DocumentOpenRequest::new_untitled(record.format_id);
             request.recovery_id = record.recovery_id;
             request.view_state = Some(record.view_state);
             request.entry_point = OpenEntryPoint::ReopenClosedTab;
-            let _ = wb.open_document(request, target_pane, window, cx);
+            if let Err(error) = wb.open_document(request, target_pane, window, cx) {
+                eprintln!("failed to reopen untitled tab: {error:#}");
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
         }
     });
 }
@@ -334,12 +359,20 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
         }
     } else if action.as_any().is::<NewTab>() {
         let _ = with_active_workbench(cx, |wb, window, cx| {
-            let _ = wb.open_document(
+            if let Err(error) = wb.open_document(
                 DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
                 None,
                 window,
                 cx,
-            );
+            ) {
+                eprintln!("failed to open new untitled tab: {error:#}");
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
         });
     } else if action.as_any().is::<OpenFile>() {
         prompt_and_open_files(cx);
@@ -365,7 +398,18 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
         });
     } else if let Some(command) = action_to_document_command(action) {
         let _ = with_active_workbench(cx, move |wb, window, cx| {
-            let _ = wb.dispatch_document_command(command, window, cx);
+            if let CommandDispatchResult::Unsupported(reason) =
+                wb.dispatch_document_command(command, window, cx)
+            {
+                eprintln!("document command unsupported: {reason}");
+                let msg = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .shell
+                    .command_unsupported_template
+                    .replace("{detail}", &reason);
+                wb.show_notice(NoticeLevel::Warning, msg, cx);
+            }
         });
     } else if let Some(action) = action.as_any().downcast_ref::<SelectLanguage>() {
         match apply_configured_language(cx, &action.language_id) {

@@ -2,13 +2,13 @@
 
 //! Theme-to-infrastructure adapter for HTML export.
 
+#[cfg(test)]
 use std::path::Path;
 
 use crate::theme::Theme;
 
 use super::theme::export_theme;
 
-#[cfg(test)]
 pub(crate) fn render_html(markdown: &str, theme: &Theme, title: &str) -> String {
     gmark_infrastructure::export::render_html(markdown, &export_theme(theme), title)
 }

@@ -18,6 +18,7 @@ use gmark_document_runtime::DocumentId;
 use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{DetachGuard, NoticeLevel};
+use crate::i18n::current_i18n;
 use crate::overlay::{ModalDialogState, UnsavedChangesModal};
 use crate::pane_tree::{PaneId, TabId};
 
@@ -215,6 +216,7 @@ impl Workbench {
             let _ = workflow.state.choose_cancel();
             is_window
         });
+        self.modal_aux.clear();
         let _ = self.overlays.close_modal(window, cx);
         if was_window_close {
             cx.emit(WorkbenchEvent::WindowCloseAborted);
@@ -272,17 +274,26 @@ impl Workbench {
                 CloseRequestOutcome::ClosedImmediately
             }
             CloseWorkflowStep::PromptUser { dirty_count } => {
+                let strings = current_i18n(cx);
                 let summary = if dirty_count == 1 {
                     let name = workflow
                         .dirty_documents()
                         .first()
                         .map(|task| task.display_name.as_str())
                         .unwrap_or("document");
-                    SharedString::from(format!("Save changes to '{name}' before closing?"))
+                    SharedString::from(
+                        strings
+                            .shell
+                            .unsaved_changes_single_template
+                            .replace("{name}", name),
+                    )
                 } else {
-                    SharedString::from(format!(
-                        "Save changes to {dirty_count} modified documents before closing?"
-                    ))
+                    SharedString::from(
+                        strings
+                            .shell
+                            .unsaved_changes_multi_template
+                            .replace("{count}", &dirty_count.to_string()),
+                    )
                 };
                 let modal = ModalDialogState::UnsavedChanges(UnsavedChangesModal {
                     scope: workflow.scope(),

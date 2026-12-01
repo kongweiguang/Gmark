@@ -1,26 +1,40 @@
 // @author kongweiguang
 
-//! 窗口级唯一浮层与模态弹窗渲染器。
+//! 窗口级唯一浮层与模态弹窗渲染器入口与瞬态浮层渲染实现。
 //!
 //! 所有视觉表面均通过 `gmark-ui` 统一控件原语（`Dialog`, `PopupMenu`, `Popover`, `Button`）
 //! 及 `WorkbenchThemeTokens::material(...)` 解析，严格遵守零裸色与显式 SVG `.text_color(...)`。
 
+use std::path::PathBuf;
+
 use gmark_ui::{
-    controls::{
-        Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, Popover, PopoverSurfaceKind,
-        PopupMenu, PopupMenuItem,
-    },
+    controls::{Popover, PopoverSurfaceKind, PopupMenu, PopupMenuItem},
     i18n::I18nStrings,
+    text::TextInput,
     theme::{Theme, ThemeManager},
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use super::{ModalDialogState, OverlayStack, TransientOverlayState};
+use super::render_modals::render_modal;
+use super::{OverlayStack, TransientOverlayState};
 use crate::contracts::DocumentCommand;
 use crate::i18n::current_i18n;
 
+const CHECK_ICON: &str = "icon/ui/check.svg";
+
 type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
+type TableAdjustHandler = Box<dyn Fn(isize, isize, &mut Window, &mut App) + 'static>;
+type DiagramZoomHandler = Box<dyn Fn(DiagramZoomAction, &mut Window, &mut App) + 'static>;
+
+/// Mermaid/SVG 大图弹窗缩放控制动作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagramZoomAction {
+    ZoomOut,
+    Reset,
+    ZoomIn,
+    Fit,
+}
 
 /// 渲染窗口级浮层时注入的宿主交互回调集合。
 #[derive(Default)]
@@ -30,6 +44,25 @@ pub struct OverlayRenderCallbacks {
     pub on_dismiss_modal: Option<ActionHandler>,
     pub on_dismiss_transient: Option<ActionHandler>,
     pub on_execute_command: Option<CommandHandler>,
+    pub on_external_conflict_reload: Option<ActionHandler>,
+    pub on_external_conflict_overwrite: Option<ActionHandler>,
+    pub on_external_conflict_save_as: Option<ActionHandler>,
+    pub on_encoding_convert_utf8: Option<ActionHandler>,
+    pub on_encoding_keep_original: Option<ActionHandler>,
+    pub on_drop_replace_tab: Option<ActionHandler>,
+    pub on_drop_open_new_tab: Option<ActionHandler>,
+    pub on_table_insert_adjust: Option<TableAdjustHandler>,
+    pub on_table_insert_confirm: Option<ActionHandler>,
+    pub on_table_fragment_merge_confirm: Option<ActionHandler>,
+    pub on_resource_title_confirm: Option<ActionHandler>,
+    pub resource_title_input: Option<Entity<TextInput>>,
+    pub diagram_zoom: f32,
+    pub diagram_svg_path: Option<PathBuf>,
+    pub on_diagram_zoom: Option<DiagramZoomHandler>,
+    pub on_diagram_save_svg: Option<ActionHandler>,
+    pub on_export_cancel: Option<ActionHandler>,
+    pub active_status_mode: Option<SharedString>,
+    pub active_status_line_ending: Option<SharedString>,
 }
 
 /// 在窗口根部单点渲染当前激活的瞬态浮层或模态弹窗。
@@ -42,12 +75,12 @@ pub fn render_overlay_stack(
     cx: &App,
 ) -> Option<AnyElement> {
     let theme = cx.global::<ThemeManager>().current_arc();
+    let strings = current_i18n(cx);
 
     if let Some(modal) = stack.modal() {
-        return Some(render_modal(modal, &mut callbacks, &theme));
+        return Some(render_modal(modal, &mut callbacks, &theme, &strings));
     }
     if let Some(transient) = stack.transient() {
-        let strings = current_i18n(cx);
         return Some(render_transient(
             transient,
             &mut callbacks,
@@ -56,179 +89,6 @@ pub fn render_overlay_stack(
         ));
     }
     None
-}
-
-fn render_modal(
-    modal: &ModalDialogState,
-    callbacks: &mut OverlayRenderCallbacks,
-    theme: &Theme,
-) -> AnyElement {
-    let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
-    let dismiss = callbacks.on_dismiss_modal.take();
-
-    match modal {
-        ModalDialogState::UnsavedChanges(data) => {
-            let mut footer = DialogFooter::new();
-            if let Some(on_cancel) = dismiss {
-                footer = footer.child(
-                    Button::new("wb-modal-unsaved-cancel")
-                        .debug_selector("wb-modal-unsaved-cancel")
-                        .label("Cancel")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(move |_, window, cx| on_cancel(window, cx)),
-                );
-            }
-            if let Some(on_discard) = callbacks.on_unsaved_discard.take() {
-                footer = footer.child(
-                    Button::new("wb-modal-unsaved-discard")
-                        .debug_selector("wb-modal-unsaved-discard")
-                        .label("Don't Save")
-                        .variant(ButtonVariant::Danger)
-                        .on_click(move |_, window, cx| on_discard(window, cx)),
-                );
-            }
-            if let Some(on_save) = callbacks.on_unsaved_save.take() {
-                footer = footer.child(
-                    Button::new("wb-modal-unsaved-save")
-                        .debug_selector("wb-modal-unsaved-save")
-                        .label("Save")
-                        .variant(ButtonVariant::Primary)
-                        .on_click(move |_, window, cx| on_save(window, cx)),
-                );
-            }
-
-            Dialog::new("wb-modal-unsaved-changes")
-                .child(DialogHeader::new("Unsaved Changes").warning(true))
-                .child(
-                    div()
-                        .text_size(px(body_size))
-                        .text_color(wb.text_secondary)
-                        .child(data.summary.clone()),
-                )
-                .child(footer)
-                .into_any_element()
-        }
-        ModalDialogState::ExportProgress(data) => {
-            let mut dialog = Dialog::new("wb-modal-export-progress")
-                .child(DialogHeader::new(data.label.clone()))
-                .child(
-                    div()
-                        .text_size(px(body_size))
-                        .text_color(wb.text_secondary)
-                        .child(match data.progress {
-                            Some(pct) => {
-                                format!("Progress: {}%", (pct.clamp(0.0, 1.0) * 100.0) as u32)
-                            }
-                            None => "Working...".to_owned(),
-                        }),
-                );
-            if data.cancellable
-                && let Some(on_cancel) = dismiss
-            {
-                dialog = dialog.child(
-                    DialogFooter::new().child(
-                        Button::new("wb-modal-export-cancel")
-                            .label("Cancel")
-                            .variant(ButtonVariant::Secondary)
-                            .on_click(move |_, window, cx| on_cancel(window, cx)),
-                    ),
-                );
-            }
-            dialog.into_any_element()
-        }
-        ModalDialogState::Info(data) => {
-            let mut footer = DialogFooter::new();
-            if let Some(on_close) = dismiss {
-                footer = footer.child(
-                    Button::new("wb-modal-info-ok")
-                        .label("OK")
-                        .variant(ButtonVariant::Primary)
-                        .on_click(move |_, window, cx| on_close(window, cx)),
-                );
-            }
-            Dialog::new("wb-modal-info")
-                .child(DialogHeader::new(data.title.clone()).warning(data.warning))
-                .child(
-                    div()
-                        .text_size(px(body_size))
-                        .text_color(wb.text_secondary)
-                        .child(data.body.clone()),
-                )
-                .child(footer)
-                .into_any_element()
-        }
-        other => {
-            let (title, detail, warning) = generic_modal_copy(other);
-            let mut footer = DialogFooter::new();
-            if let Some(on_close) = dismiss {
-                footer = footer.child(
-                    Button::new("wb-modal-generic-close")
-                        .label("Close")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(move |_, window, cx| on_close(window, cx)),
-                );
-            }
-            Dialog::new("wb-modal-generic")
-                .child(DialogHeader::new(title).warning(warning))
-                .child(
-                    div()
-                        .text_size(px(body_size))
-                        .text_color(wb.text_secondary)
-                        .child(detail),
-                )
-                .child(footer)
-                .into_any_element()
-        }
-    }
-}
-
-fn generic_modal_copy(modal: &ModalDialogState) -> (SharedString, SharedString, bool) {
-    match modal {
-        ModalDialogState::ExternalConflict(data) => {
-            ("External File Conflict".into(), data.message.clone(), true)
-        }
-        ModalDialogState::EncodingConversion(data) => (
-            "Encoding Conversion".into(),
-            format!(
-                "File '{}' uses {:?}. Confirm encoding before saving.",
-                data.target_path.display(),
-                data.encoding
-            )
-            .into(),
-            true,
-        ),
-        ModalDialogState::DropReplace(data) => (
-            "Replace Open Document".into(),
-            format!("Open {} dropped file(s)?", data.incoming_paths.len()).into(),
-            false,
-        ),
-        ModalDialogState::WorkspaceOp(data) => (
-            data.operation.clone(),
-            data.detail.clone(),
-            data.destructive,
-        ),
-        ModalDialogState::ResourceTitle(data) => {
-            ("Resource Title".into(), data.default_title.clone(), false)
-        }
-        ModalDialogState::TableInsert(data) => (
-            "Insert Table".into(),
-            format!("{} rows x {} columns", data.rows, data.columns).into(),
-            false,
-        ),
-        ModalDialogState::TableFragmentMerge(data) => {
-            ("Merge Table Fragments".into(), data.summary.clone(), false)
-        }
-        ModalDialogState::DiagramOverlay(data) => {
-            (data.title.clone(), data.diagram_kind.clone(), false)
-        }
-        ModalDialogState::Custom(data) => (data.title.clone(), data.detail.clone(), false),
-        ModalDialogState::UnsavedChanges(data) => {
-            ("Unsaved Changes".into(), data.summary.clone(), true)
-        }
-        ModalDialogState::ExportProgress(data) => (data.label.clone(), "Exporting".into(), false),
-        ModalDialogState::Info(data) => (data.title.clone(), data.body.clone(), data.warning),
-    }
 }
 
 fn render_transient(
@@ -294,7 +154,6 @@ fn render_transient(
                 }
                 container = container.child(row);
             }
-            // 仅在紧贴可见面板的包裹层阻止事件冒泡，确保点击外部空白区域仍能关闭浮层。
             div()
                 .w_full()
                 .pt(px(56.0))
@@ -308,13 +167,26 @@ fn render_transient(
                 .into_any_element()
         }
         TransientOverlayState::StatusPicker(picker) => {
+            let active_mode = callbacks.active_status_mode.as_deref();
+            let active_eol = callbacks.active_status_line_ending.as_deref();
             let mut popup = PopupMenu::new("wb-transient-status-picker")
                 .debug_selector("wb-transient-status-picker");
             for (index, item) in picker.options.iter().enumerate() {
+                let is_active = is_status_picker_entry_active(
+                    picker.category.as_ref(),
+                    item.id.as_ref(),
+                    active_mode,
+                    active_eol,
+                    strings,
+                );
                 let mut row =
                     PopupMenuItem::new(("wb-status-picker-item", index), item.label.clone())
+                        .highlighted(is_active)
                         .disabled(item.disabled)
                         .danger(item.danger);
+                if is_active {
+                    row = row.icon(CHECK_ICON);
+                }
                 if let Some(shortcut) = &item.shortcut {
                     row = row.shortcut(shortcut.clone());
                 }
@@ -408,4 +280,68 @@ fn render_transient(
         })
         .child(panel)
         .into_any_element()
+}
+
+/// 判断底部状态栏弹出选择器的候选项是否对应当前激活视图模式或换行符（兼容中英文本地化模式文案）。
+pub fn is_status_picker_entry_active(
+    category: &str,
+    item_id: &str,
+    active_mode: Option<&str>,
+    active_line_ending: Option<&str>,
+    strings: &I18nStrings,
+) -> bool {
+    match category {
+        "view_mode" => {
+            let Some(mode) = active_mode else {
+                return false;
+            };
+            let trimmed = mode.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            let matches_i18n = |s: &str| trimmed.eq_ignore_ascii_case(s.trim());
+            match item_id {
+                "mode-live" => {
+                    matches!(lower.as_str(), "live" | "rendered")
+                        || matches!(trimmed, "实时" | "实时预览")
+                        || matches_i18n(&strings.status_bar_mode_rendered)
+                        || matches_i18n(&strings.view_mode_rendered)
+                }
+                "mode-source" => {
+                    matches!(lower.as_str(), "source" | "paged source")
+                        || matches!(trimmed, "源码" | "分页源码")
+                        || matches_i18n(&strings.status_bar_mode_source)
+                        || matches_i18n(&strings.view_mode_source)
+                }
+                "mode-split" => {
+                    matches!(lower.as_str(), "split" | "source & preview")
+                        || matches!(trimmed, "分屏" | "源码与预览")
+                        || matches_i18n(&strings.status_bar_mode_split)
+                }
+                "mode-preview" => {
+                    matches!(lower.as_str(), "preview" | "svg preview" | "image")
+                        || matches!(trimmed, "预览" | "SVG 预览" | "svg 预览" | "图片")
+                        || matches_i18n(&strings.status_bar_mode_preview)
+                }
+                "mode-structure" => {
+                    matches!(
+                        lower.as_str(),
+                        "table" | "json graph" | "jsonl" | "structure"
+                    ) || matches!(trimmed, "表格" | "JSON 图谱" | "json 图谱" | "结构化")
+                }
+                _ => false,
+            }
+        }
+        "line_ending" => {
+            let Some(eol) = active_line_ending else {
+                return false;
+            };
+            let lower = eol.trim().to_ascii_lowercase();
+            match item_id {
+                "line-ending-lf" => lower == "lf",
+                "line-ending-crlf" => lower == "crlf",
+                "line-ending-cr" => lower == "cr",
+                _ => false,
+            }
+        }
+        _ => false,
+    }
 }

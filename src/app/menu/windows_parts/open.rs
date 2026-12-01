@@ -21,7 +21,7 @@ use gmark_plugin_media::OpenFailureKind;
 use gmark_plugin_source::{
     SharedSourceDocument, SourcePaneItemHandle, SourceSurfaceConfig, SourceSurfaceView,
 };
-use gmark_workbench::{DocumentOpenRequest, PaneItemId};
+use gmark_workbench::{DocumentOpenRequest, NoticeLevel, PaneItemId};
 
 use crate::composition::DesktopComposition;
 use open_parts::{
@@ -32,14 +32,14 @@ use open_parts::{
 pub(super) fn window_title(file_path: Option<&Path>) -> SharedString {
     if let Some(path) = file_path {
         format!(
-            "Gmark - {}",
+            "GMark - {}",
             path.file_name()
                 .map(|name| name.to_string_lossy())
                 .unwrap_or_else(|| path.to_string_lossy())
         )
         .into()
     } else {
-        SharedString::new("Gmark")
+        SharedString::new("GMark")
     }
 }
 
@@ -71,12 +71,20 @@ pub(crate) fn open_editor_window(
     let handle =
         composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
             if markdown.is_empty() && file_path.is_none() {
-                let _ = wb.open_document(
+                if let Err(error) = wb.open_document(
                     DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
                     None,
                     window,
                     cx,
-                );
+                ) {
+                    eprintln!("failed to open initial untitled Markdown tab: {error:#}");
+                    let title = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .open_failed_title
+                        .clone();
+                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                }
                 return;
             }
             if let Ok((doc, probe)) = SharedMarkdownDocument::new_untitled(&markdown) {
@@ -87,12 +95,21 @@ pub(crate) fn open_editor_window(
                     item_id,
                     recovery_dir: open_options.recovery_dir.clone(),
                     event_sink: open_options.event_sink.clone(),
+                    workspace_markdown_provider: open_options.workspace_markdown_provider.clone(),
                     ..MarkdownViewConfig::default()
                 };
                 let view =
                     cx.new(|cx| MarkdownView::new_from_shared(doc, probe, file_path, config, cx));
                 let handle = MarkdownPaneItemHandle::new(item_id, view, open_options).into_any();
-                let _ = wb.open_item_in_focused_pane(handle, cx);
+                if let Err(error) = wb.open_item_in_focused_pane(handle, cx) {
+                    eprintln!("failed to mount initial Markdown item: {error:#}");
+                    let title = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .open_failed_title
+                        .clone();
+                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                }
             }
         })?;
     let _ = handle.update(cx, |_wb, window, _cx| window.activate_window());
@@ -119,7 +136,15 @@ pub(super) fn open_file_failure_window(
                 .media_factory_for(weak_wb, policy)
                 .create_open_failure(path, kind, reason, None, cx)
                 .into_any_item();
-            let _ = wb.open_item_in_focused_pane(item, cx);
+            if let Err(error) = wb.open_item_in_focused_pane(item, cx) {
+                eprintln!("failed to mount open-failure tab: {error:#}");
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
         })?;
     let _ = handle.update(cx, |_wb, window, _cx| window.activate_window());
     Ok(handle)
@@ -201,10 +226,10 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
     cx: &mut App,
     prepared: Vec<PreparedRecoveredDocument>,
 ) -> Option<WindowHandle<Workbench>> {
-    if prepared.is_empty() {
+    let Some(first_item) = prepared.first() else {
         return None;
-    }
-    let first_path = prepared[0].recovered.file_path.clone();
+    };
+    let first_path = first_item.recovered.file_path.clone();
     let composition = DesktopComposition::ensure(cx);
     let wire_composition = composition.clone();
     let title = window_title(first_path.as_deref());
@@ -239,7 +264,15 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
                         .into_any_item(),
                 };
                 let pane_id = wb.focused_pane_id();
-                let _ = wb.open_item_in_pane(pane_id, item, index == 0, cx);
+                if let Err(error) = wb.open_item_in_pane(pane_id, item, index == 0, cx) {
+                    eprintln!("failed to mount recovered Markdown tab: {error:#}");
+                    let title = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .open_failed_title
+                        .clone();
+                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                }
             }
             window.set_window_edited(true);
         })
@@ -352,7 +385,15 @@ pub(crate) fn open_prepared_paged_recovery_window(
             let item =
                 SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface, source_options)
                     .into_any();
-            let _ = wb.open_item_in_focused_pane(item, cx);
+            if let Err(error) = wb.open_item_in_focused_pane(item, cx) {
+                eprintln!("failed to mount paged recovery tab: {error:#}");
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
             window.set_window_edited(true);
         })?;
     let _ = handle.update(cx, |_wb, window, _cx| window.activate_window());

@@ -131,9 +131,6 @@ pub(crate) fn menu_action_icon(action: &dyn Action) -> Option<&'static str> {
 #[derive(Default)]
 pub(crate) struct AppMenuState {
     window_closed_subscription: Option<Subscription>,
-    /// Windows' native menu bridge may expose only the launcher menu back to GPUI.
-    /// Keep the authoritative owned snapshot for the custom in-window renderer.
-    pub(crate) in_window_menus: Vec<OwnedMenu>,
     /// Menu rebuilding consumes this snapshot so the UI thread never rereads history storage.
     pub(crate) recent_files: Vec<PathBuf>,
 }
@@ -155,8 +152,9 @@ mod windows;
 use cli_support::applescript_string_literal;
 #[cfg(target_os = "macos")]
 use cli_support::is_cli_symlink_current_app;
+pub(crate) use command_support::prompt_open_folder_in_window;
 use command_support::{
-    action_to_document_command, open_crash_reports, open_recent_file, prompt_open_folder_in_window,
+    action_to_document_command, open_crash_reports, open_recent_file,
     request_update_check_on_active_workbench, show_about_dialog_on_active_workbench,
     show_window_prompt, toggle_document_sidebar_for_window, toggle_workspace_sidebar_for_window,
     with_active_workbench,

@@ -148,23 +148,9 @@ pub(super) fn render_search_body(
             div()
                 .id("wb-workspace-search-input")
                 .debug_selector(|| "wb-workspace-search-input".to_owned())
-                .min_h(px(32.0))
                 .w_full()
-                .px(px(8.0))
-                .rounded(px(8.0))
-                .border(px(1.0))
-                .border_color(wb.border_subtle)
-                .bg(wb.input_surface)
                 .flex()
                 .items_center()
-                .gap(px(6.0))
-                .child(
-                    svg()
-                        .path(SEARCH_TAB_ICON)
-                        .size(px(14.0))
-                        .flex_shrink_0()
-                        .text_color(wb.text_secondary),
-                )
                 .child(text_input_host(&view.search_input)),
         )
         .child(

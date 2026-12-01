@@ -15,7 +15,7 @@ use std::sync::{
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputOptions};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, ScrollHandle,
-    Subscription, Task, WeakEntity, prelude::*,
+    Subscription, Task, WeakEntity, Window, prelude::*,
 };
 
 use crate::i18n::current_i18n;
@@ -132,6 +132,8 @@ impl Default for WorkspaceSlotMirror {
 }
 
 /// 窗口级工作区侧栏视图实体。
+pub type WorkspaceOpenFolderHandler = Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>;
+
 pub struct WorkspaceSidebarView {
     pub(super) focus_handle: FocusHandle,
     pub(super) scroll_handle: ScrollHandle,
@@ -166,6 +168,7 @@ pub struct WorkspaceSidebarView {
     pub(super) operation_task: Option<Task<()>>,
     pub(super) operation_error: Option<String>,
     pub(super) action_sink: Option<WorkspaceActionSink>,
+    pub(super) on_open_folder: Option<WorkspaceOpenFolderHandler>,
     pub(super) trash_port: Arc<dyn WorkspaceTrashPort>,
     pub(super) workbench: Option<WeakEntity<Workbench>>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -186,22 +189,26 @@ impl WorkspaceSidebarView {
         let filter_placeholder: gpui::SharedString = strings.quick_open_prompt.clone().into();
         let search_placeholder: gpui::SharedString = strings.workspace_search_prompt.clone().into();
         let filter_input = cx.new(|cx| {
-            TextInput::new(
+            let mut input = TextInput::new(
                 cx,
                 TextInputOptions {
                     placeholder: filter_placeholder,
                     ..TextInputOptions::default()
                 },
-            )
+            );
+            input.set_prefix_slot(super::render_dialogs::search_input_prefix_slot(), cx);
+            input
         });
         let search_input = cx.new(|cx| {
-            TextInput::new(
+            let mut input = TextInput::new(
                 cx,
                 TextInputOptions {
                     placeholder: search_placeholder,
                     ..TextInputOptions::default()
                 },
-            )
+            );
+            input.set_prefix_slot(super::render_dialogs::search_input_prefix_slot(), cx);
+            input
         });
 
         let filter_sub = cx.subscribe(&filter_input, |_this, _, event: &TextInputEvent, cx| {
@@ -257,6 +264,7 @@ impl WorkspaceSidebarView {
             operation_task: None,
             operation_error: None,
             action_sink: None,
+            on_open_folder: None,
             trash_port: Arc::new(UnconfiguredTrashPort),
             workbench: None,
             _subscriptions: vec![filter_sub, search_sub],

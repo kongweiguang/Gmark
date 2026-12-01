@@ -8,11 +8,12 @@ use std::sync::Arc;
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_document_core::LoadingPolicy;
 use gmark_plugin_media::{OpenFailureRetryCallback, SvgLeaseAcquireCallback};
-use gmark_workbench::Workbench;
 use gmark_workbench::chrome::{UpdatePanelAction, UpdatePanelState, UpdatePanelView};
 use gmark_workbench::workspace::WorkspacePathOpen;
+use gmark_workbench::{NoticeLevel, Workbench};
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
+use crate::i18n::I18nManager;
 use crate::net::update_v2::SystemTrust;
 use crate::updater::{UpdateCoordinator, UpdateState};
 
@@ -175,9 +176,9 @@ pub(super) fn build_open_failure_retry_hook(
             let router = Arc::clone(&open_router);
             window.defer(cx, move |window, cx| {
                 let _ = wb.update(cx, |this, cx| {
-                    let _ = this.open_path_via_router(
+                    if let Err(error) = this.open_path_via_router(
                         WorkspacePathOpen::new(
-                            path,
+                            path.clone(),
                             None,
                             OpenEntryPoint::WorkspaceTree,
                             loading_policy,
@@ -185,7 +186,18 @@ pub(super) fn build_open_failure_retry_hook(
                         router.as_ref(),
                         window,
                         cx,
-                    );
+                    ) {
+                        eprintln!(
+                            "retry open failed for '{}': {error:#}",
+                            path.display()
+                        );
+                        let title = cx
+                            .global::<I18nManager>()
+                            .strings()
+                            .open_failed_title
+                            .clone();
+                        this.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                    }
                 });
             });
             Ok(())

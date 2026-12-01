@@ -167,6 +167,7 @@ fn install_prepared_workspace_session(
     let workspace_root = session.workspace_root.clone();
     let workspace_open = session.workspace_docked_open.unwrap_or(false);
     let workspace_width = session.workspace_panel_width;
+    let document_sidebar_open = session.document_sidebar_docked_open.unwrap_or(false);
 
     let handle = composition
         .open_workbench_window_with_builder(cx, options, loading, move |factories, window, cx| {
@@ -195,6 +196,9 @@ fn install_prepared_workspace_session(
     };
 
     if let Some(slots) = DesktopComposition::window_slots(handle.window_id(), cx) {
+        slots
+            .document_sidebar_open
+            .store(document_sidebar_open, Ordering::Release);
         let _ = slots.workspace_sidebar.update(cx, |sidebar, cx| {
             if let Some(root) = workspace_root {
                 sidebar.set_root(root, cx);

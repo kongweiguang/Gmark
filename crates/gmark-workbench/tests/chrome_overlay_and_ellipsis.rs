@@ -469,10 +469,12 @@ fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_prefere
         "deferred dropdown must anchor directly below trigger over editor: trigger={trigger:?} panel={panel:?}"
     );
 
-    // 2. 真实点击“偏好设置”菜单项（文件菜单末项，索引 8），验证命中顶层而非穿透到正文且触发 OpenPreferences。
-    let pref_item = vcx
-        .debug_bounds("wb-menubar-item-0-8")
-        .expect("preferences menu item");
+    // 2. 真实点击“偏好设置”菜单项，验证命中顶层而非穿透到正文且触发 OpenPreferences。
+    assert_eq!(
+        menu_bar.read_with(vcx, |b, _| b.find_item_index(0, "menu.file.preferences")),
+        Some(22)
+    );
+    let pref_item = vcx.debug_bounds("wb-menubar-item-0-22").expect("pref item");
     assert!(panel.contains(&pref_item.center()));
     vcx.simulate_click(pref_item.center(), gpui::Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));

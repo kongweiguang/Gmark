@@ -98,6 +98,16 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &CloseWindow, cx| dispatch_menu_action(&CloseWindow, cx));
     cx.on_action(|_: &CloseTab, cx| dispatch_menu_action(&CloseTab, cx));
     cx.on_action(|_: &ReopenClosedTab, cx| dispatch_menu_action(&ReopenClosedTab, cx));
+    cx.on_action(|_: &CollapseFold, cx| dispatch_menu_action(&CollapseFold, cx));
+    cx.on_action(|_: &ExpandFold, cx| dispatch_menu_action(&ExpandFold, cx));
+    cx.on_action(|_: &CollapseAllFolds, cx| dispatch_menu_action(&CollapseAllFolds, cx));
+    cx.on_action(|_: &ExpandAllFolds, cx| dispatch_menu_action(&ExpandAllFolds, cx));
+    cx.on_action(|_: &FormatDocument, cx| dispatch_menu_action(&FormatDocument, cx));
+    cx.on_action(|_: &FormatSelection, cx| dispatch_menu_action(&FormatSelection, cx));
+    cx.on_action(|_: &CancelFormatting, cx| dispatch_menu_action(&CancelFormatting, cx));
+    cx.on_action(|_: &ToggleViewMode, cx| dispatch_menu_action(&ToggleViewMode, cx));
+    cx.on_action(|_: &InstallCliTool, cx| dispatch_menu_action(&InstallCliTool, cx));
+    cx.on_action(|_: &UninstallCliTool, cx| dispatch_menu_action(&UninstallCliTool, cx));
 
     install_menus(cx);
     load_recent_files_in_background(cx);

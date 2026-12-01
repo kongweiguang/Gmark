@@ -5,9 +5,10 @@
 //! 用于 Windows/Linux 自绘顶栏与无头测试：
 //! - 菜单项可用性按 `CommandCapabilityRequirement` 实时依据当前焦点 `PaneItemHandle::capabilities` 判定；
 //! - 点击菜单项后关闭下拉面板并统一经 `Workbench` 派发 `DocumentCommand` 或壳层动作；
-//! - 全部表面、分隔线、悬停态与 SVG 图标遵循零裸色与显式 `.text_color(...)`。
+//! - 下拉面板采用 `SurfaceKind::Elevated` 不透明表面杜绝下方正文透字，无勾选态菜单不预留左侧勾选槽位。
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -28,13 +29,16 @@ use crate::workbench::Workbench;
 
 pub use crate::chrome::menu_bar_model::{
     MenuBarItem, TopLevelMenu, default_top_level_menus, default_top_level_menus_localized,
+    default_top_level_menus_with_recent,
 };
-
-const CHECK_ICON: &str = "icon/ui/check.svg";
+use crate::chrome::menu_bar_render::render_open_menu_dropdown;
 
 /// 菜单栏壳层动作回调类型。
 pub type MenuShellActionCallback =
     Arc<dyn Fn(ShellChromeAction, &mut Window, &mut App) + Send + Sync>;
+
+/// 为自绘菜单栏提供最近打开文件快照的宿主数据源。
+pub type RecentFilesProvider = Arc<dyn Fn(&App) -> Vec<PathBuf> + Send + Sync>;
 
 /// 自绘菜单栏样式令牌解析结果。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +54,8 @@ pub struct MenuBarSurfaceStyle {
 }
 
 /// 经 `WorkbenchThemeTokens::material` 解析自绘菜单栏与下拉面板材质。
+///
+/// 下拉面板使用不透明 `SurfaceKind::Elevated` 防止正文大标题透字干扰阅读。
 #[must_use]
 pub fn menu_bar_surface_style(
     theme: &Theme,
@@ -57,7 +63,7 @@ pub fn menu_bar_surface_style(
 ) -> MenuBarSurfaceStyle {
     let wb = &theme.colors.workbench;
     let bar_material = wb.material(SurfaceKind::App, visual_preferences);
-    let panel_material = wb.material(SurfaceKind::GlassStrong, visual_preferences);
+    let panel_material = wb.material(SurfaceKind::Elevated, visual_preferences);
     MenuBarSurfaceStyle {
         bar_material,
         panel_material,
@@ -76,9 +82,11 @@ pub struct MenuBarView {
     menus: Vec<TopLevelMenu>,
     uses_default_menus: bool,
     open_menu_index: Option<usize>,
+    open_submenu_index: Option<usize>,
     trigger_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
     focus_handle: FocusHandle,
     on_shell_action: Option<MenuShellActionCallback>,
+    recent_files_provider: Option<RecentFilesProvider>,
 }
 
 impl Focusable for MenuBarView {
@@ -108,9 +116,11 @@ impl MenuBarView {
             menus,
             uses_default_menus: false,
             open_menu_index: None,
+            open_submenu_index: None,
             trigger_bounds: Rc::new(RefCell::new(vec![None; count])),
             focus_handle: cx.focus_handle(),
             on_shell_action: None,
+            recent_files_provider: None,
         }
     }
 
@@ -125,10 +135,25 @@ impl MenuBarView {
         self.on_shell_action = Some(callback);
     }
 
+    /// 注册最近打开文件快照提供器，渲染默认菜单时自动同步「最近打开」子菜单。
+    pub fn set_recent_files_provider(&mut self, provider: RecentFilesProvider) {
+        self.recent_files_provider = Some(provider);
+    }
+
     /// 返回当前展开的一级菜单索引。
     #[must_use]
     pub const fn open_menu_index(&self) -> Option<usize> {
         self.open_menu_index
+    }
+
+    /// 返回当前展开的子菜单父条目索引。
+    #[must_use]
+    pub const fn open_submenu_index(&self) -> Option<usize> {
+        self.open_submenu_index
+    }
+
+    pub(super) fn trigger_bounds_for(&self, index: usize) -> Option<Bounds<Pixels>> {
+        self.trigger_bounds.borrow().get(index).copied().flatten()
     }
 
     /// 展开或切换指定一级菜单。
@@ -136,6 +161,7 @@ impl MenuBarView {
         if index >= self.menus.len() {
             return;
         }
+        self.open_submenu_index = None;
         if self.open_menu_index == Some(index) {
             self.open_menu_index = None;
         } else {
@@ -144,24 +170,39 @@ impl MenuBarView {
         cx.notify();
     }
 
-    /// 关闭当前展开的下拉菜单。
+    /// 展开或切换当前一级菜单内的指定子菜单项。
+    pub fn toggle_submenu(&mut self, item_index: usize, cx: &mut Context<Self>) {
+        if self.open_submenu_index == Some(item_index) {
+            self.open_submenu_index = None;
+        } else {
+            self.open_submenu_index = Some(item_index);
+        }
+        cx.notify();
+    }
+
+    /// 关闭当前展开的下拉菜单与子菜单。
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
-        if self.open_menu_index.take().is_some() {
+        let closed_menu = self.open_menu_index.take().is_some();
+        let closed_sub = self.open_submenu_index.take().is_some();
+        if closed_menu || closed_sub {
             cx.notify();
         }
     }
 
-    /// 查询指定菜单项在当前焦点窗格能力下是否可用。
+    /// 按条目 ID 查找所在一级菜单内的下标（供测试与无障碍定位）。
+    #[must_use]
+    pub fn find_item_index(&self, menu_index: usize, item_id: &str) -> Option<usize> {
+        self.menus.get(menu_index)?.items.iter().position(|item| {
+            matches!(item, MenuBarItem::Action { id, .. } | MenuBarItem::Submenu { id, .. } if id.as_ref() == item_id)
+        })
+    }
+
+    /// 查询指定菜单项（含子菜单项）在当前焦点窗格能力下是否可用。
     #[must_use]
     pub fn is_item_enabled(&self, menu_index: usize, item_id: &str, cx: &App) -> Option<bool> {
         let capabilities = self.focused_capabilities(cx);
         let menu = self.menus.get(menu_index)?;
-        menu.items.iter().find_map(|item| match item {
-            MenuBarItem::Action {
-                id, requirement, ..
-            } if id.as_ref() == item_id => Some(requirement.is_satisfied_by(capabilities)),
-            _ => None,
-        })
+        find_item_enabled_in(&menu.items, item_id, capabilities)
     }
 
     /// 激活指定菜单项：若当前焦点能力不满足则忽略，否则关闭菜单并经 `Workbench` 派发动作。
@@ -172,7 +213,6 @@ impl MenuBarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let capabilities = self.focused_capabilities(cx);
         let Some(MenuBarItem::Action {
             requirement,
             action,
@@ -185,10 +225,49 @@ impl MenuBarView {
         else {
             return false;
         };
+        self.execute_action_item(requirement, action, window, cx)
+    }
+
+    /// 激活指定子菜单内的命令项。
+    pub fn activate_submenu_item(
+        &mut self,
+        menu_index: usize,
+        parent_index: usize,
+        sub_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(MenuBarItem::Submenu { items, .. }) = self
+            .menus
+            .get(menu_index)
+            .and_then(|menu| menu.items.get(parent_index))
+        else {
+            return false;
+        };
+        let Some(MenuBarItem::Action {
+            requirement,
+            action,
+            ..
+        }) = items.get(sub_index).cloned()
+        else {
+            return false;
+        };
+        self.execute_action_item(requirement, action, window, cx)
+    }
+
+    fn execute_action_item(
+        &mut self,
+        requirement: crate::chrome::CommandCapabilityRequirement,
+        action: PaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let capabilities = self.focused_capabilities(cx);
         if !requirement.is_satisfied_by(capabilities) {
             return false;
         }
         self.open_menu_index = None;
+        self.open_submenu_index = None;
         cx.notify();
         match action {
             PaletteAction::Document(cmd) => {
@@ -247,11 +326,39 @@ impl MenuBarView {
     }
 }
 
+fn find_item_enabled_in(
+    items: &[MenuBarItem],
+    item_id: &str,
+    capabilities: DocumentCapabilities,
+) -> Option<bool> {
+    for item in items {
+        match item {
+            MenuBarItem::Action {
+                id, requirement, ..
+            } if id.as_ref() == item_id => {
+                return Some(requirement.is_satisfied_by(capabilities));
+            }
+            MenuBarItem::Submenu { items, .. } => {
+                if let Some(found) = find_item_enabled_in(items, item_id, capabilities) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 impl Render for MenuBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.uses_default_menus {
             let strings = current_i18n(cx);
-            self.menus = default_top_level_menus_localized(&strings);
+            let recent = self
+                .recent_files_provider
+                .as_ref()
+                .map(|provider| provider(cx))
+                .unwrap_or_default();
+            self.menus = default_top_level_menus_with_recent(&strings, &recent);
         }
         if self.trigger_bounds.borrow().len() != self.menus.len() {
             self.trigger_bounds
@@ -267,197 +374,55 @@ impl Render for MenuBarView {
         let viewport = window.viewport_size();
         let trigger_bounds_store = Rc::clone(&self.trigger_bounds);
 
-        let bar_buttons = self.menus.iter().enumerate().map(|(index, menu)| {
-            let is_open = self.open_menu_index == Some(index);
-            let bounds_slot = Rc::clone(&trigger_bounds_store);
-            let bounds_probe = canvas(
-                move |bounds, _window, _cx| {
-                    if let Some(entry) = bounds_slot.borrow_mut().get_mut(index) {
-                        *entry = Some(bounds);
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0();
-            div()
-                .id(("wb-menubar-trigger", index))
-                .debug_selector(move || format!("wb-menubar-trigger-{index}"))
-                .relative()
-                .h(px(d.menu_bar_button_height))
-                .px(px(d.menu_bar_button_padding_x))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(d.menu_bar_button_radius))
-                .bg(if is_open { style.hover_bg } else { transparent })
-                .cursor_pointer()
-                .hover(move |s| s.bg(style.hover_bg))
-                .text_size(px(d.menu_text_size))
-                .text_color(if is_open {
-                    style.text_primary
-                } else {
-                    style.text_secondary
-                })
-                .child(bounds_probe)
-                .child(menu.label.clone())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.toggle_menu(index, cx);
-                    if this.open_menu_index.is_some() {
-                        window.focus(&this.focus_handle, cx);
-                    }
-                }))
-        });
+        let bar_buttons: Vec<_> = self
+            .menus
+            .iter()
+            .enumerate()
+            .map(|(index, menu)| {
+                let is_open = self.open_menu_index == Some(index);
+                let bounds_slot = Rc::clone(&trigger_bounds_store);
+                let bounds_probe = canvas(
+                    move |bounds, _window, _cx| {
+                        if let Some(entry) = bounds_slot.borrow_mut().get_mut(index) {
+                            *entry = Some(bounds);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0();
+                div()
+                    .id(("wb-menubar-trigger", index))
+                    .debug_selector(move || format!("wb-menubar-trigger-{index}"))
+                    .relative()
+                    .h(px(d.menu_bar_button_height))
+                    .px(px(d.menu_bar_button_padding_x))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(d.menu_bar_button_radius))
+                    .bg(if is_open { style.hover_bg } else { transparent })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(style.hover_bg))
+                    .text_size(px(d.menu_text_size))
+                    .text_color(if is_open {
+                        style.text_primary
+                    } else {
+                        style.text_secondary
+                    })
+                    .child(bounds_probe)
+                    .child(menu.label.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_menu(index, cx);
+                        if this.open_menu_index.is_some() {
+                            window.focus(&this.focus_handle, cx);
+                        }
+                    }))
+            })
+            .collect();
 
         let dropdown = self.open_menu_index.and_then(|menu_index| {
-            let menu = self.menus.get(menu_index)?;
-            let rows = menu
-                .items
-                .iter()
-                .enumerate()
-                .map(|(item_index, item)| match item {
-                    MenuBarItem::Separator => div()
-                        .id(("wb-menubar-sep", menu_index * 100 + item_index))
-                        .mx(px(d.menu_separator_margin_x))
-                        .my(px(d.menu_separator_margin_y))
-                        .h(px(d.menu_separator_height))
-                        .bg(style.panel_material.border)
-                        .into_any_element(),
-                    MenuBarItem::Action {
-                        label,
-                        shortcut,
-                        checked,
-                        requirement,
-                        ..
-                    } => {
-                        let enabled = requirement.is_satisfied_by(capabilities);
-                        let fg = if enabled {
-                            style.text_primary
-                        } else {
-                            style.text_disabled
-                        };
-                        let icon_fg = if enabled {
-                            style.icon
-                        } else {
-                            style.text_disabled
-                        };
-                        div()
-                            .id(("wb-menubar-item", menu_index * 100 + item_index))
-                            .debug_selector(move || {
-                                format!("wb-menubar-item-{menu_index}-{item_index}")
-                            })
-                            .w_full()
-                            .h(px(d.menu_item_height))
-                            .px(px(d.menu_item_padding_x))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .rounded(px(d.menu_item_radius))
-                            .text_size(px(d.menu_text_size))
-                            .text_color(fg)
-                            .when(enabled, |this| {
-                                this.cursor_pointer()
-                                    .hover(move |s| s.bg(style.hover_bg))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        let _ =
-                                            this.activate_item(menu_index, item_index, window, cx);
-                                    }))
-                            })
-                            .child(
-                                div()
-                                    .size(px(14.0))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(*checked, |this| {
-                                        this.child(
-                                            svg()
-                                                .path(CHECK_ICON)
-                                                .size(px(12.0))
-                                                .text_color(icon_fg),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .child(label.clone()),
-                            )
-                            .when_some(shortcut.clone(), |this, text| {
-                                this.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px((d.menu_text_size - 1.0).max(10.0)))
-                                        .text_color(style.text_disabled)
-                                        .child(text),
-                                )
-                            })
-                            .into_any_element()
-                    }
-                });
-
-            let panel_origin = self
-                .trigger_bounds
-                .borrow()
-                .get(menu_index)
-                .copied()
-                .flatten()
-                .map(|bounds| point(bounds.left(), bounds.bottom() + px(2.0)))
-                .unwrap_or_else(|| point(px(8.0), px(d.menu_bar_height)));
-
-            let panel = div()
-                .id(("wb-menubar-panel", menu_index))
-                .debug_selector(move || format!("wb-menubar-panel-{menu_index}"))
-                .w(px(d.menu_panel_width))
-                .occlude()
-                .p(px(d.menu_panel_padding))
-                .flex()
-                .flex_col()
-                .gap(px(d.menu_panel_gap))
-                .rounded(px(d.menu_panel_radius))
-                .border(px(d.dialog_border_width))
-                .border_color(style.panel_material.border)
-                .bg(style.panel_material.background)
-                .when(style.show_shadow, |this| this.shadow_lg())
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .children(rows);
-
-            // 经 `deferred(...)` + 全窗透明外部点击遮罩 + `anchored()` 渲染下拉面板，
-            // 避免被顶栏之后的 `PaneTree` / Tab 栏 / `editor_surface` 实色表面遮挡。
-            let overlay = anchored().position(point(px(0.0), px(0.0))).child(
-                div()
-                    .id("wb-menubar-backdrop")
-                    .debug_selector(|| "wb-menubar-backdrop".to_owned())
-                    .relative()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(
-                        anchored()
-                            .position(panel_origin)
-                            .snap_to_window_with_margin(px(8.0))
-                            .child(panel),
-                    ),
-            );
-            Some(deferred(overlay).with_priority(55))
+            render_open_menu_dropdown(self, menu_index, &theme, style, capabilities, viewport, cx)
         });
 
         div()
