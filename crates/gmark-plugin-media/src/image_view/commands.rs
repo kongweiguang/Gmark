@@ -22,6 +22,21 @@ impl ImagePreviewView {
         cx: &mut Context<Self>,
     ) {
         let strings = MediaStrings::for_app(cx);
+        if !self.path.exists() {
+            let detail = strings.source_image_missing_detail(&self.path);
+            let message = strings.save_failed_notice(&detail);
+            self.last_error = Some(message.to_string());
+            self.emit_notice(NoticeLevel::Error, message, window, cx);
+            self.emit_pane_event(
+                PaneItemEvent::AccessibilityChanged {
+                    item_id: self.item_id,
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         match copy_image_file(&self.path, target_path) {
             Ok(()) => {
                 self.last_error = None;
@@ -136,12 +151,6 @@ impl ImagePreviewView {
 }
 
 fn copy_image_file(source: &Path, target: &Path) -> std::io::Result<()> {
-    if !source.exists() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("source image '{}' does not exist", source.display()),
-        ));
-    }
     if paths_refer_to_same_file(source, target) {
         return Ok(());
     }

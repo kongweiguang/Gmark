@@ -10,7 +10,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::LoadingPolicy;
+use gmark_document_core::{LoadingPolicy, TextEncoding};
 use gmark_document_runtime::DocumentStore;
 use gmark_plugin_media::{
     ImagePreviewView, MediaHostHooks, MediaLocale, MediaPaneItemHandle, MediaPluginFactory,
@@ -357,6 +357,10 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
         assert!(zh.saved_as_notice(&svg_path).contains("已另存为"));
         assert!(zh.save_failed_notice("disk full").contains("保存失败"));
         assert!(zh.file_deleted_notice(&svg_path).contains("已从磁盘删除"));
+        assert_eq!(zh.encoding_confirmation_notice(&TextEncoding::Utf16Le).as_ref(), "保存前请先确认将编码（UTF-16 LE）转换为 UTF-8。");
+        assert_eq!(zh.encoding_confirmation_notice(&TextEncoding::Legacy("GBK".to_owned())).as_ref(), "保存前请先确认将编码（GBK）转换为 UTF-8。");
+        assert_eq!(zh.save_as_path_required_notice().as_ref(), "请指定另存为目标路径。");
+        assert!(zh.source_image_missing_detail(&png_path).contains("原图片文件不存在"));
 
         let svg_status = svg_handle.status_bar_contribution(cx);
         assert_eq!(svg_status.mode_label.as_deref(), Some("SVG 预览"));
@@ -423,4 +427,57 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
         assert_eq!(fail_status.mode_label.as_deref(), Some("Open Failed"));
         assert_eq!(fail_status.custom_segments[0].label.as_ref(), "Not Found");
     });
+
+    // Verify named SVG SaveAs and missing-source Image SaveAs emit localized zh-CN notices.
+    let notices: Arc<Mutex<Vec<(NoticeLevel, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let notices_sink = Arc::clone(&notices);
+    let hooks = MediaHostHooks {
+        event_sink: Some(Arc::new(move |event, _window, _cx| {
+            if let PaneItemEvent::Notice { level, message, .. } = event
+                && let Ok(mut guard) = notices_sink.lock()
+            {
+                guard.push((level, message.to_string()));
+            }
+        })),
+        ..MediaHostHooks::default()
+    };
+    let missing_img = dir.path().join("vanished.png");
+    let target_copy = dir.path().join("out.png");
+    let (_, visual) = cx.add_window_view(|_window, _cx| EmptyView);
+    visual.update(|window, cx| {
+        cx.global_mut::<I18nManager>().set_language_by_id("zh-CN");
+        let named_svg = cx.new(|cx| {
+            SvgPreviewView::from_bytes(
+                PaneItemId::new(),
+                Some(svg_path.clone()),
+                common::transparent_svg_bytes(),
+                1,
+                None,
+                hooks.clone(),
+                cx,
+            )
+        });
+        let named_handle = MediaPaneItemHandle::svg(PaneItemId::new(), named_svg);
+        assert_eq!(
+            named_handle.dispatch_command(DocumentCommand::SaveAs, window, cx),
+            CommandDispatchResult::Handled
+        );
+
+        let missing_view = cx.new(|cx| {
+            ImagePreviewView::with_hooks(PaneItemId::new(), missing_img, None, hooks, cx)
+        });
+        let missing_handle = MediaPaneItemHandle::image(PaneItemId::new(), missing_view);
+        let cmd = DocumentCommand::Custom(format!(
+            "{SAVE_AS_PATH_COMMAND_PREFIX}{}",
+            target_copy.display()
+        ));
+        assert_eq!(
+            missing_handle.dispatch_command(cmd, window, cx),
+            CommandDispatchResult::Handled
+        );
+    });
+    visual.run_until_parked();
+    let recorded = notices.lock().expect("lock notices");
+    assert!(recorded.iter().any(|(lvl, msg)| *lvl == NoticeLevel::Info && msg == "请指定另存为目标路径。"));
+    assert!(recorded.iter().any(|(lvl, msg)| *lvl == NoticeLevel::Error && msg.contains("原图片文件不存在")));
 }

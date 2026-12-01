@@ -336,13 +336,35 @@ impl MediaStrings {
         }
     }
 
+    /// Human-readable display label for a [`TextEncoding`] without exposing Rust Debug syntax.
+    #[must_use]
+    pub fn encoding_display_name(&self, encoding: &TextEncoding) -> String {
+        match encoding {
+            TextEncoding::Utf8 { bom: false } => "UTF-8".to_owned(),
+            TextEncoding::Utf8 { bom: true } => "UTF-8 (BOM)".to_owned(),
+            TextEncoding::Utf16Le => "UTF-16 LE".to_owned(),
+            TextEncoding::Utf16Be => "UTF-16 BE".to_owned(),
+            TextEncoding::Legacy(name) => {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    trimmed.to_owned()
+                } else if self.locale.is_zh() {
+                    "未知编码".to_owned()
+                } else {
+                    "Unknown".to_owned()
+                }
+            }
+        }
+    }
+
     /// Notice shown when saving requires confirming non-UTF-8 encoding conversion.
     #[must_use]
     pub fn encoding_confirmation_notice(&self, encoding: &TextEncoding) -> SharedString {
+        let label = self.encoding_display_name(encoding);
         if self.locale.is_zh() {
-            format!("保存前请先确认将编码（{encoding:?}）转换为 UTF-8。").into()
+            format!("保存前请先确认将编码（{label}）转换为 UTF-8。").into()
         } else {
-            format!("Confirm encoding conversion for {encoding:?} before saving.").into()
+            format!("Confirm encoding conversion from {label} to UTF-8 before saving.").into()
         }
     }
 
@@ -359,6 +381,26 @@ impl MediaStrings {
             "未命名 SVG 文档需要指定另存为路径。".into()
         } else {
             "Untitled SVG document requires a Save As path.".into()
+        }
+    }
+
+    /// Notice shown when Save As is triggered on a named document without a target path.
+    #[must_use]
+    pub fn save_as_path_required_notice(&self) -> SharedString {
+        if self.locale.is_zh() {
+            "请指定另存为目标路径。".into()
+        } else {
+            "Please choose a Save As target path.".into()
+        }
+    }
+
+    /// Detail message shown when copying a raster image fails because the source file is missing.
+    #[must_use]
+    pub fn source_image_missing_detail(&self, path: &Path) -> String {
+        if self.locale.is_zh() {
+            format!("原图片文件不存在（{}）", path.display())
+        } else {
+            format!("source image does not exist ({})", path.display())
         }
     }
 

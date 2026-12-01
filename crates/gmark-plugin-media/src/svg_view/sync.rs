@@ -15,7 +15,12 @@ use crate::i18n::MediaStrings;
 impl SvgPreviewView {
     /// Handles `DocumentCommand::SaveAs` when invoked without a pre-selected path.
     pub fn handle_save_as_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let message = MediaStrings::for_app(cx).untitled_save_as_required_notice();
+        let strings = MediaStrings::for_app(cx);
+        let message = if self.path.is_some() {
+            strings.save_as_path_required_notice()
+        } else {
+            strings.untitled_save_as_required_notice()
+        };
         self.emit_notice(NoticeLevel::Info, message, window, cx);
     }
 
