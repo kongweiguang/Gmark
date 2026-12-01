@@ -17,8 +17,7 @@ use gmark_document_core::{DocumentCapabilities, FormatId, FormatRegistry};
 use gmark_ui::{controls::tabs::should_render_inactive_tab_separator, theme::ThemeManager};
 use gmark_workbench::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, FocusDirection, PaneSplitDirection,
-    PluginFactoryRegistry, PluginFactoryRegistryError, Workbench,
-    chrome::{StandardChromeSlot, TitleBarConfig},
+    PluginFactoryRegistry, PluginFactoryRegistryError, Workbench, chrome::StandardChromeSlot,
     pane_tab_strip_metrics,
 };
 use gpui::{
@@ -99,6 +98,23 @@ impl DocumentPluginFactory for MockPluginFactory {
     }
 }
 
+/// 构造共享的模拟 Markdown `PaneItem`；`body_label` 控制视图渲染内容宽度，`title` 控制 Tab 标题。
+fn mock_markdown_item(body_label: &str, title: &str, cx: &mut App) -> AnyPaneItem {
+    let doc = MockDocData::new(body_label, body_label, None, false);
+    let item = MockPaneItem::create(
+        FormatId::MARKDOWN,
+        DocumentCapabilities::markdown(),
+        doc.clone(),
+        "live",
+        None,
+        cx,
+    );
+    if body_label != title {
+        doc.lock().expect("doc lock").title = title.to_owned();
+    }
+    item.into_any()
+}
+
 #[gpui::test]
 fn single_and_multi_leaf_geometry_and_terminal_tab_continuity(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -109,22 +125,14 @@ fn single_and_multi_leaf_geometry_and_terminal_tab_continuity(cx: &mut TestAppCo
         let (root_pane, tab_mid) = workbench.update(cx, |wb, cx| {
             assert_eq!(wb.pane_tree().pane_count(), 1);
             let root = wb.focused_pane_id();
-            let mut tabs = Vec::new();
-            for name in ["one.md", "two.md", "three.md"] {
-                let doc = MockDocData::new(name, name, None, false);
-                let item = MockPaneItem::create(
-                    FormatId::MARKDOWN,
-                    DocumentCapabilities::markdown(),
-                    doc,
-                    "live",
-                    None,
-                    cx,
-                );
-                let id = wb
-                    .open_item_in_pane(root, item.into_any(), false, cx)
-                    .expect("open tab");
-                tabs.push(id);
-            }
+            let tabs: Vec<_> = ["one.md", "two.md", "three.md"]
+                .into_iter()
+                .map(|name| {
+                    let item = mock_markdown_item(name, name, cx);
+                    wb.open_item_in_pane(root, item, false, cx)
+                        .expect("open tab")
+                })
+                .collect();
             wb.set_active_tab(root, tabs[1], window, cx)
                 .expect("activate middle tab");
             (root, tabs[1])
@@ -207,53 +215,36 @@ fn workspace_session_v10_round_trip_preserves_tree_and_independent_view_states(
     let (workbench, visual_cx) =
         cx.add_window_view(move |_window, cx| Workbench::with_factories(factories_for_view, cx));
 
-    let md_path = PathBuf::from("docs/guide.md");
-    let svg_path = PathBuf::from("assets/logo.svg");
-    let png_path = PathBuf::from("assets/hero.png");
+    let open_req = |fmt, path: &str, entry, mode: &str, scroll_y| {
+        let mut req = DocumentOpenRequest::for_path(fmt, PathBuf::from(path), entry);
+        req.view_state = Some(gmark_config::WorkspaceSessionPaneViewState {
+            view_mode: Some(mode.to_owned()),
+            scroll_y,
+            ..Default::default()
+        });
+        req
+    };
 
     let serialized_json = visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
-            let mut req_md = DocumentOpenRequest::for_path(
+            let req_md = open_req(
                 FormatId::MARKDOWN,
-                md_path.clone(),
+                "docs/guide.md",
                 OpenEntryPoint::NewWindow,
+                "source",
+                Some(128.5),
             );
-            req_md.view_state = Some(gmark_config::WorkspaceSessionPaneViewState {
-                view_mode: Some("source".to_owned()),
-                scroll_y: Some(128.5),
-                ..Default::default()
-            });
-            let (left_pane, _md_tab) = wb.open_document(req_md, None, window, cx).expect("open md");
-
+            let (left_pane, _) = wb.open_document(req_md, None, window, cx).expect("open md");
             let (right_pane, _) = wb
                 .split_focused(PaneSplitDirection::Right, false, None, window, cx)
                 .expect("split right");
-
-            let mut req_svg = DocumentOpenRequest::for_path(
-                FormatId::SVG,
-                svg_path.clone(),
-                OpenEntryPoint::WorkspaceTree,
-            );
-            req_svg.view_state = Some(gmark_config::WorkspaceSessionPaneViewState {
-                view_mode: Some("svg-preview".to_owned()),
-                scroll_y: Some(42.0),
-                ..Default::default()
-            });
-            wb.open_document(req_svg, Some(right_pane), window, cx)
-                .expect("open svg");
-
-            let mut req_png = DocumentOpenRequest::for_path(
-                FormatId::IMAGE,
-                png_path.clone(),
-                OpenEntryPoint::WorkspaceTree,
-            );
-            req_png.view_state = Some(gmark_config::WorkspaceSessionPaneViewState {
-                view_mode: Some("image-preview".to_owned()),
-                ..Default::default()
-            });
-            wb.open_document(req_png, Some(right_pane), window, cx)
-                .expect("open png");
-
+            for (fmt, path, mode, scroll) in [
+                (FormatId::SVG, "assets/logo.svg", "svg-preview", Some(42.0)),
+                (FormatId::IMAGE, "assets/hero.png", "image-preview", None),
+            ] {
+                let req = open_req(fmt, path, OpenEntryPoint::WorkspaceTree, mode, scroll);
+                wb.open_document(req, Some(right_pane), window, cx).unwrap();
+            }
             wb.focus_pane(left_pane, window, cx).expect("focus left");
             let session = wb.serialize_session(cx);
             serde_json::to_string(&session).expect("serialize v10 session")
@@ -380,24 +371,21 @@ impl Render for TabTitleEllipsisProbe {
     }
 }
 
-fn pane_bounds(
-    vcx: &mut gpui::VisualTestContext,
-    prefix: &str,
-    pid: gmark_workbench::PaneId,
-) -> Bounds<gpui::Pixels> {
-    let sel: &'static str = Box::leak(format!("{prefix}-{}", pid.as_uuid()).into_boxed_str());
-    vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"))
-}
-
 fn assert_pane_strip_full_width(
     vcx: &mut gpui::VisualTestContext,
     pid: gmark_workbench::PaneId,
     min_w: f32,
 ) -> Bounds<gpui::Pixels> {
-    let leaf = pane_bounds(vcx, "wb-pane-leaf", pid);
-    let strip = pane_bounds(vcx, "wb-pane-tabs", pid);
-    let scroll = pane_bounds(vcx, "ui-tabs-scroll", pid);
-    let split = pane_bounds(vcx, "wb-pane-split-right", pid);
+    let mut pb = |prefix: &str| {
+        let sel: &'static str = Box::leak(format!("{prefix}-{}", pid.as_uuid()).into_boxed_str());
+        vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"))
+    };
+    let (leaf, strip, scroll, split) = (
+        pb("wb-pane-leaf"),
+        pb("wb-pane-tabs"),
+        pb("ui-tabs-scroll"),
+        pb("wb-pane-split-right"),
+    );
     assert!(
         strip.size.width >= px(min_w) && (strip.size.width - leaf.size.width).abs() <= px(1.0),
         "tab strip ({strip:?}) must match full pane width ({leaf:?})"
@@ -429,25 +417,13 @@ fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppC
             cx.open_window(options, |_, cx| {
                 let wb = cx.new(Workbench::new);
                 let mut slot = StandardChromeSlot::for_workbench(wb.downgrade());
-                slot.titlebar_config = TitleBarConfig {
-                    show_window_controls: true,
-                    ..TitleBarConfig::default()
-                };
+                slot.titlebar_config.show_window_controls = true;
                 // 自然宽度 ≥1280px 的正文复现 Taffy 0.9.0 Block 测宽缓存命中条件；
                 // 标题切回真实长文件名同步验证 Tab 尾部省略号截断。
-                let doc = MockDocData::new(&"W".repeat(260), "# Demo", None, false);
-                let item = MockPaneItem::create(
-                    FormatId::MARKDOWN,
-                    DocumentCapabilities::markdown(),
-                    doc.clone(),
-                    "live",
-                    None,
-                    cx,
-                );
-                doc.lock().expect("doc lock").title = "00-rendering-showcase.md".to_owned();
+                let item = mock_markdown_item(&"W".repeat(260), "00-rendering-showcase.md", cx);
                 wb.update(cx, |this, cx| {
                     this.set_chrome_slot(Box::new(slot), cx);
-                    this.open_item_in_focused_pane(item.into_any(), cx).unwrap();
+                    this.open_item_in_focused_pane(item, cx).unwrap();
                     pane_id_out = Some(this.focused_pane_id());
                 });
                 wb_out = Some(wb.clone());
@@ -502,17 +478,8 @@ fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppC
     let right_pane = vcx.update(|window, cx| {
         wb.update(cx, |this, cx| {
             for name in ["second.md", "third.md"] {
-                let d = MockDocData::new(name, name, None, false);
-                let it = MockPaneItem::create(
-                    FormatId::MARKDOWN,
-                    DocumentCapabilities::markdown(),
-                    d,
-                    "live",
-                    None,
-                    cx,
-                );
-                this.open_item_in_pane(pane_id, it.into_any(), false, cx)
-                    .unwrap();
+                let it = mock_markdown_item(name, name, cx);
+                this.open_item_in_pane(pane_id, it, false, cx).unwrap();
             }
             this.split_focused(PaneSplitDirection::Right, false, None, window, cx)
                 .unwrap()
