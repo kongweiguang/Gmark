@@ -1,0 +1,168 @@
+// @author kongweiguang
+
+//! GPUI `Render` implementation for [`SvgPreviewView`].
+
+use std::sync::Arc;
+
+use gmark_ui::transparency_backdrop_canvas;
+use gpui::{prelude::FluentBuilder as _, *};
+
+use super::SvgPreviewView;
+use crate::image_toolbar::{ZoomToolbarExtraAction, ZoomToolbarProps, render_zoom_toolbar};
+use crate::image_view::{current_strings, current_theme};
+use crate::zoom::{MEDIA_PREVIEW_PADDING, MediaZoomAction, compute_stage_layout};
+
+impl Render for SvgPreviewView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = current_theme(cx);
+        let strings = current_strings(cx);
+        if let Some(offset) = self.pending_scroll_restore.take() {
+            self.scroll_handle.set_offset(offset);
+        }
+
+        let asset = match self.resolve_cached_asset() {
+            Ok(asset) => {
+                self.last_error = None;
+                self.last_dimensions = Some((asset.width, asset.height));
+                self.last_has_transparency = Some(asset.has_transparency);
+                asset
+            }
+            Err(error) => {
+                self.last_error = Some(error.clone());
+                self.last_dimensions = None;
+                self.last_has_transparency = None;
+                return div()
+                    .id("svg-preview-error")
+                    .debug_selector(|| "svg-preview-error".to_owned())
+                    .size_full()
+                    .p(px(MEDIA_PREVIEW_PADDING))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.0))
+                    .bg(theme.colors.editor_background)
+                    .text_color(theme.colors.workbench.text_secondary)
+                    .tab_index(0)
+                    .track_focus(&self.focus_handle)
+                    .child(
+                        svg()
+                            .path("icon/ui/image.svg")
+                            .size(px(28.0))
+                            .text_color(theme.colors.workbench.text_secondary),
+                    )
+                    .child(format!("{}: {error}", strings.file_open_failed_title))
+                    .into_any_element();
+            }
+        };
+
+        let viewport = self.scroll_handle.bounds().size;
+        let fallback_viewport = window.viewport_size();
+        let viewport_width = if viewport.width > px(1.0) {
+            f32::from(viewport.width)
+        } else {
+            f32::from(fallback_viewport.width)
+        };
+        let layout = compute_stage_layout(viewport_width, asset.width, self.zoom);
+        self.last_fit_scale = layout.fit_scale;
+        self.last_actual_scale = layout.actual_scale;
+        let canvas_height = (asset.height as f32 * layout.actual_scale).max(1.0);
+
+        let c = &theme.colors;
+        let stage = div()
+            .id("svg-preview-content")
+            .debug_selector(|| "svg-preview-content".to_owned())
+            .relative()
+            .w(px(layout.canvas_width))
+            .h(px(canvas_height))
+            .min_w(px(1.0))
+            .flex_shrink_0()
+            .when(asset.has_transparency, |this| {
+                this.child(transparency_backdrop_canvas(
+                    c.media_backdrop_light,
+                    c.media_backdrop_dark,
+                    c.media_backdrop_border,
+                    Some((asset.width, asset.height)),
+                ))
+            })
+            .child(
+                img(Arc::clone(&asset.image))
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            );
+
+        let weak_zoom = cx.entity().downgrade();
+        let fit_scale = layout.fit_scale;
+        let on_zoom = Arc::new(
+            move |action: MediaZoomAction, _window: &mut Window, cx: &mut App| {
+                let _ = weak_zoom.update(cx, |view, cx| {
+                    view.apply_zoom_action(action, fit_scale, cx);
+                });
+            },
+        );
+        let weak_source = cx.entity().downgrade();
+        let extra_action = Some(ZoomToolbarExtraAction {
+            id: "svg-preview-switch-source",
+            icon: "icon/ui/source.svg",
+            tooltip: strings.view_mode_switch_to_source.clone().into(),
+            focus_handle: self.source_switch_focus_handle.clone(),
+            on_activate: Arc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = weak_source.update(cx, |view, cx| {
+                    let _ = view.request_switch_to_source(window, cx);
+                });
+            }),
+        });
+        let toolbar = render_zoom_toolbar(
+            ZoomToolbarProps {
+                toolbar_id: "svg-preview-zoom-toolbar",
+                zoom_out_id: "svg-preview-zoom-out",
+                actual_size_id: "svg-preview-actual-size",
+                zoom_in_id: "svg-preview-zoom-in",
+                fit_width_id: "svg-preview-fit-width",
+                focus_handles: &self.toolbar_focus_handles,
+                actual_scale: layout.actual_scale,
+                theme: &theme,
+                strings: &strings,
+                on_zoom,
+                extra_action,
+            },
+            cx,
+        );
+
+        div()
+            .id("svg-preview-pane")
+            .debug_selector(|| "svg-preview-pane".to_owned())
+            .size_full()
+            .min_w(px(0.0))
+            .relative()
+            .overflow_hidden()
+            .bg(theme.colors.editor_background)
+            .tab_index(0)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(
+                div()
+                    .id("svg-preview-scroll")
+                    .debug_selector(|| "svg-preview-scroll".to_owned())
+                    .size_full()
+                    .overflow_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .scrollbar_width(px(theme.dimensions.scrollbar_width))
+                    .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+                    .child(
+                        div()
+                            .id("svg-preview-viewport")
+                            .debug_selector(|| "svg-preview-viewport".to_owned())
+                            .w_full()
+                            .min_h_full()
+                            .p(px(MEDIA_PREVIEW_PADDING))
+                            .flex()
+                            .items_start()
+                            .when(layout.center_canvas, |this| this.justify_center())
+                            .child(stage),
+                    ),
+            )
+            .child(toolbar)
+            .into_any_element()
+    }
+}

@@ -25,6 +25,7 @@ members = [
     "crates/gmark-markdown",
     "crates/gmark-math-edit",
     "crates/gmark-paged-document",
+    "crates/gmark-plugin-media",
     "crates/gmark-recovery-codec",
     "crates/gmark-source-tools",
     "crates/gmark-ui",
@@ -57,19 +58,23 @@ encoding_rs = "0.8"
 futures = "0.3"
 gpui = "=0.2.2"
 harper-core = { version = "=2.5.0", default-features = false, features = ["concurrent"] }
+image = "=0.25.10"
 mermaid-rs-renderer = { version = "0.3.0", default-features = false }
 notify-debouncer-full = "0.7.0"
+png = "=0.18.1"
 pulldown-cmark = "0.13"
 ratex-layout = "0.1.9"
 ratex-parser = "0.1.9"
 ratex-svg = { version = "0.1.9", features = ["embed-fonts", "standalone"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "default-tls"] }
+resvg = { version = "=0.45.1", default-features = false }
 schemars = "1"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10.9"
+smallvec = "=1.15.2"
 sysinfo = "=0.31.4"
 tempfile = "=3.27.0"
 thiserror = "2"
@@ -218,6 +223,7 @@ gmark-json-graph = { path = "crates/gmark-json-graph" }
 gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-math-edit = { path = "crates/gmark-math-edit" }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
+gmark-plugin-media = { path = "crates/gmark-plugin-media" }
 gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
 gmark-ui = { path = "crates/gmark-ui", default-features = false }
@@ -260,10 +266,10 @@ reqwest.workspace = true
 rayon = "1"
 regex.workspace = true
 ignore = "0.4"
-image = "=0.25.10"
-png = "=0.18.1"
-resvg = { version = "=0.45.1", default-features = false }
-smallvec = "=1.15.2"
+image.workspace = true
+png.workspace = true
+resvg.workspace = true
+smallvec.workspace = true
 flate2 = "1"
 tar = "0.4"
 sysinfo.workspace = true
