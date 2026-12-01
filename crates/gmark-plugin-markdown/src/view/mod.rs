@@ -1,0 +1,357 @@
+// @author kongweiguang
+
+//! 纯净的 `MarkdownView` 文档视图（彻底移除 `pane_canvas`、`pane_canvas_focus_enabled` 及一切窗口壳字段）。
+//!
+//! 关键架构不变量：
+//! - 每个 `MarkdownView` 实例独立持有自身的 [`MarkdownViewMode`]、`split_ratio`、选区、滚动、折叠与查找状态；
+//! - 基于 `gmark-document-runtime` 的 [`SharedMarkdownDocument`] 支持同文档多窗格实时同步编辑与 `fork_view`；
+//! - 所有模态弹窗与瞬态浮层全部经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 唯一 `OverlayStack` 承载（根治 BUG-08）。
+
+mod block_events;
+mod commands;
+mod find_ops;
+mod io;
+mod mode;
+mod overlays;
+mod projection_sync;
+mod render;
+mod session_and_a11y;
+mod shared_doc;
+mod shared_doc_ops;
+mod state;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Result;
+use gmark_application::workflows::EncodingConversionGate;
+use gmark_paged_document::OpenProbe;
+use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
+use gmark_workbench::{OverlayRequest, PaneItemEventSink, PaneItemId};
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window,
+};
+use uuid::Uuid;
+
+use crate::find_replace::MarkdownFindState;
+use crate::link_completion::{WorkspaceLinkCompletionState, WorkspaceMarkdownProvider};
+use crate::projection::PreparedSplitProjection;
+use crate::table::TableCellRectangle;
+use crate::tree::DocumentTree;
+use crate::view_state::{MarkdownTabIdentity, MarkdownViewState, SharedMarkdownViewState};
+
+pub use mode::{
+    DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, MarkdownNavigationEntry,
+    MarkdownViewConfig, MarkdownViewEvent, MarkdownViewMode, clamp_split_ratio, overlay_kind,
+};
+pub use shared_doc::{
+    MarkdownRecoveryCheckpointState, SharedMarkdownDocument, build_markdown_session_for_path,
+    events_include_body_change, markdown_encoding_label, markdown_format_id,
+};
+
+const SHARED_SYNC_POLL_MS: u64 = 16;
+
+/// 跨块选区范围（按可见块顺序表达起点与终点）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrossBlockSelection {
+    pub anchor_block: EntityId,
+    pub anchor_offset: usize,
+    pub head_block: EntityId,
+    pub head_offset: usize,
+}
+
+/// 纯净的 Markdown 文档视图实体，直接挂载于 `Workbench` 窗格正文容器内。
+pub struct MarkdownView {
+    pub(super) item_id: PaneItemId,
+    pub(super) tab_state_id: Uuid,
+    pub(super) document: SharedMarkdownDocument,
+    pub(super) probe: OpenProbe,
+    pub(super) file_path: Option<PathBuf>,
+    pub(super) view_mode: MarkdownViewMode,
+    pub(super) split_ratio: f32,
+    pub(super) split_dragging: bool,
+    pub(super) split_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    pub(super) pending_overlay_requests: Vec<OverlayRequest>,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) rendered_scroll_handle: ScrollHandle,
+    pub(super) source_scroll_handle: UniformListScrollHandle,
+    pub(super) tree: DocumentTree,
+    pub(super) prepared_projection: Option<PreparedSplitProjection>,
+    pub(super) block_subscriptions: Vec<Subscription>,
+    pub(super) source_line_views: HashMap<usize, Entity<SourceLine>>,
+    pub(super) source_line_subscriptions: HashMap<usize, Subscription>,
+    pub(super) active_block_id: Option<EntityId>,
+    pub(super) active_source_line: usize,
+    pub(super) cross_block_selection: Option<CrossBlockSelection>,
+    pub(super) table_selection: Option<(EntityId, TableCellRectangle)>,
+    pub(super) find_state: MarkdownFindState,
+    pub(super) go_to_visible: bool,
+    pub(super) go_to_input: Entity<TextInput>,
+    pub(super) link_completion: Option<WorkspaceLinkCompletionState>,
+    pub(super) workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
+    pub(super) back_history: Vec<MarkdownNavigationEntry>,
+    pub(super) forward_history: Vec<MarkdownNavigationEntry>,
+    pub(super) view_state: MarkdownViewState,
+    pub(super) encoding_read_only_locked: bool,
+    pub(super) has_external_conflict: bool,
+    pub(super) saving: bool,
+    pub(super) reloading: bool,
+    pub(super) last_observed_revision: u64,
+    pub(super) accessibility_revision: u64,
+    pub(super) status_message: Option<SharedString>,
+    pub(super) error: Option<SharedString>,
+    pub(super) recovery_dir: Option<PathBuf>,
+    pub(super) event_sink: Option<PaneItemEventSink>,
+    pub(super) _find_subscriptions: Vec<Subscription>,
+    pub(super) _shared_sync_task: Option<Task<()>>,
+}
+
+impl EventEmitter<MarkdownViewEvent> for MarkdownView {}
+
+impl Focusable for MarkdownView {
+    /// 返回本 Markdown 视图的主焦点句柄，供 `Workbench` 在切换窗格时精准聚焦。
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for MarkdownView {
+    /// 渲染纯净的 Markdown 内容区（不含任何窗口壳或全屏模态遮罩）。
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_markdown_surface(window, cx)
+    }
+}
+
+impl MarkdownView {
+    /// 从共享 [`SharedMarkdownDocument`] 构造全新 `MarkdownView` 并建立投影与后台事件同步。
+    pub fn new_from_shared(
+        document: SharedMarkdownDocument,
+        probe: OpenProbe,
+        file_path: Option<PathBuf>,
+        config: MarkdownViewConfig,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let encoding_locked = EncodingConversionGate::requires_confirmation(&document.encoding());
+        let tab_state_id = config.item_id.as_uuid();
+        let initial_view_state =
+            Self::register_process_view_state(file_path.as_deref(), tab_state_id, cx);
+        let last_observed_revision = document.revision();
+        let find_state = MarkdownFindState::new(cx);
+        let go_to_input = cx.new(|cx| {
+            TextInput::new(
+                cx,
+                TextInputOptions {
+                    placeholder: SharedString::from("Go to line…"),
+                    select_all_on_focus: true,
+                    ..TextInputOptions::default()
+                },
+            )
+        });
+
+        let mut view = Self {
+            item_id: config.item_id,
+            tab_state_id,
+            document,
+            probe,
+            file_path,
+            view_mode: config.initial_mode,
+            split_ratio: clamp_split_ratio(config.split_ratio),
+            split_dragging: false,
+            split_bounds: Arc::new(Mutex::new(None)),
+            pending_overlay_requests: Vec::new(),
+            focus_handle: cx.focus_handle(),
+            rendered_scroll_handle: ScrollHandle::new(),
+            source_scroll_handle: UniformListScrollHandle::new(),
+            tree: DocumentTree::new(Vec::new()),
+            prepared_projection: None,
+            block_subscriptions: Vec::new(),
+            source_line_views: HashMap::new(),
+            source_line_subscriptions: HashMap::new(),
+            active_block_id: None,
+            active_source_line: 0,
+            cross_block_selection: None,
+            table_selection: None,
+            find_state,
+            go_to_visible: false,
+            go_to_input,
+            link_completion: None,
+            workspace_markdown_provider: config.workspace_markdown_provider,
+            back_history: Vec::new(),
+            forward_history: Vec::new(),
+            view_state: initial_view_state,
+            encoding_read_only_locked: encoding_locked,
+            has_external_conflict: false,
+            saving: false,
+            reloading: false,
+            last_observed_revision,
+            accessibility_revision: 1,
+            status_message: None,
+            error: None,
+            recovery_dir: config.recovery_dir,
+            event_sink: config.event_sink,
+            _find_subscriptions: Vec::new(),
+            _shared_sync_task: None,
+        };
+
+        view.subscribe_find_and_goto_inputs(cx);
+        view.rebuild_projection_from_document(cx);
+        view.start_shared_sync_poller(cx);
+        view
+    }
+
+    /// 基于既有 `Entity<MarkdownView>` 拆分同文档独立视图，保持各自 `ViewMode`、选区与滚动互不干扰。
+    pub fn fork_from_existing(
+        source: &Entity<Self>,
+        config: MarkdownViewConfig,
+        cx: &mut App,
+    ) -> Result<Entity<Self>> {
+        let (forked_doc, probe, file_path, encoding_locked, has_conflict, view_state) = {
+            let existing = source.read(cx);
+            (
+                existing.document.fork_view_instance()?,
+                existing.probe.clone(),
+                existing.file_path.clone(),
+                existing.encoding_read_only_locked,
+                existing.has_external_conflict,
+                existing.view_state.clone(),
+            )
+        };
+        let forked = cx.new(|cx| {
+            let mut view = Self::new_from_shared(forked_doc, probe, file_path, config, cx);
+            view.encoding_read_only_locked = encoding_locked;
+            view.has_external_conflict = has_conflict;
+            view.view_state = view_state;
+            view.apply_presentation_state_to_blocks(cx);
+            view
+        });
+        Ok(forked)
+    }
+
+    /// 供兄弟视图编辑后手动或由后台轮询触发同步，将共享文档最新修订投影到当前视图。
+    pub fn sync_from_shared_document(&mut self, cx: &mut Context<Self>) -> bool {
+        let current_rev = self.document.revision();
+        if current_rev == self.last_observed_revision {
+            return false;
+        }
+        self.last_observed_revision = current_rev;
+        self.encoding_read_only_locked =
+            EncodingConversionGate::requires_confirmation(&self.document.encoding());
+        self.source_line_views.clear();
+        self.source_line_subscriptions.clear();
+        self.rebuild_projection_from_document(cx);
+        self.recompute_find_highlights(cx);
+        self.bump_accessibility_revision();
+        cx.emit(MarkdownViewEvent::ContentChanged {
+            revision: current_rev,
+            dirty: self.document.is_dirty(),
+        });
+        cx.notify();
+        true
+    }
+
+    fn register_process_view_state(
+        file_path: Option<&std::path::Path>,
+        tab_state_id: Uuid,
+        cx: &App,
+    ) -> MarkdownViewState {
+        let Some(shared) = cx.try_global::<SharedMarkdownViewState>() else {
+            return MarkdownViewState::default();
+        };
+        let identity = match file_path {
+            Some(path) => MarkdownTabIdentity::saved(path, tab_state_id),
+            None => MarkdownTabIdentity::untitled(tab_state_id),
+        };
+        shared.open_tab(identity)
+    }
+
+    fn subscribe_find_and_goto_inputs(&mut self, cx: &mut Context<Self>) {
+        let query_input = self.find_state.query_input.clone();
+        let query_sub = cx.subscribe(&query_input, |this, _, event, cx| match event {
+            TextInputEvent::Changed(_) => {
+                this.recompute_find_highlights(cx);
+                cx.notify();
+            }
+            TextInputEvent::Submitted(_) => {
+                let _ = this.step_find(true, cx);
+            }
+            TextInputEvent::Cancelled => {
+                this.find_state.close();
+                this.clear_find_highlights(cx);
+                cx.notify();
+            }
+            _ => {}
+        });
+
+        let replace_input = self.find_state.replace_input.clone();
+        let replace_sub = cx.subscribe(&replace_input, |this, _, event, cx| match event {
+            TextInputEvent::Submitted(_) => {
+                let _ = this.replace_current_match(cx);
+            }
+            TextInputEvent::Cancelled => {
+                this.find_state.close();
+                this.clear_find_highlights(cx);
+                cx.notify();
+            }
+            _ => {}
+        });
+
+        let go_to_input = self.go_to_input.clone();
+        let go_to_sub = cx.subscribe(&go_to_input, |this, _, event, cx| match event {
+            TextInputEvent::Submitted(raw) => {
+                if let Ok(line_one_based) = raw.trim().parse::<usize>() {
+                    this.jump_to_source_line(line_one_based.saturating_sub(1), None, cx);
+                }
+                this.go_to_visible = false;
+                cx.notify();
+            }
+            TextInputEvent::Cancelled => {
+                this.go_to_visible = false;
+                cx.notify();
+            }
+            _ => {}
+        });
+
+        self._find_subscriptions = vec![query_sub, replace_sub, go_to_sub];
+    }
+
+    fn start_shared_sync_poller(&mut self, cx: &mut Context<Self>) {
+        let Ok((document_id, mut subscription)) = self.document.subscribe_events() else {
+            return;
+        };
+        let task = cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(SHARED_SYNC_POLL_MS))
+                    .await;
+                let Ok(events) = subscription.poll() else {
+                    break;
+                };
+                if events.is_empty() {
+                    continue;
+                }
+                let changed = events_include_body_change(&events, document_id);
+                let alive = weak
+                    .update(cx, |this, cx| {
+                        if changed {
+                            let _ = this.sync_from_shared_document(cx);
+                        } else {
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        });
+        self._shared_sync_task = Some(task);
+    }
+
+    pub(super) fn bump_accessibility_revision(&mut self) {
+        self.accessibility_revision = self.accessibility_revision.wrapping_add(1);
+    }
+}

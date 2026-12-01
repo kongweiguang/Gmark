@@ -1,0 +1,222 @@
+// @author kongweiguang
+
+//! `MarkdownView` 查找替换操作、Go-To-Line 跳转、大纲导航历史与 GFM 表格插入。
+
+use gmark_document_core::{SourceAffinity, SourceSelection};
+use gpui::{Context, Focusable as _, Window};
+
+use crate::find_replace::{MarkdownFindOptions, apply_replace_all, apply_replace_single};
+
+use super::mode::MarkdownNavigationEntry;
+use super::{MarkdownView, MarkdownViewEvent};
+
+const MAX_NAVIGATION_HISTORY: usize = 32;
+
+impl MarkdownView {
+    /// 打开查找栏（可选展开替换行，只读态下自动抑制替换行）并将焦点置于查找 `TextInput`。
+    pub fn open_find(&mut self, with_replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_visible = false;
+        self.find_state
+            .open(with_replace && !self.is_editing_blocked());
+        if self.is_editing_blocked() {
+            self.find_state.replace_visible = false;
+        }
+        let focus = self.find_state.query_input.read(cx).focus_handle(cx);
+        window.focus(&focus);
+        self.recompute_find_highlights(cx);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 关闭查找与替换栏，清理高亮并将焦点还给主文档视图。
+    pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_state.close();
+        self.clear_find_highlights(cx);
+        window.focus(&self.focus_handle);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 切换查找选项（大小写 / 全词 / 正则）并即时重算高亮。
+    pub fn toggle_find_option(
+        &mut self,
+        mutate: impl FnOnce(&mut MarkdownFindOptions),
+        cx: &mut Context<Self>,
+    ) {
+        mutate(&mut self.find_state.options);
+        self.recompute_find_highlights(cx);
+        cx.notify();
+    }
+
+    /// 跳转到下一条或上一条查找命中，同步更新共享文档选区与高亮。
+    pub fn step_find(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let Some(hit) = self.find_state.step(forward).cloned() else {
+            return false;
+        };
+        let selection = SourceSelection::from_range(
+            (hit.byte_range.start as u64)..(hit.byte_range.end as u64),
+            false,
+        );
+        let _ = self.document.set_selection(selection);
+        self.active_source_line = hit.line;
+        self.sync_find_highlights_to_surfaces(cx);
+        cx.notify();
+        true
+    }
+
+    /// 替换当前激活查找命中并同步共享文档与兄弟窗格。
+    pub fn replace_current_match(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_editing_blocked() {
+            return false;
+        }
+        let text = self.document.text();
+        let replacement = self.find_state.replacement(cx);
+        let Some((updated, caret)) = apply_replace_single(
+            &text,
+            &self.find_state.matches,
+            self.find_state.active_index,
+            &replacement,
+        ) else {
+            return false;
+        };
+        self.commit_replaced_text(&updated, caret, cx)
+    }
+
+    /// 一次性替换全部查找命中，返回替换次数。
+    pub fn replace_all_matches(&mut self, cx: &mut Context<Self>) -> usize {
+        if self.is_editing_blocked() {
+            return 0;
+        }
+        let text = self.document.text();
+        let replacement = self.find_state.replacement(cx);
+        let Some((updated, count)) =
+            apply_replace_all(&text, &self.find_state.matches, &replacement)
+        else {
+            return 0;
+        };
+        if self.commit_replaced_text(&updated, 0, cx) {
+            count
+        } else {
+            0
+        }
+    }
+
+    /// 打开 Go-To-Line 浮动输入栏并聚焦其 `TextInput`。
+    pub fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_state.close();
+        self.go_to_visible = true;
+        let focus = self.go_to_input.read(cx).focus_handle(cx);
+        window.focus(&focus);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 跳转到指定 0-based 源码行并记录导航历史（供大纲跳转与 Go-To-Line 共用）。
+    pub fn jump_to_source_line(
+        &mut self,
+        zero_based_line: usize,
+        heading_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (prev_line, prev_col) = self.cursor_line_and_column();
+        self.push_back_history(MarkdownNavigationEntry {
+            line: prev_line,
+            column: prev_col,
+            heading_id: None,
+        });
+        let clamped_line =
+            zero_based_line.min(self.document.line_count().saturating_sub(1) as usize);
+        self.active_source_line = clamped_line;
+        if let Some(range) = self.document.line_range(clamped_line as u64) {
+            let selection = SourceSelection::collapsed(range.start, SourceAffinity::Before);
+            let _ = self.document.set_selection(selection);
+        }
+        if let Some(target_id) = heading_id.as_deref()
+            && let Some(visible) = self.tree.visible_blocks().iter().find(|visible| {
+                visible
+                    .entity
+                    .read(cx)
+                    .presentation_fold_key
+                    .as_ref()
+                    .map(gpui::SharedString::as_ref)
+                    == Some(target_id)
+            })
+        {
+            self.active_block_id = Some(visible.entity.entity_id());
+        }
+        self.source_scroll_handle
+            .scroll_to_item(clamped_line, gpui::ScrollStrategy::Center);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 在文档末尾插入指定行列数的 GFM 表格并提交到共享文档。
+    pub fn insert_gfm_table(
+        &mut self,
+        rows: usize,
+        columns: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.is_editing_blocked() {
+            return false;
+        }
+        let rows = rows.max(1);
+        let columns = columns.max(1);
+        let header = (1..=columns)
+            .map(|idx| format!("Column {idx}"))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let divider = vec!["---"; columns].join(" | ");
+        let mut lines = vec![format!("| {header} |"), format!("| {divider} |")];
+        for _ in 0..rows {
+            let cells = vec![" "; columns].join(" | ");
+            lines.push(format!("| {cells} |"));
+        }
+        let table_md = lines.join("\n");
+        let current = self.document.text();
+        let next = if current.trim().is_empty() {
+            format!("{table_md}\n")
+        } else if current.ends_with("\n\n") {
+            format!("{current}{table_md}\n")
+        } else if current.ends_with('\n') {
+            format!("{current}\n{table_md}\n")
+        } else {
+            format!("{current}\n\n{table_md}\n")
+        };
+        self.commit_replaced_text(&next, next.len(), cx)
+    }
+
+    pub(super) fn commit_replaced_text(
+        &mut self,
+        updated: &str,
+        caret: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Ok(Some((revision, _))) = self.document.commit_minimal_text_change(updated) else {
+            return false;
+        };
+        self.last_observed_revision = revision.0;
+        let selection = SourceSelection::collapsed(caret as u64, SourceAffinity::After);
+        let _ = self.document.set_selection(selection);
+        self.source_line_views.clear();
+        self.source_line_subscriptions.clear();
+        self.rebuild_projection_from_document(cx);
+        self.recompute_find_highlights(cx);
+        self.bump_accessibility_revision();
+        cx.emit(MarkdownViewEvent::ContentChanged {
+            revision: revision.0,
+            dirty: self.document.is_dirty(),
+        });
+        cx.notify();
+        true
+    }
+
+    fn push_back_history(&mut self, entry: MarkdownNavigationEntry) {
+        self.back_history.push(entry);
+        if self.back_history.len() > MAX_NAVIGATION_HISTORY {
+            let excess = self.back_history.len() - MAX_NAVIGATION_HISTORY;
+            self.back_history.drain(0..excess);
+        }
+        self.forward_history.clear();
+    }
+}

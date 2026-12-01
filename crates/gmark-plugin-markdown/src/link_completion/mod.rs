@@ -1,0 +1,275 @@
+// @author kongweiguang
+
+//! 工作区 Markdown 链接补全（`[[query` 触发）与 `OverlayStack` 菜单投影。
+//!
+//! 补全候选项绝不在视图内部自绘全屏/绝对遮罩，而是转换为 `OverlayRequest::OpenContextMenu`
+//! 交由 `Workbench` 唯一 `OverlayStack` 承载，回选通过 `DocumentCommand::Custom` 路由回本视图。
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use gmark_workbench::{DocumentCommand, OverlayMenuEntry, OverlayRequest};
+use gpui::{EntityId, SharedString};
+
+use crate::blocks::BlockKind;
+
+/// 链接补全选中后通过 `DocumentCommand::Custom` 回调本视图的命令前缀。
+pub const LINK_COMPLETE_COMMAND_PREFIX: &str = "markdown:link_complete:";
+
+const WORKSPACE_LINK_MAX_RESULTS: usize = 50;
+
+/// 为 `MarkdownView` 提供当前工作区 Markdown 文件快照的可插拔数据源。
+pub type WorkspaceMarkdownProvider = Arc<dyn Fn() -> Option<(PathBuf, Vec<PathBuf>)> + Send + Sync>;
+
+/// 单条工作区 Markdown 链接补全候选。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceLinkCandidate {
+    pub title: String,
+    pub path: PathBuf,
+    pub relative_workspace_path: String,
+    pub disambiguate: bool,
+}
+
+/// 绑定到具体块与文档修订号的活动链接补全会话。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceLinkCompletionState {
+    pub block_id: EntityId,
+    pub base_revision: u64,
+    pub trigger_range: Range<usize>,
+    pub selected: usize,
+    pub candidates: Vec<WorkspaceLinkCandidate>,
+}
+
+impl WorkspaceLinkCompletionState {
+    /// 将当前补全会话转换为 `OverlayRequest::OpenContextMenu`，由 `Workbench` 唯一 `OverlayStack` 展示。
+    #[must_use]
+    pub fn to_overlay_request(&self, anchor_x: f32, anchor_y: f32) -> OverlayRequest {
+        let items = self
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(index, candidate)| {
+                let label = if candidate.disambiguate {
+                    format!(
+                        "{} ({})",
+                        candidate.title, candidate.relative_workspace_path
+                    )
+                } else {
+                    candidate.title.clone()
+                };
+                OverlayMenuEntry {
+                    id: SharedString::from(format!("workspace-link-{index}")),
+                    label: SharedString::from(label),
+                    shortcut: None,
+                    disabled: false,
+                    danger: false,
+                    command: Some(DocumentCommand::Custom(format!(
+                        "{LINK_COMPLETE_COMMAND_PREFIX}{index}"
+                    ))),
+                }
+            })
+            .collect();
+        OverlayRequest::OpenContextMenu {
+            title: Some(SharedString::from("Workspace Links")),
+            anchor_x,
+            anchor_y,
+            items,
+        }
+    }
+}
+
+/// 从 `DocumentCommand::Custom` 解析工作区链接补全候选索引。
+#[must_use]
+pub fn parse_link_complete_command(command: &DocumentCommand) -> Option<usize> {
+    let DocumentCommand::Custom(raw) = command else {
+        return None;
+    };
+    raw.strip_prefix(LINK_COMPLETE_COMMAND_PREFIX)?
+        .parse::<usize>()
+        .ok()
+}
+
+/// 判定给定块类型是否允许触发 `[[` 工作区链接补全。
+#[must_use]
+pub fn workspace_link_block_kind(kind: &BlockKind) -> bool {
+    matches!(
+        kind,
+        BlockKind::Paragraph
+            | BlockKind::Heading { .. }
+            | BlockKind::BulletedListItem
+            | BlockKind::NumberedListItem
+            | BlockKind::TaskListItem { .. }
+            | BlockKind::Quote
+            | BlockKind::Callout(_)
+            | BlockKind::FootnoteDefinition
+    )
+}
+
+/// 检测光标前是否存在未转义且不在行内代码内的 `[[query` 触发前缀。
+#[must_use]
+pub fn detect_workspace_link_trigger(text: &str, caret: usize) -> Option<(Range<usize>, String)> {
+    if caret > text.len() || !text.is_char_boundary(caret) {
+        return None;
+    }
+    let prefix = &text[..caret];
+    let start = prefix.rfind("[[")?;
+    let escape_count = prefix.as_bytes()[..start]
+        .iter()
+        .rev()
+        .take_while(|byte| **byte == b'\\')
+        .count();
+    if escape_count % 2 == 1 {
+        return None;
+    }
+    let query = &prefix[start + 2..];
+    if query.contains(['\n', '[', ']']) || inside_inline_code(prefix, start) {
+        return None;
+    }
+    Some((start..caret, query.to_owned()))
+}
+
+/// 按前缀/子序列相关度对工作区 Markdown 候选排序并标记重名消歧。
+#[must_use]
+pub fn rank_workspace_link_candidates(
+    root: &Path,
+    paths: Vec<PathBuf>,
+    current_file: &Path,
+    query: &str,
+) -> Vec<WorkspaceLinkCandidate> {
+    let query_lower = query.to_lowercase();
+    let mut ranked = paths
+        .into_iter()
+        .filter(|path| path != current_file)
+        .filter_map(|path| {
+            let title = path.file_stem()?.to_string_lossy().to_string();
+            let relative = path
+                .strip_prefix(root)
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let title_lower = title.to_lowercase();
+            let (group, score) = if title_lower.starts_with(&query_lower) {
+                (0u8, -(title.len() as i64))
+            } else if let Some(score) = subsequence_score(&title, query) {
+                (1, -score)
+            } else {
+                let score = subsequence_score(&relative, query)?;
+                (2, -score)
+            };
+            Some((group, score, relative, path, title))
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by(|left, right| {
+        (left.0, left.1, left.2.to_lowercase()).cmp(&(right.0, right.1, right.2.to_lowercase()))
+    });
+    ranked.truncate(WORKSPACE_LINK_MAX_RESULTS);
+    let counts = ranked.iter().fold(HashMap::new(), |mut counts, item| {
+        *counts.entry(item.4.to_lowercase()).or_insert(0usize) += 1;
+        counts
+    });
+    ranked
+        .into_iter()
+        .map(
+            |(_, _, relative_workspace_path, path, title)| WorkspaceLinkCandidate {
+                disambiguate: counts.get(&title.to_lowercase()).copied().unwrap_or(0) > 1,
+                path,
+                relative_workspace_path,
+                title,
+            },
+        )
+        .collect()
+}
+
+/// 计算从当前文件目录到目标 Markdown 文件的 POSIX 相对路径。
+#[must_use]
+pub fn relative_markdown_path(from_dir: &Path, target: &Path) -> Option<String> {
+    let from = from_dir.components().collect::<Vec<_>>();
+    let to = target.components().collect::<Vec<_>>();
+    let mut common = 0usize;
+    while common < from.len() && common < to.len() && component_eq(from[common], to[common]) {
+        common += 1;
+    }
+    if common == 0 {
+        return None;
+    }
+    let mut parts = vec!["..".to_owned(); from.len().saturating_sub(common)];
+    parts.extend(to[common..].iter().filter_map(|component| match component {
+        Component::Normal(value) => Some(value.to_string_lossy().to_string()),
+        _ => None,
+    }));
+    Some(parts.join("/"))
+}
+
+/// 将候选项格式化为标准 Markdown 链接文本（含空格/括号时用尖括号转义目标）。
+#[must_use]
+pub fn format_completed_markdown_link(
+    current_file: &Path,
+    candidate: &WorkspaceLinkCandidate,
+) -> Option<String> {
+    let current_dir = current_file.parent()?;
+    let target = relative_markdown_path(current_dir, &candidate.path)?;
+    let escaped_target = if target.contains([' ', '(', ')']) {
+        format!("<{target}>")
+    } else {
+        target
+    };
+    let escaped_title = candidate
+        .title
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]");
+    Some(format!("[{escaped_title}]({escaped_target})"))
+}
+
+fn inside_inline_code(text: &str, offset: usize) -> bool {
+    let mut run = 0usize;
+    let mut open: Option<usize> = None;
+    for ch in text[..offset].chars() {
+        if ch == '`' {
+            run += 1;
+        } else if run > 0 {
+            open = if open == Some(run) { None } else { Some(run) };
+            run = 0;
+        }
+    }
+    if run > 0 {
+        open = if open == Some(run) { None } else { Some(run) };
+    }
+    open.is_some()
+}
+
+fn subsequence_score(haystack: &str, query: &str) -> Option<i64> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let query_lower = query.to_lowercase();
+    let haystack_lower = haystack.to_lowercase();
+    let mut wanted = query_lower.chars();
+    let mut current = wanted.next()?;
+    let mut score = 0i64;
+    let mut prev: Option<usize> = None;
+    for (idx, ch) in haystack_lower.chars().enumerate() {
+        if ch != current {
+            continue;
+        }
+        score += 100;
+        if prev == Some(idx.saturating_sub(1)) {
+            score += 60;
+        }
+        prev = Some(idx);
+        if let Some(next) = wanted.next() {
+            current = next;
+        } else {
+            return Some(score - (haystack_lower.len() as i64));
+        }
+    }
+    None
+}
+
+fn component_eq(left: Component<'_>, right: Component<'_>) -> bool {
+    left.as_os_str()
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy())
+}

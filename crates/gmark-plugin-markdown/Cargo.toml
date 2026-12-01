@@ -61,11 +61,14 @@ gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
 gmark-document = { path = "../gmark-document" }
 gmark-document-core = { path = "../gmark-document-core" }
+gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-infrastructure = { path = "../gmark-infrastructure", default-features = false }
 gmark-markdown = { path = "../gmark-markdown", default-features = false }
 gmark-math-edit = { path = "../gmark-math-edit" }
+gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }
+gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true }
 image.workspace = true
 mermaid-rs-renderer.workspace = true
@@ -74,8 +77,10 @@ ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-svg.workspace = true
 rayon.workspace = true
+regex.workspace = true
 resvg.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 smallvec.workspace = true
 tempfile.workspace = true
 unicode-segmentation.workspace = true
@@ -84,4 +89,5 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+encoding_rs.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
