@@ -11,6 +11,7 @@
 use std::path::Path;
 
 use gmark_ui::{
+    actions::DismissTransientUi,
     text::text_input_host,
     theme::{SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
@@ -18,10 +19,12 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use super::paths::{paths_match, stable_node_hash};
-use super::render_dialogs::{render_context_menu_layer, render_operation_dialog_layer};
+use super::render_dialogs::{
+    render_context_menu_layer, render_operation_dialog_layer, render_status_message,
+};
 use super::render_search::render_search_body;
 use super::tree::{VisibleTreeRow, WorkspaceScanState, WorkspaceTreeKind};
-use super::view::{WorkspaceSidebarTab, WorkspaceSidebarView};
+use super::view::{WorkspaceOperationKind, WorkspaceSidebarTab, WorkspaceSidebarView};
 
 const FOLDER_ICON: &str = "icon/workspace/folder.svg";
 const MARKDOWN_ICON: &str = "icon/workspace/markdown.svg";
@@ -37,7 +40,7 @@ const TREE_ROW_HEIGHT: f32 = 28.0;
 const TREE_INDENT_PX: f32 = 16.0;
 
 impl Render for WorkspaceSidebarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let wb = &theme.colors.workbench;
@@ -53,8 +56,8 @@ impl Render for WorkspaceSidebarView {
                 render_search_body(self, &theme, content_material.background, cx)
             }
         };
-        let context_menu = render_context_menu_layer(self, &theme, cx);
-        let dialog_layer = render_operation_dialog_layer(self, &theme, cx);
+        let context_menu = render_context_menu_layer(self, &theme, window, cx);
+        let dialog_layer = render_operation_dialog_layer(self, &theme, window, cx);
 
         div()
             .id("wb-workspace-sidebar")
@@ -70,6 +73,9 @@ impl Render for WorkspaceSidebarView {
             .bg(panel_material.background)
             .border_r(px(1.0))
             .border_color(panel_material.border)
+            .on_action(cx.listener(|this, _: &DismissTransientUi, window, cx| {
+                this.handle_dismiss_action(window, cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))
@@ -84,20 +90,44 @@ impl Render for WorkspaceSidebarView {
 }
 
 impl WorkspaceSidebarView {
+    /// 响应全局 `DismissTransientUi`（`Escape` 快捷键绑定优先于 `on_key_down` 派发）。
+    ///
+    /// 侧栏存在操作弹窗或右键菜单时优先就地收起并阻断冒泡；无侧栏浮层时调用 `cx.propagate()`
+    /// 交还给 `Workbench` 处理窗口级浮层。
+    fn handle_dismiss_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.operation_dialog.is_some() {
+            self.cancel_operation_dialog(window, cx);
+        } else if self.context_menu.is_some() {
+            self.dismiss_context_menu(cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// 处理侧栏键盘导航与操作弹窗快捷键：弹窗激活时拦截 `Escape` 取消，删除确认弹窗额外响应 `Enter`。
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.operation_dialog.is_some() {
-            if event.keystroke.key == "escape" {
-                self.cancel_operation_dialog(window, cx);
+        if let Some(kind) = self.operation_dialog.as_ref().map(|dialog| dialog.kind) {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.cancel_operation_dialog(window, cx);
+                    cx.stop_propagation();
+                }
+                "enter" if kind == WorkspaceOperationKind::Delete => {
+                    self.confirm_delete_operation(window, cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
             }
             return;
         }
         if self.context_menu.is_some() && event.keystroke.key == "escape" {
             self.dismiss_context_menu(cx);
+            cx.stop_propagation();
             return;
         }
         if self.active_tab != WorkspaceSidebarTab::Files {
@@ -440,41 +470,6 @@ impl WorkspaceSidebarView {
             )
             .into_any_element()
     }
-}
-
-fn render_status_message(
-    id: &'static str,
-    icon: &'static str,
-    message: &str,
-    color: Hsla,
-    font_size: f32,
-) -> AnyElement {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .w_full()
-        .py(px(12.0))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .text_size(px(font_size))
-        .text_color(color)
-        .child(
-            svg()
-                .path(icon)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(color),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .child(message.to_owned()),
-        )
-        .into_any_element()
 }
 
 fn is_markdown_extension(path: &Path) -> bool {
