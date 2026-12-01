@@ -217,6 +217,7 @@ impl Workbench {
         let entry = PaneTabEntry::from_item(item);
         let tab_id = self.pane_tree.insert_tab(pane_id, entry, activate)?;
         if activate {
+            self.scroll_active_tab_into_view(pane_id);
             cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
         }
         cx.notify();
@@ -262,6 +263,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Result<(), PaneError> {
         self.pane_tree.set_active_tab(pane_id, tab_id)?;
+        self.scroll_active_tab_into_view(pane_id);
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
             window.focus(&handle, cx);
@@ -404,7 +406,12 @@ impl Workbench {
             }
             _ => {}
         }
+        let is_doc_info = matches!(command, DocumentCommand::ShowDocumentInfo);
         let result = item.dispatch_command(command, window, cx);
+        if is_doc_info && matches!(result, CommandDispatchResult::Unsupported(_)) {
+            self.open_fallback_document_info_modal(&item, cx);
+            return CommandDispatchResult::Handled;
+        }
         cx.notify();
         result
     }

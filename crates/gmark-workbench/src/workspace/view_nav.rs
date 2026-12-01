@@ -14,7 +14,7 @@ use super::file_ops::has_dirty_affected_pane_tabs;
 use super::paths::{file_node_id, paths_match};
 use super::routing::WorkspaceAction;
 use super::search::{WorkspaceSearchMatch, WorkspaceSearchOptions, search_workspace};
-use super::tree::{VisibleTreeRow, WorkspaceTreeKind, filter_workspace_tree, flatten_visible_rows};
+use super::tree::{VisibleTreeRow, WorkspaceTreeKind, flatten_visible_rows};
 use super::view::{WorkspaceOpenFolderHandler, WorkspaceSidebarView, WorkspaceSlotMirror};
 use super::{WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
 
@@ -39,23 +39,13 @@ impl WorkspaceSidebarView {
         &self.all_files
     }
 
-    /// 返回当前过滤条件下的可见文件树行。
+    /// 返回当前展开态下的可见文件树行。
     #[must_use]
-    pub fn visible_rows(&self, cx: &App) -> Vec<VisibleTreeRow> {
+    pub fn visible_rows(&self, _cx: &App) -> Vec<VisibleTreeRow> {
         let Some(root) = self.file_tree.as_ref() else {
             return Vec::new();
         };
-        let query = self.filter_input.read(cx).text().trim();
-        let filtering = !query.is_empty();
-        let projected = if filtering {
-            filter_workspace_tree(root, query)
-        } else {
-            Some(root.clone())
-        };
-        let Some(tree) = projected else {
-            return Vec::new();
-        };
-        flatten_visible_rows(std::slice::from_ref(&tree), &self.expanded, filtering)
+        flatten_visible_rows(std::slice::from_ref(root), &self.expanded, false)
     }
 
     /// 切换目录节点展开/折叠状态。

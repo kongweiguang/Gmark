@@ -16,7 +16,7 @@ use gmark_document_runtime::DocumentId;
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::chrome::{
     MenuBarItem, MenuBarView, default_top_level_menus_localized,
-    default_top_level_menus_with_recent, titlebar::format_titlebar_badge,
+    default_top_level_menus_with_recent,
 };
 use gmark_workbench::workspace::WorkspaceSidebarView;
 use gmark_workbench::{
@@ -36,11 +36,12 @@ fn expanded_menu_bar_model_and_titlebar_badge_cover_required_items_and_i18n() {
     let recent = vec![PathBuf::from("C:/docs/notes.md")];
 
     let menus_en = default_top_level_menus_with_recent(&en, &recent);
-    assert_eq!(menus_en.len(), 4);
+    assert_eq!(menus_en.len(), 5);
     assert_eq!(menus_en[0].id.as_ref(), "menu.file");
     assert_eq!(menus_en[1].id.as_ref(), "menu.edit");
     assert_eq!(menus_en[2].id.as_ref(), "menu.view");
-    assert_eq!(menus_en[3].id.as_ref(), "menu.help");
+    assert_eq!(menus_en[3].id.as_ref(), "menu.format.text");
+    assert_eq!(menus_en[4].id.as_ref(), "menu.help");
 
     let collect_ids = |items: &[MenuBarItem]| -> Vec<String> {
         items
@@ -131,9 +132,6 @@ fn expanded_menu_bar_model_and_titlebar_badge_cover_required_items_and_i18n() {
             "menu.edit.folding.expand_all",
         ]
     );
-
-    assert_eq!(format_titlebar_badge(FormatId::JSON_LINES).as_ref(), "JSONL");
-    assert_eq!(format_titlebar_badge(FormatId::MARKDOWN).as_ref(), "MARKDOWN");
 }
 
 #[gpui::test]

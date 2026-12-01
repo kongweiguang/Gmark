@@ -1,19 +1,17 @@
 // @author kongweiguang
 
-//! `WorkspaceSidebarView` 的 GPUI 渲染实现（文件树、过滤输入与外部拖放）。
+//! `WorkspaceSidebarView` 的 GPUI 渲染实现（极简清爽文件树与外部拖放）。
 //!
 //! 视觉与交互约束：
-//! - 全部表面背景与边框通过 `WorkbenchThemeTokens::material(...)` 解析，零裸色；
-//! - 所有 `svg()` 显式设置 `.text_color(...)`；
-//! - 过滤单行输入框使用 `gmark_ui::text_input_host(&input)` 包裹 `TextInput`，杜绝 1px 塌缩；
+//! - 严格对齐原版 `main` 与 Zed：绝不渲染常驻顶部切换/刷新栏或常驻文件名过滤框，内容从顶部边缘齐平开始；
+//! - 文件树与搜索切换唯一由底部状态栏左下角 `panel-left` / `search` 图标控制，刷新保留在右键菜单与命令面板；
+//! - 全部表面背景与边框通过 `WorkbenchThemeTokens::material(...)` 解析，零裸色，所有 `svg()` 显式 `.text_color(...)`；
 //! - 树节点右键调用 `cx.stop_propagation()`，滚动区空白处右键单独进入 `open_blank_area_context_menu`。
 
 use std::path::Path;
 
 use gmark_ui::{
     actions::DismissTransientUi,
-    controls::ui_tooltip,
-    text::text_input_host,
     theme::{SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
@@ -34,7 +32,6 @@ const FOLDER_ICON: &str = "icon/workspace/folder.svg";
 const MARKDOWN_ICON: &str = "icon/workspace/markdown.svg";
 const FILE_ICON: &str = "icon/ui/file.svg";
 const FILES_TAB_ICON: &str = "icon/ui/files.svg";
-const SEARCH_TAB_ICON: &str = "icon/ui/search.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
 const REFRESH_ICON: &str = "icon/ui/refresh.svg";
@@ -51,7 +48,6 @@ impl Render for WorkspaceSidebarView {
         let panel_material = wb.material(SurfaceKind::Navigation, visual_prefs);
         let content_material = wb.material(SurfaceKind::Solid, visual_prefs);
 
-        let header = self.render_header(&theme, panel_material.border, cx);
         let body = match self.active_tab {
             WorkspaceSidebarTab::Files => {
                 self.render_files_body(&theme, content_material.background, cx)
@@ -86,7 +82,7 @@ impl Render for WorkspaceSidebarView {
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }))
-            .child(header)
+            // 对齐原版与 Zed：左侧工作区内容直接从顶部边缘展开，绝不叠加常驻切换/刷新头栏。
             .child(body)
             .when_some(context_menu, |this, layer| this.child(layer))
             .when_some(dialog_layer, |this, layer| this.child(layer))
@@ -145,98 +141,6 @@ impl WorkspaceSidebarView {
         }
     }
 
-    fn render_header(&self, theme: &Theme, border_color: Hsla, cx: &Context<Self>) -> AnyElement {
-        let wb = &theme.colors.workbench;
-        let t = &theme.typography;
-        let strings = current_i18n(cx);
-        let refresh_tooltip: SharedString = strings.workspace_refresh.clone().into();
-        let transparent = wb.control_surface.opacity(0.0);
-        let files_active = self.active_tab == WorkspaceSidebarTab::Files;
-        let search_active = self.active_tab == WorkspaceSidebarTab::Search;
-
-        let tab_button = |id: &'static str,
-                          label: SharedString,
-                          icon: &'static str,
-                          active: bool,
-                          target: WorkspaceSidebarTab| {
-            let color = if active {
-                wb.text_primary
-            } else {
-                wb.text_secondary
-            };
-            div()
-                .id(id)
-                .debug_selector(move || id.to_owned())
-                .h(px(26.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .cursor_pointer()
-                .bg(if active { wb.selection } else { transparent })
-                .hover(|s| s.bg(wb.control_hover))
-                .text_size(px(t.text_size * 0.85))
-                .text_color(color)
-                .child(svg().path(icon).size(px(14.0)).text_color(color))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_active_tab(target, cx);
-                }))
-        };
-
-        div()
-            .id("wb-workspace-header")
-            .h(px(36.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(4.0))
-            .border_b(px(1.0))
-            .border_color(border_color)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(tab_button(
-                        "wb-workspace-tab-files",
-                        strings.workspace_tab_files.clone().into(),
-                        FILES_TAB_ICON,
-                        files_active,
-                        WorkspaceSidebarTab::Files,
-                    ))
-                    .child(tab_button(
-                        "wb-workspace-tab-search",
-                        strings.workspace_tab_search.clone().into(),
-                        SEARCH_TAB_ICON,
-                        search_active,
-                        WorkspaceSidebarTab::Search,
-                    )),
-            )
-            .child(
-                div()
-                    .id("wb-workspace-refresh-btn")
-                    .debug_selector(|| "wb-workspace-refresh-btn".to_owned())
-                    .size(px(26.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(wb.control_hover))
-                    .tooltip(move |_window, cx| ui_tooltip(refresh_tooltip.clone(), cx))
-                    .child(svg().path(REFRESH_ICON).size(px(14.0)).text_color(wb.icon))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(root) = this.root.clone() {
-                            this.start_scan(root, cx);
-                        }
-                    })),
-            )
-            .into_any_element()
-    }
-
     fn render_files_body(&self, theme: &Theme, content_bg: Hsla, cx: &Context<Self>) -> AnyElement {
         let wb = &theme.colors.workbench;
         let t = &theme.typography;
@@ -284,21 +188,6 @@ impl WorkspaceSidebarView {
             .flex()
             .flex_col()
             .bg(content_bg)
-            .child(
-                div()
-                    .p(px(8.0))
-                    .border_b(px(1.0))
-                    .border_color(wb.border_subtle)
-                    .child(
-                        div()
-                            .id("wb-workspace-filter-input")
-                            .debug_selector(|| "wb-workspace-filter-input".to_owned())
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .child(text_input_host(&self.filter_input)),
-                    ),
-            )
             .when_some(self.operation_error.as_ref(), |this, error| {
                 this.child(
                     div()
@@ -326,7 +215,8 @@ impl WorkspaceSidebarView {
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_y_scroll()
-                    .p(px(6.0))
+                    .px(px(8.0))
+                    .py(px(10.0))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, _window, cx| {

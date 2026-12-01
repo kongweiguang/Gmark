@@ -153,7 +153,6 @@ pub struct WorkspaceSidebarView {
     pub(super) pinned_empty_directories: HashSet<PathBuf>,
     pub(super) selected_path: Option<PathBuf>,
     pub(super) focused_file_path: Option<PathBuf>,
-    pub(super) filter_input: Entity<TextInput>,
     pub(super) search_input: Entity<TextInput>,
     pub(super) search_options: WorkspaceSearchOptions,
     pub(super) search_results: Vec<WorkspaceSearchMatch>,
@@ -183,22 +182,10 @@ impl Focusable for WorkspaceSidebarView {
 }
 
 impl WorkspaceSidebarView {
-    /// 创建默认工作区侧栏视图，过滤与搜索框均由 `gmark-ui::text::TextInput` 承载。
+    /// 创建默认工作区侧栏视图，全文搜索框由 `gmark-ui::text::TextInput` 承载。
     pub fn new(cx: &mut Context<Self>) -> Self {
         let strings = current_i18n(cx);
-        let filter_placeholder: gpui::SharedString = strings.quick_open_prompt.clone().into();
         let search_placeholder: gpui::SharedString = strings.workspace_search_prompt.clone().into();
-        let filter_input = cx.new(|cx| {
-            let mut input = TextInput::new(
-                cx,
-                TextInputOptions {
-                    placeholder: filter_placeholder,
-                    ..TextInputOptions::default()
-                },
-            );
-            input.set_prefix_slot(super::render_dialogs::search_input_prefix_slot(), cx);
-            input
-        });
         let search_input = cx.new(|cx| {
             let mut input = TextInput::new(
                 cx,
@@ -211,11 +198,6 @@ impl WorkspaceSidebarView {
             input
         });
 
-        let filter_sub = cx.subscribe(&filter_input, |_this, _, event: &TextInputEvent, cx| {
-            if matches!(event, TextInputEvent::Changed(_)) {
-                cx.notify();
-            }
-        });
         let search_sub =
             cx.subscribe(
                 &search_input,
@@ -249,7 +231,6 @@ impl WorkspaceSidebarView {
             pinned_empty_directories: HashSet::new(),
             selected_path: None,
             focused_file_path: None,
-            filter_input,
             search_input,
             search_options: WorkspaceSearchOptions::default(),
             search_results: Vec::new(),
@@ -267,7 +248,7 @@ impl WorkspaceSidebarView {
             on_open_folder: None,
             trash_port: Arc::new(UnconfiguredTrashPort),
             workbench: None,
-            _subscriptions: vec![filter_sub, search_sub],
+            _subscriptions: vec![search_sub],
         }
     }
 
@@ -469,11 +450,6 @@ impl WorkspaceSidebarView {
     #[must_use]
     pub fn operation_error(&self) -> Option<&str> {
         self.operation_error.as_deref()
-    }
-
-    #[must_use]
-    pub fn filter_input(&self) -> &Entity<TextInput> {
-        &self.filter_input
     }
 
     #[must_use]

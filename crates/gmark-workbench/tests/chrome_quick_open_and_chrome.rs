@@ -356,7 +356,7 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
         let title_style = titlebar_surface_style(&theme, hc);
         assert_eq!(
             title_style.material.background,
-            theme.colors.workbench.app_background
+            theme.colors.workbench.elevated_surface
         );
         assert_eq!(
             title_style.material.border,
@@ -413,7 +413,7 @@ fn zh_cn_chrome_localizes_menus_status_bar_and_uses_noun_title_for_outline(
             .iter()
             .map(|menu| menu.label.to_string())
             .collect();
-        assert_eq!(top_labels, vec!["文件", "编辑", "视图", "帮助"]);
+        assert_eq!(top_labels, vec!["文件", "编辑", "视图", "文本", "帮助"]);
 
         let snapshot = gmark_workbench::ChromeSnapshot {
             format_id: Some(FormatId::SVG),

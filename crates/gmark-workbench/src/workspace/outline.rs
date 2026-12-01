@@ -1,40 +1,135 @@
 // @author kongweiguang
 
-//! 文档大纲侧栏容器：纯消费当前焦点 `PaneItemHandle::outline_contribution(cx)`。
+//! 文档大纲侧栏模型、格式专属顶栏元数据与跳转命令路由。
 //!
 //! 本模块不直接解析任何文档格式（Markdown / JSON / CSV 等）：
-//! - 所有大纲条目均由当前焦点窗格插件经 `OutlineContribution` 提供；
-//! - 点击大纲项统一构造跳转命令并通过 `Workbench::dispatch_document_command` 精准派发给焦点窗格；
-//! - 全部表面材质经 `WorkbenchThemeTokens::material(...)` 解析，所有 `svg()` 显式设置 `.text_color(...)`。
+//! - 所有大纲/结构/列/文档信息条目均由当前焦点窗格插件经 `OutlineContribution` 提供；
+//! - 点击大纲项统一构造跳转命令并通过 `Workbench::dispatch_document_command` 精准派发给焦点窗格。
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gmark_ui::{
-    theme::{SurfaceKind, ThemeManager},
-    visual_preferences::VisualPreferencesManager,
-};
-use gpui::{prelude::FluentBuilder, *};
+use gmark_document_core::FormatId;
+use gmark_ui::i18n::I18nStrings;
+use gpui::{App, Context, SharedString, Window};
 
+use crate::chrome::ChromeSnapshot;
 use crate::contracts::{
     CommandDispatchResult, DocumentCommand, OutlineContribution, OutlineEntryContribution,
 };
-use crate::i18n::current_i18n;
+use crate::i18n::localize_mode_label;
 use crate::workbench::Workbench;
 
-use super::tree::stable_node_hash;
+pub use super::outline_render::{render_document_sidebar_panel, render_outline_sidebar_panel};
 
 /// 派发给焦点窗格的大纲跳转命令前缀（承载于 `DocumentCommand::Custom`）。
 pub const OUTLINE_JUMP_COMMAND_PREFIX: &str = "outline:jump:";
 
 const OUTLINE_ICON: &str = "icon/ui/outline.svg";
-const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
-const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
+const STRUCTURE_ICON: &str = "icon/ui/code.svg";
+const COLUMNS_ICON: &str = "icon/ui/table.svg";
+const INFO_ICON: &str = "icon/ui/info.svg";
 const OUTLINE_DEFAULT_WIDTH: f32 = 248.0;
 const OUTLINE_MIN_WIDTH: f32 = 200.0;
 const OUTLINE_MAX_WIDTH: f32 = 360.0;
-const OUTLINE_ROW_HEIGHT: f32 = 28.0;
-const OUTLINE_INDENT_PX: f32 = 14.0;
+
+/// 按当前焦点文档格式解析出的右侧文档导航栏标题与图标元数据。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentSidebarHeader {
+    pub title: SharedString,
+    pub icon: &'static str,
+    pub is_info_mode: bool,
+}
+
+/// 依据 `ChromeSnapshot` 的 `format_id` 与分页状态解析右侧文档导航栏专属图标与标题。
+#[must_use]
+pub fn document_sidebar_header(
+    snapshot: &ChromeSnapshot,
+    strings: &I18nStrings,
+) -> DocumentSidebarHeader {
+    let is_paged = snapshot
+        .status_bar
+        .mode_label
+        .as_deref()
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("paged source") || mode == "分页源码");
+    if is_paged {
+        return DocumentSidebarHeader {
+            title: strings.document_sidebar_info.clone().into(),
+            icon: INFO_ICON,
+            is_info_mode: true,
+        };
+    }
+    match snapshot.format_id {
+        Some(FormatId::MARKDOWN) => DocumentSidebarHeader {
+            title: strings.workspace_tab_outline.clone().into(),
+            icon: OUTLINE_ICON,
+            is_info_mode: false,
+        },
+        Some(FormatId::JSON | FormatId::JSON_LINES) => DocumentSidebarHeader {
+            title: strings.document_sidebar_structure.clone().into(),
+            icon: STRUCTURE_ICON,
+            is_info_mode: false,
+        },
+        Some(FormatId::CSV | FormatId::TSV) => DocumentSidebarHeader {
+            title: strings.document_sidebar_columns.clone().into(),
+            icon: COLUMNS_ICON,
+            is_info_mode: false,
+        },
+        _ => DocumentSidebarHeader {
+            title: strings.document_sidebar_info.clone().into(),
+            icon: INFO_ICON,
+            is_info_mode: true,
+        },
+    }
+}
+
+/// 当信息模式插件未提供显式条目时，由 `ChromeSnapshot` 生成基础文档元信息回退列表。
+#[must_use]
+pub fn fallback_document_info_entries(
+    snapshot: &ChromeSnapshot,
+    strings: &I18nStrings,
+) -> Vec<OutlineEntryContribution> {
+    let mut entries = Vec::new();
+    let entry = |id: &'static str, title: String| OutlineEntryContribution {
+        id: id.into(),
+        title: title.into(),
+        level: 1,
+        source_line: 0,
+    };
+    if !snapshot.title.is_empty() {
+        entries.push(entry("info:name", snapshot.title.to_string()));
+    }
+    if let Some(format) = snapshot.format_id {
+        let label = if format == FormatId::JSON_LINES {
+            "JSONL".to_owned()
+        } else {
+            format.as_str().to_ascii_uppercase()
+        };
+        entries.push(entry(
+            "info:format",
+            format!("{}: {label}", strings.document_sidebar_format),
+        ));
+    }
+    if let Some(enc) = snapshot.status_bar.encoding_label.as_ref() {
+        entries.push(entry(
+            "info:encoding",
+            format!("{}: {enc}", strings.document_sidebar_encoding),
+        ));
+    }
+    if let Some(eol) = snapshot.status_bar.line_ending_label.as_ref() {
+        entries.push(entry(
+            "info:eol",
+            format!("{}: {eol}", strings.document_sidebar_line_endings),
+        ));
+    }
+    if let Some(mode) = snapshot.status_bar.mode_label.as_ref() {
+        entries.push(entry(
+            "info:mode",
+            localize_mode_label(mode.as_ref(), strings).to_string(),
+        ));
+    }
+    entries
+}
 
 /// 解析后的大纲跳转目标载荷。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,181 +280,6 @@ impl OutlineSidebarState {
 pub type OutlineJumpHandler = Rc<dyn Fn(OutlineEntryContribution, &mut Window, &mut App) + 'static>;
 /// 切换大纲节点折叠状态的回调类型。
 pub type OutlineToggleHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App) + 'static>;
-
-/// 纯渲染文档大纲侧栏面板，仅消费焦点项 `OutlineContribution`。
-#[must_use]
-pub fn render_outline_sidebar_panel(
-    contribution: &OutlineContribution,
-    state: &OutlineSidebarState,
-    title: impl Into<SharedString>,
-    on_jump: OutlineJumpHandler,
-    on_toggle: Option<OutlineToggleHandler>,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.global::<ThemeManager>().current_arc();
-    let visual_prefs = VisualPreferencesManager::resolved_in(cx);
-    let strings = current_i18n(cx);
-    let wb = &theme.colors.workbench;
-    let t = &theme.typography;
-    let panel_material = wb.material(SurfaceKind::Navigation, visual_prefs);
-    let content_material = wb.material(SurfaceKind::Solid, visual_prefs);
-    let transparent = wb.control_surface.opacity(0.0);
-
-    let hierarchy = build_outline_hierarchy(&contribution.entries);
-    let rows = flatten_outline_rows(&hierarchy, &state.collapsed);
-    let active_id = state
-        .selected_entry_id
-        .as_ref()
-        .or(contribution.active_entry_id.as_ref());
-
-    let body: AnyElement = if rows.is_empty() {
-        div()
-            .id("wb-outline-empty")
-            .debug_selector(|| "wb-outline-empty".to_owned())
-            .w_full()
-            .py(px(28.0))
-            .px(px(12.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                svg()
-                    .path(OUTLINE_ICON)
-                    .size(px(20.0))
-                    .text_color(wb.text_tertiary),
-            )
-            .child(
-                div()
-                    .text_size(px(t.text_size * 0.88))
-                    .text_color(wb.text_tertiary)
-                    .child(strings.document_sidebar_empty.clone()),
-            )
-            .into_any_element()
-    } else {
-        let mut list = div().w_full().flex().flex_col().gap(px(2.0));
-        for row in rows {
-            let is_active = active_id.is_some_and(|id| id == &row.entry.id);
-            let jump_cb = Rc::clone(&on_jump);
-            let jump_entry = row.entry.clone();
-            let toggle_cb = on_toggle.clone();
-            let toggle_id = row.entry.id.clone();
-            let row_hash = stable_node_hash(row.entry.id.as_ref());
-            let row_selector = format!("wb-outline-row-{}", row.entry.id);
-
-            let chevron = if row.has_children {
-                let icon_path = if row.collapsed {
-                    CHEVRON_RIGHT_ICON
-                } else {
-                    CHEVRON_DOWN_ICON
-                };
-                div()
-                    .id(("wb-outline-toggle", row_hash))
-                    .w(px(16.0))
-                    .h(px(18.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(svg().path(icon_path).size(px(12.0)).text_color(wb.icon))
-                    .when_some(toggle_cb, |el, cb| {
-                        el.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cb(toggle_id.clone(), window, cx);
-                            cx.stop_propagation();
-                        })
-                    })
-                    .into_any_element()
-            } else {
-                div()
-                    .w(px(16.0))
-                    .h(px(18.0))
-                    .flex_shrink_0()
-                    .into_any_element()
-            };
-
-            let item = div()
-                .id(("wb-outline-entry", row_hash))
-                .debug_selector(move || row_selector.clone())
-                .w_full()
-                .h(px(OUTLINE_ROW_HEIGHT))
-                .pl(px(8.0 + row.depth as f32 * OUTLINE_INDENT_PX))
-                .pr(px(8.0))
-                .rounded(px(6.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .cursor_pointer()
-                .bg(if is_active { wb.selection } else { transparent })
-                .hover(|this| this.bg(wb.control_hover))
-                .child(chevron)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .truncate()
-                        .text_size(px(t.text_size * 0.88))
-                        .text_color(if is_active {
-                            wb.text_primary
-                        } else {
-                            wb.text_secondary
-                        })
-                        .child(row.entry.title.clone()),
-                )
-                .on_click(move |_, window, cx| {
-                    jump_cb(jump_entry.clone(), window, cx);
-                });
-            list = list.child(item);
-        }
-        list.into_any_element()
-    };
-
-    div()
-        .id("wb-outline-sidebar")
-        .debug_selector(|| "wb-outline-sidebar".to_owned())
-        .h_full()
-        .w(px(state.width))
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .bg(panel_material.background)
-        .border_l(px(1.0))
-        .border_color(panel_material.border)
-        .child(
-            div()
-                .id("wb-outline-header")
-                .h(px(36.0))
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .border_b(px(1.0))
-                .border_color(panel_material.border)
-                .child(svg().path(OUTLINE_ICON).size(px(15.0)).text_color(wb.icon))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .truncate()
-                        .text_size(px(t.text_size * 0.92))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(wb.text_primary)
-                        .child(title.into()),
-                ),
-        )
-        .child(
-            div()
-                .id("wb-outline-scroll")
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .bg(content_material.background)
-                .p(px(8.0))
-                .child(body),
-        )
-        .into_any_element()
-}
 
 fn children_at_path_mut<'a>(
     nodes: &'a mut Vec<OutlineTreeNode>,

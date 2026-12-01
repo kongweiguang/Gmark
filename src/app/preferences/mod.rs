@@ -147,6 +147,14 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
+    /// 返回是否在标签栏右侧展示额外快捷动作按钮（默认 `false`）。
+    #[must_use]
+    pub(crate) fn show_tab_bar_actions(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.show_tab_bar_actions)
+            .unwrap_or(false)
+    }
+
     #[cfg(test)]
     pub(crate) fn editor_font_family(cx: &App) -> String {
         cx.try_global::<Self>()

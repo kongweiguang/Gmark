@@ -2,6 +2,7 @@
 
 //! `Workbench` 与桌面宿主组合根之间的可插拔回调钩子与交互模态辅助状态。
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{
@@ -13,7 +14,7 @@ use gmark_config::WorkspaceSession;
 use gmark_document_core::FormatId;
 use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
-use gpui::{App, Context, Entity, FocusHandle, SharedString, Window};
+use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window};
 
 use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel};
 use crate::pane_tree::{
@@ -66,6 +67,8 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) diagram_temp_file: Option<PathBuf>,
     pub(super) diagram_svg_source: Option<String>,
     pub(super) active_export_cancel: Option<Arc<AtomicBool>>,
+    pub(super) status_picker_selected: Option<usize>,
+    pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -77,6 +80,8 @@ impl Default for WorkbenchModalAuxState {
             diagram_temp_file: None,
             diagram_svg_source: None,
             active_export_cancel: None,
+            status_picker_selected: None,
+            tab_scroll_handles: HashMap::new(),
         }
     }
 }
@@ -213,5 +218,139 @@ impl super::Workbench {
             pinned: entry.pinned,
             original_pane: pane_id,
         });
+    }
+
+    /// 设置当前状态栏弹出选择器的键盘高亮项下标。
+    pub(crate) fn set_status_picker_selected(&mut self, index: Option<usize>) {
+        self.modal_aux.status_picker_selected = index;
+    }
+
+    /// 为指定窗格确保存在持久 `ScrollHandle`，并将当前活动标签滚入可见区域。
+    pub(crate) fn scroll_active_tab_into_view(&mut self, pane_id: PaneId) {
+        let Some(active_index) = self
+            .pane_tree
+            .pane(pane_id)
+            .and_then(|leaf| leaf.active_index())
+        else {
+            return;
+        };
+        let handle = self
+            .modal_aux
+            .tab_scroll_handles
+            .entry(pane_id)
+            .or_default();
+        handle.scroll_to_item(active_index);
+    }
+
+    /// 同步每个当前存活叶子窗格的标签栏 `ScrollHandle` 并清理已关闭窗格的句柄。
+    pub(super) fn sync_tab_scroll_handles(&mut self) {
+        let live_panes: std::collections::HashSet<PaneId> =
+            self.pane_tree.pane_ids().into_iter().collect();
+        self.modal_aux
+            .tab_scroll_handles
+            .retain(|id, _| live_panes.contains(id));
+        for pane_id in live_panes {
+            self.modal_aux.tab_scroll_handles.entry(pane_id).or_default();
+        }
+    }
+
+    /// 响应状态栏模式/换行符选择器激活期间的 `↑`/`↓`/`Enter`/`Space`/`Esc` 键盘导航。
+    pub(super) fn handle_status_picker_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(crate::overlay::TransientOverlayState::StatusPicker(picker)) =
+            self.overlays.transient()
+        else {
+            return false;
+        };
+        let count = picker.options.len();
+        if count == 0 {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            "up" => {
+                let current = self.modal_aux.status_picker_selected.unwrap_or(0);
+                self.modal_aux.status_picker_selected = Some((current + count - 1) % count);
+                cx.notify();
+                true
+            }
+            "down" => {
+                let current = self.modal_aux.status_picker_selected.unwrap_or(0);
+                self.modal_aux.status_picker_selected = Some((current + 1) % count);
+                cx.notify();
+                true
+            }
+            "enter" | "space" => {
+                let idx = self
+                    .modal_aux
+                    .status_picker_selected
+                    .unwrap_or(0)
+                    .min(count - 1);
+                let chosen = picker.options.get(idx).cloned();
+                self.modal_aux.status_picker_selected = None;
+                let _ = self.overlays.close_transient(window, cx);
+                if let Some(entry) = chosen
+                    && !entry.disabled
+                    && let Some(cmd) = entry.command
+                {
+                    let _ = self.dispatch_document_command(cmd, window, cx);
+                }
+                cx.notify();
+                true
+            }
+            "escape" => {
+                self.modal_aux.status_picker_selected = None;
+                let _ = self.dismiss_escape(window, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 当插件未原生实现 `ShowDocumentInfo` 时，由当前 `ChromeSnapshot` 生成基础文档信息弹窗。
+    pub(super) fn open_fallback_document_info_modal(
+        &mut self,
+        item: &AnyPaneItem,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = self.chrome_snapshot(cx);
+        let strings = crate::i18n::current_i18n(cx);
+        let title = if snapshot.title.is_empty() {
+            SharedString::from(strings.document_sidebar_info.clone())
+        } else {
+            snapshot.title.clone()
+        };
+        let mut lines = Vec::new();
+        if let Some(format) = snapshot.format_id {
+            let label = if format == FormatId::JSON_LINES {
+                "JSONL".to_owned()
+            } else {
+                format.as_str().to_ascii_uppercase()
+            };
+            lines.push(format!("{}: {label}", strings.document_sidebar_format));
+        }
+        if let Some(path) = item.file_path(cx) {
+            lines.push(path.display().to_string());
+        }
+        if let Some(enc) = snapshot.status_bar.encoding_label.as_ref() {
+            lines.push(format!("{}: {enc}", strings.document_sidebar_encoding));
+        }
+        if let Some(eol) = snapshot.status_bar.line_ending_label.as_ref() {
+            lines.push(format!("{}: {eol}", strings.document_sidebar_line_endings));
+        }
+        if let Some(mode) = snapshot.status_bar.mode_label.as_ref() {
+            lines.push(crate::i18n::localize_mode_label(mode.as_ref(), &strings).to_string());
+        }
+        self.open_modal(
+            crate::overlay::ModalDialogState::Info(crate::overlay::InfoModal {
+                title,
+                body: SharedString::from(lines.join("\n")),
+                warning: false,
+            }),
+            cx,
+        );
     }
 }

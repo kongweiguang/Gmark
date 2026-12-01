@@ -4,10 +4,10 @@
 
 use gmark_ui::accessibility::{AccessibilityMode, PaneAccessibilitySnapshot};
 use gmark_workbench::{
-    DocumentCommand, StatusBarContribution, StatusBarSegment, ToolbarContribution,
-    ToolbarItemContribution,
+    DocumentCommand, OutlineContribution, OutlineEntryContribution, StatusBarContribution,
+    StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
 };
-use gpui::App;
+use gpui::{App, SharedString};
 
 use super::MediaPaneItemKind;
 use crate::i18n::MediaStrings;
@@ -125,6 +125,88 @@ pub(super) fn build_toolbar_contribution(
                 },
             ],
         },
+    }
+}
+
+/// Builds Document Info metadata entries for media/SVG/open-failure items in the Document Sidebar.
+pub(super) fn build_outline_contribution(
+    kind: &MediaPaneItemKind,
+    cx: &App,
+) -> OutlineContribution {
+    let i18n = cx
+        .try_global::<gmark_ui::i18n::I18nManager>()
+        .map(gmark_ui::i18n::I18nManager::strings_arc)
+        .unwrap_or_else(|| std::sync::Arc::new(gmark_ui::i18n::I18nStrings::en_us()));
+    let strings = MediaStrings::for_app(cx);
+    let mut entries = Vec::new();
+    match kind {
+        MediaPaneItemKind::Image(view) => {
+            let v = view.read(cx);
+            entries.push(media_info_entry("info:name", v.title()));
+            entries.push(media_info_entry(
+                "info:format",
+                format!("{}: {}", i18n.document_sidebar_format, strings.image_mode_label()),
+            ));
+            if let Some((w, h)) = v.dimensions() {
+                entries.push(media_info_entry(
+                    "info:dimensions",
+                    format!("{}: {w}×{h}", strings.image_dimensions_tooltip()),
+                ));
+            }
+            entries.push(media_info_entry(
+                "info:zoom",
+                format!(
+                    "{}: {}%",
+                    strings.zoom_tooltip(),
+                    (v.actual_scale() * 100.0).round() as i32
+                ),
+            ));
+            entries.push(media_info_entry("info:path", v.path().display().to_string()));
+        }
+        MediaPaneItemKind::Svg(view) => {
+            let v = view.read(cx);
+            entries.push(media_info_entry("info:name", v.title()));
+            entries.push(media_info_entry(
+                "info:format",
+                format!("{}: SVG", i18n.document_sidebar_format),
+            ));
+            if let Some((w, h)) = v.dimensions() {
+                entries.push(media_info_entry(
+                    "info:dimensions",
+                    format!("{}: {w}×{h}", strings.svg_dimensions_tooltip()),
+                ));
+            }
+            entries.push(media_info_entry(
+                "info:zoom",
+                format!(
+                    "{}: {}%",
+                    strings.zoom_tooltip(),
+                    (v.actual_scale() * 100.0).round() as i32
+                ),
+            ));
+            if let Some(path) = v.path() {
+                entries.push(media_info_entry("info:path", path.display().to_string()));
+            }
+        }
+        MediaPaneItemKind::OpenFailure(view) => {
+            let v = view.read(cx);
+            entries.push(media_info_entry("info:name", v.title()));
+            entries.push(media_info_entry("info:path", v.path().display().to_string()));
+            entries.push(media_info_entry("info:status", v.message().to_owned()));
+        }
+    }
+    OutlineContribution {
+        entries,
+        active_entry_id: None,
+    }
+}
+
+fn media_info_entry(id: &'static str, title: impl Into<SharedString>) -> OutlineEntryContribution {
+    OutlineEntryContribution {
+        id: id.into(),
+        title: title.into(),
+        level: 1,
+        source_line: 0,
     }
 }
 

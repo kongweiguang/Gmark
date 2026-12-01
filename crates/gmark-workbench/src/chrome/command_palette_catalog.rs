@@ -42,6 +42,8 @@ pub enum CommandCapabilityRequirement {
     SupportsFormatting,
     /// 需要焦点项支持代码/标题折叠。
     SupportsFolding,
+    /// 始终不可用（供插件显式声明禁用态菜单条目）。
+    Never,
 }
 
 impl CommandCapabilityRequirement {
@@ -50,6 +52,7 @@ impl CommandCapabilityRequirement {
     pub const fn is_satisfied_by(self, capabilities: DocumentCapabilities) -> bool {
         match self {
             Self::Always => true,
+            Self::Never => false,
             Self::Editable => capabilities.editable && !capabilities.read_only_forced,
             Self::Saveable => capabilities.saveable && !capabilities.read_only_forced,
             Self::Searchable => capabilities.searchable,

@@ -14,6 +14,7 @@ mod command_palette_defaults;
 mod command_palette_render;
 pub mod menu_bar;
 mod menu_bar_defaults;
+mod menu_bar_format;
 mod menu_bar_model;
 mod menu_bar_render;
 pub mod quick_open;
@@ -45,9 +46,10 @@ pub use command_palette_catalog::{
 };
 pub use menu_bar::{
     MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, RecentFilesProvider,
-    TopLevelMenu, default_top_level_menus, default_top_level_menus_localized,
-    default_top_level_menus_with_recent, menu_bar_surface_style,
+    TopLevelMenu, default_top_level_menus, default_top_level_menus_for_format,
+    default_top_level_menus_localized, default_top_level_menus_with_recent, menu_bar_surface_style,
 };
+pub use menu_bar_format::build_format_top_level_menu;
 pub use quick_open::{
     QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,
     filter_quick_open_candidates, quick_open_surface_style, route_quick_open_file,
@@ -62,8 +64,11 @@ pub use status_bar::{
     summarize_status_bar_localized,
 };
 pub use titlebar::{
-    TitleBarCallback, TitleBarCallbacks, TitleBarConfig, TitleBarSurfaceStyle,
-    WORKBENCH_TITLEBAR_HEIGHT, format_titlebar_caption, render_titlebar, titlebar_surface_style,
+    TITLEBAR_BUTTON_WIDTH, TITLEBAR_ICON_SIZE, TitleBarCallback, TitleBarCallbacks, TitleBarConfig,
+    TitleBarSurfaceStyle, TitlebarControlStrategy, TitlebarDoubleClickStrategy,
+    TitlebarDragStrategy, WORKBENCH_TITLEBAR_HEIGHT, render_titlebar,
+    titlebar_control_strategy_for_target_os, titlebar_double_click_strategy_for_target_os,
+    titlebar_drag_strategy_for_target_os, titlebar_maximize_icon, titlebar_surface_style,
 };
 pub use update_panel::{
     UpdateActionCallback, UpdatePanelAction, UpdatePanelState, UpdatePanelSurfaceStyle,
@@ -139,6 +144,11 @@ pub trait WorkbenchChromeSlot {
     /// 返回当前文档侧栏是否处于停靠打开状态。
     fn document_sidebar_open(&self) -> Option<bool> {
         None
+    }
+
+    /// 返回是否在窗格标签栏右侧显示可选的快捷工具按钮（默认关闭，仅保留 `+` 与拆分窗格）。
+    fn show_tab_bar_actions(&self, _cx: &App) -> bool {
+        false
     }
 }
 

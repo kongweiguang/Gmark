@@ -224,8 +224,8 @@ impl PaneItemHandle for SourcePaneItemHandle {
         self.surface.read(cx).toolbar_contribution()
     }
 
-    fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
-        OutlineContribution::default()
+    fn outline_contribution(&self, cx: &App) -> OutlineContribution {
+        build_source_document_info(self.surface.read(cx), cx)
     }
 
     fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {
@@ -253,6 +253,71 @@ impl PaneItemHandle for SourcePaneItemHandle {
 
     fn view(&self) -> AnyView {
         self.surface.clone().into()
+    }
+}
+
+fn build_source_document_info(view: &SourceSurfaceView, cx: &App) -> OutlineContribution {
+    use gmark_workbench::OutlineEntryContribution;
+    let strings = cx
+        .try_global::<gmark_ui::i18n::I18nManager>()
+        .map(gmark_ui::i18n::I18nManager::strings_arc)
+        .unwrap_or_else(|| std::sync::Arc::new(gmark_ui::i18n::I18nStrings::en_us()));
+    let status = view.status_bar_contribution();
+    let entry = |id: &'static str, title: String| OutlineEntryContribution {
+        id: id.into(),
+        title: title.into(),
+        level: 1,
+        source_line: 0,
+    };
+    let mut entries = vec![entry("info:name", view.localized_title(cx).to_string())];
+    if let Some(lang) = status.language_label {
+        entries.push(entry(
+            "info:format",
+            format!("{}: {lang}", strings.document_sidebar_format),
+        ));
+    }
+    if let Some(enc) = status.encoding_label {
+        entries.push(entry(
+            "info:encoding",
+            format!("{}: {enc}", strings.document_sidebar_encoding),
+        ));
+    }
+    if let Some(eol) = status.line_ending_label {
+        entries.push(entry(
+            "info:eol",
+            format!("{}: {eol}", strings.document_sidebar_line_endings),
+        ));
+    }
+    entries.push(entry(
+        "info:lines",
+        format!("{}: {}", strings.document_sidebar_lines, view.line_count()),
+    ));
+    entries.push(entry(
+        "info:size",
+        format!(
+            "{}: {}",
+            strings.document_sidebar_size,
+            format_byte_size(view.document().len())
+        ),
+    ));
+    if let Some(path) = view.file_path() {
+        entries.push(entry("info:path", path.display().to_string()));
+    }
+    OutlineContribution {
+        entries,
+        active_entry_id: None,
+    }
+}
+
+fn format_byte_size(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KiB", bytes as f64 / KIB)
+    } else {
+        format!("{:.2} MiB", bytes as f64 / MIB)
     }
 }
 

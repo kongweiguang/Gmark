@@ -107,6 +107,7 @@ pub struct StatusBarCallbacks {
     pub on_open_mode_picker: Option<StatusBarActionCallback>,
     pub on_open_line_ending_picker: Option<StatusBarActionCallback>,
     pub workspace_sidebar_open: bool,
+    pub workspace_search_active: bool,
     pub document_sidebar_open: bool,
 }
 
@@ -259,6 +260,8 @@ pub fn build_view_mode_picker_overlay_localized(
     snapshot: &ChromeSnapshot,
     strings: &I18nStrings,
 ) -> StatusPickerOverlay {
+    let chinese = is_chinese_strings(strings);
+    let split_short = if chinese { "分屏" } else { "Split" }.to_owned();
     let options = if !snapshot.capabilities.supports_view_modes {
         Vec::new()
     } else {
@@ -275,18 +278,40 @@ pub fn build_view_mode_picker_overlay_localized(
                     "preview",
                 ),
             ],
-            Some(FormatId::JSON | FormatId::JSON_LINES | FormatId::CSV | FormatId::TSV) => vec![
+            Some(FormatId::JSON) => vec![
+                mode_option(
+                    "mode-structure",
+                    if chinese { "JSON 图谱" } else { "JSON Graph" }.to_owned(),
+                    "structure",
+                ),
                 mode_option(
                     "mode-source",
                     strings.status_bar_mode_source.clone(),
                     "source",
                 ),
+                mode_option("mode-split", split_short, "split"),
+            ],
+            Some(FormatId::CSV | FormatId::TSV) => vec![
                 mode_option(
                     "mode-structure",
-                    strings.document_sidebar_structure.clone(),
+                    if chinese { "表格" } else { "Table" }.to_owned(),
                     "structure",
                 ),
-                mode_option("mode-split", strings.status_bar_mode_split.clone(), "split"),
+                mode_option(
+                    "mode-source",
+                    strings.status_bar_mode_source.clone(),
+                    "source",
+                ),
+                mode_option("mode-split", split_short, "split"),
+            ],
+            Some(FormatId::JSON_LINES) => vec![
+                mode_option("mode-structure", "JSONL".to_owned(), "structure"),
+                mode_option(
+                    "mode-source",
+                    strings.status_bar_mode_source.clone(),
+                    "source",
+                ),
+                mode_option("mode-split", split_short, "split"),
             ],
             _ => vec![
                 mode_option(
@@ -370,7 +395,20 @@ pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workben
     }
     let strings = current_i18n(cx);
     let picker = build_view_mode_picker_overlay_localized(&snapshot, &strings);
-    workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx)
+    let active_idx = picker.options.iter().position(|entry| {
+        crate::overlay::is_status_picker_entry_active(
+            "view_mode",
+            entry.id.as_ref(),
+            snapshot.status_bar.mode_label.as_deref(),
+            None,
+            &strings,
+        )
+    });
+    let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
+    if opened {
+        workbench.set_status_picker_selected(active_idx.or(Some(0)));
+    }
+    opened
 }
 
 /// 经 `Workbench` 唯一 `OverlayStack` 打开行尾格式选择器，自动遵守模态互斥与焦点恢复。
@@ -382,7 +420,20 @@ pub fn open_line_ending_picker(workbench: &mut Workbench, cx: &mut Context<Workb
     }
     let strings = current_i18n(cx);
     let picker = build_line_ending_picker_overlay_localized(&snapshot, &strings);
-    workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx)
+    let active_idx = picker.options.iter().position(|entry| {
+        crate::overlay::is_status_picker_entry_active(
+            "line_ending",
+            entry.id.as_ref(),
+            None,
+            snapshot.status_bar.line_ending_label.as_deref(),
+            &strings,
+        )
+    });
+    let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
+    if opened {
+        workbench.set_status_picker_selected(active_idx.or(Some(0)));
+    }
+    opened
 }
 
 fn mode_option(id: &'static str, label: String, mode: &str) -> OverlayMenuEntry {

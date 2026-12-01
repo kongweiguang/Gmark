@@ -2,9 +2,10 @@
 
 //! GPUI `Render` implementation for [`StructuredSurfaceView`].
 //!
-//! Renders the high-contrast localized mode switcher bar and dispatches to `SourceSurfaceView`,
-//! the format-specific structured view, or a Split container with a draggable 7px divider,
-//! plus an optional right-side Structured Inspector panel.
+//! Dispatches directly to `SourceSurfaceView`, the format-specific structured view, or a Split
+//! container with a draggable 7px divider, plus an optional right-side Structured Inspector panel.
+//! View-mode switching is owned exclusively by the bottom-right status-bar mode picker so no
+//! redundant mode bar appears between the Tab strip and document body.
 
 use std::sync::Arc;
 
@@ -12,11 +13,10 @@ use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
-    Render, SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, Context, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Render, Styled,
+    Window, canvas, div, prelude::*, px, relative,
 };
 
-use crate::i18n;
 use crate::json_graph::render::render_json_graph_panel;
 use crate::json_lines::render::render_json_lines_panel;
 use crate::tabular::render::render_tabular_panel;
@@ -40,7 +40,6 @@ impl Render for StructuredSurfaceView {
         let wb = &colors.workbench;
         let editor_mat = wb.material(SurfaceKind::Editor, prefs);
 
-        let mode_bar = self.render_mode_bar(colors, prefs, cx);
         let inspector = (self.mode != StructuredViewMode::Source)
             .then(|| self.render_inspector_panel(colors, prefs, cx))
             .flatten();
@@ -98,89 +97,11 @@ impl Render for StructuredSurfaceView {
             .overflow_hidden()
             .bg(editor_mat.background)
             .text_color(colors.text_default)
-            .child(mode_bar)
             .child(body)
     }
 }
 
 impl StructuredSurfaceView {
-    fn render_mode_bar(
-        &self,
-        colors: &ThemeColors,
-        prefs: ResolvedVisualPreferences,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let wb = &colors.workbench;
-        let bar_mat = wb.material(SurfaceKind::Navigation, prefs);
-        let source_label = i18n::mode_source(cx);
-        let structure_label = i18n::domain_structure_label(cx, &self.domain);
-        let split_label = i18n::mode_split(cx);
-        let format_badge = i18n::format_language_label(self.format_id);
-        let read_only = self.source_surface.read(cx).is_read_only();
-
-        div()
-            .id("structured-mode-bar")
-            .h(px(30.0))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .border_b_1()
-            .border_color(bar_mat.border)
-            .bg(bar_mat.background)
-            .child(mode_pill(
-                "structured-pill-source",
-                source_label,
-                self.mode == StructuredViewMode::Source,
-                colors,
-                cx.listener(|this, _, _, cx| this.set_view_mode(StructuredViewMode::Source, cx)),
-            ))
-            .child(mode_pill(
-                "structured-pill-structure",
-                structure_label,
-                self.mode == StructuredViewMode::Structure,
-                colors,
-                cx.listener(|this, _, _, cx| {
-                    this.set_view_mode(StructuredViewMode::Structure, cx);
-                }),
-            ))
-            .child(mode_pill(
-                "structured-pill-split",
-                split_label,
-                self.mode == StructuredViewMode::Split,
-                colors,
-                cx.listener(|this, _, _, cx| this.set_view_mode(StructuredViewMode::Split, cx)),
-            ))
-            .child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .children(read_only.then(|| {
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(wb.control_surface)
-                            .text_size(px(10.5))
-                            .text_color(wb.warning)
-                            .child(i18n::read_only_non_utf8_badge(cx))
-                    }))
-                    .child(
-                        div()
-                            .id("structured-format-badge")
-                            .debug_selector(|| "structured-format-badge".to_owned())
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(wb.control_surface)
-                            .text_size(px(10.5))
-                            .text_color(wb.text_tertiary)
-                            .child(format_badge),
-                    ),
-            )
-    }
 
     fn render_structured_subdomain(
         &mut self,
@@ -316,49 +237,4 @@ impl StructuredSurfaceView {
             )
             .into_any_element()
     }
-}
-
-fn mode_pill(
-    id: &'static str,
-    label: SharedString,
-    active: bool,
-    colors: &ThemeColors,
-    handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> Stateful<Div> {
-    let wb = &colors.workbench;
-    let active_hover = wb.accent_hover;
-    let inactive_hover = wb.control_hover;
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .px(px(8.0))
-        .py(px(2.0))
-        .rounded(px(5.0))
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .bg(if active {
-            wb.accent
-        } else {
-            wb.control_surface
-        })
-        .hover(move |s| {
-            s.bg(if active {
-                active_hover
-            } else {
-                inactive_hover
-            })
-        })
-        .text_size(px(11.0))
-        .font_weight(if active {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(if active {
-            wb.text_inverse
-        } else {
-            wb.text_secondary
-        })
-        .child(label)
-        .on_click(handler)
 }

@@ -100,12 +100,6 @@ pub fn status_bar_mode_label(
     }
 }
 
-/// Localized badge for non-UTF-8 read-only mode in the mode bar.
-#[must_use]
-pub fn read_only_non_utf8_badge(cx: &App) -> SharedString {
-    pick(cx, "只读（非 UTF-8）", "Read-Only (Non-UTF-8)")
-}
-
 // ---- Tabular (CSV / TSV) ----
 
 /// Localized placeholder for the CSV/TSV row filter input.

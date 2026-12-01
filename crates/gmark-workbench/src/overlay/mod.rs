@@ -23,7 +23,8 @@ use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
 pub use render::{
-    DiagramZoomAction, OverlayRenderCallbacks, is_status_picker_entry_active, render_overlay_stack,
+    DiagramZoomAction, OverlayRenderCallbacks, is_status_picker_entry_active,
+    mode_picker_icon_for_item_id, render_overlay_stack,
 };
 
 /// 未保存修改确认模态载荷。

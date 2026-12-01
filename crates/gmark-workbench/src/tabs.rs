@@ -33,11 +33,14 @@ use crate::pane_tree::{PaneId, PaneLeafState, TabId};
 /// 统一的窗格标签栏固定高度（单叶子与多叶子完全一致，杜绝布局跳变）。
 pub const WORKBENCH_TAB_STRIP_HEIGHT: f32 = 36.0;
 
-const TAB_MIN_WIDTH: f32 = 96.0;
+const TAB_MIN_WIDTH: f32 = 104.0;
 const TAB_MAX_WIDTH: f32 = 220.0;
 const TAB_CLOSE_ICON: &str = "icon/ui/close.svg";
 const TAB_NEW_ICON: &str = "icon/ui/plus.svg";
 const TAB_SPLIT_ICON: &str = "icon/ui/split.svg";
+const TAB_QUICK_OPEN_ICON: &str = "icon/ui/search.svg";
+const TAB_FIND_ICON: &str = "icon/ui/sliders.svg";
+const TAB_COMMAND_PALETTE_ICON: &str = "icon/ui/code.svg";
 
 /// 供布局不变量与视觉断言消费的标签栏几何摘要。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,6 +95,10 @@ pub struct PaneTabStripCallbacks {
     pub on_close_tab: PaneTabAction,
     pub on_new_tab: Option<PaneAction>,
     pub on_split_right: Option<PaneAction>,
+    pub on_quick_open: Option<PaneAction>,
+    pub on_find: Option<PaneAction>,
+    pub on_command_palette: Option<PaneAction>,
+    pub scroll_handle: Option<ScrollHandle>,
 }
 
 /// 渲染单个叶子窗格的 Windows Terminal 风格标签栏。
@@ -140,10 +147,12 @@ pub fn render_pane_tab_strip(
         div()
             .id(SharedString::from(format!("wb-tab-{}", tab_id.as_uuid())))
             .debug_selector(move || format!("ui-tab-{index}"))
+            // 宽容器按估算宽度自然展示，多标签时允许等比收缩至 TAB_MIN_WIDTH（104px），
+            // 保留 18px 关闭按钮并优雅省略文件名；超过最小宽后由横向滚动自动把活动标签滚入视口。
             .w(px(tab_width))
             .min_w(px(TAB_MIN_WIDTH))
             .max_w(px(TAB_MAX_WIDTH))
-            .flex_shrink_0()
+            .flex_shrink(1.0)
             .h(px(inactive_height))
             .when(active, |this| this.h_full())
             .mx(px(2.0))
@@ -249,6 +258,7 @@ pub fn render_pane_tab_strip(
             .child(
                 div()
                     .id(("ui-tab-close", index))
+                    .debug_selector(move || format!("ui-tab-close-{index}"))
                     .size(px(18.0))
                     .flex_shrink_0()
                     .flex()
@@ -292,6 +302,36 @@ pub fn render_pane_tab_strip(
             move |_, window, cx| on_split_right(pane_id, window, cx),
         ));
     }
+    if let Some(on_quick_open) = callbacks.on_quick_open {
+        trailing.push(render_strip_icon_button(
+            format!("wb-pane-quick-open-{}", pane_id.as_uuid()),
+            TAB_QUICK_OPEN_ICON,
+            SharedString::from(strings.quick_open_title.clone()),
+            &style,
+            is_focused_pane,
+            move |_, window, cx| on_quick_open(pane_id, window, cx),
+        ));
+    }
+    if let Some(on_find) = callbacks.on_find {
+        trailing.push(render_strip_icon_button(
+            format!("wb-pane-find-{}", pane_id.as_uuid()),
+            TAB_FIND_ICON,
+            SharedString::from(strings.preferences_shortcut_find_in_document.clone()),
+            &style,
+            is_focused_pane,
+            move |_, window, cx| on_find(pane_id, window, cx),
+        ));
+    }
+    if let Some(on_command_palette) = callbacks.on_command_palette {
+        trailing.push(render_strip_icon_button(
+            format!("wb-pane-command-palette-{}", pane_id.as_uuid()),
+            TAB_COMMAND_PALETTE_ICON,
+            SharedString::from(strings.command_palette_title.clone()),
+            &style,
+            is_focused_pane,
+            move |_, window, cx| on_command_palette(pane_id, window, cx),
+        ));
+    }
 
     div()
         .id(strip_id)
@@ -308,6 +348,9 @@ pub fn render_pane_tab_strip(
             div()
                 .id(scroll_id)
                 .debug_selector(move || scroll_selector.clone())
+                .when_some(callbacks.scroll_handle, |this, handle| {
+                    this.track_scroll(&handle)
+                })
                 .flex_1()
                 .min_w(px(0.0))
                 .h_full()

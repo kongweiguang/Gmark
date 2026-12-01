@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gmark_config::ResolvedVisualPreferences;
-use gmark_document_core::DocumentCapabilities;
+use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_ui::{
     actions::DismissTransientUi,
     theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
@@ -22,16 +22,16 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::command_palette_catalog::{PaletteAction, ShellChromeAction};
-use crate::contracts::CommandDispatchResult;
+use crate::contracts::{CommandDispatchResult, DocumentMenuContribution};
 use crate::i18n::current_i18n;
 use crate::pane_tree::PaneSplitDirection;
 use crate::workbench::Workbench;
 
 pub use crate::chrome::menu_bar_model::{
-    MenuBarItem, TopLevelMenu, default_top_level_menus, default_top_level_menus_localized,
-    default_top_level_menus_with_recent,
+    MenuBarItem, TopLevelMenu, default_top_level_menus, default_top_level_menus_for_format,
+    default_top_level_menus_localized, default_top_level_menus_with_recent,
 };
-use crate::chrome::menu_bar_render::render_open_menu_dropdown;
+use crate::chrome::menu_bar_render::{render_brand_button, render_open_menu_dropdown, render_top_level_triggers};
 
 /// 菜单栏壳层动作回调类型。
 pub type MenuShellActionCallback =
@@ -62,7 +62,7 @@ pub fn menu_bar_surface_style(
     visual_preferences: ResolvedVisualPreferences,
 ) -> MenuBarSurfaceStyle {
     let wb = &theme.colors.workbench;
-    let bar_material = wb.material(SurfaceKind::App, visual_preferences);
+    let bar_material = wb.material(SurfaceKind::Glass, visual_preferences);
     let panel_material = wb.material(SurfaceKind::Elevated, visual_preferences);
     MenuBarSurfaceStyle {
         bar_material,
@@ -81,6 +81,7 @@ pub struct MenuBarView {
     workbench: WeakEntity<Workbench>,
     menus: Vec<TopLevelMenu>,
     uses_default_menus: bool,
+    menu_bar_expanded: bool,
     open_menu_index: Option<usize>,
     open_submenu_index: Option<usize>,
     trigger_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
@@ -96,10 +97,11 @@ impl Focusable for MenuBarView {
 }
 
 impl MenuBarView {
-    /// 使用默认应用菜单结构（按当前 `I18nStrings` 本地化）创建自绘菜单栏视图。
+    /// 使用默认应用菜单结构（按当前 `I18nStrings` 本地化，并在每次渲染时同步焦点文档专属格式菜单）创建自绘菜单栏视图。
     pub fn new(workbench: WeakEntity<Workbench>, cx: &mut Context<Self>) -> Self {
         let strings = current_i18n(cx);
-        let mut view = Self::with_menus(workbench, default_top_level_menus_localized(&strings), cx);
+        let menus = default_top_level_menus_localized(&strings);
+        let mut view = Self::with_menus(workbench, menus, cx);
         view.uses_default_menus = true;
         view
     }
@@ -115,6 +117,7 @@ impl MenuBarView {
             workbench,
             menus,
             uses_default_menus: false,
+            menu_bar_expanded: true,
             open_menu_index: None,
             open_submenu_index: None,
             trigger_bounds: Rc::new(RefCell::new(vec![None; count])),
@@ -128,6 +131,22 @@ impl MenuBarView {
     #[must_use]
     pub fn menus(&self) -> &[TopLevelMenu] {
         &self.menus
+    }
+
+    /// 返回 `GMark` 品牌词标右侧一级菜单项是否展开（默认展开）。
+    #[must_use]
+    pub const fn is_expanded(&self) -> bool {
+        self.menu_bar_expanded
+    }
+
+    /// 点击 `GMark` 品牌词标切换右侧一级菜单项的展开/收起状态。
+    pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
+        self.menu_bar_expanded = !self.menu_bar_expanded;
+        if !self.menu_bar_expanded {
+            self.open_menu_index = None;
+            self.open_submenu_index = None;
+        }
+        cx.notify();
     }
 
     /// 注册壳层动作回调。
@@ -156,6 +175,14 @@ impl MenuBarView {
         self.trigger_bounds.borrow().get(index).copied().flatten()
     }
 
+    pub(super) fn trigger_bounds_store(&self) -> Rc<RefCell<Vec<Option<Bounds<Pixels>>>>> {
+        Rc::clone(&self.trigger_bounds)
+    }
+
+    pub(super) fn focus_handle_clone(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
     /// 展开或切换指定一级菜单。
     pub fn toggle_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.menus.len() {
@@ -178,6 +205,33 @@ impl MenuBarView {
             self.open_submenu_index = Some(item_index);
         }
         cx.notify();
+    }
+
+    /// 悬停进入子菜单行时直接展开对应子菜单。
+    pub fn open_submenu(&mut self, item_index: usize, cx: &mut Context<Self>) {
+        if self.open_submenu_index != Some(item_index) {
+            self.open_submenu_index = Some(item_index);
+            cx.notify();
+        }
+    }
+
+    /// 悬停至普通菜单项时收起已展开的子菜单。
+    pub fn close_submenu(&mut self, cx: &mut Context<Self>) {
+        if self.open_submenu_index.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 悬停切换已展开的一级菜单（仅当已有菜单展开时生效）。
+    pub fn hover_switch_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.open_menu_index.is_some()
+            && self.open_menu_index != Some(index)
+            && index < self.menus.len()
+        {
+            self.open_menu_index = Some(index);
+            self.open_submenu_index = None;
+            cx.notify();
+        }
     }
 
     /// 关闭当前展开的下拉菜单与子菜单。
@@ -349,6 +403,19 @@ fn find_item_enabled_in(
     None
 }
 
+fn focused_format_and_menu(
+    workbench: &WeakEntity<Workbench>,
+    cx: &App,
+) -> (Option<FormatId>, Option<DocumentMenuContribution>) {
+    let Some(wb) = workbench.upgrade() else {
+        return (None, None);
+    };
+    let Some(item) = wb.read(cx).focused_item() else {
+        return (None, None);
+    };
+    (Some(item.format_id()), item.document_menu_contribution(cx))
+}
+
 impl Render for MenuBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.uses_default_menus {
@@ -358,7 +425,13 @@ impl Render for MenuBarView {
                 .as_ref()
                 .map(|provider| provider(cx))
                 .unwrap_or_default();
-            self.menus = default_top_level_menus_with_recent(&strings, &recent);
+            let (format_id, custom_menu) = focused_format_and_menu(&self.workbench, cx);
+            self.menus = default_top_level_menus_for_format(
+                &strings,
+                &recent,
+                format_id,
+                custom_menu.as_ref(),
+            );
         }
         if self.trigger_bounds.borrow().len() != self.menus.len() {
             self.trigger_bounds
@@ -370,57 +443,13 @@ impl Render for MenuBarView {
         let style = menu_bar_surface_style(&theme, visual_prefs);
         let d = &theme.dimensions;
         let capabilities = self.focused_capabilities(cx);
-        let transparent = style.bar_material.background.opacity(0.0);
         let viewport = window.viewport_size();
-        let trigger_bounds_store = Rc::clone(&self.trigger_bounds);
-
-        let bar_buttons: Vec<_> = self
-            .menus
-            .iter()
-            .enumerate()
-            .map(|(index, menu)| {
-                let is_open = self.open_menu_index == Some(index);
-                let bounds_slot = Rc::clone(&trigger_bounds_store);
-                let bounds_probe = canvas(
-                    move |bounds, _window, _cx| {
-                        if let Some(entry) = bounds_slot.borrow_mut().get_mut(index) {
-                            *entry = Some(bounds);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0();
-                div()
-                    .id(("wb-menubar-trigger", index))
-                    .debug_selector(move || format!("wb-menubar-trigger-{index}"))
-                    .relative()
-                    .h(px(d.menu_bar_button_height))
-                    .px(px(d.menu_bar_button_padding_x))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(d.menu_bar_button_radius))
-                    .bg(if is_open { style.hover_bg } else { transparent })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(style.hover_bg))
-                    .text_size(px(d.menu_text_size))
-                    .text_color(if is_open {
-                        style.text_primary
-                    } else {
-                        style.text_secondary
-                    })
-                    .child(bounds_probe)
-                    .child(menu.label.clone())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle_menu(index, cx);
-                        if this.open_menu_index.is_some() {
-                            window.focus(&this.focus_handle, cx);
-                        }
-                    }))
-            })
-            .collect();
-
+        let brand_button = render_brand_button(&theme, style, cx);
+        let bar_buttons = if self.menu_bar_expanded {
+            render_top_level_triggers(self, &theme, style, cx)
+        } else {
+            Vec::new()
+        };
         let dropdown = self.open_menu_index.and_then(|menu_index| {
             render_open_menu_dropdown(self, menu_index, &theme, style, capabilities, viewport, cx)
         });
@@ -431,9 +460,11 @@ impl Render for MenuBarView {
             .track_focus(&self.focus_handle)
             .relative()
             .h_full()
+            .px(px(d.menu_bar_padding_x))
             .flex()
             .items_center()
             .gap(px(d.menu_bar_gap))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
                 if this.open_menu_index.is_some() {
                     this.close_menu(cx);
@@ -446,6 +477,7 @@ impl Render for MenuBarView {
                     cx.stop_propagation();
                 }
             }))
+            .child(brand_button)
             .children(bar_buttons)
             .when_some(dropdown, |this, layer| this.child(layer))
     }
