@@ -410,3 +410,85 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
         );
     });
 }
+
+/// 回归验证 `1280×800` 首帧在 `Workbench` 中打开真实 `00-rendering-showcase.md` 时，
+/// Tab 栏铺满 1280px 全宽，且 Live/Split 下代码块、GFM 表格与 Mermaid 顶栏均铺满内容列、按钮不重叠。
+#[gpui::test]
+fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
+    cx: &mut TestAppContext,
+) {
+    use gpui::AppContext as _;
+    cx.update(init_workbench_test_globals);
+    let showcase = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../gmark-docs/markdown/00-rendering-showcase.md");
+    let options = gpui::WindowOptions {
+        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            size(px(1280.0), px(800.0)),
+        ))),
+        ..gpui::WindowOptions::default()
+    };
+    let (mut pane_id_out, mut wb_out) = (None, None);
+    let window = cx
+        .update(|cx| {
+            cx.open_window(options, |window, cx| {
+                let mut registry = PluginFactoryRegistry::new();
+                registry
+                    .register(MarkdownPluginFactory::new(MarkdownOpenOptions::default()).into_arc())
+                    .expect("register markdown factory");
+                let wb = cx.new(|cx| Workbench::with_factories(Arc::new(registry), cx));
+                wb.update(cx, |this, cx| {
+                    let req = DocumentOpenRequest::for_path(
+                        FormatId::MARKDOWN,
+                        showcase.clone(),
+                        OpenEntryPoint::WorkspaceTree,
+                    );
+                    pane_id_out = Some(this.open_document(req, None, window, cx).unwrap().0);
+                });
+                wb_out = Some(wb.clone());
+                wb
+            })
+        })
+        .expect("open 1280x800 workbench window");
+    let (pane_id, wb) = (pane_id_out.expect("pane id"), wb_out.expect("workbench"));
+    let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+    vcx.update(|window, cx| window.draw(cx).clear()); // 严格首帧绘制，零二次 resize。
+
+    let strip_sel: &'static str =
+        Box::leak(format!("wb-pane-tabs-{}", pane_id.as_uuid()).into_boxed_str());
+    let strip = vcx.debug_bounds(strip_sel).expect("tab strip");
+    let table = vcx.debug_bounds("table-surface").expect("table surface");
+    let code = vcx.debug_bounds("code-block-surface").expect("code block");
+    let mermaid = vcx.debug_bounds("mermaid-workbench-frame").unwrap();
+    let mode_sw = vcx.debug_bounds("mermaid-view-mode-switch").unwrap();
+    let actions = vcx.debug_bounds("mermaid-toolbar-actions").unwrap();
+    assert!(strip.size.width >= px(1279.0), "strip={strip:?}");
+    assert!(
+        table.size.width >= px(1050.0)
+            && code.size.width >= px(1050.0)
+            && mermaid.size.width >= px(1050.0),
+        "live blocks collapsed: table={table:?} code={code:?} mermaid={mermaid:?}"
+    );
+    assert!(
+        mode_sw.right() + px(100.0) < actions.left(),
+        "mermaid toolbar buttons overlap: switch={mode_sw:?} actions={actions:?}"
+    );
+
+    // Split 模式右栏同样不得发生代码块/Mermaid 塌缩。
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let cmd = DocumentCommand::SetViewMode("split".to_owned());
+            assert_eq!(
+                this.dispatch_document_command(cmd, window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+        window.draw(cx).clear();
+    });
+    let split_code = vcx.debug_bounds("code-block-surface").expect("split code");
+    let split_mermaid = vcx.debug_bounds("mermaid-workbench-frame").unwrap();
+    assert!(
+        split_code.size.width >= px(480.0) && split_mermaid.size.width >= px(480.0),
+        "split blocks collapsed: code={split_code:?} mermaid={split_mermaid:?}"
+    );
+}

@@ -74,11 +74,15 @@ impl MarkdownView {
             .text_color(wb.text_primary)
             .children(banner)
             .child(
+                // 保持 Flex 列而非默认 Display::Block：Taffy 0.9.0 在 Block 测宽阶段会缓存
+                // `known_dimensions.width = None` 下的布局，导致代码块/公式/Mermaid 塌缩为固有窄宽。
                 div()
                     .relative()
                     .flex_1()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
                     .overflow_hidden()
                     .child(body)
                     .children(find_bar)
@@ -463,6 +467,8 @@ impl MarkdownView {
                     .w(relative(left_ratio))
                     .h_full()
                     .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
                     .overflow_hidden()
                     .child(left_source),
             )
@@ -472,6 +478,8 @@ impl MarkdownView {
                     .flex_1()
                     .h_full()
                     .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
                     .overflow_hidden()
                     .child(right_rendered),
             )
