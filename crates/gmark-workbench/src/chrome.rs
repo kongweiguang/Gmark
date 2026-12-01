@@ -1,9 +1,26 @@
 // @author kongweiguang
 
-//! 为 `S2-WB-Chrome` 预留的窗口外围 Chrome（标题栏/状态栏/文档大纲侧栏）插槽契约。
+//! 窗口外围 Chrome 模块（标题栏、自绘菜单栏、底部状态栏、命令面板、QuickOpen 与更新浮层）。
 //!
-//! 严格遵守 `AGENTS.md`：共享文档状态只经 `ChromeSnapshot` 汇入底部状态栏，绝不在
-//! Tab 栏与编辑正文之间增加任何常驻提示条。
+//! 严格遵守 `AGENTS.md` 与 `DESIGN.md`：
+//! - 共享文档状态只经 `ChromeSnapshot` 汇入底部状态栏，绝不在 Tab 栏与编辑正文之间增加任何常驻条；
+//! - 命令面板与 QuickOpen 输入框彻底使用 `gmark-ui::text::TextInput`（零 `Block` 依赖）；
+//! - 命令可用性 100% 依据当前焦点 `PaneItemHandle::capabilities(cx)` 实时判定，关闭后恢复原焦点（BUG-06）；
+//! - 全部表面与浮层经 `WorkbenchThemeTokens::material` 解析，零裸色且全部 `svg()` 显式 `.text_color(...)`。
+
+pub mod command_palette;
+pub mod command_palette_catalog;
+mod command_palette_render;
+pub mod menu_bar;
+mod menu_bar_model;
+pub mod quick_open;
+mod quick_open_render;
+pub mod slot;
+pub mod status_bar;
+mod status_bar_render;
+pub mod titlebar;
+pub mod update_panel;
+mod update_panel_model;
 
 use gmark_document_core::{DocumentCapabilities, FormatId};
 use gpui::{AnyElement, App, SharedString, Window};
@@ -12,6 +29,39 @@ use crate::contracts::{
     NoticeLevel, OutlineContribution, StatusBarContribution, ToolbarContribution,
 };
 use crate::pane_tree::{PaneId, TabId};
+
+pub use command_palette::{
+    CommandPaletteExecution, CommandPaletteSurfaceStyle, CommandPaletteView, ShellActionCallback,
+    command_palette_surface_style,
+};
+pub use command_palette_catalog::{
+    CommandCapabilityRequirement, PaletteAction, PaletteCommandDescriptor, ResolvedPaletteCommand,
+    ShellChromeAction, default_command_palette_catalog, filter_resolved_commands,
+    fuzzy_match_score, resolve_palette_commands,
+};
+pub use menu_bar::{
+    MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, TopLevelMenu,
+    default_top_level_menus, menu_bar_surface_style,
+};
+pub use quick_open::{
+    QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,
+    filter_quick_open_candidates, quick_open_surface_style, route_quick_open_file,
+};
+pub use slot::StandardChromeSlot;
+pub use status_bar::{
+    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarDisplaySummary,
+    StatusBarSurfaceStyle, build_line_ending_picker_overlay, build_view_mode_picker_overlay,
+    open_line_ending_picker, open_view_mode_picker, render_status_bar, status_bar_surface_style,
+    summarize_status_bar,
+};
+pub use titlebar::{
+    TitleBarCallback, TitleBarCallbacks, TitleBarConfig, TitleBarSurfaceStyle,
+    WORKBENCH_TITLEBAR_HEIGHT, format_titlebar_caption, render_titlebar, titlebar_surface_style,
+};
+pub use update_panel::{
+    UpdateActionCallback, UpdatePanelAction, UpdatePanelState, UpdatePanelSurfaceStyle,
+    UpdatePanelView, update_panel_surface_style,
+};
 
 /// 每一帧从当前焦点窗格汇聚出的只读 Chrome 视图模型。
 #[derive(Clone, Debug, Default)]
@@ -31,7 +81,7 @@ pub struct ChromeSnapshot {
     pub notice: Option<(NoticeLevel, SharedString)>,
 }
 
-/// 窗口级 Chrome 插槽，由下一波 `S2-WB-Chrome` 注入真实标题栏、状态栏与大纲侧栏。
+/// 窗口级 Chrome 插槽，向 `Workbench` 注入标题栏、底部状态栏与右侧文档大纲侧栏。
 pub trait WorkbenchChromeSlot {
     /// 渲染可选顶部窗口标题栏/工具栏。
     fn render_titlebar(
