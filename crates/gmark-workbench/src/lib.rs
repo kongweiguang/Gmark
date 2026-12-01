@@ -1,0 +1,49 @@
+// @author kongweiguang
+
+//! GMark 窗口级单轨工作台壳层（Layer 3）。
+//!
+//! 严格遵循五层架构边界：
+//! - 仅依赖 `gmark-ui`、`gmark-application` 与下层纯域 crate；
+//! - 严禁依赖 `gmark`、`gmark-plugin-*`、`gmark-infrastructure` 或任何平台窗口包；
+//! - 冻结插件宿主契约（`contracts`）、单轨 `PaneTree`（`pane_tree`）、窗口级唯一浮层栈
+//!   （`overlay`）、统一 Windows Terminal 标签栏（`tabs`）以及 `chrome`/`workspace` 插槽。
+
+pub mod chrome;
+pub mod contracts;
+pub mod overlay;
+pub mod pane_tree;
+pub mod tabs;
+pub mod workbench;
+pub mod workspace;
+
+pub use chrome::{ChromeSnapshot, NoopChromeSlot, WorkbenchChromeSlot};
+pub use contracts::{
+    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
+    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, NoticeLevel, OutlineContribution,
+    OutlineEntryContribution, OverlayMenuEntry, OverlayRequest, PaneItemEvent, PaneItemEventSink,
+    PaneItemHandle, PaneItemId, PluginFactoryRegistry, PluginFactoryRegistryError, PreparedSave,
+    SaveMode, StatusBarContribution, StatusBarSegment, ToolbarContribution,
+    ToolbarItemContribution,
+};
+pub use overlay::{
+    CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DropReplaceModal,
+    EncodingConversionModal, ExportProgressModal, ExternalConflictModal, InfoModal,
+    ModalDialogState, NewTabMenuOverlay, OverlayDismissOutcome, OverlayRenderCallbacks,
+    OverlayStack, QuickOpenOverlay, ResourceTitleModal, SplitMenuOverlay, StatusPickerOverlay,
+    TableFragmentMergeModal, TableInsertModal, TransientOverlayState, UnsavedChangesModal,
+    WorkspaceLinkCompletionOverlay, WorkspaceOpModal, render_overlay_stack,
+};
+pub use pane_tree::{
+    DEFAULT_SPLIT_RATIO, FocusDirection, MAX_PANES, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneError,
+    PaneId, PaneLeafState, PaneNode, PaneRect, PaneSplitDirection, PaneTabEntry, PaneTree,
+    RATIO_KEYBOARD_DELTA, RATIO_KEYBOARD_SHIFT_DELTA, SessionChromeMetadata, SplitAxis, TabId,
+    collect_pane_rects, restore_pane_tree_session, serialize_pane_tree_session,
+};
+pub use tabs::{
+    PaneTabStripCallbacks, PaneTabStripMetrics, WORKBENCH_TAB_STRIP_HEIGHT, pane_tab_strip_metrics,
+    render_pane_tab_strip,
+};
+pub use workbench::{
+    CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, Workbench, WorkbenchEvent,
+};
+pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

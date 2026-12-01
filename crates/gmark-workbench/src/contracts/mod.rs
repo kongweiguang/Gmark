@@ -1,0 +1,351 @@
+// @author kongweiguang
+
+//! 冻结的插件宿主与防重入 `PaneItemHandle` / `AnyPaneItem` 契约。
+//!
+//! `AnyPaneItem(Arc<dyn PaneItemHandle>)` 的所有方法均接收 `&self`，确保 `Workbench` 在
+//! 借用自身或渲染期间绝不会对子视图发起可变重入；子视图反向通知壳层统一经 `PaneItemEvent`
+//! 配合 `window.defer` 异步投递。
+
+mod registry;
+mod types;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::Result;
+use gmark_config::WorkspaceSessionPaneViewState;
+use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_document_runtime::DocumentId;
+use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
+use gpui::{AnyView, App, FocusHandle, SharedString, Window};
+
+pub use registry::{DocumentPluginFactory, PluginFactoryRegistry, PluginFactoryRegistryError};
+pub use types::{
+    CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome, DocumentCommand,
+    DocumentOpenRequest, NoticeLevel, OutlineContribution, OutlineEntryContribution,
+    OverlayMenuEntry, OverlayRequest, PaneItemEvent, PaneItemId, PreparedSave, SaveMode,
+    StatusBarContribution, StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
+};
+
+/// 供插件向壳层异步上报 `PaneItemEvent` 的回调句柄类型。
+pub type PaneItemEventSink = Arc<dyn Fn(PaneItemEvent, &mut Window, &mut App) + Send + Sync>;
+
+/// 任意文档插件项向 `Workbench` 暴露的防重入宿主契约。
+///
+/// 所有方法均接收 `&self`（具体插件在内部委托给各自 `Entity<T>`），避免壳层持锁时发生同步
+/// 可变重入。
+pub trait PaneItemHandle: Send + Sync {
+    /// 返回此视图实例的稳定标识。
+    fn item_id(&self) -> PaneItemId;
+
+    /// 返回文档格式标识。
+    fn format_id(&self) -> FormatId;
+
+    /// 返回当前绑定的磁盘文件路径（未命名文档返回 `None`）。
+    fn file_path(&self, cx: &App) -> Option<PathBuf>;
+
+    /// 返回底层共享文档标识（只读无共享文档模型时返回 `None`）。
+    fn shared_document_id(&self, cx: &App) -> Option<DocumentId>;
+
+    /// 返回用于 Tab 与窗口标题显示的当前标题。
+    fn title(&self, cx: &App) -> SharedString;
+
+    /// 返回当前是否存在未落盘修改。
+    fn is_dirty(&self, cx: &App) -> bool;
+
+    /// 返回当前文档/视图模式下的真实可用能力集合。
+    fn capabilities(&self, cx: &App) -> DocumentCapabilities;
+
+    /// 消费来自 `Workbench` 的语义文档命令。
+    fn dispatch_command(
+        &self,
+        cmd: DocumentCommand,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> CommandDispatchResult;
+
+    /// 评估当前是否允许卸载、移动或关闭该视图。
+    fn can_detach(&self, cx: &App) -> DetachGuard;
+
+    /// 采集用于跨窗格迁移或会话持久化的分离快照。
+    fn detach_state(&self, cx: &App) -> DetachedPaneState;
+
+    /// 为同一底层共享文档创建独立视图实例（独立光标、滚动与视图模式）。
+    fn fork_view(&self, window: &mut Window, cx: &mut App) -> Result<AnyPaneItem>;
+
+    /// 评估并返回保存准备结果（含另存为、非 UTF-8 编码与外部冲突门禁）。
+    fn prepare_save(
+        &self,
+        mode: SaveMode,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<PreparedSave>;
+
+    /// 按关闭工作流或保存命令给出的最终路径执行落盘保存。
+    ///
+    /// 默认实现先校验 `prepare_save` 是否就绪，便于只需声明准备结果的轻量实现；真实文档插件
+    /// 应覆写该方法执行原子落盘并清理脏标记。
+    fn execute_save(
+        &self,
+        target_path: &Path,
+        convert_to_utf8: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        let mode = if convert_to_utf8 {
+            SaveMode::SaveAsUtf8(target_path.to_path_buf())
+        } else {
+            SaveMode::SaveAs(target_path.to_path_buf())
+        };
+        let _ = self.prepare_save(mode, window, cx)?;
+        Ok(())
+    }
+
+    /// 返回当前文档编码；默认 UTF-8 无 BOM。
+    fn encoding(&self, _cx: &App) -> TextEncoding {
+        TextEncoding::Utf8 { bom: false }
+    }
+
+    /// 返回当前是否存在未解决的磁盘外部冲突；默认 `false`。
+    fn has_external_conflict(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// 在确认预期持有租约数后安全丢弃未保存修改。
+    fn discard_unsaved(&self, expected_owned_leases: usize, cx: &mut App)
+    -> Result<DiscardOutcome>;
+
+    /// 在共享文档被丢弃修改后通知关联视图同步清理/检查点其恢复状态。
+    fn checkpoint_discarded_recovery(&self, cx: &mut App) -> Result<()>;
+
+    /// 从磁盘重新加载底层文档内容。
+    fn reload_from_disk(&self, cx: &mut App) -> Result<()>;
+
+    /// 贡献底部状态栏分段信息。
+    fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution;
+
+    /// 贡献顶部/局部工具栏动作信息。
+    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution;
+
+    /// 贡献文档大纲条目。
+    fn outline_contribution(&self, cx: &App) -> OutlineContribution;
+
+    /// 生成供平台无障碍桥接消费的窗格快照。
+    fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot;
+
+    /// 消费来自平台无障碍桥接的窗格语义动作。
+    fn dispatch_accessibility_action(
+        &self,
+        action: PaneAccessibilityAction,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool;
+
+    /// 序列化兼容 `WorkspaceSession` v1–v10 的强类型视图状态。
+    fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState;
+
+    /// 返回此项主编辑区域或内容容器的 GPUI 焦点句柄。
+    fn focus_handle(&self, cx: &App) -> FocusHandle;
+
+    /// 返回用于挂载到窗格正文区的 GPUI `AnyView`。
+    fn view(&self) -> AnyView;
+
+    /// 可选的 Tab 前置图标路径（默认 `None`）。
+    fn icon_path(&self, _cx: &App) -> Option<SharedString> {
+        None
+    }
+}
+
+/// 轻量 `Clone` 防重入句柄，封装 `Arc<dyn PaneItemHandle>`。
+#[derive(Clone)]
+pub struct AnyPaneItem(pub Arc<dyn PaneItemHandle>);
+
+impl std::fmt::Debug for AnyPaneItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnyPaneItem")
+            .field("item_id", &self.0.item_id())
+            .field("format_id", &self.0.format_id())
+            .finish()
+    }
+}
+
+impl PartialEq for AnyPaneItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.item_id() == other.0.item_id()
+    }
+}
+
+impl Eq for AnyPaneItem {}
+
+impl AnyPaneItem {
+    /// 从具体 `PaneItemHandle` 实现构造类型擦除句柄。
+    #[must_use]
+    pub fn new(handle: impl PaneItemHandle + 'static) -> Self {
+        Self(Arc::new(handle))
+    }
+
+    /// 从既有 `Arc` 构造句柄。
+    #[must_use]
+    pub fn from_arc(handle: Arc<dyn PaneItemHandle>) -> Self {
+        Self(handle)
+    }
+
+    /// 返回底层只读 trait 对象引用。
+    #[must_use]
+    pub fn as_handle(&self) -> &dyn PaneItemHandle {
+        self.0.as_ref()
+    }
+
+    #[must_use]
+    pub fn item_id(&self) -> PaneItemId {
+        self.0.item_id()
+    }
+
+    #[must_use]
+    pub fn format_id(&self) -> FormatId {
+        self.0.format_id()
+    }
+
+    #[must_use]
+    pub fn file_path(&self, cx: &App) -> Option<PathBuf> {
+        self.0.file_path(cx)
+    }
+
+    #[must_use]
+    pub fn shared_document_id(&self, cx: &App) -> Option<DocumentId> {
+        self.0.shared_document_id(cx)
+    }
+
+    #[must_use]
+    pub fn title(&self, cx: &App) -> SharedString {
+        self.0.title(cx)
+    }
+
+    #[must_use]
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        self.0.is_dirty(cx)
+    }
+
+    #[must_use]
+    pub fn capabilities(&self, cx: &App) -> DocumentCapabilities {
+        self.0.capabilities(cx)
+    }
+
+    pub fn dispatch_command(
+        &self,
+        cmd: DocumentCommand,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> CommandDispatchResult {
+        self.0.dispatch_command(cmd, window, cx)
+    }
+
+    #[must_use]
+    pub fn can_detach(&self, cx: &App) -> DetachGuard {
+        self.0.can_detach(cx)
+    }
+
+    #[must_use]
+    pub fn detach_state(&self, cx: &App) -> DetachedPaneState {
+        self.0.detach_state(cx)
+    }
+
+    pub fn fork_view(&self, window: &mut Window, cx: &mut App) -> Result<Self> {
+        self.0.fork_view(window, cx)
+    }
+
+    pub fn prepare_save(
+        &self,
+        mode: SaveMode,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<PreparedSave> {
+        self.0.prepare_save(mode, window, cx)
+    }
+
+    pub fn execute_save(
+        &self,
+        target_path: &Path,
+        convert_to_utf8: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.0
+            .execute_save(target_path, convert_to_utf8, window, cx)
+    }
+
+    #[must_use]
+    pub fn encoding(&self, cx: &App) -> TextEncoding {
+        self.0.encoding(cx)
+    }
+
+    #[must_use]
+    pub fn has_external_conflict(&self, cx: &App) -> bool {
+        self.0.has_external_conflict(cx)
+    }
+
+    pub fn discard_unsaved(
+        &self,
+        expected_owned_leases: usize,
+        cx: &mut App,
+    ) -> Result<DiscardOutcome> {
+        self.0.discard_unsaved(expected_owned_leases, cx)
+    }
+
+    pub fn checkpoint_discarded_recovery(&self, cx: &mut App) -> Result<()> {
+        self.0.checkpoint_discarded_recovery(cx)
+    }
+
+    pub fn reload_from_disk(&self, cx: &mut App) -> Result<()> {
+        self.0.reload_from_disk(cx)
+    }
+
+    #[must_use]
+    pub fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
+        self.0.status_bar_contribution(cx)
+    }
+
+    #[must_use]
+    pub fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
+        self.0.toolbar_contribution(cx)
+    }
+
+    #[must_use]
+    pub fn outline_contribution(&self, cx: &App) -> OutlineContribution {
+        self.0.outline_contribution(cx)
+    }
+
+    #[must_use]
+    pub fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {
+        self.0.accessibility_snapshot(cx)
+    }
+
+    pub fn dispatch_accessibility_action(
+        &self,
+        action: PaneAccessibilityAction,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.0.dispatch_accessibility_action(action, window, cx)
+    }
+
+    #[must_use]
+    pub fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState {
+        self.0.serialize_view_state(cx)
+    }
+
+    #[must_use]
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.0.focus_handle(cx)
+    }
+
+    #[must_use]
+    pub fn view(&self) -> AnyView {
+        self.0.view()
+    }
+
+    #[must_use]
+    pub fn icon_path(&self, cx: &App) -> Option<SharedString> {
+        self.0.icon_path(cx)
+    }
+}

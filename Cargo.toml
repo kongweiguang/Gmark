@@ -29,6 +29,7 @@ members = [
     "crates/gmark-source-tools",
     "crates/gmark-ui",
     "crates/gmark-update-core",
+    "crates/gmark-workbench",
     "xtask",
 ]
 exclude = ["fuzz", "vendor/gpui"]
@@ -221,6 +222,7 @@ gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
 gmark-ui = { path = "crates/gmark-ui", default-features = false }
 gmark-update-core = { path = "crates/gmark-update-core" }
+gmark-workbench = { path = "crates/gmark-workbench" }
 base64.workspace = true
 uuid.workspace = true
 gpui = { workspace = true, features = ["runtime_shaders"] }
