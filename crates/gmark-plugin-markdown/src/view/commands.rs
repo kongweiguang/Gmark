@@ -2,11 +2,9 @@
 
 //! `MarkdownView` 语义文档命令路由、折叠命令与自定义浮层命令分发。
 
-use std::path::PathBuf;
-
 use gmark_document::LineEnding;
 use gmark_workbench::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
-use gpui::{Context, Window};
+use gpui::{Context, PathPromptOptions, SharedString, Window};
 
 use crate::i18n::markdown_strings;
 
@@ -178,12 +176,10 @@ impl MarkdownView {
                 }
             }
             DocumentCommand::InsertResource => {
-                let ui = markdown_strings(cx);
-                let path = self
-                    .file_path
-                    .clone()
-                    .unwrap_or_else(|| PathBuf::from("resource.bin"));
-                self.request_resource_title_overlay(&path, ui.resource_default_label, window, cx);
+                if self.is_editing_blocked() {
+                    return CommandDispatchResult::Ignored;
+                }
+                self.prompt_insert_resource(window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::ShowDocumentInfo => {
@@ -215,20 +211,9 @@ impl MarkdownView {
                 );
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::ShowDocumentOutline => {
-                self.outline_visible = !self.outline_visible;
-                let ui = markdown_strings(cx);
-                let message = if self.outline_visible {
-                    ui.outline_opened
-                } else {
-                    ui.outline_closed
-                };
-                self.bump_accessibility_revision();
-                self.emit_accessibility_changed_deferred(window, cx);
-                self.emit_notice_deferred(NoticeLevel::Info, message, window, cx);
-                cx.notify();
-                CommandDispatchResult::Handled
-            }
+            DocumentCommand::ShowDocumentOutline => CommandDispatchResult::Unsupported(
+                "document outline sidebar is owned by workbench shell".to_owned(),
+            ),
             DocumentCommand::Custom(custom) => self.dispatch_custom_command(&custom, window, cx),
             other => CommandDispatchResult::Unsupported(format!(
                 "markdown view does not handle command: {other:?}"
@@ -294,6 +279,42 @@ impl MarkdownView {
         self.apply_presentation_state_to_blocks(cx);
         self.bump_accessibility_revision();
         cx.notify();
+    }
+
+    /// 调起系统文件选择器选取待插入的本地资源文件，选中后再携带真实路径打开资源标题编辑弹窗。
+    /// 用户取消选择时保持零副作用退出，绝不将当前 `.md` 文档自身作为资源目标。
+    pub(super) fn prompt_insert_resource(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_editing_blocked() {
+            return;
+        }
+        let ui = markdown_strings(cx);
+        let prompt_title = SharedString::from(ui.insert_resource_prompt);
+        let default_label = ui.resource_default_label.to_owned();
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt_title),
+        });
+        cx.spawn_in(window, async move |weak, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(selected_path) = paths.into_iter().next() else {
+                return;
+            };
+            let default_title = selected_path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .filter(|stem| !stem.trim().is_empty())
+                .unwrap_or(default_label);
+            let _ = weak.update_in(cx, |this, window, cx| {
+                if !this.is_editing_blocked() {
+                    this.request_resource_title_overlay(&selected_path, default_title, window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn emit_dirty_changed(&self, window: &mut Window, cx: &mut Context<Self>) {

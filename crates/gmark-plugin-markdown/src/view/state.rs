@@ -1,14 +1,13 @@
 // @author kongweiguang
 
-//! `MarkdownView` 只读状态查询、分离门禁与壳层贡献（状态栏/工具栏/大纲）。
+//! `MarkdownView` 只读状态查询、分离门禁与壳层贡献（状态栏/大纲）。
 
 use std::path::{Path, PathBuf};
 
 use gmark_document_core::{DocumentCapabilities, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_workbench::{
-    DetachGuard, DocumentCommand, OutlineContribution, OutlineEntryContribution,
-    StatusBarContribution, ToolbarContribution, ToolbarItemContribution,
+    DetachGuard, OutlineContribution, OutlineEntryContribution, StatusBarContribution,
 };
 use gpui::{App, Context, EntityId, SharedString};
 
@@ -94,6 +93,8 @@ impl MarkdownView {
         }
         let read_only = self.is_editing_blocked();
         self.set_all_blocks_read_only(read_only, cx);
+        self.sync_live_cursor_and_selection(cx);
+        self.sync_spellcheck_state(cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::ViewModeChanged(mode));
         cx.notify();
@@ -184,6 +185,8 @@ impl MarkdownView {
     /// 设置当前活跃块 ID（供无障碍与测试定位使用）。
     pub fn set_active_block_id(&mut self, id: Option<EntityId>, cx: &mut Context<Self>) {
         self.active_block_id = id;
+        self.sync_live_cursor_and_selection(cx);
+        self.request_typewriter_scroll();
         self.bump_accessibility_revision();
         cx.notify();
     }
@@ -225,6 +228,7 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         self.cross_block_selection = selection;
+        self.sync_live_cursor_and_selection(cx);
         cx.notify();
     }
 
@@ -308,37 +312,36 @@ impl MarkdownView {
         caps
     }
 
-    /// 返回当前光标 1-based `(line, column)`。
+    /// 返回当前光标 1-based `(line, column)`（Live 模式跟随活跃块光标，其余模式由共享选区按字素列计算）。
     #[must_use]
     pub fn cursor_line_and_column(&self) -> (usize, usize) {
-        let head = self.document.selection().head.byte_offset;
-        let line_u64 = self.document.line_for_offset(head).unwrap_or(0);
-        let col = self
-            .document
-            .line_range(line_u64)
-            .map(|range| head.saturating_sub(range.start))
-            .unwrap_or(0);
-        (
-            line_u64.saturating_add(1).min(usize::MAX as u64) as usize,
-            col.saturating_add(1).min(usize::MAX as u64) as usize,
-        )
+        if self.view_mode == MarkdownViewMode::Live
+            && let Some(pos) = self.live_cursor_position
+        {
+            return pos;
+        }
+        self.source_cursor_line_and_column()
     }
 
     /// 生成底部状态栏贡献（共享文档状态只放底部状态栏，不在 Tab 与正文间增加常驻条）。
     #[must_use]
     pub fn status_bar_contribution(&self) -> StatusBarContribution {
-        let (line, column) = self.cursor_line_and_column();
-        let selection_range = self.document.selection().range();
-        let selection_chars = (selection_range.end > selection_range.start)
-            .then_some((selection_range.end - selection_range.start) as usize);
-        let text = self.document.text();
-        let word_count = count_words(&text);
+        let (cursor_line, cursor_column) = if self.view_mode == MarkdownViewMode::Preview {
+            (None, None)
+        } else {
+            let (line, column) = self.cursor_line_and_column();
+            (Some(line), Some(column))
+        };
+        let selection_chars = self
+            .live_selection_chars
+            .or_else(|| self.source_selection_character_count());
+        let word_count = self.cached_character_count();
         // `Workbench` 状态栏左侧已展示本地化的“共享文档 · N 个视图”，右侧不再重复输出英文 `Shared (N)`。
         let custom_segments = Vec::new();
         StatusBarContribution {
             mode_label: Some(SharedString::from(self.view_mode.status_label())),
-            cursor_line: Some(line),
-            cursor_column: Some(column),
+            cursor_line,
+            cursor_column,
             selection_chars,
             encoding_label: Some(SharedString::from(markdown_encoding_label(
                 &self.document.encoding(),
@@ -351,69 +354,6 @@ impl MarkdownView {
         }
     }
 
-    /// 生成顶部局部工具栏贡献（视图模式切换按钮）。
-    #[must_use]
-    pub fn toolbar_contribution(&self) -> ToolbarContribution {
-        let modes = [
-            (MarkdownViewMode::Live, "markdown.mode.live", "Live"),
-            (MarkdownViewMode::Source, "markdown.mode.source", "Source"),
-            (MarkdownViewMode::Split, "markdown.mode.split", "Split"),
-            (
-                MarkdownViewMode::Preview,
-                "markdown.mode.preview",
-                "Preview",
-            ),
-        ];
-        let items = modes
-            .into_iter()
-            .map(|(mode, id, label)| ToolbarItemContribution {
-                id: SharedString::from(id),
-                label: SharedString::from(label),
-                icon: None,
-                command: DocumentCommand::SetViewMode(mode.as_session_str().to_owned()),
-                active: self.view_mode == mode,
-                disabled: false,
-            })
-            .collect();
-        ToolbarContribution { items }
-    }
-
-    /// 生成按当前界面语言本地化的顶部局部工具栏贡献。
-    #[must_use]
-    pub fn localized_toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        let ui = crate::i18n::markdown_strings(cx);
-        let modes = [
-            (MarkdownViewMode::Live, "markdown.mode.live", ui.mode_live),
-            (
-                MarkdownViewMode::Source,
-                "markdown.mode.source",
-                ui.mode_source,
-            ),
-            (
-                MarkdownViewMode::Split,
-                "markdown.mode.split",
-                ui.mode_split,
-            ),
-            (
-                MarkdownViewMode::Preview,
-                "markdown.mode.preview",
-                ui.mode_preview,
-            ),
-        ];
-        let items = modes
-            .into_iter()
-            .map(|(mode, id, label)| ToolbarItemContribution {
-                id: SharedString::from(id),
-                label: SharedString::from(label),
-                icon: None,
-                command: DocumentCommand::SetViewMode(mode.as_session_str().to_owned()),
-                active: self.view_mode == mode,
-                disabled: false,
-            })
-            .collect();
-        ToolbarContribution { items }
-    }
-
     /// 返回专注模式是否开启。
     #[must_use]
     pub const fn is_focus_mode(&self) -> bool {
@@ -424,12 +364,6 @@ impl MarkdownView {
     #[must_use]
     pub const fn is_typewriter_mode(&self) -> bool {
         self.typewriter_mode
-    }
-
-    /// 返回文档大纲请求可见态。
-    #[must_use]
-    pub const fn is_outline_visible(&self) -> bool {
-        self.outline_visible
     }
 
     /// 由 `DocumentTree` 标题投影生成文档大纲，支持 `JumpToOutline` 精准跳转。
@@ -487,8 +421,4 @@ fn find_heading_source_line(lines: &[&str], title: &str, start_from_line: usize)
         }
     }
     None
-}
-
-fn count_words(text: &str) -> usize {
-    text.split_whitespace().count()
 }

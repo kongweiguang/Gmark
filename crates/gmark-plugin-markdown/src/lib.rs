@@ -148,10 +148,12 @@ pub use view::{
     CrossBlockSelection, DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
     MarkdownNavigationEntry, MarkdownRecoveryCheckpointState, MarkdownView, MarkdownViewConfig,
     MarkdownViewEvent, MarkdownViewMode, SharedMarkdownDocument, SourceHorizontalMetrics,
+    TYPEWRITER_MIN_TOP_PADDING, TYPEWRITER_VIEWPORT_RATIO, build_editor_context_menu_items,
     build_markdown_session_for_path, build_table_axis_context_menu_request_with_strings,
-    clamp_split_ratio, compute_source_horizontal_metrics, estimate_source_line_width_px,
-    events_include_body_change, events_include_external_conflict, markdown_encoding_label,
-    markdown_format_id, merge_markdown_table_fragments, overlay_kind,
+    clamp_split_ratio, compute_source_horizontal_metrics, count_characters, editor_bottom_padding,
+    editor_top_padding, estimate_source_line_width_px, events_include_body_change,
+    events_include_external_conflict, focus_row_opacity, markdown_encoding_label,
+    markdown_format_id, merge_markdown_table_fragments, overlay_kind, typewriter_target_y,
 };
 pub use view_state::{
     MarkdownTabIdentity, MarkdownViewState, MarkdownViewStateManager, SharedMarkdownViewState,

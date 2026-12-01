@@ -56,10 +56,16 @@ impl MarkdownView {
                 }
                 self.refresh_workspace_link_completion(&block, cx);
                 self.commit_tree_to_shared_document(cx);
+                self.sync_live_cursor_and_selection(cx);
+                self.sync_spellcheck_state(cx);
+                self.request_typewriter_scroll();
             }
             BlockEvent::SelectionChanged | BlockEvent::RequestFocus => {
                 self.active_block_id = Some(entity_id);
                 self.refresh_workspace_link_completion(&block, cx);
+                self.sync_live_cursor_and_selection(cx);
+                self.sync_spellcheck_state(cx);
+                self.request_typewriter_scroll();
                 self.bump_accessibility_revision();
                 cx.notify();
             }
@@ -232,6 +238,7 @@ impl MarkdownView {
                         head_block: last.entity.entity_id(),
                         head_offset: last_len,
                     });
+                    self.sync_live_cursor_and_selection(cx);
                     cx.notify();
                 }
             }

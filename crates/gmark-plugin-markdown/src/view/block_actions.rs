@@ -214,14 +214,12 @@ impl MarkdownView {
         let Some(block) = self.tree.block_entity_by_id(entity_id) else {
             return;
         };
+        let behavior = crate::settings::MarkdownEditorSettings::image_paste_behavior(cx);
         let snippet_result = match source {
-            PastedImageSource::ClipboardImage(image) => self.save_clipboard_image_snippet(image, cx),
+            PastedImageSource::ClipboardImage(image) => {
+                self.save_clipboard_image_snippet(image, behavior, cx)
+            }
             PastedImageSource::LocalPath(path) | PastedImageSource::LocalResource(path) => {
-                let behavior = if self.file_path.is_some() {
-                    ResourceInsertBehavior::CopyToAssetsFolder
-                } else {
-                    ResourceInsertBehavior::None
-                };
                 resource_markdown_for_path("", path, self.file_path.as_deref(), behavior, None)
                     .map(|(snippet, _)| snippet)
             }
@@ -254,17 +252,15 @@ impl MarkdownView {
     fn save_clipboard_image_snippet(
         &self,
         image: &gpui::Image,
+        behavior: ResourceInsertBehavior,
         cx: &Context<Self>,
     ) -> anyhow::Result<String> {
         let Some(doc_path) = self.file_path.as_deref() else {
             let ui = crate::i18n::markdown_strings(cx);
             anyhow::bail!("{}", ui.image_paste_needs_save);
         };
-        let parent = doc_path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("document path has no parent directory"))?;
-        let assets_dir = parent.join("assets");
-        std::fs::create_dir_all(&assets_dir)?;
+        let target_dir = resolve_clipboard_image_target_dir(doc_path, behavior)?;
+        std::fs::create_dir_all(&target_dir)?;
         let ext = match image.format() {
             gpui::ImageFormat::Png => "png",
             gpui::ImageFormat::Jpeg => "jpg",
@@ -275,12 +271,19 @@ impl MarkdownView {
         };
         let preferred = format!("pasted-image.{ext}");
         let target = (0..)
-            .map(|idx| resource_candidate_path(&assets_dir, &preferred, idx))
+            .map(|idx| resource_candidate_path(&target_dir, &preferred, idx))
             .find(|candidate| !candidate.exists())
             .ok_or_else(|| anyhow::anyhow!("unable to allocate pasted image file path"))?;
         std::fs::write(&target, image.bytes())?;
-        let rel = markdown_target(Some(doc_path), &target)?;
-        Ok(format!("![image]({rel})"))
+        let link_target = match behavior {
+            ResourceInsertBehavior::None => markdown_target(None, &target)?,
+            ResourceInsertBehavior::CopyToDocumentFolder
+            | ResourceInsertBehavior::CopyToAssetsFolder
+            | ResourceInsertBehavior::CopyToNamedAssetsFolder => {
+                markdown_target(Some(doc_path), &target)?
+            }
+        };
+        Ok(format!("![image]({link_target})"))
     }
 
     fn resolve_relative_link_path(&self, raw_path: &str) -> PathBuf {
@@ -314,6 +317,30 @@ impl MarkdownView {
         self.focus_block_on_next_frame(target_id, cx);
         true
     }
+}
+
+/// 按 4 种 `ResourceInsertBehavior` 计算剪贴板图片应落盘的目标目录。
+fn resolve_clipboard_image_target_dir(
+    doc_path: &Path,
+    behavior: ResourceInsertBehavior,
+) -> anyhow::Result<PathBuf> {
+    let parent = doc_path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("document path has no parent directory"))?;
+    Ok(match behavior {
+        ResourceInsertBehavior::None | ResourceInsertBehavior::CopyToDocumentFolder => {
+            parent.to_path_buf()
+        }
+        ResourceInsertBehavior::CopyToAssetsFolder => parent.join("assets"),
+        ResourceInsertBehavior::CopyToNamedAssetsFolder => {
+            let stem = doc_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .filter(|stem| !stem.trim().is_empty())
+                .unwrap_or("untitled");
+            parent.join(format!("{stem}.assets"))
+        }
+    })
 }
 
 fn persist_mermaid_svg_payload(preview_key: u64, existing_path: &Path, svg: &str) -> String {

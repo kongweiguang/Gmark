@@ -35,6 +35,10 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.flush_pending_overlay_requests(window, cx);
+        if crate::settings::MarkdownEditorSettings::spell_check(cx) != self.last_spell_check_enabled
+        {
+            self.sync_spellcheck_state(cx);
+        }
         if matches!(
             self.view_mode,
             MarkdownViewMode::Live | MarkdownViewMode::Preview | MarkdownViewMode::Split
@@ -283,7 +287,7 @@ impl MarkdownView {
     }
 
     fn render_rendered_column(
-        &self,
+        &mut self,
         id: &'static str,
         window: &Window,
         cx: &mut Context<Self>,
@@ -296,10 +300,33 @@ impl MarkdownView {
             .iter()
             .find(|visible| visible.entity.read(cx).focus_handle.is_focused(window))
             .map(|visible| visible.entity.entity_id());
+        let active_entity_id = focused_entity_id.or(self.active_block_id);
+        let scroll_bounds = self.rendered_scroll_handle.bounds();
+        let toolbar_viewport = (f32::from(scroll_bounds.size.width) > 1.0
+            && f32::from(scroll_bounds.size.height) > 1.0)
+            .then_some(scroll_bounds);
+        for visible in &visible_blocks {
+            if visible.entity.read(cx).selection_toolbar_viewport != toolbar_viewport {
+                visible.entity.update(cx, |block, _| {
+                    block.set_selection_toolbar_viewport(toolbar_viewport);
+                });
+            }
+        }
+        let viewport_height = if f32::from(scroll_bounds.size.height) > 1.0 {
+            f32::from(scroll_bounds.size.height)
+        } else {
+            f32::from(window.viewport_size().height)
+        };
+        let (top_padding, bottom_padding) =
+            self.rendered_vertical_padding_px(viewport_height, theme.dimensions.editor_padding);
+        let _ = self.ensure_typewriter_caret_centered(window, cx);
+        let editor_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx);
         let rows = super::render_rows::render_grouped_document_rows(
             &visible_blocks,
             is_preview,
+            self.focus_mode,
             focused_entity_id,
+            active_entity_id,
             &theme,
             cx,
         );
@@ -313,10 +340,24 @@ impl MarkdownView {
             .overflow_y_scroll()
             .track_scroll(&self.rendered_scroll_handle)
             .px(px(40.0))
-            .py(px(24.0))
+            .pt(px(top_padding))
+            .pb(px(bottom_padding))
             .flex()
             .flex_col()
             .items_center()
+            .when_some(editor_font, |this, family| this.font_family(family))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_editor_context_menu(
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .child(
                 div()
                     .w_full()

@@ -122,6 +122,9 @@ impl MarkdownView {
         if let Some(result) = self.dispatch_table_and_overlay_custom(custom, window, cx) {
             return result;
         }
+        if let Some(result) = self.dispatch_context_menu_custom(custom, window, cx) {
+            return result;
+        }
         if let Some(tag) = custom.strip_prefix(SET_BLOCK_PREFIX) {
             return if self.set_active_block_kind_by_tag(tag, cx) {
                 self.emit_dirty_changed(window, cx);
@@ -145,6 +148,11 @@ impl MarkdownView {
         }
         if custom == "markdown:toggle_typewriter_mode" {
             self.typewriter_mode = !self.typewriter_mode;
+            if self.typewriter_mode {
+                self.request_typewriter_scroll();
+            } else {
+                self.pending_typewriter_scroll = false;
+            }
             let ui = markdown_strings(cx);
             let msg = if self.typewriter_mode {
                 ui.typewriter_mode_enabled

@@ -13,8 +13,10 @@ mod block_commands;
 mod block_events;
 mod block_ops;
 mod commands;
+mod context_menu;
 mod custom_commands;
 mod find_ops;
+mod focus_modes;
 mod footnote_sync;
 mod io;
 mod link_ops;
@@ -27,12 +29,15 @@ mod session_and_a11y;
 mod shared_doc;
 mod shared_doc_ops;
 mod source_render;
+mod spellcheck;
 mod state;
+mod status_metrics;
 mod table_ops;
 mod table_runtime;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,6 +64,11 @@ use crate::tree::DocumentTree;
 use crate::view_state::{MarkdownTabIdentity, MarkdownViewState, SharedMarkdownViewState};
 use table_runtime::TableAxisSelection;
 
+pub use context_menu::build_editor_context_menu_items;
+pub use focus_modes::{
+    TYPEWRITER_MIN_TOP_PADDING, TYPEWRITER_VIEWPORT_RATIO, editor_bottom_padding,
+    editor_top_padding, focus_row_opacity, typewriter_target_y,
+};
 pub use mode::{
     DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, MarkdownNavigationEntry,
     MarkdownViewConfig, MarkdownViewEvent, MarkdownViewMode, clamp_split_ratio, overlay_kind,
@@ -72,6 +82,7 @@ pub use shared_doc::{
 pub use source_render::{
     SourceHorizontalMetrics, compute_source_horizontal_metrics, estimate_source_line_width_px,
 };
+pub use status_metrics::count_characters;
 pub use table_ops::merge_markdown_table_fragments;
 
 const SHARED_SYNC_POLL_MS: u64 = 16;
@@ -106,11 +117,12 @@ pub struct MarkdownView {
     pub(super) pending_notices: Vec<(NoticeLevel, SharedString)>,
     pub(super) pending_focus_block: Option<EntityId>,
     pub(super) pending_ime_interactions: Vec<(Entity<Block>, BlockImeInteraction)>,
+    pub(super) pending_insert_resource_prompt: bool,
     pub(super) pending_resource_path: Option<PathBuf>,
     pub(super) last_mermaid_svg: Option<String>,
     pub(super) focus_mode: bool,
     pub(super) typewriter_mode: bool,
-    pub(super) outline_visible: bool,
+    pub(super) pending_typewriter_scroll: bool,
     pub(super) focus_handle: FocusHandle,
     pub(super) rendered_scroll_handle: ScrollHandle,
     pub(super) source_scroll_handle: UniformListScrollHandle,
@@ -124,6 +136,11 @@ pub struct MarkdownView {
     pub(super) source_line_subscriptions: HashMap<usize, Subscription>,
     pub(super) active_block_id: Option<EntityId>,
     pub(super) active_source_line: usize,
+    pub(super) live_cursor_position: Option<(usize, usize)>,
+    pub(super) live_selection_chars: Option<usize>,
+    pub(super) cached_char_count_revision: AtomicU64,
+    pub(super) cached_char_count_value: AtomicUsize,
+    pub(super) cached_char_count_recomputes: AtomicU64,
     pub(super) cross_block_selection: Option<CrossBlockSelection>,
     pub(super) table_cells: HashMap<EntityId, TableCellBinding>,
     pub(super) table_axis_preview: Option<TableAxisSelection>,
@@ -148,6 +165,8 @@ pub struct MarkdownView {
     pub(super) recovery_dir: Option<PathBuf>,
     pub(super) recovery_base_source: String,
     pub(super) recovery_debounce_task: Option<Task<()>>,
+    pub(super) spellcheck_task: Option<Task<()>>,
+    pub(super) last_spell_check_enabled: bool,
     pub(super) event_sink: Option<PaneItemEventSink>,
     pub(super) _find_subscriptions: Vec<Subscription>,
     pub(super) _shared_sync_task: Option<Task<()>>,
@@ -218,11 +237,12 @@ impl MarkdownView {
             pending_notices: Vec::new(),
             pending_focus_block: None,
             pending_ime_interactions: Vec::new(),
+            pending_insert_resource_prompt: false,
             pending_resource_path: None,
             last_mermaid_svg: None,
             focus_mode: false,
             typewriter_mode: false,
-            outline_visible: false,
+            pending_typewriter_scroll: false,
             focus_handle: cx.focus_handle(),
             rendered_scroll_handle: ScrollHandle::new(),
             source_scroll_handle: UniformListScrollHandle::new(),
@@ -236,6 +256,11 @@ impl MarkdownView {
             source_line_subscriptions: HashMap::new(),
             active_block_id: None,
             active_source_line: 0,
+            live_cursor_position: None,
+            live_selection_chars: None,
+            cached_char_count_revision: AtomicU64::new(u64::MAX),
+            cached_char_count_value: AtomicUsize::new(0),
+            cached_char_count_recomputes: AtomicU64::new(0),
             cross_block_selection: None,
             table_cells: HashMap::new(),
             table_axis_preview: None,
@@ -260,6 +285,8 @@ impl MarkdownView {
             recovery_dir: config.recovery_dir,
             recovery_base_source,
             recovery_debounce_task: None,
+            spellcheck_task: None,
+            last_spell_check_enabled: crate::settings::MarkdownEditorSettings::spell_check(cx),
             event_sink: config.event_sink,
             _find_subscriptions: Vec::new(),
             _shared_sync_task: None,

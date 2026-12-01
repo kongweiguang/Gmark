@@ -248,10 +248,10 @@ fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut Te
                 ),
                 CommandDispatchResult::Handled
             );
-            assert_eq!(
+            assert!(matches!(
                 wb.dispatch_document_command(DocumentCommand::ShowDocumentOutline, window, cx),
-                CommandDispatchResult::Handled
-            );
+                CommandDispatchResult::Unsupported(_)
+            ));
         });
         let written = md_view
             .update(cx, |view, cx| view.flush_recovery_checkpoint_now(cx))
@@ -263,7 +263,13 @@ fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut Te
         let view = md_view.read(cx);
         assert!(view.is_focus_mode());
         assert!(view.is_typewriter_mode());
-        assert!(view.is_outline_visible());
+        assert!(
+            view.outline_contribution(cx)
+                .entries
+                .iter()
+                .any(|entry| entry.title.as_ref() == "Line 1"),
+            "outline_contribution must expose heading entries for shell sidebar"
+        );
         assert!(view.markdown_source_snapshot(cx).starts_with("## Line 1"));
         let journal = view
             .document()

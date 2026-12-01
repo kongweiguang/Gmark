@@ -82,6 +82,9 @@ impl MarkdownView {
                 });
             }
         }
+        if std::mem::take(&mut self.pending_insert_resource_prompt) {
+            self.prompt_insert_resource(window, cx);
+        }
     }
 
     /// 经 `window.defer` 安全投递一条 `PaneItemEvent` 给宿主 `Workbench`。

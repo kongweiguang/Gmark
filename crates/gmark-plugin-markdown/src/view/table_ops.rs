@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use gmark_config::ResourceInsertBehavior;
 use gmark_infrastructure::resource_io::resource_markdown_for_path;
 use gmark_workbench::NoticeLevel;
 use gpui::{Context, Entity, EntityId};
@@ -264,9 +263,32 @@ impl MarkdownView {
         } else {
             clean_title
         };
-        let target = self
-            .pending_resource_path
-            .take()
+        let pending_path = self.pending_resource_path.take();
+        if let Some(path) = pending_path.as_deref()
+            && path.is_file()
+        {
+            let behavior = crate::settings::MarkdownEditorSettings::image_paste_behavior(cx);
+            match resource_markdown_for_path(label, path, self.file_path.as_deref(), behavior, None)
+            {
+                Ok((snippet, materialized)) => {
+                    let next = append_markdown_snippet(&self.document.text(), &snippet);
+                    if self.commit_replaced_text(&next, next.len(), cx) {
+                        return true;
+                    }
+                    materialized.cleanup_if_created();
+                    return false;
+                }
+                Err(error) => {
+                    self.queue_notice(
+                        NoticeLevel::Error,
+                        format!("{}{error}", ui.image_paste_failed_prefix),
+                        cx,
+                    );
+                    return false;
+                }
+            }
+        }
+        let target = pending_path
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("./{label}"));
         let snippet = format!("[{label}]({target})");
@@ -275,16 +297,12 @@ impl MarkdownView {
     }
 
     /// 响应窗口级外部图片拖放命令（`markdown:insert_dropped_image:<path>`）：
-    /// 复用 `resource_markdown_for_path` 落盘并生成相对/本地 Markdown 图片语法，失败时清理临时副本并报错。
+    /// 按 `MarkdownEditorSettings::image_paste_behavior` 复用 `resource_markdown_for_path` 落盘，失败时清理临时副本并报错。
     pub fn insert_dropped_image(&mut self, image_path: &Path, cx: &mut Context<Self>) -> bool {
         if self.is_editing_blocked() {
             return false;
         }
-        let behavior = if self.file_path.is_some() {
-            ResourceInsertBehavior::CopyToAssetsFolder
-        } else {
-            ResourceInsertBehavior::None
-        };
+        let behavior = crate::settings::MarkdownEditorSettings::image_paste_behavior(cx);
         let (snippet, materialized) = match resource_markdown_for_path(
             "",
             image_path,

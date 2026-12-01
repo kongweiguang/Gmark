@@ -241,6 +241,10 @@ impl Render for Block {
             } else {
                 d.block_padding_x
             };
+            let source_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx)
+                .unwrap_or_else(|| {
+                    gmark_ui::text::source_layout::source_monospace_font_family().into()
+                });
             let source_base = self
                 .render_shell(
                     block_id.clone(),
@@ -253,7 +257,7 @@ impl Render for Block {
                 .when(compact_source_host, |base| {
                     base.min_h(px(0.0)).py(px(0.0)).rounded(px(0.0))
                 })
-                .font_family(gmark_ui::text::source_layout::source_monospace_font_family())
+                .font_family(source_font)
                 .text_size(px(source_text_size))
                 .text_color(c.text_default)
                 .line_height(rems(t.text_line_height));
