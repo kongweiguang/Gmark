@@ -5,9 +5,7 @@
 #[cfg(test)]
 use std::path::Path;
 
-use crate::theme::Theme;
-
-use super::theme::export_theme;
+use crate::theme::{Theme, export_theme};
 
 pub(crate) fn render_html(markdown: &str, theme: &Theme, title: &str) -> String {
     gmark_infrastructure::export::render_html(markdown, &export_theme(theme), title)

@@ -220,6 +220,13 @@ impl UpdateService {
                             UpdateState::Idle
                         };
                     }
+                    Err(update_v2::UpdateV2Error::UnconfiguredVerificationKey) => {
+                        service.state = if origin == CheckOrigin::Manual {
+                            UpdateState::UnconfiguredDevBuild
+                        } else {
+                            UpdateState::Idle
+                        };
+                    }
                     Err(error) => {
                         service.state = if origin == CheckOrigin::Manual {
                             UpdateState::Failed {

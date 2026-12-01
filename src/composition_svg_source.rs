@@ -18,26 +18,27 @@ use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{DocumentCapabilities, FormatId, LoadingPolicy, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_media::{
-    MediaHostHooks, MediaPaneItemHandle, StdSystemActionPort, SvgPreviewView,
-    SvgSourceSwitchRequest,
+    MediaHostHooks, MediaPaneItemHandle, StdSystemActionPort, SvgSourceSwitchRequest,
 };
 use gmark_plugin_source::{
     SourceOpenOptions, SourcePaneItemHandle, SourcePluginFactory, SourceSurfaceView,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
-use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentOpenRequest, NoticeLevel, OutlineContribution, PaneItemEventSink,
-    PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution, ToolbarContribution,
-    ToolbarItemContribution, Workbench,
+    PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution,
+    ViewModeFallbackHandler, Workbench,
 };
 use gpui::*;
 
 #[path = "composition_svg_source_view.rs"]
 mod host_view;
 
-use self::host_view::{PREVIEW_ICON, SvgSourceHostView, SwitchToPreviewCallback};
+use self::host_view::{
+    SvgHostMode, SvgSourceHostView, SwitchToPreviewCallback, build_shared_preview_entity,
+    format_svg_switch_error,
+};
 use super::update_wiring::{build_open_failure_retry_hook, build_svg_lease_acquire_hook};
 
 /// 供 `MediaHostHooks` 与 `SvgSourcePaneItemHandle` 共享的窗口级 SVG 切换上下文。
@@ -64,7 +65,7 @@ impl SvgSwitchContext {
         let switch_ctx = self.clone();
         let on_svg_switch_to_source = Arc::new(
             move |request: SvgSourceSwitchRequest, window: &mut Window, cx: &mut App| {
-                switch_ctx.switch_svg_preview_to_source(request, window, cx);
+                switch_ctx.switch_svg_preview_to_host(request, SvgHostMode::Source, window, cx);
             },
         );
 
@@ -77,6 +78,27 @@ impl SvgSwitchContext {
         }
     }
 
+    /// 构造供 `Workbench` 消费的 SVG 视图模式回退处理器，支持从纯预览态无损直切 `split` 分屏模式。
+    pub(super) fn build_view_mode_fallback_hook(&self) -> ViewModeFallbackHandler {
+        let switch_ctx = self.clone();
+        Arc::new(move |item, mode, window, cx| {
+            if item.format_id() != FormatId::SVG || !mode.eq_ignore_ascii_case("split") {
+                return false;
+            }
+            let request = SvgSourceSwitchRequest {
+                item_id: item.item_id(),
+                path: item.file_path(cx),
+                document_id: item.shared_document_id(cx),
+                view_state: item.serialize_view_state(cx),
+            };
+            let ctx = switch_ctx.clone();
+            window.defer(cx, move |window, cx| {
+                ctx.switch_svg_preview_to_host(request, SvgHostMode::Split, window, cx);
+            });
+            true
+        })
+    }
+
     fn source_open_options(&self) -> SourceOpenOptions {
         SourceOpenOptions {
             service: Some(self.document_service.clone()),
@@ -86,10 +108,11 @@ impl SvgSwitchContext {
         }
     }
 
-    /// 将当前 SVG 预览 Tab 原地替换为共享同一 `DocumentLease` 的源码视图。
-    fn switch_svg_preview_to_source(
+    /// 将当前 SVG 预览 Tab 原地替换为共享同一 `DocumentLease` 的源码或分屏宿主视图。
+    fn switch_svg_preview_to_host(
         &self,
         request: SvgSourceSwitchRequest,
+        initial_mode: SvgHostMode,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -119,24 +142,21 @@ impl SvgSwitchContext {
             Ok(handle) => handle,
             Err(error) => {
                 eprintln!("failed to create SVG source view: {error:#}");
-                let msg = cx
-                    .try_global::<I18nManager>()
-                    .map(|m| m.strings().shell.svg_switch_to_source_failed.clone())
-                    .unwrap_or_else(|| I18nStrings::en_us().shell.svg_switch_to_source_failed)
-                    .replace("{error}", &error.to_string());
+                let msg = format_svg_switch_error(false, &error, cx);
                 wb.update(cx, |this, cx| this.show_notice(NoticeLevel::Error, msg, cx));
                 return;
             }
         };
-        let wrapped = self.wrap_svg_source_handle(source_handle, Some(request.view_state), cx);
+        let wrapped = self.wrap_svg_source_handle(
+            source_handle,
+            Some(request.view_state),
+            initial_mode,
+            cx,
+        );
         wb.update(cx, |this, cx| {
             if let Err(error) = this.replace_tab_item(pane_id, tab_id, wrapped, window, cx) {
                 eprintln!("failed to replace SVG tab with source view: {error:#}");
-                let msg = cx
-                    .try_global::<I18nManager>()
-                    .map(|m| m.strings().shell.svg_switch_to_source_failed.clone())
-                    .unwrap_or_else(|| I18nStrings::en_us().shell.svg_switch_to_source_failed)
-                    .replace("{error}", &error.to_string());
+                let msg = format_svg_switch_error(false, &error, cx);
                 this.show_notice(NoticeLevel::Error, msg, cx);
             }
         });
@@ -154,18 +174,7 @@ impl SvgSwitchContext {
         let Some(wb) = self.workbench.upgrade() else {
             return;
         };
-        let (path, document_id, lease, is_paged) = {
-            let view = surface.read(cx);
-            (
-                view.file_path(),
-                view.shared_document_id(),
-                view.document().handle().lease(),
-                view.is_paged(),
-            )
-        };
-        if is_paged {
-            return;
-        }
+        let path = surface.read(cx).file_path();
         let target = {
             let wb_ref = wb.read(cx);
             wb_ref.locate_item(item_id).or_else(|| {
@@ -176,37 +185,20 @@ impl SvgSwitchContext {
         let Some((pane_id, tab_id)) = target else {
             return;
         };
-
-        let hooks = self.build_media_hooks();
-        let preview_entity = if let Some(document_id) = document_id {
-            cx.new(|cx| {
-                SvgPreviewView::from_shared_lease(
-                    item_id,
-                    path,
-                    lease,
-                    document_id,
-                    saved_preview_state.as_ref(),
-                    hooks,
-                    cx,
-                )
-            })
-        } else if let Some(path) = path {
-            cx.new(|cx| {
-                SvgPreviewView::from_path(item_id, path, saved_preview_state.as_ref(), hooks, cx)
-            })
-        } else {
+        let Some(preview_entity) = build_shared_preview_entity(
+            item_id,
+            surface,
+            saved_preview_state.as_ref(),
+            self.build_media_hooks(),
+            cx,
+        ) else {
             return;
         };
-
         let preview_item = MediaPaneItemHandle::svg(item_id, preview_entity).into_any_item();
         wb.update(cx, |this, cx| {
             if let Err(error) = this.replace_tab_item(pane_id, tab_id, preview_item, window, cx) {
                 eprintln!("failed to replace SVG source tab with preview view: {error:#}");
-                let msg = cx
-                    .try_global::<I18nManager>()
-                    .map(|m| m.strings().shell.svg_switch_to_preview_failed.clone())
-                    .unwrap_or_else(|| I18nStrings::en_us().shell.svg_switch_to_preview_failed)
-                    .replace("{error}", &error.to_string());
+                let msg = format_svg_switch_error(true, &error, cx);
                 this.show_notice(NoticeLevel::Error, msg, cx);
             }
         });
@@ -216,11 +208,28 @@ impl SvgSwitchContext {
         &self,
         inner: SourcePaneItemHandle,
         saved_preview_state: Option<WorkspaceSessionPaneViewState>,
+        initial_mode: SvgHostMode,
         cx: &mut App,
     ) -> AnyPaneItem {
         let item_id = inner.item_id();
         let surface = inner.surface().clone();
         let can_switch_preview = !surface.read(cx).is_paged();
+        let effective_mode = if can_switch_preview {
+            initial_mode
+        } else {
+            SvgHostMode::Source
+        };
+        let initial_preview = if effective_mode == SvgHostMode::Split {
+            build_shared_preview_entity(
+                item_id,
+                &surface,
+                saved_preview_state.as_ref(),
+                self.build_media_hooks(),
+                cx,
+            )
+        } else {
+            None
+        };
         let switch_ctx = self.clone();
         let switch_surface = surface.clone();
         let switch_state = saved_preview_state.clone();
@@ -234,11 +243,15 @@ impl SvgSwitchContext {
         });
 
         let host_cb = Arc::clone(&on_switch_to_preview);
-        let host_view = cx.new(|cx| SvgSourceHostView {
-            surface,
-            switch_focus_handle: cx.focus_handle(),
-            can_switch_preview,
-            on_switch_to_preview: host_cb,
+        let host_view = cx.new(|cx| {
+            SvgSourceHostView::new(
+                effective_mode,
+                surface,
+                initial_preview,
+                can_switch_preview,
+                host_cb,
+                cx,
+            )
         });
 
         AnyPaneItem::new(SvgSourcePaneItemHandle {
@@ -301,7 +314,40 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
         let can_preview = !self.inner.surface().read(cx).is_paged();
         match cmd {
             DocumentCommand::ToggleViewMode if can_preview => {
-                (self.on_switch_to_preview)(window, cx);
+                match self.host_view.read(cx).mode() {
+                    SvgHostMode::Source => {
+                        let preview = build_shared_preview_entity(
+                            self.item_id(),
+                            self.inner.surface(),
+                            self.saved_preview_state.as_ref(),
+                            self.switch_ctx.build_media_hooks(),
+                            cx,
+                        );
+                        self.host_view.update(cx, |host, cx| {
+                            host.set_mode(SvgHostMode::Split, preview, cx);
+                        });
+                    }
+                    SvgHostMode::Split => (self.on_switch_to_preview)(window, cx),
+                }
+                CommandDispatchResult::Handled
+            }
+            DocumentCommand::SetViewMode(ref mode)
+                if can_preview && mode.eq_ignore_ascii_case("split") =>
+            {
+                let preview = if self.host_view.read(cx).preview.is_none() {
+                    build_shared_preview_entity(
+                        self.item_id(),
+                        self.inner.surface(),
+                        self.saved_preview_state.as_ref(),
+                        self.switch_ctx.build_media_hooks(),
+                        cx,
+                    )
+                } else {
+                    None
+                };
+                self.host_view.update(cx, |host, cx| {
+                    host.set_mode(SvgHostMode::Split, preview, cx);
+                });
                 CommandDispatchResult::Handled
             }
             DocumentCommand::SetViewMode(ref mode)
@@ -315,6 +361,9 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::SetViewMode(ref mode) if mode.eq_ignore_ascii_case("source") => {
+                self.host_view.update(cx, |host, cx| {
+                    host.set_mode(SvgHostMode::Source, None, cx);
+                });
                 CommandDispatchResult::Handled
             }
             other => self.inner.dispatch_command(other, window, cx),
@@ -336,9 +385,11 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
             open.item_id = Some(PaneItemId::new());
             let source_factory = SourcePluginFactory::new(self.switch_ctx.source_open_options());
             if let Ok(source_handle) = source_factory.create_source_handle(open, cx) {
+                let mode = self.host_view.read(cx).mode();
                 return Ok(self.switch_ctx.wrap_svg_source_handle(
                     source_handle,
                     self.saved_preview_state.clone(),
+                    mode,
                     cx,
                 ));
             }
@@ -391,24 +442,9 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
     }
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
-        self.inner.status_bar_contribution(cx)
-    }
-
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        let mut contribution = self.inner.toolbar_contribution(cx);
-        if !self.inner.surface().read(cx).is_paged() {
-            let label = cx
-                .try_global::<I18nManager>()
-                .map(|m| m.strings().status_bar_mode_preview.clone())
-                .unwrap_or_else(|| I18nStrings::en_us().status_bar_mode_preview);
-            contribution.items.push(ToolbarItemContribution {
-                id: "svg-switch-preview".into(),
-                label: label.into(),
-                icon: Some(PREVIEW_ICON.into()),
-                command: DocumentCommand::SetViewMode("preview".to_owned()),
-                active: false,
-                disabled: false,
-            });
+        let mut contribution = self.inner.status_bar_contribution(cx);
+        if self.host_view.read(cx).mode() == SvgHostMode::Split {
+            contribution.mode_label = Some("Split".into());
         }
         contribution
     }
@@ -431,7 +467,11 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
     }
 
     fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState {
-        self.inner.serialize_view_state(cx)
+        let mut state = self.inner.serialize_view_state(cx);
+        if self.host_view.read(cx).mode() == SvgHostMode::Split {
+            state.view_mode = Some("split".to_owned());
+        }
+        state
     }
 
     fn focus_handle(&self, cx: &App) -> FocusHandle {

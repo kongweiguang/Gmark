@@ -185,6 +185,7 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
         picker_labels(FormatId::SVG),
         vec![
             ("源码".to_owned(), "icon/ui/source.svg"),
+            ("分屏".to_owned(), "icon/ui/split.svg"),
             ("预览".to_owned(), "icon/ui/preview.svg"),
         ]
     );

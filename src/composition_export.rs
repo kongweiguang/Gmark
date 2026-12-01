@@ -196,17 +196,31 @@ pub(super) fn build_export_command_handler(
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or_else(|| "document".to_owned())
                 });
-            let markdown = extract_export_markdown(&item, kind == ExportKind::Selection, cx);
-            let Some(markdown) = markdown else {
-                let strings = cx.global::<I18nManager>().strings().clone();
-                let msg = strings
-                    .shell
-                    .command_unsupported_template
-                    .replace("{detail}", &kind.progress_label(&strings));
-                let _ = workbench.update(cx, |wb, cx| {
-                    wb.show_notice(NoticeLevel::Warning, msg, cx);
-                });
-                return;
+            let markdown = match extract_export_payload(&item, kind == ExportKind::Selection, cx) {
+                ExportPayload::Ready(text) => text,
+                ExportPayload::EmptySelection => {
+                    let msg = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .shell
+                        .export_selection_empty
+                        .clone();
+                    let _ = workbench.update(cx, |wb, cx| {
+                        wb.show_notice(NoticeLevel::Warning, msg, cx);
+                    });
+                    return;
+                }
+                ExportPayload::Unsupported => {
+                    let strings = cx.global::<I18nManager>().strings().clone();
+                    let msg = strings
+                        .shell
+                        .command_unsupported_template
+                        .replace("{detail}", &kind.progress_label(&strings));
+                    let _ = workbench.update(cx, |wb, cx| {
+                        wb.show_notice(NoticeLevel::Warning, msg, cx);
+                    });
+                    return;
+                }
             };
 
             let default_dir = source_path
@@ -344,23 +358,37 @@ fn run_export_task(
     }
 }
 
+/// 导出内容提取结果，严格区分有效内容、无选区与不支持导出的文档类型。
+enum ExportPayload {
+    Ready(String),
+    EmptySelection,
+    Unsupported,
+}
+
 /// 从活动 `AnyPaneItem` 读取待导出的 Markdown 全文或当前选区文本。
-fn extract_export_markdown(
+///
+/// 约束：
+/// - `ExportSelection` 在 Markdown 无选区时返回 `EmptySelection` 而绝不静默导出全文；
+/// - 非 Markdown 文档绝不误读磁盘旧文件当 Markdown 渲染为 HTML。
+fn extract_export_payload(
     item: &AnyPaneItem,
     selection_only: bool,
     cx: &App,
-) -> Option<String> {
+) -> ExportPayload {
     if let Ok(md_view) = item.view().downcast::<MarkdownView>() {
         let view = md_view.read(cx);
-        if selection_only
-            && let Some(selected) = view.selected_markdown_snapshot(cx)
-            && !selected.is_empty()
-        {
-            return Some(selected);
+        if selection_only {
+            return match view.selected_markdown_snapshot(cx) {
+                Some(selected) if !selected.is_empty() => ExportPayload::Ready(selected),
+                _ => ExportPayload::EmptySelection,
+            };
         }
-        return Some(view.markdown_source_snapshot(cx));
+        return ExportPayload::Ready(view.markdown_source_snapshot(cx));
     }
-    if let Ok(src_view) = item.view().downcast::<SourceSurfaceView>() {
+    if !selection_only
+        && item.format_id() == gmark_document_core::FormatId::MARKDOWN
+        && let Ok(src_view) = item.view().downcast::<SourceSurfaceView>()
+    {
         let view = src_view.read(cx);
         if let Some(snap) = view
             .document()
@@ -369,9 +397,8 @@ fn extract_export_markdown(
             .ok()
             .and_then(|ctrl| ctrl.session().resident_snapshot())
         {
-            return Some(snap.text());
+            return ExportPayload::Ready(snap.text());
         }
     }
-    item.file_path(cx)
-        .and_then(|path| fs::read_to_string(path).ok())
+    ExportPayload::Unsupported
 }

@@ -61,6 +61,7 @@ pub enum UpdatePanelState {
         version: SharedString,
         message: SharedString,
     },
+    UnconfiguredDevBuild,
     Failed {
         message: SharedString,
         retryable: bool,
@@ -79,7 +80,9 @@ impl UpdatePanelState {
     #[must_use]
     pub const fn button_slots(&self) -> (bool, bool) {
         match self {
-            Self::UpToDate { .. } | Self::Succeeded { .. } => (false, true),
+            Self::UpToDate { .. } | Self::Succeeded { .. } | Self::UnconfiguredDevBuild => {
+                (false, true)
+            }
             Self::Available { .. } | Self::Paused { .. } | Self::Ready { .. } => (true, true),
             Self::Downloading { .. } => (true, false),
             Self::Failed {
@@ -288,6 +291,17 @@ pub(super) fn build_presentation(
                 .into(),
             detail: message.to_string(),
             progress: Some(1.0),
+            primary: Some((
+                "wb-update-ok",
+                strings.info_dialog_ok.clone().into(),
+                UpdatePanelAction::Dismiss,
+            )),
+            secondary: None,
+        },
+        UpdatePanelState::UnconfiguredDevBuild => UpdatePresentation {
+            title: sh.update_panel_dev_build_title.clone().into(),
+            detail: sh.update_panel_unconfigured_key.clone(),
+            progress: None,
             primary: Some((
                 "wb-update-ok",
                 strings.info_dialog_ok.clone().into(),

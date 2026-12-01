@@ -24,9 +24,8 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use crate::chrome::ChromeSnapshot;
 use crate::contracts::{DocumentCommand, DocumentOpenRequest, NoticeLevel};
-use crate::overlay::{OverlayRenderCallbacks, render_overlay_stack};
+use crate::overlay::render_overlay_stack;
 use crate::pane_tree::{FocusDirection, PaneId, PaneNode, PaneSplitDirection, SplitAxis};
 use crate::tabs::{PaneTabStripCallbacks, render_pane_tab_strip};
 
@@ -48,15 +47,17 @@ impl Render for Workbench {
         let workspace_sidebar = self
             .workspace_slot
             .render_sidebar(&workspace_snapshot, window, cx);
-        let document_sidebar =
-            self.chrome_slot
-                .render_document_sidebar(&chrome_snapshot, window, cx);
+        let document_sidebar = self
+            .chrome_slot
+            .render_document_sidebar(&chrome_snapshot, window, cx)
+            .map(|el| self.wrap_document_sidebar_with_resize(el, cx));
         let status_bar = self
             .chrome_slot
             .render_status_bar(&chrome_snapshot, window, cx);
+        let resize_backdrop = self.render_resize_drag_backdrop(window, cx);
 
         let pane_tree_element =
-            self.render_pane_node(self.pane_tree.root(), &theme, divider_color, cx);
+            self.render_pane_node(self.pane_tree.root(), Vec::new(), &theme, divider_color, cx);
 
         // 窗口级浮层单一真值：模态弹窗由 OverlayStack 统一呈现；瞬态浮层优先交由已挂载的
         // 专用视图（CommandPaletteView / QuickOpenView）单点呈现，未接管时再回退至 OverlayStack，
@@ -212,6 +213,7 @@ impl Render for Workbench {
                     .when_some(document_sidebar, |this, element| this.child(element)),
             )
             .when_some(status_bar, |this, element| this.child(element))
+            .when_some(resize_backdrop, |this, element| this.child(element))
             .when_some(overlay_layer, |this, element| this.child(element))
     }
 }
@@ -220,6 +222,7 @@ impl Workbench {
     fn render_pane_node(
         &self,
         node: &PaneNode,
+        path: Vec<bool>,
         theme: &Theme,
         divider_color: Hsla,
         cx: &Context<Self>,
@@ -232,8 +235,19 @@ impl Workbench {
                 first,
                 second,
             } => {
-                let first_el = self.render_pane_node(first, theme, divider_color, cx);
-                let second_el = self.render_pane_node(second, theme, divider_color, cx);
+                let mut first_path = path.clone();
+                first_path.push(false);
+                let mut second_path = path.clone();
+                second_path.push(true);
+                let first_el = self.render_pane_node(first, first_path, theme, divider_color, cx);
+                let second_el = self.render_pane_node(second, second_path, theme, divider_color, cx);
+                let divider = self.render_split_divider(
+                    *axis,
+                    path,
+                    divider_color,
+                    theme.dimensions.status_bar_height,
+                    cx,
+                );
                 match axis {
                     SplitAxis::Horizontal => div()
                         .size_full()
@@ -250,7 +264,7 @@ impl Workbench {
                                 .overflow_hidden()
                                 .child(first_el),
                         )
-                        .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(divider_color))
+                        .child(divider)
                         .child(
                             div()
                                 .flex_1()
@@ -277,7 +291,7 @@ impl Workbench {
                                 .overflow_hidden()
                                 .child(first_el),
                         )
-                        .child(div().h(px(1.0)).w_full().flex_shrink_0().bg(divider_color))
+                        .child(divider)
                         .child(
                             div()
                                 .flex_1()
@@ -302,6 +316,8 @@ impl Workbench {
         let wb = &theme.colors.workbench;
         let weak_select = cx.entity().downgrade();
         let weak_close = cx.entity().downgrade();
+        let weak_tab_ctx = cx.entity().downgrade();
+        let weak_tab_drop = cx.entity().downgrade();
         let weak_new_tab = cx.entity().downgrade();
         let weak_split = cx.entity().downgrade();
 
@@ -322,6 +338,16 @@ impl Workbench {
                     let _ = this.request_close_tab(pid, tid, window, cx);
                 });
             }),
+            on_tab_context_menu: Some(Rc::new(move |pid, tid, anchor, _window, cx| {
+                let _ = weak_tab_ctx.update(cx, |this, cx| {
+                    let _ = this.open_tab_context_menu(pid, tid, anchor, cx);
+                });
+            })),
+            on_drop_tab: Some(Rc::new(move |src, tid, dst, idx, window, cx| {
+                let _ = weak_tab_drop.update(cx, |this, cx| {
+                    this.handle_tab_drop(src, tid, dst, idx, window, cx);
+                });
+            })),
             on_new_tab: Some(Rc::new(move |pid, window, cx| {
                 let _ = weak_new_tab.update(cx, |this, cx| {
                     if let Err(error) = this.open_document(
@@ -410,84 +436,5 @@ impl Workbench {
                     .when_some(active_view, |this, view| this.child(view)),
             )
             .into_any_element()
-    }
-
-    fn build_overlay_callbacks(
-        &self,
-        snapshot: &ChromeSnapshot,
-        cx: &Context<Self>,
-    ) -> OverlayRenderCallbacks {
-        let weak = cx.entity().downgrade();
-        let make = |f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| {
-            let entity = weak.clone();
-            Some(Box::new(move |window: &mut Window, cx: &mut App| {
-                let _ = entity.update(cx, |this, cx| f(this, window, cx));
-            }) as Box<dyn Fn(&mut Window, &mut App) + 'static>)
-        };
-
-        let weak_dismiss_transient = weak.clone();
-        let weak_command = weak.clone();
-        let weak_table_adj = weak.clone();
-        let weak_drop_replace = weak.clone();
-        let weak_drop_new = weak.clone();
-        let weak_zoom = weak.clone();
-
-        OverlayRenderCallbacks {
-            on_unsaved_save: make(|this, window, cx| {
-                let _ = this.confirm_close_save(window, cx);
-            }),
-            on_unsaved_discard: make(|this, window, cx| {
-                let _ = this.confirm_close_discard(window, cx);
-            }),
-            on_dismiss_modal: make(Workbench::cancel_close_workflow),
-            on_dismiss_transient: Some(Box::new(move |window, cx| {
-                let _ = weak_dismiss_transient.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window, cx);
-                    cx.notify();
-                });
-            })),
-            on_execute_command: Some(Box::new(move |command, window, cx| {
-                let _ = weak_command.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window, cx);
-                    let _ = this.dispatch_document_command(command, window, cx);
-                });
-            })),
-            on_external_conflict_reload: make(Workbench::handle_external_conflict_reload),
-            on_external_conflict_overwrite: make(Workbench::handle_external_conflict_overwrite),
-            on_external_conflict_save_as: make(Workbench::handle_external_conflict_save_as),
-            on_encoding_convert_utf8: make(Workbench::handle_encoding_convert_utf8),
-            on_encoding_keep_original: make(Workbench::handle_encoding_keep_original),
-            on_drop_replace_tab: Some(Box::new(move |window, cx| {
-                let _ = weak_drop_replace.update(cx, |this, cx| {
-                    this.handle_drop_replace_choice(true, window, cx);
-                });
-            })),
-            on_drop_open_new_tab: Some(Box::new(move |window, cx| {
-                let _ = weak_drop_new.update(cx, |this, cx| {
-                    this.handle_drop_replace_choice(false, window, cx);
-                });
-            })),
-            on_table_insert_adjust: Some(Box::new(move |dr, dc, _window, cx| {
-                let _ = weak_table_adj.update(cx, |this, cx| {
-                    this.adjust_table_insert_dimensions(dr, dc, cx);
-                });
-            })),
-            on_table_insert_confirm: make(Workbench::confirm_table_insert),
-            on_table_fragment_merge_confirm: make(Workbench::confirm_table_fragment_merge),
-            on_resource_title_confirm: make(Workbench::confirm_resource_title),
-            resource_title_input: self.modal_aux.resource_title_input.clone(),
-            diagram_zoom: self.modal_aux.diagram_zoom,
-            diagram_svg_path: self.modal_aux.diagram_svg_path.clone(),
-            on_diagram_zoom: Some(Box::new(move |action, _window, cx| {
-                let _ = weak_zoom.update(cx, |this, cx| {
-                    this.adjust_diagram_zoom(action, cx);
-                });
-            })),
-            on_diagram_save_svg: make(Workbench::save_diagram_svg),
-            on_export_cancel: make(Workbench::cancel_active_export),
-            active_status_mode: snapshot.status_bar.mode_label.clone(),
-            active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
-            status_picker_selected: self.modal_aux.status_picker_selected,
-        }
     }
 }

@@ -130,10 +130,9 @@ fn request_close_workbench_window(window: AnyWindowHandle, cx: &mut App) -> bool
 
     window
         .update(cx, |workbench, window, cx| {
-            let outcome = workbench.request_close_window(window, cx);
-            if outcome == CloseRequestOutcome::ClosedImmediately {
-                window.remove_window();
-            }
+            // 关闭完成统一由 `WorkbenchEvent::WindowCloseCompleted` 订阅器单点执行 `window.remove_window()`，
+            // 此处不再二次销毁窗口。
+            let _ = workbench.request_close_window(window, cx);
         })
         .is_ok()
 }

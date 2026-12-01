@@ -5,7 +5,6 @@
 mod html;
 mod image;
 mod pdf;
-mod theme;
 
 pub(crate) use html::render_html;
 pub(crate) use image::render_png_cancellable;

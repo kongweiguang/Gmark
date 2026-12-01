@@ -54,10 +54,7 @@ pub(crate) fn save_app_preferences_with_dirs(
 }
 
 /// Persists only the visual accessibility section while preserving every
-/// existing preference field. The preferences window calls this after its
-/// legacy all-fields save adapter until that adapter is replaced by a value object.
-// Reason: TASK-008 consumes this focused persistence adapter; remove after that wiring lands.
-#[allow(dead_code)]
+/// existing preference field.
 pub(crate) fn save_visual_accessibility_preferences(
     visual_accessibility: VisualAccessibilityPreferences,
 ) -> anyhow::Result<AppPreferences> {

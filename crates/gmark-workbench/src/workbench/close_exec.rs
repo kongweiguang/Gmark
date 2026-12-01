@@ -284,6 +284,13 @@ impl Workbench {
                 }
             }
         }
+        if self.pane_tree.pane_count() == 1
+            && self.pane_tree.all_tabs().is_empty()
+            && !self.window_close_completed
+        {
+            self.window_close_completed = true;
+            cx.emit(WorkbenchEvent::WindowCloseCompleted);
+        }
         cx.notify();
     }
 
@@ -295,6 +302,14 @@ impl Workbench {
     ) {
         if let Ok(removed) = self.pane_tree.close_tab_entry(pane_id, tab_id) {
             self.record_closed_tab(pane_id, &removed, cx);
+        }
+        // 关闭单窗格最后一个标签后不再遗留空白无 Tab 僵死窗口，直接触发单点窗口关闭完成事件。
+        if self.pane_tree.pane_count() == 1
+            && self.pane_tree.all_tabs().is_empty()
+            && !self.window_close_completed
+        {
+            self.window_close_completed = true;
+            cx.emit(WorkbenchEvent::WindowCloseCompleted);
         }
         cx.notify();
     }

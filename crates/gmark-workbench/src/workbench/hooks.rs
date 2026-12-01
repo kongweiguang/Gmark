@@ -11,11 +11,12 @@ use std::sync::{
 };
 
 use gmark_config::WorkspaceSession;
-use gmark_document_core::FormatId;
+use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window};
 
+use crate::chrome::{ChromeSnapshot, ShellActionCallback, ShellChromeAction};
 use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel};
 use crate::pane_tree::{
     PaneId, PaneTabEntry, SessionChromeMetadata, serialize_pane_tree_session,
@@ -51,12 +52,18 @@ pub type ExportCommandHandler =
 pub type ExternalDropHandler =
     Arc<dyn Fn(Vec<PathBuf>, bool, PaneId, &mut Window, &mut App) + Send + Sync>;
 
+/// 宿主视图模式回退切换回调（当插件视图本身不支持目标模式如 SVG `preview -> split` 时由组合根接管）。
+pub type ViewModeFallbackHandler =
+    Arc<dyn Fn(AnyPaneItem, &str, &mut Window, &mut App) -> bool + Send + Sync>;
+
 /// `Workbench` 上挂载的可选宿主回调集合（无头单测下默认全部为空，零破坏兼容）。
 #[derive(Clone, Default)]
 pub(super) struct WorkbenchHostHooks {
     pub(super) on_save_as_request: Option<SaveAsPromptHandler>,
     pub(super) on_export_request: Option<ExportCommandHandler>,
     pub(super) on_external_drop: Option<ExternalDropHandler>,
+    pub(super) on_shell_action: Option<ShellActionCallback>,
+    pub(super) on_view_mode_fallback: Option<ViewModeFallbackHandler>,
 }
 
 /// 窗口级唯一模态弹窗的运行期辅助状态（资源标题输入框、Mermaid 大图缩放/临时 SVG、导出取消令牌）。
@@ -69,6 +76,7 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) active_export_cancel: Option<Arc<AtomicBool>>,
     pub(super) status_picker_selected: Option<usize>,
     pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
+    pub(super) resize_drag: Option<super::resize_drag::WorkbenchResizeDrag>,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -82,6 +90,7 @@ impl Default for WorkbenchModalAuxState {
             active_export_cancel: None,
             status_picker_selected: None,
             tab_scroll_handles: HashMap::new(),
+            resize_drag: None,
         }
     }
 }
@@ -150,6 +159,116 @@ impl super::Workbench {
     /// 注册桌面宿主外部拖放打开回调。
     pub fn set_on_external_drop(&mut self, handler: ExternalDropHandler) {
         self.host_hooks.on_external_drop = Some(handler);
+    }
+
+    /// 注册窗口级壳层动作回调（供 `ShowDocumentOutline` 与自定义状态栏按钮统一派发壳层动作）。
+    pub fn set_on_shell_action(&mut self, handler: ShellActionCallback) {
+        self.host_hooks.on_shell_action = Some(handler);
+    }
+
+    /// 注册视图模式切换回退回调（例如 SVG 预览态直切 `split` 分屏模式）。
+    pub fn set_on_view_mode_fallback(&mut self, handler: ViewModeFallbackHandler) {
+        self.host_hooks.on_view_mode_fallback = Some(handler);
+    }
+
+    /// 触发壳层动作回调（若未注册则返回 `false`）。
+    pub(super) fn trigger_shell_action(
+        &self,
+        action: ShellChromeAction,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(handler) = self.host_hooks.on_shell_action.clone() else {
+            return false;
+        };
+        handler(action, window, cx);
+        true
+    }
+
+    /// 消费状态栏自定义按钮或标签右键菜单的内部扩展命令。
+    pub(super) fn dispatch_custom_shell_command(
+        &mut self,
+        raw: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::contracts::CommandDispatchResult> {
+        if self.dispatch_tab_context_command(raw, window, cx) {
+            return Some(crate::contracts::CommandDispatchResult::Handled);
+        }
+        let action_id = raw.strip_prefix(crate::chrome::STATUS_BAR_CUSTOM_ACTION_PREFIX)?;
+        if let Some(action) =
+            crate::chrome::status_bar_overflow::resolve_window_action(action_id, window, cx)
+        {
+            window.dispatch_action(action, cx);
+            cx.notify();
+            return Some(crate::contracts::CommandDispatchResult::Handled);
+        }
+        if self.trigger_shell_action(
+            ShellChromeAction::Custom(action_id.to_owned().into()),
+            window,
+            cx,
+        ) {
+            cx.notify();
+            return Some(crate::contracts::CommandDispatchResult::Handled);
+        }
+        Some(crate::contracts::CommandDispatchResult::Ignored)
+    }
+
+    /// 当焦点项不支持目标视图模式时尝试由宿主组合根接管切换（如 SVG `preview -> split`）。
+    pub(super) fn try_view_mode_fallback(
+        &self,
+        item: AnyPaneItem,
+        mode: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.host_hooks
+            .on_view_mode_fallback
+            .clone()
+            .is_some_and(|handler| handler(item, mode, window, cx))
+    }
+
+    /// 汇聚供 `WorkbenchChromeSlot` 渲染的实时快照（严格只反映焦点项，共享状态只进状态栏）。
+    #[must_use]
+    pub fn chrome_snapshot(&self, cx: &App) -> ChromeSnapshot {
+        let focused_pane = Some(self.pane_tree.focused_pane());
+        let focused_tab = self.pane_tree.focused_tab().map(|entry| entry.tab_id);
+        let Some(item) = self.pane_tree.focused_item() else {
+            return ChromeSnapshot {
+                focused_pane,
+                focused_tab,
+                pane_count: self.pane_tree.pane_count(),
+                notice: self.last_notice.clone(),
+                ..ChromeSnapshot::default()
+            };
+        };
+        let shared_views = item
+            .shared_document_id(cx)
+            .map(|doc_id| self.pane_tree.items_for_document(doc_id, cx).len())
+            .unwrap_or(1);
+        ChromeSnapshot {
+            focused_pane,
+            focused_tab,
+            format_id: Some(item.format_id()),
+            title: item.title(cx),
+            dirty: item.is_dirty(cx),
+            capabilities: item.capabilities(cx),
+            status_bar: item.status_bar_contribution(cx),
+            toolbar: crate::contracts::ToolbarContribution::default(),
+            outline: item.outline_contribution(cx),
+            shared_views_for_focused_document: shared_views,
+            pane_count: self.pane_tree.pane_count(),
+            notice: self.last_notice.clone(),
+        }
+    }
+
+    /// 返回当前焦点窗格项的真实能力集合（供命令面板与快捷键门禁消费，根治 BUG-06）。
+    #[must_use]
+    pub fn focused_capabilities(&self, cx: &App) -> DocumentCapabilities {
+        self.pane_tree
+            .focused_item()
+            .map(|item| item.capabilities(cx))
+            .unwrap_or_default()
     }
 
     /// 向底部状态栏推送可见通知并触发 `WorkbenchEvent::Notice`。

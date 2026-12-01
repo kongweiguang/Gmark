@@ -9,17 +9,19 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::ChromeSnapshot;
 use crate::chrome::status_bar::{
-    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarSurfaceStyle,
-    status_bar_surface_style, summarize_status_bar_localized,
+    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
+    StatusBarSurfaceStyle, status_bar_surface_style, summarize_status_bar_localized,
 };
+use crate::chrome::status_bar_overflow::partition_status_bar_overflow;
 use crate::contracts::NoticeLevel;
-use crate::i18n::{current_i18n, localize_read_only_label};
+use crate::i18n::{current_i18n, is_chinese_strings, localize_read_only_label};
 
 const SIDEBAR_ICON: &str = "icon/ui/panel-left.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
 const DOCUMENT_SIDEBAR_ICON: &str = "icon/ui/panel-right.svg";
 const SHARED_DOCUMENT_ICON: &str = "icon/ui/link.svg";
 const NOTICE_ICON: &str = "icon/ui/triangle-alert.svg";
+const OVERFLOW_ICON: &str = "icon/ui/more-horizontal.svg";
 const MODE_LIVE_ICON: &str = "icon/ui/live.svg";
 const MODE_SOURCE_ICON: &str = "icon/ui/source.svg";
 const MODE_SPLIT_ICON: &str = "icon/ui/split.svg";
@@ -126,60 +128,61 @@ pub fn render_status_bar(
         );
     }
 
+    let overflow = partition_status_bar_overflow(snapshot, &summary, config, cx);
     let mut right_items: Vec<AnyElement> = Vec::new();
-    for (idx, segment) in snapshot.status_bar.custom_segments.iter().enumerate() {
-        let tooltip = segment
-            .tooltip
-            .clone()
-            .unwrap_or_else(|| segment.label.clone());
-        let selector = format!("wb-status-segment-{}", segment.id);
-        right_items.push(
-            div()
-                .id(("wb-status-segment", idx))
-                .debug_selector(move || selector.clone())
-                .h(px(d.status_bar_height))
-                .px(px(6.0))
-                .flex()
-                .items_center()
-                .text_size(px(d.status_bar_text_size))
-                .text_color(style.text_secondary)
-                .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
-                .child(segment.label.clone())
-                .into_any_element(),
-        );
+    if !overflow.fold_secondary {
+        for (idx, segment) in snapshot.status_bar.custom_segments.iter().enumerate() {
+            let tooltip = segment
+                .tooltip
+                .clone()
+                .unwrap_or_else(|| segment.label.clone());
+            let selector = format!("wb-status-segment-{}", segment.id);
+            right_items.push(
+                div()
+                    .id(("wb-status-segment", idx))
+                    .debug_selector(move || selector.clone())
+                    .h(px(d.status_bar_height))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(d.status_bar_text_size))
+                    .text_color(style.text_secondary)
+                    .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
+                    .child(segment.label.clone())
+                    .into_any_element(),
+            );
+        }
+        if summary.read_only {
+            right_items.push(render_static_label(
+                "wb-status-readonly",
+                localize_read_only_label(&strings),
+                d.status_bar_height,
+                d.status_bar_text_size,
+                style.warning,
+            ));
+        }
+        if let Some(encoding) = summary.encoding_label {
+            right_items.push(render_static_label(
+                "wb-status-encoding",
+                encoding,
+                d.status_bar_height,
+                d.status_bar_text_size,
+                style.text_secondary,
+            ));
+        }
+        if let Some(language) = snapshot.status_bar.language_label.clone() {
+            right_items.push(render_static_label(
+                "wb-status-language",
+                language,
+                d.status_bar_height,
+                d.status_bar_text_size,
+                style.text_secondary,
+            ));
+        }
     }
 
-    if summary.read_only {
-        right_items.push(render_static_label(
-            "wb-status-readonly",
-            localize_read_only_label(&strings),
-            d.status_bar_height,
-            d.status_bar_text_size,
-            style.warning,
-        ));
-    }
-
-    if let Some(encoding) = summary.encoding_label {
-        right_items.push(render_static_label(
-            "wb-status-encoding",
-            encoding,
-            d.status_bar_height,
-            d.status_bar_text_size,
-            style.text_secondary,
-        ));
-    }
-
-    if let Some(language) = snapshot.status_bar.language_label.clone() {
-        right_items.push(render_static_label(
-            "wb-status-language",
-            language,
-            d.status_bar_height,
-            d.status_bar_text_size,
-            style.text_secondary,
-        ));
-    }
-
-    if config.show_cursor_position
+    if !overflow.fold_metrics
+        && config.show_cursor_position
         && let Some(cursor_text) = summary.cursor_text
     {
         right_items.push(render_static_label(
@@ -191,7 +194,8 @@ pub fn render_status_bar(
         ));
     }
 
-    if config.show_word_count
+    if !overflow.fold_metrics
+        && config.show_word_count
         && let Some(word_count_text) = summary.word_count_text
     {
         right_items.push(render_static_label(
@@ -203,19 +207,54 @@ pub fn render_status_bar(
         ));
     }
 
+    if !overflow.fold_secondary {
+        for (idx, button) in config.custom_buttons.iter().enumerate() {
+            right_items.push(render_custom_button(
+                idx,
+                button,
+                callbacks.on_custom_button.clone(),
+                d.status_bar_height,
+                d.status_bar_text_size,
+                style,
+            ));
+        }
+    }
+
+    if !overflow.overflow_entries.is_empty() {
+        let entries = overflow.overflow_entries;
+        let overflow_tooltip: SharedString = if is_chinese_strings(&strings) {
+            "更多状态信息".into()
+        } else {
+            "More status info".into()
+        };
+        let on_overflow = callbacks.on_open_overflow_picker.clone().map(|cb| {
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                cb(entries.clone(), window, cx);
+            }) as StatusBarActionCallback
+        });
+        right_items.push(render_icon_button(
+            "wb-status-overflow-toggle",
+            OVERFLOW_ICON,
+            overflow_tooltip,
+            false,
+            on_overflow,
+            d.status_bar_height,
+            style,
+        ));
+    }
+
     if config.show_line_ending_picker
         && let Some(line_ending) = summary.line_ending_label
     {
-        right_items.push(render_picker_button(PickerButtonSpec {
-            id: "wb-status-line-ending",
-            label: line_ending,
-            icon_path: None,
-            enabled: summary.line_ending_picker_enabled,
-            on_click: callbacks.on_open_line_ending_picker.clone(),
-            height: d.status_bar_height,
-            text_size: d.status_bar_text_size,
+        right_items.push(render_picker_button(
+            "wb-status-line-ending",
+            line_ending,
+            summary.line_ending_picker_enabled,
+            callbacks.on_open_line_ending_picker.clone(),
+            d.status_bar_height,
+            d.status_bar_text_size,
             style,
-        }));
+        ));
     }
 
     if config.show_mode_switch
@@ -389,38 +428,16 @@ fn render_icon_button(
         .into_any_element()
 }
 
-struct PickerButtonSpec {
+fn render_picker_button(
     id: &'static str,
     label: SharedString,
-    icon_path: Option<&'static str>,
     enabled: bool,
     on_click: Option<StatusBarActionCallback>,
     height: f32,
     text_size: f32,
     style: StatusBarSurfaceStyle,
-}
-
-fn render_picker_button(spec: PickerButtonSpec) -> AnyElement {
-    let PickerButtonSpec {
-        id,
-        label,
-        icon_path,
-        enabled,
-        on_click,
-        height,
-        text_size,
-        style,
-    } = spec;
-    let fg = if enabled {
-        style.text_primary
-    } else {
-        style.text_muted
-    };
-    let icon_color = if enabled {
-        style.icon
-    } else {
-        style.text_muted
-    };
+) -> AnyElement {
+    let fg = if enabled { style.text_primary } else { style.text_muted };
     div()
         .id(id)
         .debug_selector(move || id.to_owned())
@@ -433,9 +450,6 @@ fn render_picker_button(spec: PickerButtonSpec) -> AnyElement {
         .whitespace_nowrap()
         .text_size(px(text_size))
         .text_color(fg)
-        .when_some(icon_path, |this, path| {
-            this.child(svg().path(path).size(px(13.0)).text_color(icon_color))
-        })
         .child(label)
         .when(enabled, |this| {
             this.cursor_pointer()
@@ -443,6 +457,41 @@ fn render_picker_button(spec: PickerButtonSpec) -> AnyElement {
                 .when_some(on_click, |this, handler| {
                     this.on_click(move |_, window, cx| handler(window, cx))
                 })
+        })
+        .into_any_element()
+}
+
+fn render_custom_button(
+    index: usize,
+    button: &gmark_config::StatusBarButton,
+    on_click: Option<StatusBarCustomActionCallback>,
+    height: f32,
+    text_size: f32,
+    style: StatusBarSurfaceStyle,
+) -> AnyElement {
+    let selector = format!("wb-status-custom-button-{}", button.id);
+    let label: SharedString = if button.label.trim().is_empty() {
+        button.action_id.clone().into()
+    } else {
+        button.label.clone().into()
+    };
+    let action_id = button.action_id.clone();
+    div()
+        .id(("wb-status-custom-btn", index))
+        .debug_selector(move || selector.clone())
+        .h(px(height))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(px(4.0))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(style.hover_bg))
+        .text_size(px(text_size))
+        .text_color(style.text_secondary)
+        .child(label)
+        .when_some(on_click, |this, handler| {
+            this.on_click(move |_, window, cx| handler(&action_id, window, cx))
         })
         .into_any_element()
 }

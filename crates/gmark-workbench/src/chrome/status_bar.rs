@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use gmark_config::ResolvedVisualPreferences;
+use gmark_config::{ResolvedVisualPreferences, StatusBarButton};
 use gmark_document_core::FormatId;
 use gmark_ui::{
     i18n::I18nStrings,
@@ -28,7 +28,7 @@ use crate::workbench::Workbench;
 pub use crate::chrome::status_bar_render::render_status_bar;
 
 /// 状态栏可见段配置，避免为每个可见性开关创建散落状态。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StatusBarConfig {
     pub enabled: bool,
     pub show_sidebar_toggle: bool,
@@ -37,6 +37,8 @@ pub struct StatusBarConfig {
     pub show_word_count: bool,
     pub show_mode_switch: bool,
     pub show_line_ending_picker: bool,
+    pub custom_buttons: Vec<StatusBarButton>,
+    pub viewport_width: Option<f32>,
 }
 
 impl Default for StatusBarConfig {
@@ -49,6 +51,8 @@ impl Default for StatusBarConfig {
             show_word_count: true,
             show_mode_switch: true,
             show_line_ending_picker: true,
+            custom_buttons: Vec::new(),
+            viewport_width: None,
         }
     }
 }
@@ -94,6 +98,11 @@ pub fn status_bar_surface_style(
 
 /// 状态栏按钮交互回调集合。
 pub type StatusBarActionCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+/// 自定义状态栏按钮动作回调，接收偏好中配置的 `action_id`。
+pub type StatusBarCustomActionCallback = Rc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
+/// 状态栏窄屏溢出菜单展开回调，接收当帧被折叠的溢出条目列表。
+pub type StatusBarOverflowCallback =
+    Rc<dyn Fn(Vec<OverlayMenuEntry>, &mut Window, &mut App) + 'static>;
 
 /// 注入到状态栏渲染器的宿主交互回调。
 ///
@@ -106,6 +115,8 @@ pub struct StatusBarCallbacks {
     pub on_toggle_document_sidebar: Option<StatusBarActionCallback>,
     pub on_open_mode_picker: Option<StatusBarActionCallback>,
     pub on_open_line_ending_picker: Option<StatusBarActionCallback>,
+    pub on_custom_button: Option<StatusBarCustomActionCallback>,
+    pub on_open_overflow_picker: Option<StatusBarOverflowCallback>,
     pub workspace_sidebar_open: bool,
     pub workspace_search_active: bool,
     pub document_sidebar_open: bool,
@@ -125,53 +136,6 @@ pub struct StatusBarDisplaySummary {
     pub read_only: bool,
     pub notice: Option<(NoticeLevel, SharedString)>,
     pub custom_segment_labels: Vec<SharedString>,
-}
-
-/// 将当前焦点窗格的 `ChromeSnapshot` 映射为纯数据状态栏展示摘要。
-///
-/// 仅消费焦点项贡献与共享视图计数，确保多窗格切换焦点时状态栏即时反映新焦点项，
-/// 不跨窗格缓存或广播旧模式（BUG-07 表现层闭环）。
-#[must_use]
-pub fn summarize_status_bar(snapshot: &ChromeSnapshot) -> StatusBarDisplaySummary {
-    let contrib = &snapshot.status_bar;
-    let cursor_text = match (contrib.cursor_line, contrib.cursor_column) {
-        (Some(line), Some(col)) => Some(SharedString::from(format!("Ln {line}, Col {col}"))),
-        (Some(line), None) => Some(SharedString::from(format!("Ln {line}"))),
-        _ => None,
-    };
-    let word_count_text = contrib
-        .word_count
-        .map(|total| match contrib.selection_chars {
-            Some(selected) if selected > 0 => {
-                SharedString::from(format!("{selected}/{total} chars"))
-            }
-            _ => SharedString::from(format!("{total} chars")),
-        });
-    let shared_views_label = (snapshot.shared_views_for_focused_document > 1).then(|| {
-        SharedString::from(format!(
-            "Shared · {} views",
-            snapshot.shared_views_for_focused_document
-        ))
-    });
-    let read_only = contrib.read_only || snapshot.capabilities.read_only_forced;
-
-    StatusBarDisplaySummary {
-        mode_label: contrib.mode_label.clone(),
-        mode_picker_enabled: snapshot.capabilities.supports_view_modes,
-        encoding_label: contrib.encoding_label.clone(),
-        line_ending_label: contrib.line_ending_label.clone(),
-        line_ending_picker_enabled: snapshot.capabilities.editable && !read_only,
-        cursor_text,
-        word_count_text,
-        shared_views_label,
-        read_only,
-        notice: snapshot.notice.clone(),
-        custom_segment_labels: contrib
-            .custom_segments
-            .iter()
-            .map(|seg| seg.label.clone())
-            .collect(),
-    }
 }
 
 /// 将当前焦点窗格的 `ChromeSnapshot` 按当前 `I18nStrings` 映射为本地化状态栏展示摘要。
@@ -194,24 +158,34 @@ pub fn summarize_status_bar_localized(
         (Some(line), None) => Some(SharedString::from(format!("Ln {line}"))),
         _ => None,
     };
-    let word_count_text = contrib.word_count.map(|total| {
-        if chinese {
-            let suffix = &strings.status_bar_word_count_suffix;
-            match contrib.selection_chars {
-                Some(selected) if selected > 0 => {
-                    SharedString::from(format!("{selected}/{total} {suffix}"))
-                }
-                _ => SharedString::from(format!("{total} {suffix}")),
-            }
-        } else {
-            match contrib.selection_chars {
-                Some(selected) if selected > 0 => {
-                    SharedString::from(format!("{selected}/{total} chars"))
-                }
-                _ => SharedString::from(format!("{total} chars")),
+    // 选区字符数必须独立于 word_count 呈现，避免源码/JSON/CSV 等无全文词数视图丢弃选区统计。
+    let word_count_text = match (contrib.word_count, contrib.selection_chars) {
+        (Some(total), Some(selected)) if selected > 0 => {
+            if chinese {
+                let suffix = &strings.status_bar_word_count_suffix;
+                Some(SharedString::from(format!("{selected}/{total} {suffix}")))
+            } else {
+                Some(SharedString::from(format!("{selected}/{total} chars")))
             }
         }
-    });
+        (Some(total), _) => {
+            if chinese {
+                let suffix = &strings.status_bar_word_count_suffix;
+                Some(SharedString::from(format!("{total} {suffix}")))
+            } else {
+                Some(SharedString::from(format!("{total} chars")))
+            }
+        }
+        (None, Some(selected)) if selected > 0 => {
+            if chinese {
+                let suffix = &strings.status_bar_word_count_suffix;
+                Some(SharedString::from(format!("已选 {selected} {suffix}")))
+            } else {
+                Some(SharedString::from(format!("{selected} selected")))
+            }
+        }
+        (None, _) => None,
+    };
     let shared_views_label = (snapshot.shared_views_for_focused_document > 1).then(|| {
         let count = snapshot.shared_views_for_focused_document.to_string();
         if chinese {
@@ -248,12 +222,6 @@ pub fn summarize_status_bar_localized(
     }
 }
 
-/// 根据焦点窗格格式与能力构造模式切换 `StatusPickerOverlay` 载荷（默认英文）。
-#[must_use]
-pub fn build_view_mode_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPickerOverlay {
-    build_view_mode_picker_overlay_localized(snapshot, &I18nStrings::en_us())
-}
-
 /// 根据焦点窗格格式、能力与 `I18nStrings` 构造本地化模式切换 `StatusPickerOverlay` 载荷。
 #[must_use]
 pub fn build_view_mode_picker_overlay_localized(
@@ -272,6 +240,7 @@ pub fn build_view_mode_picker_overlay_localized(
                     strings.status_bar_mode_source.clone(),
                     "source",
                 ),
+                mode_option("mode-split", split_short, "split"),
                 mode_option(
                     "mode-preview",
                     strings.status_bar_mode_preview.clone(),
@@ -338,12 +307,6 @@ pub fn build_view_mode_picker_overlay_localized(
         category: "view_mode".into(),
         options,
     }
-}
-
-/// 根据焦点窗格可编辑能力构造行尾归一化 `StatusPickerOverlay` 载荷。
-#[must_use]
-pub fn build_line_ending_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPickerOverlay {
-    build_line_ending_picker_overlay_localized(snapshot, &I18nStrings::en_us())
 }
 
 /// 根据焦点窗格可编辑能力与 `I18nStrings` 构造行尾归一化 `StatusPickerOverlay` 载荷。

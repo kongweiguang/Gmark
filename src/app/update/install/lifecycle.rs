@@ -8,14 +8,13 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{File, OpenOptions},
     io::Write as _,
+    path::Path,
     sync::{Mutex, OnceLock},
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 #[cfg(test)]
 use tempfile::NamedTempFile;
+#[cfg(test)]
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -376,17 +375,4 @@ fn windows_install_location() -> Result<Option<PathBuf>, String> {
         (!value.is_empty()).then_some(value)
     });
     Ok(value.map(PathBuf::from))
-}
-
-// 原因：V1 回滚测试仍校验旧备份命名；当 V1 兼容测试退役后移除。
-#[allow(dead_code)]
-pub(crate) fn transaction_backup_path(target: &Path, transaction_id: Uuid) -> PathBuf {
-    let name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("gmark");
-    target.with_file_name(format!(
-        "{name}.gmark-update-backup-{}",
-        transaction_id.hyphenated()
-    ))
 }

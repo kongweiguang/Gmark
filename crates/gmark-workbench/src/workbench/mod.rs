@@ -16,17 +16,19 @@ mod hooks;
 mod modal_actions;
 mod modal_diagram_drop;
 mod render;
+mod resize_drag;
+mod tab_actions;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_config::{WorkspaceSession, WorkspaceSessionPaneViewState, WorkspaceSessionTab};
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document_core::FormatId;
 use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window};
 use uuid::Uuid;
 
-use crate::chrome::{ChromeSnapshot, NoopChromeSlot, WorkbenchChromeSlot};
+use crate::chrome::{NoopChromeSlot, WorkbenchChromeSlot};
 use crate::contracts::{
     AnyPaneItem, CommandDispatchResult, DocumentCommand, DocumentOpenRequest, NoticeLevel,
     PaneItemId, PluginFactoryRegistry,
@@ -41,6 +43,7 @@ use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
 pub use hooks::{
     ExportCommandHandler, ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest,
+    ViewModeFallbackHandler,
 };
 
 /// 关闭标签历史记录，供 `reopen_closed_tab` 完整还原格式与独立视图状态。
@@ -363,6 +366,21 @@ impl Workbench {
         Ok(())
     }
 
+    /// 在同一窗格内将指定标签拖拽重排至目标下标。
+    pub fn reorder_tab(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        target_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, PaneError> {
+        let changed = self.pane_tree.reorder_tab(pane_id, tab_id, target_index)?;
+        if changed {
+            cx.notify();
+        }
+        Ok(changed)
+    }
+
     /// 平衡整棵 `PaneTree` 的所有拆分比例。
     pub fn balance_panes(&mut self, cx: &mut Context<Self>) {
         self.pane_tree.balance();
@@ -376,6 +394,21 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
+        if let DocumentCommand::Custom(raw) = &command
+            && let Some(outcome) = self.dispatch_custom_shell_command(raw, window, cx)
+        {
+            return outcome;
+        }
+        if matches!(command, DocumentCommand::ShowDocumentOutline)
+            && self.trigger_shell_action(
+                crate::chrome::ShellChromeAction::ToggleDocumentSidebar,
+                window,
+                cx,
+            )
+        {
+            cx.notify();
+            return CommandDispatchResult::Handled;
+        }
         let Some(item) = self.pane_tree.focused_item() else {
             return CommandDispatchResult::Ignored;
         };
@@ -407,56 +440,24 @@ impl Workbench {
             _ => {}
         }
         let is_doc_info = matches!(command, DocumentCommand::ShowDocumentInfo);
+        let fallback_mode = match &command {
+            DocumentCommand::SetViewMode(mode) => Some(mode.clone()),
+            _ => None,
+        };
         let result = item.dispatch_command(command, window, cx);
         if is_doc_info && matches!(result, CommandDispatchResult::Unsupported(_)) {
             self.open_fallback_document_info_modal(&item, cx);
             return CommandDispatchResult::Handled;
         }
+        if let Some(mode) = fallback_mode
+            && matches!(result, CommandDispatchResult::Unsupported(_))
+            && self.try_view_mode_fallback(item, &mode, window, cx)
+        {
+            cx.notify();
+            return CommandDispatchResult::Handled;
+        }
         cx.notify();
         result
-    }
-
-    /// 汇聚供 `WorkbenchChromeSlot` 渲染的实时快照（严格只反映焦点项，共享状态只进状态栏）。
-    #[must_use]
-    pub fn chrome_snapshot(&self, cx: &App) -> ChromeSnapshot {
-        let focused_pane = Some(self.pane_tree.focused_pane());
-        let focused_tab = self.pane_tree.focused_tab().map(|entry| entry.tab_id);
-        let Some(item) = self.pane_tree.focused_item() else {
-            return ChromeSnapshot {
-                focused_pane,
-                focused_tab,
-                pane_count: self.pane_tree.pane_count(),
-                notice: self.last_notice.clone(),
-                ..ChromeSnapshot::default()
-            };
-        };
-        let shared_views = item
-            .shared_document_id(cx)
-            .map(|doc_id| self.pane_tree.items_for_document(doc_id, cx).len())
-            .unwrap_or(1);
-        ChromeSnapshot {
-            focused_pane,
-            focused_tab,
-            format_id: Some(item.format_id()),
-            title: item.title(cx),
-            dirty: item.is_dirty(cx),
-            capabilities: item.capabilities(cx),
-            status_bar: item.status_bar_contribution(cx),
-            toolbar: item.toolbar_contribution(cx),
-            outline: item.outline_contribution(cx),
-            shared_views_for_focused_document: shared_views,
-            pane_count: self.pane_tree.pane_count(),
-            notice: self.last_notice.clone(),
-        }
-    }
-
-    /// 返回当前焦点窗格项的真实能力集合（供命令面板与快捷键门禁消费，根治 BUG-06）。
-    #[must_use]
-    pub fn focused_capabilities(&self, cx: &App) -> DocumentCapabilities {
-        self.pane_tree
-            .focused_item()
-            .map(|item| item.capabilities(cx))
-            .unwrap_or_default()
     }
 }
 

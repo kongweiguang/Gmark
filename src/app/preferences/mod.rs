@@ -84,6 +84,7 @@ impl EditorSettings {
     pub fn init_from_preferences(cx: &mut App, preferences: &AppPreferences) {
         let settings = Self::from_preferences(preferences);
         gmark_plugin_markdown::MarkdownEditorSettings::set(settings.state.clone(), cx);
+        gmark_workbench::GlobalEditorSettings::set(settings.state.clone(), cx);
         cx.set_global(settings);
         if cx.try_global::<ThemeManager>().is_some() {
             cx.update_global::<ThemeManager, _>(|theme_manager, _cx| {
@@ -111,10 +112,11 @@ impl EditorSettings {
             });
             state
         };
-        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state, cx);
+        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state.clone(), cx);
+        gmark_workbench::GlobalEditorSettings::set(next_state, cx);
     }
 
-    /// 用最新保存的偏好全量刷新运行态与 `gmark_plugin_markdown::MarkdownEditorSettings`。
+    /// 用最新保存的偏好全量刷新运行态与各插件共享的全局设置镜像。
     pub(super) fn sync_from_preferences(cx: &mut App, preferences: &AppPreferences) {
         let next_state = EditorSettingsState::from_preferences(preferences);
         if cx.try_global::<Self>().is_some() {
@@ -126,7 +128,16 @@ impl EditorSettings {
                 state: next_state.clone(),
             });
         }
-        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state, cx);
+        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state.clone(), cx);
+        gmark_workbench::GlobalEditorSettings::set(next_state, cx);
+    }
+
+    /// 返回运行态是否在工作区文件树展示隐藏文件。
+    #[must_use]
+    pub(crate) fn show_hidden_files(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.show_hidden_files)
+            .unwrap_or(false)
     }
 
     /// 返回运行态自动保存偏好设置。

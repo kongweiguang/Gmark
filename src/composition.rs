@@ -35,10 +35,8 @@ use gmark_plugin_markdown::{
 use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
-use gmark_workbench::workspace::{
-    WorkspacePathOpen, WorkspaceSidebarSlot, WorkspaceSidebarView, WorkspaceTrashPort,
-};
-use gmark_workbench::{NoticeLevel, PaneItemEventSink, PluginFactoryRegistry, Workbench};
+use gmark_workbench::workspace::{WorkspaceSidebarSlot, WorkspaceSidebarView, WorkspaceTrashPort};
+use gmark_workbench::{PaneItemEventSink, PluginFactoryRegistry, Workbench};
 use gpui::{
     App, AppContext as _, Entity, Global, WeakEntity, Window, WindowHandle, WindowId, WindowOptions,
 };
@@ -47,7 +45,6 @@ use crate::app::document_service::DocumentService;
 use crate::builtin_plugins::{
     BuiltinPluginOptions, build_builtin_factory_registry, builtin_plugin_registry,
 };
-use crate::i18n::I18nManager;
 use export_wiring::{build_export_command_handler, build_save_as_prompt_handler};
 use lifecycle_wiring::{
     WorkspaceMarkdownSnapshot, build_external_drop_handler, build_workspace_markdown_provider,
@@ -56,7 +53,8 @@ use lifecycle_wiring::{
 };
 use ports::{
     ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
-    build_chrome_slot, build_menu_bar, build_shell_action_callback, collect_quick_open_candidates,
+    build_chrome_slot, build_menu_bar, build_quick_open_view, build_shell_action_callback,
+    collect_quick_open_candidates,
 };
 use svg_source::SvgSwitchContext;
 use update_wiring::build_update_panel;
@@ -174,12 +172,11 @@ impl DesktopComposition {
         })
     }
 
-    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、防重入事件通道、SVG 共享租约双向切换与失败重试）。
-    pub(crate) fn media_hooks_for(
+    fn svg_switch_context_for(
         &self,
         workbench: WeakEntity<Workbench>,
         loading_policy: LoadingPolicy,
-    ) -> MediaHostHooks {
+    ) -> SvgSwitchContext {
         SvgSwitchContext {
             workbench: workbench.clone(),
             document_service: self.document_service.inner().clone(),
@@ -188,7 +185,16 @@ impl DesktopComposition {
             recovery_dir: self.recovery_dir.clone(),
             loading_policy,
         }
-        .build_media_hooks()
+    }
+
+    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、防重入事件通道、SVG 共享租约切换与失败重试）。
+    pub(crate) fn media_hooks_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> MediaHostHooks {
+        self.svg_switch_context_for(workbench, loading_policy)
+            .build_media_hooks()
     }
 
     /// 为直建或恢复 Markdown 视图构造带完整 `service`/`recovery_dir`/`event_sink`/`workspace_markdown_provider` 的打开选项。
@@ -340,9 +346,11 @@ impl DesktopComposition {
         let document_sidebar_open = Arc::new(AtomicBool::new(false));
         let window_id = window.window_handle().window_id();
 
+        let show_hidden = crate::preferences::EditorSettings::show_hidden_files(cx);
         let workspace_sidebar = cx.new(|cx| {
             let mut view = WorkspaceSidebarView::new(cx);
             view.set_open(false, cx);
+            view.set_show_hidden_files(show_hidden, cx);
             view.set_trash_port(self.trash_port());
             view.set_workbench(weak_wb.clone(), cx);
             view.set_on_open_folder(Arc::new(move |_window, cx| {
@@ -356,35 +364,13 @@ impl DesktopComposition {
             view
         });
         let workspace_slot = WorkspaceSidebarSlot::new(workspace_sidebar.clone(), cx);
-
-        let quick_open = cx.new(|cx| {
-            let mut view = QuickOpenView::new(weak_wb.clone(), window, cx);
-            let wb = weak_wb.clone();
-            let router = self.open_router();
-            view.set_on_open_file(Arc::new(move |path, entry_point, window, cx| {
-                let wb = wb.clone();
-                let router = Arc::clone(&router);
-                window.defer(cx, move |window, cx| {
-                    let _ = wb.update(cx, |this, cx| {
-                        if let Err(error) = this.open_path_via_router(
-                            WorkspacePathOpen::new(path.clone(), None, entry_point, loading_policy),
-                            router.as_ref(),
-                            window,
-                            cx,
-                        ) {
-                            eprintln!("quick-open failed for '{}': {error:#}", path.display());
-                            let title = cx
-                                .global::<I18nManager>()
-                                .strings()
-                                .open_failed_title
-                                .clone();
-                            this.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
-                        }
-                    });
-                });
-            }));
-            view
-        });
+        let quick_open = build_quick_open_view(
+            weak_wb.clone(),
+            self.open_router(),
+            loading_policy,
+            window,
+            cx,
+        );
 
         let shell_action = build_shell_action_callback(
             weak_wb.clone(),
@@ -400,7 +386,7 @@ impl DesktopComposition {
             view
         });
 
-        let menu_bar = build_menu_bar(weak_wb.clone(), shell_action, cx);
+        let menu_bar = build_menu_bar(weak_wb.clone(), Arc::clone(&shell_action), cx);
         let update_panel = build_update_panel(cx);
         let chrome_slot = build_chrome_slot(ChromeSlotInputs {
             workbench: weak_wb.clone(),
@@ -412,9 +398,14 @@ impl DesktopComposition {
             quick_open: quick_open.clone(),
         });
 
+        let svg_fallback = self
+            .svg_switch_context_for(weak_wb.clone(), loading_policy)
+            .build_view_mode_fallback_hook();
         workbench.update(cx, |wb, cx| {
             wb.set_workspace_slot(Box::new(workspace_slot), cx);
             wb.set_chrome_slot(Box::new(chrome_slot), cx);
+            wb.set_on_shell_action(shell_action);
+            wb.set_on_view_mode_fallback(svg_fallback);
             wb.set_on_save_as_request(build_save_as_prompt_handler(weak_wb.clone()));
             wb.set_on_export_request(build_export_command_handler(weak_wb.clone()));
             wb.set_on_external_drop(build_external_drop_handler(
@@ -465,18 +456,25 @@ impl DesktopComposition {
             .and_then(|registry| registry.windows.get(&window_id).cloned())
     }
 
+    /// 将最新 `show_hidden_files` 偏好同步到所有已打开窗口的工作区侧栏。
+    pub(crate) fn sync_show_hidden_files_to_all_windows(show_hidden: bool, cx: &mut App) {
+        let sidebars: Vec<_> = cx
+            .try_global::<WindowSlotsRegistry>()
+            .map(|r| r.windows.values().map(|s| s.workspace_sidebar.clone()).collect())
+            .unwrap_or_default();
+        for sidebar in sidebars {
+            let _ = sidebar.update(cx, |v, cx| v.set_show_hidden_files(show_hidden, cx));
+        }
+    }
+
     /// 打开指定窗口的真实 `CommandPaletteView` 浮层（经 `window.defer` 防重入，依据焦点项实时能力门禁）。
     pub(crate) fn open_command_palette_for_window(
         window_id: WindowId,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let Some(slots) = Self::window_slots(window_id, cx) else {
-            return false;
-        };
-        window.defer(cx, move |window, cx| {
-            let _ = slots.command_palette.update(cx, |p, cx| p.open(window, cx));
-        });
+        let Some(slots) = Self::window_slots(window_id, cx) else { return false };
+        window.defer(cx, move |w, cx| { let _ = slots.command_palette.update(cx, |p, cx| p.open(w, cx)); });
         true
     }
 
@@ -486,13 +484,11 @@ impl DesktopComposition {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let Some(slots) = Self::window_slots(window_id, cx) else {
-            return false;
-        };
+        let Some(slots) = Self::window_slots(window_id, cx) else { return false };
         let formats = Self::ensure(cx).formats().clone();
-        window.defer(cx, move |window, cx| {
+        window.defer(cx, move |w, cx| {
             let items = collect_quick_open_candidates(&slots.workspace_sidebar, &formats, cx);
-            let _ = slots.quick_open.update(cx, |v, cx| v.open_with_candidates(items, window, cx));
+            let _ = slots.quick_open.update(cx, |v, cx| v.open_with_candidates(items, w, cx));
         });
         true
     }
