@@ -267,6 +267,7 @@ impl MarkdownView {
             self.source_line_views.clear();
             self.source_line_subscriptions.clear();
             self.recompute_find_highlights(cx);
+            self.schedule_recovery_persist(cx);
             self.bump_accessibility_revision();
             cx.emit(MarkdownViewEvent::ContentChanged {
                 revision: revision.0,
@@ -338,6 +339,7 @@ impl MarkdownView {
             self.last_observed_revision = revision.0;
             self.rebuild_projection_from_document(cx);
             self.recompute_find_highlights(cx);
+            self.schedule_recovery_persist(cx);
             self.bump_accessibility_revision();
             cx.emit(MarkdownViewEvent::ContentChanged {
                 revision: revision.0,

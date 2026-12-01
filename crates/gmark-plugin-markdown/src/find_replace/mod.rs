@@ -59,11 +59,14 @@ impl MarkdownFindState {
     /// 创建绑定到当前窗格的查找与替换控制器状态。
     #[must_use]
     pub fn new(cx: &mut App) -> Self {
+        let ui = crate::i18n::markdown_strings(cx);
+        let query_placeholder = SharedString::from(ui.find_placeholder);
+        let replace_placeholder = SharedString::from(ui.replace_placeholder);
         let query_input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: SharedString::from("Find in document…"),
+                    placeholder: query_placeholder,
                     select_all_on_focus: true,
                     ..TextInputOptions::default()
                 },
@@ -73,7 +76,7 @@ impl MarkdownFindState {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: SharedString::from("Replace with…"),
+                    placeholder: replace_placeholder,
                     ..TextInputOptions::default()
                 },
             )
@@ -88,6 +91,23 @@ impl MarkdownFindState {
             active_index: 0,
             error: None,
         }
+    }
+
+    /// 同步当前界面语言到查找与替换输入框占位符，避免语言切换后残留旧语种提示。
+    pub fn sync_localized_placeholders(&self, cx: &mut App) {
+        let ui = crate::i18n::markdown_strings(cx);
+        let query_placeholder = SharedString::from(ui.find_placeholder);
+        let replace_placeholder = SharedString::from(ui.replace_placeholder);
+        self.query_input.update(cx, |input, cx| {
+            if input.options().placeholder != query_placeholder {
+                input.set_placeholder(query_placeholder, cx);
+            }
+        });
+        self.replace_input.update(cx, |input, cx| {
+            if input.options().placeholder != replace_placeholder {
+                input.set_placeholder(replace_placeholder, cx);
+            }
+        });
     }
 
     /// 返回查找框当前查询字符串。
@@ -149,7 +169,8 @@ impl MarkdownFindState {
             Err(message) => {
                 self.matches.clear();
                 self.active_index = 0;
-                self.error = Some(message.into());
+                let ui = crate::i18n::markdown_strings(cx);
+                self.error = Some(format!("{}{message}", ui.invalid_regex_prefix).into());
             }
         }
     }

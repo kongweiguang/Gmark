@@ -343,8 +343,15 @@ fn block_events_mermaid_and_table_axis_route_through_render_frame_to_workbench_o
             "Mermaid modal must dismiss prior table context menu"
         );
         assert!(
-            matches!(overlays.modal(), Some(ModalDialogState::Custom(m)) if m.kind.as_ref() == overlay_kind::DIAGRAM_OVERLAY),
-            "BlockEvent::RequestOpenMermaidOverlay must open Workbench DIAGRAM_OVERLAY modal"
+            matches!(
+                overlays.modal(),
+                Some(ModalDialogState::Custom(m))
+                    if m.kind.as_ref() == overlay_kind::MERMAID_SVG
+                        && m.detail.as_ref() != "mermaid"
+                        && (m.detail.contains(".svg") || m.detail.contains("<svg"))
+            ),
+            "BlockEvent::RequestOpenMermaidOverlay must open Workbench MERMAID_SVG modal with real SVG payload: {:?}",
+            overlays.modal()
         );
     });
 }

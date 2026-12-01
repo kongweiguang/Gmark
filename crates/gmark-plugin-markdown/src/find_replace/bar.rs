@@ -52,16 +52,20 @@ pub fn render_find_replace_bar(
 
     let theme = cx.global::<ThemeManager>().current_arc();
     let wb = &theme.colors.workbench;
+    let ui = crate::i18n::markdown_strings(cx);
     let visual_prefs = VisualPreferencesManager::resolved_in(cx);
     let panel_mat = wb.material(SurfaceKind::Elevated, visual_prefs);
     let input_mat = wb.material(SurfaceKind::Solid, visual_prefs);
 
-    let count_text: SharedString = if let Some(err) = &state.error {
-        err.clone()
+    let query_empty = state.query(cx).is_empty();
+    let count_text: Option<SharedString> = if let Some(err) = &state.error {
+        Some(err.clone())
+    } else if query_empty {
+        None
     } else if state.matches.is_empty() {
-        "No results".into()
+        Some(SharedString::from(ui.find_no_results))
     } else {
-        format!("{} / {}", state.active_index + 1, state.matches.len()).into()
+        Some(format!("{} / {}", state.active_index + 1, state.matches.len()).into())
     };
 
     let icon_btn = |id: &'static str, path: &'static str, active: bool| {
@@ -123,33 +127,31 @@ pub fn render_find_replace_bar(
                 .items_center()
                 .gap(px(4.0))
                 .child(
+                    // `TextInput` 自身已绘制统一边框与背景，外层仅保留 flex 占位，避免双层重影边框。
                     div()
                         .id("markdown-find-input-shell")
                         .flex_1()
                         .min_w(px(0.0))
-                        .h(px(28.0))
-                        .px(px(6.0))
                         .flex()
                         .items_center()
-                        .rounded(px(5.0))
-                        .bg(input_mat.background)
-                        .border(px(1.0))
-                        .border_color(input_mat.border)
                         .child(text_input_host(&state.query_input)),
                 )
-                .child(
-                    div()
-                        .w(px(76.0))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_size(px(11.0))
-                        .text_color(if state.error.is_some() {
-                            wb.danger
-                        } else {
-                            wb.text_tertiary
-                        })
-                        .child(count_text),
-                )
+                .when_some(count_text, |row, count_label| {
+                    row.child(
+                        div()
+                            .id("markdown-find-match-count")
+                            .w(px(76.0))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(11.0))
+                            .text_color(if state.error.is_some() {
+                                wb.danger
+                            } else {
+                                wb.text_tertiary
+                            })
+                            .child(count_label),
+                    )
+                })
                 .child(
                     icon_btn(
                         "markdown-find-case",
@@ -187,7 +189,9 @@ pub fn render_find_replace_bar(
     if state.replace_visible {
         let on_replace_one = callbacks.on_replace_one;
         let on_replace_all = callbacks.on_replace_all;
-        let action_btn = |id: &'static str, label: &'static str| {
+        let replace_one_label = SharedString::from(ui.replace_one);
+        let replace_all_label = SharedString::from(ui.replace_all);
+        let action_btn = |id: &'static str, label: SharedString| {
             let mut btn = div()
                 .id(id)
                 .h(px(26.0))
@@ -224,29 +228,27 @@ pub fn render_find_replace_bar(
                         .id("markdown-replace-input-shell")
                         .flex_1()
                         .min_w(px(0.0))
-                        .h(px(28.0))
-                        .px(px(6.0))
                         .flex()
                         .items_center()
-                        .rounded(px(5.0))
-                        .bg(input_mat.background)
-                        .border(px(1.0))
-                        .border_color(input_mat.border)
                         .child(text_input_host(&state.replace_input)),
                 )
-                .child(action_btn("markdown-replace-one", "Replace").on_click(
-                    move |_, window, cx| {
-                        if !read_only {
-                            on_replace_one(window, cx);
-                        }
-                    },
-                ))
                 .child(
-                    action_btn("markdown-replace-all", "All").on_click(move |_, window, cx| {
-                        if !read_only {
-                            on_replace_all(window, cx);
-                        }
-                    }),
+                    action_btn("markdown-replace-one", replace_one_label).on_click(
+                        move |_, window, cx| {
+                            if !read_only {
+                                on_replace_one(window, cx);
+                            }
+                        },
+                    ),
+                )
+                .child(
+                    action_btn("markdown-replace-all", replace_all_label).on_click(
+                        move |_, window, cx| {
+                            if !read_only {
+                                on_replace_all(window, cx);
+                            }
+                        },
+                    ),
                 ),
         );
     }

@@ -9,6 +9,13 @@ use crate::render::latex::{
     fit_inline_math_display_size, inline_math_font_size, render_inline_math_svg,
 };
 
+#[derive(Clone, Copy)]
+struct InlineRunRenderCtx<'a> {
+    theme: &'a Theme,
+    style: InlineTextStyle,
+    find_matches: &'a [(std::ops::Range<usize>, bool)],
+}
+
 impl Block {
     pub(super) fn render_text_or_mixed_inline_visuals(
         &self,
@@ -105,13 +112,23 @@ impl Block {
     ) -> Vec<AnyElement> {
         let cache = tree.render_cache();
         let text = cache.visible_text();
+        let find_matches: &[(std::ops::Range<usize>, bool)] =
+            if std::ptr::eq(tree, &self.record.title) {
+                &self.find_match_ranges
+            } else {
+                &[]
+            };
         let mut children = Vec::new();
         let mut cursor = 0usize;
 
-        let style = InlineTextStyle {
-            base_color,
-            font_size,
-            font_weight,
+        let run_ctx = InlineRunRenderCtx {
+            theme,
+            style: InlineTextStyle {
+                base_color,
+                font_size,
+                font_weight,
+            },
+            find_matches,
         };
         for span in cache.spans() {
             if cursor < span.range.start {
@@ -125,22 +142,25 @@ impl Block {
                 };
                 children.extend(self.render_inline_text_word_segments(
                     &text[cursor..span.range.start],
+                    cursor,
                     &fallback_span,
-                    theme,
-                    style,
+                    run_ctx,
                     cx,
                 ));
             }
 
             let span_text = &text[span.range.clone()];
             if let Some(math) = span.math.as_ref() {
-                children.push(
-                    self.render_inline_math_segment(math, span, theme, base_color, font_size, cx),
-                );
+                let highlight = inline_range_find_highlight(&span.range, find_matches);
+                children.push(self.render_inline_math_segment(math, span, highlight, run_ctx, cx));
             } else {
-                children.extend(
-                    self.render_inline_text_word_segments(span_text, span, theme, style, cx),
-                );
+                children.extend(self.render_inline_text_word_segments(
+                    span_text,
+                    span.range.start,
+                    span,
+                    run_ctx,
+                    cx,
+                ));
             }
             cursor = span.range.end;
         }
@@ -156,9 +176,9 @@ impl Block {
             };
             children.extend(self.render_inline_text_word_segments(
                 &text[cursor..],
+                cursor,
                 &fallback_span,
-                theme,
-                style,
+                run_ctx,
                 cx,
             ));
         }
@@ -166,19 +186,14 @@ impl Block {
         children
     }
 
-    /// Split a styled text run into wrap-friendly word segments. The mixed
-    /// inline-visual layout is a `flex_wrap` row, so a long run rendered as one
-    /// element wraps internally and claims the full row width, pushing the next
-    /// item (inline math, a script, ...) onto its own line. Emitting one element
-    /// per whitespace-delimited word lets the row break between words and keeps
-    /// adjacent visuals on the same visual line. Inline code and background
-    /// highlights stay a single element so their pill/background is continuous.
-    pub(super) fn render_inline_text_word_segments(
+    /// Split a styled text run into wrap-friendly word segments and intersect each chunk
+    /// with `find_matches` so unfocused mixed-inline blocks still paint find highlights.
+    fn render_inline_text_word_segments(
         &self,
         text: &str,
+        base_offset: usize,
         span: &crate::markdown::inline::InlineSpan,
-        theme: &Theme,
-        style: InlineTextStyle,
+        run_ctx: InlineRunRenderCtx<'_>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let has_background = span.style.highlight
@@ -186,18 +201,31 @@ impl Block {
                 .html_style
                 .is_some_and(|style| style.background_color.is_some());
         let mut segments = Vec::new();
+        let mut chunk_offset = base_offset;
         for word in inline_word_chunks(text, span.style.code, has_background) {
-            segments.push(self.render_inline_text_segment(word, span, theme, style, cx));
+            for piece in split_inline_text_for_find_matches(word, chunk_offset, run_ctx.find_matches)
+            {
+                segments.push(self.render_inline_text_segment(
+                    piece.text,
+                    span,
+                    piece.highlight,
+                    run_ctx.theme,
+                    run_ctx.style,
+                    cx,
+                ));
+            }
+            chunk_offset = chunk_offset.saturating_add(word.len());
         }
         segments
     }
 
-    /// 渲染混合行内视觉段落中的单个样式片段，确保删除线、斜体、高亮、行内代码、
+    /// 渲染混合行内视觉段落中的单个样式片段，确保查找高亮、删除线、斜体、高亮、行内代码、
     /// 已完成任务项删除线与脚注上标跳转在混合行内路径下与 `BlockTextElement` 保持一致。
     pub(super) fn render_inline_text_segment(
         &self,
         text: &str,
         span: &crate::markdown::inline::InlineSpan,
+        find_highlight: MixedInlineFindHighlight,
         theme: &Theme,
         style: InlineTextStyle,
         cx: &mut Context<Self>,
@@ -284,6 +312,25 @@ impl Block {
                 .px(px(2.0))
                 .bg(html_css_color_to_hsla(background, color));
         }
+        match find_highlight {
+            MixedInlineFindHighlight::None => {}
+            MixedInlineFindHighlight::Match => {
+                element = element
+                    .debug_selector(|| "mixed-inline-find-match".to_owned())
+                    .rounded(px(2.0))
+                    .bg(theme.colors.find_match_bg);
+            }
+            MixedInlineFindHighlight::ActiveMatch => {
+                let mut active_border = theme.colors.find_match_active_bg;
+                active_border.a = (active_border.a * 1.9).clamp(0.65, 0.92);
+                element = element
+                    .debug_selector(|| "mixed-inline-find-match-active".to_owned())
+                    .rounded(px(2.5))
+                    .border(px(1.0))
+                    .border_color(active_border)
+                    .bg(theme.colors.find_match_active_bg);
+            }
+        }
 
         // This run renders as plain (non-interactive) text, so a link inside a
         // mixed inline-visual block (alongside math or a script) would otherwise
@@ -341,15 +388,17 @@ impl Block {
         element.into_any_element()
     }
 
-    pub(super) fn render_inline_math_segment(
+    fn render_inline_math_segment(
         &self,
         math: &crate::markdown::inline::InlineMath,
         span: &crate::markdown::inline::InlineSpan,
-        theme: &Theme,
-        base_color: Hsla,
-        font_size: f32,
+        find_highlight: MixedInlineFindHighlight,
+        run_ctx: InlineRunRenderCtx<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = run_ctx.theme;
+        let base_color = run_ctx.style.base_color;
+        let font_size = run_ctx.style.font_size;
         let mut color = base_color;
         if let Some(style) = span.html_style
             && let Some(html_color) = style.color
@@ -382,6 +431,7 @@ impl Block {
             Err(_) => self.render_inline_text_segment(
                 &math.source,
                 span,
+                find_highlight,
                 theme,
                 InlineTextStyle {
                     base_color,
@@ -394,7 +444,7 @@ impl Block {
         let block = cx.entity().downgrade();
         let source = math.source.clone();
         let range = span.range.clone();
-        div()
+        let mut container = div()
             .id(ElementId::Name(
                 format!("inline-math-{}-{}", self.record.id, range.start).into(),
             ))
@@ -404,8 +454,22 @@ impl Block {
                 let _ = block.update(cx, |block, cx| {
                     block.begin_inline_math_edit(&source, range.clone(), window, cx);
                 });
-            })
-            .child(rendered)
-            .into_any_element()
+            });
+        match find_highlight {
+            MixedInlineFindHighlight::None => {}
+            MixedInlineFindHighlight::Match => {
+                container = container.rounded(px(2.0)).bg(theme.colors.find_match_bg);
+            }
+            MixedInlineFindHighlight::ActiveMatch => {
+                let mut active_border = theme.colors.find_match_active_bg;
+                active_border.a = (active_border.a * 1.9).clamp(0.65, 0.92);
+                container = container
+                    .rounded(px(2.5))
+                    .border(px(1.0))
+                    .border_color(active_border)
+                    .bg(theme.colors.find_match_active_bg);
+            }
+        }
+        container.child(rendered).into_any_element()
     }
 }

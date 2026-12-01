@@ -26,7 +26,10 @@ pub mod overlay_kind {
     pub const TABLE_INSERT: &str = "table_insert";
     pub const TABLE_FRAGMENT_MERGE: &str = "table_fragment_merge";
     pub const DIAGRAM_OVERLAY: &str = "diagram_overlay";
+    pub const MERMAID_SVG: &str = "mermaid_svg";
     pub const RESOURCE_TITLE: &str = "resource_title";
+    pub const EXTERNAL_CONFLICT: &str = "external_conflict";
+    pub const ENCODING_CONVERSION: &str = "encoding_conversion";
 }
 
 /// 单个 Markdown 窗格实例的独立视图模式。

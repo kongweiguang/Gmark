@@ -366,6 +366,7 @@ mod html_nodes;
 mod html_surface;
 #[cfg(feature = "native-html-render")]
 mod html_text_flow;
+mod inline_find;
 mod inline_media;
 mod inline_runs;
 mod math;
@@ -409,6 +410,10 @@ pub(super) struct ImageBoxLayout {
 pub use helpers::rendered_content_inset;
 use helpers::*;
 pub use html_media::natural_image_frame_width_px;
+pub use inline_find::{
+    MixedInlineFindHighlight, MixedInlineTextPiece, inline_range_find_highlight,
+    split_inline_text_for_find_matches,
+};
 pub use math::{
     MathPalettePlacement, math_caret_scroll_offset, math_palette_placement, math_palette_radius,
 };

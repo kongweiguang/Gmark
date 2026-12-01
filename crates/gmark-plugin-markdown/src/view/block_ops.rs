@@ -1,0 +1,448 @@
+// @author kongweiguang
+
+//! `MarkdownView` 块树结构编辑、跨块导航、表格跨格移动与跨块选区替换操作。
+//!
+//! 职责单一：承接来自 `block_events.rs` 的结构变更与焦点迁移请求，统一维护
+//! `DocumentTree` 不变量、`pending_focus_block` 延迟聚焦以及共享文档最小差分提交。
+
+use gpui::{AppContext as _, Context, Entity, EntityId, px};
+
+use crate::blocks::{Block, BlockDropPlacement, BlockKind, BlockRecord};
+use crate::markdown::inline::InlineTextTree;
+
+use super::MarkdownView;
+
+impl MarkdownView {
+    /// 登记下一渲染帧需要接管键盘焦点的目标块（`BlockEvent` 回调中无 `&mut Window`）。
+    pub(super) fn focus_block_on_next_frame(
+        &mut self,
+        target_id: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_block_id = Some(target_id);
+        self.pending_focus_block = Some(target_id);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 跨可见块上下导航（`RequestFocusPrev` / `RequestFocusNext` / `RequestBlockUp` / `RequestBlockDown`）。
+    pub(super) fn focus_adjacent_block(
+        &mut self,
+        entity_id: EntityId,
+        forward: bool,
+        preferred_x: Option<f32>,
+        jump_to_start: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let visible = self.visible_blocks_after_folds(cx);
+        let Some(index) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == entity_id)
+        else {
+            return;
+        };
+        let target_index = if forward {
+            index.checked_add(1).filter(|&next| next < visible.len())
+        } else {
+            index.checked_sub(1)
+        };
+        let Some(target_index) = target_index else {
+            return;
+        };
+        let target = visible[target_index].entity.clone();
+        let target_id = target.entity_id();
+        let px_x = preferred_x.map(px);
+        target.update(cx, |blk, cx| {
+            let offset = if jump_to_start {
+                0
+            } else {
+                blk.entry_offset_for_vertical_focus(!forward, px_x)
+            };
+            blk.move_to_with_preferred_x(offset, px_x, cx);
+        });
+        self.focus_block_on_next_frame(target_id, cx);
+    }
+
+    /// 退格将当前块正文合并到前一个可编辑可见块末尾，并提升被合并块的子节点避免内容丢失。
+    pub(super) fn merge_block_into_previous(
+        &mut self,
+        entity_id: EntityId,
+        content: InlineTextTree,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let Some(visible_index) = self.tree.visible_index_for_entity_id(entity_id) else {
+            return;
+        };
+        let Some(prev_index) = visible_index.checked_sub(1) else {
+            return;
+        };
+        let Some(prev_entity) = self
+            .tree
+            .visible_blocks()
+            .get(prev_index)
+            .map(|item| item.entity.clone())
+        else {
+            return;
+        };
+        let prev_kind = prev_entity.read(cx).kind();
+        if matches!(
+            prev_kind,
+            BlockKind::Table
+                | BlockKind::Separator
+                | BlockKind::MathBlock
+                | BlockKind::MermaidBlock
+                | BlockKind::HtmlBlock
+                | BlockKind::Comment
+        ) {
+            return;
+        }
+
+        let Some((removed, location)) = self.tree.remove_block_by_id_raw(entity_id, cx) else {
+            return;
+        };
+        let hoisted_children = crate::tree::DocumentTree::take_children(&removed, cx);
+        if !hoisted_children.is_empty() {
+            self.tree
+                .insert_blocks_at_raw(location.parent, location.index, hoisted_children, cx);
+        }
+
+        let merge_caret = prev_entity.update(cx, |prev, cx| {
+            let caret = prev.record.title.visible_text().len();
+            prev.record.title.append_tree(content);
+            prev.sync_render_cache();
+            prev.move_to_with_preferred_x(caret, None, cx);
+            caret
+        });
+        let _ = merge_caret;
+        let prev_id = prev_entity.entity_id();
+        self.tree.rebuild_metadata_and_snapshot(cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(prev_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 列表项缩进：若前一个同级兄弟允许容纳子块，则将当前块移为其末尾子节点。
+    pub(super) fn indent_block(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let Some(prev_sibling) = self.tree.previous_sibling(entity_id, cx) else {
+            return;
+        };
+        if !prev_sibling.read(cx).kind().supports_children() {
+            return;
+        }
+        let Some((removed, _)) = self.tree.remove_block_by_id_raw(entity_id, cx) else {
+            return;
+        };
+        let child_index = prev_sibling.read(cx).children.len();
+        self.tree
+            .insert_blocks_at_raw(Some(prev_sibling), child_index, vec![removed], cx);
+        self.tree.rebuild_metadata_and_snapshot(cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(entity_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 列表项反缩进：将嵌套块提升到父块所在层级的紧邻后方，并妥善携带后续同级兄弟。
+    pub(super) fn outdent_block(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let Some(location) = self.tree.find_block_location(entity_id) else {
+            return;
+        };
+        let Some(parent) = location.parent.clone() else {
+            return;
+        };
+        let Some(parent_location) = self.tree.find_block_location(parent.entity_id()) else {
+            return;
+        };
+        let Some((removed, _)) = self.tree.remove_block_by_id_raw(entity_id, cx) else {
+            return;
+        };
+        let trailing_siblings: Vec<Entity<Block>> = parent.update(cx, |parent_blk, _| {
+            if location.index < parent_blk.children.len() {
+                parent_blk.children.split_off(location.index)
+            } else {
+                Vec::new()
+            }
+        });
+        if !trailing_siblings.is_empty() {
+            if removed.read(cx).kind().supports_children() {
+                removed.update(cx, |blk, _| {
+                    blk.children.extend(trailing_siblings);
+                });
+            } else {
+                let mut to_insert = vec![removed.clone()];
+                to_insert.extend(trailing_siblings);
+                self.tree.insert_blocks_at_raw(
+                    parent_location.parent,
+                    parent_location.index + 1,
+                    to_insert,
+                    cx,
+                );
+                self.tree.rebuild_metadata_and_snapshot(cx);
+                self.resubscribe_blocks(cx);
+                self.focus_block_on_next_frame(entity_id, cx);
+                self.commit_tree_to_shared_document(cx);
+                return;
+            }
+        }
+        self.tree.insert_blocks_at_raw(
+            parent_location.parent,
+            parent_location.index + 1,
+            vec![removed],
+            cx,
+        );
+        self.tree.rebuild_metadata_and_snapshot(cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(entity_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 嵌套列表项退格降级为同深度子段落，保留层级归属仅去除列表标记。
+    pub(super) fn downgrade_nested_list_item(
+        &mut self,
+        entity_id: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let Some(block) = self.tree.block_entity_by_id(entity_id) else {
+            return;
+        };
+        block.update(cx, |blk, cx| {
+            blk.record.kind = BlockKind::Paragraph;
+            blk.record.raw_fallback = None;
+            blk.sync_edit_mode_from_kind();
+            blk.sync_render_cache();
+            cx.notify();
+        });
+        self.tree.rebuild_metadata_and_snapshot(cx);
+        self.focus_block_on_next_frame(entity_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 拖拽重排块位置（防止将父块拖入自身子树形成环）。
+    pub(super) fn move_block_relative(
+        &mut self,
+        source_id: EntityId,
+        target_id: EntityId,
+        placement: BlockDropPlacement,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_rendered_read_only() || source_id == target_id {
+            return;
+        }
+        if self.is_ancestor_of(source_id, target_id) {
+            return;
+        }
+        let Some((source_block, _)) = self.tree.remove_block_by_id_raw(source_id, cx) else {
+            return;
+        };
+        self.tree.rebuild_metadata_and_snapshot(cx);
+        let Some(target_loc) = self.tree.find_block_location(target_id) else {
+            // 若目标消失则安全插回文档末尾，防止丢失块内容。
+            let fallback_idx = self.tree.root_count();
+            self.tree
+                .insert_blocks_at(None, fallback_idx, vec![source_block], cx);
+            self.resubscribe_blocks(cx);
+            self.commit_tree_to_shared_document(cx);
+            return;
+        };
+        let insert_idx = match placement {
+            BlockDropPlacement::Before => target_loc.index,
+            BlockDropPlacement::After => target_loc.index + 1,
+        };
+        self.tree
+            .insert_blocks_at(target_loc.parent, insert_idx, vec![source_block], cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(source_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 在 Callout 标题按回车：确保存在首个正文段落子块并将焦点移入正文。
+    pub(super) fn enter_callout_body(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let Some(callout) = self.tree.block_entity_by_id(entity_id) else {
+            return;
+        };
+        let existing_first = callout.read(cx).children.first().cloned();
+        let target_id = if let Some(first) = existing_first {
+            first.entity_id()
+        } else {
+            let body = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("")));
+            let body_id = body.entity_id();
+            self.tree
+                .insert_blocks_at(Some(callout), 0, vec![body], cx);
+            self.resubscribe_blocks(cx);
+            self.commit_tree_to_shared_document(cx);
+            body_id
+        };
+        self.focus_block_on_next_frame(target_id, cx);
+    }
+
+    /// 引用组回车跳出：在当前引用容器之后插入新的普通段落并聚焦。
+    pub(super) fn insert_quote_break(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let anchor_id = self
+            .find_enclosing_container(entity_id, |kind| kind == BlockKind::Quote, cx)
+            .unwrap_or(entity_id);
+        let Some(location) = self.tree.find_block_location(anchor_id) else {
+            return;
+        };
+        let paragraph = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("")));
+        let new_id = paragraph.entity_id();
+        self.tree
+            .insert_blocks_at(location.parent, location.index + 1, vec![paragraph], cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(new_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 跳出当前 Callout 容器，在其紧邻下方创建并聚焦普通段落。
+    pub(super) fn insert_callout_break(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let anchor_id = self
+            .find_enclosing_container(entity_id, |kind| kind.is_callout(), cx)
+            .unwrap_or(entity_id);
+        let Some(location) = self.tree.find_block_location(anchor_id) else {
+            return;
+        };
+        let paragraph = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("")));
+        let new_id = paragraph.entity_id();
+        self.tree
+            .insert_blocks_at(location.parent, location.index + 1, vec![paragraph], cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(new_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 用新文本替换当前跨块选区，收拢中间块并将光标落在新插入文本末尾。
+    pub(super) fn replace_cross_block_selection(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let Some(selection) = self.cross_block_selection.take() else {
+            return;
+        };
+        let visible = self.visible_blocks_after_folds(cx);
+        let Some(anchor_idx) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == selection.anchor_block)
+        else {
+            return;
+        };
+        let Some(head_idx) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == selection.head_block)
+        else {
+            return;
+        };
+        let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
+            (
+                anchor_idx,
+                selection.anchor_offset,
+                head_idx,
+                selection.head_offset,
+            )
+        } else {
+            (
+                head_idx,
+                selection.head_offset,
+                anchor_idx,
+                selection.anchor_offset,
+            )
+        };
+        let start_block = visible[start_idx].entity.clone();
+        let end_block = visible[end_idx].entity.clone();
+        let start_text = start_block.read(cx).display_text().to_owned();
+        let end_text = end_block.read(cx).display_text().to_owned();
+        let prefix = safe_prefix(&start_text, start_off);
+        let suffix = safe_suffix(&end_text, end_off);
+        let merged = format!("{prefix}{text}{suffix}");
+        let caret = prefix.len().saturating_add(text.len());
+
+        start_block.update(cx, |blk, cx| {
+            blk.record.set_title(InlineTextTree::from_markdown(&merged));
+            blk.sync_render_cache();
+            blk.move_to_with_preferred_x(caret, None, cx);
+        });
+
+        // 从后向前移除被跨块选区完全覆盖的后续块，避免索引失效。
+        for item in visible[start_idx + 1..=end_idx].iter().rev() {
+            let id = item.entity.entity_id();
+            let _ = self.tree.remove_block_by_id_raw(id, cx);
+        }
+        let start_id = start_block.entity_id();
+        self.tree.rebuild_metadata_and_snapshot(cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(start_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    fn is_ancestor_of(&self, candidate_ancestor: EntityId, mut node: EntityId) -> bool {
+        while let Some(loc) = self.tree.find_block_location(node) {
+            let Some(parent) = loc.parent else {
+                return false;
+            };
+            let parent_id = parent.entity_id();
+            if parent_id == candidate_ancestor {
+                return true;
+            }
+            node = parent_id;
+        }
+        false
+    }
+
+    fn find_enclosing_container(
+        &self,
+        mut node: EntityId,
+        predicate: impl Fn(BlockKind) -> bool,
+        cx: &Context<Self>,
+    ) -> Option<EntityId> {
+        let mut matched = None;
+        loop {
+            if let Some(entity) = self.tree.block_entity_by_id(node)
+                && predicate(entity.read(cx).kind())
+            {
+                matched = Some(node);
+            }
+            let Some(loc) = self.tree.find_block_location(node) else {
+                break;
+            };
+            let Some(parent) = loc.parent else {
+                break;
+            };
+            node = parent.entity_id();
+        }
+        matched
+    }
+}
+
+fn safe_prefix(text: &str, byte_offset: usize) -> &str {
+    let mut end = byte_offset.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+fn safe_suffix(text: &str, byte_offset: usize) -> &str {
+    let mut start = byte_offset.min(text.len());
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}

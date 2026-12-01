@@ -95,7 +95,7 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     }
 
     fn title(&self, cx: &App) -> SharedString {
-        self.view.read(cx).title()
+        self.view.read(cx).localized_title(cx)
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
@@ -203,7 +203,7 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     }
 
     fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.view.read(cx).toolbar_contribution()
+        self.view.read(cx).localized_toolbar_contribution(cx)
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

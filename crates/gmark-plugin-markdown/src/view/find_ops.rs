@@ -3,12 +3,12 @@
 //! `MarkdownView` 查找替换操作、Go-To-Line 跳转、大纲导航历史与 GFM 表格插入。
 
 use gmark_document_core::{SourceAffinity, SourceSelection};
-use gpui::{Context, Focusable as _, Window};
+use gpui::{App, Context, Focusable as _, SharedString, Window};
 
 use crate::find_replace::{MarkdownFindOptions, apply_replace_all, apply_replace_single};
 
 use super::mode::MarkdownNavigationEntry;
-use super::{MarkdownView, MarkdownViewEvent};
+use super::{CrossBlockSelection, MarkdownView, MarkdownViewEvent};
 
 const MAX_NAVIGATION_HISTORY: usize = 32;
 
@@ -16,6 +16,7 @@ impl MarkdownView {
     /// 打开查找栏（可选展开替换行，只读态下自动抑制替换行）并将焦点置于查找 `TextInput`。
     pub fn open_find(&mut self, with_replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to_visible = false;
+        self.find_state.sync_localized_placeholders(cx);
         self.find_state
             .open(with_replace && !self.is_editing_blocked());
         if self.is_editing_blocked() {
@@ -105,6 +106,12 @@ impl MarkdownView {
     pub fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_state.close();
         self.go_to_visible = true;
+        let placeholder = SharedString::from(crate::i18n::markdown_strings(cx).go_to_line_placeholder);
+        self.go_to_input.update(cx, |input, cx| {
+            if input.options().placeholder != placeholder {
+                input.set_placeholder(placeholder, cx);
+            }
+        });
         let focus = self.go_to_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         self.bump_accessibility_revision();
@@ -202,6 +209,7 @@ impl MarkdownView {
         self.source_line_subscriptions.clear();
         self.rebuild_projection_from_document(cx);
         self.recompute_find_highlights(cx);
+        self.schedule_recovery_persist(cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::ContentChanged {
             revision: revision.0,
@@ -209,6 +217,102 @@ impl MarkdownView {
         });
         cx.notify();
         true
+    }
+
+    /// 返回完整 Markdown 规范源码快照，供桌面宿主导出 HTML / PDF / PNG 直接读取。
+    #[must_use]
+    pub fn markdown_source_snapshot(&self, _cx: &App) -> String {
+        self.document.text()
+    }
+
+    /// 返回当前选中范围对应的 Markdown 片段（支持单块选区、跨块选区与源码选区），供导出选区使用。
+    #[must_use]
+    pub fn selected_markdown_snapshot(&self, cx: &App) -> Option<String> {
+        if let Some(cross) = &self.cross_block_selection {
+            let selected = self.collect_cross_block_selected_markdown(cross, cx);
+            if !selected.is_empty() {
+                return Some(selected);
+            }
+        }
+        if let Some(active_id) = self.active_block_id
+            && let Some(block) = self.tree.block_entity_by_id(active_id)
+        {
+            let blk = block.read(cx);
+            let range = blk.selected_range.clone();
+            if !range.is_empty() {
+                let text = blk.display_text();
+                let start = range.start.min(text.len());
+                let end = range.end.min(text.len()).max(start);
+                if text.is_char_boundary(start) && text.is_char_boundary(end) && end > start {
+                    return Some(text[start..end].to_owned());
+                }
+            }
+        }
+        let source_range = self.document.selection().range();
+        if source_range.end > source_range.start {
+            let full = self.document.text();
+            let start = (source_range.start as usize).min(full.len());
+            let end = (source_range.end as usize).min(full.len()).max(start);
+            if full.is_char_boundary(start) && full.is_char_boundary(end) && end > start {
+                return Some(full[start..end].to_owned());
+            }
+        }
+        None
+    }
+
+    fn collect_cross_block_selected_markdown(
+        &self,
+        selection: &CrossBlockSelection,
+        cx: &App,
+    ) -> String {
+        let visible = self.visible_blocks_after_folds(cx);
+        let Some(anchor_idx) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == selection.anchor_block)
+        else {
+            return String::new();
+        };
+        let Some(head_idx) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == selection.head_block)
+        else {
+            return String::new();
+        };
+        let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
+            (
+                anchor_idx,
+                selection.anchor_offset,
+                head_idx,
+                selection.head_offset,
+            )
+        } else {
+            (
+                head_idx,
+                selection.head_offset,
+                anchor_idx,
+                selection.anchor_offset,
+            )
+        };
+        let mut parts = Vec::new();
+        for (idx, item) in visible
+            .iter()
+            .enumerate()
+            .skip(start_idx)
+            .take(end_idx - start_idx + 1)
+        {
+            let text = item.entity.read(cx).display_text().to_owned();
+            let slice = if idx == start_idx && idx == end_idx {
+                safe_utf8_slice(&text, start_off, end_off)
+            } else if idx == start_idx {
+                safe_utf8_slice(&text, start_off, text.len())
+            } else if idx == end_idx {
+                safe_utf8_slice(&text, 0, end_off)
+            } else {
+                text.as_str()
+            };
+            parts.push(slice.to_owned());
+        }
+        parts.join("\n")
     }
 
     fn push_back_history(&mut self, entry: MarkdownNavigationEntry) {
@@ -219,4 +323,16 @@ impl MarkdownView {
         }
         self.forward_history.clear();
     }
+}
+
+fn safe_utf8_slice(text: &str, start: usize, end: usize) -> &str {
+    let mut s = start.min(text.len());
+    while s > 0 && !text.is_char_boundary(s) {
+        s -= 1;
+    }
+    let mut e = end.min(text.len()).max(s);
+    while e < text.len() && !text.is_char_boundary(e) {
+        e += 1;
+    }
+    &text[s..e]
 }

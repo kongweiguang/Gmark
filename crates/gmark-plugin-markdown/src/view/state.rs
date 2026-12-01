@@ -8,7 +8,7 @@ use gmark_document_core::{DocumentCapabilities, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_workbench::{
     DetachGuard, DocumentCommand, OutlineContribution, OutlineEntryContribution,
-    StatusBarContribution, StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
+    StatusBarContribution, ToolbarContribution, ToolbarItemContribution,
 };
 use gpui::{App, Context, EntityId, SharedString};
 
@@ -49,6 +49,20 @@ impl MarkdownView {
             .and_then(|path| path.file_name())
             .map(|name| SharedString::from(name.to_string_lossy().into_owned()))
             .unwrap_or_else(|| SharedString::from("Untitled.md"))
+    }
+
+    /// 返回按当前界面语言本地化的文档展示标题（未命名文档随中英文切换）。
+    #[must_use]
+    pub fn localized_title(&self, cx: &App) -> SharedString {
+        if let Some(name) = self
+            .file_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| SharedString::from(name.to_string_lossy().into_owned()))
+        {
+            return name;
+        }
+        SharedString::from(crate::i18n::markdown_strings(cx).untitled_document)
     }
 
     /// 返回是否存在未落盘修改。
@@ -319,16 +333,8 @@ impl MarkdownView {
             .then_some((selection_range.end - selection_range.start) as usize);
         let text = self.document.text();
         let word_count = count_words(&text);
-        let mut custom_segments = Vec::new();
-        if self.document.lease_count() > 1 {
-            custom_segments.push(StatusBarSegment {
-                id: SharedString::from("markdown.shared"),
-                label: SharedString::from(format!("Shared ({})", self.document.lease_count())),
-                tooltip: Some(SharedString::from(
-                    "Multiple panes share this live Markdown document",
-                )),
-            });
-        }
+        // `Workbench` 状态栏左侧已展示本地化的“共享文档 · N 个视图”，右侧不再重复输出英文 `Shared (N)`。
+        let custom_segments = Vec::new();
         StatusBarContribution {
             mode_label: Some(SharedString::from(self.view_mode.status_label())),
             cursor_line: Some(line),
@@ -370,6 +376,60 @@ impl MarkdownView {
             })
             .collect();
         ToolbarContribution { items }
+    }
+
+    /// 生成按当前界面语言本地化的顶部局部工具栏贡献。
+    #[must_use]
+    pub fn localized_toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
+        let ui = crate::i18n::markdown_strings(cx);
+        let modes = [
+            (MarkdownViewMode::Live, "markdown.mode.live", ui.mode_live),
+            (
+                MarkdownViewMode::Source,
+                "markdown.mode.source",
+                ui.mode_source,
+            ),
+            (
+                MarkdownViewMode::Split,
+                "markdown.mode.split",
+                ui.mode_split,
+            ),
+            (
+                MarkdownViewMode::Preview,
+                "markdown.mode.preview",
+                ui.mode_preview,
+            ),
+        ];
+        let items = modes
+            .into_iter()
+            .map(|(mode, id, label)| ToolbarItemContribution {
+                id: SharedString::from(id),
+                label: SharedString::from(label),
+                icon: None,
+                command: DocumentCommand::SetViewMode(mode.as_session_str().to_owned()),
+                active: self.view_mode == mode,
+                disabled: false,
+            })
+            .collect();
+        ToolbarContribution { items }
+    }
+
+    /// 返回专注模式是否开启。
+    #[must_use]
+    pub const fn is_focus_mode(&self) -> bool {
+        self.focus_mode
+    }
+
+    /// 返回打字机模式是否开启。
+    #[must_use]
+    pub const fn is_typewriter_mode(&self) -> bool {
+        self.typewriter_mode
+    }
+
+    /// 返回文档大纲请求可见态。
+    #[must_use]
+    pub const fn is_outline_visible(&self) -> bool {
+        self.outline_visible
     }
 
     /// 由 `DocumentTree` 标题投影生成文档大纲，支持 `JumpToOutline` 精准跳转。

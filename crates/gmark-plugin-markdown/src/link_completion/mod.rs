@@ -46,6 +46,17 @@ impl WorkspaceLinkCompletionState {
     /// 将当前补全会话转换为 `OverlayRequest::OpenContextMenu`，由 `Workbench` 唯一 `OverlayStack` 展示。
     #[must_use]
     pub fn to_overlay_request(&self, anchor_x: f32, anchor_y: f32) -> OverlayRequest {
+        self.to_localized_overlay_request(anchor_x, anchor_y, false)
+    }
+
+    /// 按当前界面语言生成工作区链接补全菜单载荷（中文为“工作区链接”，英文为 `Workspace Links`）。
+    #[must_use]
+    pub fn to_localized_overlay_request(
+        &self,
+        anchor_x: f32,
+        anchor_y: f32,
+        chinese: bool,
+    ) -> OverlayRequest {
         let items = self
             .candidates
             .iter()
@@ -71,8 +82,13 @@ impl WorkspaceLinkCompletionState {
                 }
             })
             .collect();
+        let title = if chinese {
+            "工作区链接"
+        } else {
+            "Workspace Links"
+        };
         OverlayRequest::OpenContextMenu {
-            title: Some(SharedString::from("Workspace Links")),
+            title: Some(SharedString::from(title)),
             anchor_x,
             anchor_y,
             items,
