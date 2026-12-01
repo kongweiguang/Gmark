@@ -312,10 +312,10 @@ impl MarkdownView {
         caps
     }
 
-    /// 返回当前光标 1-based `(line, column)`（Live 模式跟随活跃块光标，其余模式由共享选区按字素列计算）。
+    /// 返回当前光标 1-based `(line, column)`（Live / Split 渲染区跟随活跃块，其余由共享选区按字素列计算）。
     #[must_use]
     pub fn cursor_line_and_column(&self) -> (usize, usize) {
-        if self.view_mode == MarkdownViewMode::Live
+        if matches!(self.view_mode, MarkdownViewMode::Live | MarkdownViewMode::Split)
             && let Some(pos) = self.live_cursor_position
         {
             return pos;
@@ -332,9 +332,12 @@ impl MarkdownView {
             let (line, column) = self.cursor_line_and_column();
             (Some(line), Some(column))
         };
-        let selection_chars = self
-            .live_selection_chars
-            .or_else(|| self.source_selection_character_count());
+        let selection_chars = if self.view_mode == MarkdownViewMode::Source {
+            self.source_selection_character_count()
+        } else {
+            self.live_selection_chars
+                .or_else(|| self.source_selection_character_count())
+        };
         let word_count = self.cached_character_count();
         // `Workbench` 状态栏左侧已展示本地化的“共享文档 · N 个视图”，右侧不再重复输出英文 `Shared (N)`。
         let custom_segments = Vec::new();

@@ -7,7 +7,7 @@
 //! - 不与表格行/列轴右键冲突（表格轴在子元素 `on_mouse_down(Right)` 中已调用 `cx.stop_propagation()`）；
 //! - 全部菜单项完整本地化（简体中文 / 英文），只读态或无选区时准确禁用对应项。
 
-use gmark_document_core::SourceSelection;
+use gmark_document_core::{SourceAffinity, SourceSelection};
 use gmark_workbench::{CommandDispatchResult, DocumentCommand, OverlayMenuEntry};
 use gpui::{App, ClipboardItem, Context, SharedString, Window};
 
@@ -182,7 +182,7 @@ impl MarkdownView {
             self.emit_dirty_changed(window, cx);
             return CommandDispatchResult::Handled;
         }
-        if matches!(self.view_mode, MarkdownViewMode::Live)
+        if self.prefers_rendered_block_context()
             && let Some(block) = self.active_editable_block(cx)
         {
             let selected = block.read_with(cx, |blk, _| {
@@ -262,7 +262,7 @@ impl MarkdownView {
             self.emit_dirty_changed(window, cx);
             return CommandDispatchResult::Handled;
         }
-        if matches!(self.view_mode, MarkdownViewMode::Live)
+        if self.prefers_rendered_block_context()
             && let Some(block) = self
                 .active_editable_block(cx)
                 .or_else(|| self.tree.visible_blocks().first().map(|v| v.entity.clone()))
@@ -339,6 +339,9 @@ impl MarkdownView {
         if self.is_editing_blocked() {
             return CommandDispatchResult::Ignored;
         }
+        if !self.prefers_rendered_block_context() {
+            return self.wrap_source_selection_with_inline_marker(command, window, cx);
+        }
         let target = self
             .active_editable_block(cx)
             .or_else(|| self.tree.visible_blocks().first().map(|v| v.entity.clone()));
@@ -349,6 +352,55 @@ impl MarkdownView {
         self.execute_editing_command(entity_id, &block, command, cx);
         self.sync_live_cursor_and_selection(cx);
         self.emit_dirty_changed(window, cx);
+        CommandDispatchResult::Handled
+    }
+
+    fn prefers_rendered_block_context(&self) -> bool {
+        match self.view_mode {
+            MarkdownViewMode::Live => true,
+            MarkdownViewMode::Split => self.live_cursor_position.is_some(),
+            MarkdownViewMode::Source | MarkdownViewMode::Preview => false,
+        }
+    }
+
+    fn wrap_source_selection_with_inline_marker(
+        &mut self,
+        command: EditingCommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CommandDispatchResult {
+        let marker = match command {
+            EditingCommandId::Bold => "**",
+            EditingCommandId::Italic => "*",
+            EditingCommandId::InlineCode => "`",
+            _ => return CommandDispatchResult::Ignored,
+        };
+        let range = self.document.selection().range();
+        let text = self.document.text();
+        let lo = clamp_char_boundary(&text, range.start as usize);
+        let hi = clamp_char_boundary(&text, range.end as usize).max(lo);
+        let selected = &text[lo..hi];
+        let wrapped = format!("{marker}{selected}{marker}");
+        let next_sel = if hi > lo {
+            let start = (lo + marker.len()) as u64;
+            let end = (hi + marker.len()) as u64;
+            SourceSelection::from_range(start..end, false)
+        } else {
+            let caret = (lo + marker.len()) as u64;
+            SourceSelection::collapsed(caret, SourceAffinity::After)
+        };
+        if self
+            .document
+            .replace_range((lo as u64)..(hi as u64), wrapped)
+            .is_err()
+        {
+            return CommandDispatchResult::Ignored;
+        }
+        let _ = self.document.set_selection(next_sel);
+        self.last_observed_revision = self.document.revision();
+        self.rebuild_projection_from_document(cx);
+        self.emit_dirty_changed(window, cx);
+        cx.notify();
         CommandDispatchResult::Handled
     }
 
@@ -374,11 +426,12 @@ impl MarkdownView {
                 }
             }
         }
-        if matches!(
+        let use_rendered = matches!(
             self.view_mode,
-            MarkdownViewMode::Live | MarkdownViewMode::Preview
-        ) && let Some(block) = self.active_editable_block(cx)
-        {
+            MarkdownViewMode::Live | MarkdownViewMode::Preview | MarkdownViewMode::Split
+        ) && (self.view_mode != MarkdownViewMode::Split
+            || self.live_cursor_position.is_some());
+        if use_rendered && let Some(block) = self.active_editable_block(cx) {
             let blk = block.read(cx);
             if !blk.selected_range.is_empty() {
                 let display = blk.display_text();
@@ -386,6 +439,9 @@ impl MarkdownView {
                 let hi = clamp_char_boundary(display, blk.selected_range.end);
                 let (start, end) = (lo.min(hi), lo.max(hi));
                 if end > start {
+                    if blk.is_source_raw_mode() {
+                        return display[start..end].to_owned();
+                    }
                     let (_, tail) = blk.record.title.split_at(start);
                     let (selected_tree, _) = tail.split_at(end - start);
                     let md = selected_tree.serialize_markdown();
@@ -403,6 +459,9 @@ impl MarkdownView {
 
 fn serialize_single_block_markdown(block: &gpui::Entity<Block>, cx: &App) -> String {
     let blk = block.read(cx);
+    if blk.is_source_raw_mode() {
+        return blk.display_text().to_owned();
+    }
     let md = blk.record.title.serialize_markdown();
     match blk.kind() {
         crate::blocks::BlockKind::Heading { level } => {

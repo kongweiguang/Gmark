@@ -60,6 +60,11 @@ impl MarkdownView {
 
     /// 将当前活跃 `Block`（含表格单元格与跨块选区）的光标行列与选区字符数同步至状态栏缓存及共享选区。
     pub(super) fn sync_live_cursor_and_selection(&mut self, cx: &App) {
+        if self.view_mode == MarkdownViewMode::Source {
+            self.live_cursor_position = None;
+            self.live_selection_chars = None;
+            return;
+        }
         if self.view_mode == MarkdownViewMode::Preview {
             self.live_cursor_position = None;
             self.live_selection_chars = self.cross_block_selection_char_count(cx);
@@ -153,12 +158,15 @@ impl MarkdownView {
         let _ = self.document.set_selection(selection);
     }
 
-    /// 计算共享文档选区文本的 Unicode 字素簇数量（绝不使用 UTF-8 字节差）。
+    /// 计算共享文档选区文本的 Unicode 字素簇数量（按局部范围读取，绝不使用 UTF-8 字节差）。
     #[must_use]
     pub(super) fn source_selection_character_count(&self) -> Option<usize> {
         let range = self.document.selection().range();
         if range.end <= range.start {
             return None;
+        }
+        if let Some(slice) = self.document.read_text_range(range.clone()) {
+            return (!slice.is_empty()).then(|| count_characters(&slice));
         }
         let text = self.document.text();
         let start = clamp_char_boundary(&text, range.start as usize);
@@ -169,7 +177,7 @@ impl MarkdownView {
         Some(count_characters(&text[start..end]))
     }
 
-    /// 计算源码/共享文档选区头部的 1-based `(line, grapheme_column)`。
+    /// 计算源码/共享文档选区头部的 1-based `(line, grapheme_column)`（仅读取当前行，避免全量克隆全文）。
     #[must_use]
     pub(super) fn source_cursor_line_and_column(&self) -> (usize, usize) {
         let head = self.document.selection().head.byte_offset;
@@ -177,11 +185,11 @@ impl MarkdownView {
         let col_graphemes = self
             .document
             .line_range(line_u64)
-            .map(|range| {
-                let text = self.document.text();
-                let start = clamp_char_boundary(&text, range.start as usize);
-                let end = clamp_char_boundary(&text, head as usize).max(start);
-                count_characters(&text[start..end])
+            .and_then(|range| {
+                let line_text = self.document.read_text_range(range.clone())?;
+                let rel_head = head.saturating_sub(range.start) as usize;
+                let clamped = clamp_char_boundary(&line_text, rel_head);
+                Some(count_characters(&line_text[..clamped]))
             })
             .unwrap_or(0);
         (
@@ -196,7 +204,10 @@ impl MarkdownView {
         if let Some(cross) = self.cross_block_selection.as_ref() {
             return self.extract_cross_block_selection_text(cross, cx);
         }
-        if matches!(self.view_mode, MarkdownViewMode::Live | MarkdownViewMode::Preview)
+        if matches!(
+            self.view_mode,
+            MarkdownViewMode::Live | MarkdownViewMode::Preview | MarkdownViewMode::Split
+        ) && (self.view_mode != MarkdownViewMode::Split || self.live_cursor_position.is_some())
             && let Some(block) = self.active_editable_block(cx)
         {
             let blk = block.read(cx);
@@ -213,6 +224,11 @@ impl MarkdownView {
         }
         let range = self.document.selection().range();
         if range.end > range.start {
+            if let Some(slice) = self.document.read_text_range(range.clone())
+                && !slice.is_empty()
+            {
+                return Some(slice);
+            }
             let text = self.document.text();
             let start = clamp_char_boundary(&text, range.start as usize);
             let end = clamp_char_boundary(&text, range.end as usize);
@@ -338,24 +354,30 @@ impl MarkdownView {
         selection_bytes: usize,
         reversed: bool,
     ) {
-        let doc_len = self.document.len();
         let Some(range) = self.document.line_range(zero_based_line as u64) else {
             return;
         };
-        let line_limit = range.end.min(doc_len);
-        let caret = range
-            .start
-            .saturating_add(col_bytes as u64)
-            .min(line_limit);
+        let line_text = self
+            .document
+            .read_text_range(range.clone())
+            .unwrap_or_default();
+        let usable_line = line_text.strip_suffix('\n').unwrap_or(&line_text);
+        let rel_caret = clamp_char_boundary(usable_line, col_bytes);
+        let caret = range.start.saturating_add(rel_caret as u64);
         let selection = if selection_bytes > 0 {
-            let other = if reversed {
-                caret.saturating_add(selection_bytes as u64).min(doc_len)
+            let rel_other = if reversed {
+                clamp_char_boundary(usable_line, rel_caret.saturating_add(selection_bytes))
             } else {
-                caret.saturating_sub(selection_bytes as u64)
+                clamp_char_boundary(usable_line, rel_caret.saturating_sub(selection_bytes))
             };
+            let other = range.start.saturating_add(rel_other as u64);
             let lo = caret.min(other);
             let hi = caret.max(other);
-            SourceSelection::from_range(lo..hi, reversed)
+            if hi > lo {
+                SourceSelection::from_range(lo..hi, reversed)
+            } else {
+                SourceSelection::collapsed(caret, SourceAffinity::After)
+            }
         } else {
             SourceSelection::collapsed(caret, SourceAffinity::After)
         };

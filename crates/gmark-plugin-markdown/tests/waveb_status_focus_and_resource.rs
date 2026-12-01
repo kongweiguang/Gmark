@@ -176,43 +176,81 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         );
     });
 
-    // 3. 切到 Source 模式选中两个汉字，仍按字素计数返回 2 而非 6。
-    vcx.update(|window, cx| {
-        workbench.update(cx, |wb, cx| {
-            assert_eq!(
-                wb.dispatch_document_command(
-                    DocumentCommand::SetViewMode("source".to_owned()),
-                    window,
-                    cx,
-                ),
-                CommandDispatchResult::Handled
-            );
+    // 2b. Live 在中文标题 `# 标题一` 内部移动光标：同步到共享选区的偏移必须落在合法 UTF-8 字符边界。
+    let heading_block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
+    vcx.update(|_window, cx| {
+        heading_block.update(cx, |blk, cx| {
+            blk.selected_range = 0..3; // "标"
+            blk.selection_reversed = false;
+            cx.emit(BlockEvent::SelectionChanged);
         });
+    });
+    vcx.read(|cx| {
+        let doc = md_view.read(cx).document();
+        let text = doc.text();
+        let sel = doc.selection().range();
+        assert!(text.is_char_boundary(sel.start as usize));
+        assert!(text.is_char_boundary(sel.end as usize));
+    });
+
+    // 2c. 恢复第二块 2 字选区，准备验证切到 Source 时不会残留旧 Live 选区。
+    vcx.update(|_window, cx| {
+        second_block.update(cx, |blk, cx| {
+            blk.selected_range = 0..6;
+            blk.selection_reversed = false;
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+
+    // 3. 切到 Source 模式：空选区必须返回 None（不得被旧 Live 的 Some(2) 遮蔽），选 3 个汉字返回 Some(3)。
+    dispatch_handled(&workbench, DocumentCommand::SetViewMode("source".to_owned()), vcx);
+    vcx.update(|_window, cx| {
         let doc = md_view.read(cx).document().clone();
-        // "# 标题一" 中 "标题" 位于字节 2..8。
-        doc.set_selection(SourceSelection::from_range(2..8, false))
+        doc.set_selection(SourceSelection::collapsed(
+            0,
+            gmark_document_core::SourceAffinity::After,
+        ))
+        .expect("clear source selection");
+    });
+    vcx.read(|cx| {
+        let status = md_view.read(cx).status_bar_contribution();
+        assert_eq!(
+            status.selection_chars, None,
+            "empty Source selection must report None even after Live had a selection"
+        );
+    });
+    vcx.update(|_window, cx| {
+        let doc = md_view.read(cx).document().clone();
+        // "# 标题一" 中 "标题一" 位于字节 2..11（9 字节，3 个汉字，与 Live 的 2 字不同）。
+        doc.set_selection(SourceSelection::from_range(2..11, false))
             .expect("set source selection");
     });
     vcx.read(|cx| {
         let status = md_view.read(cx).status_bar_contribution();
-        assert_eq!(status.selection_chars, Some(2));
+        assert_eq!(status.selection_chars, Some(3));
         assert_eq!(status.cursor_line, Some(1));
-        assert_eq!(status.cursor_column, Some(5));
+        assert_eq!(status.cursor_column, Some(6));
+    });
+
+    // 3b. 切到 Split 模式并在右侧渲染区移动光标：状态栏行列与选区字符数必须实时刷新。
+    dispatch_handled(&workbench, DocumentCommand::SetViewMode("split".to_owned()), vcx);
+    let split_second = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[1].entity.clone());
+    vcx.update(|_window, cx| {
+        split_second.update(cx, |blk, cx| {
+            blk.selected_range = 0..9; // "你好世"（3 汉字）
+            blk.selection_reversed = false;
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    vcx.read(|cx| {
+        let status = md_view.read(cx).status_bar_contribution();
+        assert_eq!(status.cursor_line, Some(3));
+        assert_eq!(status.cursor_column, Some(4));
+        assert_eq!(status.selection_chars, Some(3));
     });
 
     // 4. 切到 Preview 只读模式：隐藏无意义的 Ln/Col。
-    vcx.update(|window, cx| {
-        workbench.update(cx, |wb, cx| {
-            assert_eq!(
-                wb.dispatch_document_command(
-                    DocumentCommand::SetViewMode("preview".to_owned()),
-                    window,
-                    cx,
-                ),
-                CommandDispatchResult::Handled
-            );
-        });
-    });
+    dispatch_handled(&workbench, DocumentCommand::SetViewMode("preview".to_owned()), vcx);
     vcx.read(|cx| {
         let status = md_view.read(cx).status_bar_contribution();
         assert_eq!(status.cursor_line, None);
@@ -358,5 +396,89 @@ fn insert_resource_prompts_for_file_path_and_dead_toolbar_is_empty(cx: &mut Test
             other => panic!("expected resource title modal after selecting file, got: {other:?}"),
         }
         assert!(md_view.read(cx).file_path().is_some());
+    });
+}
+
+fn dispatch_handled(
+    workbench: &Entity<Workbench>,
+    cmd: DocumentCommand,
+    vcx: &mut VisualTestContext,
+) {
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(cmd, window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn context_menu_handles_source_bold_split_rendered_and_raw_code_blocks(cx: &mut TestAppContext) {
+    let (_dir, workbench, md_view, vcx) =
+        open_markdown_in_workbench("# Title\n\nHello world\n\n```rust\nlet x = 1;\n```", cx);
+
+    // 1. Source 模式右键“加粗”只包裹源码选区，不误改 Block 0。
+    dispatch_handled(&workbench, DocumentCommand::SetViewMode("source".to_owned()), vcx);
+    vcx.update(|_window, cx| {
+        let doc = md_view.read(cx).document().clone();
+        let pos = doc.text().find("world").expect("find world") as u64;
+        doc.set_selection(SourceSelection::from_range(pos..(pos + 5), false))
+            .expect("select world");
+    });
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::Custom("markdown:context:bold".to_owned()),
+        vcx,
+    );
+    vcx.read(|cx| {
+        let md = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(md.starts_with("# Title\n"), "Block 0 must stay untouched: {md}");
+        assert!(md.contains("**world**"), "Source selection must be wrapped: {md}");
+    });
+
+    // 2. Split 右侧渲染区选中后 copy_markdown 保留加粗语法，代码块按原文切片无偏移错位。
+    dispatch_handled(&workbench, DocumentCommand::SetViewMode("split".to_owned()), vcx);
+    let (para, code) = vcx.read(|cx| {
+        let vis = md_view.read(cx).tree().visible_blocks();
+        (vis[1].entity.clone(), vis[2].entity.clone())
+    });
+    vcx.update(|_window, cx| {
+        para.update(cx, |blk, cx| {
+            let start = blk.display_text().find("world").expect("find world");
+            blk.selected_range = start..(start + 5);
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::Custom("markdown:context:copy_markdown".to_owned()),
+        vcx,
+    );
+    vcx.read(|cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+            Some("**world**")
+        );
+    });
+
+    vcx.update(|_window, cx| {
+        code.update(cx, |blk, cx| {
+            let start = blk.display_text().find("let x").expect("find code");
+            blk.selected_range = start..(start + 5);
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::Custom("markdown:context:copy_markdown".to_owned()),
+        vcx,
+    );
+    vcx.read(|cx| {
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+            Some("let x")
+        );
     });
 }
