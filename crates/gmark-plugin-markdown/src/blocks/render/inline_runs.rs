@@ -5,7 +5,9 @@
 use super::*;
 use crate::markdown::inline::InlineScript;
 use crate::render::block::LinkFollowCursor;
-use crate::render::latex::{inline_math_font_size, render_inline_math_svg};
+use crate::render::latex::{
+    fit_inline_math_display_size, inline_math_font_size, render_inline_math_svg,
+};
 
 impl Block {
     pub(super) fn render_text_or_mixed_inline_visuals(
@@ -355,17 +357,28 @@ impl Block {
             color = html_css_color_to_hsla(html_color, color);
         }
         let math_size = inline_math_font_size(font_size);
+        let max_height = math_size * 1.65;
         let rendered = match render_inline_math_svg(&math.body, color, math_size) {
-            Ok(rendered) => div()
-                .flex()
-                .items_center()
-                .h(px(math_size * 1.65))
-                .child(
-                    img(rendered.path)
-                        .max_h(px(math_size * 1.65))
+            Ok(rendered) => {
+                // Taffy 0.15.1 (gpui-pre 0.3.14) 下仅设 `max_h` 而不设确定宽高时，
+                // `img` 会按未缩放的 `pt -> 96 DPI` 自然宽占位并在公式右侧留下多余空白；
+                // 此处显式传入按 `max_height` 等比限幅后的逻辑宽高，确保各 DPI 下紧贴标点。
+                let image = match fit_inline_math_display_size(&rendered.svg, max_height) {
+                    Some((width, height)) => img(rendered.path)
+                        .w(px(width))
+                        .h(px(height))
                         .object_fit(ObjectFit::Contain),
-                )
-                .into_any_element(),
+                    None => img(rendered.path)
+                        .max_h(px(max_height))
+                        .object_fit(ObjectFit::Contain),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(max_height))
+                    .child(image)
+                    .into_any_element()
+            }
             Err(_) => self.render_inline_text_segment(
                 &math.source,
                 span,

@@ -111,9 +111,9 @@ pub use projection::{
     scan_projection_regions, scan_projection_regions_from_offset,
 };
 pub use render::latex::{
-    DisplayMathSource, LatexSvgRender, display_math_font_size, inline_math_font_size,
-    latex_cache_key, parse_display_math_source, render_display_math_svg, render_inline_math_svg,
-    render_latex_to_svg,
+    DisplayMathSource, LatexSvgRender, display_math_font_size, fit_inline_math_display_size,
+    inline_math_font_size, latex_cache_key, parse_display_math_source, parse_svg_logical_size,
+    render_display_math_svg, render_inline_math_svg, render_latex_to_svg,
 };
 pub use render::mermaid::{
     MermaidFence, MermaidSource, MermaidSvgRender, MermaidSvgSize, MermaidThemeMode,

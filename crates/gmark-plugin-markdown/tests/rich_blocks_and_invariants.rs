@@ -342,3 +342,101 @@ async fn safe_html_block_renders_native_surface_or_falls_back_to_source(cx: &mut
         assert!(vcx.debug_bounds("rendered-html-surface").is_none());
     }
 }
+
+/// 回归验证 `gpui-pre 0.3.14` / Taffy 0.15.1 与 1.0x/1.5x/2.0x HiDPI 下，行内数学公式
+/// 按 `max_height` 等比计算逻辑宽高后布局框紧贴绘制图元，不再在公式右侧出现多余空白。
+#[gpui::test]
+async fn inline_math_logical_width_matches_painted_bounds_across_hidpi_scales(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_markdown_test_globals);
+    let base_font = cx.update(|cx| {
+        cx.global::<ThemeManager>()
+            .current_arc()
+            .typography
+            .text_size
+    });
+    let math_size = gmark_plugin_markdown::inline_math_font_size(base_font);
+    let max_h = math_size * 1.65;
+
+    for formula in [
+        r"E = mc^2",
+        r"S = \pi r^2",
+        r"y = \beta_0 + \beta_1 x + \varepsilon",
+    ] {
+        let rendered =
+            gmark_plugin_markdown::render_inline_math_svg(formula, gpui::black(), math_size)
+                .expect("render inline math svg");
+        let (nat_w, nat_h) =
+            gmark_plugin_markdown::parse_svg_logical_size(&rendered.svg).expect("svg logical size");
+        let (fit_w, fit_h) =
+            gmark_plugin_markdown::fit_inline_math_display_size(&rendered.svg, max_h)
+                .expect("fitted inline math size");
+        assert!(
+            fit_h <= max_h + 0.01,
+            "height must clamp to max_h: {fit_h} > {max_h}"
+        );
+        assert!(
+            ((fit_w / fit_h) - (nat_w / nat_h)).abs() < 0.01,
+            "aspect ratio must stay exact for {formula}: fit=({fit_w},{fit_h}) nat=({nat_w},{nat_h})"
+        );
+        // 在 1.0x / 1.5x / 2.0x 缩放系数下，ObjectFit::Contain 绘入 fit 逻辑框不得留下任何水平死区。
+        let layout_box = gpui::Bounds::new(
+            gpui::point(gpui::px(0.0), gpui::px(0.0)),
+            gpui::size(gpui::px(fit_w), gpui::px(fit_h)),
+        );
+        for scale in [1.0_f32, 1.5, 2.0] {
+            let device_size = gpui::size(
+                gpui::DevicePixels((nat_w * scale * 2.0).round() as i32),
+                gpui::DevicePixels((nat_h * scale * 2.0).round() as i32),
+            );
+            let painted = gpui::ObjectFit::Contain.get_bounds(layout_box, device_size);
+            let right_gap = f32::from(layout_box.right() - painted.right());
+            let left_gap = f32::from(painted.left() - layout_box.left());
+            assert!(
+                right_gap.abs() < 1.0 && left_gap.abs() < 1.0,
+                "scale={scale} {formula} left dead gap: left={left_gap}, right={right_gap}"
+            );
+        }
+    }
+
+    // 真实 GPUI 渲染：长行内公式布局宽必须等于等比限幅宽（绝不退化为未缩放的 ~190px 自然宽）。
+    let long_formula = r"y = \beta_0 + \beta_1 x + \varepsilon";
+    let rendered =
+        gmark_plugin_markdown::render_inline_math_svg(long_formula, gpui::black(), math_size)
+            .expect("render long inline math");
+    let (nat_w, nat_h) =
+        gmark_plugin_markdown::parse_svg_logical_size(&rendered.svg).expect("natural size");
+    let (expected_w, expected_h) =
+        gmark_plugin_markdown::fit_inline_math_display_size(&rendered.svg, max_h)
+            .expect("fitted size");
+    assert!(
+        nat_h > max_h && nat_w - expected_w > 20.0,
+        "regression fixture must exercise max_height clamp (nat=({nat_w},{nat_h}), fit=({expected_w},{expected_h}))"
+    );
+
+    let paragraph = cx.update(|cx| {
+        cx.new(|cx| {
+            Block::with_record(
+                cx,
+                BlockRecord::new(
+                    BlockKind::Paragraph,
+                    InlineTextTree::from_markdown(&format!("和 ${long_formula}$。")),
+                ),
+            )
+        })
+    });
+    let (_harness, vcx) = cx.add_window_view(|_, _| BlockStackHarness {
+        blocks: vec![paragraph.clone()],
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    let target = vcx
+        .debug_bounds("inline-math-editor-target")
+        .expect("inline math target bounds");
+    assert!(
+        (f32::from(target.size.width) - expected_w).abs() <= 1.5,
+        "inline math target width ({:?}) must match fitted width ({expected_w}), not unscaled ({nat_w})",
+        target.size.width
+    );
+}

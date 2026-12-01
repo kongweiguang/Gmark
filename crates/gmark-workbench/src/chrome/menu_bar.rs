@@ -7,11 +7,14 @@
 //! - 点击菜单项后关闭下拉面板并统一经 `Workbench` 派发 `DocumentCommand` 或壳层动作；
 //! - 全部表面、分隔线、悬停态与 SVG 图标遵循零裸色与显式 `.text_color(...)`。
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_document_core::DocumentCapabilities;
 use gmark_ui::{
+    actions::DismissTransientUi,
     theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
@@ -73,6 +76,7 @@ pub struct MenuBarView {
     menus: Vec<TopLevelMenu>,
     uses_default_menus: bool,
     open_menu_index: Option<usize>,
+    trigger_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
     focus_handle: FocusHandle,
     on_shell_action: Option<MenuShellActionCallback>,
 }
@@ -98,11 +102,13 @@ impl MenuBarView {
         menus: Vec<TopLevelMenu>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let count = menus.len();
         Self {
             workbench,
             menus,
             uses_default_menus: false,
             open_menu_index: None,
+            trigger_bounds: Rc::new(RefCell::new(vec![None; count])),
             focus_handle: cx.focus_handle(),
             on_shell_action: None,
         }
@@ -224,6 +230,7 @@ impl MenuBarView {
             ShellChromeAction::ToggleWorkspaceSidebar
             | ShellChromeAction::ToggleDocumentSidebar
             | ShellChromeAction::OpenQuickOpen
+            | ShellChromeAction::OpenPreferences
             | ShellChromeAction::CheckUpdates
             | ShellChromeAction::Custom(_) => {}
         }
@@ -241,10 +248,15 @@ impl MenuBarView {
 }
 
 impl Render for MenuBarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.uses_default_menus {
             let strings = current_i18n(cx);
             self.menus = default_top_level_menus_localized(&strings);
+        }
+        if self.trigger_bounds.borrow().len() != self.menus.len() {
+            self.trigger_bounds
+                .borrow_mut()
+                .resize(self.menus.len(), None);
         }
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
@@ -252,12 +264,26 @@ impl Render for MenuBarView {
         let d = &theme.dimensions;
         let capabilities = self.focused_capabilities(cx);
         let transparent = style.bar_material.background.opacity(0.0);
+        let viewport = window.viewport_size();
+        let trigger_bounds_store = Rc::clone(&self.trigger_bounds);
 
         let bar_buttons = self.menus.iter().enumerate().map(|(index, menu)| {
             let is_open = self.open_menu_index == Some(index);
+            let bounds_slot = Rc::clone(&trigger_bounds_store);
+            let bounds_probe = canvas(
+                move |bounds, _window, _cx| {
+                    if let Some(entry) = bounds_slot.borrow_mut().get_mut(index) {
+                        *entry = Some(bounds);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0();
             div()
                 .id(("wb-menubar-trigger", index))
                 .debug_selector(move || format!("wb-menubar-trigger-{index}"))
+                .relative()
                 .h(px(d.menu_bar_button_height))
                 .px(px(d.menu_bar_button_padding_x))
                 .flex()
@@ -273,9 +299,13 @@ impl Render for MenuBarView {
                 } else {
                     style.text_secondary
                 })
+                .child(bounds_probe)
                 .child(menu.label.clone())
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.toggle_menu(index, cx);
+                    if this.open_menu_index.is_some() {
+                        window.focus(&this.focus_handle, cx);
+                    }
                 }))
         });
 
@@ -369,27 +399,65 @@ impl Render for MenuBarView {
                     }
                 });
 
-            Some(
+            let panel_origin = self
+                .trigger_bounds
+                .borrow()
+                .get(menu_index)
+                .copied()
+                .flatten()
+                .map(|bounds| point(bounds.left(), bounds.bottom() + px(2.0)))
+                .unwrap_or_else(|| point(px(8.0), px(d.menu_bar_height)));
+
+            let panel = div()
+                .id(("wb-menubar-panel", menu_index))
+                .debug_selector(move || format!("wb-menubar-panel-{menu_index}"))
+                .w(px(d.menu_panel_width))
+                .occlude()
+                .p(px(d.menu_panel_padding))
+                .flex()
+                .flex_col()
+                .gap(px(d.menu_panel_gap))
+                .rounded(px(d.menu_panel_radius))
+                .border(px(d.dialog_border_width))
+                .border_color(style.panel_material.border)
+                .bg(style.panel_material.background)
+                .when(style.show_shadow, |this| this.shadow_lg())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .children(rows);
+
+            // 经 `deferred(...)` + 全窗透明外部点击遮罩 + `anchored()` 渲染下拉面板，
+            // 避免被顶栏之后的 `PaneTree` / Tab 栏 / `editor_surface` 实色表面遮挡。
+            let overlay = anchored().position(point(px(0.0), px(0.0))).child(
                 div()
-                    .id(("wb-menubar-panel", menu_index))
-                    .debug_selector(move || format!("wb-menubar-panel-{menu_index}"))
-                    .absolute()
-                    .top(px(d.menu_bar_height))
-                    .left(px(0.0))
-                    .w(px(d.menu_panel_width))
+                    .id("wb-menubar-backdrop")
+                    .debug_selector(|| "wb-menubar-backdrop".to_owned())
+                    .relative()
+                    .w(viewport.width)
+                    .h(viewport.height)
                     .occlude()
-                    .p(px(d.menu_panel_padding))
-                    .flex()
-                    .flex_col()
-                    .gap(px(d.menu_panel_gap))
-                    .rounded(px(d.menu_panel_radius))
-                    .border(px(d.dialog_border_width))
-                    .border_color(style.panel_material.border)
-                    .bg(style.panel_material.background)
-                    .when(style.show_shadow, |this| this.shadow_lg())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(rows),
-            )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        anchored()
+                            .position(panel_origin)
+                            .snap_to_window_with_margin(px(8.0))
+                            .child(panel),
+                    ),
+            );
+            Some(deferred(overlay).with_priority(55))
         });
 
         div()
@@ -401,7 +469,19 @@ impl Render for MenuBarView {
             .flex()
             .items_center()
             .gap(px(d.menu_bar_gap))
+            .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                if this.open_menu_index.is_some() {
+                    this.close_menu(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.open_menu_index.is_some() {
+                    this.close_menu(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .children(bar_buttons)
-            .when_some(dropdown, |this, panel| this.child(panel))
+            .when_some(dropdown, |this, layer| this.child(layer))
     }
 }

@@ -83,6 +83,18 @@ pub fn default_top_level_menus_localized(strings: &I18nStrings) -> Vec<TopLevelM
                     CommandCapabilityRequirement::Exportable,
                     DocumentCommand::ExportPdf,
                 ),
+                MenuBarItem::Separator,
+                menu_shell_item(
+                    "menu.file.preferences",
+                    strings.menu_preferences.clone(),
+                    Some(if cfg!(target_os = "macos") {
+                        "Cmd+,"
+                    } else {
+                        "Ctrl+,"
+                    }),
+                    CommandCapabilityRequirement::Always,
+                    ShellChromeAction::OpenPreferences,
+                ),
             ],
         },
         TopLevelMenu {

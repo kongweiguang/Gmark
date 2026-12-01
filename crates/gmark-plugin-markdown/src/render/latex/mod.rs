@@ -73,6 +73,72 @@ pub fn inline_math_font_size(base_font_size: f32) -> f32 {
     base_font_size * INLINE_MATH_SCALE
 }
 
+/// 解析 RaTeX SVG 根节点声明的逻辑像素尺寸（按 CSS 96 DPI 将 `pt` 换算为 `4/3 px`）。
+///
+/// 原因：Taffy 0.15.1（`gpui-pre 0.3.14`）下若仅对 `img` 设置 `max_h` 而省略确定宽高，
+/// `img` 会把 `style.size.width` 固定为未按 `max_h` 缩放的自然宽，导致 `ObjectFit::Contain`
+/// 在公式右侧留下与宽度成正比的空白；显式给出等比逻辑宽高即可在 1.0x/1.5x/2.0x 下严格贴合。
+#[must_use]
+pub fn parse_svg_logical_size(svg: &str) -> Option<(f32, f32)> {
+    let open_end = svg.find('>')?;
+    let tag = &svg[..open_end];
+    if let (Some(w), Some(h)) = (
+        parse_svg_length_attr(tag, "width"),
+        parse_svg_length_attr(tag, "height"),
+    ) && w.is_finite()
+        && h.is_finite()
+        && w > 0.0
+        && h > 0.0
+    {
+        return Some((w, h));
+    }
+    let view_box = extract_svg_attr(tag, "viewBox")?;
+    let mut parts = view_box
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|s| !s.is_empty());
+    let _min_x: f32 = parts.next()?.parse().ok()?;
+    let _min_y: f32 = parts.next()?.parse().ok()?;
+    let w: f32 = parts.next()?.parse().ok()?;
+    let h: f32 = parts.next()?.parse().ok()?;
+    (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some((w, h))
+}
+
+/// 计算受 `max_height` 等比限幅后的行内数学公式逻辑绘制宽高（与窗口 DPI 缩放系数无关）。
+#[must_use]
+pub fn fit_inline_math_display_size(svg: &str, max_height: f32) -> Option<(f32, f32)> {
+    if !max_height.is_finite() || max_height <= 0.0 {
+        return None;
+    }
+    let (natural_w, natural_h) = parse_svg_logical_size(svg)?;
+    let scale = (max_height / natural_h).min(1.0);
+    Some((natural_w * scale, natural_h * scale))
+}
+
+fn extract_svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    for quote in ['"', '\''] {
+        let needle = format!("{name}={quote}");
+        if let Some(start) = tag.find(&needle) {
+            let value_start = start + needle.len();
+            let rest = &tag[value_start..];
+            if let Some(end) = rest.find(quote) {
+                return Some(&rest[..end]);
+            }
+        }
+    }
+    None
+}
+
+fn parse_svg_length_attr(tag: &str, name: &str) -> Option<f32> {
+    let raw = extract_svg_attr(tag, name)?.trim();
+    if let Some(num) = raw.strip_suffix("pt") {
+        return num.trim().parse::<f32>().ok().map(|v| v * (96.0 / 72.0));
+    }
+    if let Some(num) = raw.strip_suffix("px") {
+        return num.trim().parse::<f32>().ok();
+    }
+    raw.parse::<f32>().ok()
+}
+
 /// Render a display-math source into a cached SVG file.
 pub fn render_display_math_svg(
     source: &DisplayMathSource,

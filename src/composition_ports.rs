@@ -269,6 +269,11 @@ pub(super) fn build_shell_action_callback(
                 let _ = view.open_with_candidates(candidates, window, cx);
             });
         }
+        ShellChromeAction::OpenPreferences => {
+            if let Err(error) = crate::preferences::open_preferences_window(cx) {
+                eprintln!("failed to open preferences: {error}");
+            }
+        }
         ShellChromeAction::CheckUpdates => {
             if cx.try_global::<UpdateCoordinator>().is_some() {
                 UpdateCoordinator::check(CheckOrigin::Manual, cx);

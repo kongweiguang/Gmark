@@ -398,3 +398,58 @@ fn help_menu_contains_cli_and_about_on_macos() {
         _ => panic!("expected about action item"),
     }
 }
+
+/// 回归验证 `OpenPreferences` 动作（经 `Ctrl+,` / `Ctrl+Alt+S` 键位与全局 `app_menu::init` 路由）
+/// 在真实 GPUI 应用中可打开偏好设置窗口。
+#[gpui::test]
+fn open_preferences_action_and_ctrl_comma_shortcut_open_preferences_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::collections::BTreeMap;
+
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        ThemeManager::init(cx);
+        crate::ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
+        crate::theme::init_gpui_kit(cx);
+        crate::config::EditorSettings::init_from_preferences(cx, &Default::default());
+        crate::ui::actions::init_with_keybindings(cx, &BTreeMap::new());
+        super::init(cx);
+    });
+    let (_view, vcx) = cx.add_window_view(|_, cx| gmark_workbench::Workbench::new(cx));
+    assert_eq!(vcx.update(|_, cx| cx.windows().len()), 1);
+
+    // 1. 直接触发 OpenPreferences 动作，应弹出偏好设置窗口。
+    vcx.update(|window, cx| window.dispatch_action(Box::new(OpenPreferences), cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|_, cx| cx.windows().len()),
+        2,
+        "OpenPreferences action must open preferences window"
+    );
+
+    // 2. 关闭偏好设置窗口后，通过平台快捷键（Windows/Linux: ctrl-,；macOS: cmd-,）再次触发打开。
+    vcx.update(|main_win, cx| {
+        let main_id = main_win.window_handle().window_id();
+        for win in cx.windows() {
+            if win.window_id() != main_id {
+                let _ = win.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+    });
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| cx.windows().len()), 1);
+
+    let key = if cfg!(target_os = "macos") {
+        "cmd-,"
+    } else {
+        "ctrl-,"
+    };
+    vcx.simulate_keystrokes(key);
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|_, cx| cx.windows().len()),
+        2,
+        "shortcut '{key}' must route to OpenPreferences and open preferences window"
+    );
+}

@@ -404,3 +404,95 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
 fn is_cjk(ch: char) -> bool {
     matches!(ch, '\u{4E00}'..='\u{9FFF}')
 }
+
+/// 回归验证顶栏自绘菜单经 `deferred + anchored` 渲染于正文上方，点击“文件 -> 偏好设置”触发
+/// `ShellChromeAction::OpenPreferences`，且点击外部遮罩与按 `Escape` 均干净收起下拉菜单。
+#[gpui::test]
+fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_preferences(
+    cx: &mut TestAppContext,
+) {
+    use gmark_workbench::chrome::{MenuBarView, ShellChromeAction};
+    use std::sync::{Arc, Mutex};
+
+    init_test_app(cx);
+    cx.update(|cx| gmark_ui::i18n::I18nManager::init_with_language_id(cx, "zh-CN"));
+
+    let shell_actions = Arc::new(Mutex::new(Vec::<ShellChromeAction>::new()));
+    let recorded = Arc::clone(&shell_actions);
+    let mut menu_bar_out = None;
+    let (_wb, vcx) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let weak_wb = cx.entity().downgrade();
+        let bar = cx.new(|cx| {
+            let mut view = MenuBarView::new(weak_wb.clone(), cx);
+            view.set_on_shell_action(Arc::new(move |action, _, _| {
+                recorded.lock().expect("lock").push(action);
+            }));
+            view
+        });
+        menu_bar_out = Some(bar.clone());
+        let slot = StandardChromeSlot::for_workbench(weak_wb).with_menu_bar(bar);
+        wb.set_chrome_slot(Box::new(slot), cx);
+        let doc = MockDocData::new("demo.md", "body", None, false);
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            doc,
+            "live",
+            None,
+            cx,
+        );
+        wb.open_item_in_focused_pane(item.into_any(), cx)
+            .expect("open doc");
+        wb
+    });
+    let menu_bar = menu_bar_out.expect("menu bar");
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // 1. 真实点击“文件”触发按钮，验证下拉面板与全窗外部遮罩位于顶栏正下方且压在正文之上。
+    let trigger = vcx
+        .debug_bounds("wb-menubar-trigger-0")
+        .expect("file trigger");
+    vcx.simulate_click(trigger.center(), gpui::Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    let backdrop = vcx.debug_bounds("wb-menubar-backdrop").expect("backdrop");
+    let panel = vcx.debug_bounds("wb-menubar-panel-0").expect("file panel");
+    assert!(
+        backdrop.size.width >= px(1279.0) && backdrop.size.height >= px(799.0),
+        "backdrop must cover full window: {backdrop:?}"
+    );
+    assert!(
+        panel.top() >= trigger.bottom()
+            && (panel.left() - trigger.left()).abs() <= px(2.0)
+            && panel.bottom() > px(100.0),
+        "deferred dropdown must anchor directly below trigger over editor: trigger={trigger:?} panel={panel:?}"
+    );
+
+    // 2. 真实点击“偏好设置”菜单项（文件菜单末项，索引 8），验证命中顶层而非穿透到正文且触发 OpenPreferences。
+    let pref_item = vcx
+        .debug_bounds("wb-menubar-item-0-8")
+        .expect("preferences menu item");
+    assert!(panel.contains(&pref_item.center()));
+    vcx.simulate_click(pref_item.center(), gpui::Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), None);
+    assert_eq!(
+        shell_actions.lock().expect("lock").as_slice(),
+        &[ShellChromeAction::OpenPreferences]
+    );
+
+    // 3. 再次展开后点击正文外部区域，遮罩收起菜单；再展开后按 Escape 同样收起。
+    vcx.simulate_click(trigger.center(), gpui::Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));
+    vcx.simulate_click(gpui::point(px(900.0), px(400.0)), gpui::Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), None);
+
+    vcx.simulate_click(trigger.center(), gpui::Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), None);
+}
