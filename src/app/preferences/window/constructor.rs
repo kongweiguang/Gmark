@@ -201,21 +201,21 @@ impl PreferencesWindow {
                 self.search_selected = 0;
                 cx.notify();
             }
-            TextInputEvent::HostAction(TextInputHostAction::FocusPrev) => {
-                if !self.search_query(cx).is_empty() {
-                    self.search_selected = self.search_selected.saturating_sub(1);
-                    cx.notify();
-                }
+            TextInputEvent::HostAction(TextInputHostAction::FocusPrev)
+                if !self.search_query(cx).is_empty() =>
+            {
+                self.search_selected = self.search_selected.saturating_sub(1);
+                cx.notify();
             }
-            TextInputEvent::HostAction(TextInputHostAction::FocusNext) => {
-                if !self.search_query(cx).is_empty() {
-                    let count = {
-                        let strings = cx.global::<I18nManager>().strings();
-                        self.preference_search_results(strings, cx).len()
-                    };
-                    self.search_selected = (self.search_selected + 1).min(count.saturating_sub(1));
-                    cx.notify();
-                }
+            TextInputEvent::HostAction(TextInputHostAction::FocusNext)
+                if !self.search_query(cx).is_empty() =>
+            {
+                let count = {
+                    let strings = cx.global::<I18nManager>().strings();
+                    self.preference_search_results(strings, cx).len()
+                };
+                self.search_selected = (self.search_selected + 1).min(count.saturating_sub(1));
+                cx.notify();
             }
             _ => {}
         }

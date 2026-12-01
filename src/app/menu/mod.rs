@@ -3,37 +3,40 @@
 //! Native application menu, app-level actions, and window close routing.
 //!
 //! This module owns menu construction and the actions that operate on the
-//! active editor window. The Quit action is routed to the current window so the
-//! existing unsaved-changes dialog remains authoritative for that window.
+//! active `Entity<Workbench>` window. The Quit action is routed through
+//! `QuitCoordinator` so multi-window unsaved-changes dialogs remain idempotent
+//! and authoritative.
 
 use std::path::{Path, PathBuf};
 
+use gmark_workbench::Workbench;
 use gpui::*;
 
-use crate::components::{
-    AddLanguageConfig, BlockKind, BoldSelection, CheckForUpdates, CloseTab, CloseWindow,
-    CodeSelection, CommandPalette, Copy, CopyAsMarkdown, Cut, DeleteLine, DuplicateLine,
-    EditingCommandHistory, ExportHtml, ExportImage, ExportPdf, ExportSelection, FindInDocument,
-    FindNext, FindPrevious, FocusStructuredColumns, FocusStructuredFilter, HighlightSelection,
-    InlineMathSelection, InsertResource, InstallCliTool, ItalicSelection, LinkSelection,
-    MoveLineDown, MoveLineUp, NewTab, NewWindow, NextTab, NoRecentFiles, NormalizeLineEndingsCr,
-    NormalizeLineEndingsCrLf, NormalizeLineEndingsLf, OpenCrashReports, OpenFile, OpenFolder,
-    OpenPreferences, OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource, Paste, PasteAsPlainText,
-    PreviousTab, QuickOpen, QuitApplication, Redo, ReopenClosedTab, ReplaceInDocument,
-    SaveDocument, SaveDocumentAs, SelectAll, SelectLanguage, SetBulletedList, SetCodeBlock,
-    SetHeading1, SetHeading2, SetHeading3, SetHeading4, SetHeading5, SetHeading6, SetNumberedList,
-    SetParagraph, SetQuote, SetTaskList, ShowAbout, ShowDocumentInfo, ShowDocumentOutline,
-    ShowStructureView, ShowStructuredInspector, StrikethroughSelection, SubscriptSelection,
-    SuperscriptSelection, ToggleDocumentSidebar, ToggleFocusMode, ToggleTypewriterMode,
-    ToggleViewMode, ToggleWorkspace, UnderlineSelection, Undo, UninstallCliTool,
-};
 use crate::config::{
     apply_configured_language, import_language_config_and_select, open_preferences_window,
 };
-use crate::editor::{Editor, InfoDialogKind};
-use crate::export::ExportFormat;
 use crate::i18n::I18nManager;
 use crate::theme::ThemeManager;
+use crate::ui::actions::{
+    AddLanguageConfig, BoldSelection, CancelFormatting, CheckForUpdates, CloseTab, CloseWindow,
+    CodeSelection, CollapseAllFolds, CollapseFold, Copy, CopyAsMarkdown, Cut, DeleteLine,
+    DuplicateLine, ExpandAllFolds, ExpandFold, ExportHtml, ExportImage, ExportPdf, ExportSelection,
+    FindInDocument, FindNext, FindPrevious, FocusStructuredColumns, FocusStructuredFilter,
+    FormatDocument, FormatSelection, HighlightSelection, InlineMathSelection, InsertResource,
+    InstallCliTool, ItalicSelection, LinkSelection, MoveLineDown, MoveLineUp, NewTab, NewWindow,
+    NoRecentFiles, NormalizeLineEndingsCr, NormalizeLineEndingsCrLf, NormalizeLineEndingsLf,
+    OpenCrashReports, OpenFile, OpenFolder, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile,
+    OpenSafeSource, Paste, PasteAsPlainText, QuitApplication, Redo, ReopenClosedTab,
+    ReplaceInDocument, SaveDocument, SaveDocumentAs, SelectAll, SelectLanguage, SetBulletedList,
+    SetCodeBlock, SetHeading1, SetHeading2, SetHeading3, SetHeading4, SetHeading5, SetHeading6,
+    SetNumberedList, SetParagraph, SetQuote, SetTaskList, ShowAbout, ShowDocumentInfo,
+    ShowDocumentOutline, ShowStructureView, ShowStructuredInspector, StrikethroughSelection,
+    SubscriptSelection, SuperscriptSelection, ToggleDocumentSidebar, ToggleFocusMode,
+    ToggleTypewriterMode, ToggleViewMode, ToggleWorkspace, UnderlineSelection, Undo,
+    UninstallCliTool,
+};
+#[cfg(test)]
+use crate::ui::actions::{CommandPalette, NextTab, PreviousTab, QuickOpen};
 use crate::window_chrome::{
     gmark_window_options, gmark_window_options_with_bounds, restored_window_bounds,
 };
@@ -41,6 +44,7 @@ use crate::window_chrome::{
 const PRIVACY_POLICY_URL: &str = "https://github.com/kongweiguang/gmark/blob/main/PRIVACY.md";
 
 /// 自绘菜单和命令面板只消费语义图标 ID；原生菜单仍完全交给平台绘制。
+#[cfg(test)]
 pub(crate) fn menu_action_icon(action: &dyn Action) -> Option<&'static str> {
     let action = action.as_any();
     if action.is::<NewTab>() || action.is::<NewWindow>() {
@@ -136,11 +140,6 @@ pub(crate) struct AppMenuState {
 
 impl Global for AppMenuState {}
 
-use crate::components::{
-    CancelFormatting, CollapseAllFolds, CollapseFold, ExpandAllFolds, ExpandFold, FormatDocument,
-    FormatSelection,
-};
-
 mod cli_support;
 mod cli_tool;
 mod command_support;
@@ -157,30 +156,30 @@ use cli_support::applescript_string_literal;
 #[cfg(target_os = "macos")]
 use cli_support::is_cli_symlink_current_app;
 use command_support::{
-    open_crash_reports, open_recent_file, open_recent_file_with_error_window,
-    request_update_check_on_active_editor, show_info_dialog_on_active_editor, show_window_prompt,
-    with_active_editor,
+    action_to_document_command, open_crash_reports, open_recent_file, prompt_open_folder_in_window,
+    request_update_check_on_active_workbench, show_about_dialog_on_active_workbench,
+    show_window_prompt, toggle_document_sidebar_for_window, toggle_workspace_sidebar_for_window,
+    with_active_workbench,
 };
 use file_prompts::{
-    prompt_and_import_language_config, prompt_and_import_language_config_with_error_window,
-    prompt_and_open_files, prompt_and_open_files_with_error_window, prompt_and_open_safe_source,
-    prompt_and_open_safe_source_with_error_window,
+    prompt_and_import_language_config, prompt_and_open_files, prompt_and_open_safe_source,
 };
 pub(crate) use recent::{
     load_recent_files_in_background, record_recent_file_and_refresh, remove_recent_file_and_refresh,
 };
 
 pub(crate) use cli_tool::{install_cli_tool, uninstall_cli_tool};
-pub(crate) use command_support::record_recent_file_from_editor;
+#[cfg(test)]
+pub(crate) use dispatch::request_quit_application;
 pub(crate) use dispatch::{
     abort_pending_quit, continue_pending_quit, dispatch_menu_action,
-    dispatch_menu_action_for_editor, request_quit_application, request_update_quit_application,
+    request_update_quit_application,
 };
 pub(crate) use initialization::init;
 pub(crate) use menu_build::{install_menus, install_menus_with_recent_files};
-// 原因：测试与过渡调用方仍从 app_menu 根访问退出类型；当全部迁移到 quit 子模块后移除。
-#[allow(unused_imports)]
-pub(crate) use quit::{QuitCoordinator, QuitIntent, QuitPhase, QuitRequestOutcome};
+#[cfg(test)]
+pub(crate) use quit::QuitPhase;
+pub(crate) use quit::{QuitCoordinator, QuitIntent, QuitRequestOutcome};
 pub(crate) use windows::*;
 
 #[cfg(test)]

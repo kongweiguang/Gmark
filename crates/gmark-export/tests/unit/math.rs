@@ -4,8 +4,10 @@ use super::*;
 
 #[test]
 fn export_mermaid_accepts_frontmatter_and_injects_theme_colors() {
-    let mut theme = ExportTheme::default();
-    theme.color_scheme = crate::ExportColorScheme::Dark;
+    let mut theme = ExportTheme {
+        color_scheme: crate::ExportColorScheme::Dark,
+        ..ExportTheme::default()
+    };
     theme.colors.background = crate::ExportColor {
         red: 0x1e,
         green: 0x20,

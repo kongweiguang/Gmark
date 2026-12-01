@@ -5,6 +5,7 @@
 //! 全部单飞注册表编排、30 秒探测单飞、Save As 防覆盖占位与监视器生命周期均已下沉至
 //! `gmark-application`；本模块仅提供 GPUI `Global` 绑定与 `gmark-infrastructure` 端口桥接。
 
+#[cfg(test)]
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,10 +16,12 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gmark_document_core::LoadingPolicy;
+use gmark_document_runtime::DocumentId;
 #[cfg(test)]
-use gmark_document_runtime::DocumentRegistry;
-use gmark_document_runtime::{DocumentHandle, DocumentId};
-use gmark_paged_document::{OpenProbe, PreparedUtf8Source};
+use gmark_document_runtime::{DocumentHandle, DocumentRegistry};
+use gmark_paged_document::OpenProbe;
+#[cfg(test)]
+use gmark_paged_document::PreparedUtf8Source;
 use gpui::{App, Global};
 
 #[cfg(test)]
@@ -28,10 +31,9 @@ use gmark_application::{DocumentProbePort, FileWatchHandle, FileWatchSignal, Fil
 #[path = "document_service_types.rs"]
 mod types;
 
-pub(crate) use types::{
-    ResidentMarkdownSource, SaveAsTargetReservation, SharedDocumentHostOpen, SharedExistingOpen,
-    SharedResidentOpen, SharedSaveAsTarget,
-};
+pub(crate) use types::{ResidentMarkdownSource, SharedResidentOpen};
+#[cfg(test)]
+pub(crate) use types::{SaveAsTargetReservation, SharedDocumentHostOpen, SharedExistingOpen};
 
 struct InfraFileWatchHandle {
     _guard: gmark_infrastructure::file_watch::FileWatchGuard,
@@ -109,6 +111,11 @@ impl DocumentService {
         cx.set_global(Self::new());
     }
 
+    /// 返回底层纯应用层 `gmark_application::DocumentService`，供组合根与 `OpenRouter` 共享同一注册表与监视器。
+    pub(crate) fn inner(&self) -> &gmark_application::DocumentService {
+        &self.inner
+    }
+
     /// 返回进程级共享 `DocumentRegistry` 引用。
     #[cfg(test)]
     pub(crate) fn registry(cx: &App) -> Arc<DocumentRegistry> {
@@ -116,6 +123,7 @@ impl DocumentService {
     }
 
     /// 委托纯应用层服务为 Save As 目标路径申请原子占位。
+    #[cfg(test)]
     pub(crate) fn reserve_save_as_target(
         &self,
         source: &DocumentHandle,
@@ -126,12 +134,8 @@ impl DocumentService {
             .map(SaveAsTargetReservation::from_app)
     }
 
-    /// 委托纯应用层服务清理单飞探测缓存。
-    pub(crate) fn clear_probe(&self, path: impl AsRef<Path>, policy: LoadingPolicy) {
-        self.inner.clear_probe(path, policy);
-    }
-
     /// 委托纯应用层服务执行单飞探测。
+    #[cfg(test)]
     pub(crate) fn probe_file<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -162,6 +166,7 @@ impl DocumentService {
     }
 
     /// 委托纯应用层服务打开常驻 Markdown 文件。
+    #[cfg(test)]
     pub(crate) fn open_resident_file<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -180,6 +185,7 @@ impl DocumentService {
     }
 
     /// 委托纯应用层服务打开结构化或分页宿主文档。
+    #[cfg(test)]
     pub(crate) fn open_document_host<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -197,6 +203,7 @@ impl DocumentService {
     }
 
     /// 委托纯应用层服务打开大文件分页宿主文档。
+    #[cfg(test)]
     pub(crate) fn open_paged<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -214,6 +221,7 @@ impl DocumentService {
     }
 
     /// 委托纯应用层服务注册或复用未命名 Markdown 文档。
+    #[cfg(test)]
     pub(crate) fn open_untitled(
         &self,
         document_id: Option<DocumentId>,

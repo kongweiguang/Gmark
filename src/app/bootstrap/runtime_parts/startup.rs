@@ -7,31 +7,19 @@ use super::*;
 use std::time::Duration;
 
 use futures::future::{Either, select};
+use gmark_workbench::Workbench;
 use gpui::{AppContext as _, WindowHandle};
 
 const STARTUP_RESTORE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// 每个编辑器窗口监听全局更新状态和自身外观，避免后台进度变化停留在旧画面。
+/// 在新工作台窗口创建时同步一次系统视觉偏好，确保高对比度/降动效生效。
 fn install_system_theme_observer(cx: &mut App) {
-    cx.observe_new::<editor::Editor>(|_, window, cx| {
-        let update_service = updater::UpdateCoordinator::entity(cx);
-        cx.observe(&update_service, |_, _, cx| cx.notify()).detach();
-        let Some(window) = window else {
-            return;
-        };
-        cx.update_global::<VisualPreferencesManager, _>(|manager, _cx| {
-            manager.refresh_system();
-        });
-        cx.observe_window_appearance(window, |_, window, cx| {
-            let changed = cx.update_global::<ThemeManager, _>(|manager, _cx| {
-                manager.update_system_appearance(window.appearance())
+    cx.observe_new::<Workbench>(|_, window, cx| {
+        if window.is_some() && cx.try_global::<VisualPreferencesManager>().is_some() {
+            cx.update_global::<VisualPreferencesManager, _>(|manager, _| {
+                manager.refresh_system();
             });
-            if changed {
-                app_menu::install_menus(cx);
-                cx.refresh_windows();
-            }
-        })
-        .detach();
+        }
     })
     .detach();
 }
@@ -62,7 +50,7 @@ fn handle_instance_message(cx: &mut App, message: single_instance::InstanceMessa
         if let Some(window) = window {
             let _ = window.update(cx, |_view, window, _cx| window.activate_window());
         } else if let Err(error) = open_editor_window(cx, String::new(), None) {
-            eprintln!("failed to open editor window: {error}");
+            eprintln!("failed to open workbench window: {error}");
         }
         return;
     }
@@ -85,7 +73,6 @@ struct PreparedStartupState {
 
 /// 读取启动所需的历史路径时复用配置层的固定上限，避免损坏的历史文件把恢复
 /// worker 变成无界内存读取；历史文件本身仍由普通文件打开任务负责真正的 probe/read。
-// 原因：启动状态属于低信任持久化输入，大小边界必须由唯一的历史适配器统一执行。
 fn first_existing_recent_markdown_file_bounded() -> Option<PathBuf> {
     config::read_recent_files()
         .ok()?
@@ -94,7 +81,6 @@ fn first_existing_recent_markdown_file_bounded() -> Option<PathBuf> {
 }
 
 /// 在 GPUI 建立前读取并归一化偏好，保持首个 UI 回调只做内存初始化和窗口工作。
-// 原因：偏好加载包含同步读写和兼容迁移，不能让配置盘延迟占用 GPUI 主线程。
 fn load_preferences_before_gpui() -> crate::preferences::AppPreferences {
     match std::thread::spawn(config::load_or_create_app_preferences).join() {
         Ok(Ok(preferences)) => preferences,
@@ -111,7 +97,6 @@ fn load_preferences_before_gpui() -> crate::preferences::AppPreferences {
 
 /// 在后台完成 recovery journal、恢复文本、工作区会话和最近文件的读取，
 /// 让 GPUI 线程只接收已经准备好的 lease；失败分支保留可继续操作的空窗口。
-// 原因：这些输入可能位于 UNC 或慢盘，任何一个同步读取都不应阻塞应用首帧。
 fn prepare_startup_state(
     service: DocumentService,
     startup_open: config::StartupOpenPreference,
@@ -134,7 +119,7 @@ fn prepare_startup_state(
             Some(Vec::new())
         })
         .unwrap_or_default();
-    let recovered_paths = recovered_documents
+    let mut recovered_paths = recovered_documents
         .iter()
         .filter_map(|document| document.file_path.clone())
         .collect::<Vec<_>>();
@@ -147,7 +132,6 @@ fn prepare_startup_state(
     }
 
     let mut paged_recovery = Vec::new();
-    let mut recovered_paths = recovered_paths;
     if let Some(recovery_dir) = &recovery_dir {
         match gmark_paged_document::list_paged_recovery_journals(recovery_dir) {
             Ok(journals) => {
@@ -221,13 +205,12 @@ fn prepare_startup_state(
 }
 
 /// 只在 GPUI 线程安装后台准备结果，并先安排 session/recent 的增量窗口。
-// 原因：恢复过程可迟到或超时，安装阶段必须是代次任务的唯一回写点，不能等待 worker。
 fn install_prepared_startup_state(
     cx: &mut App,
     prepared: PreparedStartupState,
     startup_open: config::StartupOpenPreference,
     restore_sessions: bool,
-    first_frame: Option<WindowHandle<editor::Editor>>,
+    first_frame: Option<WindowHandle<Workbench>>,
 ) {
     let mut first_frame = first_frame;
     let mut opened_recovery = false;
@@ -266,16 +249,14 @@ fn install_prepared_startup_state(
 }
 
 /// 恢复已经创建了替代窗口后才移除占位首帧，失败或超时仍保留可交互窗口。
-// 原因：先关首帧再开替代窗口会在慢盘恢复期间造成零窗口或焦点丢失。
-fn remove_startup_first_frame(cx: &mut App, first_frame: Option<WindowHandle<editor::Editor>>) {
+fn remove_startup_first_frame(cx: &mut App, first_frame: Option<WindowHandle<Workbench>>) {
     if let Some(first_frame) = first_frame {
-        let _ = first_frame.update(cx, |_editor, window, _cx| window.remove_window());
+        let _ = first_frame.update(cx, |_workbench, window, _cx| window.remove_window());
     }
 }
 
 /// 立即创建首帧，再以后台任务恢复文件、journal 和 workspace session；超过
 /// deadline 的代次只留下首帧，不再把迟到 lease 安装到窗口树。
-// 原因：用户可先看到可交互窗口，慢盘恢复不会阻塞 GPUI，也不会无限等待 Condvar。
 fn schedule_startup_restore(
     cx: &mut App,
     startup_open: config::StartupOpenPreference,
@@ -292,14 +273,7 @@ fn schedule_startup_restore(
     } else {
         None
     };
-    let service = cx
-        .try_global::<DocumentService>()
-        .cloned()
-        .unwrap_or_else(|| {
-            let service = DocumentService::new();
-            cx.set_global(service.clone());
-            service
-        });
+    let service = DesktopComposition::ensure(cx).document_service().clone();
     cx.spawn(async move |cx| {
         let prepared = match select(
             cx.background_spawn(async move {
@@ -352,7 +326,7 @@ fn acknowledge_relaunched_update(
     acknowledgement.parent().map(Path::to_path_buf)
 }
 
-// 原因：集中保留平台生命周期编排，拆分模块只改变代码归属而不改变初始化顺序。
+/// 解析进程参数并启动 GPUI 应用、全局组合根、平台监听与初始窗口恢复。
 pub(crate) fn run_app() {
     if let Err(error) = crash_report::install() {
         eprintln!("failed to initialize local crash reporting: {error:#}");
@@ -398,25 +372,24 @@ pub(crate) fn run_app() {
     #[cfg(not(target_os = "macos"))]
     let _ = detach;
 
-    // On macOS, detach from terminal if requested
-    // TODO: Other platforms may also need to be adapted
     #[cfg(target_os = "macos")]
     if detach {
-        use std::process::Command;
-
-        // Re-launch the application in the background without the --detach flag
-        let exe_path = std::env::current_exe().expect("Failed to get executable path");
+        let Ok(exe_path) = std::env::current_exe() else {
+            eprintln!("failed to locate current executable for --detach");
+            std::process::exit(1);
+        };
         let non_detach_args: Vec<String> = args
             .iter()
             .filter(|arg| *arg != "--detach" && *arg != "-d")
             .cloned()
             .collect();
-
-        Command::new(exe_path)
+        if let Err(error) = std::process::Command::new(exe_path)
             .args(&non_detach_args[1..])
             .spawn()
-            .expect("Failed to detach process");
-
+        {
+            eprintln!("failed to detach process: {error}");
+            std::process::exit(1);
+        }
         return;
     }
 
@@ -449,14 +422,13 @@ pub(crate) fn run_app() {
             preferences.theme_appearance,
             preferences.theme_palette,
         );
-        // Render-only Markdown state is process-scoped: duplicate windows
-        // share the latest fold/column snapshot and one bounded asset budget,
-        // while the GPUI globals are dropped wholesale on application exit.
-        cx.set_global(crate::editor::markdown_view_state::SharedMarkdownViewState::default());
-        cx.set_global(crate::editor::render_asset_manager::SharedRenderAssetManager::default());
+        // 进程级只读渲染状态（折叠/列宽与有界资产预算）来自 `gmark-plugin-markdown`。
+        cx.set_global(gmark_plugin_markdown::SharedMarkdownViewState::default());
+        cx.set_global(gmark_plugin_markdown::SharedRenderAssetManager::default());
         crate::ui::visual_preferences::init_platform(cx, preferences.visual_accessibility);
         config::EditorSettings::init_from_preferences(cx, &preferences);
         DocumentService::init(cx);
+        let _composition = DesktopComposition::init(cx);
         net::install_http_client(cx);
         let relaunched_update_transaction = update_acknowledgement.as_deref().and_then(|path| {
             acknowledge_relaunched_update(path, update_acknowledgement_capability.as_deref())
@@ -466,7 +438,7 @@ pub(crate) fn run_app() {
             relaunched_update_transaction,
             cx,
         );
-        init_editor(cx, &preferences.keybindings);
+        init_with_keybindings(cx, &preferences.keybindings);
         init_app_menu(cx);
         install_system_theme_observer(cx);
 
@@ -510,10 +482,8 @@ pub(crate) fn run_app() {
                 ),
             }
         }
-        if !opened_input {
-            if let Err(error) = open_editor_window(cx, String::new(), None) {
-                eprintln!("failed to open editor window: {error}");
-            }
+        if !opened_input && let Err(error) = open_editor_window(cx, String::new(), None) {
+            eprintln!("failed to open workbench window: {error}");
         }
         app_menu::install_menus(cx);
         cx.refresh_windows();

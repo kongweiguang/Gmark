@@ -1,0 +1,137 @@
+// @author kongweiguang
+
+//! 内置四大文档插件的声明式目录校验与 GPUI 视图工厂装配。
+//!
+//! 严格分离“声明式格式元数据（`DocumentPluginRegistry`）”与“GPUI 视图工厂
+//! （`PluginFactoryRegistry`）”，启动与建窗时统一经 [`validate_content_factories`]
+//! 核对无重复、无缺声明，避免运行时静默回退。
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use gmark_application::{DocumentPluginRegistry, DocumentService};
+use gmark_document_core::LoadingPolicy;
+use gmark_plugin_markdown::{
+    MarkdownOpenOptions, MarkdownPluginFactory, WorkspaceMarkdownProvider,
+};
+use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory};
+use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
+use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory};
+use gmark_workbench::{
+    DocumentPluginFactory, PaneItemEventSink, PluginFactoryRegistry, PluginFactoryRegistryError,
+};
+
+/// 内置四大文档插件的规范标识清单，与 `DocumentPluginRegistry::builtin_default()` 一一对应。
+#[cfg(test)]
+pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 4] = [
+    "gmark.markdown",
+    "gmark.source",
+    "gmark.structured",
+    "gmark.media",
+];
+
+/// 装配四大内置文档插件工厂所需的共享运行时选项。
+#[derive(Clone, Default)]
+pub(crate) struct BuiltinPluginOptions {
+    pub(crate) service: Option<DocumentService>,
+    pub(crate) loading_policy: LoadingPolicy,
+    pub(crate) recovery_dir: Option<PathBuf>,
+    pub(crate) event_sink: Option<PaneItemEventSink>,
+    pub(crate) workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
+    pub(crate) media_hooks: MediaHostHooks,
+}
+
+/// 返回包含 Markdown / Structured / Media / Source 四大内置插件族的声明式元数据注册表。
+#[must_use]
+pub(crate) fn builtin_plugin_registry() -> DocumentPluginRegistry {
+    DocumentPluginRegistry::builtin_default()
+}
+
+/// 校验工厂注册表覆盖 `DocumentPluginRegistry` 中全部已声明格式且无重复插件身份。
+///
+/// 对标组合根防重/防缺门禁：除调用 [`PluginFactoryRegistry::validate_content_factories`]
+/// 外，还显式核对每个已注册工厂的插件 ID 均存在于声明目录中，阻止未声明孤儿工厂混入。
+pub(crate) fn validate_content_factories(
+    descriptors: &DocumentPluginRegistry,
+    registry: &PluginFactoryRegistry,
+) -> Result<(), PluginFactoryRegistryError> {
+    let mut seen_plugins = BTreeSet::new();
+    for factory in registry.all() {
+        let plugin_id = factory.descriptor().id;
+        if !seen_plugins.insert(plugin_id) {
+            return Err(PluginFactoryRegistryError::DuplicatePluginId(plugin_id));
+        }
+        if descriptors.get(plugin_id).is_none() {
+            let format_id = factory
+                .format_ids()
+                .first()
+                .copied()
+                .ok_or(PluginFactoryRegistryError::EmptyFormatIds(plugin_id))?;
+            return Err(PluginFactoryRegistryError::UndeclaredFormatInDescriptor {
+                plugin_id,
+                format_id,
+            });
+        }
+    }
+    registry.validate_content_factories(descriptors)
+}
+
+/// 构造、注册并校验四大内置文档插件工厂，返回可用于 `Workbench` 的不可变注册表。
+pub(crate) fn build_builtin_factory_registry(
+    descriptors: &DocumentPluginRegistry,
+    options: BuiltinPluginOptions,
+) -> Result<PluginFactoryRegistry> {
+    let markdown_factory: Arc<dyn DocumentPluginFactory> =
+        MarkdownPluginFactory::new(MarkdownOpenOptions {
+            service: options.service.clone(),
+            loading_policy: options.loading_policy,
+            recovery_dir: options.recovery_dir.clone(),
+            event_sink: options.event_sink.clone(),
+            workspace_markdown_provider: options.workspace_markdown_provider.clone(),
+        })
+        .into_arc();
+
+    let source_factory: Arc<dyn DocumentPluginFactory> =
+        SourcePluginFactory::new(SourceOpenOptions {
+            service: options.service.clone(),
+            loading_policy: options.loading_policy,
+            recovery_dir: options.recovery_dir.clone(),
+            event_sink: options.event_sink.clone(),
+        })
+        .into_arc();
+
+    let structured_factory: Arc<dyn DocumentPluginFactory> =
+        StructuredPluginFactory::new(StructuredOpenOptions {
+            service: options.service,
+            loading_policy: options.loading_policy,
+            recovery_dir: options.recovery_dir,
+            event_sink: options.event_sink.clone(),
+        })
+        .into_arc();
+
+    let mut media_hooks = options.media_hooks;
+    if media_hooks.event_sink.is_none() {
+        media_hooks.event_sink = options.event_sink;
+    }
+    let media_factory: Arc<dyn DocumentPluginFactory> =
+        Arc::new(MediaPluginFactory::with_hooks(media_hooks));
+
+    let mut registry = PluginFactoryRegistry::new();
+    for factory in [
+        markdown_factory,
+        source_factory,
+        structured_factory,
+        media_factory,
+    ] {
+        registry.register(factory)?;
+    }
+
+    validate_content_factories(descriptors, &registry)?;
+    Ok(registry)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/builtin_plugins.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Background preparation helpers for the editor-file opening pipeline.
+//! Background `OpenRouter` preparation and UI-thread installation for workbench windows.
 
 use super::*;
 
@@ -10,7 +10,13 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use futures::future::{Either, select};
+use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
+use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_plugin_media::{MediaPluginFactory, MediaRouteOpenResult};
+use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
+use gmark_workbench::DocumentOpenRequest;
+
+use crate::composition::DesktopComposition;
 
 pub(super) const FILE_OPEN_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -20,8 +26,6 @@ pub(super) struct OpenCancellation {
 }
 
 impl OpenCancellation {
-    /// 只在同步阶段之间检查取消，保证超时后的结果不会继续进入 registry 发布点。
-    // 原因：阻塞文件系统调用本身不可抢占，但调用边界仍可隔离迟到 owner。
     fn check(&self) -> anyhow::Result<()> {
         if self.cancelled.load(Ordering::Acquire) {
             Err(anyhow::anyhow!("file open request was cancelled"))
@@ -30,176 +34,105 @@ impl OpenCancellation {
         }
     }
 
-    /// 标记当前准备代次失效；后台同步调用返回后会在下一个边界退出。
-    // 原因：外层 select 丢弃 future 不足以停止已经进入 worker 的同步 I/O。
     pub(super) fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
 }
 
-/// 后台阶段产出的最小窗口输入；它只携带共享 lease 或已解码内容，避免
-/// GPUI 回调重新探测、读取文件，保证首帧线程不触碰慢盘和 UNC 路径。
-pub(super) enum PreparedFileOpen {
-    Image {
-        path: PathBuf,
-    },
-    Svg {
-        path: PathBuf,
-        opened: crate::document_io::OpenedMarkdown,
-    },
-    Resident {
-        path: PathBuf,
-        shared: SharedResidentOpen,
-    },
-    Host {
-        path: PathBuf,
-        shared: SharedDocumentHostOpen,
-    },
+/// 后台经 `OpenRouter` 完成探测和单飞租约准备后的不可变载荷。
+///
+/// 保持 `outcome` 及其持有的 `DocumentLease` 存活直至主线程完成 `Workbench` 挂载，
+/// 确保零重复读盘与零重复文件监视器。
+pub(super) struct PreparedFileOpen {
+    pub(super) path: PathBuf,
+    pub(super) outcome: OpenRouteOutcome,
 }
 
-/// 完成一次文件打开的所有磁盘、探测、解码和控制器构造；调用者必须把
-/// 该函数放到后台 executor，才能让 GPUI 主线程只负责安装窗口。
+/// 在后台线程通过唯一 `OpenRouter` 执行格式解析、64 KiB 探测与单飞租约打开。
 pub(super) fn prepare_file_open(
-    service: DocumentService,
+    router: Arc<OpenRouter>,
     path: PathBuf,
-    loading: gmark_document_core::LoadingPolicy,
+    loading: LoadingPolicy,
     cancellation: OpenCancellation,
 ) -> anyhow::Result<PreparedFileOpen> {
     cancellation.check()?;
-    if crate::document_io::is_image_path(&path) {
-        crate::document_io::open_document_with_policy(&path, loading)
-            .map_err(|error| anyhow::anyhow!("failed to open '{}': {error}", path.display()))?;
-        cancellation.check()?;
-        return Ok(PreparedFileOpen::Image { path });
-    }
-    if crate::document_io::is_known_unsupported_document(&path) {
-        if let Err(error) = crate::document_io::open_document_with_policy(&path, loading) {
-            return Err(anyhow::anyhow!(
-                "failed to open '{}': {error}",
-                path.display()
-            ));
-        }
-        cancellation.check()?;
-        return Err(anyhow::anyhow!("unsupported file type"));
-    }
-
-    let probe_cancellation = cancellation.clone();
-    let probe = service
-        .probe_file(&path, loading, |normalized, policy| {
-            let probe = crate::document_io::probe_document_with_policy(normalized, policy)?;
-            probe_cancellation.check()?;
-            Ok::<_, anyhow::Error>(probe)
-        })
-        .map_err(|error| anyhow::anyhow!("failed to inspect '{}': {error}", path.display()))?;
+    let outcome = router.prepare_open_for(OpenEntryPoint::NewWindow, &path, loading);
     cancellation.check()?;
-
-    if crate::document_io::is_markdown_path(&path)
-        && probe.strategy == gmark_paged_document::OpenStrategy::Resident
-    {
-        let limits = loading.effective_limits();
-        let resident_cancellation = cancellation.clone();
-        let shared = service
-            .open_resident_file(&path, loading, |normalized, _policy| {
-                let opened =
-                    crate::document_io::read_resident_text_from_probe(normalized, &probe, limits)?;
-                resident_cancellation.check()?;
-                Ok::<_, anyhow::Error>(ResidentMarkdownSource::from_opened(normalized, opened))
-            })
-            .map_err(|error| {
-                service.clear_probe(&path, loading);
-                anyhow::anyhow!("failed to open '{}': {error}", path.display())
-            })?;
-        cancellation.check()?;
-        return Ok(PreparedFileOpen::Resident { path, shared });
-    }
-
-    if crate::document_io::is_svg_path(&path)
-        && probe.strategy == gmark_paged_document::OpenStrategy::Resident
-    {
-        let opened = crate::document_io::read_resident_text_from_probe(
-            &path,
-            &probe,
-            loading.effective_limits(),
-        )
-        .map_err(|error| {
-            service.clear_probe(&path, loading);
-            anyhow::anyhow!("failed to read '{}': {error}", path.display())
-        })?;
-        cancellation.check()?;
-        return Ok(PreparedFileOpen::Svg { path, opened });
-    }
-
-    let result = if probe.strategy == gmark_paged_document::OpenStrategy::Paged {
-        let paged_cancellation = cancellation.clone();
-        service.open_paged(
-            &path,
-            probe.clone(),
-            loading,
-            |normalized, probe, _policy| {
-                let source =
-                    gmark_paged_document::FileSource::open(normalized).map_err(|error| {
-                        anyhow::anyhow!("failed to open '{}': {error}", normalized.display())
-                    })?;
-                let prepared =
-                    gmark_paged_document::prepare_utf8_source(source, probe.encoding.clone())
-                        .map_err(|error| anyhow::anyhow!("failed to prepare source: {error}"))?;
-                paged_cancellation.check()?;
-                Ok::<_, anyhow::Error>(prepared)
-            },
-        )
-    } else {
-        let host_cancellation = cancellation.clone();
-        service.open_document_host(
-            &path,
-            probe.clone(),
-            loading,
-            |normalized, probe, _policy| {
-                let source =
-                    gmark_paged_document::FileSource::open(normalized).map_err(|error| {
-                        anyhow::anyhow!("failed to open '{}': {error}", normalized.display())
-                    })?;
-                let prepared =
-                    gmark_paged_document::prepare_utf8_source(source, probe.encoding.clone())
-                        .map_err(|error| anyhow::anyhow!("failed to prepare source: {error}"))?;
-                host_cancellation.check()?;
-                Ok::<_, anyhow::Error>(prepared)
-            },
-        )
-    };
-    cancellation.check()?;
-    result
-        .map(|shared| PreparedFileOpen::Host {
-            path: path.clone(),
-            shared,
-        })
-        .map_err(|error| {
-            service.clear_probe(&path, loading);
-            anyhow::anyhow!("failed to open '{}': {error}", path.display())
-        })
+    Ok(PreparedFileOpen { path, outcome })
 }
 
-/// 把后台准备结果安装到 GPUI；这里不再做任何路径探测或正文读取，迟到
-/// 结果只会到达仍存活的任务，从而不会覆盖后续打开请求的窗口状态。
+/// 在 GPUI 主线程消费 `OpenRouteOutcome` 并挂载至新建 `Workbench` 窗口。
+///
+/// 返回 `Ok(true)` 表示文档正常打开（应记入最近文件），`Ok(false)` 表示以失败占位页打开。
 pub(super) fn install_prepared_file_open(
     cx: &mut App,
     prepared: PreparedFileOpen,
-) -> anyhow::Result<()> {
-    match prepared {
-        PreparedFileOpen::Image { path } => {
-            super::open_image_preview_window(cx, path, None).map(|_| ())
-        }
-        PreparedFileOpen::Svg { path, opened } => {
-            let handle = super::open_decoded_editor_window(cx, opened, Some(path))?;
-            let _ = handle.update(cx, |editor, _window, cx| {
-                editor.set_view_mode(crate::editor::ViewMode::Preview, cx);
-            });
-            Ok(())
-        }
-        PreparedFileOpen::Resident { path, shared } => {
-            super::open_shared_resident_editor_window(cx, shared, Some(path), None).map(|_| ())
-        }
-        PreparedFileOpen::Host { path, shared } => {
-            super::open_shared_document_host_window(cx, shared, path, None).map(|_| ())
-        }
-    }
+    loading: LoadingPolicy,
+) -> anyhow::Result<bool> {
+    let PreparedFileOpen { path, outcome } = prepared;
+    let composition = DesktopComposition::ensure(cx);
+    let service = composition.document_service().inner().clone();
+    let title = super::window_title(Some(&path));
+    let options = super::window_options_for(cx, title, None);
+
+    let succeeded = !matches!(
+        outcome,
+        OpenRouteOutcome::Unsupported { .. } | OpenRouteOutcome::Failed { .. }
+    );
+
+    let handle =
+        composition.open_workbench_window(cx, options, loading, move |wb, window, cx| {
+            match outcome {
+                OpenRouteOutcome::Markdown(route) => {
+                    let mut request = DocumentOpenRequest::for_path(
+                        route.format_id,
+                        route.open.file_path.clone(),
+                        OpenEntryPoint::NewWindow,
+                    );
+                    request.initial_view = Some(route.plan.initial_view.clone());
+                    let _ = wb.open_document(request, None, window, cx);
+                    // 保持 `route` 在 `open_document` 完成后再释放，确保 `DocumentService` 命中 Reused。
+                    drop(route);
+                }
+                OpenRouteOutcome::StructuredOrSource(route) => {
+                    let mut request = DocumentOpenRequest::for_path(
+                        route.format_id,
+                        route.open.file_path.clone(),
+                        OpenEntryPoint::NewWindow,
+                    );
+                    request.initial_view = Some(route.plan.initial_view.clone());
+                    let _ = wb.open_document(request, None, window, cx);
+                    drop(route);
+                }
+                OpenRouteOutcome::Paged(route) => {
+                    let request = DocumentOpenRequest::for_path(
+                        FormatId::PLAIN_TEXT,
+                        route.open.file_path.clone(),
+                        OpenEntryPoint::NewWindow,
+                    );
+                    let source_factory = SourcePluginFactory::new(SourceOpenOptions {
+                        service: Some(service.clone()),
+                        loading_policy: loading,
+                        ..SourceOpenOptions::default()
+                    });
+                    if let Ok(item) = source_factory.create_paged_fallback_item(request, cx) {
+                        let _ = wb.open_item_in_focused_pane(item.into_any(), cx);
+                    }
+                    drop(route);
+                }
+                media_or_failure @ (OpenRouteOutcome::Svg(_)
+                | OpenRouteOutcome::Image(_)
+                | OpenRouteOutcome::Unsupported { .. }
+                | OpenRouteOutcome::Failed { .. }) => {
+                    let media_factory = MediaPluginFactory::new();
+                    if let MediaRouteOpenResult::Opened(item) =
+                        media_factory.open_from_route(media_or_failure, None, None, cx)
+                    {
+                        let _ = wb.open_item_in_focused_pane(item.into_any_item(), cx);
+                    }
+                }
+            }
+        })?;
+    let _ = handle.update(cx, |_wb, window, _cx| window.activate_window());
+    Ok(succeeded)
 }

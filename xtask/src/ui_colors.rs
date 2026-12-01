@@ -8,12 +8,7 @@ use crate::source;
 
 const LEGACY_UI_COLOR_LINES: &[(&str, &str)] = &[];
 
-const CONTENT_COLOR_PATHS: &[&str] = &[
-    "src/editor/block/element.rs",
-    "src/editor/block/render_parts/html.rs",
-    "src/editor/document/markdown/html.rs",
-    "src/editor/render/latex/mod.rs",
-];
+const CONTENT_COLOR_PATHS: &[&str] = &[];
 
 /// 校验运行期 UI 代码不使用裸色字面量，强制走语义主题令牌。
 ///

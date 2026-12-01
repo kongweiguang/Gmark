@@ -177,6 +177,11 @@ impl Workbench {
         &self.closed_tabs
     }
 
+    /// 弹出最近关闭的一条标签历史，供 `ReopenClosedTab` 沿统一路由恢复。
+    pub fn pop_closed_tab(&mut self) -> Option<ClosedTabRecord> {
+        self.closed_tabs.pop()
+    }
+
     #[must_use]
     pub fn last_notice(&self) -> Option<&(NoticeLevel, SharedString)> {
         self.last_notice.as_ref()

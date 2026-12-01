@@ -14,9 +14,8 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
-use gmark_update_core::{
-    ApplyPlanV1, CancellationV1, HelperSignalV1, clear_helper_signal, parse_apply_result,
-};
+#[cfg(test)]
+use gmark_update_core::{ApplyPlanV1, parse_apply_result};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task};
 
 use crate::net::update_v2::{

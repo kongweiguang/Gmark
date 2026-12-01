@@ -168,7 +168,7 @@ impl PreferencesWindow {
         self.editor_font_family = normalize_editor_font_family(&font_family);
         let font_family = self.editor_font_family.clone();
         cx.update_global::<EditorSettings, _>(|settings, _cx| {
-            settings.editor_font_family = font_family;
+            settings.set_editor_font_family(font_family);
         });
         self.close_all_dropdowns();
         cx.refresh_windows();

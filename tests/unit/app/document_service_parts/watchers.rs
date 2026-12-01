@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[test]
 fn file_watcher_is_shared_and_reclaimed_after_last_lease() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = write_fixture(root.path())?;

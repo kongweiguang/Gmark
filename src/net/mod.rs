@@ -13,9 +13,7 @@ use gpui::App;
 use gpui::http_client::{self, AsyncBody, HttpClient};
 use reqwest::header::HeaderValue;
 
-#[cfg(test)]
-pub(crate) use gmark_infrastructure::net::update;
-pub(crate) use gmark_infrastructure::net::{is_remote_image_source, update_v2};
+pub(crate) use gmark_infrastructure::net::update_v2;
 
 /// Installs the bounded remote-image HTTP client onto the GPUI application context.
 pub(crate) fn install_http_client(cx: &mut App) {
