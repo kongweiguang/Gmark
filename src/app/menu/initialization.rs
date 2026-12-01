@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn handle_window_closed(cx: &mut App) {
+fn handle_window_closed(cx: &mut App, _window_id: gpui::WindowId) {
     if cx.windows().is_empty() {
         if QuitCoordinator::is_pending(cx) {
             // A discard-and-close action can remove the last window before its

@@ -139,7 +139,12 @@ pub(super) fn load_generic_tiles(
             path.display()
         );
     }
-    let has_transparency = image.as_raw().chunks_exact(4).any(|pixel| pixel[3] < 255);
+    let has_transparency = image
+        .as_raw()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] < 255);
     let mut rows = Vec::new();
     for top in (0..expected_height).step_by(IMAGE_PREVIEW_TILE_EDGE as usize) {
         let tile_height = (expected_height - top).min(IMAGE_PREVIEW_TILE_EDGE);

@@ -231,7 +231,7 @@ impl SourceSurfaceView {
             entity.update(cx, |source_line, cx| {
                 source_line.move_to_with_preferred_x(local_offset, None, cx);
                 let handle = source_line.focus_handle(cx);
-                window.focus(&handle);
+                window.focus(&handle, cx);
             });
         }
         self.sync_projected_selections(cx);

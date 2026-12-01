@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use gpui::{
     App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    Pixels, Size, Style, TextAlign, TextRun, Window, WrappedLine, point, px, relative, size,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Size,
+    Style, TextAlign, TextRun, Window, WrappedLine, point, px, relative, size,
 };
 
 use super::source_geometry::{
@@ -61,14 +61,6 @@ pub(super) struct SourceLinePrepaintState {
     quads: PreparedLineQuads,
     line_height: Pixels,
     hitbox: Hitbox,
-}
-
-impl IntoElement for SourceLineElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for SourceLineElement {
@@ -403,6 +395,8 @@ impl Element for SourceLineElement {
             let _ = line_number.paint(
                 point(text_bounds.left() - gap - width, *top),
                 line_height,
+                TextAlign::Left,
+                None,
                 window,
                 cx,
             );

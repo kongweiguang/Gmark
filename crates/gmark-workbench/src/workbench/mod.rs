@@ -252,7 +252,7 @@ impl Workbench {
         self.pane_tree.set_active_tab(pane_id, tab_id)?;
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
-            window.focus(&handle);
+            window.focus(&handle, cx);
         }
         cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
         cx.notify();
@@ -269,7 +269,7 @@ impl Workbench {
         self.pane_tree.focus_pane(pane_id)?;
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
-            window.focus(&handle);
+            window.focus(&handle, cx);
         }
         cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
         cx.notify();
@@ -286,7 +286,7 @@ impl Workbench {
         let target = self.pane_tree.focus_adjacent(direction)?;
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
-            window.focus(&handle);
+            window.focus(&handle, cx);
         }
         cx.emit(WorkbenchEvent::FocusedPaneChanged(target));
         cx.notify();
@@ -325,7 +325,7 @@ impl Workbench {
                 self.pane_tree
                     .insert_tab(new_pane, PaneTabEntry::from_item(item.clone()), true)?;
             let handle = item.focus_handle(cx);
-            window.focus(&handle);
+            window.focus(&handle, cx);
             Some(tab_id)
         } else {
             None

@@ -94,7 +94,7 @@ impl Render for SvgSourceHostView {
                                 .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
                                 .child(svg().path(PREVIEW_ICON).size(px(14.0)).text_color(wb.icon))
                                 .on_click(move |_event, window, cx| {
-                                    pointer_focus.focus(window);
+                                    pointer_focus.focus(window, cx);
                                     click_cb(window, cx);
                                     cx.stop_propagation();
                                 })

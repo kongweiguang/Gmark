@@ -34,7 +34,7 @@ impl Block {
             self.code_language_menu_open = false;
             return;
         }
-        self.code_language_focus_handle.focus(window);
+        self.code_language_focus_handle.focus(window, cx);
         if self.code_language_menu_open {
             self.code_language_menu_open = false;
             cx.notify();
@@ -190,10 +190,10 @@ impl Block {
         }
         self.code_highlight = match &self.record.kind {
             BlockKind::CodeBlock { language } => {
-                highlight_code_block(language.as_deref().map(|value| &**value), visible_text)
+                highlight_code_block(language.as_deref(), visible_text)
             }
             _ => {
-                let language = self.source_syntax_language.as_deref().map(|value| &**value);
+                let language = self.source_syntax_language.as_deref();
                 self.source_syntax_context
                     .as_ref()
                     .map(|context| project_highlight_result(context.highlight(visible_text)))

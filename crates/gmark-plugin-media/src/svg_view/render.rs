@@ -162,7 +162,7 @@ impl Render for SvgPreviewView {
                     .overflow_scroll()
                     .track_scroll(&self.scroll_handle)
                     .scrollbar_width(px(theme.dimensions.scrollbar_width))
-                    .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+                    .on_scroll(cx.listener(Self::on_scroll_wheel))
                     .child(
                         div()
                             .id("svg-preview-viewport")

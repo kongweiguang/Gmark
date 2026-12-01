@@ -146,7 +146,7 @@ impl Block {
             if self.mermaid_view_mode() == MermaidViewMode::Preview || !source_hit {
                 self.is_selecting = false;
                 self.pointer_selection = None;
-                self.focus_handle.focus(window);
+                self.focus_handle.focus(window, cx);
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -161,7 +161,7 @@ impl Block {
         if resource_card_visible {
             self.is_selecting = false;
             self.pointer_selection = None;
-            self.focus_handle.focus(window);
+            self.focus_handle.focus(window, cx);
             if event.click_count >= 2 {
                 if let Some(record) = self
                     .record
@@ -203,7 +203,7 @@ impl Block {
 
         // Ctrl+click follows a rendered link; an unmodified double click stays
         // in the text path so the label can be selected as an ordinary word.
-        if event.modifiers.secondary() && self.pointer_link_hit(event.position).is_some() {
+        if event.modifiers.secondary(cx) && self.pointer_link_hit(event.position).is_some() {
             self.is_selecting = false;
             self.pointer_selection = None;
             cx.stop_propagation();
@@ -228,7 +228,7 @@ impl Block {
             self.pointer_selection = None;
             return;
         }
-        if event.modifiers.secondary() && self.pointer_link_hit(event.position).is_some() {
+        if event.modifiers.secondary(cx) && self.pointer_link_hit(event.position).is_some() {
             self.is_selecting = false;
             self.pointer_selection = None;
             cx.stop_propagation();
@@ -236,7 +236,7 @@ impl Block {
         }
 
         let offset = self.index_for_mouse_position(event.position);
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         self.begin_text_pointer_selection(event, offset, window, cx);
     }
 
@@ -256,7 +256,7 @@ impl Block {
         self.is_selecting = false;
         self.pointer_selection = None;
         if !was_selecting
-            && event.modifiers.secondary()
+            && event.modifiers.secondary(cx)
             && let Some(link) = self.pointer_link_hit(event.position)
         {
             self.open_rendered_link(&link, cx);
@@ -291,7 +291,7 @@ impl Block {
     ) {
         // Only Cmd/Ctrl+click follows the link; a plain click falls through so
         // the block focuses for editing like any other inline text.
-        if event.modifiers.secondary() {
+        if event.modifiers.secondary(cx) {
             cx.stop_propagation();
         }
     }
@@ -325,7 +325,7 @@ impl Block {
 
         // Only an explicit Ctrl+click follows a rendered link. Plain double
         // clicks are reserved for selecting the word under the pointer.
-        if event.modifiers.secondary()
+        if event.modifiers.secondary(cx)
             && let Some(link) = self.pointer_link_hit(event.position)
         {
             self.open_rendered_link(&link, cx);

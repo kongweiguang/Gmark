@@ -187,9 +187,9 @@ async fn transparent_png_renders_checkerboard_while_opaque_png_has_none(cx: &mut
         move |_window, cx| ImagePreviewView::new(path, None, cx)
     });
     transparent_visual.simulate_resize(size(px(800.0), px(600.0)));
-    transparent_visual.update(|window, cx| window.draw(cx).clear());
+    transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
     transparent_visual.run_until_parked();
-    transparent_visual.update(|window, cx| window.draw(cx).clear());
+    transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
 
     assert_eq!(
         transparent_view.read_with(transparent_visual, |v, _| v.has_transparency()),
@@ -212,9 +212,9 @@ async fn transparent_png_renders_checkerboard_while_opaque_png_has_none(cx: &mut
         move |_window, cx| ImagePreviewView::new(path, None, cx)
     });
     opaque_visual.simulate_resize(size(px(800.0), px(600.0)));
-    opaque_visual.update(|window, cx| window.draw(cx).clear());
+    opaque_visual.update(|window, cx| window.draw(cx).clear(cx));
     opaque_visual.run_until_parked();
-    opaque_visual.update(|window, cx| window.draw(cx).clear());
+    opaque_visual.update(|window, cx| window.draw(cx).clear(cx));
 
     assert_eq!(
         opaque_view.read_with(opaque_visual, |v, _| v.has_transparency()),
@@ -242,9 +242,9 @@ async fn zoom_toolbar_focus_order_and_accessibility_degradation_work_in_window(
         move |_window, cx| ImagePreviewView::new(path, None, cx)
     });
     visual.simulate_resize(size(px(900.0), px(640.0)));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     // Toggle reduced_transparency and high_contrast at runtime and redraw cleanly.
     visual.update(|_window, cx| {
@@ -256,14 +256,14 @@ async fn zoom_toolbar_focus_order_and_accessibility_degradation_work_in_window(
             },
         );
     });
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("image-preview-zoom-toolbar").is_some());
 
     // Verify stable focus order: [ZoomOut, ActualSize, ZoomIn, FitWidth].
     let handles = view.read_with(visual, |v, _| v.toolbar_focus_handles().clone());
-    visual.update(|window, _cx| {
+    visual.update(|window, cx| {
         for (idx, handle) in handles.iter().enumerate() {
-            window.focus(handle);
+            window.focus(handle, cx);
             assert!(
                 handle.is_focused(window),
                 "toolbar focus handle {idx} must be focusable"
@@ -273,14 +273,14 @@ async fn zoom_toolbar_focus_order_and_accessibility_degradation_work_in_window(
 
     // Trigger zoom in via keyboard Enter on ZoomIn handle (index 2).
     let before_zoom = view.read_with(visual, |v, _| v.zoom());
-    visual.update(|window, _cx| window.focus(&handles[2]));
+    visual.update(|window, cx| window.focus(&handles[2], cx));
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let after_zoom_in = view.read_with(visual, |v, _| v.zoom());
     assert!(after_zoom_in > before_zoom);
 
     // Trigger FitWidth via keyboard Space on FitWidth handle (index 3).
-    visual.update(|window, _cx| window.focus(&handles[3]));
+    visual.update(|window, cx| window.focus(&handles[3], cx));
     visual.simulate_keystrokes("space");
     visual.run_until_parked();
     let after_fit = view.read_with(visual, |v, _| v.zoom());

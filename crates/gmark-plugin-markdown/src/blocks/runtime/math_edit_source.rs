@@ -166,7 +166,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.math_source_focus_handle.focus(window);
+        self.math_source_focus_handle.focus(window, cx);
         let offset = self.math_source_index_for_point(event.position);
         if event.modifiers.shift {
             self.select_math_source_to(offset);

@@ -58,7 +58,7 @@ impl SourceLine {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.effective_focus_handle().focus(window);
+        self.effective_focus_handle().focus(window, cx);
         if self.ime.has_active_ime_composition() {
             return;
         }

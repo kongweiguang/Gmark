@@ -176,7 +176,7 @@ async fn visual_accessibility_drafts_preview_and_restore_with_keyboard_focus(
     handle
         .update(cx, |preferences, window, cx| {
             preferences.nav = PreferencesNav::Theme;
-            preferences.accessibility_focus_handles[0][1].focus(window);
+            preferences.accessibility_focus_handles[0][1].focus(window, cx);
             preferences.set_accessibility_override(
                 PreferencesAccessibilityControl::ReducedMotion,
                 gmark_config::AccessibilityOverride::Enabled,
@@ -227,7 +227,7 @@ async fn visual_accessibility_controls_reflow_below_navigation_on_narrow_windows
             cx.notify();
         })
         .expect("preferences window should remain updateable");
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
     let content = visual.debug_bounds("preferences-content").unwrap();
@@ -381,7 +381,7 @@ async fn preferences_window_high_contrast_reduced_transparency_uses_workbench_to
                 preferences.select_nav(nav, cx);
             })
             .expect("preferences window should switch pages");
-        visual.update(|window, cx| window.draw(cx).clear());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         visual.run_until_parked();
     }
 
@@ -392,7 +392,7 @@ async fn preferences_window_high_contrast_reduced_transparency_uses_workbench_to
             search.update(cx, |input, cx| input.set_text("font", cx));
         })
         .expect("search input should accept text");
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
     handle
@@ -418,7 +418,7 @@ async fn preferences_window_high_contrast_reduced_transparency_uses_workbench_to
             font_input.update(cx, |input, cx| input.set_text("19", cx));
         })
         .expect("numeric input should accept valid value");
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
     handle

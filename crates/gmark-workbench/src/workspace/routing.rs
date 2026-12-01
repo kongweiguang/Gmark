@@ -284,7 +284,7 @@ impl Workbench {
                 // 严格保证新建文件打开后首帧焦点落在实际可编辑项上。
                 if let Some(item) = self.focused_item() {
                     let handle = item.focus_handle(cx);
-                    window.focus(&handle);
+                    window.focus(&handle, cx);
                 }
                 Ok(WorkspaceActionOutcome::Opened(result))
             }
@@ -393,7 +393,7 @@ impl Workbench {
                     let item = self.factories().create_item(request, window, cx)?;
                     let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
                     let handle = item.focus_handle(cx);
-                    window.focus(&handle);
+                    window.focus(&handle, cx);
                     return Ok(WorkspaceOpenResult::OpenedFailureTab {
                         pane_id,
                         tab_id,
@@ -426,7 +426,7 @@ impl Workbench {
                     let item = self.factories().create_item(request, window, cx)?;
                     let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
                     let handle = item.focus_handle(cx);
-                    window.focus(&handle);
+                    window.focus(&handle, cx);
                     return Ok(WorkspaceOpenResult::OpenedFailureTab {
                         pane_id,
                         tab_id,
@@ -456,7 +456,7 @@ impl Workbench {
         let item = self.factories().create_item(request, window, cx)?;
         let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
         let handle = item.focus_handle(cx);
-        window.focus(&handle);
+        window.focus(&handle, cx);
         Ok(WorkspaceOpenResult::OpenedNew {
             pane_id,
             tab_id,

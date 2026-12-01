@@ -29,7 +29,7 @@ fn try_open_preferences_window_with_state(
                 true
             });
             window.activate_window();
-            view.focus_handle.focus(window);
+            view.focus_handle.focus(window, cx);
         })
         .map_err(|error| anyhow::anyhow!("failed to initialize preferences window: {error}"))?;
 

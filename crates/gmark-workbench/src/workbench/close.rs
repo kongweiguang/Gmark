@@ -215,7 +215,7 @@ impl Workbench {
             let _ = workflow.state.choose_cancel();
             is_window
         });
-        let _ = self.overlays.close_modal(window);
+        let _ = self.overlays.close_modal(window, cx);
         if was_window_close {
             cx.emit(WorkbenchEvent::WindowCloseAborted);
         }

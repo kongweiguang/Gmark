@@ -4,7 +4,6 @@
 
 use gmark_ui::i18n::I18nStrings;
 use gmark_ui::theme::{Theme, ThemeDimensions};
-use gpui::*;
 
 use super::*;
 use crate::blocks::{Block, ImageRuntime};

@@ -299,7 +299,7 @@ impl Block {
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(move |block, event: &MouseUpEvent, _window, cx| {
-                        if event.modifiers.secondary() {
+                        if event.modifiers.secondary(cx) {
                             block.open_rendered_link(&link, cx);
                         }
                     }),
@@ -317,7 +317,7 @@ impl Block {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_block, event: &MouseDownEvent, _window, cx| {
-                        if event.modifiers.secondary() || event.click_count >= 2 {
+                        if event.modifiers.secondary(cx) || event.click_count >= 2 {
                             cx.stop_propagation();
                         }
                     }),
@@ -325,7 +325,7 @@ impl Block {
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(move |_block, event: &MouseUpEvent, _window, cx| {
-                        if event.modifiers.secondary() || event.click_count >= 2 {
+                        if event.modifiers.secondary(cx) || event.click_count >= 2 {
                             cx.stop_propagation();
                             cx.emit(BlockEvent::RequestJumpToFootnoteDefinition {
                                 id: footnote_id.clone(),
@@ -388,8 +388,8 @@ impl Block {
             .debug_selector(|| "inline-math-editor-target".to_owned())
             .cursor(CursorStyle::PointingHand)
             .on_click(move |_event, window, cx| {
-                let _ = block.update(cx, |block, _cx| {
-                    block.begin_inline_math_edit(&source, range.clone(), window);
+                let _ = block.update(cx, |block, cx| {
+                    block.begin_inline_math_edit(&source, range.clone(), window, cx);
                 });
             })
             .child(rendered)

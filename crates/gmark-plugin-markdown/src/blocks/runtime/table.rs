@@ -71,7 +71,7 @@ impl Block {
                     start_layout,
                     table_width: table_width.max(1.0),
                 });
-        self.table_column_resize_focus_handle.focus(window);
+        self.table_column_resize_focus_handle.focus(window, cx);
         cx.stop_propagation();
         cx.notify();
     }
@@ -179,7 +179,7 @@ impl Block {
                 fractions: next.fractions(),
             });
         }
-        self.table_column_resize_focus_handle.focus(window);
+        self.table_column_resize_focus_handle.focus(window, cx);
         cx.stop_propagation();
         cx.notify();
     }

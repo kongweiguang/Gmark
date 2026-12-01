@@ -197,7 +197,7 @@ impl CommandPaletteView {
         self.open = true;
         self.restore_focus = restore_focus;
         let input_focus = self.input.focus_handle(cx);
-        window.focus(&input_focus);
+        window.focus(&input_focus, cx);
         cx.notify();
         true
     }
@@ -285,7 +285,7 @@ impl CommandPaletteView {
             if let Some(handle) = fallback_focus
                 && !handle.is_focused(window)
             {
-                window.focus(&handle);
+                window.focus(&handle, cx);
             }
         }
         cx.notify();

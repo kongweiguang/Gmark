@@ -57,7 +57,7 @@ impl Block {
             input
         });
         let focus_handle = input.read(cx).focus_handle(cx);
-        focus_handle.focus(window);
+        focus_handle.focus(window, cx);
         self.selection_toolbar_link_focus = Some(focus_handle);
         self.selection_toolbar_link_input = Some(input);
         self.selection_toolbar_link_range = Some(range);
@@ -137,7 +137,7 @@ impl Block {
             .is_some_and(|focus| focus.is_focused(window));
         self.clear_selection_link_editor_state();
         if return_focus {
-            self.focus_handle.focus(window);
+            self.focus_handle.focus(window, cx);
         }
         cx.notify();
     }

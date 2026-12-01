@@ -160,7 +160,7 @@ pub fn render_titlebar(
             div()
                 .id("wb-titlebar-caption-text")
                 .debug_selector(|| "wb-titlebar-caption-text".to_owned())
-                .flex_shrink()
+                .flex_shrink_1()
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .text_ellipsis()

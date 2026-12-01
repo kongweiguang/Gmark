@@ -39,14 +39,6 @@ pub(super) struct TextInputPrepaintState {
     hitbox: Hitbox,
 }
 
-impl IntoElement for TextInputElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextInputElement {
     type RequestLayoutState = ();
     type PrepaintState = TextInputPrepaintState;
@@ -271,7 +263,14 @@ impl Element for TextInputElement {
                 bounds.origin.x - prepaint.horizontal_offset,
                 bounds.origin.y,
             );
-            let _ = line.paint(text_origin, bounds.size.height, window, cx);
+            let _ = line.paint(
+                text_origin,
+                bounds.size.height,
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
             let horizontal_offset = prepaint.horizontal_offset;
             self.input.update(cx, |input, _cx| {
                 input.last_layout = Some(line);

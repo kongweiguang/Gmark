@@ -52,7 +52,7 @@ impl Block {
                     let key = key.clone();
                     let focus_handle = focus_handle.clone();
                     move |_block, _event, window, cx| {
-                        focus_handle.focus(window);
+                        focus_handle.focus(window, cx);
                         cx.emit(BlockEvent::RequestToggleCollapse {
                             key: key.clone(),
                             heading,
@@ -69,7 +69,7 @@ impl Block {
                         .as_str()
                     {
                         "enter" | "space" => {
-                            focus_handle.focus(window);
+                            focus_handle.focus(window, cx);
                             cx.emit(BlockEvent::RequestToggleCollapse {
                                 key: key.clone(),
                                 heading,
@@ -77,7 +77,7 @@ impl Block {
                             cx.stop_propagation();
                         }
                         "escape" => {
-                            _block.focus_handle.focus(window);
+                            _block.focus_handle.focus(window, cx);
                             cx.stop_propagation();
                         }
                         _ => {}

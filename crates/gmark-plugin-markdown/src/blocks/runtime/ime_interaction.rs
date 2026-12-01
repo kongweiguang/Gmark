@@ -75,7 +75,7 @@ impl Block {
                 else {
                     return;
                 };
-                self.focus_handle.focus(window);
+                self.focus_handle.focus(window, cx);
                 self.apply_pointer_selection_interaction(clean_offset, click_count, shift, cx);
             }
             BlockImeInteraction::PointerSelectionMove { clean_offset } => {
@@ -91,7 +91,7 @@ impl Block {
             }
             BlockImeInteraction::MathPaletteCommand(command) => {
                 if !self.is_read_only() && self.math_edit_session.is_some() {
-                    self.math_structure_focus_handle.focus(window);
+                    self.math_structure_focus_handle.focus(window, cx);
                     self.execute_math_palette_command(command, cx);
                 }
             }
@@ -102,7 +102,7 @@ impl Block {
                 base_revision,
             } => {
                 if self.restore_ime_command_selection(selection, reversed, base_revision) {
-                    self.focus_handle.focus(window);
+                    self.focus_handle.focus(window, cx);
                     self.replay_input_command(command, window, cx);
                 }
             }
@@ -113,7 +113,7 @@ impl Block {
                 base_revision,
             } => {
                 if self.restore_ime_command_selection(selection, reversed, base_revision) {
-                    self.focus_handle.focus(window);
+                    self.focus_handle.focus(window, cx);
                     self.replay_inline_command(command, cx);
                 }
             }

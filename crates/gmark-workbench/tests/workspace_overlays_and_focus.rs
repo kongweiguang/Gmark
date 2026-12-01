@@ -96,7 +96,7 @@ fn setup_workbench_with_sidebar<'a>(
         });
         sidebar
     });
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
     (workbench, sidebar, visual_cx)
 }
 
@@ -138,7 +138,7 @@ fn operation_dialog_escapes_256px_sidebar_and_respects_workbench_modal_guard(
             );
         });
     });
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
 
     let dialog_bounds = visual_cx
         .debug_bounds("wb-workspace-op-dialog")
@@ -204,7 +204,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
             view.open_node_context_menu(note.clone(), false, point(px(200.0), px(120.0)), cx);
         });
     });
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
 
     let menu_bounds = visual_cx
         .debug_bounds("wb-workspace-context-menu")
@@ -243,7 +243,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
             view.open_node_context_menu(note.clone(), false, point(px(200.0), px(120.0)), cx);
         });
     });
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
     visual_cx.simulate_mouse_down(
         point(px(640.0), px(360.0)),
         MouseButton::Left,
@@ -259,7 +259,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
             view.open_node_context_menu(note.clone(), false, point(px(980.0), px(690.0)), cx);
         });
     });
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
     let edge_bounds = visual_cx
         .debug_bounds("wb-workspace-context-menu")
         .expect("edge context menu bounds");
@@ -324,11 +324,11 @@ fn delete_dialog_focuses_sidebar_and_closes_on_escape_or_confirms_on_enter(
             wb.open_item_in_focused_pane(item.into_any(), cx)
                 .expect("open editor item");
         });
-        window.focus(&focus);
+        window.focus(&focus, cx);
         focus
     });
     visual_cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
         assert!(editor_focus.is_focused(window));
     });
 
@@ -340,7 +340,7 @@ fn delete_dialog_focuses_sidebar_and_closes_on_escape_or_confirms_on_enter(
     });
     visual_cx.run_until_parked();
     visual_cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
         assert!(
             sidebar.read(cx).focus_handle(cx).is_focused(window),
             "delete dialog must move focus to sidebar"
@@ -353,7 +353,7 @@ fn delete_dialog_focuses_sidebar_and_closes_on_escape_or_confirms_on_enter(
 
     visual_cx.simulate_keystrokes("escape");
     visual_cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
         assert!(sidebar.read(cx).operation_dialog().is_none());
     });
     assert!(
@@ -363,14 +363,14 @@ fn delete_dialog_focuses_sidebar_and_closes_on_escape_or_confirms_on_enter(
 
     // 2. 切回编辑区焦点后再次打开删除弹窗 -> 按 Enter 触发隔离回收站删除并关闭弹窗。
     visual_cx.update(|window, cx| {
-        window.focus(&editor_focus);
+        window.focus(&editor_focus, cx);
         sidebar.update(cx, |view, cx| {
             view.open_delete_dialog(target.clone(), window, cx);
         });
     });
     visual_cx.run_until_parked();
     visual_cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
         assert!(sidebar.read(cx).focus_handle(cx).is_focused(window));
     });
     visual_cx.simulate_keystrokes("enter");

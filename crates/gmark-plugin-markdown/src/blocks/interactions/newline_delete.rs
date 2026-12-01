@@ -100,9 +100,7 @@ impl Block {
             && self.cursor_offset() == self.visible_len()
             && let Some(fence) = BlockKind::parse_code_fence_opening(self.display_text())
         {
-            if crate::render::mermaid::is_mermaid_info_string(
-                fence.language.as_deref().map(|language| &**language),
-            ) {
+            if crate::render::mermaid::is_mermaid_info_string(fence.language.as_deref()) {
                 self.enter_mermaid_block(fence, cx);
             } else {
                 self.enter_code_block(fence.language, cx);

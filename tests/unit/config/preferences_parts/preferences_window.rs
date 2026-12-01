@@ -158,7 +158,7 @@ async fn preferences_pages_keep_actions_visible_at_two_x_scale(cx: &mut TestAppC
                 .unwrap();
             visual.update(|window, cx| {
                 assert_eq!(window.scale_factor(), 2.0);
-                window.draw(cx).clear();
+                window.draw(cx).clear(cx);
             });
             visual.run_until_parked();
 
@@ -291,11 +291,11 @@ async fn preferences_navigation_supports_directional_and_activation_keys(cx: &mu
     cx.run_until_parked();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(720.0), px(520.0)));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     handle
-        .update(&mut visual, |preferences, window, _cx| {
-            preferences.nav_focus_handles[0].focus(window);
+        .update(&mut visual, |preferences, window, cx| {
+            preferences.nav_focus_handles[0].focus(window, cx);
             assert!(preferences.nav_focus_handles[0].is_focused(window));
         })
         .unwrap();
@@ -308,7 +308,7 @@ async fn preferences_navigation_supports_directional_and_activation_keys(cx: &mu
         })
         .unwrap();
 
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.simulate_keystrokes("end");
     visual.run_until_parked();
     handle
@@ -318,7 +318,7 @@ async fn preferences_navigation_supports_directional_and_activation_keys(cx: &mu
         })
         .unwrap();
 
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.simulate_keystrokes("home");
     visual.run_until_parked();
     handle
@@ -330,8 +330,8 @@ async fn preferences_navigation_supports_directional_and_activation_keys(cx: &mu
         .unwrap();
 
     handle
-        .update(&mut visual, |preferences, window, _cx| {
-            preferences.nav_focus_handles[2].focus(window);
+        .update(&mut visual, |preferences, window, cx| {
+            preferences.nav_focus_handles[2].focus(window, cx);
         })
         .unwrap();
     visual.simulate_keystrokes("space");
@@ -347,7 +347,7 @@ async fn preferences_navigation_supports_directional_and_activation_keys(cx: &mu
     visual.simulate_resize(size(px(980.0), px(700.0)));
     visual.update(|window, cx| {
         assert_eq!(window.scale_factor(), 2.0);
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     let navigation = visual.debug_bounds("preferences-navigation").unwrap();
     for selector in [
@@ -374,24 +374,24 @@ async fn preferences_dropdowns_support_keyboard_navigation_and_commit(cx: &mut T
     cx.run_until_parked();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(720.0), px(520.0)));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     handle
-        .update(&mut visual, |preferences, window, _cx| {
-            preferences.dropdown_focus_handles[PreferencesDropdown::Startup.index()].focus(window);
+        .update(&mut visual, |preferences, window, cx| {
+            preferences.dropdown_focus_handles[PreferencesDropdown::Startup.index()].focus(window, cx);
         })
         .unwrap();
     visual.simulate_keystrokes("enter down enter");
     visual.run_until_parked();
     handle
-        .update(&mut visual, |preferences, window, _cx| {
+        .update(&mut visual, |preferences, window, cx| {
             assert_eq!(
                 preferences.startup_open,
                 StartupOpenPreference::LastOpenedFile
             );
             assert!(!preferences.startup_dropdown_open);
             assert!(preferences.dropdown_focus_handles[0].is_focused(window));
-            preferences.dropdown_focus_handles[PreferencesDropdown::AutoSave.index()].focus(window);
+            preferences.dropdown_focus_handles[PreferencesDropdown::AutoSave.index()].focus(window, cx);
         })
         .unwrap();
 
@@ -402,10 +402,10 @@ async fn preferences_dropdowns_support_keyboard_navigation_and_commit(cx: &mut T
             assert_eq!(preferences.auto_save, AutoSavePreference::AfterDelay);
             assert!(!preferences.auto_save_dropdown_open);
             preferences.select_nav(PreferencesNav::Image, cx);
-            preferences.dropdown_focus_handles[PreferencesDropdown::Image.index()].focus(window);
+            preferences.dropdown_focus_handles[PreferencesDropdown::Image.index()].focus(window, cx);
         })
         .unwrap();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     visual.simulate_keystrokes("down end enter");
     visual.run_until_parked();
@@ -429,7 +429,7 @@ async fn preferences_dropdowns_support_keyboard_navigation_and_commit(cx: &mut T
                 cx.notify();
             })
             .unwrap();
-        visual.update(|window, cx| window.draw(cx).clear());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         let startup_row_before = visual.debug_bounds("preferences-startup-row").unwrap();
         handle
             .update(&mut visual, |preferences, _window, cx| {
@@ -439,7 +439,7 @@ async fn preferences_dropdowns_support_keyboard_navigation_and_commit(cx: &mut T
             .unwrap();
         visual.update(|window, cx| {
             assert_eq!(window.scale_factor(), 2.0);
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
         });
         visual.run_until_parked();
         let page = visual.debug_bounds("preferences-page-scroll").unwrap();

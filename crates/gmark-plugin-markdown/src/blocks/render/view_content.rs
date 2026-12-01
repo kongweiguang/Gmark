@@ -90,7 +90,7 @@ impl Block {
                         if self.record.resource.is_some() && (!focused || self.resource_selected) {
                             div()
                                 .min_w(px(0.0))
-                                .flex_grow()
+                                .flex_grow_1()
                                 .child(self.render_resource_content(theme, cx))
                         } else if showing_rendered_image {
                             let viewport_width =
@@ -105,7 +105,7 @@ impl Block {
                                     Length::Definite(relative(f32::from(width_percent) / 100.0));
                                 div()
                                     .min_w(px(0.0))
-                                    .flex_grow()
+                                    .flex_grow_1()
                                     .child(self.render_image_content(
                                         runtime,
                                         ImageBoxLayout {
@@ -120,7 +120,7 @@ impl Block {
                                         cx,
                                     ))
                             } else {
-                                div().min_w(px(0.0)).flex_grow().child(
+                                div().min_w(px(0.0)).flex_grow_1().child(
                                     self.render_text_or_mixed_inline_visuals(
                                         theme,
                                         focused,
@@ -132,7 +132,7 @@ impl Block {
                                 )
                             }
                         } else {
-                            div().min_w(px(0.0)).flex_grow().child(
+                            div().min_w(px(0.0)).flex_grow_1().child(
                                 self.render_text_or_mixed_inline_visuals(
                                     theme,
                                     focused,
@@ -179,7 +179,7 @@ impl Block {
                     if self.record.resource.is_some() && (!focused || self.resource_selected) {
                         div()
                             .min_w(px(0.0))
-                            .flex_grow()
+                            .flex_grow_1()
                             .child(self.render_resource_content(theme, cx))
                     } else if showing_rendered_image {
                         let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
@@ -193,7 +193,7 @@ impl Block {
                                 Length::Definite(relative(f32::from(width_percent) / 100.0));
                             div()
                                 .min_w(px(0.0))
-                                .flex_grow()
+                                .flex_grow_1()
                                 .child(self.render_image_content(
                                     runtime,
                                     ImageBoxLayout {
@@ -208,7 +208,7 @@ impl Block {
                                     cx,
                                 ))
                         } else {
-                            div().min_w(px(0.0)).flex_grow().child(
+                            div().min_w(px(0.0)).flex_grow_1().child(
                                 self.render_text_or_mixed_inline_visuals(
                                     theme,
                                     focused,
@@ -220,7 +220,7 @@ impl Block {
                             )
                         }
                     } else {
-                        div().min_w(px(0.0)).flex_grow().child(
+                        div().min_w(px(0.0)).flex_grow_1().child(
                             self.render_text_or_mixed_inline_visuals(
                                 theme,
                                 focused,

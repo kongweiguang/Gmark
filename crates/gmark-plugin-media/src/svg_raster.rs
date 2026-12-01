@@ -243,7 +243,7 @@ pub fn rasterize_svg_preview(source: &[u8]) -> Result<SvgPreviewAsset> {
     let mut buffer = image::RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take())
         .context("SVG renderer returned an invalid pixel buffer")?;
     let mut has_transparency = false;
-    for pixel in buffer.as_flat_samples_mut().samples.chunks_exact_mut(4) {
+    for pixel in buffer.as_flat_samples_mut().samples.as_chunks_mut::<4>().0 {
         if pixel[3] < 255 {
             has_transparency = true;
         }

@@ -53,7 +53,7 @@ impl PreferencesWindow {
                     .text_color(workbench.icon),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
+                pointer_focus_handle.focus(window, cx);
                 this.on_dropdown_click(dropdown, window, cx);
             }))
             .on_key_down(cx.listener(move |this, event, window, cx| {
@@ -228,7 +228,7 @@ impl PreferencesWindow {
                             .text_color(workbench.text_primary),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        pointer_focus_handle.focus(window);
+                        pointer_focus_handle.focus(window, cx);
                         this.activate_stepper(control, cx);
                     }))
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
@@ -265,7 +265,7 @@ impl PreferencesWindow {
                             .border_color(workbench.danger)
                     })
                     .child(text_input_host(&self.numeric_inputs[input.index()]).overflow_hidden())
-                    .on_click(move |_, window, _| input_focus_handle.focus(window)),
+                    .on_click(move |_, window, cx| input_focus_handle.focus(window, cx)),
             )
             .child(button(increase, PLUS_ICON, cx))
     }

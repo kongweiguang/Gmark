@@ -380,25 +380,33 @@ impl OverlayStack {
     }
 
     /// 关闭当前瞬态浮层；若浮层栈随后清空则将焦点恢复到进入浮层前的句柄。
-    pub fn close_transient(&mut self, window: &mut Window) -> bool {
+    pub fn close_transient(&mut self, window: &mut Window, cx: &mut gpui::App) -> bool {
         if self.transient.take().is_none() {
             return false;
         }
-        self.restore_focus_if_empty(window);
+        self.restore_focus_if_empty(window, cx);
         true
     }
 
     /// 关闭当前模态弹窗；若浮层栈随后清空则将焦点恢复到进入浮层前的句柄。
-    pub fn close_modal(&mut self, window: &mut Window) -> Option<ModalDialogState> {
+    pub fn close_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Option<ModalDialogState> {
         let closed = self.modal.take()?;
-        self.restore_focus_if_empty(window);
+        self.restore_focus_if_empty(window, cx);
         Some(closed)
     }
 
     /// 统一处理 Escape：优先收起瞬态浮层，其次收起可取消模态，栈空时自动恢复原焦点。
-    pub fn dismiss_escape(&mut self, window: &mut Window) -> OverlayDismissOutcome {
+    pub fn dismiss_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> OverlayDismissOutcome {
         if self.transient.take().is_some() {
-            self.restore_focus_if_empty(window);
+            self.restore_focus_if_empty(window, cx);
             return OverlayDismissOutcome::DismissedTransient;
         }
         if let Some(modal) = &self.modal {
@@ -406,7 +414,7 @@ impl OverlayStack {
                 return OverlayDismissOutcome::BlockedByNonDismissibleModal;
             }
             self.modal = None;
-            self.restore_focus_if_empty(window);
+            self.restore_focus_if_empty(window, cx);
             return OverlayDismissOutcome::DismissedModal;
         }
         OverlayDismissOutcome::NoneOpen
@@ -424,17 +432,17 @@ impl OverlayStack {
     }
 
     /// 强制清空全部模态与瞬态浮层，并视需要恢复焦点。
-    pub fn clear_all(&mut self, window: &mut Window) {
+    pub fn clear_all(&mut self, window: &mut Window, cx: &mut gpui::App) {
         self.transient = None;
         self.modal = None;
-        self.restore_focus_if_empty(window);
+        self.restore_focus_if_empty(window, cx);
     }
 
-    fn restore_focus_if_empty(&mut self, window: &mut Window) {
+    fn restore_focus_if_empty(&mut self, window: &mut Window, cx: &mut gpui::App) {
         if self.is_empty()
             && let Some(handle) = self.saved_focus.take()
         {
-            window.focus(&handle);
+            window.focus(&handle, cx);
         }
     }
 }

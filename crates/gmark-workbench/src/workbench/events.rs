@@ -33,7 +33,7 @@ impl Workbench {
                 .and_then(|leaf| leaf.active_tab_id())
                 == Some(tab_id);
         if is_focused_active {
-            window.focus(&focus_target);
+            window.focus(&focus_target, cx);
         }
         cx.notify();
         Ok(previous)
@@ -99,7 +99,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> OverlayDismissOutcome {
-        let outcome = self.overlays.dismiss_escape(window);
+        let outcome = self.overlays.dismiss_escape(window, cx);
         if outcome == OverlayDismissOutcome::DismissedModal
             && let Some(mut workflow) = self.active_close.take()
         {
@@ -159,7 +159,7 @@ impl Workbench {
                 ..
             } => {
                 if finished {
-                    let _ = self.overlays.close_modal(window);
+                    let _ = self.overlays.close_modal(window, cx);
                 } else {
                     self.open_modal(
                         ModalDialogState::ExportProgress(ExportProgressModal {
@@ -244,7 +244,7 @@ impl Workbench {
                 );
             }
             OverlayRequest::DismissTransient => {
-                if self.overlays.close_transient(window) {
+                if self.overlays.close_transient(window, cx) {
                     cx.notify();
                 }
             }

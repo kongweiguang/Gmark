@@ -64,11 +64,9 @@ impl UpdateCoordinator {
                     cx.background_executor()
                         .timer(Duration::from_millis(200))
                         .await;
-                    let found = result_service
-                        .update(cx, |service, cx| {
-                            service.refresh_relaunched_transaction(&transaction_dir, cx)
-                        })
-                        .unwrap_or(false);
+                    let found = result_service.update(cx, |service, cx| {
+                        service.refresh_relaunched_transaction(&transaction_dir, cx)
+                    });
                     if found {
                         break;
                     }
@@ -85,7 +83,7 @@ impl UpdateCoordinator {
         if auto_check && automatic_check_allowed && service.read(cx).automatic_check_due() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 cx.background_executor().timer(AUTO_CHECK_DELAY).await;
-                let _ = service.update(cx, |service, cx| {
+                service.update(cx, |service, cx| {
                     if service.auto_check_enabled {
                         service.check(CheckOrigin::Automatic, cx)
                     }

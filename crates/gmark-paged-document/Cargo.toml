@@ -21,7 +21,7 @@ encoding_rs.workspace = true
 file-id = "0.2"
 gmark-document-core = { path = "../gmark-document-core" }
 gmark-recovery-codec = { path = "../gmark-recovery-codec" }
-gpui_sum_tree = "0.2.2"
+gpui_sum_tree = { package = "gpui-pre-sum-tree", version = "=0.3.14" }
 lru = "0.18.1"
 memchr = "2"
 regex.workspace = true

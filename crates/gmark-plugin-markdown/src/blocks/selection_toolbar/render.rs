@@ -3,7 +3,6 @@
 //! 选中文本浮动工具栏及其按钮、块类型菜单、溢出菜单与链接 URL 输入浮层渲染。
 
 use gpui::prelude::FluentBuilder;
-use gpui::*;
 
 use super::*;
 use crate::blocks::{Block, BlockEvent, EditingCommandId, TRANSFORM_COMMANDS};

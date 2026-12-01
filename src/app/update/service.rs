@@ -85,12 +85,13 @@ impl UpdateService {
         let updates_root = self.updates_root.clone();
         let generation = self.generation;
         let (sender, receiver) = oneshot::channel();
-        std::thread::spawn(move || {
+        cx.background_spawn(async move {
             cleanup_update_cache(&updates_root);
             let restored =
                 update_v2::restore_ready_release(&updates_root, env!("CARGO_PKG_VERSION"));
             let _ = sender.send(restored);
-        });
+        })
+        .detach();
         self.worker = Some(cx.spawn(async move |this, cx| {
             let restored = receiver.await.unwrap_or(None);
             let _ = this.update(cx, |service, cx| {
@@ -470,7 +471,7 @@ impl UpdateService {
         self.refresh(cx);
 
         let (sender, mut receiver) = mpsc::unbounded::<WorkerEvent>();
-        std::thread::spawn(move || {
+        cx.background_spawn(async move {
             if cancel.load(Ordering::Acquire) {
                 return;
             }
@@ -484,7 +485,8 @@ impl UpdateService {
                 }
                 Err(_) => {}
             }
-        });
+        })
+        .detach();
         self.worker = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = receiver.next().await {
                 let stop = this

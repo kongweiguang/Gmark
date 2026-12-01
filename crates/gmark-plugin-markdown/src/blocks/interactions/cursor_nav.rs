@@ -35,7 +35,7 @@ impl Block {
             // language field rather than leaving the block, so the language is
             // reachable by keyboard. A further Down there exits the block.
             if self.kind().is_code_block() && !self.code_language_focus_handle.is_focused(window) {
-                self.code_language_focus_handle.focus(window);
+                self.code_language_focus_handle.focus(window, cx);
                 cx.notify();
                 return;
             }
@@ -273,7 +273,7 @@ impl Block {
             return;
         }
         cx.stop_propagation();
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
@@ -287,7 +287,7 @@ impl Block {
             return;
         }
         cx.stop_propagation();
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 

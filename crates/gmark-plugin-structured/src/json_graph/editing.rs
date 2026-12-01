@@ -143,7 +143,7 @@ pub fn begin_edit(
     });
     if let Some(window) = window {
         let handle = state.edit_input.read(cx).focus_handle(cx);
-        window.focus(&handle);
+        window.focus(&handle, cx);
     }
 }
 

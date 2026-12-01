@@ -10,7 +10,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.math_structure_focus_handle.focus(window);
+        self.math_structure_focus_handle.focus(window, cx);
         self.math_palette_drag_anchor = Some(event.position);
         cx.stop_propagation();
     }
@@ -62,13 +62,13 @@ impl Block {
         let modifiers = event.keystroke.modifiers;
         if key == "escape" {
             self.finish_math_edit(cx);
-            self.focus_handle.focus(window);
+            self.focus_handle.focus(window, cx);
             cx.stop_propagation();
             return;
         }
         if key == "enter" && (modifiers.platform || modifiers.control) && !modifiers.alt {
             self.finish_math_edit(cx);
-            self.focus_handle.focus(window);
+            self.focus_handle.focus(window, cx);
             self.on_exit_code_block(&ExitCodeBlock, window, cx);
             cx.stop_propagation();
             return;

@@ -17,10 +17,10 @@ async fn preferences_search_navigates_and_stays_inside_compact_windows(cx: &mut 
                 input.update(cx, |input, cx| {
                     input.set_text("theme", cx);
                 });
-                input.focus_handle(cx).focus(window);
+                input.focus_handle(cx).focus(window, cx);
             })
             .unwrap();
-        visual.update(|window, cx| window.draw(cx).clear());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         visual.run_until_parked();
 
         let content = visual.debug_bounds("preferences-content").unwrap();
@@ -57,7 +57,7 @@ async fn preferences_search_navigates_and_stays_inside_compact_windows(cx: &mut 
             input.update(cx, |input, cx| {
                 input.set_text("status", cx);
             });
-            input.focus_handle(cx).focus(window);
+            input.focus_handle(cx).focus(window, cx);
         })
         .unwrap();
     visual.run_until_parked();
@@ -66,12 +66,14 @@ async fn preferences_search_navigates_and_stays_inside_compact_windows(cx: &mut 
             let down = KeyDownEvent {
                 keystroke: Keystroke::parse("down").expect("valid down keystroke"),
                 is_held: false,
+                prefer_character_input: false,
             };
             preferences.capture_shortcut_key(&down, window, cx);
             assert_eq!(preferences.search_selected, 1);
             let escape = KeyDownEvent {
                 keystroke: Keystroke::parse("escape").expect("valid escape keystroke"),
                 is_held: false,
+                prefer_character_input: false,
             };
             preferences.capture_shortcut_key(&escape, window, cx);
             assert!(preferences.search_query(cx).is_empty());
@@ -85,7 +87,7 @@ async fn preferences_search_navigates_and_stays_inside_compact_windows(cx: &mut 
             input.update(cx, |input, cx| {
                 input.set_text("image", cx);
             });
-            input.focus_handle(cx).focus(window);
+            input.focus_handle(cx).focus(window, cx);
         })
         .unwrap();
     visual.run_until_parked();
@@ -94,6 +96,7 @@ async fn preferences_search_navigates_and_stays_inside_compact_windows(cx: &mut 
             let enter = KeyDownEvent {
                 keystroke: Keystroke::parse("enter").expect("valid enter keystroke"),
                 is_held: false,
+                prefer_character_input: false,
             };
             preferences.capture_shortcut_key(&enter, window, cx);
             assert_eq!(preferences.nav, PreferencesNav::Image);
@@ -109,7 +112,7 @@ async fn preferences_search_navigates_and_stays_inside_compact_windows(cx: &mut 
             });
         })
         .unwrap();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
     let content = visual.debug_bounds("preferences-content").unwrap();
     let empty = visual
@@ -196,6 +199,12 @@ async fn editor_typography_steppers_preview_and_restore_in_compact_window(cx: &m
     handle
         .update(&mut visual, |preferences, _window, cx| {
             preferences.nav = PreferencesNav::Editor;
+            // `gpui-pre 0.3.14` 的无头 `TestPlatform` 使用 `NoopTextSystem`（`all_font_names` 为空），
+            // 测试中补齐确定性字体候选以验证下拉列表渲染、键盘选择与还原流程。
+            if preferences.font_options.len() == 1 {
+                preferences.font_options.push("Cascadia Mono".to_owned());
+                preferences.font_options.push("Segoe UI".to_owned());
+            }
             assert_eq!(
                 preferences.font_options.first().map(String::as_str),
                 Some("")
@@ -208,7 +217,7 @@ async fn editor_typography_steppers_preview_and_restore_in_compact_window(cx: &m
             cx.notify();
         })
         .unwrap();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
     handle
         .update(&mut visual, |preferences, _window, cx| {
@@ -265,7 +274,7 @@ async fn editor_typography_steppers_preview_and_restore_in_compact_window(cx: &m
         .debug_bounds("preferences-editor-font-family")
         .unwrap();
     visual.simulate_click(font_dropdown.center(), Modifiers::default());
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
     let font_list = visual.debug_bounds("preferences-editor-font-list").unwrap();
     assert!(font_list.size.height <= px(260.0));

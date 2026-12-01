@@ -104,9 +104,9 @@ impl Block {
                     .track_focus(&structure_focus)
                     .on_click(move |_event, window, cx| {
                         if structured {
-                            structure_focus.focus(window);
+                            structure_focus.focus(window, cx);
                         } else {
-                            source_focus.focus(window);
+                            source_focus.focus(window, cx);
                         }
                         cx.stop_propagation();
                     })

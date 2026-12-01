@@ -362,13 +362,13 @@ impl Workbench {
             })),
             on_dismiss_transient: Some(Box::new(move |window, cx| {
                 let _ = weak_dismiss_transient.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window);
+                    let _ = this.overlays.close_transient(window, cx);
                     cx.notify();
                 });
             })),
             on_execute_command: Some(Box::new(move |command, window, cx| {
                 let _ = weak_command.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window);
+                    let _ = this.overlays.close_transient(window, cx);
                     let _ = this.dispatch_document_command(command, window, cx);
                 });
             })),

@@ -13,6 +13,7 @@ impl Block {
         source: &str,
         range: Range<usize>,
         window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         if self.is_read_only() || self.math_edit_session.is_some() {
             return;
@@ -29,14 +30,14 @@ impl Block {
         match crate::math_edit::MathEditSession::begin(source, self.document_revision) {
             Ok(session) => {
                 self.math_edit_session = Some(session);
-                self.math_structure_focus_handle.focus(window);
+                self.math_structure_focus_handle.focus(window, cx);
             }
             Err(_) => {
                 // Unsupported or malformed inline LaTeX still gets a source
                 // surface. It is never promoted to a structure session that
                 // could rewrite unknown commands.
                 self.math_edit_session = None;
-                self.math_source_focus_handle.focus(window);
+                self.math_source_focus_handle.focus(window, cx);
             }
         }
     }
@@ -72,7 +73,7 @@ impl Block {
                     if self.kind() == BlockKind::MathBlock
                         && !self.math_source_focus_handle.is_focused(window)
                     {
-                        self.math_structure_focus_handle.focus(window);
+                        self.math_structure_focus_handle.focus(window, cx);
                     }
                 }
                 Err(crate::math_edit::MathEditSessionError::UnsupportedStructure)

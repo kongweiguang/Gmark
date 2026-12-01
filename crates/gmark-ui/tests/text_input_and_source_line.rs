@@ -171,7 +171,7 @@ async fn text_input_editing_clipboard_undo_submit_cancel_and_flex_width(cx: &mut
         view.wrapped
             .update(cx, |input, cx| input.set_text_silent("seed", cx));
         let handle = view.wrapped.read(cx).focus_handle(cx);
-        handle.focus(window);
+        handle.focus(window, cx);
     });
     cx.run_until_parked();
 
@@ -222,7 +222,7 @@ async fn text_input_editing_clipboard_undo_submit_cancel_and_flex_width(cx: &mut
     cx.dispatch_action(Newline);
     cx.dispatch_action(DismissTransientUi);
     view.update_in(cx, |view, window, cx| {
-        view.other_focus.focus(window);
+        view.other_focus.focus(window, cx);
         window.refresh();
         cx.notify();
     });
@@ -302,7 +302,7 @@ async fn source_line_decoration_cache_find_overlap_host_bridge_and_pan(cx: &mut 
         view.line.update(cx, |source, cx| {
             source.set_syntax_highlight(Some("rust"), None, Some(highlighted), cx);
         });
-        view.host_focus.focus(window);
+        view.host_focus.focus(window, cx);
     });
     cx.run_until_parked();
 
@@ -392,7 +392,7 @@ async fn source_line_decoration_cache_find_overlap_host_bridge_and_pan(cx: &mut 
             source.set_host_input_focus_handle(None, cx);
         });
         let own_focus = view.line.read(cx).focus_handle(cx);
-        own_focus.focus(window);
+        own_focus.focus(window, cx);
     });
     cx.run_until_parked();
     cx.dispatch_action(MoveLeft);

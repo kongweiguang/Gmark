@@ -63,7 +63,7 @@ async fn source_line_ime_lifecycle_visible_range_and_conflict_rejection(cx: &mut
     view.update_in(cx, |view, window, cx| {
         window.activate_window();
         let focus = view.line.read(cx).focus_handle(cx);
-        focus.focus(window);
+        focus.focus(window, cx);
     });
     cx.run_until_parked();
 

@@ -4,7 +4,7 @@
 name = "gmark"
 version = "0.2.13"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.98"
 authors = ["kongweiguang"]
 repository = "https://github.com/kongweiguang/gmark"
 license = "GPL-3.0-or-later"
@@ -36,12 +36,12 @@ members = [
     "crates/gmark-workbench",
     "xtask",
 ]
-exclude = ["fuzz", "vendor/gpui"]
-resolver = "2"
+exclude = ["fuzz", "vendor/gpui-pre", "vendor/gpui-pre-windows"]
+resolver = "3"
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.98"
 authors = ["kongweiguang"]
 repository = "https://github.com/kongweiguang/gmark"
 license = "GPL-3.0-or-later"
@@ -61,7 +61,8 @@ dunce = "1"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
 encoding_rs = "0.8"
 futures = "0.3"
-gpui = "=0.2.2"
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 harper-core = { version = "=2.5.0", default-features = false, features = ["concurrent"] }
 image = "=0.25.10"
 mermaid-rs-renderer = { version = "0.3.0", default-features = false }
@@ -74,7 +75,7 @@ ratex-svg = { version = "0.1.9", features = ["embed-fonts", "standalone"] }
 rayon = "1"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "default-tls"] }
-resvg = { version = "=0.45.1", default-features = false }
+resvg = { version = "=0.46.0", default-features = false, features = ["text", "system-fonts"] }
 schemars = "1"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
@@ -254,7 +255,8 @@ gmark-update-core = { path = "crates/gmark-update-core" }
 gmark-workbench = { path = "crates/gmark-workbench" }
 base64.workspace = true
 uuid.workspace = true
-gpui = { workspace = true, features = ["runtime_shaders"] }
+gpui.workspace = true
+gpui_platform.workspace = true
 accesskit = "=0.24.1"
 raw-window-handle = "=0.6.2"
 unicode-segmentation.workspace = true
@@ -442,12 +444,10 @@ bench = false
 [build-dependencies]
 embed-resource = "3"
 
-# GPUI 0.2.2 的 Zed util 依赖在 macOS 使用 adopt_raw_pid；必须与同一 Zed
-# revision 的 workspace patch 配套，否则干净 runner 会错误解析 crates.io 版本。
 [patch.crates-io]
-async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
-# The locked crates.io source is vendored for a narrow Windows IME lifecycle patch.
-gpui = { path = "vendor/gpui" }
+# Vendored for GMark's minimal Windows IME lifecycle, WrappedLine recoloring, and Linux font fallback patches (see UPSTREAM_PATCHES.md).
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 
 [profile.bench]
 # Keep DWARF for samply / perf / cargo flamegraph; doesn't disable opts.
@@ -466,21 +466,18 @@ strip = true
 # render goes through gpui/taffy/text-shaping; without these overrides each
 # block in a long document costs hundreds of µs/frame purely from O0 code.
 [profile.dev.package]
-gpui = { opt-level = 3 }
-gpui-macros = { opt-level = 3 }
-gpui_http_client = { opt-level = 3 }
-gpui_sum_tree = { opt-level = 3 }
-gpui_util = { opt-level = 3 }
-gpui_util_macros = { opt-level = 3 }
-gpui_collections = { opt-level = 3 }
-gpui_media = { opt-level = 3 }
-gpui_refineable = { opt-level = 3 }
-gpui_semantic_version = { opt-level = 3 }
+gpui-pre = { opt-level = 3 }
+gpui-pre-macros = { opt-level = 3 }
+gpui-pre-platform = { opt-level = 3 }
+gpui-pre-http-client = { opt-level = 3 }
+gpui-pre-sum-tree = { opt-level = 3 }
+gpui-pre-util = { opt-level = 3 }
+gpui-pre-collections = { opt-level = 3 }
+gpui-pre-refineable = { opt-level = 3 }
+gpui-pre-scheduler = { opt-level = 3 }
+gpui-pre-shared-string = { opt-level = 3 }
 taffy = { opt-level = 3 }
-cosmic-text = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
-zed-font-kit = { opt-level = 3 }
 unicode-segmentation = { opt-level = 3 }
 pulldown-cmark = { opt-level = 3 }
 tree-sitter = { opt-level = 3 }
@@ -488,16 +485,12 @@ tree-sitter-highlight = { opt-level = 3 }
 ratex-layout = { opt-level = 3 }
 ratex-parser = { opt-level = 3 }
 ratex-svg = { opt-level = 3 }
-smol = { opt-level = 3 }
 async-task = { opt-level = 3 }
 parking_lot = { opt-level = 3 }
 parking_lot_core = { opt-level = 3 }
 hashbrown = { opt-level = 3 }
 smallvec = { opt-level = 3 }
-lyon = { opt-level = 3 }
-lyon_geom = { opt-level = 3 }
 lyon_path = { opt-level = 3 }
-lyon_tessellation = { opt-level = 3 }
 etagere = { opt-level = 3 }
 image = { opt-level = 3 }
 serde = { opt-level = 3 }

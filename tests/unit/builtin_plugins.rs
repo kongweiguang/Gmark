@@ -138,7 +138,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
     cx.run_until_parked();
     let mut vcx = gpui::VisualTestContext::from_window(window_handle.into(), cx);
     vcx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
         let palette = slots.command_palette.upgrade().expect("palette alive");
         assert!(palette.read(cx).is_open() && !palette.read(cx).resolved_commands().is_empty());
     });
@@ -182,7 +182,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
     cx.run_until_parked();
     let mut visual_cx = gpui::VisualTestContext::from_window(window_handle.into(), cx);
     visual_cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
         let quick_open = slots.quick_open.upgrade().expect("quick open alive");
         assert!(quick_open.read(cx).is_open());
         let candidates = quick_open.read(cx).filtered_candidates();

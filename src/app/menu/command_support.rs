@@ -70,7 +70,7 @@ pub(super) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
         if let Ok(Ok(Some(paths))) = prompt.await
             && let Some(folder) = paths.into_iter().next()
         {
-            let _ = cx.update(move |cx| {
+            cx.update(move |cx| {
                 if let Some(slots) = DesktopComposition::window_slots(window_id, cx) {
                     let _ = slots.workspace_sidebar.update(cx, |sidebar, cx| {
                         sidebar.set_root(folder, cx);
@@ -150,7 +150,7 @@ pub(super) fn open_recent_file_with_error_window(
             }
         };
 
-        let _ = cx.update(move |cx| {
+        cx.update(move |cx| {
             if exists == Some(false) {
                 remove_recent_file_and_refresh(&path, cx);
                 let strings = cx.global::<I18nManager>().strings().clone();

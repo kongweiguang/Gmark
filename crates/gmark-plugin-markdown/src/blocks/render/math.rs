@@ -131,7 +131,7 @@ impl Block {
                 let font_size = display_math_font_size(theme.typography.text_size);
                 let padding = (font_size * 0.35).max(4.0);
                 let viewport_width = f32::from(self.math_visual_scroll_handle.bounds().size.width);
-                let maximum = f32::from(self.math_visual_scroll_handle.max_offset().width);
+                let maximum = f32::from(self.math_visual_scroll_handle.max_offset().x);
                 let current = f32::from(self.math_visual_scroll_handle.offset().x);
                 let next = math_caret_scroll_offset(
                     current,
@@ -159,7 +159,7 @@ impl Block {
             .on_click(cx.listener({
                 let math_focus = math_focus.clone();
                 move |_block, _event, window, cx| {
-                    math_focus.focus(window);
+                    math_focus.focus(window, cx);
                     cx.stop_propagation();
                 }
             }))

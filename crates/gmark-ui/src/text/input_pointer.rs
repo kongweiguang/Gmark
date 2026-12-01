@@ -175,7 +175,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         if self.ime.has_active_ime_composition() {
             return;
         }

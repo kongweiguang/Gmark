@@ -105,7 +105,7 @@ impl PreferencesWindow {
             .checked(checked)
             .focus_handle(focus_handle)
             .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
+                pointer_focus_handle.focus(window, cx);
                 this.toggle_preference_switch(preference, cx);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {

@@ -172,7 +172,7 @@ async fn open_failure_covers_binary_missing_permission_and_corrupted_branches_in
         (zip_view, permission_view, corrupted_view)
     });
 
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("file-open-failure").is_some());
     assert!(visual.debug_bounds("file-open-failure-retry").is_some());
     assert!(
@@ -274,12 +274,12 @@ async fn open_failure_keyboard_focus_order_is_stable(cx: &mut TestAppContext) {
         }
     });
     visual.simulate_resize(size(px(800.0), px(600.0)));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     let handles = view.read_with(visual, |v, _| v.action_focus_handles().clone());
-    visual.update(|window, _cx| {
+    visual.update(|window, cx| {
         for (idx, handle) in handles.iter().enumerate() {
-            window.focus(handle);
+            window.focus(handle, cx);
             assert!(
                 handle.is_focused(window),
                 "open failure button handle {idx} must be focusable"
@@ -288,9 +288,9 @@ async fn open_failure_keyboard_focus_order_is_stable(cx: &mut TestAppContext) {
     });
 
     // Activate OpenWithSystem (index 1) via Enter and Reveal (index 2) via Space.
-    visual.update(|window, _cx| window.focus(&handles[1]));
+    visual.update(|window, cx| window.focus(&handles[1], cx));
     visual.simulate_keystrokes("enter");
-    visual.update(|window, _cx| window.focus(&handles[2]));
+    visual.update(|window, cx| window.focus(&handles[2], cx));
     visual.simulate_keystrokes("space");
     visual.run_until_parked();
 

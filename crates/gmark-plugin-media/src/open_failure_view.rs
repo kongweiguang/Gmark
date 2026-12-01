@@ -114,8 +114,8 @@ impl OpenFailureView {
     }
 
     /// Focuses the primary recovery action (`Retry`) when triggered from accessibility bridges.
-    pub fn focus_primary_action(&self, window: &mut Window) {
-        self.action_focus_handles[0].focus(window);
+    pub fn focus_primary_action(&self, window: &mut Window, cx: &mut App) {
+        self.action_focus_handles[0].focus(window, cx);
     }
 
     /// Triggers the Retry action through the injected callback, keeping errors local.
@@ -369,7 +369,7 @@ where
         .child(svg().path(spec.icon).size(px(15.0)).text_color(fg))
         .child(spec.label)
         .on_click(move |_event, window, cx| {
-            pointer_focus.focus(window);
+            pointer_focus.focus(window, cx);
             let _ = click_entity.update(cx, |view, cx| click_invoke(view, window, cx));
             cx.stop_propagation();
         })

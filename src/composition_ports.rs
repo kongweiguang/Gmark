@@ -394,7 +394,7 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
             sidebar.set_open(true, cx);
             sidebar.set_active_tab(WorkspaceSidebarTab::Search, cx);
             let focus = sidebar.search_input().focus_handle(cx);
-            window.focus(&focus);
+            window.focus(&focus, cx);
         });
         let _ = sb_search_wb.update(cx, |_, cx| cx.notify());
     }));

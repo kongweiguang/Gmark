@@ -29,13 +29,13 @@ impl Block {
         } else if self.record.resource.is_some() && (!focused || self.resource_selected) {
             div()
                 .min_w(px(0.0))
-                .flex_grow()
+                .flex_grow_1()
                 .child(self.render_resource_content(theme, cx))
                 .into_any_element()
         } else {
             div()
                 .min_w(px(0.0))
-                .flex_grow()
+                .flex_grow_1()
                 .text_size(px(t.text_size))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(accent)

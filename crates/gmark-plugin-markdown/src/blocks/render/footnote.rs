@@ -44,7 +44,7 @@ impl Block {
             .child(
                 div()
                     .min_w(px(0.0))
-                    .flex_grow()
+                    .flex_grow_1()
                     .text_color(c.text_quote)
                     .child(self.render_text_or_mixed_inline_visuals(
                         theme,

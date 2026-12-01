@@ -40,37 +40,15 @@ const WINDOW_PLATFORM_PACKAGES: &[&str] = &[
     "x11rb",
 ];
 
-struct ModuleBoundary {
-    source: &'static str,
-    forbidden_targets: &'static [&'static str],
-}
-
-const MODULE_BOUNDARIES: &[ModuleBoundary] = &[
-    ModuleBoundary {
-        source: "components",
-        forbidden_targets: &["editor", "app"],
-    },
-    ModuleBoundary {
-        source: "net",
-        forbidden_targets: &["editor", "app"],
-    },
-    ModuleBoundary {
-        source: "ui",
-        forbidden_targets: &["editor", "app"],
-    },
-    ModuleBoundary {
-        source: "platform",
-        forbidden_targets: &["editor", "app"],
-    },
-    ModuleBoundary {
-        source: "adapters",
-        forbidden_targets: &["editor", "app"],
-    },
-    ModuleBoundary {
-        source: "document_host",
-        forbidden_targets: &["editor", "app"],
-    },
+const RESTRICTED_ROOT_MODULES: &[&str] = &[
+    "components",
+    "net",
+    "ui",
+    "platform",
+    "adapters",
+    "document_host",
 ];
+const RESTRICTED_MODULE_FORBIDDEN_TARGETS: &[&str] = &["editor", "app"];
 
 /// 执行全仓 Cargo 依赖方向、五层架构门禁、根包模块边界与源码结构检查。
 pub(crate) fn check(root: &Path) -> Result<(), String> {
@@ -313,16 +291,15 @@ fn check_export_dependencies(
 }
 
 fn check_module_boundaries(root: &Path, violations: &mut Vec<String>) -> Result<(), String> {
-    for boundary in MODULE_BOUNDARIES {
-        for path in source_files_for_module(root, boundary.source)? {
+    for source_module in RESTRICTED_ROOT_MODULES {
+        for path in source_files_for_module(root, source_module)? {
             let tokens = source::rust_tokens(&source::read_text(&path)?);
             let module_path = root_module_path(root, &path).unwrap_or_default();
-            for target in boundary.forbidden_targets {
+            for target in RESTRICTED_MODULE_FORBIDDEN_TARGETS {
                 if references_root_module(&tokens, &module_path, target) {
                     violations.push(format!(
-                        "{}: layer '{}' must not depend on root module '{target}'",
+                        "{}: layer '{source_module}' must not depend on root module '{target}'",
                         source::relative(root, &path),
-                        boundary.source
                     ));
                 }
             }
@@ -428,8 +405,11 @@ fn path_starts_with_target(tokens: &[Token], mut index: usize, target: &str) -> 
     false
 }
 
+/// 判断依赖名是否属于禁止进入纯域/应用/基础设施层的 UI/平台包（保留纯数据结构包 `gpui-pre-sum-tree`）。
 fn forbidden_platform_dependency(dependency: &str) -> Option<&'static str> {
-    if dependency == "gpui" {
+    let is_gpui = matches!(dependency, "gpui" | "gpui-pre" | "gpui_platform")
+        || (dependency.starts_with("gpui-pre-") && dependency != "gpui-pre-sum-tree");
+    if is_gpui {
         Some("GPUI")
     } else if dependency == "accesskit" || dependency.starts_with("accesskit_") {
         Some("AccessKit")
@@ -447,17 +427,22 @@ fn is_window_platform_package(dependency: &str) -> bool {
 }
 
 fn forbidden_platform_source_path(tokens: &[Token], forbid_process_ext: bool) -> Option<String> {
-    // Domain and application crates may use OS-specific filesystem extensions for
-    // no-follow, reparse-point, permission, and atomic-I/O guarantees. Process
-    // extensions remain forbidden there because they cross the pure-domain/side-effect
-    // boundary, while `gmark-infrastructure` is permitted to wrap process launch.
+    // Domain/application crates may use OS filesystem extensions, but not process or UI crates.
     if forbid_process_ext && contains_path(tokens, &["std", "os", "windows", "process"]) {
         return Some("std::os::windows::process".to_owned());
     }
-    for dependency in ["gpui", "accesskit"]
+    let prefixes = [
+        "gpui",
+        "gpui_pre",
+        "gpui_platform",
+        "gpui_pre_platform",
+        "accesskit",
+        "windows",
+        "windows_sys",
+    ];
+    for dependency in prefixes
         .into_iter()
         .chain(WINDOW_PLATFORM_PACKAGES.iter().copied())
-        .chain(["windows", "windows_sys"])
     {
         let source_name = dependency.replace('-', "_");
         if contains_root_path(tokens, source_name.as_str()) {

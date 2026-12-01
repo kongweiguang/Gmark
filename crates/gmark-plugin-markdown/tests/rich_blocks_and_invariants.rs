@@ -160,7 +160,7 @@ async fn live_math_editor_keeps_2d_structure_and_latex_source_inputs_together(
 
     let (_harness, vcx) = cx.add_window_view(|window, cx| {
         math_block.update(cx, |block, cx| {
-            block.focus_handle.focus(window);
+            block.focus_handle.focus(window, cx);
             block.sync_math_edit_focus(true, window, cx);
         });
         BlockStackHarness {
