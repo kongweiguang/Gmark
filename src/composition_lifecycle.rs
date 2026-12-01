@@ -374,9 +374,13 @@ pub(super) fn install_window_observers(
         accessibility_wiring::should_close_workbench_window(&close_wb, window, cx)
     });
 
+    let close_handled = std::rc::Rc::new(std::cell::Cell::new(false));
     window
         .subscribe(workbench, cx, move |wb, event, window, cx| match event {
             WorkbenchEvent::WindowCloseCompleted => {
+                if close_handled.replace(true) {
+                    return;
+                }
                 persist_session_on_window_close(&wb, window, cx);
                 on_window_closed(cx);
                 window.remove_window();

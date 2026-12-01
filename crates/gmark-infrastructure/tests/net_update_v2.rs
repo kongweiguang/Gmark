@@ -285,3 +285,12 @@ fn resumable_download_requests_the_missing_range_and_reports_monotonic_progress(
     assert_eq!(observed.last().copied(), Some(release.artifact_size));
     assert!(observed.windows(2).all(|pair| pair[0] <= pair[1]));
 }
+
+#[test]
+fn dev_build_without_verification_key_reports_unconfigured_variant() {
+    if option_env!("GMARK_UPDATE_PUBLIC_KEY_BASE64").is_none() {
+        let error = gmark_infrastructure::net::update_v2::check_latest_version_v2("0.1.0")
+            .expect_err("dev build without embedded key must fail with semantic variant");
+        assert_eq!(error, UpdateV2Error::UnconfiguredVerificationKey);
+    }
+}

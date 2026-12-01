@@ -369,29 +369,45 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
             .expect("verify SVG source state");
     });
 
-    switch_svg_view_mode(&window_handle, "preview", cx);
-
-    // 断言已切回 SVG 预览视图，且不丢路径与共享 DocumentId。
+    // 源码 -> 分屏 -> 预览 -> 分屏直切：均保留同一 Tab 与共享 DocumentId。
+    switch_svg_view_mode(&window_handle, "split", cx);
     cx.update(|cx| {
         window_handle
-            .update(cx, |wb, _window, cx| {
-                let leaf = wb.pane_tree().pane(pane_id).expect("pane still exists");
-                assert_eq!(leaf.tabs().len(), 1);
-                assert_eq!(leaf.active_tab_id(), Some(tab_id));
-                let item = wb.focused_item().expect("focused svg preview again");
+            .update(cx, |wb, _, cx| {
+                let item = wb.focused_item().expect("focused svg split");
                 assert_eq!(item.format_id(), FormatId::SVG);
+                assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
+                assert_eq!(item.status_bar_contribution(cx).mode_label.as_deref(), Some("Split"));
+            })
+            .expect("verify SVG split state");
+    });
+    switch_svg_view_mode(&window_handle, "preview", cx);
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, _, cx| {
+                let leaf = wb.pane_tree().pane(pane_id).expect("pane still exists");
+                assert_eq!((leaf.tabs().len(), leaf.active_tab_id()), (1, Some(tab_id)));
+                let item = wb.focused_item().expect("focused svg preview again");
                 assert_eq!(item.file_path(cx).as_deref(), Some(initial_path.as_path()));
                 assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
                 let caps = item.capabilities(cx);
                 assert!(!caps.editable && caps.saveable && !caps.read_only_forced);
                 assert!(matches!(
-                    item.status_bar_contribution(cx)
-                        .mode_label
-                        .as_deref(),
+                    item.status_bar_contribution(cx).mode_label.as_deref(),
                     Some("SVG Preview" | "SVG 预览")
                 ));
             })
             .expect("verify SVG preview restored");
+    });
+    switch_svg_view_mode(&window_handle, "split", cx);
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, _, cx| {
+                let item = wb.focused_item().expect("focused svg direct split");
+                assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
+                assert_eq!(item.status_bar_contribution(cx).mode_label.as_deref(), Some("Split"));
+            })
+            .expect("verify SVG direct split state");
     });
 }
 

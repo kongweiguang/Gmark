@@ -8,14 +8,13 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{File, OpenOptions},
     io::Write as _,
+    path::Path,
     sync::{Mutex, OnceLock},
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 #[cfg(test)]
 use tempfile::NamedTempFile;
+#[cfg(test)]
 use uuid::Uuid;
 
 #[cfg(test)]

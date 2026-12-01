@@ -24,11 +24,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_config::{WorkspaceSession, WorkspaceSessionPaneViewState, WorkspaceSessionTab};
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document_core::FormatId;
 use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window};
 use uuid::Uuid;
 
-use crate::chrome::{ChromeSnapshot, NoopChromeSlot, WorkbenchChromeSlot};
+use crate::chrome::{NoopChromeSlot, WorkbenchChromeSlot};
 use crate::contracts::{
     AnyPaneItem, CommandDispatchResult, DocumentCommand, DocumentOpenRequest, NoticeLevel,
     PaneItemId, PluginFactoryRegistry,
@@ -43,6 +43,7 @@ use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
 pub use hooks::{
     ExportCommandHandler, ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest,
+    ViewModeFallbackHandler,
 };
 
 /// 关闭标签历史记录，供 `reopen_closed_tab` 完整还原格式与独立视图状态。
@@ -393,30 +394,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
-        if let DocumentCommand::Custom(raw) = &command {
-            if self.dispatch_tab_context_command(raw, window, cx) {
-                return CommandDispatchResult::Handled;
-            }
-            if let Some(action_id) =
-                raw.strip_prefix(crate::chrome::STATUS_BAR_CUSTOM_ACTION_PREFIX)
-            {
-                if let Some(action) =
-                    crate::chrome::status_bar_overflow::resolve_window_action(action_id, window, cx)
-                {
-                    window.dispatch_action(action, cx);
-                    cx.notify();
-                    return CommandDispatchResult::Handled;
-                }
-                if self.trigger_shell_action(
-                    crate::chrome::ShellChromeAction::Custom(action_id.to_owned().into()),
-                    window,
-                    cx,
-                ) {
-                    cx.notify();
-                    return CommandDispatchResult::Handled;
-                }
-                return CommandDispatchResult::Ignored;
-            }
+        if let DocumentCommand::Custom(raw) = &command
+            && let Some(outcome) = self.dispatch_custom_shell_command(raw, window, cx)
+        {
+            return outcome;
         }
         if matches!(command, DocumentCommand::ShowDocumentOutline)
             && self.trigger_shell_action(
@@ -459,56 +440,24 @@ impl Workbench {
             _ => {}
         }
         let is_doc_info = matches!(command, DocumentCommand::ShowDocumentInfo);
+        let fallback_mode = match &command {
+            DocumentCommand::SetViewMode(mode) => Some(mode.clone()),
+            _ => None,
+        };
         let result = item.dispatch_command(command, window, cx);
         if is_doc_info && matches!(result, CommandDispatchResult::Unsupported(_)) {
             self.open_fallback_document_info_modal(&item, cx);
             return CommandDispatchResult::Handled;
         }
+        if let Some(mode) = fallback_mode
+            && matches!(result, CommandDispatchResult::Unsupported(_))
+            && self.try_view_mode_fallback(item, &mode, window, cx)
+        {
+            cx.notify();
+            return CommandDispatchResult::Handled;
+        }
         cx.notify();
         result
-    }
-
-    /// 汇聚供 `WorkbenchChromeSlot` 渲染的实时快照（严格只反映焦点项，共享状态只进状态栏）。
-    #[must_use]
-    pub fn chrome_snapshot(&self, cx: &App) -> ChromeSnapshot {
-        let focused_pane = Some(self.pane_tree.focused_pane());
-        let focused_tab = self.pane_tree.focused_tab().map(|entry| entry.tab_id);
-        let Some(item) = self.pane_tree.focused_item() else {
-            return ChromeSnapshot {
-                focused_pane,
-                focused_tab,
-                pane_count: self.pane_tree.pane_count(),
-                notice: self.last_notice.clone(),
-                ..ChromeSnapshot::default()
-            };
-        };
-        let shared_views = item
-            .shared_document_id(cx)
-            .map(|doc_id| self.pane_tree.items_for_document(doc_id, cx).len())
-            .unwrap_or(1);
-        ChromeSnapshot {
-            focused_pane,
-            focused_tab,
-            format_id: Some(item.format_id()),
-            title: item.title(cx),
-            dirty: item.is_dirty(cx),
-            capabilities: item.capabilities(cx),
-            status_bar: item.status_bar_contribution(cx),
-            toolbar: crate::contracts::ToolbarContribution::default(),
-            outline: item.outline_contribution(cx),
-            shared_views_for_focused_document: shared_views,
-            pane_count: self.pane_tree.pane_count(),
-            notice: self.last_notice.clone(),
-        }
-    }
-
-    /// 返回当前焦点窗格项的真实能力集合（供命令面板与快捷键门禁消费，根治 BUG-06）。
-    #[must_use]
-    pub fn focused_capabilities(&self, cx: &App) -> DocumentCapabilities {
-        self.pane_tree
-            .focused_item()
-            .map(|item| item.capabilities(cx))
-            .unwrap_or_default()
     }
 }
 

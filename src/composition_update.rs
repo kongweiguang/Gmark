@@ -113,6 +113,7 @@ fn map_update_panel_state(state: &UpdateState) -> UpdatePanelState {
             version: version.clone().into(),
             message: message.clone().into(),
         },
+        UpdateState::UnconfiguredDevBuild => UpdatePanelState::UnconfiguredDevBuild,
         UpdateState::Failed {
             release,
             message,

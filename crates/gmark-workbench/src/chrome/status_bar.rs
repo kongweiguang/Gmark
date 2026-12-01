@@ -240,6 +240,7 @@ pub fn build_view_mode_picker_overlay_localized(
                     strings.status_bar_mode_source.clone(),
                     "source",
                 ),
+                mode_option("mode-split", split_short, "split"),
                 mode_option(
                     "mode-preview",
                     strings.status_bar_mode_preview.clone(),

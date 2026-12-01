@@ -50,6 +50,7 @@ pub use tabs::{
 pub use tabs_drag::TabDragPayload;
 pub use workbench::{
     CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, ExportCommandHandler,
-    ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest, Workbench, WorkbenchEvent,
+    ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest, ViewModeFallbackHandler,
+    Workbench, WorkbenchEvent,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

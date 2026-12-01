@@ -68,6 +68,8 @@ pub enum CheckOutcome {
 /// Error returned while fetching or validating a signed v2 update manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateV2Error {
+    /// Local/development build was compiled without an embedded Ed25519 verification key.
+    UnconfiguredVerificationKey,
     Configuration(String),
     Network(String),
     Envelope(String),
@@ -78,6 +80,9 @@ pub enum UpdateV2Error {
 impl fmt::Display for UpdateV2Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UnconfiguredVerificationKey => {
+                f.write_str("this build does not contain a gmark update verification key")
+            }
             Self::Configuration(message)
             | Self::Network(message)
             | Self::Envelope(message)
@@ -347,11 +352,8 @@ fn adapt_v2_release(
 }
 
 fn embedded_verifying_key() -> Result<VerifyingKey, UpdateV2Error> {
-    let encoded = option_env!("GMARK_UPDATE_PUBLIC_KEY_BASE64").ok_or_else(|| {
-        UpdateV2Error::Configuration(
-            "this build does not contain a gmark update verification key".to_owned(),
-        )
-    })?;
+    let encoded = option_env!("GMARK_UPDATE_PUBLIC_KEY_BASE64")
+        .ok_or(UpdateV2Error::UnconfiguredVerificationKey)?;
     core_verifying_key_from_base64(encoded).map_err(map_core_check_error)
 }
 

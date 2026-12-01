@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use accesskit::{Action, ActionData, ActionRequest};
 use futures::StreamExt as _;
-use gmark_workbench::{CloseRequestOutcome, Workbench};
+use gmark_workbench::Workbench;
 use gpui::{App, Entity, WeakEntity, Window};
 
 use crate::accessibility::{
@@ -253,11 +253,14 @@ fn translate_pane_accessibility_action(
 }
 
 /// 窗口关闭按钮拦截器：将 OS 级关闭请求转发给 `Workbench::request_close_window`。
+///
+/// 始终返回 `false`，将实际窗口销毁统一收口至 `WorkbenchEvent::WindowCloseCompleted` 订阅器单点执行，
+/// 避免 `on_window_should_close` 返回 `true` 与 `window.remove_window()` 重叠触发双重销毁。
 pub(crate) fn should_close_workbench_window(
     workbench: &Entity<Workbench>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let outcome = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
-    matches!(outcome, CloseRequestOutcome::ClosedImmediately)
+    let _ = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
+    false
 }
