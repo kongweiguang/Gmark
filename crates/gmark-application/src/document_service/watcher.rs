@@ -1,16 +1,13 @@
 // @author kongweiguang
 
-//! Process-level watcher state.
-//!
-//! Keeping watcher state small and independent lets the service own setup while
-//! the event loop owns classification and cleanup helpers.
+//! 进程级监视器控制状态与单飞探测槽位结构。
 
 use std::sync::{Arc, Mutex, Weak};
 
 use gmark_document_runtime::{DocumentHandle, DocumentRegistryKey, SaveStateCallbackRegistration};
 use gmark_paged_document::OpenProbe;
 
-use gmark_infrastructure::file_watch::FileWatchGuard;
+use crate::ports::FileWatchHandle;
 
 pub(super) struct WatcherEntry {
     pub(super) handle: DocumentHandle,
@@ -22,14 +19,13 @@ pub(super) type WatcherRegistration =
     Arc<Mutex<(DocumentRegistryKey, Arc<()>, Weak<WatcherControl>)>>;
 
 pub(super) struct WatcherControl {
-    pub(super) guard: Mutex<Option<FileWatchGuard>>,
+    pub(super) guard: Mutex<Option<Box<dyn FileWatchHandle>>>,
     pub(super) save_registration: Mutex<Option<SaveStateCallbackRegistration>>,
     pub(super) pending_changed: std::sync::atomic::AtomicBool,
 }
 
 impl WatcherControl {
-    /// Releases both callback and OS watcher ownership so the worker can end
-    /// without leaving a process-level resource behind.
+    /// 释放保存回调与监视器句柄，确保后台监视线程能够无阻塞退出而不遗留资源。
     pub(super) fn stop(&self) {
         let registration = match self.save_registration.lock() {
             Ok(mut registration) => registration.take(),
@@ -55,7 +51,7 @@ pub(super) enum ProbeSlotState {
     Opening,
     Ready(OpenProbe),
     Failed(String),
-    /// The owner may still finish, but no later generation may reuse its result.
+    /// 原 owner 可能仍在收尾，但后续代次不得再复用其过期结果。
     Abandoned,
 }
 

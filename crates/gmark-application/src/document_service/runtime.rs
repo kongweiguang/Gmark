@@ -1,9 +1,6 @@
 // @author kongweiguang
 
-//! Runtime controller and session construction helpers.
-//!
-//! These builders preserve the existing loading policy decisions while keeping
-//! source metadata and watcher coordination outside the runtime boundary.
+//! 运行时控制器构造、路径规范化与错误映射辅助函数。
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +14,8 @@ use gmark_document_runtime::{
 };
 use gmark_paged_document::{LineIndex, OpenProbe, OpenStrategy, PagedDocument, PreparedUtf8Source};
 
+use crate::ports::{DocumentEncoding, OpenedMarkdown};
+
 use super::source::ResidentMarkdownSource;
 use super::types::DocumentServiceError;
 
@@ -25,62 +24,79 @@ pub(super) fn build_host_controller(
     probe: OpenProbe,
     _policy: LoadingPolicy,
     prepared: PreparedUtf8Source,
-) -> Result<DocumentController, ControllerError> {
+) -> Result<DocumentController, String> {
     let session = build_host_session(probe, prepared)?;
+    Ok(DocumentController::new(document_id, session))
+}
+
+/// 用通过 `DocumentReaderPort` 解码的常驻文本构造宿主控制器，避免结构化或 SVG 文件被读取两次。
+pub(super) fn build_resident_text_host_controller(
+    document_id: DocumentId,
+    probe: OpenProbe,
+    opened: OpenedMarkdown,
+) -> Result<DocumentController, String> {
+    let source_identity = opened
+        .file_identity
+        .unwrap_or_else(|| probe.identity.clone());
+    if source_identity != probe.identity {
+        return Err("source changed while preparing the shared document".to_owned());
+    }
+    let profile = probe.profile();
+    let plan = host_plan(&profile, &probe);
+    let file_identity = FileIdentity::from(&source_identity);
+    let store = DocumentStore::Resident(Box::new(ResidentDocument::new(
+        &opened.text,
+        opened.text_encoding,
+        source_identity,
+    )));
+    let session = DocumentSession::new(profile, store, plan, file_identity)
+        .map_err(|error| error.to_string())?;
     Ok(DocumentController::new(document_id, session))
 }
 
 pub(super) fn build_host_session(
     probe: OpenProbe,
     prepared: PreparedUtf8Source,
-) -> Result<DocumentSession, ControllerError> {
+) -> Result<DocumentSession, String> {
     let source_identity = prepared_original_identity(&prepared)?;
     if source_identity != probe.identity {
-        return Err(ControllerError::open_failed(
-            "source changed while preparing the shared document".to_owned(),
-        ));
+        return Err("source changed while preparing the shared document".to_owned());
     }
     let profile = probe.profile();
     let plan = host_plan(&profile, &probe);
     let file_identity = FileIdentity::from(&source_identity);
     let store = if probe.strategy == OpenStrategy::Paged {
-        let index = LineIndex::build(prepared.source())
-            .map_err(|error| ControllerError::open_failed(error.to_string()))?;
-        let document = PagedDocument::from_prepared(prepared, index)
-            .map_err(|error| ControllerError::open_failed(error.to_string()))?;
+        let index = LineIndex::build(prepared.source()).map_err(|error| error.to_string())?;
+        let document =
+            PagedDocument::from_prepared(prepared, index).map_err(|error| error.to_string())?;
         DocumentStore::Paged(Box::new(document))
     } else {
         let source = prepared.source();
-        let len = source
-            .identity()
-            .map_err(|error| ControllerError::open_failed(error.to_string()))?
-            .len;
+        let len = source.identity().map_err(|error| error.to_string())?.len;
         let bytes = source
             .read_range(0, len)
-            .map_err(|error| ControllerError::open_failed(error.to_string()))?;
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| ControllerError::open_failed("prepared source is not UTF-8".to_owned()))?;
+            .map_err(|error| error.to_string())?;
+        let text =
+            std::str::from_utf8(&bytes).map_err(|_| "prepared source is not UTF-8".to_owned())?;
         DocumentStore::Resident(Box::new(ResidentDocument::new(
             text,
             probe.encoding.clone(),
             source_identity.clone(),
         )))
     };
-    let session = DocumentSession::new(profile, store, plan, file_identity)
-        .map_err(|error| ControllerError::open_failed(error.to_string()))?;
-    Ok(session)
+    DocumentSession::new(profile, store, plan, file_identity).map_err(|error| error.to_string())
 }
 
 pub(super) fn prepared_original_identity(
     prepared: &PreparedUtf8Source,
-) -> Result<gmark_paged_document::FileIdentity, ControllerError> {
+) -> Result<gmark_paged_document::FileIdentity, String> {
     if let Some(plan) = prepared.save_plan() {
         return Ok(plan.original_identity().clone());
     }
     prepared
         .source()
         .identity()
-        .map_err(|error| ControllerError::open_failed(error.to_string()))
+        .map_err(|error| error.to_string())
 }
 
 pub(super) fn host_plan(profile: &DocumentProfile, probe: &OpenProbe) -> OpenPlan {
@@ -100,11 +116,9 @@ pub(super) fn build_controller(
     document_id: DocumentId,
     source: ResidentMarkdownSource,
     initially_dirty: bool,
-) -> Result<DocumentController, ControllerError> {
+) -> Result<DocumentController, String> {
     if source.profile.format != DocumentFormat::Markdown {
-        return Err(ControllerError::open_failed(
-            DocumentServiceError::NonMarkdownSource.to_string(),
-        ));
+        return Err(DocumentServiceError::NonMarkdownSource.to_string());
     }
     let limits = source.loading_limits;
     let plan = resident_plan(&source.profile, limits);
@@ -115,7 +129,7 @@ pub(super) fn build_controller(
         source.file_identity,
     )));
     let mut session = DocumentSession::new(source.profile, store, plan, identity)
-        .map_err(|error| ControllerError::open_failed(error.to_string()))?;
+        .map_err(|error| error.to_string())?;
     session.dirty = initially_dirty;
     Ok(DocumentController::new(document_id, session))
 }
@@ -126,8 +140,7 @@ pub(super) fn resident_plan(profile: &DocumentProfile, limits: LoadingLimits) ->
         force_safe_source: false,
     }
     .resolve(profile);
-    // The backend is intentionally resident, while the effective threshold is
-    // still frozen for this session and can explain a later growth warning.
+    // 后端固定为 Resident，但冻结的阈值仍随会话保留以支持后续超限提示。
     plan.limits = limits;
     plan
 }
@@ -145,28 +158,45 @@ pub(super) fn markdown_profile(text: &str, encoding: TextEncoding) -> DocumentPr
     }
 }
 
-pub(super) fn display_encoding(encoding: &TextEncoding) -> crate::document_io::DocumentEncoding {
-    match encoding {
-        TextEncoding::Utf8 { .. } => crate::document_io::DocumentEncoding::Utf8,
-        TextEncoding::Utf16Le => {
-            crate::document_io::DocumentEncoding::Legacy("UTF-16LE".to_owned())
-        }
-        TextEncoding::Utf16Be => {
-            crate::document_io::DocumentEncoding::Legacy("UTF-16BE".to_owned())
-        }
-        TextEncoding::Legacy(label) => crate::document_io::DocumentEncoding::Legacy(label.clone()),
-    }
+pub(super) fn display_encoding(encoding: &TextEncoding) -> DocumentEncoding {
+    DocumentEncoding::from_text_encoding(encoding)
 }
 
+/// 将输入路径规范化为稳定的绝对路径；在 Windows 下安全剥离标准驱动器 `\\?\` 前缀，
+/// 兼顾可读性与单飞注册表键一致性，避免引入额外第三方路径依赖。
 pub(super) fn normalize_path(path: &Path) -> Result<PathBuf, DocumentServiceError> {
     if path.as_os_str().is_empty() {
         return Err(DocumentServiceError::PathNormalization(
             "document path is empty".to_owned(),
         ));
     }
-    dunce::canonicalize(path)
+    let resolved = std::fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
-        .map_err(|error| DocumentServiceError::PathNormalization(error.to_string()))
+        .map_err(|error| DocumentServiceError::PathNormalization(error.to_string()))?;
+    Ok(simplify_verbatim_path(resolved))
+}
+
+#[cfg(target_os = "windows")]
+fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path;
+    };
+    let Some(stripped) = raw.strip_prefix(r"\\?\") else {
+        return path;
+    };
+    // 仅对常规 `<Drive>:\...` 且长度未超 MAX_PATH 的路径剥离前缀，保留 UNC 与长路径。
+    let bytes = stripped.as_bytes();
+    let is_drive_path =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    if !is_drive_path || stripped.len() >= 260 {
+        return path;
+    }
+    PathBuf::from(stripped)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
+    path
 }
 
 pub(super) fn file_key(path: &Path) -> DocumentRegistryKey {
@@ -190,6 +220,9 @@ pub(super) fn registry_key_path(key: &DocumentRegistryKey) -> PathBuf {
 pub(super) fn map_registry_error(error: ControllerError) -> DocumentServiceError {
     match error {
         ControllerError::OpenFailed(message) => DocumentServiceError::OpenFailed(message),
+        ControllerError::SharedDocumentStillLeased => {
+            DocumentServiceError::SharedDocumentStillLeased
+        }
         other => DocumentServiceError::Registry(other.to_string()),
     }
 }

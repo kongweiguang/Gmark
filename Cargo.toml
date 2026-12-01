@@ -12,6 +12,7 @@ license = "GPL-3.0-or-later"
 [workspace]
 members = [
     ".",
+    "crates/gmark-application",
     "crates/gmark-document-core",
     "crates/gmark-document",
     "crates/gmark-document-runtime",
@@ -204,6 +205,7 @@ code-highlight-extra = [
 anyhow.workspace = true
 csv.workspace = true
 tempfile.workspace = true
+gmark-application = { path = "crates/gmark-application" }
 gmark-document = { path = "crates/gmark-document" }
 gmark-document-core = { path = "crates/gmark-document-core" }
 gmark-document-runtime = { path = "crates/gmark-document-runtime" }
