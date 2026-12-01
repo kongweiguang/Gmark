@@ -14,12 +14,14 @@ use gmark_ui::text::{source_line_number_digits_width, source_monospace_font_fami
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, Render, Styled, Window,
-    div, prelude::*, px, rems, svg, uniform_list,
+    AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Render, ScrollEvent, Styled, Window, div, prelude::*, px, rems, svg,
+    uniform_list,
 };
 
 use crate::window::{SOURCE_LIST_WINDOW_ROWS, rendered_line_ending};
 
+use super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT;
 use super::SourceSurfaceView;
 
 const SOURCE_GUTTER_NUMBER_GAP: f32 = 6.0;
@@ -50,6 +52,7 @@ struct GutterStyle {
 
 impl Render for SourceSurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.flush_pending_pane_events(window, cx);
         self.maybe_schedule_fold_refresh(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let colors = &theme.colors;
@@ -73,6 +76,7 @@ impl Render for SourceSurfaceView {
         let row_height =
             (theme.typography.text_line_height * f32::from(window.rem_size())).max(18.0);
         self.source_row_height = row_height;
+        self.refresh_horizontal_content_width(window, theme.typography.text_size, colors.text_default);
         let number_text_size = theme.typography.text_size * 0.85;
         let number_width = if self.show_line_numbers {
             f32::from(source_line_number_digits_width(
@@ -99,9 +103,11 @@ impl Render for SourceSurfaceView {
         let banner = self.render_top_banner(cx);
         let find_panel = self.render_find_panel(cx);
         let go_to_panel = self.render_go_to_panel(cx);
-        let list = self.render_source_list(metrics, cx);
         let v_scrollbar = self.render_vertical_scrollbar(row_height, visible_total, cx);
         let h_scrollbar = self.render_horizontal_scrollbar(metrics.gutter_width, cx);
+        let has_h_scrollbar = h_scrollbar.is_some();
+        let list = self.render_source_list(metrics, has_h_scrollbar, cx);
+        let gutter_w_for_wheel = metrics.gutter_width;
 
         div()
             .id(("gmark-source-surface", cx.entity().entity_id()))
@@ -186,6 +192,28 @@ impl Render for SourceSurfaceView {
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_hidden()
+                    .on_scroll(cx.listener(
+                        move |this, event: &ScrollEvent, _window, cx| {
+                            this.handle_horizontal_scroll_wheel(
+                                event,
+                                row_height,
+                                gutter_w_for_wheel,
+                                cx,
+                            );
+                        },
+                    ))
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                        this.handle_horizontal_scrollbar_drag(event, cx);
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                            if this.dragging_h_scrollbar {
+                                this.dragging_h_scrollbar = false;
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .child(list)
                     .children(v_scrollbar)
                     .children(h_scrollbar)
@@ -199,6 +227,7 @@ impl SourceSurfaceView {
     fn render_source_list(
         &mut self,
         metrics: SourceListMetrics,
+        has_h_scrollbar: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.global::<ThemeManager>().current_arc();
@@ -277,16 +306,41 @@ impl SourceSurfaceView {
                                 && this.show_line_endings)
                                 .then(|| rendered_line_ending(win_data.ending.as_ref()))
                                 .filter(|m| !m.is_empty());
+                            let h_scroll = if this.soft_wrap {
+                                0.0
+                            } else {
+                                this.horizontal_scroll_px
+                            };
+                            let (viewport_text_w, _) =
+                                this.horizontal_scroll_metrics(metrics.gutter_width);
+                            let line_slot = if !this.soft_wrap && this.max_content_width_px > 0.0 {
+                                let virtual_w =
+                                    this.max_content_width_px.max(viewport_text_w).max(1.0);
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .h_full()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .left(px(-h_scroll))
+                                            .w(px(virtual_w))
+                                            .flex_shrink_0()
+                                            .h_full()
+                                            .child(entity),
+                                    )
+                            } else {
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .h_full()
+                                    .overflow_hidden()
+                                    .child(entity)
+                            };
                             body = body
                                 .children(win_data.leading_truncated.then_some("… "))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .h_full()
-                                        .overflow_hidden()
-                                        .child(entity),
-                                )
+                                .child(line_slot)
                                 .children(win_data.trailing_truncated.then_some(" …"))
                                 .children(ending_marker)
                                 .children(fold_badge.map(|label| {
@@ -341,6 +395,7 @@ impl SourceSurfaceView {
         .track_scroll(&self.scroll_handle)
         .font_family(source_monospace_font_family())
         .size_full()
+        .when(has_h_scrollbar, |el| el.pb(px(HORIZONTAL_SCROLLBAR_HEIGHT)))
         .bg(source_bg)
         .into_any_element()
     }

@@ -6,6 +6,7 @@
 //! without any Markdown `Block` or root `gmark` dependency.
 
 mod actions;
+mod commands;
 mod editing;
 mod io;
 mod panels;
@@ -28,15 +29,17 @@ use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection, TextEncoding
 use gmark_document_runtime::DocumentEventSubscription;
 use gmark_paged_document::{OpenProbe, SearchCancellation, SearchMatch, SearchOptions};
 use gmark_source_tools::{IncrementalFoldParser, SourceLanguage};
+use gmark_ui::i18n::I18nManager;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
-use gmark_workbench::{NoticeLevel, PaneItemEvent, PaneItemEventSink, PaneItemId};
+use gmark_workbench::{PaneItemEvent, PaneItemEventSink, PaneItemId};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
-    Subscription, Task, UniformListScrollHandle, Window,
+    Subscription, Task, UniformListScrollHandle,
 };
 
 use crate::folding::FoldProjectionIndex;
 use crate::highlight::{SourceHighlightState, resolve_source_language};
+use crate::i18n;
 use crate::shared_doc::SharedSourceDocument;
 use crate::window::{BoundedLineWindow, FALLBACK_SOURCE_ROW_HEIGHT};
 
@@ -90,6 +93,10 @@ pub struct SourceSurfaceView {
     pub(super) scroll_handle: UniformListScrollHandle,
     pub(super) source_list_origin: usize,
     pub(super) source_window_start: u64,
+    pub(super) horizontal_scroll_px: f32,
+    pub(super) max_content_width_px: f32,
+    pub(super) dragging_h_scrollbar: bool,
+    pub(super) h_scrollbar_track: Option<(f32, f32, f32, f32)>,
     pub(super) source_row_height: f32,
     pub(super) document_epoch: u64,
     pub(super) last_observed_revision: u64,
@@ -144,6 +151,7 @@ pub struct SourceSurfaceView {
     pub(super) controller_events: Option<DocumentEventSubscription>,
     pub(super) controller_event_task: Task<()>,
     pub(super) event_sink: Option<PaneItemEventSink>,
+    pub(super) pending_pane_events: Vec<PaneItemEvent>,
     pub(super) last_visible_lines: Range<usize>,
     pub(super) suppress_line_edit_sync: bool,
 }
@@ -171,11 +179,14 @@ impl SourceSurfaceView {
     ) -> Self {
         let encoding_locked = EncodingConversionGate::requires_confirmation(&document.encoding());
         let source_language = resolve_source_language(file_path.as_deref(), format_id.as_str());
+        let find_placeholder = i18n::find_placeholder(cx);
+        let replace_placeholder = i18n::replace_placeholder(cx);
+        let go_to_placeholder = i18n::go_to_placeholder(cx);
         let search_input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Find in document…".into(),
+                    placeholder: find_placeholder,
                     monospace: true,
                     select_all_on_focus: true,
                     ..TextInputOptions::default()
@@ -186,7 +197,7 @@ impl SourceSurfaceView {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Replace with…".into(),
+                    placeholder: replace_placeholder,
                     monospace: true,
                     ..TextInputOptions::default()
                 },
@@ -196,7 +207,7 @@ impl SourceSurfaceView {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Line[:Column] or Byte…".into(),
+                    placeholder: go_to_placeholder,
                     monospace: true,
                     select_all_on_focus: true,
                     ..TextInputOptions::default()
@@ -254,6 +265,11 @@ impl SourceSurfaceView {
             },
         );
 
+        let sub_i18n = cx.observe_global::<I18nManager>(|this, cx| {
+            this.sync_localized_placeholders(cx);
+            cx.notify();
+        });
+
         let line_count = document.line_count().min(usize::MAX as u64) as usize;
         let mut fold_projection = FoldProjectionIndex::default();
         fold_projection.set_real_line_count(line_count);
@@ -270,6 +286,10 @@ impl SourceSurfaceView {
             scroll_handle: UniformListScrollHandle::new(),
             source_list_origin: 0,
             source_window_start: 0,
+            horizontal_scroll_px: 0.0,
+            max_content_width_px: 0.0,
+            dragging_h_scrollbar: false,
+            h_scrollbar_track: None,
             source_row_height: FALLBACK_SOURCE_ROW_HEIGHT,
             document_epoch: 1,
             last_observed_revision: initial_revision,
@@ -313,7 +333,7 @@ impl SourceSurfaceView {
             go_to_is_byte: false,
             go_to_input,
             go_to_error: None,
-            _input_subscriptions: vec![sub_search, sub_replace, sub_goto],
+            _input_subscriptions: vec![sub_search, sub_replace, sub_goto, sub_i18n],
             encoding_read_only_locked: encoding_locked,
             saving: false,
             reloading: false,
@@ -324,6 +344,7 @@ impl SourceSurfaceView {
             controller_events: None,
             controller_event_task: Task::ready(()),
             event_sink: config.event_sink,
+            pending_pane_events: Vec::new(),
             last_visible_lines: 0..1,
             suppress_line_edit_sync: false,
         };
@@ -386,35 +407,16 @@ impl SourceSurfaceView {
         Ok(forked)
     }
 
-    pub(super) fn emit_pane_event(
-        &self,
-        event: PaneItemEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(sink) = self.event_sink.clone() {
-            window.defer(cx, move |window, cx| {
-                sink(event, window, cx);
-            });
-        }
-    }
-
-    pub(super) fn emit_notice_deferred(
-        &self,
-        level: NoticeLevel,
-        message: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.emit_pane_event(
-            PaneItemEvent::Notice {
-                item_id: self.item_id,
-                level,
-                message: message.into(),
-            },
-            window,
-            cx,
-        );
+    pub(super) fn sync_localized_placeholders(&mut self, cx: &mut Context<Self>) {
+        let find_ph = i18n::find_placeholder(cx);
+        let replace_ph = i18n::replace_placeholder(cx);
+        let goto_ph = i18n::go_to_placeholder(cx);
+        self.search_input
+            .update(cx, |input, cx| input.set_placeholder(find_ph, cx));
+        self.replace_input
+            .update(cx, |input, cx| input.set_placeholder(replace_ph, cx));
+        self.go_to_input
+            .update(cx, |input, cx| input.set_placeholder(goto_ph, cx));
     }
 
     fn start_controller_event_subscription(&mut self, cx: &mut Context<Self>) {
@@ -455,15 +457,16 @@ impl Drop for SourceSurfaceView {
         }
         if !self.document.is_dirty()
             && let Ok(snapshot) = self.document.save_snapshot()
-        {
-            let _ =
+            && let Err(error) =
                 self.document
                     .recovery_state()
                     .enqueue(crate::recovery::RecoveryJob::Checkpoint {
                         revision: snapshot.revision,
                         snapshot,
                         replacement: None,
-                    });
+                    })
+        {
+            eprintln!("gmark-plugin-source: drop recovery checkpoint failed: {error}");
         }
     }
 }
