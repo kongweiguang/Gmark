@@ -97,7 +97,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
     }
 
     fn title(&self, cx: &App) -> SharedString {
-        self.surface.read(cx).title()
+        self.surface.read(cx).localized_title(cx)
     }
 
     fn is_dirty(&self, cx: &App) -> bool {

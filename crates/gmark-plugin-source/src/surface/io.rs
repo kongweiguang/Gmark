@@ -15,10 +15,13 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{ControllerError, FileIdentity, SaveFailureCode};
 use gmark_paged_document::{OpenStrategy, ProbeOptions, SearchCancellation, probe_file};
-use gmark_workbench::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
-use gpui::{Context, Window};
+use gmark_workbench::{
+    DiscardOutcome, NoticeLevel, OverlayRequest, PaneItemEvent, PreparedSave, SaveMode,
+};
+use gpui::{Context, SharedString, Window};
 
 use crate::highlight::resolve_source_language;
+use crate::i18n;
 use crate::recovery::{RecoveryJob, SourceRecoveryJournal};
 use crate::shared_doc::build_session_for_path;
 
@@ -33,11 +36,13 @@ impl SourceSurfaceView {
         let Ok(snapshot) = self.document.save_snapshot() else {
             return;
         };
-        let _ = self.document.recovery_state().ensure_started(
+        if let Err(error) = self.document.recovery_state().ensure_started(
             recovery_dir,
             self.file_path.as_deref(),
             &snapshot,
-        );
+        ) {
+            eprintln!("gmark-plugin-source: failed to start recovery worker: {error}");
+        }
     }
 
     /// Explicitly converts a non-UTF-8 document to UTF-8 and lifts the read-only protection gate.
@@ -47,7 +52,7 @@ impl SourceSurfaceView {
         self.last_observed_revision = revision.0;
         self.encoding_read_only_locked = false;
         self.error = None;
-        self.status_message = Some("Converted encoding to UTF-8 (unsaved)".into());
+        self.status_message = Some(i18n::converted_utf8_status(cx));
         for entity in self.row_lines.values() {
             entity.update(cx, |source_line, _| {
                 source_line.set_read_only(false);
@@ -178,13 +183,16 @@ impl SourceSurfaceView {
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.invalidate_row_cache();
 
-        if self.recovery_dir.is_some() {
-            let _ = self.document.recovery_state().checkpoint_and_flush(
+        if self.recovery_dir.is_some()
+            && let Err(error) = self.document.recovery_state().checkpoint_and_flush(
                 snapshot.revision,
                 snapshot,
                 None,
                 Some(Duration::from_millis(250)),
-            );
+            )
+        {
+            eprintln!("gmark-plugin-source: failed to checkpoint recovery after save: {error}");
+            self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
         }
         cx.emit(SourceSurfaceEvent::Saved(target_path.to_path_buf()));
         cx.notify();
@@ -211,21 +219,45 @@ impl SourceSurfaceView {
                     );
                 }
             }
-            Ok(PreparedSave::NeedsEncodingConfirmation { encoding, .. }) => {
-                self.emit_notice_deferred(
-                    NoticeLevel::Warning,
-                    format!(
-                        "Confirm encoding conversion for {:?} before saving.",
-                        encoding
-                    ),
+            Ok(PreparedSave::NeedsEncodingConfirmation {
+                target_path,
+                encoding,
+            }) => {
+                let warning = i18n::confirm_encoding_before_save(cx, &encoding);
+                let title = i18n::encoding_conversion_modal_title(cx);
+                let detail = i18n::encoding_conversion_modal_detail(
+                    cx,
+                    Some(target_path.as_path()),
+                    &encoding,
+                );
+                self.emit_notice_deferred(NoticeLevel::Warning, warning, window, cx);
+                self.emit_pane_event(
+                    PaneItemEvent::RequestOverlay {
+                        item_id: self.item_id,
+                        request: OverlayRequest::OpenCustomModal {
+                            kind: "encoding_conversion".into(),
+                            title,
+                            detail,
+                        },
+                    },
                     window,
                     cx,
                 );
             }
-            Ok(PreparedSave::NeedsExternalConflictResolution { .. }) => {
-                self.emit_notice_deferred(
-                    NoticeLevel::Warning,
-                    "File changed externally on disk; reload or save as.",
+            Ok(PreparedSave::NeedsExternalConflictResolution { target_path }) => {
+                let warning = i18n::external_conflict_save_warning(cx);
+                let title = i18n::external_conflict_modal_title(cx);
+                let detail = i18n::external_conflict_modal_detail(cx, Some(target_path.as_path()));
+                self.emit_notice_deferred(NoticeLevel::Warning, warning, window, cx);
+                self.emit_pane_event(
+                    PaneItemEvent::RequestOverlay {
+                        item_id: self.item_id,
+                        request: OverlayRequest::OpenCustomModal {
+                            kind: "external_conflict".into(),
+                            title,
+                            detail,
+                        },
+                    },
                     window,
                     cx,
                 );
@@ -233,7 +265,7 @@ impl SourceSurfaceView {
             Ok(PreparedSave::NeedsSaveAs) => {
                 self.emit_notice_deferred(
                     NoticeLevel::Info,
-                    "Untitled document requires Save As path.",
+                    i18n::untitled_requires_save_as(cx),
                     window,
                     cx,
                 );
@@ -360,17 +392,37 @@ impl SourceSurfaceView {
         if let Some(recovery_dir) = self.recovery_dir.as_deref()
             && let Ok(snapshot) = self.document.save_snapshot()
         {
-            let replacement =
-                SourceRecoveryJournal::create_from_snapshot(recovery_dir, Some(&path), &snapshot)
-                    .ok();
-            let _ = self
-                .document
-                .recovery_state()
-                .enqueue(RecoveryJob::Checkpoint {
-                    revision: snapshot.revision,
-                    snapshot,
-                    replacement,
-                });
+            let replacement = match SourceRecoveryJournal::create_from_snapshot(
+                recovery_dir,
+                Some(&path),
+                &snapshot,
+            ) {
+                Ok(journal) => Some(journal),
+                Err(error) => {
+                    eprintln!(
+                        "gmark-plugin-source: failed to create replacement recovery journal on reload: {error}"
+                    );
+                    self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(
+                        cx,
+                        &error.to_string(),
+                    ));
+                    None
+                }
+            };
+            if let Err(error) =
+                self.document
+                    .recovery_state()
+                    .enqueue(RecoveryJob::Checkpoint {
+                        revision: snapshot.revision,
+                        snapshot,
+                        replacement,
+                    })
+            {
+                eprintln!(
+                    "gmark-plugin-source: failed to enqueue recovery checkpoint on reload: {error}"
+                );
+                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
+            }
         }
         cx.emit(SourceSurfaceEvent::Reloaded);
         cx.notify();
@@ -396,23 +448,25 @@ impl SourceSurfaceView {
     }
 
     pub(super) fn enqueue_recovery_edit(
-        &self,
+        &mut self,
         base_revision: u64,
         range: Range<u64>,
         replacement: &str,
         selection: Option<SourceSelection>,
+        cx: &mut Context<Self>,
     ) {
         let tx = Transaction::new(
             DocumentRevision(base_revision),
             vec![SourceEdit::new(range, replacement.to_owned())],
         );
-        self.enqueue_recovery_action(RecoveryAction::Transaction(tx), selection);
+        self.enqueue_recovery_action(RecoveryAction::Transaction(tx), selection, cx);
     }
 
     pub(super) fn enqueue_recovery_action(
-        &self,
+        &mut self,
         action: RecoveryAction,
         selection: Option<SourceSelection>,
+        cx: &mut Context<Self>,
     ) {
         if self.recovery_dir.is_none() {
             return;
@@ -425,10 +479,22 @@ impl SourceSurfaceView {
             selection,
             view_id: DocumentViewId::source(),
         };
-        let _ = self.document.recovery_state().enqueue(RecoveryJob::Record {
+        if let Err(error) = self.document.recovery_state().enqueue(RecoveryJob::Record {
             revision: snapshot.revision,
             snapshot,
             record,
+        }) {
+            eprintln!("gmark-plugin-source: failed to enqueue recovery record: {error}");
+            self.report_recovery_warning(i18n::recovery_record_failed_message(cx, &error));
+        }
+    }
+
+    fn report_recovery_warning(&mut self, message: SharedString) {
+        self.status_message = Some(message.clone());
+        self.queue_pane_event(PaneItemEvent::Notice {
+            item_id: self.item_id,
+            level: NoticeLevel::Warning,
+            message,
         });
     }
 }

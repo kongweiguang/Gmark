@@ -9,6 +9,7 @@ use gmark_source_tools::format_source;
 use gpui::{AppContext as _, Context, Task};
 
 use crate::folding::{discover_fold_regions, fold_regions_from_ranges};
+use crate::i18n;
 
 use super::SourceSurfaceView;
 
@@ -19,19 +20,19 @@ impl SourceSurfaceView {
     /// Starts cancellable built-in source formatting (JSON / JSONL on Resident documents).
     pub fn start_formatting(&mut self, selection_only: bool, cx: &mut Context<Self>) {
         if self.is_read_only() {
-            self.error = Some("Cannot format read-only document.".into());
+            self.error = Some(i18n::cannot_format_read_only(cx));
             cx.notify();
             return;
         }
         if self.is_paged() {
-            self.error = Some("Formatting is unavailable in Paged large-file mode.".into());
+            self.error = Some(i18n::formatting_unavailable_paged(cx));
             cx.notify();
             return;
         }
         let range = if selection_only {
             let sel = self.document.selection().range();
             if sel.is_empty() {
-                self.error = Some("Select text to format.".into());
+                self.error = Some(i18n::select_text_to_format(cx));
                 cx.notify();
                 return;
             }
@@ -47,7 +48,7 @@ impl SourceSurfaceView {
         let worker_cancel = cancel.clone();
         self.format_cancellation = Some(cancel);
         self.format_running = true;
-        self.status_message = Some("Formatting…".into());
+        self.status_message = Some(i18n::formatting_status(cx));
         let revision = self.document.revision();
         let doc = self.document.clone();
         let language = self.source_language;
@@ -100,10 +101,11 @@ impl SourceSurfaceView {
         }
         self.format_running = false;
         self.format_task = Task::ready(());
+        let active_label = i18n::formatting_status(cx);
         if self
             .status_message
             .as_ref()
-            .is_some_and(|msg| msg.as_ref() == "Formatting…")
+            .is_some_and(|msg| msg.as_ref() == active_label.as_ref() || msg.as_ref() == "Formatting…")
         {
             self.status_message = None;
         }

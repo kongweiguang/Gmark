@@ -12,6 +12,7 @@ use gpui::{
     px,
 };
 
+use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
 use super::state::JsonGraphContextMenu;
@@ -20,6 +21,7 @@ use super::state::JsonGraphContextMenu;
 /// escapes any Split/pane `overflow_hidden` clip and stays snapped inside the viewport.
 pub fn render_context_menu(
     menu: &JsonGraphContextMenu,
+    collapsed: bool,
     colors: &ThemeColors,
     material: MaterialStyle,
     prefs: ResolvedVisualPreferences,
@@ -56,7 +58,7 @@ pub fn render_context_menu(
                 .hover(|s| s.bg(wb.control_hover))
                 .text_size(px(12.0))
                 .text_color(wb.text_primary)
-                .child("Edit Value")
+                .child(i18n::json_graph_menu_edit(cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.begin_json_graph_edit_for(&edit_id, Some(window), cx);
                 })),
@@ -71,7 +73,7 @@ pub fn render_context_menu(
                 .hover(|s| s.bg(wb.control_hover))
                 .text_size(px(12.0))
                 .text_color(wb.text_primary)
-                .child("Toggle Collapse")
+                .child(i18n::json_graph_menu_toggle_collapse(cx, collapsed))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_json_graph_collapse(toggle_id.as_str(), cx);
                     this.dismiss_json_context_menu(cx);

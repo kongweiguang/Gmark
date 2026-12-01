@@ -5,15 +5,15 @@
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors};
-use gpui::{Context, Div, SharedString, Stateful, Styled, div, prelude::*, px, svg, uniform_list};
+use gpui::{Context, Div, Stateful, Styled, div, prelude::*, px, uniform_list};
 
+use crate::i18n;
 use crate::projections::JsonLinesValueKind;
 use crate::view::StructuredSurfaceView;
 
 use super::model::JsonLinesState;
 
 const ROW_HEIGHT: f32 = 30.0;
-const ICON_SEARCH: &str = "icon/ui/search.svg";
 
 /// Renders the virtualized JSONL record list with streaming validation summary and filter bar.
 pub fn render_json_lines_panel(
@@ -26,14 +26,12 @@ pub fn render_json_lines_panel(
     let content_mat = wb.material(SurfaceKind::Solid, prefs);
     let (valid, invalid, total) = state.validation_counts();
     let visible = state.visible_count();
-    let summary = SharedString::from(format!(
-        "{total} records · {valid} valid · {invalid} invalid"
-    ));
+    let summary = i18n::jsonl_validation_summary(cx, total, valid, invalid);
     let error = state.error.clone();
 
     let toolbar = div()
         .id("structured-jsonl-toolbar")
-        .h(px(34.0))
+        .h(px(36.0))
         .px(px(10.0))
         .flex()
         .items_center()
@@ -48,19 +46,12 @@ pub fn render_json_lines_panel(
                 .min_w(px(120.0))
                 .max_w(px(300.0))
                 .items_center()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(wb.border_subtle)
-                .bg(wb.input_surface)
-                .child(svg().path(ICON_SEARCH).size(px(13.0)).text_color(wb.icon))
                 .child(text_input_host(&state.filter_input)),
         )
         .child(
             div()
                 .ml_auto()
+                .whitespace_nowrap()
                 .text_size(px(11.0))
                 .text_color(if invalid > 0 {
                     wb.warning
@@ -111,9 +102,18 @@ pub fn render_json_lines_panel(
                             .items_center()
                             .gap(px(8.0))
                             .overflow_hidden()
-                            .child(div().text_color(wb.danger).child(format!("Error: {err}")))
+                            .whitespace_nowrap()
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .text_color(wb.danger)
+                                    .child(i18n::jsonl_row_error(cx, err)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
                                     .text_color(wb.text_tertiary)
                                     .child(record.summary.as_ref().to_owned()),
                             )
@@ -123,6 +123,7 @@ pub fn render_json_lines_panel(
                             .flex_1()
                             .min_w(px(0.0))
                             .overflow_hidden()
+                            .whitespace_nowrap()
                             .text_color(list_colors.text_default)
                             .child(record.summary.as_ref().to_owned())
                             .into_any_element()
@@ -131,6 +132,8 @@ pub fn render_json_lines_panel(
                     Some(
                         div()
                             .id(("jsonl-row", display_row))
+                            .debug_selector(move || format!("jsonl-row-{display_row}"))
+                            .w_full()
                             .h(px(ROW_HEIGHT))
                             .px(px(10.0))
                             .flex()
@@ -147,13 +150,20 @@ pub fn render_json_lines_panel(
                             .child(
                                 div()
                                     .w(px(44.0))
+                                    .flex_shrink_0()
                                     .text_size(px(11.0))
                                     .text_color(wb.text_tertiary)
                                     .child(format!("L{}", record.line_number)),
                             )
                             .child(
                                 div()
+                                    .debug_selector(move || format!("jsonl-badge-{display_row}"))
                                     .w(px(36.0))
+                                    .h(px(20.0))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .px(px(4.0))
                                     .rounded(px(4.0))
                                     .bg(wb.control_surface)
@@ -186,5 +196,5 @@ pub fn render_json_lines_panel(
                 .text_color(wb.danger)
                 .child(msg)
         }))
-        .child(div().flex_1().min_h(px(0.0)).child(list))
+        .child(div().flex_1().min_h(px(0.0)).w_full().child(list))
 }

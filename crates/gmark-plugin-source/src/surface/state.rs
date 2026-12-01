@@ -15,11 +15,12 @@ use gmark_ui::accessibility::{
 };
 use gmark_ui::text::SourceLine;
 use gmark_workbench::{
-    CommandDispatchResult, DetachGuard, DocumentCommand, StatusBarContribution, ToolbarContribution,
+    DetachGuard, DocumentCommand, StatusBarContribution, ToolbarContribution,
 };
 use gpui::{App, Context, Entity, SharedString, Window, point, px};
 
 use crate::folding::FoldProjectionIndex;
+use crate::i18n;
 use crate::shared_doc::SharedSourceDocument;
 use crate::window::text_encoding_label;
 
@@ -58,6 +59,16 @@ impl SourceSurfaceView {
             .and_then(|path| path.file_name())
             .map(|name| SharedString::from(name.to_string_lossy().into_owned()))
             .unwrap_or_else(|| SharedString::from("Untitled"))
+    }
+
+    /// Returns the localized display title derived from the file name or locale-aware untitled label.
+    #[must_use]
+    pub fn localized_title(&self, cx: &App) -> SharedString {
+        self.file_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| SharedString::from(name.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| i18n::untitled_title(cx))
     }
 
     /// Returns `true` when the shared document has unsaved edits.
@@ -244,6 +255,31 @@ impl SourceSurfaceView {
         )
     }
 
+    /// Returns current horizontal pixel scroll offset for unwrapped long lines.
+    #[must_use]
+    pub const fn horizontal_scroll_px(&self) -> f32 {
+        self.horizontal_scroll_px
+    }
+
+    /// Sets the horizontal pixel scroll offset clamped to non-negative finite values.
+    pub fn set_horizontal_scroll_px(&mut self, offset: f32, cx: &mut Context<Self>) {
+        let clamped = if offset.is_finite() {
+            offset.max(0.0)
+        } else {
+            0.0
+        };
+        if (self.horizontal_scroll_px - clamped).abs() > 0.25 {
+            self.horizontal_scroll_px = clamped;
+            cx.notify();
+        }
+    }
+
+    /// Returns the measured/estimated maximum content line width in logical pixels.
+    #[must_use]
+    pub const fn max_content_width_px(&self) -> f32 {
+        self.max_content_width_px
+    }
+
     /// Builds strongly typed `WorkspaceSessionPaneViewState` for v10 session persistence.
     #[must_use]
     pub fn serialize_view_state(&self, _cx: &App) -> WorkspaceSessionPaneViewState {
@@ -252,9 +288,14 @@ impl SourceSurfaceView {
             let handle = self.scroll_handle.0.borrow().base_handle.clone();
             f32::from(handle.offset().y)
         };
+        let scroll_x = if self.source_window_start > 0 {
+            self.source_window_start as f32
+        } else {
+            self.horizontal_scroll_px
+        };
         WorkspaceSessionPaneViewState {
             selection: Some(selection),
-            scroll_x: Some(self.source_window_start as f32),
+            scroll_x: Some(scroll_x),
             scroll_y: Some(scroll_y),
             view_mode: Some("source".to_owned()),
             ..WorkspaceSessionPaneViewState::default()
@@ -281,7 +322,12 @@ impl SourceSurfaceView {
             }
         }
         if let Some(scroll_x) = state.scroll_x {
-            self.source_window_start = scroll_x.max(0.0) as u64;
+            let clamped = scroll_x.max(0.0);
+            if self.is_paged() {
+                self.source_window_start = clamped as u64;
+            } else {
+                self.horizontal_scroll_px = clamped;
+            }
         }
         if let Some(scroll_y) = state.scroll_y {
             self.scroll_handle
@@ -306,6 +352,7 @@ impl SourceSurfaceView {
         } else {
             "Source"
         };
+        let language_label = i18n::format_language_label(self.format_id, self.source_language);
         StatusBarContribution {
             mode_label: Some(SharedString::from(mode_label)),
             cursor_line: Some(line),
@@ -314,7 +361,7 @@ impl SourceSurfaceView {
             encoding_label: Some(SharedString::from(text_encoding_label(&self.encoding()))),
             line_ending_label: Some(SharedString::from(self.document.line_ending_label())),
             word_count: None,
-            language_label: Some(SharedString::from(self.source_language.canonical_name())),
+            language_label: Some(SharedString::from(language_label)),
             read_only: self.is_read_only(),
             custom_segments: Vec::new(),
         }
@@ -399,84 +446,6 @@ impl SourceSurfaceView {
                 true
             }
             _ => false,
-        }
-    }
-
-    /// Routes semantic `DocumentCommand` values delivered by `Workbench` to this focused pane.
-    pub fn dispatch_document_command(
-        &mut self,
-        cmd: DocumentCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> CommandDispatchResult {
-        match cmd {
-            DocumentCommand::Find => {
-                self.open_find(window, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::Replace => {
-                self.open_replace(window, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::FindNext => {
-                self.find_next(cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::FindPrevious => {
-                self.find_previous(cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::GoToLine => {
-                self.open_go_to_line(window, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::Undo => {
-                self.perform_undo(cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::Redo => {
-                self.perform_redo(cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::Save => {
-                self.handle_save_command(window, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::FormatDocument => {
-                self.start_formatting(false, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::FormatSelection => {
-                self.start_formatting(true, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::CancelFormatting => {
-                self.cancel_formatting(cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::CollapseFold => {
-                self.set_fold_at_line(self.active_line, true, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::ExpandFold => {
-                self.set_fold_at_line(self.active_line, false, cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::CollapseAllFolds => {
-                self.collapse_all_folds(cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::ExpandAllFolds => {
-                self.expand_all_folds(cx);
-                CommandDispatchResult::Handled
-            }
-            DocumentCommand::NormalizeLineEndings(ending) => {
-                self.normalize_line_endings_by_name(&ending, cx);
-                CommandDispatchResult::Handled
-            }
-            other => CommandDispatchResult::Unsupported(format!(
-                "source plugin does not support command {other:?}"
-            )),
         }
     }
 }

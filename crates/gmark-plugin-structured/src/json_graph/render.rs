@@ -10,9 +10,10 @@ use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, WorkbenchThemeTokens};
 use gpui::{
     AnyElement, Bounds, Context, Div, MouseButton, PathBuilder, Pixels, SharedString, Stateful,
-    Styled, Window, canvas, div, point, prelude::*, px, svg,
+    Styled, WeakEntity, Window, canvas, div, point, prelude::*, px,
 };
 
+use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
 use super::camera::edge_intersects_viewport;
@@ -22,7 +23,7 @@ use super::layout::{GraphLayout, MIN_ZOOM, READABLE_MIN_ZOOM};
 use super::palette::JsonGraphPalette;
 use super::state::JsonGraphState;
 
-const ICON_SEARCH: &str = "icon/ui/search.svg";
+const NARROW_VIEWPORT_FIT_THRESHOLD: f32 = 760.0;
 
 /// Renders the complete JSON Graph panel: filter/zoom bar, interactive canvas, context menu, and edit modal.
 pub fn render_json_graph_panel(
@@ -37,15 +38,40 @@ pub fn render_json_graph_panel(
     let toolbar_mat = wb.material(SurfaceKind::Solid, prefs);
     let menu_mat = wb.material(SurfaceKind::GlassStrong, prefs);
 
-    if !state.camera_fitted && state.snapshot.is_some() {
-        state.fit_to_viewport(READABLE_MIN_ZOOM);
+    let measured = state
+        .canvas_bounds
+        .lock()
+        .ok()
+        .and_then(|b| *b)
+        .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+        .filter(|(w, h)| *w > 1.0 && *h > 1.0);
+
+    if let Some((vw, vh)) = measured {
+        if state.should_auto_fit_for_viewport(vw, vh) {
+            let min_zoom = if state.pending_auto_fit {
+                state.auto_fit_min_zoom
+            } else if vw < NARROW_VIEWPORT_FIT_THRESHOLD {
+                MIN_ZOOM
+            } else {
+                READABLE_MIN_ZOOM
+            };
+            state.fit_to_viewport(min_zoom);
+        }
+    } else if !state.camera_fitted && state.snapshot.is_some() {
+        let min_zoom = if state.pending_auto_fit {
+            state.auto_fit_min_zoom
+        } else {
+            READABLE_MIN_ZOOM
+        };
+        state.fit_to_viewport(min_zoom);
     }
+
     let layout = state.ensure_layout();
     let parse_error = state.parse_error.clone();
     let match_summary = if state.filter_query.trim().is_empty() {
         SharedString::from("")
     } else if state.matches.is_empty() {
-        SharedString::from("0 matches")
+        i18n::json_graph_zero_matches(cx)
     } else {
         SharedString::from(format!(
             "{}/{}",
@@ -58,7 +84,7 @@ pub fn render_json_graph_panel(
 
     let toolbar = div()
         .id("structured-json-toolbar")
-        .h(px(34.0))
+        .h(px(36.0))
         .px(px(10.0))
         .flex()
         .items_center()
@@ -73,37 +99,30 @@ pub fn render_json_graph_panel(
                 .min_w(px(120.0))
                 .max_w(px(320.0))
                 .items_center()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(wb.border_subtle)
-                .bg(wb.input_surface)
-                .child(svg().path(ICON_SEARCH).size(px(13.0)).text_color(wb.icon))
                 .child(text_input_host(&state.filter_input)),
         )
         .children((!match_summary.is_empty()).then(|| {
             div()
+                .whitespace_nowrap()
                 .text_size(px(11.0))
                 .text_color(wb.text_secondary)
                 .child(match_summary)
         }))
         .child(toolbar_btn(
             "json-find-prev",
-            "Prev",
+            i18n::json_graph_prev_match(cx),
             wb,
             cx.listener(|this, _, _, cx| this.json_graph_find_previous(cx)),
         ))
         .child(toolbar_btn(
             "json-find-next",
-            "Next",
+            i18n::json_graph_next_match(cx),
             wb,
             cx.listener(|this, _, _, cx| this.json_graph_find_next(cx)),
         ))
         .child(toolbar_btn(
             "json-fit",
-            "Fit",
+            i18n::json_graph_fit(cx),
             wb,
             cx.listener(|this, _, _, cx| this.json_graph_fit(MIN_ZOOM, cx)),
         ))
@@ -113,20 +132,14 @@ pub fn render_json_graph_panel(
                 .flex()
                 .items_center()
                 .gap(px(8.0))
+                .whitespace_nowrap()
                 .text_size(px(11.0))
                 .text_color(wb.text_tertiary)
-                .child(format!("{node_count} nodes"))
+                .child(i18n::json_graph_nodes_count(cx, node_count))
                 .child(zoom_label),
         );
 
-    let (viewport_w, viewport_h) = state
-        .canvas_bounds
-        .lock()
-        .ok()
-        .and_then(|b| *b)
-        .map_or((960.0, 600.0), |b| {
-            (f32::from(b.size.width), f32::from(b.size.height))
-        });
+    let (viewport_w, viewport_h) = measured.unwrap_or((960.0, 600.0));
 
     let canvas_layer = if let Some(error) = parse_error {
         div()
@@ -147,8 +160,13 @@ pub fn render_json_graph_panel(
             width: viewport_w,
             height: viewport_h,
         };
-        let edges_el =
-            render_edges_canvas(&layout, palette, viewport, Arc::clone(&state.canvas_bounds));
+        let edges_el = render_edges_canvas(
+            &layout,
+            palette,
+            viewport,
+            Arc::clone(&state.canvas_bounds),
+            cx.weak_entity(),
+        );
         let cards = render_visible_cards(
             state,
             snapshot.projection(),
@@ -180,14 +198,14 @@ pub fn render_json_graph_panel(
             .justify_center()
             .text_size(px(12.0))
             .text_color(wb.text_tertiary)
-            .child("Empty JSON document")
+            .child(i18n::json_graph_empty_doc(cx))
             .into_any_element()
     };
 
-    let context_menu = state
-        .context_menu
-        .clone()
-        .map(|menu| render_context_menu(&menu, colors, menu_mat, prefs, window, cx));
+    let context_menu = state.context_menu.clone().map(|menu| {
+        let collapsed = state.collapsed.contains(menu.item_id.as_str());
+        render_context_menu(&menu, collapsed, colors, menu_mat, prefs, window, cx)
+    });
     let edit_overlay = render_edit_overlay(state, colors, prefs, window, cx);
 
     div()
@@ -206,7 +224,7 @@ pub fn render_json_graph_panel(
 
 fn toolbar_btn(
     id: &'static str,
-    label: &'static str,
+    label: SharedString,
     wb: &WorkbenchThemeTokens,
     handler: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Stateful<Div> {
@@ -215,6 +233,7 @@ fn toolbar_btn(
         .px(px(8.0))
         .py(px(3.0))
         .rounded(px(5.0))
+        .whitespace_nowrap()
         .cursor_pointer()
         .bg(wb.control_surface)
         .hover(|s| s.bg(wb.control_hover))
@@ -238,6 +257,7 @@ fn render_edges_canvas(
     palette: JsonGraphPalette,
     viewport: CanvasViewport,
     canvas_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    weak_view: WeakEntity<StructuredSurfaceView>,
 ) -> AnyElement {
     let CanvasViewport {
         camera_x,
@@ -272,9 +292,22 @@ fn render_edges_canvas(
         .collect();
     let bounds_slot = Arc::clone(&canvas_bounds);
     canvas(
-        move |bounds, _, _| {
-            if let Ok(mut guard) = bounds_slot.lock() {
+        move |bounds, window, cx| {
+            let changed = if let Ok(mut guard) = bounds_slot.lock() {
+                let prev_w = guard.map(|b| f32::from(b.size.width)).unwrap_or(0.0);
+                let next_w = f32::from(bounds.size.width);
                 *guard = Some(bounds);
+                (next_w - prev_w).abs() > 1.0
+            } else {
+                false
+            };
+            if changed {
+                let weak = weak_view.clone();
+                window.defer(cx, move |_, cx| {
+                    let _ = weak.update(cx, |view, cx| {
+                        view.maybe_auto_fit_json_graph(cx);
+                    });
+                });
             }
         },
         move |bounds, _, window, _| {

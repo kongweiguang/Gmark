@@ -298,3 +298,16 @@ pub fn events_include_body_change(events: &[DocumentEvent], document_id: Documen
         )
     })
 }
+
+/// Filters polled controller events to check whether an external disk conflict arrived on `document_id`.
+#[must_use]
+pub fn events_include_external_conflict(events: &[DocumentEvent], document_id: DocumentId) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            DocumentEvent::ExternalConflict {
+                document_id: id, ..
+            } if *id == document_id
+        )
+    })
+}

@@ -6,11 +6,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gmark_document_runtime::DocumentId;
+use gmark_paged_document::ExternalChange;
 use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
+use gmark_workbench::{NoticeLevel, OverlayRequest, PaneItemEvent};
 use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy};
 
 use crate::highlight::{compute_highlight_batch, highlight_language_key};
-use crate::shared_doc::events_include_body_change;
+use crate::i18n;
+use crate::shared_doc::{events_include_body_change, events_include_external_conflict};
 use crate::window::{
     BoundedLineWindow, MAX_SOURCE_CACHED_ROWS, read_bounded_line_window,
     source_list_origin_for_target,
@@ -112,6 +115,7 @@ impl SourceSurfaceView {
     /// Clears decoded line windows while keeping any `SourceLine` with an active IME session alive.
     pub(super) fn invalidate_row_cache(&mut self) {
         self.row_cache.clear();
+        self.h_width_cache_key = None;
         self.highlight.invalidate();
     }
 
@@ -164,7 +168,54 @@ impl SourceSurfaceView {
         if events_include_body_change(&events, document_id) {
             self.sync_from_shared_document(cx);
         }
+        if events_include_external_conflict(&events, document_id) {
+            self.handle_external_conflict_detected(cx);
+        }
         false
+    }
+
+    /// Probes the disk file for external changes relative to the opened baseline and enters
+    /// conflict state when the file has changed, been truncated, replaced, or removed.
+    pub fn poll_external_change(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.file_path.is_none() || self.saving || self.reloading {
+            return false;
+        }
+        let changed = matches!(
+            self.document.external_change(),
+            Ok(ExternalChange::Modified
+                | ExternalChange::Truncated { .. }
+                | ExternalChange::Replaced
+                | ExternalChange::Appended { .. })
+        );
+        if changed && !self.has_external_conflict {
+            self.handle_external_conflict_detected(cx);
+        }
+        changed
+    }
+
+    pub(super) fn handle_external_conflict_detected(&mut self, cx: &mut Context<Self>) {
+        let first_conflict = !self.has_external_conflict;
+        self.has_external_conflict = true;
+        let warning = i18n::external_conflict_save_warning(cx);
+        self.status_message = Some(warning.clone());
+        if first_conflict {
+            let title = i18n::external_conflict_modal_title(cx);
+            let detail = i18n::external_conflict_modal_detail(cx, self.file_path.as_deref());
+            self.queue_pane_event(PaneItemEvent::Notice {
+                item_id: self.item_id,
+                level: NoticeLevel::Warning,
+                message: warning,
+            });
+            self.queue_pane_event(PaneItemEvent::RequestOverlay {
+                item_id: self.item_id,
+                request: OverlayRequest::OpenCustomModal {
+                    kind: "external_conflict".into(),
+                    title,
+                    detail,
+                },
+            });
+        }
+        cx.notify();
     }
 
     pub(super) fn scroll_to_real_line(&mut self, real_line: usize, strategy: ScrollStrategy) {

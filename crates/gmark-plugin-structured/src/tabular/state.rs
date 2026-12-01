@@ -5,15 +5,21 @@
 //! Uses `gmark_ui::text::TextInput` for the filter bar and inline cell editor (zero `Entity<Block>`),
 //! ensuring anti-collapse flex sizing and IME-safe detach guarding.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gmark_plugin_source::SharedSourceDocument;
-use gmark_ui::text::{TextInput, TextInputOptions};
+use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};
+use gmark_ui::theme::ThemeManager;
 use gpui::{
-    App, AppContext as _, Entity, Focusable as _, SharedString, UniformListScrollHandle, Window,
+    App, AppContext as _, Bounds, Entity, Focusable as _, Pixels, SharedString,
+    UniformListScrollHandle, Window, prelude::*, px, svg,
 };
 
+use crate::i18n;
+
 use super::model::{TabularCellCoord, TabularModel};
+
+const ICON_SEARCH: &str = "icon/ui/search.svg";
 
 /// Interactive state container owned by `StructuredSurfaceView` for CSV/TSV documents.
 pub struct TabularState {
@@ -25,21 +31,35 @@ pub struct TabularState {
     pub editing_cell: Option<TabularCellCoord>,
     pub active_match: usize,
     pub error: Option<SharedString>,
+    pub viewport_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
 }
 
 impl TabularState {
     /// Initializes a new [`TabularState`] for `delimiter` (`b','` or `b'\t'`).
     pub fn new(delimiter: u8, cx: &mut App) -> Self {
+        let placeholder = i18n::tabular_filter_placeholder(cx);
         let filter_input = cx.new(|cx| {
-            TextInput::new(
+            let mut input = TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Filter rows…".into(),
+                    placeholder,
                     monospace: true,
                     select_all_on_focus: true,
                     ..TextInputOptions::default()
                 },
-            )
+            );
+            input.set_prefix_slot(
+                Some(TextInputSlot::Element(Arc::new(|_window, cx| {
+                    let icon_color = cx.global::<ThemeManager>().current_arc().colors.workbench.icon;
+                    svg()
+                        .path(ICON_SEARCH)
+                        .size(px(13.0))
+                        .text_color(icon_color)
+                        .into_any_element()
+                }))),
+                cx,
+            );
+            input
         });
         let cell_input = cx.new(|cx| {
             TextInput::new(
@@ -64,7 +84,31 @@ impl TabularState {
             editing_cell: None,
             active_match: 0,
             error: None,
+            viewport_bounds: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Refreshes locale-sensitive placeholders when the global UI language changes.
+    pub fn sync_localized_placeholders(&self, cx: &mut App) {
+        let placeholder = i18n::tabular_filter_placeholder(cx);
+        self.filter_input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+    }
+
+    /// Synchronizes the visible column window width against the latest measured panel bounds.
+    pub fn sync_viewport_column_window(&mut self) -> bool {
+        let width = self
+            .viewport_bounds
+            .lock()
+            .ok()
+            .and_then(|b| *b)
+            .map(|b| f32::from(b.size.width));
+        if let Some(width) = width
+            && width > 1.0
+        {
+            return self.model.sync_viewport_width(width);
+        }
+        false
     }
 
     /// Rebuilds the underlying `DelimitedIndex` from the shared document's current bytes.
@@ -91,7 +135,7 @@ impl TabularState {
         cx: &mut App,
     ) -> bool {
         if read_only {
-            self.error = Some("Non-UTF-8 or read-only table cannot be edited.".into());
+            self.error = Some(i18n::tabular_read_only_error(cx));
             return false;
         }
         let initial = self.model.cell_value(target).unwrap_or_default();
@@ -119,7 +163,7 @@ impl TabularState {
             return false;
         };
         if read_only {
-            self.error = Some("Non-UTF-8 or read-only table cannot be edited.".into());
+            self.error = Some(i18n::tabular_read_only_error(cx));
             self.editing_cell = None;
             return false;
         }
@@ -160,6 +204,7 @@ impl TabularState {
         self.active_match = (self.active_match + 1) % self.model.search_matches.len();
         if let Some(coord) = self.model.search_matches.get(self.active_match).copied() {
             self.selected_cell = Some(coord);
+            self.model.ensure_column_visible(coord.column);
         }
     }
 
@@ -175,6 +220,7 @@ impl TabularState {
         };
         if let Some(coord) = self.model.search_matches.get(self.active_match).copied() {
             self.selected_cell = Some(coord);
+            self.model.ensure_column_visible(coord.column);
         }
     }
 

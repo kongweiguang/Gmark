@@ -32,7 +32,9 @@ use gmark_paged_document::{
 use crate::recovery::SharedRecoveryState;
 use crate::window::BoundedSourceReader;
 
-pub use mutations::{build_session_for_path, events_include_body_change};
+pub use mutations::{
+    build_session_for_path, events_include_body_change, events_include_external_conflict,
+};
 
 /// Shared document handle paired with one view instance ID and optional ownership `DocumentLease`.
 pub struct SharedSourceDocument {

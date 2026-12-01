@@ -12,8 +12,9 @@ use std::collections::HashMap;
 use gmark_json_graph::{
     JsonGraphEdge, JsonGraphField, JsonGraphNode, JsonGraphProjection, JsonValueKind,
 };
-use gpui::{AnyElement, Context, Div, MouseButton, Stateful, Styled, div, prelude::*, px, svg};
+use gpui::{AnyElement, App, Context, Div, MouseButton, Stateful, Styled, div, prelude::*, px, svg};
 
+use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
 use super::camera::node_intersects_viewport;
@@ -128,7 +129,7 @@ fn render_card(
                 .edges
                 .get(edge_index)
                 .map(|edge| render_child_edge_row(render_ctx, pos, edge_index, edge, cx)),
-            CardRowKind::EmptyPlaceholder => Some(render_empty_row(node.kind, zoom, palette)),
+            CardRowKind::EmptyPlaceholder => Some(render_empty_row(node.kind, zoom, palette, cx)),
             CardRowKind::Overflow { hidden_count } => Some(render_overflow_row(
                 pos.index,
                 &node.id,
@@ -372,11 +373,16 @@ fn render_child_edge_row(
     row.into_any_element()
 }
 
-fn render_empty_row(kind: JsonValueKind, zoom: f32, palette: JsonGraphPalette) -> AnyElement {
+fn render_empty_row(
+    kind: JsonValueKind,
+    zoom: f32,
+    palette: JsonGraphPalette,
+    cx: &App,
+) -> AnyElement {
     let label = match kind {
         JsonValueKind::Object => "{}",
         JsonValueKind::Array => "[]",
-        _ => "empty",
+        _ => i18n::json_graph_empty_value(cx),
     };
     div()
         .h(px(CARD_ROW_HEIGHT * zoom))
@@ -411,7 +417,7 @@ fn render_overflow_row(
         .text_size(px((11.0 * zoom).clamp(9.0, 13.5)))
         .text_color(palette.accent)
         .whitespace_nowrap()
-        .child(format!("+{hidden_count} more…"))
+        .child(i18n::json_graph_more_rows(cx, hidden_count))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.expand_json_graph_rows(&node_id_more, cx);

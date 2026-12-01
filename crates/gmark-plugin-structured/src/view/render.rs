@@ -2,8 +2,9 @@
 
 //! GPUI `Render` implementation for [`StructuredSurfaceView`].
 //!
-//! Renders the mode switcher bar and dispatches to `SourceSurfaceView`, the format-specific
-//! structured view, or a Split container with a draggable 7px divider.
+//! Renders the high-contrast localized mode switcher bar and dispatches to `SourceSurfaceView`,
+//! the format-specific structured view, or a Split container with a draggable 7px divider,
+//! plus an optional right-side Structured Inspector panel.
 
 use std::sync::Arc;
 
@@ -11,10 +12,11 @@ use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, Div, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Render,
-    SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Render, SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px, relative,
 };
 
+use crate::i18n;
 use crate::json_graph::render::render_json_graph_panel;
 use crate::json_lines::render::render_json_lines_panel;
 use crate::tabular::render::render_tabular_panel;
@@ -23,6 +25,11 @@ use super::{SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView, Struct
 
 impl Render for StructuredSurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.source_surface.read(cx).has_pending_pane_events() {
+            self.source_surface.update(cx, |source, cx| {
+                source.flush_pending_pane_events(window, cx);
+            });
+        }
         self.ensure_projection_current(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let colors = &theme.colors;
@@ -34,6 +41,9 @@ impl Render for StructuredSurfaceView {
         let editor_mat = wb.material(SurfaceKind::Editor, prefs);
 
         let mode_bar = self.render_mode_bar(colors, prefs, cx);
+        let inspector = (self.mode != StructuredViewMode::Source)
+            .then(|| self.render_inspector_panel(colors, prefs, cx))
+            .flatten();
         let body = match self.mode {
             StructuredViewMode::Source => div()
                 .id("structured-mode-body-source")
@@ -49,10 +59,34 @@ impl Render for StructuredSurfaceView {
                     .flex_1()
                     .min_h(px(0.0))
                     .size_full()
-                    .child(structured_el)
+                    .flex()
+                    .flex_row()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .overflow_hidden()
+                            .child(structured_el),
+                    )
+                    .children(inspector)
                     .into_any_element()
             }
-            StructuredViewMode::Split => self.render_split_body(colors, prefs, window, cx),
+            StructuredViewMode::Split => {
+                let split_el = self.render_split_body(colors, prefs, window, cx);
+                div()
+                    .id("structured-mode-body-split")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .size_full()
+                    .flex()
+                    .flex_row()
+                    .overflow_hidden()
+                    .child(split_el)
+                    .children(inspector)
+                    .into_any_element()
+            }
         };
 
         div()
@@ -78,7 +112,10 @@ impl StructuredSurfaceView {
     ) -> Stateful<Div> {
         let wb = &colors.workbench;
         let bar_mat = wb.material(SurfaceKind::Navigation, prefs);
-        let structure_label = SharedString::from(self.domain.structure_label());
+        let source_label = i18n::mode_source(cx);
+        let structure_label = i18n::domain_structure_label(cx, &self.domain);
+        let split_label = i18n::mode_split(cx);
+        let format_badge = i18n::format_language_label(self.format_id);
         let read_only = self.source_surface.read(cx).is_read_only();
 
         div()
@@ -93,7 +130,7 @@ impl StructuredSurfaceView {
             .bg(bar_mat.background)
             .child(mode_pill(
                 "structured-pill-source",
-                "Source".into(),
+                source_label,
                 self.mode == StructuredViewMode::Source,
                 colors,
                 cx.listener(|this, _, _, cx| this.set_view_mode(StructuredViewMode::Source, cx)),
@@ -109,22 +146,40 @@ impl StructuredSurfaceView {
             ))
             .child(mode_pill(
                 "structured-pill-split",
-                "Split".into(),
+                split_label,
                 self.mode == StructuredViewMode::Split,
                 colors,
                 cx.listener(|this, _, _, cx| this.set_view_mode(StructuredViewMode::Split, cx)),
             ))
-            .children(read_only.then(|| {
+            .child(
                 div()
                     .ml_auto()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(wb.control_surface)
-                    .text_size(px(10.5))
-                    .text_color(wb.warning)
-                    .child("Read-Only (Non-UTF-8)")
-            }))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .children(read_only.then(|| {
+                        div()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .bg(wb.control_surface)
+                            .text_size(px(10.5))
+                            .text_color(wb.warning)
+                            .child(i18n::read_only_non_utf8_badge(cx))
+                    }))
+                    .child(
+                        div()
+                            .id("structured-format-badge")
+                            .debug_selector(|| "structured-format-badge".to_owned())
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .bg(wb.control_surface)
+                            .text_size(px(10.5))
+                            .text_color(wb.text_tertiary)
+                            .child(format_badge),
+                    ),
+            )
     }
 
     fn render_structured_subdomain(
@@ -176,8 +231,9 @@ impl StructuredSurfaceView {
             .id("structured-split-container")
             .relative()
             .flex_1()
+            .min_w(px(0.0))
             .min_h(px(0.0))
-            .w_full()
+            .h_full()
             .flex()
             .flex_row()
             .overflow_hidden()
@@ -270,20 +326,39 @@ fn mode_pill(
     handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Stateful<Div> {
     let wb = &colors.workbench;
+    let active_hover = wb.accent_hover;
+    let inactive_hover = wb.control_hover;
     div()
         .id(id)
+        .debug_selector(move || id.to_owned())
         .px(px(8.0))
         .py(px(2.0))
         .rounded(px(5.0))
+        .whitespace_nowrap()
         .cursor_pointer()
         .bg(if active {
-            wb.accent_soft
+            wb.accent
         } else {
             wb.control_surface
         })
-        .hover(|s| s.bg(wb.control_hover))
+        .hover(move |s| {
+            s.bg(if active {
+                active_hover
+            } else {
+                inactive_hover
+            })
+        })
         .text_size(px(11.0))
-        .text_color(if active { wb.accent } else { wb.text_secondary })
+        .font_weight(if active {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
+        .text_color(if active {
+            wb.text_inverse
+        } else {
+            wb.text_secondary
+        })
         .child(label)
         .on_click(handler)
 }

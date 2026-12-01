@@ -260,3 +260,73 @@ pub fn source_line_from_scrollbar_pointer(
     };
     (progress as f64 * max_top_line as f64).round() as usize
 }
+
+/// Estimates visual monospace column width for a single source line (tabs = 4, wide/CJK chars = 2).
+#[must_use]
+pub fn estimate_line_visual_columns(text: &str) -> usize {
+    let mut cols = 0usize;
+    for ch in text.chars() {
+        cols = cols.saturating_add(match ch {
+            '\t' => 4,
+            c if is_wide_terminal_char(c) => 2,
+            _ => 1,
+        });
+    }
+    cols
+}
+
+fn is_wide_terminal_char(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+            | 0x20000..=0x3FFFD
+    )
+}
+
+/// Computes pixel-mode horizontal scrollbar thumb width while preserving a usable grab handle.
+#[must_use]
+pub fn horizontal_pixel_thumb_width(
+    track_width: f32,
+    viewport_width: f32,
+    content_width: f32,
+) -> f32 {
+    if !track_width.is_finite() || track_width <= 0.0 {
+        return 0.0;
+    }
+    if content_width <= viewport_width || content_width <= 0.0 {
+        return track_width;
+    }
+    let minimum = 28.0_f32.min(track_width * 0.5);
+    let proportional = track_width * (viewport_width / content_width);
+    proportional.clamp(minimum, track_width)
+}
+
+/// Maps a horizontal scrollbar pointer X coordinate to a pixel scroll offset in `[0.0, max_scroll]`.
+#[must_use]
+pub fn horizontal_pixel_offset_from_pointer(
+    pointer_x: Pixels,
+    track_left: Pixels,
+    track_width: f32,
+    thumb_width: f32,
+    max_scroll: f32,
+    current: f32,
+) -> f32 {
+    if !max_scroll.is_finite() || max_scroll <= 0.0 {
+        return 0.0;
+    }
+    let travel = (track_width - thumb_width).max(0.0);
+    if !travel.is_finite() || travel <= 0.0 {
+        return current.clamp(0.0, max_scroll);
+    }
+    let thumb_left = (f32::from(pointer_x - track_left) - thumb_width * 0.5).clamp(0.0, travel);
+    (thumb_left / travel * max_scroll).clamp(0.0, max_scroll)
+}

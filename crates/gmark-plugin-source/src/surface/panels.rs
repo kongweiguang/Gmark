@@ -1,14 +1,18 @@
 // @author kongweiguang
 
-//! Floating Find/Replace bar, Go-To-Line/Byte bar, and encoding banner for `SourceSurfaceView`.
+//! Floating Find/Replace bar, Go-To-Line/Byte bar, external-conflict banner, and encoding banner
+//! for `SourceSurfaceView`.
 
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
+use gmark_workbench::{DocumentCommand, NoticeLevel};
 use gpui::{AnyElement, Context, SharedString, Styled, div, prelude::*, px, relative, svg};
 
+use crate::i18n;
 use crate::window::text_encoding_label;
 
+use super::commands::{OVERWRITE_DISK_COMMAND, RELOAD_FROM_DISK_COMMAND};
 use super::SourceSurfaceView;
 
 const FIND_CASE_ICON: &str = "icon/ui/case-sensitive.svg";
@@ -38,9 +42,7 @@ impl SourceSurfaceView {
                     .border_color(wb.warning)
                     .text_size(px(12.0))
                     .text_color(wb.text_primary)
-                    .child(format!(
-                        "Read-only ({label}): convert to UTF-8 to enable editing."
-                    ))
+                    .child(i18n::read_only_encoding_banner(cx, &label))
                     .child(
                         div()
                             .id("source-convert-utf8-btn")
@@ -48,12 +50,92 @@ impl SourceSurfaceView {
                             .py(px(3.0))
                             .rounded(px(4.0))
                             .bg(wb.accent)
+                            .hover(|s| s.bg(wb.accent_hover))
                             .text_color(wb.text_inverse)
                             .cursor_pointer()
-                            .child("Convert to UTF-8")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let _ = this.unlock_encoding_convert_to_utf8(cx);
+                            .child(i18n::convert_to_utf8_button(cx))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Err(error) = this.unlock_encoding_convert_to_utf8(cx) {
+                                    let message =
+                                        i18n::convert_utf8_failed_message(cx, &error.to_string());
+                                    this.error = Some(message.clone());
+                                    this.emit_notice_deferred(
+                                        NoticeLevel::Error,
+                                        message,
+                                        window,
+                                        cx,
+                                    );
+                                    cx.notify();
+                                }
                             })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if self.has_external_conflict {
+            return Some(
+                div()
+                    .id("source-external-conflict-banner")
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .bg(wb.elevated_surface)
+                    .border_b(px(1.0))
+                    .border_color(wb.warning)
+                    .text_size(px(12.0))
+                    .text_color(wb.text_primary)
+                    .child(i18n::external_conflict_banner(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .id("source-conflict-reload-btn")
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .bg(wb.accent)
+                                    .hover(|s| s.bg(wb.accent_hover))
+                                    .text_color(wb.text_inverse)
+                                    .cursor_pointer()
+                                    .child(i18n::reload_from_disk_button(cx))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let _ = this.dispatch_document_command(
+                                            DocumentCommand::Custom(
+                                                RELOAD_FROM_DISK_COMMAND.to_owned(),
+                                            ),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("source-conflict-overwrite-btn")
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .bg(wb.control_surface)
+                                    .hover(|s| s.bg(wb.control_hover))
+                                    .text_color(wb.text_primary)
+                                    .cursor_pointer()
+                                    .child(i18n::overwrite_disk_button(cx))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let _ = this.dispatch_document_command(
+                                            DocumentCommand::Custom(
+                                                OVERWRITE_DISK_COMMAND.to_owned(),
+                                            ),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -87,14 +169,16 @@ impl SourceSurfaceView {
             .map(VisualPreferencesManager::current)
             .unwrap_or_default();
         let panel_mat = wb.material(SurfaceKind::Elevated, visual_prefs);
-        let input_mat = wb.material(SurfaceKind::Solid, visual_prefs);
+        let query_empty = self.search_input.read(cx).text().is_empty();
 
         let count_text: SharedString = if let Some(err) = &self.search_error {
             err.clone()
         } else if self.search_running {
-            "Searching…".into()
+            i18n::searching_label(cx)
+        } else if query_empty {
+            SharedString::from("")
         } else if self.search_results.is_empty() {
-            "No results".into()
+            i18n::no_results_label(cx)
         } else {
             format!(
                 "{} / {}",
@@ -158,25 +242,18 @@ impl SourceSurfaceView {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .h(px(28.0))
-                                .px(px(6.0))
-                                .flex()
-                                .items_center()
-                                .rounded(px(5.0))
-                                .bg(input_mat.background)
-                                .border(px(1.0))
-                                .border_color(input_mat.border)
                                 .child(text_input_host(&self.search_input)),
                         )
-                        .child(
+                        .children((!count_text.is_empty()).then(|| {
                             div()
-                                .w(px(72.0))
+                                .min_w(px(48.0))
+                                .max_w(px(88.0))
                                 .overflow_hidden()
                                 .text_ellipsis()
                                 .text_size(px(11.0))
                                 .text_color(wb.text_tertiary)
-                                .child(count_text),
-                        )
+                                .child(count_text)
+                        }))
                         .child(
                             icon_btn(
                                 "source-find-case",
@@ -236,14 +313,6 @@ impl SourceSurfaceView {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .h(px(28.0))
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(5.0))
-                            .bg(input_mat.background)
-                            .border(px(1.0))
-                            .border_color(input_mat.border)
                             .child(text_input_host(&self.replace_input)),
                     )
                     .child(
@@ -257,7 +326,7 @@ impl SourceSurfaceView {
                             .text_size(px(12.0))
                             .text_color(wb.text_primary)
                             .cursor_pointer()
-                            .child("Replace")
+                            .child(i18n::replace_button(cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let _ = this.replace_current(cx);
                             })),
@@ -273,7 +342,7 @@ impl SourceSurfaceView {
                             .text_size(px(12.0))
                             .text_color(wb.text_primary)
                             .cursor_pointer()
-                            .child("All")
+                            .child(i18n::replace_all_button(cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let _ = this.replace_all(cx);
                             })),
@@ -295,7 +364,6 @@ impl SourceSurfaceView {
             .map(VisualPreferencesManager::current)
             .unwrap_or_default();
         let panel_mat = wb.material(SurfaceKind::Elevated, visual_prefs);
-        let input_mat = wb.material(SurfaceKind::Solid, visual_prefs);
 
         Some(
             div()
@@ -321,10 +389,11 @@ impl SourceSurfaceView {
                         .py(px(3.0))
                         .rounded(px(4.0))
                         .bg(wb.control_surface)
+                        .hover(|s| s.bg(wb.control_hover))
                         .text_size(px(11.0))
                         .text_color(wb.text_secondary)
                         .cursor_pointer()
-                        .child(if self.go_to_is_byte { "Byte" } else { "Line" })
+                        .child(i18n::go_to_mode_label(cx, self.go_to_is_byte))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.go_to_is_byte = !this.go_to_is_byte;
                             cx.notify();
@@ -334,14 +403,6 @@ impl SourceSurfaceView {
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .h(px(28.0))
-                        .px(px(6.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(5.0))
-                        .bg(input_mat.background)
-                        .border(px(1.0))
-                        .border_color(input_mat.border)
                         .child(text_input_host(&self.go_to_input)),
                 )
                 .child(

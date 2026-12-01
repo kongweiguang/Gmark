@@ -11,6 +11,8 @@ use gmark_paged_document::{
 use gmark_ui::text::{LineOperation, SourceLineEvent, SourceLineHostAction, plan_line_operation};
 use gpui::{ClipboardItem, Context, Focusable as _, ScrollStrategy, Window};
 
+use crate::i18n;
+
 use super::{SourceSurfaceEvent, SourceSurfaceView};
 
 impl SourceSurfaceView {
@@ -22,8 +24,7 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.encoding_read_only_locked {
-            self.error =
-                Some("Non-UTF-8 file is read-only. Convert to UTF-8 before editing.".into());
+            self.error = Some(i18n::read_only_edit_error(cx));
             cx.notify();
             return false;
         }
@@ -53,7 +54,7 @@ impl SourceSurfaceView {
         self.last_observed_revision = revision_after.0;
         self.fold_projection
             .apply_source_edit(range.clone(), start_line, end_line, replacement);
-        self.enqueue_recovery_edit(base_revision, range, replacement, Some(selection_after));
+        self.enqueue_recovery_edit(base_revision, range, replacement, Some(selection_after), cx);
         self.after_local_mutation(selection_after, cx);
         true
     }
@@ -74,7 +75,7 @@ impl SourceSurfaceView {
         if changed {
             let selection = self.document.selection();
             self.last_observed_revision = self.document.revision();
-            self.enqueue_recovery_action(RecoveryAction::Undo, Some(selection));
+            self.enqueue_recovery_action(RecoveryAction::Undo, Some(selection), cx);
             self.after_local_mutation(selection, cx);
         }
         changed
@@ -96,7 +97,7 @@ impl SourceSurfaceView {
         if changed {
             let selection = self.document.selection();
             self.last_observed_revision = self.document.revision();
-            self.enqueue_recovery_action(RecoveryAction::Redo, Some(selection));
+            self.enqueue_recovery_action(RecoveryAction::Redo, Some(selection), cx);
             self.after_local_mutation(selection, cx);
         }
         changed
@@ -123,7 +124,7 @@ impl SourceSurfaceView {
         }
         let byte_len = range.end.saturating_sub(range.start);
         if selection_transfer_for_len(byte_len) == SelectionTransfer::ExportFile {
-            self.error = Some("Selection exceeds clipboard limit.".into());
+            self.error = Some(i18n::selection_clipboard_limit_error(cx));
             cx.notify();
             return;
         }
@@ -157,7 +158,7 @@ impl SourceSurfaceView {
             return;
         };
         if u64::try_from(text.len()).map_or(true, |bytes| bytes > MAX_SYSTEM_CLIPBOARD_BYTES) {
-            self.error = Some("Clipboard payload exceeds safe paste limit.".into());
+            self.error = Some(i18n::clipboard_paste_limit_error(cx));
             cx.notify();
             return;
         }

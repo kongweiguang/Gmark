@@ -103,7 +103,11 @@ impl PaneItemHandle for StructuredPaneItemHandle {
     }
 
     fn title(&self, cx: &App) -> SharedString {
-        self.surface.read(cx).source_surface().read(cx).title()
+        self.surface
+            .read(cx)
+            .source_surface()
+            .read(cx)
+            .localized_title(cx)
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
@@ -245,7 +249,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
     }
 
     fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.surface.read(cx).toolbar_contribution()
+        self.surface.read(cx).toolbar_contribution(cx)
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

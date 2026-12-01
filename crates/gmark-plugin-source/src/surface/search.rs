@@ -12,6 +12,7 @@ use gmark_document_core::{SourceAffinity, SourceSelection};
 use gmark_paged_document::{SearchCancellation, SearchMatch};
 use gpui::{AppContext as _, Context, Focusable as _, ScrollStrategy, Window};
 
+use crate::i18n;
 use crate::window::source_window_start_for_anchor;
 
 use super::{SourceSurfaceEvent, SourceSurfaceView};
@@ -212,8 +213,7 @@ impl SourceSurfaceView {
     /// Replaces the currently active search match with `replace_input` text.
     pub fn replace_current(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_read_only() {
-            self.error =
-                Some("Non-UTF-8 file is read-only. Convert to UTF-8 before replacing.".into());
+            self.error = Some(i18n::read_only_replace_error(cx));
             cx.notify();
             return false;
         }
@@ -244,14 +244,14 @@ impl SourceSurfaceView {
     pub fn apply_go_to_input(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            self.go_to_error = Some("Enter a line number or byte offset".into());
+            self.go_to_error = Some(i18n::go_to_empty_error(cx));
             cx.notify();
             return false;
         }
         if self.go_to_is_byte || trimmed.starts_with(':') {
             let digits = trimmed.trim_start_matches(':');
             let Ok(byte_offset) = digits.parse::<u64>() else {
-                self.go_to_error = Some("Invalid byte offset".into());
+                self.go_to_error = Some(i18n::go_to_invalid_byte_error(cx));
                 cx.notify();
                 return false;
             };
@@ -266,7 +266,7 @@ impl SourceSurfaceView {
             None => (trimmed, None),
         };
         let Ok(one_based_line) = line_part.parse::<usize>() else {
-            self.go_to_error = Some("Invalid line number".into());
+            self.go_to_error = Some(i18n::go_to_invalid_line_error(cx));
             cx.notify();
             return false;
         };
@@ -274,7 +274,7 @@ impl SourceSurfaceView {
             Some(c) if !c.is_empty() => match c.parse::<usize>() {
                 Ok(col) => col.saturating_sub(1),
                 Err(_) => {
-                    self.go_to_error = Some("Invalid column number".into());
+                    self.go_to_error = Some(i18n::go_to_invalid_column_error(cx));
                     cx.notify();
                     return false;
                 }
