@@ -19,6 +19,7 @@ gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
 gmark-document-core = { path = "../gmark-document-core" }
 gmark-document-runtime = { path = "../gmark-document-runtime" }
+gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-ui = { path = "../gmark-ui", default-features = false }
 gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true }
@@ -33,6 +34,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
-gmark-paged-document = { path = "../gmark-paged-document" }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

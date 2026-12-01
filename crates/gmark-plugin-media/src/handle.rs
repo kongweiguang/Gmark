@@ -8,11 +8,11 @@
 
 mod chrome;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gmark_workbench::{
@@ -198,6 +198,12 @@ impl PaneItemHandle for MediaPaneItemHandle {
                     ))
                 }
             }
+            (MediaPaneItemKind::Svg(view), DocumentCommand::Save)
+                if view.read(cx).shared_document_id().is_some() =>
+            {
+                view.update(cx, |v, cx| v.handle_save_command(window, cx));
+                CommandDispatchResult::Handled
+            }
             (MediaPaneItemKind::Svg(view), DocumentCommand::ToggleViewMode) => {
                 view.update(cx, |v, cx| {
                     let _ = v.request_switch_to_source(window, cx);
@@ -257,7 +263,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
             format_id: self.format_id(),
             file_path: self.file_path(cx),
             shared_document_id: self.shared_document_id(cx),
-            dirty: false,
+            dirty: self.is_dirty(cx),
             view_state: self.serialize_view_state(cx),
         }
     }
@@ -332,21 +338,64 @@ impl PaneItemHandle for MediaPaneItemHandle {
 
     fn prepare_save(
         &self,
-        _mode: SaveMode,
+        mode: SaveMode,
         _window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Result<PreparedSave> {
-        Ok(PreparedSave::Unsupported(
-            "read-only media view cannot be saved".to_owned(),
-        ))
+        match &self.kind {
+            MediaPaneItemKind::Svg(view) => view.read(cx).prepare_save(mode),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => Ok(
+                PreparedSave::Unsupported("read-only media view cannot be saved".to_owned()),
+            ),
+        }
+    }
+
+    fn execute_save(
+        &self,
+        target_path: &Path,
+        convert_to_utf8: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        match &self.kind {
+            MediaPaneItemKind::Svg(view) => view.update(cx, |v, cx| {
+                v.execute_save(target_path, convert_to_utf8, window, cx)
+            }),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
+                Err(anyhow::anyhow!("read-only media view cannot be saved"))
+            }
+        }
+    }
+
+    fn encoding(&self, cx: &App) -> TextEncoding {
+        match &self.kind {
+            MediaPaneItemKind::Svg(view) => view.read(cx).encoding(),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
+                TextEncoding::Utf8 { bom: false }
+            }
+        }
+    }
+
+    fn has_external_conflict(&self, cx: &App) -> bool {
+        match &self.kind {
+            MediaPaneItemKind::Svg(view) => view.read(cx).has_external_conflict(),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => false,
+        }
     }
 
     fn discard_unsaved(
         &self,
-        _expected_owned_leases: usize,
-        _cx: &mut App,
+        expected_owned_leases: usize,
+        cx: &mut App,
     ) -> Result<DiscardOutcome> {
-        Ok(DiscardOutcome::NotDirty)
+        match &self.kind {
+            MediaPaneItemKind::Svg(view) => {
+                view.update(cx, |v, cx| v.discard_unsaved(expected_owned_leases, cx))
+            }
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
+                Ok(DiscardOutcome::NotDirty)
+            }
+        }
     }
 
     fn checkpoint_discarded_recovery(&self, _cx: &mut App) -> Result<()> {

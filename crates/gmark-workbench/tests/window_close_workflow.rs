@@ -193,3 +193,161 @@ fn window_close_handles_save_as_encoding_and_external_conflict_gates(cx: &mut Te
         TextEncoding::Utf8 { bom: false }
     );
 }
+
+struct UnsupportedSavePaneItem {
+    inner: MockPaneItem,
+}
+
+impl gmark_workbench::PaneItemHandle for UnsupportedSavePaneItem {
+    fn item_id(&self) -> gmark_workbench::PaneItemId {
+        self.inner.item_id()
+    }
+    fn format_id(&self) -> FormatId {
+        self.inner.format_id()
+    }
+    fn file_path(&self, cx: &gpui::App) -> Option<std::path::PathBuf> {
+        self.inner.file_path(cx)
+    }
+    fn shared_document_id(&self, cx: &gpui::App) -> Option<gmark_document_runtime::DocumentId> {
+        self.inner.shared_document_id(cx)
+    }
+    fn title(&self, cx: &gpui::App) -> gpui::SharedString {
+        self.inner.title(cx)
+    }
+    fn is_dirty(&self, cx: &gpui::App) -> bool {
+        self.inner.is_dirty(cx)
+    }
+    fn capabilities(&self, cx: &gpui::App) -> DocumentCapabilities {
+        self.inner.capabilities(cx)
+    }
+    fn dispatch_command(
+        &self,
+        cmd: gmark_workbench::DocumentCommand,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> gmark_workbench::CommandDispatchResult {
+        self.inner.dispatch_command(cmd, window, cx)
+    }
+    fn can_detach(&self, cx: &gpui::App) -> gmark_workbench::DetachGuard {
+        self.inner.can_detach(cx)
+    }
+    fn detach_state(&self, cx: &gpui::App) -> gmark_workbench::DetachedPaneState {
+        self.inner.detach_state(cx)
+    }
+    fn fork_view(
+        &self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> anyhow::Result<gmark_workbench::AnyPaneItem> {
+        self.inner.fork_view(window, cx)
+    }
+    fn prepare_save(
+        &self,
+        _mode: gmark_workbench::SaveMode,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::App,
+    ) -> anyhow::Result<gmark_workbench::PreparedSave> {
+        Ok(gmark_workbench::PreparedSave::Unsupported(
+            "unsupported view cannot save".to_owned(),
+        ))
+    }
+    fn discard_unsaved(
+        &self,
+        expected_owned_leases: usize,
+        cx: &mut gpui::App,
+    ) -> anyhow::Result<gmark_workbench::DiscardOutcome> {
+        self.inner.discard_unsaved(expected_owned_leases, cx)
+    }
+    fn checkpoint_discarded_recovery(&self, cx: &mut gpui::App) -> anyhow::Result<()> {
+        self.inner.checkpoint_discarded_recovery(cx)
+    }
+    fn reload_from_disk(&self, cx: &mut gpui::App) -> anyhow::Result<()> {
+        self.inner.reload_from_disk(cx)
+    }
+    fn status_bar_contribution(&self, cx: &gpui::App) -> gmark_workbench::StatusBarContribution {
+        self.inner.status_bar_contribution(cx)
+    }
+    fn toolbar_contribution(&self, cx: &gpui::App) -> gmark_workbench::ToolbarContribution {
+        self.inner.toolbar_contribution(cx)
+    }
+    fn outline_contribution(&self, cx: &gpui::App) -> gmark_workbench::OutlineContribution {
+        self.inner.outline_contribution(cx)
+    }
+    fn accessibility_snapshot(
+        &self,
+        cx: &gpui::App,
+    ) -> gmark_ui::accessibility::PaneAccessibilitySnapshot {
+        self.inner.accessibility_snapshot(cx)
+    }
+    fn dispatch_accessibility_action(
+        &self,
+        action: gmark_ui::accessibility::PaneAccessibilityAction,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        self.inner.dispatch_accessibility_action(action, window, cx)
+    }
+    fn serialize_view_state(&self, cx: &gpui::App) -> gmark_config::WorkspaceSessionPaneViewState {
+        self.inner.serialize_view_state(cx)
+    }
+    fn focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.inner.focus_handle(cx)
+    }
+    fn view(&self) -> gpui::AnyView {
+        self.inner.view()
+    }
+}
+
+#[gpui::test]
+fn default_execute_save_rejects_unsupported_prepare_save_instead_of_silently_succeeding(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("readonly.svg");
+    std::fs::write(&path, "old").expect("seed file");
+
+    let doc = MockDocData::new("readonly.svg", "updated", Some(path.clone()), true);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+
+    visual_cx.update(|window, cx| {
+        let inner = MockPaneItem::create(
+            FormatId::SVG,
+            DocumentCapabilities::read_only_media(),
+            doc.clone(),
+            "preview",
+            None,
+            cx,
+        );
+        let item = gmark_workbench::AnyPaneItem::new(UnsupportedSavePaneItem { inner });
+        let save_err = item.execute_save(&path, false, window, cx);
+        assert!(
+            save_err.is_err(),
+            "default PaneItemHandle::execute_save must fail on PreparedSave::Unsupported"
+        );
+
+        let (pane_id, tab_id) = workbench.update(cx, |wb, cx| {
+            let pane = wb.focused_pane_id();
+            let tab = wb
+                .open_item_in_pane(pane, item, true, cx)
+                .expect("open dirty unsupported item");
+            (pane, tab)
+        });
+
+        let req = workbench.update(cx, |wb, cx| {
+            wb.request_close_tab(pane_id, tab_id, window, cx)
+        });
+        assert_eq!(req, CloseRequestOutcome::PromptingUser { dirty_count: 1 });
+        let step = workbench.update(cx, |wb, cx| wb.confirm_close_save(window, cx));
+        assert!(
+            matches!(step, CloseStepOutcome::Aborted(_)),
+            "save failure must abort close instead of dropping dirty tab, got {step:?}"
+        );
+        workbench.read_with(cx, |wb, _| {
+            assert!(
+                wb.pane_tree().tab(pane_id, tab_id).is_some(),
+                "dirty tab must stay open when execute_save fails"
+            );
+        });
+    });
+}

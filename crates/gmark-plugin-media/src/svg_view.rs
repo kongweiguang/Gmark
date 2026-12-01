@@ -8,6 +8,7 @@
 //! `OpenRouter`; if a standalone view encounters >16 MiB bytes on disk it rejects
 //! them without unbounded memory reads and offers switching to source mode.
 
+mod persistence;
 mod render;
 
 use std::path::{Path, PathBuf};
