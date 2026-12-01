@@ -18,7 +18,7 @@ impl PreferencesWindow {
     ) {
         self.recording_shortcut = Some(command);
         self.shortcut_error = None;
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
@@ -95,7 +95,9 @@ impl PreferencesWindow {
             return;
         }
 
-        let key = event.keystroke.unparse();
+        let key = event
+            .keystroke
+            .unparse(gmark_ui::actions::host_operating_system());
         if key == "escape" {
             self.recording_shortcut = None;
             self.shortcut_error = None;

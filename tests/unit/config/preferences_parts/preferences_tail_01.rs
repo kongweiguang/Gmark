@@ -9,11 +9,11 @@ async fn preferences_switches_share_stable_mouse_and_keyboard_focus(cx: &mut Tes
     cx.run_until_parked();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(720.0), px(520.0)));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     handle
-        .update(&mut visual, |preferences, window, _cx| {
-            preferences.switch_focus_handles[PreferencesSwitch::SpellCheck.index()].focus(window);
+        .update(&mut visual, |preferences, window, cx| {
+            preferences.switch_focus_handles[PreferencesSwitch::SpellCheck.index()].focus(window, cx);
         })
         .unwrap();
     visual.simulate_keystrokes("space");
@@ -24,11 +24,11 @@ async fn preferences_switches_share_stable_mouse_and_keyboard_focus(cx: &mut Tes
             assert!(preferences.switch_focus_handles[0].is_focused(window));
             assert!(preferences.has_unsaved_changes());
             preferences.switch_focus_handles[PreferencesSwitch::ShowHiddenFiles.index()]
-                .focus(window);
+                .focus(window, cx);
             cx.notify();
         })
         .unwrap();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     handle
@@ -40,35 +40,35 @@ async fn preferences_switches_share_stable_mouse_and_keyboard_focus(cx: &mut Tes
             );
             preferences.select_nav(PreferencesNav::Editor, cx);
             preferences.switch_focus_handles[PreferencesSwitch::AutoPairBrackets.index()]
-                .focus(window);
+                .focus(window, cx);
         })
         .unwrap();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     visual.simulate_keystrokes("space");
     visual.run_until_parked();
     handle
-        .update(&mut visual, |preferences, window, _cx| {
+        .update(&mut visual, |preferences, window, cx| {
             assert!(!preferences.auto_pair_brackets);
             assert!(
                 preferences.switch_focus_handles[PreferencesSwitch::AutoPairBrackets.index()]
                     .is_focused(window)
             );
             preferences.switch_focus_handles[PreferencesSwitch::AutoPairMarkdown.index()]
-                .focus(window);
+                .focus(window, cx);
         })
         .unwrap();
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     handle
-        .update(&mut visual, |preferences, window, _cx| {
+        .update(&mut visual, |preferences, window, cx| {
             assert!(!preferences.auto_pair_markdown);
             assert!(
                 preferences.switch_focus_handles[PreferencesSwitch::AutoPairMarkdown.index()]
                     .is_focused(window)
             );
             preferences.switch_focus_handles[PreferencesSwitch::ShowTabBarActions.index()]
-                .focus(window);
+                .focus(window, cx);
         })
         .unwrap();
 
@@ -81,7 +81,7 @@ async fn preferences_switches_share_stable_mouse_and_keyboard_focus(cx: &mut Tes
             assert!(!preferences.show_tab_bar_actions);
         })
         .unwrap();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     let tab_actions = visual
         .debug_bounds(PreferencesSwitch::ShowTabBarActions.id())
@@ -107,10 +107,10 @@ async fn preferences_switches_share_stable_mouse_and_keyboard_focus(cx: &mut Tes
             );
             preferences.select_nav(PreferencesNav::StatusBar, cx);
             preferences.switch_focus_handles[PreferencesSwitch::StatusBarEnabled.index()]
-                .focus(window);
+                .focus(window, cx);
         })
         .unwrap();
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -144,7 +144,7 @@ async fn preferences_switches_share_stable_mouse_and_keyboard_focus(cx: &mut Tes
         visual.simulate_resize(viewport);
         visual.update(|window, cx| {
             assert_eq!(window.scale_factor(), 2.0);
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
         });
         visual.run_until_parked();
         let page = visual.debug_bounds("preferences-page-scroll").unwrap();
@@ -217,7 +217,7 @@ async fn preferences_dropdown_lists_open_below_their_triggers(cx: &mut TestAppCo
                     cx.notify();
                 })
                 .expect("preferences window should remain updateable");
-            visual.update(|window, cx| window.draw(cx).clear());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
             visual.run_until_parked();
 
             let trigger = visual

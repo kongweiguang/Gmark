@@ -3,7 +3,6 @@
 //! 块左侧 gutter 操作按钮与 Slash 命令菜单浮层渲染。
 
 use gpui::prelude::FluentBuilder;
-use gpui::*;
 
 use super::resolver::{
     block_gutter_container_inset, block_gutter_represents_semantic_block, slash_menu_surface_bounds,
@@ -113,7 +112,7 @@ impl Block {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|block, _event, window, cx| {
-                        block.focus_handle.focus(window);
+                        block.focus_handle.focus(window, cx);
                         block.open_block_action_menu(cx);
                         cx.stop_propagation();
                         cx.notify();

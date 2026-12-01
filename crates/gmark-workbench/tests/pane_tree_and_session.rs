@@ -434,7 +434,7 @@ fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppC
 
     let (pane_id, wb) = (pane_id_out.expect("pane id"), wb_out.expect("workbench"));
     let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
-    vcx.update(|window, cx| window.draw(cx).clear()); // 严格首帧绘制，绝不触发二次 resize。
+    vcx.update(|window, cx| window.draw(cx).clear(cx)); // 严格首帧绘制，绝不触发二次 resize。
 
     let strip = assert_pane_strip_full_width(&mut vcx, pane_id, 1000.0);
     let tab = vcx.debug_bounds("ui-tab-0").expect("tab 0 bounds");
@@ -463,7 +463,7 @@ fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppC
     let (_, probe_vcx) = cx.add_window_view(move |_, _| {
         TabTitleEllipsisProbe(f32::from(title_box.size.width), text_size, probe_ref)
     });
-    probe_vcx.update(|window, cx| window.draw(cx).clear());
+    probe_vcx.update(|window, cx| window.draw(cx).clear(cx));
     let layout_guard = probe_layout.borrow();
     let layout = layout_guard.as_ref().expect("tab title layout measured");
     assert!(
@@ -486,7 +486,7 @@ fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppC
                 .0
         })
     });
-    vcx.update(|window, cx| window.draw(cx).clear());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(vcx.debug_bounds("ui-tab-inactive-separator-1").is_none());
     assert!(vcx.debug_bounds("ui-tab-inactive-separator-2").is_some());
     assert_pane_strip_full_width(&mut vcx, pane_id, 500.0);

@@ -452,7 +452,7 @@ fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
         .expect("open 1280x800 workbench window");
     let (pane_id, wb) = (pane_id_out.expect("pane id"), wb_out.expect("workbench"));
     let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
-    vcx.update(|window, cx| window.draw(cx).clear()); // 严格首帧绘制，零二次 resize。
+    vcx.update(|window, cx| window.draw(cx).clear(cx)); // 严格首帧绘制，零二次 resize。
 
     let strip_sel: &'static str =
         Box::leak(format!("wb-pane-tabs-{}", pane_id.as_uuid()).into_boxed_str());
@@ -483,7 +483,7 @@ fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
                 CommandDispatchResult::Handled
             );
         });
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
     });
     let split_code = vcx.debug_bounds("code-block-surface").expect("split code");
     let split_mermaid = vcx.debug_bounds("mermaid-workbench-frame").unwrap();

@@ -98,7 +98,7 @@ pub(crate) fn open_workspace_session_window(cx: &mut App, session: WorkspaceSess
                 Err(anyhow::anyhow!("timed out restoring workspace session"))
             }
         };
-        let _ = cx.update(move |cx| match prepared {
+        cx.update(move |cx| match prepared {
             Ok(prepared) => {
                 if install_prepared_workspace_session(cx, prepared, loading) {
                     let _ = first_frame.update(cx, |_wb, window, _cx| window.remove_window());

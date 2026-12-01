@@ -338,7 +338,7 @@ impl SourceSurfaceView {
                 },
             ),
         )
-        .track_scroll(self.scroll_handle.clone())
+        .track_scroll(&self.scroll_handle)
         .font_family(source_monospace_font_family())
         .size_full()
         .bg(source_bg)

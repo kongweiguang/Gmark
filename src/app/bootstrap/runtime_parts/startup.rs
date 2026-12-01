@@ -289,7 +289,7 @@ fn schedule_startup_restore(
                 return;
             }
         };
-        let _ = cx.update(move |cx| {
+        cx.update(move |cx| {
             install_prepared_startup_state(
                 cx,
                 prepared,
@@ -397,7 +397,7 @@ pub(crate) fn run_app() {
     let (open_file_tx, mut open_file_rx) = mpsc::unbounded::<PathBuf>();
 
     let preferences = load_preferences_before_gpui();
-    let app = Application::new().with_assets(GmarkAssets);
+    let app = gpui_platform::application().with_assets(GmarkAssets);
 
     #[cfg(target_os = "macos")]
     {
@@ -446,10 +446,8 @@ pub(crate) fn run_app() {
         cx.spawn(async move |cx| {
             while let Some(request) = single_instance_rx.next().await {
                 let message = request.message.clone();
-                let accepted = cx
-                    .update(move |cx| handle_instance_message(cx, message))
-                    .is_ok();
-                request.respond(accepted);
+                cx.update(move |cx| handle_instance_message(cx, message));
+                request.respond(true);
             }
         })
         .detach();
@@ -459,7 +457,7 @@ pub(crate) fn run_app() {
         #[cfg(target_os = "macos")]
         cx.spawn(async move |cx| {
             while let Some(path) = open_file_rx.next().await {
-                let _ = cx.update(move |cx| {
+                cx.update(move |cx| {
                     if let Err(err) = app_menu::open_file_in_new_window(cx, &path) {
                         eprintln!("failed to open '{}': {err}", path.display());
                     }

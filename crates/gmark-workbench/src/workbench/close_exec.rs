@@ -149,7 +149,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseStepOutcome {
-        let _ = self.overlays.close_modal(window);
+        let _ = self.overlays.close_modal(window, cx);
         if is_window {
             cx.emit(WorkbenchEvent::WindowCloseAborted);
         }
@@ -237,7 +237,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.overlays.close_modal(window);
+        let _ = self.overlays.close_modal(window, cx);
         match scope {
             CloseTargetScope::SingleTab { .. } => {
                 if let Some((pane_id, tab_id)) = single_target {

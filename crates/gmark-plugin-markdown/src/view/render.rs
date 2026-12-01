@@ -362,7 +362,7 @@ impl MarkdownView {
             }),
         )
         .size_full()
-        .track_scroll(self.source_scroll_handle.clone());
+        .track_scroll(&self.source_scroll_handle);
 
         let source_id_key = self.item_id.as_uuid().as_u128() as u64;
         div()

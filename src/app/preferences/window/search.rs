@@ -55,7 +55,7 @@ impl PreferencesWindow {
         cx: &mut Context<Self>,
     ) {
         self.clear_search(cx);
-        self.search_input.focus_handle(cx).focus(window);
+        self.search_input.focus_handle(cx).focus(window, cx);
     }
 
     pub(super) fn clear_search_from_key(
@@ -66,7 +66,7 @@ impl PreferencesWindow {
     ) {
         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
             self.clear_search(cx);
-            self.search_input.focus_handle(cx).focus(window);
+            self.search_input.focus_handle(cx).focus(window, cx);
             cx.stop_propagation();
         }
     }
@@ -79,7 +79,7 @@ impl PreferencesWindow {
     ) {
         self.select_nav(nav, cx);
         self.clear_search(cx);
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
     }
 
     pub(super) fn select_nav(&mut self, nav: PreferencesNav, cx: &mut Context<Self>) {

@@ -23,7 +23,7 @@ impl SourceSurfaceView {
         self.go_to_visible = false;
         self.go_to_error = None;
         let handle = self.search_input.read(cx).focus_handle(cx);
-        window.focus(&handle);
+        window.focus(&handle, cx);
         self.search_input.update(cx, |input, cx| {
             input.select_all(cx);
         });
@@ -37,7 +37,7 @@ impl SourceSurfaceView {
         self.go_to_visible = false;
         self.go_to_error = None;
         let handle = self.search_input.read(cx).focus_handle(cx);
-        window.focus(&handle);
+        window.focus(&handle, cx);
         self.search_input.update(cx, |input, cx| {
             input.select_all(cx);
         });
@@ -53,7 +53,7 @@ impl SourceSurfaceView {
         }
         self.search_running = false;
         self.clear_search_highlights(cx);
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
@@ -62,7 +62,7 @@ impl SourceSurfaceView {
         self.go_to_visible = true;
         self.go_to_error = None;
         let handle = self.go_to_input.read(cx).focus_handle(cx);
-        window.focus(&handle);
+        window.focus(&handle, cx);
         self.go_to_input.update(cx, |input, cx| {
             input.select_all(cx);
         });
@@ -73,7 +73,7 @@ impl SourceSurfaceView {
     pub fn close_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to_visible = false;
         self.go_to_error = None;
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 

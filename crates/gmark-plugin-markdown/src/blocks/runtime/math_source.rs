@@ -43,14 +43,6 @@ pub struct MathSourceInputPrepaintState {
     hitbox: Hitbox,
 }
 
-impl IntoElement for MathSourceInputElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for MathSourceInputElement {
     type RequestLayoutState = ();
     type PrepaintState = MathSourceInputPrepaintState;
@@ -230,8 +222,15 @@ impl Element for MathSourceInputElement {
         }
         let layout = prepaint.line.take();
         if let Some(line) = layout.as_ref() {
-            line.paint(prepaint.line_origin, bounds.size.height, window, cx)
-                .ok();
+            line.paint(
+                prepaint.line_origin,
+                bounds.size.height,
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
         }
         for trace in
             crate::perf_bridge::take_input_to_gpui_paint(self.input.entity_id(), input_snapshot)
@@ -271,7 +270,7 @@ impl Block {
         let key = event.keystroke.key.as_str();
         if key == "escape" {
             if self.math_edit_session.is_some() {
-                self.math_structure_focus_handle.focus(window);
+                self.math_structure_focus_handle.focus(window, cx);
             }
             cx.stop_propagation();
             cx.notify();
@@ -279,7 +278,7 @@ impl Block {
         }
         if key == "enter" && (modifiers.platform || modifiers.control) && !modifiers.alt {
             self.finish_math_edit(cx);
-            self.focus_handle.focus(window);
+            self.focus_handle.focus(window, cx);
             self.on_exit_code_block(&ExitCodeBlock, window, cx);
             cx.stop_propagation();
         }

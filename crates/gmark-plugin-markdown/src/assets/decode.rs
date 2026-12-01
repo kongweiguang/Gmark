@@ -144,7 +144,7 @@ pub fn decode_local_svg(path: &Path, target_pixels: (u32, u32)) -> Result<AssetV
             })?;
     // tiny-skia writes premultiplied RGBA; PNG and the `image` crate expect
     // straight alpha, so un-premultiply before encoding.
-    for pixel in raster.as_flat_samples_mut().samples.chunks_exact_mut(4) {
+    for pixel in raster.as_flat_samples_mut().samples.as_chunks_mut::<4>().0 {
         if pixel[3] > 0 {
             let alpha = f32::from(pixel[3]) / 255.0;
             for channel in &mut pixel[..3] {

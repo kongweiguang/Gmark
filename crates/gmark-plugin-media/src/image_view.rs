@@ -190,7 +190,7 @@ impl ImagePreviewView {
 
     fn on_scroll_wheel(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &gpui::ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -350,7 +350,7 @@ impl Render for ImagePreviewView {
                     .overflow_scroll()
                     .track_scroll(&self.scroll_handle)
                     .scrollbar_width(px(theme.dimensions.scrollbar_width))
-                    .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+                    .on_scroll(cx.listener(Self::on_scroll_wheel))
                     .child(
                         div()
                             .id("image-preview-viewport")

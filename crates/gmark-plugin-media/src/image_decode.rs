@@ -136,7 +136,7 @@ impl Asset for ImagePreviewTileLoader {
                 let mut image = image::load_from_memory_with_format(&source.png, ImageFormat::Png)
                     .context("failed to decode image preview tile")?
                     .into_rgba8();
-                for pixel in image.as_flat_samples_mut().samples.chunks_exact_mut(4) {
+                for pixel in image.as_flat_samples_mut().samples.as_chunks_mut::<4>().0 {
                     pixel.swap(0, 2);
                 }
                 Ok(Arc::new(RenderImage::new(smallvec![Frame::new(image)])))

@@ -144,7 +144,7 @@ impl Block {
             .child(
                 div()
                     .min_w(px(0.0))
-                    .flex_grow()
+                    .flex_grow_1()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))

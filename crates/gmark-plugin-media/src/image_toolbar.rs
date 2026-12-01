@@ -110,7 +110,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
             .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
             .child(svg().path(icon).size(px(14.0)).text_color(wb.icon))
             .on_click(move |_event, window, cx| {
-                pointer_focus.focus(window);
+                pointer_focus.focus(window, cx);
                 click_zoom(action, window, cx);
                 cx.stop_propagation();
             })
@@ -152,7 +152,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
         .tooltip(move |_window, cx| ui_tooltip(actual_tooltip.clone(), cx))
         .child(actual_label)
         .on_click(move |_event, window, cx| {
-            actual_pointer_focus.focus(window);
+            actual_pointer_focus.focus(window, cx);
             actual_click_zoom(MediaZoomAction::ActualSize, window, cx);
             cx.stop_propagation();
         })
@@ -188,7 +188,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
             .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
             .child(svg().path(extra.icon).size(px(14.0)).text_color(wb.icon))
             .on_click(move |_event, window, cx| {
-                pointer_focus.focus(window);
+                pointer_focus.focus(window, cx);
                 click_cb(window, cx);
                 cx.stop_propagation();
             })

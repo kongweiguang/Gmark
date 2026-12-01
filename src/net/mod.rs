@@ -60,10 +60,6 @@ impl ReqwestTransportHttpClient {
 }
 
 impl HttpClient for ReqwestTransportHttpClient {
-    fn type_name(&self) -> &'static str {
-        "gmark_reqwest_transport_http_client"
-    }
-
     fn user_agent(&self) -> Option<&HeaderValue> {
         Some(self.transport.user_agent())
     }

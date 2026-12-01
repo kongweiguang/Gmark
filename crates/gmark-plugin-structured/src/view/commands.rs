@@ -131,7 +131,7 @@ impl StructuredSurfaceView {
             StructuredDomain::Tabular(t) => t.filter_input.read(cx).focus_handle(cx),
             StructuredDomain::JsonLines(j) => j.filter_input.read(cx).focus_handle(cx),
         };
-        window.focus(&handle);
+        window.focus(&handle, cx);
         cx.notify();
     }
 

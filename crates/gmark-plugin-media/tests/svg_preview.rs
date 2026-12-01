@@ -129,7 +129,7 @@ async fn transparent_svg_shows_checkerboard_and_opaque_svg_hides_it(cx: &mut Tes
         )
     });
     transparent_visual.simulate_resize(size(px(800.0), px(600.0)));
-    transparent_visual.update(|window, cx| window.draw(cx).clear());
+    transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
 
     assert_eq!(
         transparent_view.read_with(transparent_visual, |v, _| v.has_transparency()),
@@ -149,7 +149,7 @@ async fn transparent_svg_shows_checkerboard_and_opaque_svg_hides_it(cx: &mut Tes
 
     // Re-rendering with a new zoom keeps the exact same (path, revision) raster cache hit.
     transparent_view.update(transparent_visual, |v, cx| v.set_zoom(1.6, cx));
-    transparent_visual.update(|window, cx| window.draw(cx).clear());
+    transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(
         transparent_view.read_with(transparent_visual, |v, _| v
             .raster_cache()
@@ -164,7 +164,7 @@ async fn transparent_svg_shows_checkerboard_and_opaque_svg_hides_it(cx: &mut Tes
     transparent_view.update(transparent_visual, |v, cx| {
         v.update_standalone_source(common::opaque_svg_bytes(), 2, cx);
     });
-    transparent_visual.update(|window, cx| window.draw(cx).clear());
+    transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(
         transparent_view.read_with(transparent_visual, |v, _| v.has_transparency()),
         Some(false)
@@ -216,7 +216,7 @@ async fn svg_preview_exposes_switch_to_source_handoff_via_command_and_toolbar(
         }
     });
     visual.simulate_resize(size(px(900.0), px(640.0)));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("svg-preview-switch-source").is_some());
 
     let handle = MediaPaneItemHandle::svg(item_id, view.clone());
@@ -247,7 +247,7 @@ async fn svg_preview_exposes_switch_to_source_handoff_via_command_and_toolbar(
 
     // Also verify keyboard activation of the toolbar source-switch button.
     let switch_focus = view.read_with(visual, |v, _| v.source_switch_focus_handle().clone());
-    visual.update(|window, _cx| window.focus(&switch_focus));
+    visual.update(|window, cx| window.focus(&switch_focus, cx));
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert_eq!(captured.lock().expect("lock captured").len(), 2);
@@ -277,7 +277,7 @@ async fn svg_status_bar_matches_floating_actual_scale_and_reports_logical_dimens
 
     // Narrow viewport forces fit_scale < 1.0: inner width = 500 - 48 = 452 -> 452/720 ≈ 63%.
     visual.simulate_resize(size(px(500.0), px(400.0)));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
 
     let handle = MediaPaneItemHandle::svg(item_id, view.clone());
     visual.update(|_window, cx| {
@@ -312,7 +312,7 @@ async fn svg_status_bar_matches_floating_actual_scale_and_reports_logical_dimens
 
     // Adjusting manual zoom updates both actual scale and status bar percentage together.
     view.update(visual, |v, cx| v.set_zoom(1.5, cx));
-    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.update(|_window, cx| {
         let status = handle.status_bar_contribution(cx);
         let zoom_segment = status

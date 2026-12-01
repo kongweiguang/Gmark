@@ -27,7 +27,7 @@ impl Block {
             return;
         }
         self.mermaid_view_mode = mode;
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         cx.notify();
     }
 

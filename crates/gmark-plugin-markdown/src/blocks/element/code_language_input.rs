@@ -37,14 +37,6 @@ pub(in super::super) fn code_language_cursor_bounds(
     )
 }
 
-impl IntoElement for CodeLanguageInputElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for CodeLanguageInputElement {
     type RequestLayoutState = ();
     type PrepaintState = CodeLanguageInputPrepaintState;
@@ -233,8 +225,15 @@ impl Element for CodeLanguageInputElement {
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        line.paint(bounds.origin, bounds.size.height, window, cx)
-            .ok();
+        line.paint(
+            bounds.origin,
+            bounds.size.height,
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        )
+        .ok();
 
         for trace in
             crate::perf_bridge::take_input_to_gpui_paint(self.input.entity_id(), input_snapshot)

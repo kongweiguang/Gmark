@@ -74,7 +74,7 @@ impl WorkspaceSidebarView {
             input
         });
         let focus = input.read(cx).focus_handle(cx);
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.context_menu = None;
         self.operation_dialog = Some(WorkspaceOperationDialogState {
             kind,
@@ -123,7 +123,7 @@ impl WorkspaceSidebarView {
             running: true,
         });
         self.operation_error = None;
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         let generation = self.operation_generation.wrapping_add(1);
         self.operation_generation = generation;
         self.operation_task = Some(cx.spawn(async move |this, cx| {
@@ -168,7 +168,7 @@ impl WorkspaceSidebarView {
         self.operation_generation = self.operation_generation.wrapping_add(1);
         self.operation_task = None;
         self.operation_dialog = None;
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 

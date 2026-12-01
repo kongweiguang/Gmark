@@ -440,7 +440,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
     ) -> bool {
         match (&self.kind, action) {
             (MediaPaneItemKind::OpenFailure(view), PaneAccessibilityAction::ActivateError) => {
-                view.read(cx).focus_primary_action(window);
+                view.update(cx, |view, cx| view.focus_primary_action(window, cx));
                 true
             }
             _ => false,

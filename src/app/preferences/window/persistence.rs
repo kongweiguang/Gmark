@@ -205,7 +205,7 @@ impl PreferencesWindow {
         }
         cx.refresh_windows();
         window.activate_window();
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         self.saved_startup_open = self.startup_open;
         self.saved_auto_check_updates = self.auto_check_updates;
         self.saved_show_hidden_files = self.show_hidden_files;

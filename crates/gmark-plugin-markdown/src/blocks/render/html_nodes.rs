@@ -246,7 +246,7 @@ impl Block {
                     .unwrap_or(1);
                 let mut element = div()
                     .min_w(px(0.0))
-                    .flex_grow()
+                    .flex_grow_1()
                     .flex_shrink_0()
                     .min_w(px(96.0 * span as f32))
                     .border(px(1.0))

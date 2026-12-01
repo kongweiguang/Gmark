@@ -110,7 +110,7 @@ fn can_detach_blocks_saving_reloading_and_active_ime_on_source_line(cx: &mut Tes
             .mounted_line(0)
             .expect("mounted line 0");
         let line_focus = line0.read(cx).focus_handle(cx);
-        window.focus(&line_focus);
+        window.focus(&line_focus, cx);
         line0.update(cx, |line, cx| {
             line.composition_started(window, cx);
             line.replace_and_mark_text_in_range(None, "nihao", None, window, cx);

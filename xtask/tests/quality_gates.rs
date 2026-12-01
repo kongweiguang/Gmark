@@ -226,22 +226,19 @@ fn domain_crates_accept_clean_dependencies() {
 #[test]
 fn domain_crates_reject_ui_accessibility_window_and_main_application_edges() {
     let fixture = Fixture::new();
+    let gpui_platform = "gpui-pre-platform";
     let cases = [
-        ("gmark-config", "gpui", "gpui"),
+        ("gmark-config", "gpui-pre", "gpui-pre"),
         ("gmark-i18n", "accesskit", "accesskit"),
         ("gmark-markdown", "windows", "windows"),
         ("gmark-source-tools", "gmark", "main application package"),
         ("gmark-export", "raw-window-handle", "raw-window-handle"),
         ("gmark-update-core", "", "std::os::windows::process"),
-        ("gmark-document-core", "gpui", "gpui"),
+        ("gmark-document-core", gpui_platform, gpui_platform),
         ("gmark-document-runtime", "accesskit", "accesskit"),
         ("gmark-math-edit", "winit", "winit"),
         ("gmark-json-graph", "gmark", "main application package"),
-        (
-            "gmark-fuzz-support",
-            "raw-window-handle",
-            "raw-window-handle",
-        ),
+        ("gmark-fuzz-support", "raw-window-handle", "raw-window"),
     ];
     for (name, dep, _) in cases {
         fixture.package(name, &[dep]);
@@ -444,8 +441,9 @@ impl Fixture {
             .filter(|spec| !spec.is_empty())
             .map(|spec| match *spec {
                 "gmark" => "gmark = { path = \"../..\" }".to_owned(),
-                ext @ ("gpui" | "accesskit" | "windows" | "winit" | "raw-window-handle") => {
-                    format!("{ext} = \"0.2\"")
+                ext @ ("gpui" | "gpui-pre" | "gpui-pre-platform" | "accesskit" | "windows"
+                | "winit" | "raw-window-handle") => {
+                    format!("{ext} = \"0.3\"")
                 }
                 dep => format!("{dep} = {{ path = \"../{dep}\" }}"),
             })

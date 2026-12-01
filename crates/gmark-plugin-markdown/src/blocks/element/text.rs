@@ -116,14 +116,6 @@ pub(crate) fn source_text_viewport_bounds(
     (translated, offset)
 }
 
-impl IntoElement for BlockTextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 /// 纯源码的硬行独立成形。编辑后保留未变的首尾行，避免单字输入重新塑形百万字。
 pub(crate) fn reshape_plain_source(
     text_system: &WindowTextSystem,

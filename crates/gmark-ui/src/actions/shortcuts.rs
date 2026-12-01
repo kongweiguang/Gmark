@@ -2,19 +2,36 @@
 
 use super::*;
 
+/// 返回当前编译目标对应的 GPUI `OperatingSystem`，供动态快捷键解析与格式化使用。
+pub fn host_operating_system() -> gpui::OperatingSystem {
+    #[cfg(target_os = "macos")]
+    {
+        gpui::OperatingSystem::Mac
+    }
+    #[cfg(target_os = "windows")]
+    {
+        gpui::OperatingSystem::Windows
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        gpui::OperatingSystem::Linux
+    }
+}
+
 pub fn shortcut_definitions() -> &'static [ShortcutDefinition] {
     super::definitions::all()
 }
 
 pub fn normalize_shortcut_keys(keys: &[String]) -> Option<Vec<String>> {
+    let os = host_operating_system();
     let mut seen = BTreeSet::new();
     let mut normalized = Vec::new();
     for key in keys {
-        let parsed = Keystroke::parse(key.trim()).ok()?;
+        let parsed = Keystroke::parse_with_os(key.trim(), os).ok()?;
         if parsed.is_ime_in_progress() {
             return None;
         }
-        let key = parsed.unparse();
+        let key = parsed.unparse(os);
         if seen.insert(key.clone()) {
             normalized.push(key);
         }
@@ -40,7 +57,7 @@ pub fn format_shortcut_for_display(raw: &str) -> String {
 }
 
 fn format_single_shortcut_for_display(raw: &str) -> String {
-    let Ok(keystroke) = Keystroke::parse(raw) else {
+    let Ok(keystroke) = Keystroke::parse_with_os(raw, host_operating_system()) else {
         return raw.to_owned();
     };
 
@@ -242,137 +259,146 @@ pub fn shortcut_conflict_for(
     None
 }
 
+/// 将可配置命令转换为动态 `Box<dyn gpui::Action>`，供 `KeyBinding::load` 绑定用户或默认按键。
+fn boxed_action_for(command: ShortcutCommand) -> Box<dyn gpui::Action> {
+    match command {
+        ShortcutCommand::Newline => Box::new(Newline),
+        ShortcutCommand::DeleteBack => Box::new(DeleteBack),
+        ShortcutCommand::Delete => Box::new(Delete),
+        ShortcutCommand::WordDeleteBack => Box::new(WordDeleteBack),
+        ShortcutCommand::WordDeleteForward => Box::new(WordDeleteForward),
+        ShortcutCommand::FocusPrev => Box::new(FocusPrev),
+        ShortcutCommand::FocusNext => Box::new(FocusNext),
+        ShortcutCommand::MoveLeft => Box::new(MoveLeft),
+        ShortcutCommand::MoveRight => Box::new(MoveRight),
+        ShortcutCommand::WordMoveLeft => Box::new(WordMoveLeft),
+        ShortcutCommand::WordMoveRight => Box::new(WordMoveRight),
+        ShortcutCommand::Home => Box::new(Home),
+        ShortcutCommand::End => Box::new(End),
+        ShortcutCommand::MoveToDocumentStart => Box::new(MoveToDocumentStart),
+        ShortcutCommand::MoveToDocumentEnd => Box::new(MoveToDocumentEnd),
+        ShortcutCommand::BlockUp => Box::new(BlockUp),
+        ShortcutCommand::BlockDown => Box::new(BlockDown),
+        ShortcutCommand::PageUp => Box::new(PageUp),
+        ShortcutCommand::PageDown => Box::new(PageDown),
+        ShortcutCommand::JumpToTop => Box::new(JumpToTop),
+        ShortcutCommand::JumpToBottom => Box::new(JumpToBottom),
+        ShortcutCommand::SelectLeft => Box::new(SelectLeft),
+        ShortcutCommand::SelectRight => Box::new(SelectRight),
+        ShortcutCommand::SelectUp => Box::new(SelectUp),
+        ShortcutCommand::SelectDown => Box::new(SelectDown),
+        ShortcutCommand::SelectPageUp => Box::new(SelectPageUp),
+        ShortcutCommand::SelectPageDown => Box::new(SelectPageDown),
+        ShortcutCommand::WordSelectLeft => Box::new(WordSelectLeft),
+        ShortcutCommand::WordSelectRight => Box::new(WordSelectRight),
+        ShortcutCommand::SelectHome => Box::new(SelectHome),
+        ShortcutCommand::SelectEnd => Box::new(SelectEnd),
+        ShortcutCommand::SelectToDocumentStart => Box::new(SelectToDocumentStart),
+        ShortcutCommand::SelectToDocumentEnd => Box::new(SelectToDocumentEnd),
+        ShortcutCommand::SelectAll => Box::new(SelectAll),
+        ShortcutCommand::DuplicateLine => Box::new(DuplicateLine),
+        ShortcutCommand::DeleteLine => Box::new(DeleteLine),
+        ShortcutCommand::MoveLineUp => Box::new(MoveLineUp),
+        ShortcutCommand::MoveLineDown => Box::new(MoveLineDown),
+        ShortcutCommand::Copy => Box::new(Copy),
+        ShortcutCommand::CopyAsMarkdown => Box::new(CopyAsMarkdown),
+        ShortcutCommand::Cut => Box::new(Cut),
+        ShortcutCommand::Paste => Box::new(Paste),
+        ShortcutCommand::PasteAsPlainText => Box::new(PasteAsPlainText),
+        ShortcutCommand::Undo => Box::new(Undo),
+        ShortcutCommand::Redo => Box::new(Redo),
+        ShortcutCommand::BoldSelection => Box::new(BoldSelection),
+        ShortcutCommand::ItalicSelection => Box::new(ItalicSelection),
+        ShortcutCommand::StrikethroughSelection => Box::new(StrikethroughSelection),
+        ShortcutCommand::UnderlineSelection => Box::new(UnderlineSelection),
+        ShortcutCommand::CodeSelection => Box::new(CodeSelection),
+        ShortcutCommand::LinkSelection => Box::new(LinkSelection),
+        ShortcutCommand::HighlightSelection => Box::new(HighlightSelection),
+        ShortcutCommand::SuperscriptSelection => Box::new(SuperscriptSelection),
+        ShortcutCommand::SubscriptSelection => Box::new(SubscriptSelection),
+        ShortcutCommand::InlineMathSelection => Box::new(InlineMathSelection),
+        ShortcutCommand::SetParagraph => Box::new(SetParagraph),
+        ShortcutCommand::SetHeading1 => Box::new(SetHeading1),
+        ShortcutCommand::SetHeading2 => Box::new(SetHeading2),
+        ShortcutCommand::SetHeading3 => Box::new(SetHeading3),
+        ShortcutCommand::SetHeading4 => Box::new(SetHeading4),
+        ShortcutCommand::SetHeading5 => Box::new(SetHeading5),
+        ShortcutCommand::SetHeading6 => Box::new(SetHeading6),
+        ShortcutCommand::IndentBlock => Box::new(IndentBlock),
+        ShortcutCommand::OutdentBlock => Box::new(OutdentBlock),
+        ShortcutCommand::ExitCodeBlock => Box::new(ExitCodeBlock),
+        ShortcutCommand::SaveDocument => Box::new(SaveDocument),
+        ShortcutCommand::SaveDocumentAs => Box::new(SaveDocumentAs),
+        ShortcutCommand::CollapseFold => Box::new(CollapseFold),
+        ShortcutCommand::ExpandFold => Box::new(ExpandFold),
+        ShortcutCommand::CollapseAllFolds => Box::new(CollapseAllFolds),
+        ShortcutCommand::ExpandAllFolds => Box::new(ExpandAllFolds),
+        ShortcutCommand::FormatDocument => Box::new(FormatDocument),
+        ShortcutCommand::FormatSelection => Box::new(FormatSelection),
+        ShortcutCommand::CancelFormatting => Box::new(CancelFormatting),
+        ShortcutCommand::NewTab => Box::new(NewTab),
+        ShortcutCommand::NewWindow => Box::new(NewWindow),
+        ShortcutCommand::OpenFile => Box::new(OpenFile),
+        ShortcutCommand::OpenFolder => Box::new(OpenFolder),
+        ShortcutCommand::OpenPreferences => Box::new(OpenPreferences),
+        ShortcutCommand::QuitApplication => Box::new(QuitApplication),
+        ShortcutCommand::CloseWindow => Box::new(CloseWindow),
+        ShortcutCommand::CloseTab => Box::new(CloseTab),
+        ShortcutCommand::ReopenClosedTab => Box::new(ReopenClosedTab),
+        ShortcutCommand::PreviousTab => Box::new(PreviousTab),
+        ShortcutCommand::NextTab => Box::new(NextTab),
+        ShortcutCommand::DismissTransientUi => Box::new(DismissTransientUi),
+        ShortcutCommand::ToggleViewMode => Box::new(ToggleViewMode),
+        ShortcutCommand::ToggleWorkspace => Box::new(ToggleWorkspace),
+        ShortcutCommand::ToggleDocumentSidebar => Box::new(ToggleDocumentSidebar),
+        ShortcutCommand::SplitRight => Box::new(SplitRight),
+        ShortcutCommand::SplitDown => Box::new(SplitDown),
+        ShortcutCommand::ClosePane => Box::new(ClosePane),
+        ShortcutCommand::FocusPaneLeft => Box::new(FocusPaneLeft),
+        ShortcutCommand::FocusPaneRight => Box::new(FocusPaneRight),
+        ShortcutCommand::FocusPaneUp => Box::new(FocusPaneUp),
+        ShortcutCommand::FocusPaneDown => Box::new(FocusPaneDown),
+        ShortcutCommand::MoveTabToPaneLeft => Box::new(MoveTabToPaneLeft),
+        ShortcutCommand::MoveTabToPaneRight => Box::new(MoveTabToPaneRight),
+        ShortcutCommand::MoveTabToPaneUp => Box::new(MoveTabToPaneUp),
+        ShortcutCommand::MoveTabToPaneDown => Box::new(MoveTabToPaneDown),
+        ShortcutCommand::BalancePanes => Box::new(BalancePanes),
+        ShortcutCommand::QuickOpen => Box::new(QuickOpen),
+        ShortcutCommand::CommandPalette => Box::new(CommandPalette),
+        ShortcutCommand::GoToLine => Box::new(GoToLine),
+        ShortcutCommand::FindInDocument => Box::new(FindInDocument),
+        ShortcutCommand::ReplaceInDocument => Box::new(ReplaceInDocument),
+        ShortcutCommand::FindNext => Box::new(FindNext),
+        ShortcutCommand::FindPrevious => Box::new(FindPrevious),
+        ShortcutCommand::ToggleFocusMode => Box::new(ToggleFocusMode),
+        ShortcutCommand::ToggleTypewriterMode => Box::new(ToggleTypewriterMode),
+    }
+}
+
 /// Converts a configurable command into a GPUI action while preserving its declared focus context.
 fn key_binding_for(
     command: ShortcutCommand,
     key: &str,
     context: Option<&'static str>,
-) -> KeyBinding {
-    match command {
-        ShortcutCommand::Newline => KeyBinding::new(key, Newline, context),
-        ShortcutCommand::DeleteBack => KeyBinding::new(key, DeleteBack, context),
-        ShortcutCommand::Delete => KeyBinding::new(key, Delete, context),
-        ShortcutCommand::WordDeleteBack => KeyBinding::new(key, WordDeleteBack, context),
-        ShortcutCommand::WordDeleteForward => KeyBinding::new(key, WordDeleteForward, context),
-        ShortcutCommand::FocusPrev => KeyBinding::new(key, FocusPrev, context),
-        ShortcutCommand::FocusNext => KeyBinding::new(key, FocusNext, context),
-        ShortcutCommand::MoveLeft => KeyBinding::new(key, MoveLeft, context),
-        ShortcutCommand::MoveRight => KeyBinding::new(key, MoveRight, context),
-        ShortcutCommand::WordMoveLeft => KeyBinding::new(key, WordMoveLeft, context),
-        ShortcutCommand::WordMoveRight => KeyBinding::new(key, WordMoveRight, context),
-        ShortcutCommand::Home => KeyBinding::new(key, Home, context),
-        ShortcutCommand::End => KeyBinding::new(key, End, context),
-        ShortcutCommand::MoveToDocumentStart => KeyBinding::new(key, MoveToDocumentStart, context),
-        ShortcutCommand::MoveToDocumentEnd => KeyBinding::new(key, MoveToDocumentEnd, context),
-        ShortcutCommand::BlockUp => KeyBinding::new(key, BlockUp, context),
-        ShortcutCommand::BlockDown => KeyBinding::new(key, BlockDown, context),
-        ShortcutCommand::PageUp => KeyBinding::new(key, PageUp, context),
-        ShortcutCommand::PageDown => KeyBinding::new(key, PageDown, context),
-        ShortcutCommand::JumpToTop => KeyBinding::new(key, JumpToTop, context),
-        ShortcutCommand::JumpToBottom => KeyBinding::new(key, JumpToBottom, context),
-        ShortcutCommand::SelectLeft => KeyBinding::new(key, SelectLeft, context),
-        ShortcutCommand::SelectRight => KeyBinding::new(key, SelectRight, context),
-        ShortcutCommand::SelectUp => KeyBinding::new(key, SelectUp, context),
-        ShortcutCommand::SelectDown => KeyBinding::new(key, SelectDown, context),
-        ShortcutCommand::SelectPageUp => KeyBinding::new(key, SelectPageUp, context),
-        ShortcutCommand::SelectPageDown => KeyBinding::new(key, SelectPageDown, context),
-        ShortcutCommand::WordSelectLeft => KeyBinding::new(key, WordSelectLeft, context),
-        ShortcutCommand::WordSelectRight => KeyBinding::new(key, WordSelectRight, context),
-        ShortcutCommand::SelectHome => KeyBinding::new(key, SelectHome, context),
-        ShortcutCommand::SelectEnd => KeyBinding::new(key, SelectEnd, context),
-        ShortcutCommand::SelectToDocumentStart => {
-            KeyBinding::new(key, SelectToDocumentStart, context)
-        }
-        ShortcutCommand::SelectToDocumentEnd => KeyBinding::new(key, SelectToDocumentEnd, context),
-        ShortcutCommand::SelectAll => KeyBinding::new(key, SelectAll, context),
-        ShortcutCommand::DuplicateLine => KeyBinding::new(key, DuplicateLine, context),
-        ShortcutCommand::DeleteLine => KeyBinding::new(key, DeleteLine, context),
-        ShortcutCommand::MoveLineUp => KeyBinding::new(key, MoveLineUp, context),
-        ShortcutCommand::MoveLineDown => KeyBinding::new(key, MoveLineDown, context),
-        ShortcutCommand::Copy => KeyBinding::new(key, Copy, context),
-        ShortcutCommand::CopyAsMarkdown => KeyBinding::new(key, CopyAsMarkdown, context),
-        ShortcutCommand::Cut => KeyBinding::new(key, Cut, context),
-        ShortcutCommand::Paste => KeyBinding::new(key, Paste, context),
-        ShortcutCommand::PasteAsPlainText => KeyBinding::new(key, PasteAsPlainText, context),
-        ShortcutCommand::Undo => KeyBinding::new(key, Undo, context),
-        ShortcutCommand::Redo => KeyBinding::new(key, Redo, context),
-        ShortcutCommand::BoldSelection => KeyBinding::new(key, BoldSelection, context),
-        ShortcutCommand::ItalicSelection => KeyBinding::new(key, ItalicSelection, context),
-        ShortcutCommand::StrikethroughSelection => {
-            KeyBinding::new(key, StrikethroughSelection, context)
-        }
-        ShortcutCommand::UnderlineSelection => KeyBinding::new(key, UnderlineSelection, context),
-        ShortcutCommand::CodeSelection => KeyBinding::new(key, CodeSelection, context),
-        ShortcutCommand::LinkSelection => KeyBinding::new(key, LinkSelection, context),
-        ShortcutCommand::HighlightSelection => KeyBinding::new(key, HighlightSelection, context),
-        ShortcutCommand::SuperscriptSelection => {
-            KeyBinding::new(key, SuperscriptSelection, context)
-        }
-        ShortcutCommand::SubscriptSelection => KeyBinding::new(key, SubscriptSelection, context),
-        ShortcutCommand::InlineMathSelection => KeyBinding::new(key, InlineMathSelection, context),
-        ShortcutCommand::SetParagraph => KeyBinding::new(key, SetParagraph, context),
-        ShortcutCommand::SetHeading1 => KeyBinding::new(key, SetHeading1, context),
-        ShortcutCommand::SetHeading2 => KeyBinding::new(key, SetHeading2, context),
-        ShortcutCommand::SetHeading3 => KeyBinding::new(key, SetHeading3, context),
-        ShortcutCommand::SetHeading4 => KeyBinding::new(key, SetHeading4, context),
-        ShortcutCommand::SetHeading5 => KeyBinding::new(key, SetHeading5, context),
-        ShortcutCommand::SetHeading6 => KeyBinding::new(key, SetHeading6, context),
-        ShortcutCommand::IndentBlock => KeyBinding::new(key, IndentBlock, context),
-        ShortcutCommand::OutdentBlock => KeyBinding::new(key, OutdentBlock, context),
-        ShortcutCommand::ExitCodeBlock => KeyBinding::new(key, ExitCodeBlock, context),
-        ShortcutCommand::SaveDocument => KeyBinding::new(key, SaveDocument, context),
-        ShortcutCommand::SaveDocumentAs => KeyBinding::new(key, SaveDocumentAs, context),
-        ShortcutCommand::CollapseFold => KeyBinding::new(key, CollapseFold, context),
-        ShortcutCommand::ExpandFold => KeyBinding::new(key, ExpandFold, context),
-        ShortcutCommand::CollapseAllFolds => KeyBinding::new(key, CollapseAllFolds, context),
-        ShortcutCommand::ExpandAllFolds => KeyBinding::new(key, ExpandAllFolds, context),
-        ShortcutCommand::FormatDocument => KeyBinding::new(key, FormatDocument, context),
-        ShortcutCommand::FormatSelection => KeyBinding::new(key, FormatSelection, context),
-        ShortcutCommand::CancelFormatting => KeyBinding::new(key, CancelFormatting, context),
-        ShortcutCommand::NewTab => KeyBinding::new(key, NewTab, context),
-        ShortcutCommand::NewWindow => KeyBinding::new(key, NewWindow, context),
-        ShortcutCommand::OpenFile => KeyBinding::new(key, OpenFile, context),
-        ShortcutCommand::OpenFolder => KeyBinding::new(key, OpenFolder, context),
-        ShortcutCommand::OpenPreferences => KeyBinding::new(key, OpenPreferences, context),
-        ShortcutCommand::QuitApplication => KeyBinding::new(key, QuitApplication, context),
-        ShortcutCommand::CloseWindow => KeyBinding::new(key, CloseWindow, context),
-        ShortcutCommand::CloseTab => KeyBinding::new(key, CloseTab, context),
-        ShortcutCommand::ReopenClosedTab => KeyBinding::new(key, ReopenClosedTab, context),
-        ShortcutCommand::PreviousTab => KeyBinding::new(key, PreviousTab, context),
-        ShortcutCommand::NextTab => KeyBinding::new(key, NextTab, context),
-        ShortcutCommand::DismissTransientUi => KeyBinding::new(key, DismissTransientUi, context),
-        ShortcutCommand::ToggleViewMode => KeyBinding::new(key, ToggleViewMode, context),
-        ShortcutCommand::ToggleWorkspace => KeyBinding::new(key, ToggleWorkspace, context),
-        ShortcutCommand::ToggleDocumentSidebar => {
-            KeyBinding::new(key, ToggleDocumentSidebar, context)
-        }
-        ShortcutCommand::SplitRight => KeyBinding::new(key, SplitRight, context),
-        ShortcutCommand::SplitDown => KeyBinding::new(key, SplitDown, context),
-        ShortcutCommand::ClosePane => KeyBinding::new(key, ClosePane, context),
-        ShortcutCommand::FocusPaneLeft => KeyBinding::new(key, FocusPaneLeft, context),
-        ShortcutCommand::FocusPaneRight => KeyBinding::new(key, FocusPaneRight, context),
-        ShortcutCommand::FocusPaneUp => KeyBinding::new(key, FocusPaneUp, context),
-        ShortcutCommand::FocusPaneDown => KeyBinding::new(key, FocusPaneDown, context),
-        ShortcutCommand::MoveTabToPaneLeft => KeyBinding::new(key, MoveTabToPaneLeft, context),
-        ShortcutCommand::MoveTabToPaneRight => KeyBinding::new(key, MoveTabToPaneRight, context),
-        ShortcutCommand::MoveTabToPaneUp => KeyBinding::new(key, MoveTabToPaneUp, context),
-        ShortcutCommand::MoveTabToPaneDown => KeyBinding::new(key, MoveTabToPaneDown, context),
-        ShortcutCommand::BalancePanes => KeyBinding::new(key, BalancePanes, context),
-        ShortcutCommand::QuickOpen => KeyBinding::new(key, QuickOpen, context),
-        ShortcutCommand::CommandPalette => KeyBinding::new(key, CommandPalette, context),
-        ShortcutCommand::GoToLine => KeyBinding::new(key, GoToLine, context),
-        ShortcutCommand::FindInDocument => KeyBinding::new(key, FindInDocument, context),
-        ShortcutCommand::ReplaceInDocument => KeyBinding::new(key, ReplaceInDocument, context),
-        ShortcutCommand::FindNext => KeyBinding::new(key, FindNext, context),
-        ShortcutCommand::FindPrevious => KeyBinding::new(key, FindPrevious, context),
-        ShortcutCommand::ToggleFocusMode => KeyBinding::new(key, ToggleFocusMode, context),
-        ShortcutCommand::ToggleTypewriterMode => {
-            KeyBinding::new(key, ToggleTypewriterMode, context)
-        }
-    }
+    cx: &App,
+) -> Option<KeyBinding> {
+    let context_predicate = context.and_then(|context| {
+        gpui::KeyBindingContextPredicate::parse(context)
+            .ok()
+            .map(std::rc::Rc::new)
+    });
+    KeyBinding::load(
+        key,
+        boxed_action_for(command),
+        context_predicate,
+        false,
+        None,
+        cx,
+    )
+    .ok()
 }
 
-pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>) -> Vec<KeyBinding> {
+pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
     let normalized = normalize_shortcut_config(config);
     let mut bindings = Vec::new();
     for definition in shortcut_definitions() {
@@ -380,16 +406,17 @@ pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>) -> Vec<KeyBi
             .get(definition.id)
             .cloned()
             .unwrap_or_else(|| default_keys(*definition));
-        bindings.extend(
-            keys.iter()
-                .map(|key| key_binding_for(definition.command, key, definition.context)),
-        );
+        bindings
+            .extend(keys.iter().filter_map(|key| {
+                key_binding_for(definition.command, key, definition.context, cx)
+            }));
     }
     bindings
 }
 
 pub fn install_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>) {
-    cx.bind_keys(resolved_keybindings(config));
+    let bindings = resolved_keybindings(config, cx);
+    cx.bind_keys(bindings);
 }
 
 /// Register default key bindings for isolated GPUI tests.

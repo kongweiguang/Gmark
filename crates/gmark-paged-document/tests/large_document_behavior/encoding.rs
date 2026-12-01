@@ -27,8 +27,10 @@ fn utf16_shadow_edits_and_streams_back_to_the_original_encoding() {
     let bytes = fs::read(&path).unwrap();
     assert!(bytes.starts_with(&[0xff, 0xfe]));
     let units = bytes[2..]
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect::<Vec<_>>();
     assert_eq!(String::from_utf16(&units).unwrap(), "bravo\n世界");
 }
@@ -64,8 +66,10 @@ fn selection_export_reuses_original_encoding_and_is_atomic_on_unrepresentable_te
     let bytes = fs::read(&exported).unwrap();
     assert!(bytes.starts_with(&[0xff, 0xfe]));
     let units = bytes[2..]
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect::<Vec<_>>();
     assert_eq!(String::from_utf16(&units).unwrap(), "世界");
 

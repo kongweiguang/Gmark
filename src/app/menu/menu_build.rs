@@ -42,6 +42,7 @@ pub(super) fn build_menus(
         vec![
             Menu {
                 name: "Gmark".into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
                     MenuItem::separator(),
@@ -50,6 +51,7 @@ pub(super) fn build_menus(
             },
             Menu {
                 name: strings.menu_file.into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_new_tab.clone(), NewTab),
                     MenuItem::action(strings.menu_new_window.clone(), NewWindow),
@@ -61,6 +63,7 @@ pub(super) fn build_menus(
                     MenuItem::action(strings.menu_open_folder.clone(), OpenFolder),
                     MenuItem::submenu(Menu {
                         name: strings.menu_open_recent_file.clone().into(),
+                        disabled: false,
                         items: recent_items,
                     }),
                     MenuItem::separator(),
@@ -77,6 +80,7 @@ pub(super) fn build_menus(
             // 客户端标题栏把这个应用菜单渲染为图标；名称只作平台菜单契约，不显示在界面上。
             Menu {
                 name: "Gmark".into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
                     MenuItem::separator(),
@@ -88,6 +92,7 @@ pub(super) fn build_menus(
             },
             Menu {
                 name: strings.menu_file.into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_new_tab.clone(), NewTab),
                     MenuItem::action(strings.menu_new_window.clone(), NewWindow),
@@ -99,6 +104,7 @@ pub(super) fn build_menus(
                     MenuItem::action(strings.menu_open_folder.clone(), OpenFolder),
                     MenuItem::submenu(Menu {
                         name: strings.menu_open_recent_file.clone().into(),
+                        disabled: false,
                         items: recent_items,
                     }),
                     MenuItem::separator(),
@@ -154,6 +160,7 @@ pub(super) fn build_menus(
     menus.extend([
         Menu {
             name: strings.menu_edit.clone().into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(strings.preferences_shortcut_undo.clone(), Undo),
                 MenuItem::action(strings.preferences_shortcut_redo.clone(), Redo),
@@ -168,6 +175,7 @@ pub(super) fn build_menus(
                 MenuItem::action(strings.preferences_shortcut_select_all.clone(), SelectAll),
                 MenuItem::submenu(Menu {
                     name: if chinese { "行操作" } else { "Lines" }.into(),
+                    disabled: false,
                     items: vec![
                         MenuItem::action(
                             strings.preferences_shortcut_duplicate_line.clone(),
@@ -205,6 +213,7 @@ pub(super) fn build_menus(
                 MenuItem::separator(),
                 MenuItem::submenu(Menu {
                     name: folding_label.into(),
+                    disabled: false,
                     items: vec![
                         MenuItem::action(
                             if chinese {
@@ -242,6 +251,7 @@ pub(super) fn build_menus(
                 }),
                 MenuItem::submenu(Menu {
                     name: format_label.into(),
+                    disabled: false,
                     items: vec![
                         MenuItem::action(
                             if chinese {
@@ -273,6 +283,7 @@ pub(super) fn build_menus(
         },
         Menu {
             name: strings.menu_view.into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(strings.menu_toggle_workspace.clone(), ToggleWorkspace),
                 MenuItem::action(
@@ -289,6 +300,7 @@ pub(super) fn build_menus(
         },
         Menu {
             name: strings.menu_help.into(),
+            disabled: false,
             items: help_items,
         },
     ]);

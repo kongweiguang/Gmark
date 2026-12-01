@@ -127,7 +127,7 @@ impl AssetValue {
         value.resident_bytes = value.resident_bytes.saturating_add(decoded_bytes);
         let pixel_size = (decoded.width(), decoded.height());
         let mut has_transparency = false;
-        for pixel in decoded.as_flat_samples_mut().samples.chunks_exact_mut(4) {
+        for pixel in decoded.as_flat_samples_mut().samples.as_chunks_mut::<4>().0 {
             if pixel[3] < 255 {
                 has_transparency = true;
             }

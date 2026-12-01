@@ -420,7 +420,7 @@ fn open_file_in_new_window_with_policy(
                 ))
             }
         };
-        let _ = cx.update(move |cx| {
+        cx.update(move |cx| {
             let (replacement_installed, opened_successfully) = match result {
                 Ok(prepared) => match install_prepared_file_open(cx, prepared, loading) {
                     Ok(ok) => (true, ok),

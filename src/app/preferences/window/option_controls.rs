@@ -69,12 +69,12 @@ impl PreferencesWindow {
                     .child(label),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
+                pointer_focus_handle.focus(window, cx);
                 this.preview_theme_appearance(option, cx);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    focus_handle.focus(window);
+                    focus_handle.focus(window, cx);
                     this.preview_theme_appearance(option, cx);
                     cx.stop_propagation();
                 }
@@ -145,12 +145,12 @@ impl PreferencesWindow {
                     .child(label),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
+                pointer_focus_handle.focus(window, cx);
                 this.preview_theme_palette(option, cx);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    focus_handle.focus(window);
+                    focus_handle.focus(window, cx);
                     this.preview_theme_palette(option, cx);
                     cx.stop_propagation();
                 }
@@ -224,13 +224,13 @@ impl PreferencesWindow {
                     .child(label),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
+                pointer_focus_handle.focus(window, cx);
                 this.set_accessibility_override(control, option, cx);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
                 if matches!(key, "enter" | "space") {
-                    focus_handle.focus(window);
+                    focus_handle.focus(window, cx);
                     this.set_accessibility_override(control, option, cx);
                     cx.stop_propagation();
                 }

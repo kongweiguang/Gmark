@@ -13,14 +13,6 @@ pub struct LinkFollowCursor {
     pub child: AnyElement,
 }
 
-impl IntoElement for LinkFollowCursor {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for LinkFollowCursor {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;
@@ -66,7 +58,7 @@ impl Element for LinkFollowCursor {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if hitbox.is_hovered(window) && window.modifiers().secondary() {
+        if hitbox.is_hovered(window) && window.modifiers().secondary(cx) {
             // The editor root repaints on follow-modifier toggles, so the hand
             // cursor re-evaluates here even while the pointer stays still.
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);

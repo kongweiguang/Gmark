@@ -85,14 +85,6 @@ pub(super) struct PrepaintState {
     hitbox: Hitbox,
 }
 
-impl IntoElement for HtmlTextFlowElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for HtmlTextFlowElement {
     type RequestLayoutState = RequestLayoutState;
     type PrepaintState = PrepaintState;
@@ -246,7 +238,7 @@ impl Element for HtmlTextFlowElement {
         let hitbox = prepaint.hitbox.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble
-                || !event.modifiers.secondary()
+                || !event.modifiers.secondary(cx)
                 || !hitbox.is_hovered(window)
             {
                 return;

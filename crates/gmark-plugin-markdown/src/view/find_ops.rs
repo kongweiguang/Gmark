@@ -22,7 +22,7 @@ impl MarkdownView {
             self.find_state.replace_visible = false;
         }
         let focus = self.find_state.query_input.read(cx).focus_handle(cx);
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.recompute_find_highlights(cx);
         self.bump_accessibility_revision();
         cx.notify();
@@ -32,7 +32,7 @@ impl MarkdownView {
     pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_state.close();
         self.clear_find_highlights(cx);
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.bump_accessibility_revision();
         cx.notify();
     }
@@ -106,7 +106,7 @@ impl MarkdownView {
         self.find_state.close();
         self.go_to_visible = true;
         let focus = self.go_to_input.read(cx).focus_handle(cx);
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.bump_accessibility_revision();
         cx.notify();
     }

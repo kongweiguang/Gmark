@@ -127,7 +127,7 @@ impl UpdatePanelView {
     }
 
     /// 在当前可见的主次按钮槽位之间按 Tab / Shift+Tab 切换焦点。
-    pub fn cycle_focus(&self, backwards: bool, window: &mut Window) -> bool {
+    pub fn cycle_focus(&self, backwards: bool, window: &mut Window, cx: &mut App) -> bool {
         if !self.state.is_visible() {
             return false;
         }
@@ -150,7 +150,7 @@ impl UpdatePanelView {
         } else {
             current.map_or(0, |idx| (idx + 1) % handles.len())
         };
-        window.focus(&handles[next]);
+        window.focus(&handles[next], cx);
         true
     }
 
@@ -241,7 +241,7 @@ impl UpdatePanelView {
                     this.trigger_action(UpdatePanelAction::Dismiss, window, cx);
                     cx.stop_propagation();
                 } else if event.keystroke.key == "tab" {
-                    let _ = this.cycle_focus(event.keystroke.modifiers.shift, window);
+                    let _ = this.cycle_focus(event.keystroke.modifiers.shift, window, cx);
                     cx.stop_propagation();
                 }
             }))

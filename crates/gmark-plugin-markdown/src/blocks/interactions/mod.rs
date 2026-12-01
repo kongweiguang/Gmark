@@ -59,12 +59,15 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Ok(keystroke) = Keystroke::parse(key) else {
+        let Ok(keystroke) =
+            Keystroke::parse_with_os(key, gmark_ui::actions::host_operating_system())
+        else {
             return false;
         };
         let event = KeyDownEvent {
             keystroke,
             is_held: false,
+            prefer_character_input: false,
         };
         let handled = self.handle_code_language_menu_key(&event, window, cx)
             || self.handle_selection_toolbar_key(&event, window, cx)
@@ -166,7 +169,7 @@ impl Block {
     ) -> Option<PastedImageSource> {
         item.entries().iter().find_map(|entry| match entry {
             ClipboardEntry::Image(image) => Some(PastedImageSource::ClipboardImage(image.clone())),
-            ClipboardEntry::String(_) => None,
+            ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
         })
     }
 

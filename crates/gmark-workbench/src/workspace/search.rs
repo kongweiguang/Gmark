@@ -275,7 +275,8 @@ fn match_wildcard_at(
         } else if hi < haystack.len() && (pattern[pi] == '?' || pattern[pi] == haystack[hi]) {
             hi += 1;
             pi += 1;
-        } else if let Some(saved_pi) = star_pi {
+        } else {
+            let saved_pi = star_pi?;
             if star_hi < haystack.len() {
                 star_hi += 1;
                 hi = star_hi;
@@ -283,8 +284,6 @@ fn match_wildcard_at(
             } else {
                 return None;
             }
-        } else {
-            return None;
         }
     }
     if must_reach_end && hi != haystack.len() {

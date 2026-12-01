@@ -386,6 +386,7 @@ impl Block {
                 offset: point(px(0.0), px(8.0)),
                 blur_radius: px(20.0),
                 spread_radius: px(-6.0),
+                inset: false,
             }])
             .on_mouse_move(cx.listener(Self::update_math_palette_drag))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_math_palette_drag))

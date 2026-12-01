@@ -17,7 +17,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 #[cfg(target_os = "windows")]
 use gpui::Global;
-use gpui::{App, Application, BorrowAppContext};
+use gpui::{App, BorrowAppContext};
 
 #[cfg(target_os = "macos")]
 use crate::file_url::parse_file_url;

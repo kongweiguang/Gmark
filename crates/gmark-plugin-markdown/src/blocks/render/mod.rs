@@ -191,7 +191,7 @@ pub(super) fn render_complex_warning(
         .child(
             div()
                 .min_w(px(0.0))
-                .flex_grow()
+                .flex_grow_1()
                 .overflow_hidden()
                 .text_ellipsis()
                 .child(SharedString::from(message)),

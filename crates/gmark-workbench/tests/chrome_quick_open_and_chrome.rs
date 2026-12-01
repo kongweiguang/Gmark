@@ -58,7 +58,7 @@ fn quick_open_filters_with_text_input_routes_unified_callback_and_high_contrast(
             wb.open_item_in_focused_pane(item.into_any(), cx)
                 .expect("open item");
         });
-        window.focus(&focus);
+        window.focus(&focus, cx);
 
         let quick_open = cx.new(|cx| QuickOpenView::new(workbench.downgrade(), window, cx));
         let formats_clone = formats.clone();
@@ -181,7 +181,7 @@ fn update_panel_uses_elevated_material_and_keeps_focus_stable_across_refreshes(
             );
             let primary = view.primary_focus_handle();
             let secondary = view.secondary_focus_handle();
-            window.focus(&secondary);
+            window.focus(&secondary, cx);
             (primary, secondary)
         })
     });
@@ -219,7 +219,7 @@ fn update_panel_uses_elevated_material_and_keeps_focus_stable_across_refreshes(
                 cx,
             );
             assert!(secondary_handle.is_focused(window));
-            assert!(view.cycle_focus(false, window));
+            assert!(view.cycle_focus(false, window, cx));
             assert!(primary_handle.is_focused(window));
             view.trigger_action(UpdatePanelAction::InstallAndRestart, window, cx);
         });

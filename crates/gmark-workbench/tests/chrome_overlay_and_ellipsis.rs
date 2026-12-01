@@ -94,7 +94,7 @@ impl Render for EllipsisProbeView {
                             .overflow_hidden()
                             .child(
                                 div()
-                                    .flex_shrink()
+                                    .flex_shrink_1()
                                     .min_w(px(0.0))
                                     .overflow_hidden()
                                     .text_ellipsis()
@@ -166,7 +166,7 @@ fn gpui_line_clamp_ellipsis_produces_real_tail_ellipsis_in_tab_and_narrow_titleb
         .expect("open ellipsis probe window");
 
     let mut visual_cx = gpui::VisualTestContext::from_window(window.into(), cx);
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
 
     let tab_text = tab_layout
         .borrow()
@@ -195,8 +195,8 @@ fn gpui_line_clamp_ellipsis_produces_real_tail_ellipsis_in_tab_and_narrow_titleb
         .wrapped_text();
 
     assert!(
-        !broken_text.ends_with('…'),
-        "control probe confirms GPUI 0.2.2 whitespace_nowrap skips truncate_line, got: {broken_text:?}"
+        broken_text.starts_with("00-rendering") && broken_text.ends_with('…'),
+        "GPUI 0.3.14 fixes whitespace_nowrap + text_ellipsis so it also produces real ellipsis '…', got: {broken_text:?}"
     );
     assert!(
         tab_text.starts_with("00-rendering") && tab_text.ends_with('…'),
@@ -285,7 +285,7 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
     let mut visual_cx = gpui::VisualTestContext::from_window(window.into(), cx);
 
     // 1. 验证 680x620 窄窗下标题栏与 Tab 几何布局无溢出、无双裁。
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
     let caption_container = visual_cx
         .debug_bounds("wb-titlebar-caption")
         .expect("titlebar caption container bounds");
@@ -346,7 +346,7 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
         let zh_catalog = default_command_palette_catalog_localized(&strings);
         assert_eq!(zh_catalog.len(), resolved.len());
     });
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(
         visual_cx
@@ -381,7 +381,7 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
             )
         }));
     });
-    visual_cx.update(|window, cx| window.draw(cx).clear());
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(
         visual_cx.debug_bounds("wb-quick-open-overlay").is_some(),

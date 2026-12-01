@@ -134,7 +134,7 @@ fn escape_and_blur_dismiss_overlays_and_restore_focus(cx: &mut TestAppContext) {
             wb.open_item_in_focused_pane(item.into_any(), cx)
                 .expect("open item");
         });
-        window.focus(&handle);
+        window.focus(&handle, cx);
         handle
     });
     visual_cx.run_until_parked();
@@ -156,7 +156,7 @@ fn escape_and_blur_dismiss_overlays_and_restore_focus(cx: &mut TestAppContext) {
         });
 
         let wb_handle = workbench.read_with(cx, gpui::Focusable::focus_handle);
-        window.focus(&wb_handle);
+        window.focus(&wb_handle, cx);
         assert!(!focus_handle.is_focused(window));
 
         let dismissed = workbench.update(cx, |wb, cx| wb.dismiss_escape(window, cx));

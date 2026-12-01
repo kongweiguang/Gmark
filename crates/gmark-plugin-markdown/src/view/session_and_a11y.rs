@@ -107,8 +107,8 @@ impl MarkdownView {
                 let Some(block) = self.active_math_block(cx) else {
                     return false;
                 };
-                block.update(cx, |blk, _| {
-                    blk.math_structure_focus_handle.focus(window);
+                block.update(cx, |blk, cx| {
+                    blk.math_structure_focus_handle.focus(window, cx);
                 });
                 true
             }

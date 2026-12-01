@@ -86,7 +86,7 @@ impl Block {
             .h(px(28.0))
             .w(px(d.code_language_input_width))
             .min_w(px(96.0))
-            .flex_shrink()
+            .flex_shrink_1()
             .pr(px(22.0))
             .pl(px(d.code_language_input_padding_x))
             .flex()
@@ -199,7 +199,7 @@ impl Block {
                 cx.stop_propagation();
             })
             .on_click(cx.listener(|block, _event, window, cx| {
-                block.code_copy_focus_handle.focus(window);
+                block.code_copy_focus_handle.focus(window, cx);
                 block.copy_code_block(cx);
             }))
             .on_key_down(cx.listener(|block, event: &KeyDownEvent, _window, cx| {

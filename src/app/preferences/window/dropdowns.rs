@@ -132,7 +132,7 @@ impl PreferencesWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dropdown_focus_handles[dropdown.index()].focus(window);
+        self.dropdown_focus_handles[dropdown.index()].focus(window, cx);
         let open = !self.dropdown_is_open(dropdown);
         self.set_dropdown_open(dropdown, open);
         cx.notify();
@@ -149,7 +149,7 @@ impl PreferencesWindow {
         let open = self.dropdown_is_open(dropdown);
         if key == "escape" && open {
             self.close_all_dropdowns();
-            self.dropdown_focus_handles[dropdown.index()].focus(window);
+            self.dropdown_focus_handles[dropdown.index()].focus(window, cx);
             cx.notify();
             cx.stop_propagation();
             return;

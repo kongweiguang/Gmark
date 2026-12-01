@@ -202,7 +202,7 @@ impl JsonLinesState {
         });
         if let Some(window) = window {
             let handle = self.edit_input.read(cx).focus_handle(cx);
-            window.focus(&handle);
+            window.focus(&handle, cx);
         }
         true
     }

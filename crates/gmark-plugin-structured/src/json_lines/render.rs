@@ -167,7 +167,7 @@ pub fn render_json_lines_panel(
                 .collect()
         }),
     )
-    .track_scroll(state.scroll_handle.clone())
+    .track_scroll(&state.scroll_handle)
     .size_full();
 
     div()

@@ -379,7 +379,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub use shortcuts::{
-    format_shortcut_for_display, init_with_keybindings, install_keybindings,
+    format_shortcut_for_display, host_operating_system, init_with_keybindings, install_keybindings,
     normalize_shortcut_config, normalize_shortcut_keys, resolved_keybindings,
     resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions,
 };

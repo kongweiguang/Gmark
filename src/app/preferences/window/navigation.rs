@@ -74,7 +74,7 @@ impl PreferencesWindow {
         let nav = PreferencesNav::ORDER[target];
         self.select_nav(nav, cx);
         self.clear_search(cx);
-        self.nav_focus_handles[target].focus(window);
+        self.nav_focus_handles[target].focus(window, cx);
         cx.stop_propagation();
     }
 
@@ -151,7 +151,7 @@ impl PreferencesWindow {
                     .child(label),
             )
             .on_click(cx.listener(move |this, event, window, cx| {
-                pointer_focus_handle.focus(window);
+                pointer_focus_handle.focus(window, cx);
                 on_click(this, event, window, cx);
             }))
             .on_key_down(cx.listener(move |this, event, window, cx| {
