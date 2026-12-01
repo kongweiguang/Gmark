@@ -79,12 +79,7 @@ impl MarkdownView {
             self.find_state.replace_visible = false;
         }
         let read_only = self.is_editing_blocked();
-        for visible in self.tree.visible_blocks() {
-            visible.entity.update(cx, |block, cx| {
-                block.set_read_only(read_only);
-                cx.notify();
-            });
-        }
+        self.set_all_blocks_read_only(read_only, cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::ViewModeChanged(mode));
         cx.notify();
@@ -253,6 +248,13 @@ impl MarkdownView {
             .source_line_views
             .values()
             .any(|line| line.read(cx).has_ime_composition())
+        {
+            return true;
+        }
+        if self
+            .table_cells
+            .values()
+            .any(|binding| binding.cell.read(cx).has_ime_composition())
         {
             return true;
         }

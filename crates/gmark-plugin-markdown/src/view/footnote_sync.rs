@@ -212,7 +212,11 @@ impl MarkdownView {
     }
 
     fn focus_rendered_block_target(&mut self, target: EntityId, cx: &mut Context<Self>) -> bool {
-        let Some(entity) = self.tree.block_entity_by_id(target) else {
+        let Some(entity) = self.tree.block_entity_by_id(target).or_else(|| {
+            self.table_cells
+                .get(&target)
+                .map(|binding| binding.cell.clone())
+        }) else {
             return false;
         };
         self.active_block_id = Some(target);

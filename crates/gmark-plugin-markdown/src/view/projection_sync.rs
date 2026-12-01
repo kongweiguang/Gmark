@@ -18,6 +18,7 @@ use crate::projection::{PreparedBlockNode, PreparedSplitProjection, ProjectionRe
 use crate::tree::VisibleBlock;
 use crate::view_state::{callout_view_key, heading_view_key, table_view_key};
 
+use super::table_runtime::TableCellRuntimeContext;
 use super::{MarkdownView, MarkdownViewEvent};
 
 impl MarkdownView {
@@ -73,6 +74,7 @@ impl MarkdownView {
         }
 
         self.tree.replace_roots(roots, cx);
+        self.rebuild_table_runtimes(cx);
         let footnote_registry = super::footnote_sync::build_footnote_registry(&self.tree, cx);
         self.footnote_registry = Arc::clone(&footnote_registry);
         for visible in self.tree.visible_blocks() {
@@ -87,39 +89,18 @@ impl MarkdownView {
                     cx,
                 );
             });
-            if visible.entity.read(cx).kind() == BlockKind::Table
-                && let Some(runtime) = visible.entity.read(cx).table_runtime.clone()
-            {
-                for cell in runtime.header {
-                    cell.update(cx, |block, cx| {
-                        block.set_read_only(read_only);
-                        block.set_document_revision(revision);
-                        block.set_runtime_context_with_probe(
-                            base_dir.clone(),
-                            Arc::clone(&image_defs),
-                            Arc::clone(&link_defs),
-                            Arc::clone(&footnote_registry),
-                            cx,
-                        );
-                    });
-                }
-                for row in runtime.rows {
-                    for cell in row {
-                        cell.update(cx, |block, cx| {
-                            block.set_read_only(read_only);
-                            block.set_document_revision(revision);
-                            block.set_runtime_context_with_probe(
-                                base_dir.clone(),
-                                Arc::clone(&image_defs),
-                                Arc::clone(&link_defs),
-                                Arc::clone(&footnote_registry),
-                                cx,
-                            );
-                        });
-                    }
-                }
-            }
         }
+        self.sync_table_cell_runtime_contexts(
+            TableCellRuntimeContext {
+                base_dir: base_dir.as_ref(),
+                image_defs: &image_defs,
+                link_defs: &link_defs,
+                footnote_registry: &footnote_registry,
+                read_only,
+                revision,
+            },
+            cx,
+        );
 
         if self
             .active_block_id
@@ -373,7 +354,7 @@ impl MarkdownView {
         self.sync_find_highlights_to_surfaces(cx);
     }
 
-    /// 清空全部块与源码行上的查找高亮区间。
+    /// 清空全部块（含表格单元格）与源码行上的查找高亮区间。
     pub(super) fn clear_find_highlights(&mut self, cx: &mut Context<Self>) {
         for visible in self.tree.visible_blocks() {
             visible.entity.update(cx, |block, cx| {
@@ -383,6 +364,7 @@ impl MarkdownView {
                 }
             });
         }
+        self.clear_table_cell_find_highlights(cx);
         for line in self.source_line_views.values() {
             line.update(cx, |source_line, cx| {
                 source_line.set_search_highlights(Vec::new(), None, cx);
@@ -411,6 +393,17 @@ impl MarkdownView {
         let active_target_global = self.find_state.active_index;
         let mut seen_block_hits = 0usize;
         for visible in self.tree.visible_blocks() {
+            if visible.entity.read(cx).kind() == BlockKind::Table {
+                self.sync_table_find_highlights_for_block(
+                    &visible.entity,
+                    &query,
+                    options,
+                    active_target_global,
+                    &mut seen_block_hits,
+                    cx,
+                );
+                continue;
+            }
             let display_text = visible.entity.read(cx).display_text().to_owned();
             let block_matches =
                 crate::find_replace::compute_find_matches(&display_text, &query, options)

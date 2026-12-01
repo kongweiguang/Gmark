@@ -72,6 +72,12 @@ impl Block {
             .flex()
             .flex_wrap()
             .items_center()
+            .when(self.text_align() == TextAlign::Center, |this| {
+                this.justify_center()
+            })
+            .when(self.text_align() == TextAlign::Right, |this| {
+                this.justify_end()
+            })
             .gap(px(0.0))
             .text_size(px(font_size))
             .line_height(rems(theme.typography.text_line_height))

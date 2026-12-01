@@ -15,11 +15,36 @@ pub(super) struct TableRowsRenderSpec<'a> {
     pub(super) table_entity_id: uuid::Uuid,
 }
 
+/// 按归一化列宽比例与确定像素总宽计算每列的稳定像素宽度，避免 `overflow_x_scroll` 内
+/// 百分比宽度在 Taffy 中退化为 `MinContent (1px)` 或越界溢出居中正文列。
+pub(super) fn column_pixel_widths(
+    column_layout: &TableColumnLayout,
+    column_count: usize,
+    table_width: f32,
+) -> Vec<f32> {
+    let count = column_count.max(1);
+    let safe_total = table_width.max(count as f32);
+    let mut widths = Vec::with_capacity(count);
+    let mut used = 0.0f32;
+    for column in 0..count {
+        let width = if column + 1 == count {
+            (safe_total - used).max(1.0)
+        } else {
+            let width = (safe_total * column_layout.fraction(column)).max(1.0);
+            used += width;
+            width
+        };
+        widths.push(width);
+    }
+    widths
+}
+
 impl Block {
     pub(super) fn render_table_header_and_body_rows(
         &self,
         runtime: TableRuntime,
-        column_layout: &TableColumnLayout,
+        column_widths: &[f32],
+        table_width: f32,
         spec: TableRowsRenderSpec<'_>,
         theme: &Theme,
     ) -> (Option<AnyElement>, AnyElement, Vec<AnyElement>) {
@@ -36,10 +61,22 @@ impl Block {
         let _d = &theme.dimensions;
         let _column_count = runtime.header.len();
         let _divider_hover = wb.control_hover;
+        let fallback_col_width = table_width / runtime.header.len().max(1) as f32;
+        let col_width = |column: usize| -> f32 {
+            column_widths
+                .get(column)
+                .copied()
+                .unwrap_or(fallback_col_width)
+                .max(1.0)
+        };
         let header_cells = runtime.header;
         let column_axis_row = (top_gutter > px(0.0)).then(|| {
-            div().w_full().h(top_gutter).flex().gap(px(0.0)).children(
-                header_cells.iter().enumerate().map(|(column, _cell)| {
+            div()
+                .w(px(table_width))
+                .h(top_gutter)
+                .flex()
+                .gap(px(0.0))
+                .children(header_cells.iter().enumerate().map(|(column, _cell)| {
                     let hover_block = weak_table_block.clone();
                     let select_block = weak_table_block.clone();
                     let menu_block = weak_table_block.clone();
@@ -57,8 +94,7 @@ impl Block {
                     div()
                         .relative()
                         .flex_none()
-                        .flex_basis(relative(column_layout.fraction(column)))
-                        .w(relative(column_layout.fraction(column)))
+                        .w(px(col_width(column)))
                         .h_full()
                         .min_w(px(0.0))
                         .child(
@@ -103,8 +139,7 @@ impl Block {
                                 })
                                 .block_mouse_except_scroll(),
                         )
-                }),
-            )
+                }))
         });
 
         let header_hover_block = weak_table_block.clone();
@@ -125,7 +160,7 @@ impl Block {
         };
         let header_row = div()
             .relative()
-            .w_full()
+            .w(px(table_width))
             .flex()
             .gap(px(0.0))
             .child(
@@ -182,8 +217,7 @@ impl Block {
                 div()
                     .relative()
                     .flex_none()
-                    .flex_basis(relative(column_layout.fraction(column)))
-                    .w(relative(column_layout.fraction(column)))
+                    .w(px(col_width(column)))
                     .h_full()
                     .min_w(px(0.0))
                     .child(
@@ -259,7 +293,7 @@ impl Block {
                 };
                 div()
                     .relative()
-                    .w_full()
+                    .w(px(table_width))
                     .flex()
                     .gap(px(0.0))
                     .child(
@@ -313,8 +347,7 @@ impl Block {
                     .children(row.into_iter().enumerate().map(|(column, cell)| {
                         div()
                             .flex_none()
-                            .flex_basis(relative(column_layout.fraction(column)))
-                            .w(relative(column_layout.fraction(column)))
+                            .w(px(col_width(column)))
                             .h_full()
                             .min_w(px(0.0))
                             .child(cell)
