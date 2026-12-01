@@ -16,6 +16,7 @@ mod hooks;
 mod modal_actions;
 mod modal_diagram_drop;
 mod render;
+mod resize_drag;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -58,6 +58,62 @@ impl Render for WorkspaceSidebarView {
         };
         let context_menu = render_context_menu_layer(self, &theme, window, cx);
         let dialog_layer = render_operation_dialog_layer(self, &theme, window, cx);
+        let resize_backdrop = self.resize_drag.map(|_| {
+            let viewport = window.viewport_size();
+            deferred(
+                anchored().position(point(px(0.0), px(0.0))).child(
+                    div()
+                        .id("wb-workspace-resize-backdrop")
+                        .w(viewport.width)
+                        .h(viewport.height)
+                        .cursor_col_resize()
+                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                            if !event.dragging() {
+                                this.resize_drag = None;
+                                cx.notify();
+                                return;
+                            }
+                            if let Some((start_x, start_width)) = this.resize_drag {
+                                let delta = f32::from(event.position.x) - start_x;
+                                this.set_width(start_width + delta, cx);
+                            }
+                        }))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
+                                this.resize_drag = None;
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_up_out(
+                            MouseButton::Left,
+                            cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
+                                this.resize_drag = None;
+                                cx.notify();
+                            }),
+                        ),
+                ),
+            )
+            .with_priority(95)
+            .into_any_element()
+        });
+        let resize_handle = div()
+            .id("wb-workspace-resize-handle")
+            .debug_selector(|| "wb-workspace-resize-handle".to_owned())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(6.0))
+            .cursor_col_resize()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    this.resize_drag = Some((f32::from(event.position.x), this.width));
+                    cx.notify();
+                    cx.stop_propagation();
+                }),
+            );
 
         div()
             .id("wb-workspace-sidebar")
@@ -84,6 +140,8 @@ impl Render for WorkspaceSidebarView {
             }))
             // 对齐原版与 Zed：左侧工作区内容直接从顶部边缘展开，绝不叠加常驻切换/刷新头栏。
             .child(body)
+            .child(resize_handle)
+            .when_some(resize_backdrop, |this, layer| this.child(layer))
             .when_some(context_menu, |this, layer| this.child(layer))
             .when_some(dialog_layer, |this, layer| this.child(layer))
     }

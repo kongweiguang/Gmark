@@ -236,6 +236,12 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
         Some(self.document_sidebar_width)
     }
 
+    fn set_document_sidebar_width(&mut self, width: f32) {
+        if width.is_finite() {
+            self.document_sidebar_width = width.clamp(200.0, 360.0);
+        }
+    }
+
     fn document_sidebar_open(&self) -> Option<bool> {
         Some(self.document_sidebar_open)
     }

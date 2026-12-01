@@ -147,6 +147,9 @@ pub trait WorkbenchChromeSlot {
         None
     }
 
+    /// 调整右侧文档导航侧栏宽度（供左侧 6px 拖拽手柄调用）。
+    fn set_document_sidebar_width(&mut self, _width: f32) {}
+
     /// 返回当前文档侧栏是否处于停靠打开状态。
     fn document_sidebar_open(&self) -> Option<bool> {
         None

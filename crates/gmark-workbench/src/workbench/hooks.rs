@@ -71,6 +71,7 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) active_export_cancel: Option<Arc<AtomicBool>>,
     pub(super) status_picker_selected: Option<usize>,
     pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
+    pub(super) resize_drag: Option<super::resize_drag::WorkbenchResizeDrag>,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -84,6 +85,7 @@ impl Default for WorkbenchModalAuxState {
             active_export_cancel: None,
             status_picker_selected: None,
             tab_scroll_handles: HashMap::new(),
+            resize_drag: None,
         }
     }
 }

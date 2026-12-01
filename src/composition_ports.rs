@@ -220,6 +220,10 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         Some(self.outline_state.borrow().width)
     }
 
+    fn set_document_sidebar_width(&mut self, width: f32) {
+        self.outline_state.borrow_mut().set_width(width);
+    }
+
     fn document_sidebar_open(&self) -> Option<bool> {
         Some(self.document_sidebar_open.load(Ordering::Acquire))
     }
