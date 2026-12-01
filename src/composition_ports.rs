@@ -11,7 +11,9 @@ use std::sync::{
 };
 
 use anyhow::Result;
-use gmark_application::{DocumentEncoding, DocumentProbePort, DocumentReaderPort, OpenedMarkdown};
+use gmark_application::{
+    DocumentEncoding, DocumentProbePort, DocumentReaderPort, OpenRouter, OpenedMarkdown,
+};
 use gmark_document_core::{FormatRegistry, LoadingLimits, LoadingPolicy};
 use gmark_infrastructure::document_io::LocalDocumentIo;
 use gmark_paged_document::OpenProbe;
@@ -21,11 +23,11 @@ use gmark_workbench::chrome::{
     WorkbenchChromeSlot, render_status_bar,
 };
 use gmark_workbench::workspace::{
-    OutlineJumpHandler, OutlineSidebarState, OutlineToggleHandler, WorkspaceSidebarTab,
-    WorkspaceSidebarView, WorkspaceTrashPort, WorkspaceTreeKind, WorkspaceTreeNode,
-    dispatch_outline_jump, render_document_sidebar_panel,
+    OutlineJumpHandler, OutlineSidebarState, OutlineToggleHandler, WorkspacePathOpen,
+    WorkspaceSidebarTab, WorkspaceSidebarView, WorkspaceTrashPort, WorkspaceTreeKind,
+    WorkspaceTreeNode, dispatch_outline_jump, render_document_sidebar_panel,
 };
-use gmark_workbench::{ChromeSnapshot, TransientOverlayState, Workbench};
+use gmark_workbench::{ChromeSnapshot, NoticeLevel, TransientOverlayState, Workbench};
 use gpui::{
     AnyElement, App, AppContext as _, Entity, Focusable as _, IntoElement as _, ParentElement as _,
     Styled as _, WeakEntity, Window, div,
@@ -110,16 +112,19 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
     fn render_status_bar(
         &self,
         snapshot: &ChromeSnapshot,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let sb_settings = EditorSettings::status_bar_settings(cx);
         let mut config = self.inner.status_bar_config.clone();
         config.enabled = sb_settings.enabled;
         config.show_sidebar_toggle = sb_settings.show_sidebar_toggle;
+        config.show_document_sidebar_toggle = sb_settings.show_sidebar_toggle;
         config.show_cursor_position = sb_settings.show_cursor_position;
         config.show_word_count = sb_settings.show_word_count;
         config.show_mode_switch = sb_settings.show_mode_switch;
+        config.custom_buttons = sb_settings.custom_buttons;
+        config.viewport_width = Some(f32::from(window.viewport_size().width));
 
         let mut callbacks = self.inner.status_bar_callbacks.clone();
         let (ws_open, ws_search_active) = self
@@ -313,6 +318,42 @@ pub(super) fn build_shell_action_callback(
                 cx,
             );
         }
+    })
+}
+
+/// 构造窗口级唯一 `QuickOpenView` 并绑定防重入文件打开回调。
+pub(super) fn build_quick_open_view(
+    weak_wb: WeakEntity<Workbench>,
+    open_router: Arc<OpenRouter>,
+    loading_policy: LoadingPolicy,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<QuickOpenView> {
+    cx.new(|cx| {
+        let mut view = QuickOpenView::new(weak_wb.clone(), window, cx);
+        view.set_on_open_file(Arc::new(move |path, entry_point, window, cx| {
+            let wb = weak_wb.clone();
+            let router = Arc::clone(&open_router);
+            window.defer(cx, move |window, cx| {
+                let _ = wb.update(cx, |this, cx| {
+                    if let Err(error) = this.open_path_via_router(
+                        WorkspacePathOpen::new(path.clone(), None, entry_point, loading_policy),
+                        router.as_ref(),
+                        window,
+                        cx,
+                    ) {
+                        eprintln!("quick-open failed for '{}': {error:#}", path.display());
+                        let title = cx
+                            .global::<crate::i18n::I18nManager>()
+                            .strings()
+                            .open_failed_title
+                            .clone();
+                        this.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                    }
+                });
+            });
+        }));
+        view
     })
 }
 

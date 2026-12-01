@@ -16,6 +16,7 @@ use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window};
 
+use crate::chrome::{ShellActionCallback, ShellChromeAction};
 use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel};
 use crate::pane_tree::{
     PaneId, PaneTabEntry, SessionChromeMetadata, serialize_pane_tree_session,
@@ -57,6 +58,7 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) on_save_as_request: Option<SaveAsPromptHandler>,
     pub(super) on_export_request: Option<ExportCommandHandler>,
     pub(super) on_external_drop: Option<ExternalDropHandler>,
+    pub(super) on_shell_action: Option<ShellActionCallback>,
 }
 
 /// 窗口级唯一模态弹窗的运行期辅助状态（资源标题输入框、Mermaid 大图缩放/临时 SVG、导出取消令牌）。
@@ -150,6 +152,25 @@ impl super::Workbench {
     /// 注册桌面宿主外部拖放打开回调。
     pub fn set_on_external_drop(&mut self, handler: ExternalDropHandler) {
         self.host_hooks.on_external_drop = Some(handler);
+    }
+
+    /// 注册窗口级壳层动作回调（供 `ShowDocumentOutline` 与自定义状态栏按钮统一派发壳层动作）。
+    pub fn set_on_shell_action(&mut self, handler: ShellActionCallback) {
+        self.host_hooks.on_shell_action = Some(handler);
+    }
+
+    /// 触发壳层动作回调（若未注册则返回 `false`）。
+    pub(super) fn trigger_shell_action(
+        &self,
+        action: ShellChromeAction,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(handler) = self.host_hooks.on_shell_action.clone() else {
+            return false;
+        };
+        handler(action, window, cx);
+        true
     }
 
     /// 向底部状态栏推送可见通知并触发 `WorkbenchEvent::Notice`。

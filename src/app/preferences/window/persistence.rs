@@ -193,6 +193,10 @@ impl PreferencesWindow {
         install_keybindings(cx, &preferences.keybindings);
         crate::app_menu::install_menus(cx);
         EditorSettings::sync_from_preferences(cx, &preferences);
+        crate::composition::DesktopComposition::sync_show_hidden_files_to_all_windows(
+            preferences.show_hidden_files,
+            cx,
+        );
         crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
         if cx
             .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()

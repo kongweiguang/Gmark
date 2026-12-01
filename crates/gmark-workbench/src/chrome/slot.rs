@@ -20,6 +20,7 @@ use crate::chrome::{
         StatusBarCallbacks, StatusBarConfig, open_line_ending_picker, open_view_mode_picker,
         render_status_bar,
     },
+    status_bar_overflow::{dispatch_status_bar_action_id, open_status_overflow_picker},
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
 };
 use crate::overlay::TransientOverlayState;
@@ -64,6 +65,8 @@ impl StandardChromeSlot {
     pub fn for_workbench(workbench: WeakEntity<Workbench>) -> Self {
         let mode_wb = workbench.clone();
         let eol_wb = workbench.clone();
+        let custom_wb = workbench.clone();
+        let overflow_wb = workbench.clone();
         let status_bar_callbacks = StatusBarCallbacks {
             on_open_mode_picker: Some(Rc::new(move |window, cx| {
                 let _ = mode_wb.update(cx, |wb, cx| {
@@ -90,6 +93,23 @@ impl StandardChromeSlot {
                         let _ = wb.dismiss_escape(window, cx);
                     } else {
                         let _ = open_line_ending_picker(wb, cx);
+                    }
+                });
+            })),
+            on_custom_button: Some(Rc::new(move |action_id, window, cx| {
+                let _ = dispatch_status_bar_action_id(action_id, Some(&custom_wb), window, cx);
+            })),
+            on_open_overflow_picker: Some(Rc::new(move |options, window, cx| {
+                let _ = overflow_wb.update(cx, |wb, cx| {
+                    let already_open = matches!(
+                        wb.overlays().transient(),
+                        Some(TransientOverlayState::StatusPicker(picker))
+                            if picker.category.as_ref() == "status_overflow"
+                    );
+                    if already_open {
+                        let _ = wb.dismiss_escape(window, cx);
+                    } else {
+                        let _ = open_status_overflow_picker(wb, options, cx);
                     }
                 });
             })),
@@ -153,15 +173,14 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
     fn render_status_bar(
         &self,
         snapshot: &ChromeSnapshot,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        render_status_bar(
-            snapshot,
-            &self.status_bar_config,
-            &self.status_bar_callbacks,
-            cx,
-        )
+        let mut config = self.status_bar_config.clone();
+        if config.viewport_width.is_none() {
+            config.viewport_width = Some(f32::from(window.viewport_size().width));
+        }
+        render_status_bar(snapshot, &config, &self.status_bar_callbacks, cx)
     }
 
     fn render_document_sidebar(

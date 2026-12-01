@@ -13,6 +13,7 @@ pub mod contracts;
 pub(crate) mod i18n;
 pub mod overlay;
 pub mod pane_tree;
+pub mod settings;
 pub mod tabs;
 pub mod workbench;
 pub mod workspace;
@@ -40,6 +41,7 @@ pub use pane_tree::{
     RATIO_KEYBOARD_DELTA, RATIO_KEYBOARD_SHIFT_DELTA, SessionChromeMetadata, SplitAxis, TabId,
     collect_pane_rects, restore_pane_tree_session, serialize_pane_tree_session,
 };
+pub use settings::GlobalEditorSettings;
 pub use tabs::{
     PaneTabStripCallbacks, PaneTabStripMetrics, WORKBENCH_TAB_STRIP_HEIGHT, pane_tab_strip_metrics,
     render_pane_tab_strip,

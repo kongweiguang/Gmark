@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use gmark_config::ResolvedVisualPreferences;
+use gmark_config::{ResolvedVisualPreferences, StatusBarButton};
 use gmark_document_core::FormatId;
 use gmark_ui::{
     i18n::I18nStrings,
@@ -28,7 +28,7 @@ use crate::workbench::Workbench;
 pub use crate::chrome::status_bar_render::render_status_bar;
 
 /// 状态栏可见段配置，避免为每个可见性开关创建散落状态。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StatusBarConfig {
     pub enabled: bool,
     pub show_sidebar_toggle: bool,
@@ -37,6 +37,8 @@ pub struct StatusBarConfig {
     pub show_word_count: bool,
     pub show_mode_switch: bool,
     pub show_line_ending_picker: bool,
+    pub custom_buttons: Vec<StatusBarButton>,
+    pub viewport_width: Option<f32>,
 }
 
 impl Default for StatusBarConfig {
@@ -49,6 +51,8 @@ impl Default for StatusBarConfig {
             show_word_count: true,
             show_mode_switch: true,
             show_line_ending_picker: true,
+            custom_buttons: Vec::new(),
+            viewport_width: None,
         }
     }
 }
@@ -94,6 +98,11 @@ pub fn status_bar_surface_style(
 
 /// 状态栏按钮交互回调集合。
 pub type StatusBarActionCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+/// 自定义状态栏按钮动作回调，接收偏好中配置的 `action_id`。
+pub type StatusBarCustomActionCallback = Rc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
+/// 状态栏窄屏溢出菜单展开回调，接收当帧被折叠的溢出条目列表。
+pub type StatusBarOverflowCallback =
+    Rc<dyn Fn(Vec<OverlayMenuEntry>, &mut Window, &mut App) + 'static>;
 
 /// 注入到状态栏渲染器的宿主交互回调。
 ///
@@ -106,6 +115,8 @@ pub struct StatusBarCallbacks {
     pub on_toggle_document_sidebar: Option<StatusBarActionCallback>,
     pub on_open_mode_picker: Option<StatusBarActionCallback>,
     pub on_open_line_ending_picker: Option<StatusBarActionCallback>,
+    pub on_custom_button: Option<StatusBarCustomActionCallback>,
+    pub on_open_overflow_picker: Option<StatusBarOverflowCallback>,
     pub workspace_sidebar_open: bool,
     pub workspace_search_active: bool,
     pub document_sidebar_open: bool,
@@ -147,24 +158,34 @@ pub fn summarize_status_bar_localized(
         (Some(line), None) => Some(SharedString::from(format!("Ln {line}"))),
         _ => None,
     };
-    let word_count_text = contrib.word_count.map(|total| {
-        if chinese {
-            let suffix = &strings.status_bar_word_count_suffix;
-            match contrib.selection_chars {
-                Some(selected) if selected > 0 => {
-                    SharedString::from(format!("{selected}/{total} {suffix}"))
-                }
-                _ => SharedString::from(format!("{total} {suffix}")),
-            }
-        } else {
-            match contrib.selection_chars {
-                Some(selected) if selected > 0 => {
-                    SharedString::from(format!("{selected}/{total} chars"))
-                }
-                _ => SharedString::from(format!("{total} chars")),
+    // 选区字符数必须独立于 word_count 呈现，避免源码/JSON/CSV 等无全文词数视图丢弃选区统计。
+    let word_count_text = match (contrib.word_count, contrib.selection_chars) {
+        (Some(total), Some(selected)) if selected > 0 => {
+            if chinese {
+                let suffix = &strings.status_bar_word_count_suffix;
+                Some(SharedString::from(format!("{selected}/{total} {suffix}")))
+            } else {
+                Some(SharedString::from(format!("{selected}/{total} chars")))
             }
         }
-    });
+        (Some(total), _) => {
+            if chinese {
+                let suffix = &strings.status_bar_word_count_suffix;
+                Some(SharedString::from(format!("{total} {suffix}")))
+            } else {
+                Some(SharedString::from(format!("{total} chars")))
+            }
+        }
+        (None, Some(selected)) if selected > 0 => {
+            if chinese {
+                let suffix = &strings.status_bar_word_count_suffix;
+                Some(SharedString::from(format!("已选 {selected} {suffix}")))
+            } else {
+                Some(SharedString::from(format!("{selected} selected")))
+            }
+        }
+        (None, _) => None,
+    };
     let shared_views_label = (snapshot.shared_views_for_focused_document > 1).then(|| {
         let count = snapshot.shared_views_for_focused_document.to_string();
         if chinese {

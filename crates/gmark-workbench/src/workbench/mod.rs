@@ -376,6 +376,37 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
+        if let DocumentCommand::Custom(raw) = &command
+            && let Some(action_id) =
+                raw.strip_prefix(crate::chrome::STATUS_BAR_CUSTOM_ACTION_PREFIX)
+        {
+            if let Some(action) =
+                crate::chrome::status_bar_overflow::resolve_window_action(action_id, window, cx)
+            {
+                window.dispatch_action(action, cx);
+                cx.notify();
+                return CommandDispatchResult::Handled;
+            }
+            if self.trigger_shell_action(
+                crate::chrome::ShellChromeAction::Custom(action_id.to_owned().into()),
+                window,
+                cx,
+            ) {
+                cx.notify();
+                return CommandDispatchResult::Handled;
+            }
+            return CommandDispatchResult::Ignored;
+        }
+        if matches!(command, DocumentCommand::ShowDocumentOutline)
+            && self.trigger_shell_action(
+                crate::chrome::ShellChromeAction::ToggleDocumentSidebar,
+                window,
+                cx,
+            )
+        {
+            cx.notify();
+            return CommandDispatchResult::Handled;
+        }
         let Some(item) = self.pane_tree.focused_item() else {
             return CommandDispatchResult::Ignored;
         };

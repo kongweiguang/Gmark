@@ -21,6 +21,7 @@ pub mod quick_open;
 mod quick_open_render;
 pub mod slot;
 pub mod status_bar;
+pub mod status_bar_overflow;
 mod status_bar_render;
 pub mod titlebar;
 pub mod update_panel;
@@ -56,10 +57,17 @@ pub use quick_open::{
 };
 pub use slot::StandardChromeSlot;
 pub use status_bar::{
-    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarDisplaySummary,
-    StatusBarSurfaceStyle, build_line_ending_picker_overlay_localized,
-    build_view_mode_picker_overlay_localized, open_line_ending_picker, open_view_mode_picker,
-    render_status_bar, status_bar_surface_style, summarize_status_bar_localized,
+    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
+    StatusBarDisplaySummary, StatusBarOverflowCallback, StatusBarSurfaceStyle,
+    build_line_ending_picker_overlay_localized, build_view_mode_picker_overlay_localized,
+    open_line_ending_picker, open_view_mode_picker, render_status_bar, status_bar_surface_style,
+    summarize_status_bar_localized,
+};
+pub use status_bar_overflow::{
+    STATUS_BAR_CUSTOM_ACTION_PREFIX, STATUS_BAR_OVERFLOW_COMPACT_BREAKPOINT,
+    STATUS_BAR_OVERFLOW_WIDE_BREAKPOINT, StatusBarOverflowPartition,
+    dispatch_status_bar_action_id, normalized_action_id, open_status_overflow_picker,
+    partition_status_bar_overflow,
 };
 pub use titlebar::{
     TITLEBAR_BUTTON_WIDTH, TITLEBAR_ICON_SIZE, TitleBarCallback, TitleBarCallbacks, TitleBarConfig,
