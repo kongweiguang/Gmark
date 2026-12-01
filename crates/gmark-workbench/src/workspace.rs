@@ -1,13 +1,72 @@
 // @author kongweiguang
 
-//! 为 `S2-WB-Workspace` 预留的工作区侧栏插槽契约。
+//! 工作区侧栏、文件树、安全文件操作、全文搜索、文档大纲容器与统一打开路由（`S2-WB-Workspace`）。
 //!
-//! 使文件树浏览、工作区操作与单轨 `PaneTree` 保持单向解耦：侧栏只消费只读快照并通过
-//! `Workbench` 公开路由方法打开或聚焦文档。
+//! 关键架构不变量：
+//! - 保留 `S2-WB-Core` 冻结的 `WorkbenchWorkspaceSlot` / `WorkspaceSlotSnapshot` / `NoopWorkspaceSlot`；
+//! - 文件树点击、回车打开、全文搜索结果跳转与外部拖放统一经 `WorkspaceAction` 交由 `Workbench`
+//!   走 `gmark_application::OpenRouter` + `DocumentService` 单飞路由（根治 BUG-03）；
+//! - 新建文件保持零内容且首帧可编辑；空白区右键显式隔离上下文目标绝不复用旧文件；
+//!   删除确认经后台任务调用注入的 `WorkspaceTrashPort` 保持窗口响应；
+//! - 文档大纲侧栏纯消费当前焦点 `PaneItemHandle::outline_contribution(cx)` 并精准派发跳转命令。
+
+mod context_menu;
+pub mod file_ops;
+pub mod outline;
+mod pane_sync;
+mod paths;
+pub mod render;
+mod render_dialogs;
+mod render_search;
+pub mod routing;
+pub mod search;
+pub mod tree;
+pub mod view;
+mod view_nav;
+mod view_ops;
 
 use std::path::PathBuf;
 
 use gpui::{AnyElement, App, Window};
+
+pub use file_ops::{
+    AffectedPaneTab, DirectoryTrashPort, PATH_DELETED_COMMAND_PREFIX, PATH_RENAMED_COMMAND_PREFIX,
+    UnconfiguredTrashPort, WorkspaceCreateKind, WorkspaceCreatePlan, WorkspaceDeletePlan,
+    WorkspaceMovePlan, WorkspacePathSyncReport, WorkspaceTrashPort, build_path_deleted_command,
+    build_path_renamed_command, collect_affected_pane_tabs, has_dirty_affected_pane_tabs,
+    map_moved_path, parse_path_deleted_command, parse_path_renamed_command, plan_workspace_create,
+    plan_workspace_delete, plan_workspace_move, plan_workspace_rename, sync_pane_tree_path_deleted,
+    sync_pane_tree_path_renamed,
+};
+pub use outline::{
+    OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpHandler, OutlineJumpTarget, OutlineSidebarState,
+    OutlineToggleHandler, OutlineTreeNode, VisibleOutlineRow, build_outline_hierarchy,
+    build_outline_jump_command, dispatch_outline_jump, flatten_outline_rows,
+    parse_outline_jump_command, render_outline_sidebar_panel,
+};
+pub use routing::{
+    WORKSPACE_JUMP_LINE_COMMAND_PREFIX, WorkspaceAction, WorkspaceActionOutcome,
+    WorkspaceActionSink, WorkspaceOpenResult, WorkspaceOpenRouter, WorkspacePathOpen,
+    build_jump_line_command, parse_jump_line_command,
+};
+pub use search::{
+    SEARCH_MAX_FILE_BYTES, SEARCH_MAX_RESULTS, WorkspaceSearchMatch, WorkspaceSearchOptions,
+    search_workspace,
+};
+pub use tree::{
+    VisibleTreeRow, WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions,
+    WorkspaceScanResult, WorkspaceScanState, WorkspaceTreeKind, WorkspaceTreeNode,
+    canonicalize_parent_preserving_leaf, file_node_id, filter_workspace_tree, flatten_visible_rows,
+    insert_workspace_directory, insert_workspace_file, normalize_workspace_path, path_is_within,
+    paths_match, relative_display, remove_workspace_path, scan_workspace,
+    snapshot_path_is_directory, sort_workspace_tree, stable_node_hash,
+};
+pub use view::{
+    WorkspaceContextMenuItem, WorkspaceContextMenuState, WorkspaceContextTarget,
+    WorkspaceOperationDialogState, WorkspaceOperationKind, WorkspaceSidebarTab,
+    WorkspaceSidebarView,
+};
+pub use view_nav::WorkspaceSidebarSlot;
 
 /// 传递给工作区侧栏渲染的只读上下文快照。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,7 +75,7 @@ pub struct WorkspaceSlotSnapshot {
     pub focused_file_path: Option<PathBuf>,
 }
 
-/// 窗口级工作区侧栏插槽，由下一波 `S2-WB-Workspace` 注入真实文件树与搜索视图。
+/// 窗口级工作区侧栏插槽，由 `WorkspaceSidebarSlot` 注入真实文件树与搜索视图。
 pub trait WorkbenchWorkspaceSlot {
     /// 返回当前打开的工作区根目录。
     fn workspace_root(&self) -> Option<PathBuf> {
