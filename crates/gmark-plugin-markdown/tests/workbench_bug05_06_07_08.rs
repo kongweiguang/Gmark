@@ -379,5 +379,34 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
                 .enabled,
             "Preview mode must keep Find enabled"
         );
+
+        // Preview 只读模式必须同步拦截 Replace / Undo / Redo 写命令与替换操作，并收起替换行。
+        assert!(
+            !right_view.read(cx).find_state().replace_visible,
+            "switching to Preview mode must collapse replace row"
+        );
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Replace, window, cx),
+                CommandDispatchResult::Ignored
+            );
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Undo, window, cx),
+                CommandDispatchResult::Ignored
+            );
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Redo, window, cx),
+                CommandDispatchResult::Ignored
+            );
+        });
+        let before_preview_replace = right_view.read(cx).document().text();
+        right_view.update(cx, |view, cx| {
+            assert_eq!(view.replace_all_matches(cx), 0);
+            assert!(!view.insert_gfm_table(2, 2, cx));
+        });
+        assert_eq!(
+            right_view.read(cx).document().text(),
+            before_preview_replace
+        );
     });
 }

@@ -13,8 +13,9 @@ use std::sync::Arc;
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
-    MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
-    SharedMarkdownViewState, SharedRenderAssetManager, overlay_kind,
+    BlockEvent, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
+    MermaidSvgRender, SharedMarkdownViewState, SharedRenderAssetManager, TableAxisKind,
+    overlay_kind,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -25,7 +26,7 @@ use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemEventSink,
     PluginFactoryRegistry, Workbench,
 };
-use gpui::{App, TestAppContext};
+use gpui::{App, TestAppContext, point, px};
 use tempfile::TempDir;
 
 fn init_workbench_test_globals(cx: &mut App) {
@@ -103,7 +104,7 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
         })
     });
 
-    // 1. 触发 `[[gui` 工作区链接补全并经 RequestOverlay 进入 Workbench 唯一 OverlayStack。
+    // 1. 触发 `[[gui` 工作区链接补全，由 refresh_workspace_link_completion 自动入队并在渲染帧进入 OverlayStack。
     vcx.update(|window, cx| {
         let first_block = md_view
             .read(cx)
@@ -120,8 +121,8 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
         md_view.update(cx, |view, cx| {
             view.refresh_workspace_link_completion(&first_block, cx);
             assert!(view.link_completion().is_some());
-            assert!(view.request_workspace_link_completion_overlay(120.0, 200.0, window, cx));
         });
+        let _ = window.draw(cx);
     });
     vcx.run_until_parked();
 
@@ -237,6 +238,113 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
                 .contains("[guide](guide.md)"),
             "expected completed markdown link, got: {}",
             md_view.read(cx).document().text()
+        );
+    });
+}
+
+/// 真实 `Block` 发射的 `RequestOpenMermaidOverlay` 与 `RequestOpenTableAxisMenu` 经渲染帧自动路由到 `Workbench` `OverlayStack`。
+#[gpui::test]
+fn block_events_mermaid_and_table_axis_route_through_render_frame_to_workbench_overlay_stack(
+    cx: &mut TestAppContext,
+) {
+    let dir = TempDir::new().expect("tempdir");
+    let md_path = dir.path().join("blocks_overlay.md");
+    std::fs::write(&md_path, "# Demo\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n").expect("write md");
+
+    let (workbench, vcx) = build_workbench_with_markdown(MarkdownOpenOptions::default(), cx);
+    let md_view = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_document(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    md_path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                None,
+                window,
+                cx,
+            )
+            .expect("open blocks_overlay.md");
+            wb.focused_item()
+                .expect("focused")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("markdown view")
+        })
+    });
+
+    // 1. 块发射 RequestOpenTableAxisMenu -> 渲染帧刷新 -> OverlayStack 收到 ContextMenu。
+    vcx.update(|_window, cx| {
+        let block = md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .first()
+            .expect("first block")
+            .entity
+            .clone();
+        block.update(cx, |_blk, cx| {
+            cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                kind: TableAxisKind::Column,
+                index: 1,
+                position: point(px(240.0), px(180.0)),
+            });
+        });
+    });
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let transient = workbench.read(cx).overlays().transient();
+        assert!(
+            matches!(
+                transient,
+                Some(TransientOverlayState::ContextMenu(menu))
+                    if menu.title.as_ref().map(gpui::SharedString::as_ref) == Some("Column 2")
+                        && (menu.anchor_x - 240.0).abs() < 0.5
+                        && (menu.anchor_y - 180.0).abs() < 0.5
+            ),
+            "BlockEvent::RequestOpenTableAxisMenu must open Workbench ContextMenu: {transient:?}"
+        );
+    });
+
+    // 2. 块发射 RequestOpenMermaidOverlay -> 渲染帧刷新 -> OverlayStack 自动收起瞬态并展示 DIAGRAM_OVERLAY 模态。
+    vcx.update(|_window, cx| {
+        let block = md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .first()
+            .expect("first block")
+            .entity
+            .clone();
+        block.update(cx, |_blk, cx| {
+            cx.emit(BlockEvent::RequestOpenMermaidOverlay {
+                preview_key: 42,
+                rendered: MermaidSvgRender {
+                    svg: "<svg></svg>".to_owned(),
+                    path: dir.path().join("fake.svg"),
+                    display_width: 320.0,
+                    display_height: 180.0,
+                    display_scale: 1.0,
+                },
+            });
+        });
+    });
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let overlays = workbench.read(cx).overlays();
+        assert!(
+            !overlays.has_transient(),
+            "Mermaid modal must dismiss prior table context menu"
+        );
+        assert!(
+            matches!(overlays.modal(), Some(ModalDialogState::Custom(m)) if m.kind.as_ref() == overlay_kind::DIAGRAM_OVERLAY),
+            "BlockEvent::RequestOpenMermaidOverlay must open Workbench DIAGRAM_OVERLAY modal"
         );
     });
 }

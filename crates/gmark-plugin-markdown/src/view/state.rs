@@ -69,13 +69,16 @@ impl MarkdownView {
         self.view_mode
     }
 
-    /// 切换本窗格独立的视图模式，并同步块的只读态与无障碍修订号。
+    /// 切换本窗格独立的视图模式，并同步块的只读态、替换栏可见性与无障碍修订号。
     pub fn set_view_mode(&mut self, mode: MarkdownViewMode, cx: &mut Context<Self>) {
         if self.view_mode == mode {
             return;
         }
         self.view_mode = mode;
-        let read_only = self.is_rendered_read_only();
+        if mode.is_read_only_projection() {
+            self.find_state.replace_visible = false;
+        }
+        let read_only = self.is_editing_blocked();
         for visible in self.tree.visible_blocks() {
             visible.entity.update(cx, |block, cx| {
                 block.set_read_only(read_only);
@@ -107,6 +110,12 @@ impl MarkdownView {
     #[must_use]
     pub fn is_read_only(&self) -> bool {
         self.encoding_read_only_locked || self.reloading
+    }
+
+    /// 返回当前视图是否禁止所有内容修改（含非 UTF-8 锁定、磁盘重载中与 `Preview` 只读模式）。
+    #[must_use]
+    pub fn is_editing_blocked(&self) -> bool {
+        self.is_read_only() || self.view_mode.is_read_only_projection()
     }
 
     /// 返回是否处于非 UTF-8 只读门禁锁定状态。

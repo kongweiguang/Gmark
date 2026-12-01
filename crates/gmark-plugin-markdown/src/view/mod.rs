@@ -22,15 +22,16 @@ mod state;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_paged_document::OpenProbe;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
-use gmark_workbench::{PaneItemEventSink, PaneItemId};
+use gmark_workbench::{OverlayRequest, PaneItemEventSink, PaneItemId};
 use gpui::{
-    App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    App, AppContext as _, Bounds, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
     IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
     UniformListScrollHandle, Window,
 };
@@ -73,7 +74,8 @@ pub struct MarkdownView {
     pub(super) view_mode: MarkdownViewMode,
     pub(super) split_ratio: f32,
     pub(super) split_dragging: bool,
-    pub(super) split_container_width: Pixels,
+    pub(super) split_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    pub(super) pending_overlay_requests: Vec<OverlayRequest>,
     pub(super) focus_handle: FocusHandle,
     pub(super) rendered_scroll_handle: ScrollHandle,
     pub(super) source_scroll_handle: UniformListScrollHandle,
@@ -159,7 +161,8 @@ impl MarkdownView {
             view_mode: config.initial_mode,
             split_ratio: clamp_split_ratio(config.split_ratio),
             split_dragging: false,
-            split_container_width: gpui::px(0.0),
+            split_bounds: Arc::new(Mutex::new(None)),
+            pending_overlay_requests: Vec::new(),
             focus_handle: cx.focus_handle(),
             rendered_scroll_handle: ScrollHandle::new(),
             source_scroll_handle: UniformListScrollHandle::new(),

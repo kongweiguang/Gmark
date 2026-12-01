@@ -20,7 +20,7 @@ use gmark_workbench::{
     CommandDispatchResult, DetachGuard, DiscardOutcome, DocumentCommand, DocumentOpenRequest,
     PaneItemHandle as _, PreparedSave, SaveMode,
 };
-use gpui::{App, TestAppContext};
+use gpui::{App, EntityInputHandler as _, TestAppContext};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -126,7 +126,7 @@ fn can_detach_blocks_saving_reloading_and_active_ime_on_block_or_find_input(
     let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
     let (_, vcx) = cx.add_window_view(|_, _| gpui::EmptyView);
 
-    vcx.update(|_window, cx| {
+    vcx.update(|window, cx| {
         let handle = factory
             .create_markdown_handle(DocumentOpenRequest::new_untitled(FormatId::MARKDOWN), cx)
             .expect("create untitled");
@@ -185,6 +185,24 @@ fn can_detach_blocks_saving_reloading_and_active_ime_on_block_or_find_input(
         first_block.update(cx, |block, _| {
             block.ime_awaiting_end = false;
             block.ime_composition = None;
+        });
+        assert_eq!(handle.can_detach(cx), DetachGuard::Allowed);
+
+        // 在查找框 `TextInput` 上激活 IME 预编辑态 -> can_detach 也必须返回 ActiveIme。
+        let query_input = handle
+            .markdown_view()
+            .read(cx)
+            .find_state()
+            .query_input
+            .clone();
+        query_input.update(cx, |input, cx| {
+            input.composition_started(window, cx);
+            input.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+        });
+        assert_eq!(handle.can_detach(cx), DetachGuard::ActiveIme);
+
+        query_input.update(cx, |input, cx| {
+            input.composition_ended(gpui::CompositionEnd::Cancelled, window, cx);
         });
         assert_eq!(handle.can_detach(cx), DetachGuard::Allowed);
     });

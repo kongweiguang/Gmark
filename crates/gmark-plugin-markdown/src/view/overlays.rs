@@ -7,13 +7,44 @@
 
 use std::path::Path;
 
-use gmark_workbench::{NoticeLevel, OverlayMenuEntry, OverlayRequest, PaneItemEvent};
+use gmark_workbench::{
+    DocumentCommand, NoticeLevel, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
+};
 use gpui::{Context, SharedString, Window};
+
+use crate::markdown::table::TableAxisKind;
 
 use super::MarkdownView;
 use super::mode::overlay_kind;
 
 impl MarkdownView {
+    /// 将待投递的浮层请求排入视图队列，在下一渲染帧经 `window.defer` 安全转发至 `Workbench` `OverlayStack`。
+    pub(super) fn queue_overlay_request(&mut self, request: OverlayRequest) {
+        self.pending_overlay_requests.push(request);
+    }
+
+    /// 在渲染入口刷新待投递浮层队列，保证即使由无 `Window` 的 `BlockEvent` 回调触发也能闭环进入 `OverlayStack`。
+    pub(super) fn flush_pending_overlay_requests(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending_overlay_requests.is_empty() {
+            return;
+        }
+        let queued = std::mem::take(&mut self.pending_overlay_requests);
+        for request in queued {
+            self.emit_pane_event(
+                PaneItemEvent::RequestOverlay {
+                    item_id: self.item_id,
+                    request,
+                },
+                window,
+                cx,
+            );
+        }
+    }
+
     /// 经 `window.defer` 安全投递一条 `PaneItemEvent` 给宿主 `Workbench`。
     pub(super) fn emit_pane_event(
         &self,
@@ -124,11 +155,7 @@ impl MarkdownView {
         self.emit_pane_event(
             PaneItemEvent::RequestOverlay {
                 item_id: self.item_id,
-                request: OverlayRequest::OpenCustomModal {
-                    kind: SharedString::from(overlay_kind::DIAGRAM_OVERLAY),
-                    title: title.into(),
-                    detail: diagram_kind.into(),
-                },
+                request: build_diagram_overlay_request(title, diagram_kind),
             },
             window,
             cx,
@@ -222,5 +249,57 @@ impl MarkdownView {
             window,
             cx,
         );
+    }
+}
+
+/// 构造 Mermaid / 图表全屏检视模态载荷，供直接请求与 `BlockEvent` 队列共用。
+#[must_use]
+pub(super) fn build_diagram_overlay_request(
+    title: impl Into<SharedString>,
+    diagram_kind: impl Into<SharedString>,
+) -> OverlayRequest {
+    OverlayRequest::OpenCustomModal {
+        kind: SharedString::from(overlay_kind::DIAGRAM_OVERLAY),
+        title: title.into(),
+        detail: diagram_kind.into(),
+    }
+}
+
+/// 构造表格行/列轴上下文菜单载荷，供直接请求与 `BlockEvent::RequestOpenTableAxisMenu` 共用。
+#[must_use]
+pub(super) fn build_table_axis_context_menu_request(
+    kind: TableAxisKind,
+    index: usize,
+    anchor_x: f32,
+    anchor_y: f32,
+    editing_blocked: bool,
+) -> OverlayRequest {
+    let label = match kind {
+        TableAxisKind::Row => format!("Row {}", index + 1),
+        TableAxisKind::Column => format!("Column {}", index + 1),
+    };
+    let items = vec![
+        OverlayMenuEntry {
+            id: SharedString::from("table-insert-dialog"),
+            label: SharedString::from("Insert Table…"),
+            shortcut: None,
+            disabled: editing_blocked,
+            danger: false,
+            command: Some(DocumentCommand::Custom("markdown:table_insert:3x3".into())),
+        },
+        OverlayMenuEntry {
+            id: SharedString::from("table-merge-fragments"),
+            label: SharedString::from("Merge Table Fragments…"),
+            shortcut: None,
+            disabled: editing_blocked,
+            danger: false,
+            command: Some(DocumentCommand::Custom("markdown:table_merge".into())),
+        },
+    ];
+    OverlayRequest::OpenContextMenu {
+        title: Some(label.into()),
+        anchor_x,
+        anchor_y,
+        items,
     }
 }

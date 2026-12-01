@@ -13,10 +13,14 @@ use super::{MarkdownView, MarkdownViewEvent};
 const MAX_NAVIGATION_HISTORY: usize = 32;
 
 impl MarkdownView {
-    /// 打开查找栏（可选展开替换行）并将焦点置于查找 `TextInput`。
+    /// 打开查找栏（可选展开替换行，只读态下自动抑制替换行）并将焦点置于查找 `TextInput`。
     pub fn open_find(&mut self, with_replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to_visible = false;
-        self.find_state.open(with_replace);
+        self.find_state
+            .open(with_replace && !self.is_editing_blocked());
+        if self.is_editing_blocked() {
+            self.find_state.replace_visible = false;
+        }
         let focus = self.find_state.query_input.read(cx).focus_handle(cx);
         window.focus(&focus);
         self.recompute_find_highlights(cx);
@@ -62,7 +66,7 @@ impl MarkdownView {
 
     /// 替换当前激活查找命中并同步共享文档与兄弟窗格。
     pub fn replace_current_match(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.is_read_only() {
+        if self.is_editing_blocked() {
             return false;
         }
         let text = self.document.text();
@@ -80,7 +84,7 @@ impl MarkdownView {
 
     /// 一次性替换全部查找命中，返回替换次数。
     pub fn replace_all_matches(&mut self, cx: &mut Context<Self>) -> usize {
-        if self.is_read_only() {
+        if self.is_editing_blocked() {
             return 0;
         }
         let text = self.document.text();
@@ -153,7 +157,7 @@ impl MarkdownView {
         columns: usize,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.is_read_only() {
+        if self.is_editing_blocked() {
             return false;
         }
         let rows = rows.max(1);

@@ -30,7 +30,7 @@ impl MarkdownView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::Replace => {
-                if self.is_read_only() {
+                if self.is_editing_blocked() {
                     return CommandDispatchResult::Ignored;
                 }
                 self.open_find(true, window, cx);
@@ -68,7 +68,7 @@ impl MarkdownView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::Undo => {
-                if self.is_read_only() {
+                if self.is_editing_blocked() {
                     return CommandDispatchResult::Ignored;
                 }
                 match self.document.undo() {
@@ -90,7 +90,7 @@ impl MarkdownView {
                 }
             }
             DocumentCommand::Redo => {
-                if self.is_read_only() {
+                if self.is_editing_blocked() {
                     return CommandDispatchResult::Ignored;
                 }
                 match self.document.redo() {
@@ -154,7 +154,7 @@ impl MarkdownView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::NormalizeLineEndings(raw) => {
-                if self.is_read_only() {
+                if self.is_editing_blocked() {
                     return CommandDispatchResult::Ignored;
                 }
                 let ending = match raw.trim().to_ascii_uppercase().as_str() {

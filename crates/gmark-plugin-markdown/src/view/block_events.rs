@@ -2,8 +2,8 @@
 
 //! 富文本 `BlockEvent` 订阅路由：结构编辑提交、折叠切换、表格列宽与 `OverlayStack` 请求转发。
 
-use gmark_workbench::{DocumentCommand, OverlayMenuEntry};
-use gpui::{AppContext as _, Context, Entity, EntityId, SharedString, Window};
+use gmark_workbench::OverlayRequest;
+use gpui::{AppContext as _, Context, Entity, EntityId, Window};
 
 use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
 use crate::link_completion::{
@@ -14,6 +14,7 @@ use crate::markdown::table::TableAxisKind;
 use crate::view_state::SharedMarkdownViewState;
 
 use super::MarkdownView;
+use super::overlays::{build_diagram_overlay_request, build_table_axis_context_menu_request};
 
 impl MarkdownView {
     /// 为 `DocumentTree` 中所有可见块重新建立 `BlockEvent` 订阅。
@@ -117,7 +118,10 @@ impl MarkdownView {
                 cx.notify();
             }
             BlockEvent::RequestOpenMermaidOverlay { .. } => {
-                self.status_message = Some("Mermaid diagram viewer requested".into());
+                self.queue_overlay_request(build_diagram_overlay_request(
+                    "Mermaid Diagram",
+                    "mermaid",
+                ));
                 cx.notify();
             }
             BlockEvent::RequestOpenTableAxisMenu {
@@ -125,19 +129,14 @@ impl MarkdownView {
                 index,
                 position,
             } => {
-                self.status_message = Some(
-                    format!(
-                        "Table {} #{} menu at ({:.0}, {:.0})",
-                        match kind {
-                            TableAxisKind::Row => "row",
-                            TableAxisKind::Column => "column",
-                        },
-                        index + 1,
-                        f32::from(position.x),
-                        f32::from(position.y)
-                    )
-                    .into(),
+                let request = build_table_axis_context_menu_request(
+                    *kind,
+                    *index,
+                    f32::from(position.x),
+                    f32::from(position.y),
+                    self.is_editing_blocked(),
                 );
+                self.queue_overlay_request(request);
                 cx.notify();
             }
             _ => {}
@@ -181,22 +180,39 @@ impl MarkdownView {
         next
     }
 
-    /// 检测活动块中是否存在 `[[query` 触发前缀并刷新工作区链接补全候选。
+    /// 检测活动块中是否存在 `[[query` 触发前缀，自动刷新候选并入队 `OverlayStack` 展示或收起请求。
     pub fn refresh_workspace_link_completion(
         &mut self,
         block: &Entity<Block>,
         cx: &mut Context<Self>,
     ) {
+        let had_completion = self.link_completion.is_some();
         self.link_completion = None;
-        if self.view_mode != super::MarkdownViewMode::Live || self.is_read_only() {
-            return;
+
+        let next_state = self.compute_workspace_link_completion(block, cx);
+        if let Some((state, anchor_x, anchor_y)) = next_state {
+            let request = state.to_overlay_request(anchor_x, anchor_y);
+            self.link_completion = Some(state);
+            self.queue_overlay_request(request);
+            cx.notify();
+        } else if had_completion {
+            self.queue_overlay_request(OverlayRequest::DismissTransient);
+            cx.notify();
         }
-        let Some(current_file) = self.file_path.as_ref() else {
-            return;
-        };
+    }
+
+    fn compute_workspace_link_completion(
+        &self,
+        block: &Entity<Block>,
+        cx: &Context<Self>,
+    ) -> Option<(WorkspaceLinkCompletionState, f32, f32)> {
+        if self.view_mode != super::MarkdownViewMode::Live || self.is_editing_blocked() {
+            return None;
+        }
+        let current_file = self.file_path.as_ref()?;
         let block_ref = block.read(cx);
         if !workspace_link_block_kind(&block_ref.kind()) || !block_ref.selected_range.is_empty() {
-            return;
+            return None;
         }
         let caret = block_ref.current_to_clean_offset(block_ref.selected_range.end);
         let text = block_ref.record.title.visible_text();
@@ -207,31 +223,33 @@ impl MarkdownView {
             .style
             .code
         {
-            return;
+            return None;
         }
-        let Some((trigger_range, query)) = detect_workspace_link_trigger(&text, caret) else {
-            return;
-        };
-        let Some(provider) = self.workspace_markdown_provider.as_ref() else {
-            return;
-        };
-        let Some((root, paths)) = provider() else {
-            return;
-        };
+        let (trigger_range, query) = detect_workspace_link_trigger(&text, caret)?;
+        let provider = self.workspace_markdown_provider.as_ref()?;
+        let (root, paths) = provider()?;
         if !current_file.starts_with(&root) {
-            return;
+            return None;
         }
         let candidates = rank_workspace_link_candidates(&root, paths, current_file, &query);
         if candidates.is_empty() {
-            return;
+            return None;
         }
-        self.link_completion = Some(WorkspaceLinkCompletionState {
-            block_id: block.entity_id(),
-            base_revision: self.document.revision(),
-            trigger_range,
-            selected: 0,
-            candidates,
-        });
+        let (anchor_x, anchor_y) = block_ref
+            .last_bounds
+            .map(|bounds| (f32::from(bounds.origin.x), f32::from(bounds.bottom())))
+            .unwrap_or((120.0, 200.0));
+        Some((
+            WorkspaceLinkCompletionState {
+                block_id: block.entity_id(),
+                base_revision: self.document.revision(),
+                trigger_range,
+                selected: 0,
+                candidates,
+            },
+            anchor_x,
+            anchor_y,
+        ))
     }
 
     /// 接受指定索引的工作区链接补全候选，将其替换为相对 Markdown 链接并同步共享文档。
@@ -287,33 +305,18 @@ impl MarkdownView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let label = match kind {
-            TableAxisKind::Row => format!("Row {}", index + 1),
-            TableAxisKind::Column => format!("Column {}", index + 1),
-        };
-        let items = vec![
-            OverlayMenuEntry {
-                id: SharedString::from("table-insert-dialog"),
-                label: SharedString::from("Insert Table…"),
-                shortcut: None,
-                disabled: self.is_read_only(),
-                danger: false,
-                command: Some(DocumentCommand::Custom("markdown:table_insert:3x3".into())),
-            },
-            OverlayMenuEntry {
-                id: SharedString::from("table-merge-fragments"),
-                label: SharedString::from("Merge Table Fragments…"),
-                shortcut: None,
-                disabled: self.is_read_only(),
-                danger: false,
-                command: Some(DocumentCommand::Custom("markdown:table_merge".into())),
-            },
-        ];
-        self.request_context_menu_overlay(
-            Some(label.into()),
+        let request = build_table_axis_context_menu_request(
+            kind,
+            index,
             anchor_x,
             anchor_y,
-            items,
+            self.is_editing_blocked(),
+        );
+        self.emit_pane_event(
+            gmark_workbench::PaneItemEvent::RequestOverlay {
+                item_id: self.item_id,
+                request,
+            },
             window,
             cx,
         );

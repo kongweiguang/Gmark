@@ -8,13 +8,14 @@
 //! - 全部 `svg()` 显式 `.text_color(...)`；单行输入全部使用 `gmark_ui::text::TextInput` + `text_input_host`。
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
     AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString,
-    Styled, Window, div, prelude::*, px, relative, uniform_list,
+    Styled, Window, canvas, div, prelude::*, px, relative, uniform_list,
 };
 
 use crate::find_replace::{FindReplaceBarCallbacks, render_find_replace_bar};
@@ -27,12 +28,13 @@ const SPLIT_DIVIDER_HIT_WIDTH: f32 = 7.0;
 const SOURCE_ROW_HEIGHT: f32 = 22.0;
 
 impl MarkdownView {
-    /// 渲染 `MarkdownView` 顶层正文容器。
+    /// 渲染 `MarkdownView` 顶层正文容器，并在渲染入口刷新待投递的 `OverlayStack` 请求队列。
     pub(super) fn render_markdown_surface(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.flush_pending_overlay_requests(window, cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
 
@@ -205,7 +207,7 @@ impl MarkdownView {
                 });
             }),
         };
-        render_find_replace_bar(&self.find_state, self.is_read_only(), callbacks, cx)
+        render_find_replace_bar(&self.find_state, self.is_editing_blocked(), callbacks, cx)
     }
 
     fn render_go_to_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -351,7 +353,17 @@ impl MarkdownView {
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let divider_color = wb.material(SurfaceKind::Solid, visual_prefs).border;
         let left_ratio = self.split_ratio;
-        let right_ratio = (1.0 - left_ratio).max(0.1);
+        let bounds_slot = Arc::clone(&self.split_bounds);
+        let bounds_probe = canvas(
+            move |bounds, _, _| {
+                if let Ok(mut guard) = bounds_slot.lock() {
+                    *guard = Some(bounds);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
 
         let left_source = self.render_source_column("markdown-split-source", cx);
         let right_rendered = self.render_rendered_column("markdown-split-rendered", cx);
@@ -378,6 +390,7 @@ impl MarkdownView {
         div()
             .id("markdown-split-surface")
             .debug_selector(|| "markdown-split-surface".to_owned())
+            .relative()
             .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
@@ -388,9 +401,16 @@ impl MarkdownView {
                 if !this.split_dragging {
                     return;
                 }
-                let width = f32::from(window.viewport_size().width).max(1.0);
-                this.split_container_width = window.viewport_size().width;
-                let ratio = f32::from(event.position.x) / width;
+                let captured = this.split_bounds.lock().ok().and_then(|slot| *slot);
+                let (origin_x, width) = captured
+                    .map(|bounds| {
+                        (
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.size.width).max(1.0),
+                        )
+                    })
+                    .unwrap_or_else(|| (0.0, f32::from(window.viewport_size().width).max(1.0)));
+                let ratio = (f32::from(event.position.x) - origin_x) / width;
                 this.split_ratio = clamp_split_ratio(ratio);
                 cx.notify();
             }))
@@ -403,6 +423,16 @@ impl MarkdownView {
                     }
                 }),
             )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
+                    if this.split_dragging {
+                        this.split_dragging = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(bounds_probe)
             .child(
                 div()
                     .w(relative(left_ratio))
@@ -414,7 +444,7 @@ impl MarkdownView {
             .child(divider)
             .child(
                 div()
-                    .w(relative(right_ratio))
+                    .flex_1()
                     .h_full()
                     .min_w(px(0.0))
                     .overflow_hidden()
