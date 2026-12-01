@@ -1,0 +1,328 @@
+// @author kongweiguang
+
+//! 表格列轴控条、表头行与表体行的 GPUI 元素构建。
+
+use super::*;
+use crate::markdown::table::{TableAxisMarker, TableColumnLayout, TableRuntime};
+
+/// 表格轴控条、表头行与表体行渲染参数。
+pub(super) struct TableRowsRenderSpec<'a> {
+    pub(super) preview_marker: Option<TableAxisMarker>,
+    pub(super) selected_marker: Option<TableAxisMarker>,
+    pub(super) top_gutter: Pixels,
+    pub(super) activation_band: Pixels,
+    pub(super) weak_table_block: &'a WeakEntity<Block>,
+    pub(super) table_entity_id: uuid::Uuid,
+}
+
+impl Block {
+    pub(super) fn render_table_header_and_body_rows(
+        &self,
+        runtime: TableRuntime,
+        column_layout: &TableColumnLayout,
+        spec: TableRowsRenderSpec<'_>,
+        theme: &Theme,
+    ) -> (Option<AnyElement>, AnyElement, Vec<AnyElement>) {
+        let TableRowsRenderSpec {
+            preview_marker,
+            selected_marker,
+            top_gutter,
+            activation_band,
+            weak_table_block,
+            table_entity_id: _table_entity_id,
+        } = spec;
+        let c = &theme.colors;
+        let wb = &c.workbench;
+        let _d = &theme.dimensions;
+        let _column_count = runtime.header.len();
+        let _divider_hover = wb.control_hover;
+        let header_cells = runtime.header;
+        let column_axis_row = (top_gutter > px(0.0)).then(|| {
+            div().w_full().h(top_gutter).flex().gap(px(0.0)).children(
+                header_cells.iter().enumerate().map(|(column, _cell)| {
+                    let hover_block = weak_table_block.clone();
+                    let select_block = weak_table_block.clone();
+                    let menu_block = weak_table_block.clone();
+                    let marker = crate::markdown::table::TableAxisMarker {
+                        kind: TableAxisKind::Column,
+                        index: column,
+                    };
+                    let band_bg = if selected_marker == Some(marker) {
+                        c.table_axis_selected_bg
+                    } else if preview_marker == Some(marker) {
+                        c.table_axis_preview_bg
+                    } else {
+                        hsla(0.0, 0.0, 0.0, 0.0)
+                    };
+                    div()
+                        .relative()
+                        .flex_none()
+                        .flex_basis(relative(column_layout.fraction(column)))
+                        .w(relative(column_layout.fraction(column)))
+                        .h_full()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .id(ElementId::Name(
+                                    format!("table-column-axis-band-{}-{}", self.record.id, column)
+                                        .into(),
+                                ))
+                                .w_full()
+                                .h_full()
+                                .rounded(px(6.0))
+                                .bg(band_bg)
+                                .cursor_pointer()
+                                .on_hover(move |hovered, _window, cx| {
+                                    let _ = hover_block.update(cx, |_block, cx| {
+                                        cx.emit(BlockEvent::RequestTableAxisPreview {
+                                            kind: TableAxisKind::Column,
+                                            index: column,
+                                            hovered: *hovered,
+                                        });
+                                    });
+                                })
+                                .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                                    let _ = select_block.update(cx, |_block, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                            kind: TableAxisKind::Column,
+                                            index: column,
+                                            position: event.position,
+                                        });
+                                    });
+                                })
+                                .on_mouse_down(MouseButton::Right, move |event, _window, cx| {
+                                    let _ = menu_block.update(cx, |_block, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                            kind: TableAxisKind::Column,
+                                            index: column,
+                                            position: event.position,
+                                        });
+                                    });
+                                })
+                                .block_mouse_except_scroll(),
+                        )
+                }),
+            )
+        });
+
+        let header_hover_block = weak_table_block.clone();
+        let header_select_block = weak_table_block.clone();
+        let header_menu_block = weak_table_block.clone();
+        // The header is visual row 0; its handle uses a more opaque
+        // version of the body-row color to signal its distinct role.
+        let header_marker = crate::markdown::table::TableAxisMarker {
+            kind: TableAxisKind::Row,
+            index: 0,
+        };
+        let header_band_bg = if selected_marker == Some(header_marker) {
+            header_axis_emphasis(c.table_axis_selected_bg)
+        } else if preview_marker == Some(header_marker) {
+            header_axis_emphasis(c.table_axis_preview_bg)
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.0)
+        };
+        let header_row = div()
+            .relative()
+            .w_full()
+            .flex()
+            .gap(px(0.0))
+            .child(
+                // Left-edge band mirrors the body rows so the header row
+                // can be hovered, selected, and right-clicked just like
+                // them, with the Header Row toggle added to its menu.
+                div()
+                    .id(ElementId::Name(
+                        format!("table-header-axis-band-{}", self.record.id).into(),
+                    ))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(-activation_band)
+                    .w(activation_band)
+                    .rounded(px(6.0))
+                    .bg(header_band_bg)
+                    .cursor_pointer()
+                    .on_hover(move |hovered, _window, cx| {
+                        let _ = header_hover_block.update(cx, |_block, cx| {
+                            cx.emit(BlockEvent::RequestTableAxisPreview {
+                                kind: TableAxisKind::Row,
+                                index: 0,
+                                hovered: *hovered,
+                            });
+                        });
+                    })
+                    .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                        let _ = header_select_block.update(cx, |_block, cx| {
+                            cx.stop_propagation();
+                            cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                kind: TableAxisKind::Row,
+                                index: 0,
+                                position: event.position,
+                            });
+                        });
+                    })
+                    .on_mouse_down(MouseButton::Right, move |event, _window, cx| {
+                        let _ = header_menu_block.update(cx, |_block, cx| {
+                            cx.stop_propagation();
+                            cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                kind: TableAxisKind::Row,
+                                index: 0,
+                                position: event.position,
+                            });
+                        });
+                    })
+                    .block_mouse_except_scroll(),
+            )
+            .children(header_cells.into_iter().enumerate().map(|(column, cell)| {
+                let hover_block = weak_table_block.clone();
+                let select_block = weak_table_block.clone();
+                let menu_block = weak_table_block.clone();
+                div()
+                    .relative()
+                    .flex_none()
+                    .flex_basis(relative(column_layout.fraction(column)))
+                    .w(relative(column_layout.fraction(column)))
+                    .h_full()
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .id(ElementId::Name(
+                                format!(
+                                    "table-column-axis-activation-{}-{}",
+                                    self.record.id, column
+                                )
+                                .into(),
+                            ))
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(activation_band)
+                            .cursor_pointer()
+                            .on_hover(move |hovered, _window, cx| {
+                                let _ = hover_block.update(cx, |_block, cx| {
+                                    cx.emit(BlockEvent::RequestTableAxisPreview {
+                                        kind: TableAxisKind::Column,
+                                        index: column,
+                                        hovered: *hovered,
+                                    });
+                                });
+                            })
+                            .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                                let _ = select_block.update(cx, |_block, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                        kind: TableAxisKind::Column,
+                                        index: column,
+                                        position: event.position,
+                                    });
+                                });
+                            })
+                            .on_mouse_down(MouseButton::Right, move |event, _window, cx| {
+                                let _ = menu_block.update(cx, |_block, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                        kind: TableAxisKind::Column,
+                                        index: column,
+                                        position: event.position,
+                                    });
+                                });
+                            })
+                            .block_mouse_except_scroll(),
+                    )
+                    .child(cell)
+            }));
+
+        let body_rows = runtime
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(body_row_index, row)| {
+                let hover_block = weak_table_block.clone();
+                let select_block = weak_table_block.clone();
+                let menu_block = weak_table_block.clone();
+                // Row selections are addressed by visual index, where
+                // the header is `0` and body rows follow at `1..`.
+                let visual_row = body_row_index + 1;
+                let marker = crate::markdown::table::TableAxisMarker {
+                    kind: TableAxisKind::Row,
+                    index: visual_row,
+                };
+                let band_bg = if selected_marker == Some(marker) {
+                    c.table_axis_selected_bg
+                } else if preview_marker == Some(marker) {
+                    c.table_axis_preview_bg
+                } else {
+                    hsla(0.0, 0.0, 0.0, 0.0)
+                };
+                div()
+                    .relative()
+                    .w_full()
+                    .flex()
+                    .gap(px(0.0))
+                    .child(
+                        div()
+                            .id(ElementId::Name(
+                                format!(
+                                    "table-row-axis-band-{}-{}",
+                                    self.record.id, body_row_index
+                                )
+                                .into(),
+                            ))
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(-activation_band)
+                            .w(activation_band)
+                            .rounded(px(6.0))
+                            .bg(band_bg)
+                            .cursor_pointer()
+                            .on_hover(move |hovered, _window, cx| {
+                                let _ = hover_block.update(cx, |_block, cx| {
+                                    cx.emit(BlockEvent::RequestTableAxisPreview {
+                                        kind: TableAxisKind::Row,
+                                        index: visual_row,
+                                        hovered: *hovered,
+                                    });
+                                });
+                            })
+                            .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                                let _ = select_block.update(cx, |_block, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                        kind: TableAxisKind::Row,
+                                        index: visual_row,
+                                        position: event.position,
+                                    });
+                                });
+                            })
+                            .on_mouse_down(MouseButton::Right, move |event, _window, cx| {
+                                let _ = menu_block.update(cx, |_block, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(BlockEvent::RequestOpenTableAxisMenu {
+                                        kind: TableAxisKind::Row,
+                                        index: visual_row,
+                                        position: event.position,
+                                    });
+                                });
+                            })
+                            .block_mouse_except_scroll(),
+                    )
+                    .children(row.into_iter().enumerate().map(|(column, cell)| {
+                        div()
+                            .flex_none()
+                            .flex_basis(relative(column_layout.fraction(column)))
+                            .w(relative(column_layout.fraction(column)))
+                            .h_full()
+                            .min_w(px(0.0))
+                            .child(cell)
+                    }))
+            });
+        let column_axis_row = column_axis_row.map(|row| row.into_any_element());
+        let header_row = header_row.into_any_element();
+        let body_rows = body_rows.map(|row| row.into_any_element()).collect();
+        (column_axis_row, header_row, body_rows)
+    }
+}

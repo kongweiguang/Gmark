@@ -1,0 +1,340 @@
+// @author kongweiguang
+
+//! 行内聚焦投影同步、光标亲和度维护与 clean/current 偏移互转。
+
+use std::ops::Range;
+
+use super::projection::{ExpandedInlineProjection, ExpandedInlineSegment};
+use super::*;
+use crate::markdown::inline::InlineRenderCache;
+
+impl Block {
+    pub fn current_cache(&self) -> &InlineRenderCache {
+        self.projection
+            .as_ref()
+            .map(|projection| &projection.cache)
+            .unwrap_or(&self.render_cache)
+    }
+
+    pub fn sync_inline_projection_for_focus(&mut self, focused: bool) {
+        let supports_projection = self.edit_mode.supports_inline_projection();
+        if !focused || !supports_projection {
+            self.clear_inline_projection();
+            return;
+        }
+
+        let projected_link_selection = self.projection.as_ref().and_then(|projection| {
+            projection
+                .link_run_fully_covering_range(&self.selected_range)
+                .map(|run| ProjectedLinkSelectionSnapshot {
+                    clean_range: run.clean_range.clone(),
+                    display_relative_range: self
+                        .selected_range
+                        .start
+                        .saturating_sub(run.display_range.start)
+                        ..self
+                            .selected_range
+                            .end
+                            .saturating_sub(run.display_range.start),
+                    selection_reversed: self.selection_reversed,
+                })
+        });
+        let clean_selected = self.current_to_clean_range(self.selected_range.clone());
+        let clean_marked = self
+            .marked_range
+            .clone()
+            .map(|range| self.current_to_clean_range(range));
+        if self.projection_cache_key.as_ref()
+            == Some(&(
+                supports_projection,
+                clean_selected.clone(),
+                clean_marked.clone(),
+            ))
+        {
+            return;
+        }
+        let (clean_anchor, clean_focus) = self.clean_selection_anchor_focus();
+        let (anchor_affinity, focus_affinity) = self.selection_endpoint_affinities();
+        let collapsed_affinity = self.current_collapsed_caret_affinity();
+        self.rebuild_inline_projection(clean_selected.clone(), clean_marked.clone());
+        if let Some(snapshot) = projected_link_selection
+            && let Some(run) = self
+                .projection
+                .as_ref()
+                .and_then(|projection| projection.link_run_for_clean_range(&snapshot.clean_range))
+        {
+            let start = run.display_range.start
+                + snapshot
+                    .display_relative_range
+                    .start
+                    .min(run.display_range.len());
+            let end = run.display_range.start
+                + snapshot
+                    .display_relative_range
+                    .end
+                    .min(run.display_range.len());
+            self.selected_range = start..end;
+            self.selection_reversed = snapshot.selection_reversed;
+            self.collapsed_caret_affinity = CollapsedCaretAffinity::Default;
+        } else if clean_selected.is_empty() {
+            let offset = self.clean_to_current_cursor_offset_with_affinity(
+                clean_selected.start,
+                collapsed_affinity,
+            );
+            self.assign_collapsed_selection_offset(offset, collapsed_affinity, None);
+        } else {
+            self.set_selection_from_clean_anchor_focus(
+                clean_anchor,
+                clean_focus,
+                anchor_affinity,
+                focus_affinity,
+            );
+            self.collapsed_caret_affinity = CollapsedCaretAffinity::Default;
+        }
+        self.marked_range = clean_marked.map(|range| self.clean_to_current_range(range));
+    }
+
+    pub fn clear_inline_projection(&mut self) {
+        if self.projection.is_none() {
+            self.projection_cache_key = None;
+            return;
+        }
+
+        let clean_marked = self
+            .marked_range
+            .clone()
+            .map(|range| self.current_to_clean_range(range));
+        let (clean_anchor, clean_focus) = self.clean_selection_anchor_focus();
+        self.projection = None;
+        self.projection_cache_key = None;
+        self.set_selection_from_anchor_focus(clean_anchor, clean_focus);
+        self.marked_range = clean_marked;
+        self.collapsed_caret_affinity = CollapsedCaretAffinity::Default;
+        self.refresh_cached_display_text();
+    }
+
+    pub(crate) fn rebuild_inline_projection(
+        &mut self,
+        clean_selected: Range<usize>,
+        clean_marked: Option<Range<usize>>,
+    ) {
+        self.projection_cache_key = Some((
+            self.edit_mode.supports_inline_projection(),
+            clean_selected.clone(),
+            clean_marked.clone(),
+        ));
+        self.projection = ExpandedInlineProjection::build(
+            &self.record.title.fragments,
+            clean_selected,
+            clean_marked,
+        );
+        self.refresh_cached_display_text();
+    }
+
+    pub(crate) fn projection_segments(&self) -> &[ExpandedInlineSegment] {
+        self.projection
+            .as_ref()
+            .map(|projection| projection.segments.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub(crate) fn projected_link_run_fully_covering_range(
+        &self,
+        range: &Range<usize>,
+    ) -> Option<&ExpandedLinkRun> {
+        self.projection
+            .as_ref()
+            .and_then(|projection| projection.link_run_fully_covering_range(range))
+    }
+
+    fn collapsed_caret_affinity_for_display_offset(&self, offset: usize) -> CollapsedCaretAffinity {
+        self.projection
+            .as_ref()
+            .map(|projection| projection.collapsed_affinity_for_display_offset(offset))
+            .unwrap_or(CollapsedCaretAffinity::Default)
+    }
+
+    /// Affinity of the current selection's anchor and focus, used to restore
+    /// each endpoint accurately when the projection is rebuilt.
+    pub(super) fn selection_endpoint_affinities(
+        &self,
+    ) -> (CollapsedCaretAffinity, CollapsedCaretAffinity) {
+        let (anchor, focus) = self.selection_anchor_focus();
+        (
+            self.collapsed_caret_affinity_for_display_offset(anchor),
+            self.collapsed_caret_affinity_for_display_offset(focus),
+        )
+    }
+
+    pub(crate) fn current_collapsed_caret_affinity(&self) -> CollapsedCaretAffinity {
+        if !self.selected_range.is_empty() {
+            return CollapsedCaretAffinity::Default;
+        }
+
+        self.projection
+            .as_ref()
+            .map(|projection| {
+                projection.collapsed_affinity_for_display_offset(self.cursor_offset())
+            })
+            .unwrap_or(self.collapsed_caret_affinity)
+    }
+
+    /// Recomputes projection-side caret affinity after restoring a cancelled IME selection.
+    pub fn sync_collapsed_caret_affinity(&mut self) {
+        self.collapsed_caret_affinity = if self.selected_range.is_empty() {
+            self.projection
+                .as_ref()
+                .map(|projection| {
+                    projection.collapsed_affinity_for_display_offset(self.cursor_offset())
+                })
+                .unwrap_or(CollapsedCaretAffinity::Default)
+        } else {
+            CollapsedCaretAffinity::Default
+        };
+    }
+
+    pub fn assign_collapsed_selection_offset(
+        &mut self,
+        offset: usize,
+        affinity: CollapsedCaretAffinity,
+        preferred_x: Option<Pixels>,
+    ) {
+        let clamped_offset = offset.min(self.visible_len());
+        self.selected_range = clamped_offset..clamped_offset;
+        self.selection_reversed = false;
+        self.vertical_motion_x = preferred_x;
+        self.collapsed_caret_affinity = affinity;
+        self.sync_collapsed_caret_affinity();
+    }
+
+    fn clean_to_current_cursor_offset(&self, clean: usize) -> usize {
+        let Some(projection) = &self.projection else {
+            return clean;
+        };
+        projection
+            .clean_to_display_cursor
+            .get(clean.min(projection.clean_to_display_cursor.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or(clean)
+    }
+
+    pub(crate) fn clean_to_current_cursor_offset_with_affinity(
+        &self,
+        clean: usize,
+        affinity: CollapsedCaretAffinity,
+    ) -> usize {
+        let Some(projection) = &self.projection else {
+            return clean;
+        };
+        projection
+            .display_offset_for_clean_cursor(clean, affinity)
+            .unwrap_or_else(|| self.clean_to_current_cursor_offset(clean))
+    }
+
+    fn clean_to_current_range_start(&self, clean: usize) -> usize {
+        self.clean_to_current_cursor_offset(clean)
+    }
+
+    fn clean_to_current_range_end(&self, clean: usize) -> usize {
+        self.clean_to_current_cursor_offset(clean)
+    }
+
+    pub fn clean_to_current_range(&self, range: Range<usize>) -> Range<usize> {
+        if range.is_empty() {
+            let offset = self.clean_to_current_cursor_offset(range.start);
+            offset..offset
+        } else {
+            self.clean_to_current_range_start(range.start)
+                ..self.clean_to_current_range_end(range.end)
+        }
+    }
+
+    pub fn current_to_clean_range(&self, range: Range<usize>) -> Range<usize> {
+        self.current_to_clean_offset(range.start)..self.current_to_clean_offset(range.end)
+    }
+
+    pub fn current_to_clean_offset(&self, offset: usize) -> usize {
+        self.unexpand_offset(offset)
+    }
+
+    pub fn pointer_target_offset(&self, offset: usize) -> usize {
+        self.projection
+            .as_ref()
+            .map(|projection| projection.pointer_target_offset(offset))
+            .unwrap_or(offset)
+    }
+
+    pub fn projected_move_left_target(
+        &self,
+        offset: usize,
+    ) -> Option<(usize, CollapsedCaretAffinity)> {
+        self.projection
+            .as_ref()
+            .and_then(|projection| projection.move_left_target(offset))
+    }
+
+    pub fn projected_move_right_target(
+        &self,
+        offset: usize,
+    ) -> Option<(usize, CollapsedCaretAffinity)> {
+        self.projection
+            .as_ref()
+            .and_then(|projection| projection.move_right_target(offset))
+    }
+
+    pub fn selection_clean_range(&self) -> Range<usize> {
+        self.current_to_clean_range(self.selected_range.clone())
+    }
+
+    pub fn current_range_to_markdown_range(&self, range: Range<usize>) -> Range<usize> {
+        if self.uses_raw_text_editing() || self.kind().is_code_block() {
+            return range.start.min(self.visible_len())..range.end.min(self.visible_len());
+        }
+
+        if let Some(link_run) = self.projected_link_run_fully_covering_range(&range) {
+            let map = self.record.title.markdown_offset_map();
+            let label_markdown_start = map.visible_to_markdown_offset(link_run.clean_range.start);
+            let run_markdown_start =
+                label_markdown_start.saturating_sub(link_run.link.open_marker().len());
+            let start = run_markdown_start
+                + range
+                    .start
+                    .saturating_sub(link_run.display_range.start)
+                    .min(link_run.display_range.len());
+            let end = run_markdown_start
+                + range
+                    .end
+                    .saturating_sub(link_run.display_range.start)
+                    .min(link_run.display_range.len());
+            return start..end;
+        }
+
+        if let Some(footnote_run) = self
+            .projection
+            .as_ref()
+            .and_then(|projection| projection.footnote_run_fully_covering_range(&range))
+        {
+            let raw = footnote_run.footnote.raw_markdown();
+            let raw_len = raw.len();
+            let local_start = range
+                .start
+                .saturating_sub(footnote_run.display_range.start)
+                .min(footnote_run.display_range.len());
+            let local_end = range
+                .end
+                .saturating_sub(footnote_run.display_range.start)
+                .min(footnote_run.display_range.len());
+            let mapped_start = (raw_len * local_start) / footnote_run.display_range.len().max(1);
+            let mapped_end = (raw_len * local_end) / footnote_run.display_range.len().max(1);
+            let map = self.record.title.markdown_offset_map();
+            let run_markdown_start = map.visible_to_markdown_offset(footnote_run.clean_range.start);
+            return run_markdown_start + mapped_start..run_markdown_start + mapped_end;
+        }
+
+        let clean_range = self.current_to_clean_range(range);
+        self.record
+            .title
+            .markdown_offset_map()
+            .visible_to_markdown_range(clean_range)
+    }
+}

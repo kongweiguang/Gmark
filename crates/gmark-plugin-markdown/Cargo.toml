@@ -1,0 +1,87 @@
+# @author kongweiguang
+
+[package]
+name = "gmark-plugin-markdown"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = [
+    "code-highlight-core",
+    "code-highlight-official",
+    "code-highlight-config",
+    "code-highlight-extra",
+    "html-native",
+    "native-html-render",
+]
+code-highlight-core = [
+    "gmark-infrastructure/code-highlight-core",
+    "gmark-source-tools/code-highlight-core",
+    "gmark-ui/code-highlight-core",
+]
+code-highlight-official = [
+    "code-highlight-core",
+    "gmark-infrastructure/code-highlight-official",
+    "gmark-source-tools/code-highlight-official",
+    "gmark-ui/code-highlight-official",
+]
+code-highlight-config = [
+    "code-highlight-core",
+    "gmark-infrastructure/code-highlight-config",
+    "gmark-source-tools/code-highlight-config",
+    "gmark-ui/code-highlight-config",
+]
+code-highlight-extra = [
+    "code-highlight-core",
+    "gmark-infrastructure/code-highlight-extra",
+    "gmark-source-tools/code-highlight-extra",
+    "gmark-ui/code-highlight-extra",
+]
+html-native = [
+    "gmark-infrastructure/html-native",
+    "gmark-markdown/html-native",
+    "native-html-render",
+]
+native-html-render = []
+
+[dependencies]
+anyhow.workspace = true
+arboard.workspace = true
+cssparser.workspace = true
+dunce.workspace = true
+gmark-application = { path = "../gmark-application" }
+gmark-config = { path = "../gmark-config" }
+gmark-document = { path = "../gmark-document" }
+gmark-document-core = { path = "../gmark-document-core" }
+gmark-infrastructure = { path = "../gmark-infrastructure", default-features = false }
+gmark-markdown = { path = "../gmark-markdown", default-features = false }
+gmark-math-edit = { path = "../gmark-math-edit" }
+gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
+gmark-ui = { path = "../gmark-ui", default-features = false }
+gpui = { workspace = true }
+image.workspace = true
+mermaid-rs-renderer.workspace = true
+png.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+rayon.workspace = true
+resvg.workspace = true
+serde.workspace = true
+smallvec.workspace = true
+tempfile.workspace = true
+unicode-segmentation.workspace = true
+unicode_categories.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,440 @@
+// @author kongweiguang
+
+use super::*;
+
+pub(super) fn slash_menu_surface_bounds(
+    kind: &BlockKind,
+    text_bounds: Option<Bounds<Pixels>>,
+    visual_bounds: Option<Bounds<Pixels>>,
+) -> Option<(Bounds<Pixels>, bool)> {
+    // Mermaid 的 Source/Split 曾经生成过文本布局后，Preview 仍可能保留 last_bounds。
+    // 块操作属于整个工作台，必须优先锚定稳定的视觉外壳，不能跟随旧光标漂到块底部。
+    if kind == &BlockKind::MermaidBlock
+        && let Some(bounds) = visual_bounds
+    {
+        return Some((bounds, true));
+    }
+    if let Some(bounds) = text_bounds {
+        return Some((bounds, false));
+    }
+    None
+}
+
+pub(super) fn selected_available_index(
+    commands: &[SlashCommand],
+    current: usize,
+    direction: i32,
+    context: EditingContext,
+) -> Option<usize> {
+    if commands.is_empty() {
+        return None;
+    }
+    let len = commands.len();
+    (1..=len).find_map(|distance| {
+        let index = if direction < 0 {
+            (current + len - distance % len) % len
+        } else {
+            (current + distance) % len
+        };
+        commands[index].is_available(context).then_some(index)
+    })
+}
+
+pub(super) fn boundary_available_index(
+    commands: &[SlashCommand],
+    from_end: bool,
+    context: EditingContext,
+) -> Option<usize> {
+    if from_end {
+        commands
+            .iter()
+            .rposition(|command| command.is_available(context))
+    } else {
+        commands
+            .iter()
+            .position(|command| command.is_available(context))
+    }
+}
+
+/// Maps a command index to the rendered scroll child, accounting for group headings.
+pub(super) fn slash_menu_child_index(state: &SlashMenuState, target: usize) -> usize {
+    let mut child_index = 0;
+    let mut previous_category = None;
+    for (index, command) in state.filtered.iter().enumerate() {
+        if index == 0 && state.recent_count > 0 {
+            child_index += 1;
+        }
+        if index < state.recent_count {
+            if index == target {
+                return child_index;
+            }
+            child_index += 1;
+            continue;
+        }
+        let category = command.descriptor().category;
+        if previous_category != Some(category) {
+            previous_category = Some(category);
+            child_index += 1;
+        }
+        if index == target {
+            return child_index;
+        }
+        child_index += 1;
+    }
+    child_index
+}
+
+pub(super) fn block_gutter_container_inset(
+    in_callout: bool,
+    in_footnote: bool,
+    rendered_content_inset: f32,
+    callout_shell_inset: f32,
+    footnote_shell_inset: f32,
+) -> f32 {
+    let callout_inset = if in_callout {
+        rendered_content_inset + callout_shell_inset
+    } else {
+        0.0
+    };
+    let footnote_inset = if in_footnote {
+        rendered_content_inset + footnote_shell_inset
+    } else {
+        0.0
+    };
+    callout_inset + footnote_inset
+}
+
+pub(super) fn block_gutter_represents_semantic_block(
+    kind: &BlockKind,
+    in_callout: bool,
+    in_footnote: bool,
+) -> bool {
+    if in_footnote {
+        kind.is_footnote_definition()
+    } else if in_callout {
+        kind.is_callout()
+    } else {
+        true
+    }
+}
+
+impl Block {
+    pub fn dismiss_slash_menu(&mut self) -> bool {
+        let Some(state) = self.slash_menu.take() else {
+            return false;
+        };
+        self.slash_menu_dismissed_query = Some(state.query);
+        true
+    }
+
+    pub fn editing_command_context(&self) -> EditingContext {
+        let block = if self.is_table_cell() {
+            EditingBlockContext::TableCell
+        } else {
+            match self.kind() {
+                BlockKind::Paragraph
+                | BlockKind::Heading { .. }
+                | BlockKind::BulletedListItem
+                | BlockKind::NumberedListItem
+                | BlockKind::TaskListItem { .. }
+                | BlockKind::Quote
+                | BlockKind::Callout(_)
+                | BlockKind::FootnoteDefinition => EditingBlockContext::RichText,
+                BlockKind::RawMarkdown | BlockKind::Comment | BlockKind::HtmlBlock => {
+                    EditingBlockContext::Raw
+                }
+                BlockKind::CodeBlock { .. } => EditingBlockContext::Code,
+                BlockKind::MathBlock | BlockKind::MermaidBlock => EditingBlockContext::Math,
+                BlockKind::Table | BlockKind::Separator => EditingBlockContext::Structural,
+            }
+        };
+        let selection = if self.editor_selection_range.is_some() {
+            EditingSelectionContext::AcrossBlocks
+        } else if self.selected_range.is_empty() {
+            EditingSelectionContext::None
+        } else {
+            EditingSelectionContext::WithinBlock
+        };
+        EditingContext {
+            view_mode: if self.show_source_line_numbers() || self.compact_source_host() {
+                EditingViewMode::Source
+            } else {
+                EditingViewMode::Rendered
+            },
+            block,
+            selection,
+            read_only: self.is_read_only(),
+            sibling_index: self.structural_sibling_index,
+            sibling_count: self.structural_sibling_count,
+        }
+    }
+
+    pub fn supports_slash_commands(&self) -> bool {
+        !self.is_read_only()
+            && !self.uses_raw_text_editing()
+            && !self.is_table_cell()
+            && matches!(
+                self.kind(),
+                BlockKind::Paragraph
+                    | BlockKind::Heading { .. }
+                    | BlockKind::BulletedListItem
+                    | BlockKind::NumberedListItem
+                    | BlockKind::TaskListItem { .. }
+                    | BlockKind::Quote
+                    | BlockKind::Callout(_)
+            )
+    }
+
+    fn current_slash_query(&self) -> Option<(std::ops::Range<usize>, &str)> {
+        if !self.supports_slash_commands()
+            || self.editor_selection_range.is_some()
+            || !self.selected_range.is_empty()
+            || self.marked_range.is_some()
+        {
+            return None;
+        }
+        let text = self.display_text();
+        let cursor = self.selected_range.end;
+        let before_cursor = text.get(..cursor)?;
+        let slash = before_cursor.rfind('/')?;
+        if slash > 0
+            && !before_cursor[..slash]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+        {
+            return None;
+        }
+        let query = &before_cursor[slash + 1..];
+        if query.len() > MAX_SLASH_QUERY_BYTES || query.contains(['\n', '\r']) {
+            return None;
+        }
+        Some((slash..cursor, query))
+    }
+
+    pub fn refresh_slash_menu(&mut self, cx: &App) {
+        if self
+            .slash_menu
+            .as_ref()
+            .is_some_and(|state| state.structural_revision != self.structural_context_revision)
+        {
+            self.slash_menu = None;
+            self.slash_menu_dismissed_query = None;
+        }
+        if let Some(state) = self.slash_menu.as_ref()
+            && let Some(expected) = state.programmatic_text.as_deref()
+        {
+            let still_valid = !self.is_read_only()
+                && (state.programmatic_allow_raw || !self.uses_raw_text_editing())
+                && !self.is_table_cell()
+                && self.marked_range.is_none()
+                && self.selected_range.is_empty()
+                && self.cursor_offset() == state.trigger_range.end
+                && self.display_text() == expected;
+            if still_valid {
+                return;
+            }
+            self.slash_menu = None;
+        }
+        let Some((trigger_range, query)) = self
+            .current_slash_query()
+            .map(|(range, query)| (range, query.to_owned()))
+        else {
+            self.slash_menu = None;
+            self.slash_menu_dismissed_query = None;
+            return;
+        };
+        if self.slash_menu_dismissed_query.as_deref() == Some(&query) {
+            self.slash_menu = None;
+            return;
+        }
+        self.slash_menu_dismissed_query = None;
+        if self
+            .slash_menu
+            .as_ref()
+            .is_some_and(|state| state.query == query && state.trigger_range == trigger_range)
+        {
+            return;
+        }
+        let (filtered, recent_count) = if query.trim().is_empty() {
+            let recent = EditingCommandHistory::recent(cx);
+            let recent_count = recent.len();
+            let commands = recent
+                .iter()
+                .copied()
+                .chain(
+                    SLASH_COMMANDS
+                        .into_iter()
+                        .filter(|command| !recent.contains(command)),
+                )
+                .collect::<Vec<_>>();
+            (commands, recent_count)
+        } else {
+            (filter_slash_commands(&query), 0)
+        };
+        let selected =
+            boundary_available_index(&filtered, false, self.editing_command_context()).unwrap_or(0);
+        self.slash_menu = Some(SlashMenuState {
+            filtered,
+            query,
+            selected,
+            trigger_range,
+            recent_count,
+            programmatic_text: None,
+            programmatic_allow_raw: false,
+            structural_revision: self.structural_context_revision,
+        });
+        self.slash_menu_scroll_handle
+            .set_offset(point(px(0.0), px(0.0)));
+    }
+
+    fn open_programmatic_command_menu(
+        &mut self,
+        commands: &[EditingCommandId],
+        include_recent: bool,
+        allow_raw_block: bool,
+        cx: &App,
+    ) {
+        if self.is_read_only()
+            || (!allow_raw_block && self.uses_raw_text_editing())
+            || self.is_table_cell()
+        {
+            return;
+        }
+        let recent = if include_recent {
+            EditingCommandHistory::recent(cx)
+        } else {
+            Default::default()
+        };
+        let recent_count = recent.len();
+        let filtered = recent
+            .iter()
+            .copied()
+            .chain(
+                commands
+                    .iter()
+                    .copied()
+                    .filter(|command| !recent.contains(command)),
+            )
+            .collect::<Vec<_>>();
+        let cursor = self.cursor_offset();
+        let selected =
+            boundary_available_index(&filtered, false, self.editing_command_context()).unwrap_or(0);
+        self.slash_menu = Some(SlashMenuState {
+            query: String::new(),
+            filtered,
+            selected,
+            trigger_range: cursor..cursor,
+            recent_count,
+            programmatic_text: Some(self.display_text().to_string()),
+            programmatic_allow_raw: allow_raw_block,
+            structural_revision: self.structural_context_revision,
+        });
+        self.slash_menu_scroll_handle
+            .set_offset(point(px(0.0), px(0.0)));
+        self.slash_menu_dismissed_query = None;
+    }
+
+    pub fn open_block_action_menu(&mut self, cx: &App) {
+        self.open_programmatic_command_menu(&BLOCK_MENU_COMMANDS, false, true, cx);
+    }
+
+    #[cfg(test)]
+    pub fn open_insert_command_menu(&mut self, cx: &App) {
+        self.open_programmatic_command_menu(&SLASH_COMMANDS, true, false, cx);
+    }
+
+    pub fn handle_slash_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        self.refresh_slash_menu(cx);
+        let context = self.editing_command_context();
+        let Some(state) = self.slash_menu.as_mut() else {
+            return false;
+        };
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.alt || modifiers.function {
+            return false;
+        }
+        let navigated = match event.keystroke.key.as_str() {
+            "up" if !state.filtered.is_empty() => {
+                state.selected =
+                    selected_available_index(&state.filtered, state.selected, -1, context)
+                        .unwrap_or(state.selected);
+                true
+            }
+            "down" if !state.filtered.is_empty() => {
+                state.selected =
+                    selected_available_index(&state.filtered, state.selected, 1, context)
+                        .unwrap_or(state.selected);
+                true
+            }
+            "home" if !state.filtered.is_empty() => {
+                state.selected = boundary_available_index(&state.filtered, false, context)
+                    .unwrap_or(state.selected);
+                true
+            }
+            "end" if !state.filtered.is_empty() => {
+                state.selected = boundary_available_index(&state.filtered, true, context)
+                    .unwrap_or(state.selected);
+                true
+            }
+            "enter" | "tab" => {
+                let command = state
+                    .filtered
+                    .get(state.selected)
+                    .copied()
+                    .filter(|command| command.is_available(context));
+                if let Some(command) = command {
+                    let trigger_range = state.trigger_range.clone();
+                    self.choose_slash_command(command, trigger_range, cx);
+                }
+                false
+            }
+            "escape" => {
+                self.slash_menu_dismissed_query = Some(state.query.clone());
+                self.slash_menu = None;
+                false
+            }
+            _ => return false,
+        };
+        if navigated && let Some(state) = self.slash_menu.as_ref() {
+            self.slash_menu_scroll_handle
+                .scroll_to_item(slash_menu_child_index(state, state.selected));
+        }
+        cx.notify();
+        true
+    }
+
+    /// GPUI may dispatch Enter as the `Newline` action before the raw key-down
+    /// listener. Keep Slash selection on the same command path in both cases.
+    pub fn commit_slash_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        self.refresh_slash_menu(cx);
+        let context = self.editing_command_context();
+        let Some((command, trigger_range)) = self.slash_menu.as_ref().and_then(|state| {
+            state
+                .filtered
+                .get(state.selected)
+                .copied()
+                .filter(|command| command.is_available(context))
+                .map(|command| (command, state.trigger_range.clone()))
+        }) else {
+            return false;
+        };
+        self.choose_slash_command(command, trigger_range, cx);
+        true
+    }
+
+    pub(super) fn choose_slash_command(
+        &mut self,
+        command: SlashCommand,
+        trigger_range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.slash_menu = None;
+        self.slash_menu_dismissed_query = None;
+        cx.emit(BlockEvent::RequestSlashCommand {
+            command,
+            trigger_range,
+        });
+        cx.notify();
+    }
+}

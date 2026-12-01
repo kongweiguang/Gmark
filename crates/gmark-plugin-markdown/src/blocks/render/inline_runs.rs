@@ -1,0 +1,346 @@
+// @author kongweiguang
+
+//! 块内纯文本、行内样式分段、行内公式与混合视觉元素渲染。
+
+use super::*;
+use crate::markdown::inline::InlineScript;
+use crate::render::block::LinkFollowCursor;
+use crate::render::latex::{inline_math_font_size, render_inline_math_svg};
+
+impl Block {
+    pub(super) fn render_text_or_mixed_inline_visuals(
+        &self,
+        theme: &Theme,
+        focused: bool,
+        is_placeholder: bool,
+        placeholder: Option<(SharedString, Option<Hsla>)>,
+        style: InlineTextStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Mixed inline visuals are display-only. Once focused, the text element
+        // takes over so caret movement, projection markers, and IME ranges stay
+        // anchored to editable text rather than rendered SVG/script offsets.
+        if focused || is_placeholder || !self.has_mixed_inline_visuals() {
+            return match placeholder {
+                Some((text, color)) => {
+                    BlockTextElement::with_placeholder(cx.entity(), is_placeholder, text, color)
+                        .into_any_element()
+                }
+                None => BlockTextElement::new(cx.entity(), is_placeholder).into_any_element(),
+            };
+        }
+
+        self.render_mixed_inline_visual_runs(
+            theme,
+            style.base_color,
+            style.font_size,
+            style.font_weight,
+            cx,
+        )
+    }
+
+    pub(super) fn render_mixed_inline_visual_runs(
+        &self,
+        theme: &Theme,
+        base_color: Hsla,
+        font_size: f32,
+        font_weight: FontWeight,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_inline_tree_runs(
+            &self.record.title,
+            theme,
+            base_color,
+            font_size,
+            font_weight,
+            cx,
+        )
+    }
+
+    pub(super) fn render_inline_tree_runs(
+        &self,
+        tree: &crate::markdown::inline::InlineTextTree,
+        theme: &Theme,
+        base_color: Hsla,
+        font_size: f32,
+        font_weight: FontWeight,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(0.0))
+            .text_size(px(font_size))
+            .line_height(rems(theme.typography.text_line_height))
+            .children(self.render_inline_tree_children(
+                tree,
+                theme,
+                base_color,
+                font_size,
+                font_weight,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn render_inline_tree_children(
+        &self,
+        tree: &crate::markdown::inline::InlineTextTree,
+        theme: &Theme,
+        base_color: Hsla,
+        font_size: f32,
+        font_weight: FontWeight,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let cache = tree.render_cache();
+        let text = cache.visible_text();
+        let mut children = Vec::new();
+        let mut cursor = 0usize;
+
+        let style = InlineTextStyle {
+            base_color,
+            font_size,
+            font_weight,
+        };
+        for span in cache.spans() {
+            if cursor < span.range.start {
+                let fallback_span = crate::markdown::inline::InlineSpan {
+                    range: cursor..span.range.start,
+                    style: crate::markdown::inline::InlineStyle::default(),
+                    html_style: None,
+                    link: None,
+                    footnote: None,
+                    math: None,
+                };
+                children.extend(self.render_inline_text_word_segments(
+                    &text[cursor..span.range.start],
+                    &fallback_span,
+                    theme,
+                    style,
+                    cx,
+                ));
+            }
+
+            let span_text = &text[span.range.clone()];
+            if let Some(math) = span.math.as_ref() {
+                children.push(
+                    self.render_inline_math_segment(math, span, theme, base_color, font_size, cx),
+                );
+            } else {
+                children.extend(
+                    self.render_inline_text_word_segments(span_text, span, theme, style, cx),
+                );
+            }
+            cursor = span.range.end;
+        }
+
+        if cursor < text.len() {
+            let fallback_span = crate::markdown::inline::InlineSpan {
+                range: cursor..text.len(),
+                style: crate::markdown::inline::InlineStyle::default(),
+                html_style: None,
+                link: None,
+                footnote: None,
+                math: None,
+            };
+            children.extend(self.render_inline_text_word_segments(
+                &text[cursor..],
+                &fallback_span,
+                theme,
+                style,
+                cx,
+            ));
+        }
+
+        children
+    }
+
+    /// Split a styled text run into wrap-friendly word segments. The mixed
+    /// inline-visual layout is a `flex_wrap` row, so a long run rendered as one
+    /// element wraps internally and claims the full row width, pushing the next
+    /// item (inline math, a script, ...) onto its own line. Emitting one element
+    /// per whitespace-delimited word lets the row break between words and keeps
+    /// adjacent visuals on the same visual line. Inline code and background
+    /// highlights stay a single element so their pill/background is continuous.
+    pub(super) fn render_inline_text_word_segments(
+        &self,
+        text: &str,
+        span: &crate::markdown::inline::InlineSpan,
+        theme: &Theme,
+        style: InlineTextStyle,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let has_background = span
+            .html_style
+            .is_some_and(|style| style.background_color.is_some());
+        let mut segments = Vec::new();
+        for word in inline_word_chunks(text, span.style.code, has_background) {
+            segments.push(self.render_inline_text_segment(word, span, theme, style, cx));
+        }
+        segments
+    }
+
+    pub(super) fn render_inline_text_segment(
+        &self,
+        text: &str,
+        span: &crate::markdown::inline::InlineSpan,
+        theme: &Theme,
+        style: InlineTextStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let InlineTextStyle {
+            base_color,
+            font_size,
+            font_weight,
+        } = style;
+        if text.is_empty() {
+            return div().into_any_element();
+        }
+
+        let mut color = if span.link.is_some() || span.footnote.is_some() {
+            theme.colors.text_link
+        } else {
+            base_color
+        };
+        if let Some(style) = span.html_style
+            && let Some(html_color) = style.color
+        {
+            color = html_css_color_to_hsla(html_color, color);
+        }
+
+        let script_offset = match span.style.script {
+            InlineScript::Normal => 0.0,
+            InlineScript::Superscript => -font_size * 0.28,
+            InlineScript::Subscript => font_size * 0.22,
+        };
+        let display_font_size = if span.style.has_script() {
+            (font_size * 0.72).max(6.0)
+        } else {
+            font_size
+        };
+
+        let mut element = div()
+            .min_w(px(0.0))
+            .text_size(px(display_font_size))
+            .line_height(rems(theme.typography.text_line_height))
+            .text_color(color)
+            .font_weight(if span.style.bold {
+                FontWeight::BOLD
+            } else {
+                font_weight
+            })
+            .child(SharedString::from(text.to_string()));
+
+        if script_offset != 0.0 {
+            element = element.relative().top(px(script_offset));
+        }
+
+        if span.style.underline || span.link.is_some() || span.footnote.is_some() {
+            element = element.underline();
+        }
+        if span.style.code {
+            element = element
+                .rounded(px(theme.dimensions.code_bg_radius))
+                .px(px(theme.dimensions.code_bg_pad_x))
+                .py(px(theme.dimensions.code_bg_pad_y))
+                .bg(theme.colors.code_bg);
+        }
+        if let Some(style) = span.html_style
+            && let Some(background) = style.background_color
+        {
+            element = element
+                .rounded(px(3.0))
+                .px(px(2.0))
+                .bg(html_css_color_to_hsla(background, color));
+        }
+
+        // This run renders as plain (non-interactive) text, so a link inside a
+        // mixed inline-visual block (alongside math or a script) would otherwise
+        // have no way to be followed. Attach the open-link handlers directly to
+        // the segment; they act only on Cmd/Ctrl+click so a plain click still
+        // falls through and focuses the block for editing. The wrapper element
+        // gates the hand cursor on that same modifier, matching the normal-text
+        // path where links render through `BlockTextElement`.
+        if let Some(link) = span.link.clone() {
+            let element = element
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(Self::on_rendered_link_mouse_down),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |block, event: &MouseUpEvent, _window, cx| {
+                        if event.modifiers.secondary() {
+                            block.open_rendered_link(&link, cx);
+                        }
+                    }),
+                );
+            return LinkFollowCursor {
+                child: element.into_any_element(),
+            }
+            .into_any_element();
+        }
+
+        element.into_any_element()
+    }
+
+    pub(super) fn render_inline_math_segment(
+        &self,
+        math: &crate::markdown::inline::InlineMath,
+        span: &crate::markdown::inline::InlineSpan,
+        theme: &Theme,
+        base_color: Hsla,
+        font_size: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut color = base_color;
+        if let Some(style) = span.html_style
+            && let Some(html_color) = style.color
+        {
+            color = html_css_color_to_hsla(html_color, color);
+        }
+        let math_size = inline_math_font_size(font_size);
+        let rendered = match render_inline_math_svg(&math.body, color, math_size) {
+            Ok(rendered) => div()
+                .flex()
+                .items_center()
+                .h(px(math_size * 1.65))
+                .child(
+                    img(rendered.path)
+                        .max_h(px(math_size * 1.65))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element(),
+            Err(_) => self.render_inline_text_segment(
+                &math.source,
+                span,
+                theme,
+                InlineTextStyle {
+                    base_color,
+                    font_size,
+                    font_weight: FontWeight::NORMAL,
+                },
+                cx,
+            ),
+        };
+        let block = cx.entity().downgrade();
+        let source = math.source.clone();
+        let range = span.range.clone();
+        div()
+            .id(ElementId::Name(
+                format!("inline-math-{}-{}", self.record.id, range.start).into(),
+            ))
+            .debug_selector(|| "inline-math-editor-target".to_owned())
+            .cursor(CursorStyle::PointingHand)
+            .on_click(move |_event, window, cx| {
+                let _ = block.update(cx, |block, _cx| {
+                    block.begin_inline_math_edit(&source, range.clone(), window);
+                });
+            })
+            .child(rendered)
+            .into_any_element()
+    }
+}

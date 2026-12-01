@@ -1,0 +1,372 @@
+// @author kongweiguang
+
+//! 按 [BlockKind] 分派渲染各类 Markdown 语义块主体内容。
+
+use super::*;
+
+/// 按块类型分派渲染主体内容所需的布局与状态参数。
+#[derive(Clone, Copy)]
+pub(super) struct BlockKindRenderArgs<'a> {
+    pub(super) focused: bool,
+    pub(super) is_placeholder: bool,
+    pub(super) showing_rendered_image: bool,
+    pub(super) block_id: &'a ElementId,
+    pub(super) padding_x: (f32, f32),
+    pub(super) rendered_frontmatter: bool,
+}
+
+impl Block {
+    pub(super) fn render_block_kind_content(
+        &mut self,
+        focused_base: Stateful<Div>,
+        args: BlockKindRenderArgs<'_>,
+        env: BlockRenderEnv<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let BlockKindRenderArgs {
+            focused,
+            is_placeholder,
+            showing_rendered_image,
+            block_id,
+            padding_x,
+            rendered_frontmatter,
+        } = args;
+        let theme = env.theme;
+        let strings = env.strings;
+        let c = &theme.colors;
+        let d = &theme.dimensions;
+        let t = &theme.typography;
+        let default_inline_style = InlineTextStyle {
+            base_color: c.text_default,
+            font_size: t.text_size,
+            font_weight: FontWeight::NORMAL,
+        };
+        match self.kind() {
+            BlockKind::Separator => focused_base
+                .debug_selector(|| "separator-shell".to_owned())
+                .py(px(d.separator_margin_y))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .debug_selector(|| "separator-surface".to_owned())
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h(px(d.separator_thickness))
+                        .bg(c.separator_color)
+                        // GPUI 对远大于元素高度的圆角会生成越界几何；分隔线只需半高圆角。
+                        .rounded(px(d.separator_thickness / 2.0)),
+                )
+                .into_any_element(),
+            BlockKind::Heading {
+                level: level @ 1..=6,
+            } => {
+                self.render_heading_content(focused_base, focused, is_placeholder, level, theme, cx)
+            }
+            BlockKind::BulletedListItem => {
+                let render_depth = self.render_depth;
+                focused_base
+                    .text_size(px(t.text_size))
+                    .text_color(c.text_default)
+                    .line_height(rems(t.text_line_height))
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(d.list_marker_gap))
+                    .children([
+                        div()
+                            .debug_selector(move || {
+                                bulleted_list_marker_slot_selector(render_depth).to_owned()
+                            })
+                            .w(px(d.list_marker_width))
+                            .h(px(t.text_size * t.text_line_height))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(bulleted_list_marker(render_depth, c.list_marker)),
+                        if self.record.resource.is_some() && (!focused || self.resource_selected) {
+                            div()
+                                .min_w(px(0.0))
+                                .flex_grow()
+                                .child(self.render_resource_content(theme, cx))
+                        } else if showing_rendered_image {
+                            let viewport_width =
+                                f32::from(window.viewport_size().width.max(px(1.0)));
+                            let resize_basis_width =
+                                effective_list_item_image_width(self, viewport_width, d);
+                            if let Some(mut runtime) = self.image_runtime().cloned() {
+                                let width_percent = self.current_image_width_percent();
+                                runtime.width_percent = width_percent;
+                                let max_width =
+                                    Length::Definite(relative(f32::from(width_percent) / 100.0));
+                                div()
+                                    .min_w(px(0.0))
+                                    .flex_grow()
+                                    .child(self.render_image_content(
+                                        runtime,
+                                        ImageBoxLayout {
+                                            max_width,
+                                            max_height: px(d.image_root_max_height),
+                                            placeholder_height: px(d.image_root_placeholder_height),
+                                            resize_basis_width,
+                                            allow_resize: true,
+                                        },
+                                        env,
+                                        cx,
+                                    ))
+                            } else {
+                                div().min_w(px(0.0)).flex_grow().child(
+                                    self.render_text_or_mixed_inline_visuals(
+                                        theme,
+                                        focused,
+                                        is_placeholder,
+                                        None,
+                                        default_inline_style,
+                                        cx,
+                                    ),
+                                )
+                            }
+                        } else {
+                            div().min_w(px(0.0)).flex_grow().child(
+                                self.render_text_or_mixed_inline_visuals(
+                                    theme,
+                                    focused,
+                                    is_placeholder,
+                                    None,
+                                    default_inline_style,
+                                    cx,
+                                ),
+                            )
+                        },
+                    ])
+                    .into_any_element()
+            }
+            BlockKind::TaskListItem { checked } => self.render_task_list_content(
+                focused_base,
+                task::TaskListRenderFlags {
+                    focused,
+                    is_placeholder,
+                    checked,
+                    showing_rendered_image,
+                },
+                env,
+                window,
+                cx,
+            ),
+            BlockKind::NumberedListItem => focused_base
+                .text_size(px(t.text_size))
+                .text_color(c.text_default)
+                .line_height(rems(t.text_line_height))
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(d.list_marker_gap))
+                .children([
+                    div()
+                        .debug_selector(|| "numbered-list-marker-slot".to_owned())
+                        .min_w(px(d.ordered_list_marker_width))
+                        .text_color(c.list_marker)
+                        .child(SharedString::from(numbered_list_marker(
+                            self.render_depth,
+                            self.list_ordinal.unwrap_or(1),
+                        ))),
+                    if self.record.resource.is_some() && (!focused || self.resource_selected) {
+                        div()
+                            .min_w(px(0.0))
+                            .flex_grow()
+                            .child(self.render_resource_content(theme, cx))
+                    } else if showing_rendered_image {
+                        let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
+                        let resize_basis_width =
+                            effective_list_item_image_width(self, viewport_width, d);
+                        if let Some(mut runtime) = self.image_runtime().cloned() {
+                            let width_percent = self.current_image_width_percent();
+                            runtime.width_percent = width_percent;
+                            let max_width =
+                                Length::Definite(relative(f32::from(width_percent) / 100.0));
+                            div()
+                                .min_w(px(0.0))
+                                .flex_grow()
+                                .child(self.render_image_content(
+                                    runtime,
+                                    ImageBoxLayout {
+                                        max_width,
+                                        max_height: px(d.image_root_max_height),
+                                        placeholder_height: px(d.image_root_placeholder_height),
+                                        resize_basis_width,
+                                        allow_resize: true,
+                                    },
+                                    env,
+                                    cx,
+                                ))
+                        } else {
+                            div().min_w(px(0.0)).flex_grow().child(
+                                self.render_text_or_mixed_inline_visuals(
+                                    theme,
+                                    focused,
+                                    is_placeholder,
+                                    None,
+                                    default_inline_style,
+                                    cx,
+                                ),
+                            )
+                        }
+                    } else {
+                        div().min_w(px(0.0)).flex_grow().child(
+                            self.render_text_or_mixed_inline_visuals(
+                                theme,
+                                focused,
+                                is_placeholder,
+                                None,
+                                default_inline_style,
+                                cx,
+                            ),
+                        )
+                    },
+                ])
+                .into_any_element(),
+            BlockKind::Quote => {
+                let content =
+                    if self.record.resource.is_some() && (!focused || self.resource_selected) {
+                        self.render_resource_content(theme, cx)
+                    } else {
+                        self.render_text_or_mixed_inline_visuals(
+                            theme,
+                            focused,
+                            is_placeholder,
+                            None,
+                            InlineTextStyle {
+                                base_color: c.text_quote,
+                                font_size: t.text_size,
+                                font_weight: FontWeight::NORMAL,
+                            },
+                            cx,
+                        )
+                    };
+                focused_base
+                    .text_size(px(t.text_size))
+                    .text_color(c.text_quote)
+                    .line_height(rems(t.text_line_height))
+                    .child(content)
+                    .into_any_element()
+            }
+            BlockKind::Callout(variant) => self.render_callout_content(
+                focused_base,
+                focused,
+                is_placeholder,
+                variant,
+                theme,
+                cx,
+            ),
+            BlockKind::FootnoteDefinition => self.render_footnote_definition_content(
+                focused_base,
+                focused,
+                is_placeholder,
+                theme,
+                strings,
+                cx,
+            ),
+            BlockKind::CodeBlock { .. } => self.render_code_block_content(
+                focused_base.w_full().min_w(px(0.0)),
+                is_placeholder,
+                theme,
+                strings,
+                window,
+                cx,
+            ),
+            BlockKind::Table => {
+                self.render_table_content(focused_base, focused, is_placeholder, env, window, cx)
+            }
+            BlockKind::HtmlBlock => {
+                self.render_html_block(focused_base, t.text_size, is_placeholder, theme, cx)
+            }
+            BlockKind::MathBlock => {
+                if !focused {
+                    self.last_layout = None;
+                    self.last_bounds = None;
+                }
+                let child = if focused {
+                    BlockTextElement::new(cx.entity(), is_placeholder).into_any_element()
+                } else {
+                    self.render_math_content(theme, cx)
+                };
+                focused_base.w_full().child(child).into_any_element()
+            }
+            BlockKind::MermaidBlock => self.render_mermaid_workbench(
+                block_id.clone(),
+                padding_x,
+                is_placeholder,
+                env,
+                window,
+                cx,
+            ),
+            BlockKind::RawMarkdown if rendered_frontmatter => {
+                let body = yaml_frontmatter_body(self.display_text()).unwrap_or_default();
+                let lines = body
+                    .split('\n')
+                    .map(|line| {
+                        div().w_full().child(SharedString::from(if line.is_empty() {
+                            " ".to_owned()
+                        } else {
+                            line.to_owned()
+                        }))
+                    })
+                    .collect::<Vec<_>>();
+                let content = div()
+                    .debug_selector(|| "yaml-frontmatter-rendered-body".to_owned())
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .children(lines);
+                let separator = div()
+                    .debug_selector(|| "yaml-frontmatter-separator".to_owned())
+                    .w_full()
+                    .mt(px(8.0))
+                    .border_b(px(1.0))
+                    .border_dashed()
+                    .border_color(c.text_placeholder.opacity(0.48));
+
+                let frontmatter_surface = div()
+                    .debug_selector(|| "yaml-frontmatter".to_owned())
+                    .w_full()
+                    .min_w(px(0.0))
+                    .px(px(d.code_block_padding_x))
+                    .py(px(d.code_block_padding_y))
+                    .flex()
+                    .flex_col()
+                    .text_size(px(t.code_size))
+                    .text_color(c.text_placeholder)
+                    .line_height(rems(t.text_line_height))
+                    .child(content)
+                    .child(separator);
+                focused_base.child(frontmatter_surface).into_any_element()
+            }
+            BlockKind::Comment => focused_base
+                .debug_selector(|| "html-comment".to_owned())
+                .text_size(px(t.code_size))
+                .text_color(c.code_syntax_comment)
+                .line_height(rems(t.text_line_height))
+                .child(BlockTextElement::new(cx.entity(), is_placeholder))
+                .into_any_element(),
+            BlockKind::Paragraph | BlockKind::RawMarkdown | BlockKind::Heading { .. } => {
+                focused_base
+                    .text_size(px(t.text_size))
+                    .text_color(c.text_default)
+                    .line_height(rems(t.text_line_height))
+                    .child(self.render_text_or_mixed_inline_visuals(
+                        theme,
+                        focused,
+                        is_placeholder,
+                        None,
+                        default_inline_style,
+                        cx,
+                    ))
+                    .into_any_element()
+            }
+        }
+    }
+}

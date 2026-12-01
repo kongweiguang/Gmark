@@ -1,0 +1,406 @@
+// @author kongweiguang
+
+use super::*;
+
+/// Whether `delimiter` requires a non-empty body. Emphasis and strikethrough
+/// markers must enclose at least one character; code spans may be empty and
+/// script markers already constrain their bodies elsewhere.
+pub(super) fn emphasis_requires_body(delimiter: Delimiter) -> bool {
+    matches!(
+        delimiter,
+        Delimiter::BoldMarkdown { .. }
+            | Delimiter::ItalicMarkdown { .. }
+            | Delimiter::StrikethroughMarkdown
+            | Delimiter::HighlightMarkdown
+            | Delimiter::BoldHtml
+            | Delimiter::ItalicHtml
+            | Delimiter::Underline
+    )
+}
+
+pub(super) fn locate_script_close(
+    tokens: &[CharToken],
+    mut cursor: usize,
+    marker: char,
+) -> Option<usize> {
+    let body_start = cursor;
+    while cursor < tokens.len() {
+        if tokens[cursor].ch == '\\'
+            && let Some(escaped_len) = escaped_sequence_token_len(tokens, cursor)
+        {
+            cursor += 1 + escaped_len;
+            continue;
+        }
+
+        let is_close = if marker == '~' {
+            is_single_tilde_delimiter(tokens, cursor)
+        } else {
+            tokens[cursor].ch == marker
+        };
+        if is_close {
+            return valid_script_body(tokens, body_start, cursor).then_some(cursor);
+        }
+
+        cursor += 1;
+    }
+
+    None
+}
+
+pub(super) fn valid_script_body(tokens: &[CharToken], start: usize, end: usize) -> bool {
+    start < end
+        && tokens[start..end]
+            .iter()
+            .all(|token| token.ch.is_ascii_alphanumeric())
+}
+
+pub(super) fn is_single_tilde_delimiter(tokens: &[CharToken], index: usize) -> bool {
+    tokens.get(index).is_some_and(|token| token.ch == '~')
+        && index
+            .checked_sub(1)
+            .and_then(|prev| tokens.get(prev))
+            .is_none_or(|token| token.ch != '~')
+        && tokens.get(index + 1).is_none_or(|token| token.ch != '~')
+}
+
+pub(super) fn is_double_equals_delimiter(tokens: &[CharToken], index: usize) -> bool {
+    matches_sequence(tokens, index, "==")
+        && index
+            .checked_sub(1)
+            .and_then(|previous| tokens.get(previous))
+            .is_none_or(|token| token.ch != '=')
+        && tokens.get(index + 2).is_none_or(|token| token.ch != '=')
+}
+
+pub(super) fn matches_sequence(tokens: &[CharToken], index: usize, sequence: &str) -> bool {
+    sequence
+        .chars()
+        .enumerate()
+        .all(|(offset, ch)| tokens.get(index + offset).is_some_and(|t| t.ch == ch))
+}
+
+pub(super) fn escaped_sequence_token_len(tokens: &[CharToken], index: usize) -> Option<usize> {
+    let next_index = index + 1;
+    if next_index >= tokens.len() {
+        return None;
+    }
+
+    if matches_sequence(tokens, next_index, "</strong>") {
+        Some(9)
+    } else if matches_sequence(tokens, next_index, "<strong>") {
+        Some(8)
+    } else if matches_sequence(tokens, next_index, "</em>") {
+        Some(5)
+    } else if matches_sequence(tokens, next_index, "<em>")
+        || matches_sequence(tokens, next_index, "</u>")
+    {
+        Some(4)
+    } else if matches_sequence(tokens, next_index, "<u>") {
+        Some(3)
+    } else if matches_sequence(tokens, next_index, "\\")
+        || matches_sequence(tokens, next_index, "*")
+        || matches_sequence(tokens, next_index, "_")
+        || matches_sequence(tokens, next_index, "~")
+        || matches_sequence(tokens, next_index, "[")
+        || matches_sequence(tokens, next_index, "]")
+        || matches_sequence(tokens, next_index, "`")
+        || matches_sequence(tokens, next_index, "^")
+        || matches_sequence(tokens, next_index, "=")
+    {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownOffsetMap {
+    let mut escaped = String::new();
+    let mut visible_to_markdown = vec![0; text.len() + 1];
+    let mut markdown_to_visible = vec![0];
+    let mut index = 0;
+
+    while index < text.len() {
+        visible_to_markdown[index] = escaped.len();
+        if text[index..].starts_with("</strong>") {
+            let start = escaped.len();
+            escaped.push('\\');
+            escaped.push_str("</strong>");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 9;
+            continue;
+        }
+
+        if text[index..].starts_with("<strong>") {
+            let start = escaped.len();
+            escaped.push('\\');
+            escaped.push_str("<strong>");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 8;
+            continue;
+        }
+
+        if text[index..].starts_with("</em>") {
+            let start = escaped.len();
+            escaped.push('\\');
+            escaped.push_str("</em>");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 5;
+            continue;
+        }
+
+        if text[index..].starts_with("<em>") {
+            let start = escaped.len();
+            escaped.push('\\');
+            escaped.push_str("<em>");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 4;
+            continue;
+        }
+
+        if text[index..].starts_with("</u>") {
+            let start = escaped.len();
+            escaped.push('\\');
+            escaped.push_str("</u>");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 4;
+            continue;
+        }
+
+        if text[index..].starts_with("<u>") {
+            let start = escaped.len();
+            escaped.push('\\');
+            escaped.push_str("<u>");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 3;
+            continue;
+        }
+
+        if text[index..].starts_with('\\') {
+            let start = escaped.len();
+            escaped.push_str("\\\\");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 1;
+            continue;
+        }
+
+        if text[index..].starts_with('*') {
+            let start = escaped.len();
+            escaped.push_str("\\*");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 1;
+            continue;
+        }
+
+        if text[index..].starts_with('_') {
+            let start = escaped.len();
+            escaped.push_str("\\_");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 1;
+            continue;
+        }
+
+        if text[index..].starts_with('~') {
+            let start = escaped.len();
+            escaped.push_str("\\~");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 1;
+            continue;
+        }
+
+        if text[index..].starts_with('^') {
+            let start = escaped.len();
+            escaped.push_str("\\^");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 1;
+            continue;
+        }
+
+        if text[index..].starts_with('`') {
+            let start = escaped.len();
+            escaped.push_str("\\`");
+            markdown_to_visible.resize(escaped.len() + 1, index);
+            for local in 0..=escaped.len() - start {
+                markdown_to_visible[start + local] = index;
+            }
+            index += 1;
+            continue;
+        }
+
+        let Some(ch) = text[index..].chars().next() else {
+            break;
+        };
+        let start = escaped.len();
+        escaped.push(ch);
+        markdown_to_visible.resize(escaped.len() + 1, index);
+        for local in 0..=escaped.len() - start {
+            markdown_to_visible[start + local] = index;
+        }
+        index += ch.len_utf8();
+    }
+    visible_to_markdown[text.len()] = escaped.len();
+    markdown_to_visible[escaped.len()] = text.len();
+
+    InlineMarkdownOffsetMap {
+        markdown: escaped,
+        visible_to_markdown,
+        markdown_to_visible,
+    }
+}
+
+pub(super) fn escape_code_span_text_with_offset_map(text: &str) -> InlineMarkdownOffsetMap {
+    let needs_padding = !text.is_empty()
+        && !text.chars().all(|ch| ch == ' ')
+        && (text.starts_with([' ', '`']) || text.ends_with([' ', '`']));
+    let leading_padding = usize::from(needs_padding);
+
+    let mut markdown = String::new();
+    if needs_padding {
+        markdown.push(' ');
+    }
+    markdown.push_str(text);
+    if needs_padding {
+        markdown.push(' ');
+    }
+
+    let mut visible_to_markdown = vec![0; text.len() + 1];
+    for (visible, markdown_offset) in visible_to_markdown.iter_mut().enumerate() {
+        *markdown_offset = leading_padding + visible;
+    }
+
+    let content_start = leading_padding;
+    let content_end = leading_padding + text.len();
+    let mut markdown_to_visible = vec![0; markdown.len() + 1];
+    for (markdown_offset, visible) in markdown_to_visible.iter_mut().enumerate() {
+        *visible = if markdown_offset <= content_start {
+            0
+        } else if markdown_offset >= content_end {
+            text.len()
+        } else {
+            markdown_offset - content_start
+        };
+    }
+
+    InlineMarkdownOffsetMap {
+        markdown,
+        visible_to_markdown,
+        markdown_to_visible,
+    }
+}
+
+/// Viterbi-like DP that picks the optimal delimiter stack for each fragment.
+///
+/// Each fragment's style can be expressed with either Markdown or HTML
+/// delimiters.  We minimize the total number of delimiter characters written
+/// plus a penalty for HTML variants.  A large penalty is added when a
+/// transition would produce 4+ consecutive `*` characters (Markdown ambiguity).
+pub(super) fn choose_fragment_stacks(fragments: &[InlineFragment]) -> Vec<Vec<Delimiter>> {
+    // Enumerate the 1-2 possible delimiter stacks for each fragment's style.
+    let variants = fragments
+        .iter()
+        .enumerate()
+        .map(|(index, fragment)| {
+            stack_variants(
+                fragment,
+                index.checked_sub(1).and_then(|i| fragments.get(i)),
+            )
+        })
+        .collect::<Vec<_>>();
+
+    // DP table: costs[fragment_index][choice_index]
+    let mut costs: Vec<Vec<usize>> = variants
+        .iter()
+        .map(|choices| vec![usize::MAX; choices.len()])
+        .collect();
+    let mut previous_choice: Vec<Vec<Option<usize>>> = variants
+        .iter()
+        .map(|choices| vec![None; choices.len()])
+        .collect();
+
+    // Initial fragment: cost from empty stack to each variant.
+    for (choice_index, stack) in variants[0].iter().enumerate() {
+        costs[0][choice_index] = stack_transition_cost(&[], stack) + stack_variant_penalty(stack);
+    }
+
+    // Forward pass: compute minimum cost for each fragment's choices.
+    for fragment_index in 1..variants.len() {
+        for (choice_index, stack) in variants[fragment_index].iter().enumerate() {
+            for (prev_index, prev_stack) in variants[fragment_index - 1].iter().enumerate() {
+                let prev_cost = costs[fragment_index - 1][prev_index];
+                if prev_cost == usize::MAX {
+                    continue;
+                }
+
+                let cost = prev_cost
+                    + stack_transition_cost(prev_stack, stack)
+                    + stack_variant_penalty(stack);
+                if cost < costs[fragment_index][choice_index] {
+                    costs[fragment_index][choice_index] = cost;
+                    previous_choice[fragment_index][choice_index] = Some(prev_index);
+                }
+            }
+        }
+    }
+
+    // Backtrack: choose the best final stack and trace back through the DP.
+    let last_fragment_index = variants.len() - 1;
+    let (mut best_choice, _) = variants[last_fragment_index]
+        .iter()
+        .enumerate()
+        .map(|(choice_index, stack)| {
+            (
+                choice_index,
+                costs[last_fragment_index][choice_index] + stack_transition_cost(stack, &[]),
+            )
+        })
+        .min_by(|(left_index, left_cost), (right_index, right_cost)| {
+            left_cost.cmp(right_cost).then_with(|| {
+                stack_preference_key(&variants[last_fragment_index][*left_index]).cmp(
+                    &stack_preference_key(&variants[last_fragment_index][*right_index]),
+                )
+            })
+        })
+        .unwrap_or((0, 0));
+
+    let mut chosen = vec![Vec::new(); variants.len()];
+    for fragment_index in (0..variants.len()).rev() {
+        chosen[fragment_index] = variants[fragment_index][best_choice].clone();
+        if let Some(prev_index) = previous_choice[fragment_index][best_choice] {
+            best_choice = prev_index;
+        }
+    }
+
+    chosen
+}
