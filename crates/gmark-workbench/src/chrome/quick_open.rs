@@ -137,6 +137,10 @@ impl QuickOpenView {
             )
         });
         let input_sub = cx.subscribe_in(&input, window, Self::on_input_event);
+        let mut subscriptions = vec![input_sub];
+        if let Some(wb) = workbench.upgrade() {
+            subscriptions.push(cx.observe(&wb, Self::sync_open_state_from_workbench));
+        }
         Self {
             workbench,
             input,
@@ -147,7 +151,7 @@ impl QuickOpenView {
             open: false,
             restore_focus: None,
             on_open_file: None,
-            _subscriptions: vec![input_sub],
+            _subscriptions: subscriptions,
         }
     }
 
@@ -245,22 +249,56 @@ impl QuickOpenView {
     }
 
     /// 关闭 QuickOpen 并恢复进入前的焦点句柄。
+    ///
+    /// 仅当 `OverlayStack` 当前无模态弹窗且顶层瞬态仍属于 QuickOpen 自身时才向 `Workbench`
+    /// 发起关闭并恢复焦点，绝不误关其他同行浮层或活跃模态弹窗。
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.open {
+        let owns_overlay = self.owns_active_overlay(cx);
+        if !self.open && !owns_overlay {
             return false;
         }
         self.open = false;
         let fallback_focus = self.restore_focus.take();
-        let _ = self.workbench.update(cx, |wb, cx| {
-            let _ = wb.dismiss_escape(window, cx);
-        });
-        if let Some(handle) = fallback_focus
-            && !handle.is_focused(window)
-        {
-            window.focus(&handle);
+        if owns_overlay {
+            let _ = self.workbench.update(cx, |wb, cx| {
+                let _ = wb.dismiss_escape(window, cx);
+            });
+            if let Some(handle) = fallback_focus
+                && !handle.is_focused(window)
+            {
+                window.focus(&handle);
+            }
         }
         cx.notify();
-        true
+        owns_overlay
+    }
+
+    pub(super) fn owns_active_overlay(&self, cx: &App) -> bool {
+        self.workbench.upgrade().is_some_and(|wb| {
+            let overlays = wb.read(cx).overlays();
+            overlays.modal().is_none()
+                && matches!(
+                    overlays.transient(),
+                    Some(TransientOverlayState::QuickOpen(_))
+                )
+        })
+    }
+
+    fn sync_open_state_from_workbench(&mut self, wb: Entity<Workbench>, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let overlays = wb.read(cx).overlays();
+        let still_owner = overlays.modal().is_none()
+            && matches!(
+                overlays.transient(),
+                Some(TransientOverlayState::QuickOpen(_))
+            );
+        if !still_owner {
+            self.open = false;
+            self.restore_focus = None;
+            cx.notify();
+        }
     }
 
     /// 提交当前选中候选文件：关闭浮层并通过统一打开回调触发 `OpenRouter` 路径。

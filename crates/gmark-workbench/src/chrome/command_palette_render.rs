@@ -56,7 +56,7 @@ pub fn command_palette_surface_style(
 
 impl Render for CommandPaletteView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
+        if !self.open || !self.owns_active_overlay(cx) {
             return div().id("wb-command-palette-hidden").into_any_element();
         }
 

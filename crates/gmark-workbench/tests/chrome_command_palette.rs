@@ -13,10 +13,10 @@ use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_ui::theme::ThemeManager;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, ModalDialogState, PaneSplitDirection,
-    UnsavedChangesModal, Workbench,
+    TransientOverlayState, UnsavedChangesModal, Workbench,
     chrome::{
-        CommandPaletteExecution, CommandPaletteView, ShellChromeAction,
-        command_palette_surface_style,
+        CommandPaletteExecution, CommandPaletteView, QuickOpenCandidate, QuickOpenView,
+        ShellChromeAction, command_palette_surface_style,
     },
 };
 use gpui::{AppContext, Focusable, TestAppContext};
@@ -321,4 +321,139 @@ fn command_palette_respects_modal_exclusivity_and_high_contrast_material(cx: &mu
         assert!(rendered_palette.update(cx, |view, cx| view.open(window, cx)));
     });
     palette_visual_cx.run_until_parked();
+}
+
+#[gpui::test]
+fn command_palette_and_quick_open_sync_with_overlay_stack_and_never_dismiss_modal(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+
+    let (palette, quick_open) = visual_cx.update(|window, cx| {
+        let doc = MockDocData::new("sync.md", "# Sync", None, true);
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            doc,
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(item.into_any(), cx)
+                .expect("open item");
+        });
+        let palette = cx.new(|cx| CommandPaletteView::new(workbench.downgrade(), window, cx));
+        let quick_open = cx.new(|cx| QuickOpenView::new(workbench.downgrade(), window, cx));
+        (palette, quick_open)
+    });
+
+    // (a) 命令面板打开期间被 QuickOpen 替换 -> 自动关闭互斥，且再调旧面板 close() 不误关 QuickOpen。
+    visual_cx.update(|window, cx| {
+        assert!(palette.update(cx, |view, cx| view.open(window, cx)));
+        assert!(palette.read(cx).is_open());
+
+        let opened_qo = quick_open.update(cx, |view, cx| {
+            view.open_with_candidates(
+                vec![QuickOpenCandidate::from_path("sync.md".into(), None)],
+                window,
+                cx,
+            )
+        });
+        assert!(opened_qo);
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        assert!(
+            !palette.read(cx).is_open(),
+            "opening QuickOpen must automatically clear CommandPaletteView::is_open()"
+        );
+        assert!(quick_open.read(cx).is_open());
+        assert!(!palette.update(cx, |view, cx| view.close(window, cx)));
+        assert!(
+            matches!(
+                workbench.read(cx).overlays().transient(),
+                Some(TransientOverlayState::QuickOpen(_))
+            ),
+            "closing stale CommandPaletteView must not dismiss active QuickOpen overlay"
+        );
+        assert!(quick_open.read(cx).is_open());
+
+        // (b) 打开命令面板后被外部 dismiss_on_blur 收起 -> is_open() 立即变 false。
+        assert!(palette.update(cx, |view, cx| view.open(window, cx)));
+        assert!(palette.read(cx).is_open());
+        workbench.update(cx, |wb, cx| {
+            assert!(wb.dismiss_on_blur(cx));
+        });
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        assert!(
+            !palette.read(cx).is_open(),
+            "dismiss_on_blur must immediately synchronize CommandPaletteView::is_open() to false"
+        );
+        assert!(!quick_open.read(cx).is_open());
+
+        // (c) 命令面板打开期间被 wb.open_modal 抢占 -> is_open() 变 false，且调用 close() 不误关活跃模态弹窗。
+        assert!(palette.update(cx, |view, cx| view.open(window, cx)));
+        assert!(palette.read(cx).is_open());
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::UnsavedChanges(UnsavedChangesModal {
+                    scope: CloseTargetScope::Window,
+                    target_pane_tab: None,
+                    dirty_count: 1,
+                    summary: "Save changes?".into(),
+                }),
+                cx,
+            );
+        });
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        assert!(
+            !palette.read(cx).is_open(),
+            "open_modal must synchronize CommandPaletteView::is_open() to false"
+        );
+        assert!(!palette.update(cx, |view, cx| view.close(window, cx)));
+        assert!(!quick_open.update(cx, |view, cx| view.close(window, cx)));
+        assert!(
+            workbench.read(cx).overlays().has_modal(),
+            "closing CommandPaletteView/QuickOpenView after open_modal must never dismiss active modal"
+        );
+
+        // 关闭模态后，对 QuickOpen 同样验证被 open_modal 外部收起时不误关模态。
+        workbench.update(cx, |wb, cx| {
+            let _ = wb.dismiss_escape(window, cx);
+        });
+        assert!(quick_open.update(cx, |view, cx| {
+            view.open_with_candidates(
+                vec![QuickOpenCandidate::from_path("sync.md".into(), None)],
+                window,
+                cx,
+            )
+        }));
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::UnsavedChanges(UnsavedChangesModal {
+                    scope: CloseTargetScope::Window,
+                    target_pane_tab: None,
+                    dirty_count: 1,
+                    summary: "Save changes?".into(),
+                }),
+                cx,
+            );
+        });
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        assert!(!quick_open.read(cx).is_open());
+        assert!(!quick_open.update(cx, |view, cx| view.close(window, cx)));
+        assert!(workbench.read(cx).overlays().has_modal());
+    });
 }

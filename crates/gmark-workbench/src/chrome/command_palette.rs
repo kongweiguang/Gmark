@@ -95,6 +95,10 @@ impl CommandPaletteView {
             )
         });
         let input_sub = cx.subscribe_in(&input, window, Self::on_input_event);
+        let mut subscriptions = vec![input_sub];
+        if let Some(wb) = workbench.upgrade() {
+            subscriptions.push(cx.observe(&wb, Self::sync_open_state_from_workbench));
+        }
         let focus_handle = cx.focus_handle();
         let resolved = resolve_palette_commands(&catalog, DocumentCapabilities::default());
         let filtered = filter_resolved_commands(&resolved, "");
@@ -110,7 +114,7 @@ impl CommandPaletteView {
             open: false,
             restore_focus: None,
             on_shell_action: None,
-            _subscriptions: vec![input_sub],
+            _subscriptions: subscriptions,
         }
     }
 
@@ -245,22 +249,56 @@ impl CommandPaletteView {
     }
 
     /// 关闭命令面板并把键盘焦点准确恢复到进入前的 `focused_item.focus_handle(cx)`。
+    ///
+    /// 仅当 `OverlayStack` 当前无模态弹窗且顶层瞬态仍属于命令面板自身时才向 `Workbench`
+    /// 发起关闭并恢复焦点，绝不误关其他同行浮层或活跃模态弹窗。
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.open {
+        let owns_overlay = self.owns_active_overlay(cx);
+        if !self.open && !owns_overlay {
             return false;
         }
         self.open = false;
         let fallback_focus = self.restore_focus.take();
-        let _ = self.workbench.update(cx, |wb, cx| {
-            let _ = wb.dismiss_escape(window, cx);
-        });
-        if let Some(handle) = fallback_focus
-            && !handle.is_focused(window)
-        {
-            window.focus(&handle);
+        if owns_overlay {
+            let _ = self.workbench.update(cx, |wb, cx| {
+                let _ = wb.dismiss_escape(window, cx);
+            });
+            if let Some(handle) = fallback_focus
+                && !handle.is_focused(window)
+            {
+                window.focus(&handle);
+            }
         }
         cx.notify();
-        true
+        owns_overlay
+    }
+
+    pub(super) fn owns_active_overlay(&self, cx: &App) -> bool {
+        self.workbench.upgrade().is_some_and(|wb| {
+            let overlays = wb.read(cx).overlays();
+            overlays.modal().is_none()
+                && matches!(
+                    overlays.transient(),
+                    Some(TransientOverlayState::CommandPalette(_))
+                )
+        })
+    }
+
+    fn sync_open_state_from_workbench(&mut self, wb: Entity<Workbench>, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let overlays = wb.read(cx).overlays();
+        let still_owner = overlays.modal().is_none()
+            && matches!(
+                overlays.transient(),
+                Some(TransientOverlayState::CommandPalette(_))
+            );
+        if !still_owner {
+            self.open = false;
+            self.restore_focus = None;
+            cx.notify();
+        }
     }
 
     /// 执行当前选中命令：禁用项直接拒绝；可用项先关闭并恢复焦点，再经 `Workbench` 派发。
