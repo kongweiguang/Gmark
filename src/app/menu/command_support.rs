@@ -54,7 +54,7 @@ pub(super) fn toggle_document_sidebar_for_window(window_id: WindowId, cx: &mut A
     }
 }
 
-pub(super) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
+pub(crate) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
     let prompt_title = cx
         .global::<I18nManager>()
         .strings()
@@ -85,10 +85,13 @@ pub(super) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
 }
 
 pub(super) fn show_about_dialog_on_active_workbench(cx: &mut App) {
-    let title = cx.global::<I18nManager>().strings().menu_about.clone();
+    let strings = cx.global::<I18nManager>().strings().clone();
+    let title = strings.help_about_title.clone();
     let body = format!(
-        "Gmark {}\nBlock-based Markdown & multi-format desktop workbench built with GPUI.",
-        env!("CARGO_PKG_VERSION")
+        "GMark {}\n{}\n\n{}",
+        env!("CARGO_PKG_VERSION"),
+        strings.shell.about_tagline,
+        strings.help_about_message,
     );
     let _ = with_active_workbench(cx, move |wb, _window, cx| {
         wb.open_modal(

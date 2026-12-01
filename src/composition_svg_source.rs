@@ -25,10 +25,11 @@ use gmark_plugin_source::{
     SourceOpenOptions, SourcePaneItemHandle, SourcePluginFactory, SourceSurfaceView,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
+use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, OutlineContribution, PaneItemEventSink, PaneItemHandle,
-    PaneItemId, PreparedSave, SaveMode, StatusBarContribution, ToolbarContribution,
+    DocumentCommand, DocumentOpenRequest, NoticeLevel, OutlineContribution, PaneItemEventSink,
+    PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution, ToolbarContribution,
     ToolbarItemContribution, Workbench,
 };
 use gpui::*;
@@ -114,12 +115,30 @@ impl SvgSwitchContext {
 
         // 在旧 `SvgPreviewView` 仍持有租约时创建源码视图，确保 `DocumentService` 命中 Reused 共享同一控制器。
         let source_factory = SourcePluginFactory::new(self.source_open_options());
-        let Ok(source_handle) = source_factory.create_source_handle(open, cx) else {
-            return;
+        let source_handle = match source_factory.create_source_handle(open, cx) {
+            Ok(handle) => handle,
+            Err(error) => {
+                eprintln!("failed to create SVG source view: {error:#}");
+                let msg = cx
+                    .try_global::<I18nManager>()
+                    .map(|m| m.strings().shell.svg_switch_to_source_failed.clone())
+                    .unwrap_or_else(|| I18nStrings::en_us().shell.svg_switch_to_source_failed)
+                    .replace("{error}", &error.to_string());
+                wb.update(cx, |this, cx| this.show_notice(NoticeLevel::Error, msg, cx));
+                return;
+            }
         };
         let wrapped = self.wrap_svg_source_handle(source_handle, Some(request.view_state), cx);
         wb.update(cx, |this, cx| {
-            let _ = this.replace_tab_item(pane_id, tab_id, wrapped, window, cx);
+            if let Err(error) = this.replace_tab_item(pane_id, tab_id, wrapped, window, cx) {
+                eprintln!("failed to replace SVG tab with source view: {error:#}");
+                let msg = cx
+                    .try_global::<I18nManager>()
+                    .map(|m| m.strings().shell.svg_switch_to_source_failed.clone())
+                    .unwrap_or_else(|| I18nStrings::en_us().shell.svg_switch_to_source_failed)
+                    .replace("{error}", &error.to_string());
+                this.show_notice(NoticeLevel::Error, msg, cx);
+            }
         });
     }
 
@@ -181,7 +200,15 @@ impl SvgSwitchContext {
 
         let preview_item = MediaPaneItemHandle::svg(item_id, preview_entity).into_any_item();
         wb.update(cx, |this, cx| {
-            let _ = this.replace_tab_item(pane_id, tab_id, preview_item, window, cx);
+            if let Err(error) = this.replace_tab_item(pane_id, tab_id, preview_item, window, cx) {
+                eprintln!("failed to replace SVG source tab with preview view: {error:#}");
+                let msg = cx
+                    .try_global::<I18nManager>()
+                    .map(|m| m.strings().shell.svg_switch_to_preview_failed.clone())
+                    .unwrap_or_else(|| I18nStrings::en_us().shell.svg_switch_to_preview_failed)
+                    .replace("{error}", &error.to_string());
+                this.show_notice(NoticeLevel::Error, msg, cx);
+            }
         });
     }
 
@@ -370,9 +397,13 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
     fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
         let mut contribution = self.inner.toolbar_contribution(cx);
         if !self.inner.surface().read(cx).is_paged() {
+            let label = cx
+                .try_global::<I18nManager>()
+                .map(|m| m.strings().status_bar_mode_preview.clone())
+                .unwrap_or_else(|| I18nStrings::en_us().status_bar_mode_preview);
             contribution.items.push(ToolbarItemContribution {
                 id: "svg-switch-preview".into(),
-                label: "Preview".into(),
+                label: label.into(),
                 icon: Some(PREVIEW_ICON.into()),
                 command: DocumentCommand::SetViewMode("preview".to_owned()),
                 active: false,

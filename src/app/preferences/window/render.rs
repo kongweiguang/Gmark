@@ -24,7 +24,7 @@ impl Render for PreferencesWindow {
         let clear_search_tooltip: SharedString = strings.ui_clear_search.clone().into();
         let search_results = self.preference_search_results(&strings, cx);
         let window_title =
-            SharedString::from(format!("Gmark - {}", strings.preferences_window_title));
+            SharedString::from(format!("GMark - {}", strings.preferences_window_title));
         window.set_window_title(window_title.as_ref());
         let titlebar_height = custom_titlebar_height(window, d);
         let cancel_focus_handle = self.action_focus_handles[0].clone();
