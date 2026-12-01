@@ -1,0 +1,348 @@
+// @author kongweiguang
+
+//! Source-line layout caching, line-number gutter metrics, and zero-reshape syntax recoloring.
+
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use gpui::{
+    DecorationRun, Font, Hsla, Pixels, SharedString, Size, UnderlineStyle, WrappedLine, px,
+};
+
+use crate::code_highlight::{CodeHighlightResult, code_highlight_color};
+use crate::theme::Theme;
+
+const SOURCE_LINE_NUMBER_MIN_DIGITS: usize = 2;
+const SOURCE_LINE_NUMBER_GAP: f32 = 12.0;
+const SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO: f32 = 0.62;
+
+/// Cancellation owner tied to a source view's lifetime; dropping stops in-flight syntax parses.
+pub struct HighlightCancellation(pub Arc<AtomicUsize>);
+
+impl HighlightCancellation {
+    /// Creates a live cancellation handle backed by a fresh zeroed flag.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Arc::new(AtomicUsize::new(0)))
+    }
+
+    /// Returns a shared flag clone that background syntax tasks can poll.
+    #[must_use]
+    pub fn flag(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.0)
+    }
+
+    /// Signals cancellation immediately without waiting for `Drop`.
+    pub fn cancel(&self) {
+        self.0.store(1, Ordering::Relaxed);
+    }
+}
+
+impl Default for HighlightCancellation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for HighlightCancellation {
+    /// Marks the cancellation flag when the owning surface is replaced or unmounted.
+    fn drop(&mut self) {
+        self.0.store(1, Ordering::Relaxed);
+    }
+}
+
+/// Stable document-side layout identity for bounded or virtualized source rows.
+///
+/// Dynamic font, theme, scale, and wrap width are merged into [`SourceLayoutCacheKey`] at shape time;
+/// keeping document invariants explicit prevents reusing stale rows across revision resets or horizontal shifts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceLayoutIdentity {
+    /// Monotonic document-open epoch distinguishing reopened files at the same path.
+    pub document_epoch: u64,
+    /// Shared document revision at which the row snapshot was read.
+    pub document_revision: u64,
+    /// Byte range inside the underlying document covered by this row slice.
+    pub source_range: Range<u64>,
+    /// Leading byte column offset for horizontally windowed long lines.
+    pub column_window_start: u64,
+    /// Whether explicit line-ending glyphs are rendered on this row.
+    pub show_line_endings: bool,
+}
+
+/// Cache key for shaped source text that compares immutable text by pointer identity.
+///
+/// Holding a cloned [`SharedString`] keeps the allocation alive so pointer equality guarantees
+/// identical text contents without O(N) string comparisons on large documents.
+#[derive(Clone, Debug)]
+pub struct SourceLayoutCacheKey {
+    pub identity: Option<SourceLayoutIdentity>,
+    pub text: SharedString,
+    pub syntax_generation: u64,
+    pub marked_range: Option<Range<usize>>,
+    pub theme_identity: usize,
+    pub text_color: Hsla,
+    pub font: Font,
+    pub font_size_bits: u32,
+    pub line_height_bits: u32,
+    pub scale_bits: u32,
+    pub wrap_width_bits: Option<u32>,
+    pub soft_wrap: bool,
+}
+
+impl PartialEq for SourceLayoutCacheKey {
+    /// Compares pointer-backed text identity plus shaping style and wrap width.
+    fn eq(&self, other: &Self) -> bool {
+        self.same_text_style(other) && self.wrap_width_bits == other.wrap_width_bits
+    }
+}
+
+impl SourceLayoutCacheKey {
+    /// Returns `true` when both keys reference the exact same immutable text buffer and style parameters.
+    #[must_use]
+    pub fn same_text_style(&self, other: &Self) -> bool {
+        std::ptr::eq(self.text.as_ref(), other.text.as_ref()) && self.same_style(other)
+    }
+
+    /// Returns `true` when shaping environment parameters match even if the text buffer changed.
+    #[must_use]
+    pub fn same_style(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.syntax_generation == other.syntax_generation
+            && self.marked_range == other.marked_range
+            && self.theme_identity == other.theme_identity
+            && self.text_color == other.text_color
+            && self.font == other.font
+            && self.font_size_bits == other.font_size_bits
+            && self.line_height_bits == other.line_height_bits
+            && self.scale_bits == other.scale_bits
+            && self.soft_wrap == other.soft_wrap
+    }
+}
+
+/// Cached layout measurement pairing a [`SourceLayoutCacheKey`] with its shaped [`WrappedLine`] list.
+#[derive(Clone)]
+pub struct SourceLayoutMeasurement {
+    pub key: SourceLayoutCacheKey,
+    pub size: Size<Pixels>,
+    pub lines: Arc<Vec<WrappedLine>>,
+}
+
+/// Key guarding cached syntax-decorated [`WrappedLine`] snapshots produced via `with_decoration_runs`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceDecorationCacheKey {
+    /// Text pointer identity ensuring decorated runs match the shaped base line.
+    pub text: SharedString,
+    /// Byte start of this hard line inside the owning buffer.
+    pub byte_start: usize,
+    /// Monotonic generation bumped whenever syntax highlights change.
+    pub syntax_generation: u64,
+    /// Active theme pointer identity.
+    pub theme_identity: usize,
+    /// Base foreground color for unhighlighted segments.
+    pub base_color: Hsla,
+    /// Active IME marked range, if any.
+    pub marked_range: Option<Range<usize>>,
+    /// Underline thickness bits in pixels.
+    pub underline_thickness_bits: u32,
+}
+
+impl SourceDecorationCacheKey {
+    /// Compares decoration inputs by text pointer identity so unchanged paints avoid rebuilding runs.
+    #[must_use]
+    pub fn matches(&self, other: &Self) -> bool {
+        std::ptr::eq(self.text.as_ref(), other.text.as_ref())
+            && self.byte_start == other.byte_start
+            && self.syntax_generation == other.syntax_generation
+            && self.theme_identity == other.theme_identity
+            && self.base_color == other.base_color
+            && self.marked_range == other.marked_range
+            && self.underline_thickness_bits == other.underline_thickness_bits
+    }
+}
+
+/// Caches syntax-recolored [`WrappedLine`] copies so paint passes reuse `with_decoration_runs` output
+/// without re-shaping or re-wrapping glyphs.
+#[derive(Clone, Default)]
+pub struct SourceLineDecorationCache {
+    entries: Vec<(SourceDecorationCacheKey, WrappedLine)>,
+    recolor_count: u64,
+}
+
+impl SourceLineDecorationCache {
+    /// Creates an empty decoration cache.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the number of times `WrappedLine::with_decoration_runs` had to be computed.
+    #[must_use]
+    pub fn recolor_count(&self) -> u64 {
+        self.recolor_count
+    }
+
+    /// Clears all cached decorated lines (for example when syntax highlighting is removed).
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Returns a cached decorated [`WrappedLine`] when inputs match, otherwise recolors `line`
+    /// in place via [`WrappedLine::with_decoration_runs`] without re-shaping.
+    pub fn get_or_decorate(
+        &mut self,
+        key: SourceDecorationCacheKey,
+        line: &WrappedLine,
+        highlight: &CodeHighlightResult,
+        map_range: impl Fn(Range<usize>) -> Range<usize>,
+        theme: &Theme,
+    ) -> Option<WrappedLine> {
+        if let Some((_, cached)) = self
+            .entries
+            .iter()
+            .find(|(entry_key, _)| entry_key.matches(&key))
+        {
+            return Some(cached.clone());
+        }
+
+        let decorated = decorate_source_line(
+            line,
+            key.byte_start,
+            highlight,
+            map_range,
+            key.base_color,
+            theme,
+            key.marked_range.as_ref(),
+        )?;
+        self.recolor_count = self.recolor_count.saturating_add(1);
+        if self.entries.len() >= 16 {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, decorated.clone()));
+        Some(decorated)
+    }
+}
+
+/// Computes the digit-column width reserved for the maximum line number in a source document.
+#[must_use]
+pub fn source_line_number_digits_width(line_count: usize, font_size: Pixels) -> Pixels {
+    let digits = (line_count.max(1).ilog10() as usize + 1).max(SOURCE_LINE_NUMBER_MIN_DIGITS);
+    px(digits as f32 * f32::from(font_size) * SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO)
+}
+
+/// Computes the full line-number gutter width including the gap between digits and source text.
+#[must_use]
+pub fn source_line_number_gutter_width(line_count: usize, font_size: Pixels) -> Pixels {
+    source_line_number_digits_width(line_count, font_size) + px(SOURCE_LINE_NUMBER_GAP)
+}
+
+/// Returns the fixed pixel gap separating line numbers from the source text column.
+#[must_use]
+pub fn source_line_number_gap() -> Pixels {
+    px(SOURCE_LINE_NUMBER_GAP)
+}
+
+/// Returns the platform-appropriate monospace font family shared by source views and monospace inputs.
+#[must_use]
+pub const fn source_monospace_font_family() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "Consolas"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "Menlo"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        "monospace"
+    }
+}
+
+/// Builds complete UTF-8 byte-ordered [`DecorationRun`]s covering `line_range` for syntax and IME underline.
+#[must_use]
+pub fn source_line_decorations(
+    line_range: Range<usize>,
+    spans: &[(Range<usize>, Hsla)],
+    base: Hsla,
+    marked_range: Option<&Range<usize>>,
+    underline_thickness: Pixels,
+) -> Vec<DecorationRun> {
+    let mut runs = Vec::with_capacity(spans.len().saturating_mul(2).saturating_add(2));
+    let mut start = line_range.start;
+    let mut push = |range: Range<usize>, color: Hsla| {
+        let mut boundaries = [range.start, range.end, range.end, range.end];
+        if let Some(marked) = marked_range {
+            boundaries[1] = marked.start.clamp(range.start, range.end);
+            boundaries[2] = marked.end.clamp(range.start, range.end);
+            boundaries.sort_unstable();
+        }
+        for pair in boundaries.windows(2).filter(|pair| pair[0] < pair[1]) {
+            let is_marked =
+                marked_range.is_some_and(|marked| pair[0] < marked.end && marked.start < pair[1]);
+            runs.push(DecorationRun {
+                len: (pair[1] - pair[0]) as u32,
+                color,
+                background_color: None,
+                underline: is_marked.then_some(UnderlineStyle {
+                    color: Some(color),
+                    thickness: underline_thickness,
+                    wavy: false,
+                }),
+                strikethrough: None,
+            });
+        }
+    };
+    for (span, color) in spans {
+        let span_start = start.max(span.start);
+        let span_end = line_range.end.min(span.end);
+        if span_end > span_start {
+            push(start..span_start, base);
+            push(span_start..span_end, *color);
+            start = span_end;
+        }
+    }
+    push(start..line_range.end, base);
+    runs
+}
+
+/// Recolors an already-shaped [`WrappedLine`] via [`WrappedLine::with_decoration_runs`] without re-shaping.
+///
+/// `map_range` projects source highlight ranges through active IME preedit offsets so syntax colors
+/// stay aligned while candidate text is staged.
+#[must_use]
+pub fn decorate_source_line(
+    line: &WrappedLine,
+    byte_start: usize,
+    highlight: &CodeHighlightResult,
+    map_range: impl Fn(Range<usize>) -> Range<usize>,
+    base: Hsla,
+    theme: &Theme,
+    marked_range: Option<&Range<usize>>,
+) -> Option<WrappedLine> {
+    let end = byte_start + line.text.len();
+    let first = highlight
+        .spans
+        .partition_point(|span| map_range(span.range.clone()).end <= byte_start);
+    let mut spans = Vec::new();
+    for span in &highlight.spans[first..] {
+        let range = map_range(span.range.clone());
+        if range.start >= end {
+            break;
+        }
+        if range.end > byte_start && !range.is_empty() {
+            spans.push((range, code_highlight_color(&theme.colors, span.class)));
+        }
+    }
+    if spans.is_empty() && marked_range.is_none() {
+        return None;
+    }
+    let runs = source_line_decorations(
+        byte_start..end,
+        &spans,
+        base,
+        marked_range,
+        px(theme.dimensions.underline_thickness),
+    );
+    Some(line.with_decoration_runs(runs))
+}
