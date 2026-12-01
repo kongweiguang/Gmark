@@ -13,14 +13,17 @@ use super::{
 use crate::config::AppDirs;
 use crate::i18n::I18nManager;
 use crate::theme::{ThemeAppearance, ThemeManager, ThemePalette};
-use gpui::{KeyDownEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Focusable, KeyDownEvent, Keystroke, Modifiers, Styled, TestAppContext, VisualTestContext, px,
+    size,
+};
 use std::collections::BTreeMap;
 
 fn init_preferences_test_app(cx: &mut TestAppContext) {
     cx.update(|cx| {
         I18nManager::init_with_language_id(cx, "en-US");
         ThemeManager::init_with_preference(cx, ThemeAppearance::System, ThemePalette::Xcode);
-        crate::components::init(cx);
+        gmark_ui::actions::init(cx);
         EditorSettings::init(cx, true, AutoSavePreference::Off, true);
     });
 }

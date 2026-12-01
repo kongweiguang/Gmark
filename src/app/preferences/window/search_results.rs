@@ -5,6 +5,7 @@
 use super::*;
 
 impl PreferencesWindow {
+    /// 使用 `WorkbenchThemeTokens` 渲染偏好搜索结果列表，保证悬停、选中与无结果文案统一遵循主题语义。
     pub(super) fn render_search_results(
         &self,
         results: &[PreferenceSearchItem],
@@ -12,7 +13,7 @@ impl PreferencesWindow {
         strings: &crate::i18n::I18nStrings,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let c = &theme.colors;
+        let wb = &theme.colors.workbench;
         let t = &theme.typography;
         let mut list = div()
             .id("preferences-search-results")
@@ -31,7 +32,7 @@ impl PreferencesWindow {
                     .w_full()
                     .py(px(18.0))
                     .text_size(px(t.dialog_body_size))
-                    .text_color(c.dialog_muted)
+                    .text_color(wb.text_secondary)
                     .child(strings.preferences_search_no_results.clone()),
             );
         }
@@ -52,11 +53,11 @@ impl PreferencesWindow {
                     .gap(px(10.0))
                     .rounded(px(5.0))
                     .bg(if index == self.search_selected {
-                        c.selection
+                        wb.selection
                     } else {
                         hsla(0.0, 0.0, 0.0, 0.0)
                     })
-                    .hover(|this| this.bg(c.dialog_secondary_button_hover))
+                    .hover(|this| this.bg(wb.control_hover))
                     .cursor_pointer()
                     .child(
                         div()
@@ -65,7 +66,7 @@ impl PreferencesWindow {
                             .overflow_hidden()
                             .truncate()
                             .text_size(px((t.dialog_body_size - 1.0).max(10.0)))
-                            .text_color(c.dialog_muted)
+                            .text_color(wb.text_secondary)
                             .child(category),
                     )
                     .child(
@@ -75,7 +76,7 @@ impl PreferencesWindow {
                             .overflow_hidden()
                             .truncate()
                             .text_size(px(t.dialog_body_size))
-                            .text_color(c.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(label),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {

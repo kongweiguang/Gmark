@@ -181,6 +181,15 @@ impl PreferencesNumericInput {
             Self::ResidentMib => "preferences-document-resident-mib-input",
         }
     }
+
+    /// 返回数值输入框尾部单位标签，集中定义避免页面渲染与构造期重复维护字面量。
+    pub(super) fn unit(self) -> &'static str {
+        match self {
+            Self::FontSize | Self::ContentWidth => "px",
+            Self::LineHeight => "%",
+            Self::ResidentMib => "MiB",
+        }
+    }
 }
 
 pub(super) fn parse_numeric_input(field: PreferencesNumericInput, text: &str) -> Option<u64> {
@@ -298,8 +307,8 @@ pub(crate) struct PreferencesWindow {
     pub(super) dropdown_selected_indices: [usize; PreferencesDropdown::COUNT],
     pub(super) switch_focus_handles: [FocusHandle; PreferencesSwitch::COUNT],
     pub(super) stepper_focus_handles: [FocusHandle; PreferencesStepperControl::COUNT],
-    pub(super) numeric_inputs: [Entity<Block>; PreferencesNumericInput::COUNT],
-    pub(super) search_input: Entity<Block>,
+    pub(super) numeric_inputs: [Entity<TextInput>; PreferencesNumericInput::COUNT],
+    pub(super) search_input: Entity<TextInput>,
     pub(super) search_selected: usize,
     pub(super) startup_dropdown_open: bool,
     pub(super) auto_save_dropdown_open: bool,

@@ -161,6 +161,22 @@ impl PreferencesWindow {
             None
         };
 
+        let wb = &theme.colors.workbench;
+        let solid_surface = wb.material(
+            SurfaceKind::Solid,
+            VisualPreferencesManager::resolved_in(cx),
+        );
+        let accessibility_heading = div()
+            .w_full()
+            .max_w(px(PREFERENCES_FORM_WIDTH))
+            .pt(px(12.0))
+            .border_t(px(theme.dimensions.dialog_border_width))
+            .border_color(solid_surface.border)
+            .text_size(px(theme.typography.dialog_title_size))
+            .font_weight(theme.typography.dialog_title_weight.to_font_weight())
+            .text_color(wb.text_primary)
+            .child(strings.preferences_accessibility_title.clone());
+
         let mut accessibility_control =
             |control: PreferencesAccessibilityControl,
              selected: gmark_config::AccessibilityOverride| {
@@ -189,17 +205,6 @@ impl PreferencesWindow {
                         )
                     }))
             };
-
-        let accessibility_heading = div()
-            .w_full()
-            .max_w(px(PREFERENCES_FORM_WIDTH))
-            .pt(px(12.0))
-            .border_t(px(theme.dimensions.dialog_border_width))
-            .border_color(theme.colors.workbench.border_subtle)
-            .text_size(px(theme.typography.dialog_title_size))
-            .font_weight(theme.typography.dialog_title_weight.to_font_weight())
-            .text_color(theme.colors.workbench.text_primary)
-            .child(strings.preferences_accessibility_title.clone());
 
         div()
             .relative()

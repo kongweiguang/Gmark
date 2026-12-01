@@ -38,13 +38,14 @@ impl PreferencesWindow {
             .collect()
     }
 
+    /// 清空搜索框文本并复位选中项，静默更新避免与导航切换冲突，同时通知窗口重绘。
     pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
         let input = self.search_input.clone();
         input.update(cx, |input, cx| {
-            let len = input.visible_len();
-            input.replace_text_in_visible_range(0..len, "", None, false, cx);
+            input.set_text_silent("", cx);
         });
         self.search_selected = 0;
+        cx.notify();
     }
 
     pub(super) fn clear_search_from_button(
@@ -54,7 +55,7 @@ impl PreferencesWindow {
         cx: &mut Context<Self>,
     ) {
         self.clear_search(cx);
-        self.search_input.read(cx).focus_handle.focus(window);
+        self.search_input.focus_handle(cx).focus(window);
     }
 
     pub(super) fn clear_search_from_key(
@@ -65,7 +66,7 @@ impl PreferencesWindow {
     ) {
         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
             self.clear_search(cx);
-            self.search_input.read(cx).focus_handle.focus(window);
+            self.search_input.focus_handle(cx).focus(window);
             cx.stop_propagation();
         }
     }

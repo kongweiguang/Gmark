@@ -82,6 +82,7 @@ impl PreferencesWindow {
             None
         };
 
+        let wb = &theme.colors.workbench;
         div()
             .relative()
             .w_full()
@@ -101,7 +102,6 @@ impl PreferencesWindow {
                     PreferencesNumericInput::FontSize,
                     PreferencesStepperControl::FontSizeDecrease,
                     PreferencesStepperControl::FontSizeIncrease,
-                    "px",
                     theme,
                     cx,
                 ),
@@ -114,7 +114,6 @@ impl PreferencesWindow {
                     PreferencesNumericInput::LineHeight,
                     PreferencesStepperControl::LineHeightDecrease,
                     PreferencesStepperControl::LineHeightIncrease,
-                    "%",
                     theme,
                     cx,
                 ),
@@ -127,7 +126,6 @@ impl PreferencesWindow {
                     PreferencesNumericInput::ContentWidth,
                     PreferencesStepperControl::ContentWidthDecrease,
                     PreferencesStepperControl::ContentWidthIncrease,
-                    "px",
                     theme,
                     cx,
                 ),
@@ -143,7 +141,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(theme.typography.dialog_body_size))
-                            .text_color(theme.colors.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(strings.preferences_auto_pair_brackets.clone()),
                     )
                     .child(self.preference_switch(
@@ -162,7 +160,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(theme.typography.dialog_body_size))
-                            .text_color(theme.colors.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(strings.preferences_auto_pair_markdown.clone()),
                     )
                     .child(self.preference_switch(
@@ -181,7 +179,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(theme.typography.dialog_body_size))
-                            .text_color(theme.colors.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(code_folding_label),
                     )
                     .child(self.preference_switch(
@@ -200,7 +198,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(theme.typography.dialog_body_size))
-                            .text_color(theme.colors.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(format_on_save_label),
                     )
                     .child(self.preference_switch(
@@ -219,7 +217,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(theme.typography.dialog_body_size))
-                            .text_color(theme.colors.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(strings.preferences_show_tab_bar_actions.clone()),
                     )
                     .child(self.preference_switch(

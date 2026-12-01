@@ -52,10 +52,39 @@ impl PreferencesWindow {
             .preferences_search_placeholder
             .clone();
         let search_input = cx.new(|cx| {
-            let mut block = Block::with_record(cx, BlockRecord::paragraph(String::new()));
-            block.set_compact_source_host();
-            block.set_input_placeholder(search_placeholder);
-            block
+            TextInput::new(
+                cx,
+                TextInputOptions {
+                    placeholder: search_placeholder.into(),
+                    ..TextInputOptions::default()
+                },
+            )
+        });
+        let weak_submit = cx.entity().downgrade();
+        let weak_cancel = weak_submit.clone();
+        search_input.update(cx, |input, _cx| {
+            input.on_submit(move |_value, window, cx| {
+                let _ = weak_submit.update(cx, |this, cx| {
+                    let results = {
+                        let strings = cx.global::<I18nManager>().strings();
+                        this.preference_search_results(strings, cx)
+                    };
+                    if let Some(result) = results.get(this.search_selected) {
+                        this.open_search_result(result.nav, window, cx);
+                    }
+                });
+            });
+            input.on_cancel(move |window, cx| {
+                let _ = weak_cancel.update(cx, |this, cx| {
+                    if this.search_query(cx).is_empty() {
+                        this.restore_saved_visual_accessibility(cx);
+                        this.restore_saved_theme(cx);
+                        window.remove_window();
+                    } else {
+                        this.clear_search(cx);
+                    }
+                });
+            });
         });
         cx.subscribe(&search_input, Self::on_search_input_event)
             .detach();
@@ -66,11 +95,13 @@ impl PreferencesWindow {
             document_loading.effective_max_resident_mib(),
         ];
         let numeric_inputs = std::array::from_fn(|index| {
+            let field = PreferencesNumericInput::ORDER[index];
             let value = numeric_values[index].to_string();
             cx.new(move |cx| {
-                let mut block = Block::with_record(cx, BlockRecord::paragraph(value));
-                block.set_compact_source_host();
-                block
+                let mut input = TextInput::new(cx, TextInputOptions::default());
+                input.set_text_silent(value, cx);
+                input.set_suffix_text(field.unit(), cx);
+                input
             })
         });
         for input in &numeric_inputs {
@@ -158,24 +189,40 @@ impl PreferencesWindow {
         }
     }
 
+    /// 响应偏好搜索框的文本变更与上下导航键，确保单行 `TextInput` 在焦点内可直接切换检索结果。
     pub(super) fn on_search_input_event(
         &mut self,
-        _: Entity<Block>,
-        event: &BlockEvent,
+        _: Entity<TextInput>,
+        event: &TextInputEvent,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, BlockEvent::Changed) {
-            self.search_selected = 0;
-            cx.notify();
+        match event {
+            TextInputEvent::Changed(_) => {
+                self.search_selected = 0;
+                cx.notify();
+            }
+            TextInputEvent::HostAction(TextInputHostAction::FocusPrev) => {
+                if !self.search_query(cx).is_empty() {
+                    self.search_selected = self.search_selected.saturating_sub(1);
+                    cx.notify();
+                }
+            }
+            TextInputEvent::HostAction(TextInputHostAction::FocusNext) => {
+                if !self.search_query(cx).is_empty() {
+                    let count = {
+                        let strings = cx.global::<I18nManager>().strings();
+                        self.preference_search_results(strings, cx).len()
+                    };
+                    self.search_selected = (self.search_selected + 1).min(count.saturating_sub(1));
+                    cx.notify();
+                }
+            }
+            _ => {}
         }
     }
 
     pub(super) fn search_query(&self, cx: &App) -> String {
-        self.search_input
-            .read(cx)
-            .display_text()
-            .trim()
-            .to_lowercase()
+        self.search_input.read(cx).text().trim().to_lowercase()
     }
 
     pub(super) fn preference_search_items(

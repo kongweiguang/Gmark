@@ -10,26 +10,14 @@ impl Render for PreferencesWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<ThemeManager>().current().clone();
         let strings = cx.global::<I18nManager>().strings().clone();
-        let c = &theme.colors;
         let d = &theme.dimensions;
         let t = &theme.typography;
-        let resolved_visual_preferences = cx
-            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
-            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
-            .unwrap_or_default();
+        let resolved_visual_preferences = VisualPreferencesManager::resolved_in(cx);
         let workbench = &theme.colors.workbench;
-        let app_surface = workbench.material(
-            crate::theme::workbench::SurfaceKind::App,
-            resolved_visual_preferences,
-        );
-        let navigation_surface = workbench.material(
-            crate::theme::workbench::SurfaceKind::Navigation,
-            resolved_visual_preferences,
-        );
-        let solid_surface = workbench.material(
-            crate::theme::workbench::SurfaceKind::Solid,
-            resolved_visual_preferences,
-        );
+        let app_surface = workbench.material(SurfaceKind::App, resolved_visual_preferences);
+        let navigation_surface =
+            workbench.material(SurfaceKind::Navigation, resolved_visual_preferences);
+        let solid_surface = workbench.material(SurfaceKind::Solid, resolved_visual_preferences);
         let compact = f32::from(window.viewport_size().width) < 720.0;
         let can_save = self.has_unsaved_changes() && !self.has_invalid_numeric_input(cx);
         let search_query = self.search_query(cx);
@@ -101,21 +89,15 @@ impl Render for PreferencesWindow {
                                             .debug_selector(|| "preferences-search-icon".to_owned())
                                             .size(px(16.0))
                                             .flex_shrink_0()
-                                            .text_color(c.dialog_muted)
+                                            .text_color(workbench.icon)
                                             .child(
                                                 svg()
                                                     .path(SEARCH_ICON)
                                                     .size(px(16.0))
-                                                    .text_color(c.dialog_muted),
+                                                    .text_color(workbench.icon),
                                             ),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .overflow_hidden()
-                                            .child(self.search_input.clone()),
-                                    )
+                                    .child(text_input_host(&self.search_input).overflow_hidden())
                                     .child(
                                         div()
                                             .w(px(24.0))
@@ -138,13 +120,13 @@ impl Render for PreferencesWindow {
                                                     .items_center()
                                                     .justify_center()
                                                     .rounded(px(4.0))
-                                                    .text_color(c.dialog_muted)
+                                                    .text_color(workbench.icon)
                                                     .cursor_pointer()
-                                                    .hover(|this| this.bg(c.chrome_hover))
+                                                    .hover(|this| this.bg(workbench.control_hover))
                                                     .focus(|style| {
                                                         style
-                                                            .bg(c.chrome_hover)
-                                                            .border_color(c.text_link)
+                                                            .bg(workbench.control_hover)
+                                                            .border_color(workbench.focus_ring)
                                                     })
                                                     .tooltip(move |_window, cx| {
                                                         crate::ui::ui_tooltip(
@@ -156,7 +138,7 @@ impl Render for PreferencesWindow {
                                                         svg()
                                                             .path(CLOSE_ICON)
                                                             .size(px(14.0))
-                                                            .text_color(c.dialog_muted),
+                                                            .text_color(workbench.icon),
                                                     )
                                                     .on_click(
                                                         cx.listener(Self::clear_search_from_button),

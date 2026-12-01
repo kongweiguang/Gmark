@@ -119,6 +119,9 @@ impl PreferencesWindow {
         } else {
             None
         };
+        let wb = &theme.colors.workbench;
+        let visual_preferences = VisualPreferencesManager::resolved_in(cx);
+        let solid_surface = wb.material(SurfaceKind::Solid, visual_preferences);
         div()
             .relative()
             .w_full()
@@ -148,7 +151,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(theme.typography.dialog_body_size))
-                            .text_color(theme.colors.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(auto_check_label),
                     )
                     .child(self.preference_switch(
@@ -167,7 +170,7 @@ impl PreferencesWindow {
                     .child(
                         div()
                             .text_size(px(theme.typography.dialog_body_size))
-                            .text_color(theme.colors.dialog_body)
+                            .text_color(wb.text_primary)
                             .child(strings.preferences_spell_check.clone()),
                     )
                     .child(self.preference_switch(
@@ -196,7 +199,7 @@ impl PreferencesWindow {
                             .child(
                                 div()
                                     .text_size(px(theme.typography.dialog_body_size))
-                                    .text_color(theme.colors.dialog_body)
+                                    .text_color(wb.text_primary)
                                     .child(strings.preferences_show_hidden_files.clone()),
                             )
                             .child(
@@ -204,7 +207,7 @@ impl PreferencesWindow {
                                     .text_size(px(
                                         (theme.typography.dialog_body_size - 1.0).max(11.0)
                                     ))
-                                    .text_color(theme.colors.dialog_muted)
+                                    .text_color(wb.text_secondary)
                                     .child(strings.preferences_show_hidden_files_hint.clone()),
                             ),
                     )
@@ -219,10 +222,10 @@ impl PreferencesWindow {
                     .w_full()
                     .pt(px(8.0))
                     .border_t(px(theme.dimensions.dialog_border_width))
-                    .border_color(theme.colors.dialog_border)
+                    .border_color(solid_surface.border)
                     .text_size(px(theme.typography.dialog_title_size))
                     .font_weight(theme.typography.dialog_title_weight.to_font_weight())
-                    .text_color(theme.colors.dialog_title)
+                    .text_color(wb.text_primary)
                     .child(strings.preferences_document_loading.clone()),
             )
             .child(self.labeled_row(
@@ -232,7 +235,6 @@ impl PreferencesWindow {
                     PreferencesNumericInput::ResidentMib,
                     PreferencesStepperControl::ResidentMibDecrease,
                     PreferencesStepperControl::ResidentMibIncrease,
-                    "MiB",
                     theme,
                     cx,
                 ),
@@ -241,13 +243,13 @@ impl PreferencesWindow {
             .children(self.document_loading.has_invalid_override().then(|| {
                 div()
                     .text_size(px(theme.typography.dialog_body_size))
-                    .text_color(theme.colors.dialog_danger_button_bg)
+                    .text_color(wb.danger)
                     .child(strings.preferences_document_loading_invalid.clone())
             }))
             .child(
                 div()
                     .text_size(px(theme.typography.dialog_body_size))
-                    .text_color(theme.colors.dialog_muted)
+                    .text_color(wb.text_secondary)
                     .child(strings.preferences_document_loading_next_open.clone()),
             )
             // 浮层最后绘制，确保不会被后续设置行覆盖。

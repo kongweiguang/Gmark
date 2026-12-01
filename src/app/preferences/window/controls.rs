@@ -12,14 +12,8 @@ impl PreferencesWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let workbench = &theme.colors.workbench;
-        let visual_preferences = cx
-            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
-            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
-            .unwrap_or_default();
-        let material = workbench.material(
-            crate::theme::workbench::SurfaceKind::Solid,
-            visual_preferences,
-        );
+        let visual_preferences = VisualPreferencesManager::resolved_in(cx);
+        let material = workbench.material(SurfaceKind::Solid, visual_preferences);
         let d = &theme.dimensions;
         let t = &theme.typography;
         let focus_handle = self.dropdown_focus_handles[dropdown.index()].clone();
@@ -188,278 +182,23 @@ impl PreferencesWindow {
             .child(div().w(px(280.0)).flex_shrink_0().child(control))
     }
 
-    pub(super) fn theme_appearance_option(
-        &self,
-        id: &'static str,
-        index: usize,
-        label: SharedString,
-        option: ThemeAppearance,
-        selected: bool,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let workbench = &theme.colors.workbench;
-        let visual_preferences = cx
-            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
-            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
-            .unwrap_or_default();
-        let material = workbench.material(
-            crate::theme::workbench::SurfaceKind::Solid,
-            visual_preferences,
-        );
-        let d = &theme.dimensions;
-        let t = &theme.typography;
-        let focus_handle = self.theme_appearance_focus_handles[index].clone();
-        let pointer_focus_handle = focus_handle.clone();
-        div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .flex_1()
-            .min_w(px(0.0))
-            .h(px(34.0))
-            .tab_index(0)
-            .track_focus(&focus_handle)
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(8.0))
-            .rounded(px(d.menu_item_radius))
-            .border(px(d.dialog_border_width))
-            .border_color(if selected {
-                workbench.accent
-            } else {
-                material.border
-            })
-            .bg(if selected {
-                workbench.accent_soft
-            } else {
-                material.background
-            })
-            .hover(|this| this.bg(workbench.control_hover))
-            .focus(|this| this.border_color(workbench.focus_ring))
-            .cursor_pointer()
-            .text_size(px(t.dialog_body_size))
-            .font_weight(if selected {
-                FontWeight::MEDIUM
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(if selected {
-                workbench.text_primary
-            } else {
-                workbench.text_secondary
-            })
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .truncate()
-                    .child(label),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
-                this.preview_theme_appearance(option, cx);
-            }))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    focus_handle.focus(window);
-                    this.preview_theme_appearance(option, cx);
-                    cx.stop_propagation();
-                }
-            }))
-    }
-
-    pub(super) fn theme_palette_option(
-        &self,
-        id: &'static str,
-        index: usize,
-        label: SharedString,
-        option: ThemePalette,
-        selected: bool,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let workbench = &theme.colors.workbench;
-        let visual_preferences = cx
-            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
-            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
-            .unwrap_or_default();
-        let material = workbench.material(
-            crate::theme::workbench::SurfaceKind::Solid,
-            visual_preferences,
-        );
-        let d = &theme.dimensions;
-        let t = &theme.typography;
-        let focus_handle = self.theme_palette_focus_handles[index].clone();
-        let pointer_focus_handle = focus_handle.clone();
-        div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .flex_1()
-            .min_w(px(0.0))
-            .h(px(34.0))
-            .tab_index(0)
-            .track_focus(&focus_handle)
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(6.0))
-            .rounded(px(d.menu_item_radius))
-            .border(px(d.dialog_border_width))
-            .border_color(if selected {
-                workbench.accent
-            } else {
-                material.border
-            })
-            .bg(if selected {
-                workbench.accent_soft
-            } else {
-                material.background
-            })
-            .hover(|this| this.bg(workbench.control_hover))
-            .focus(|this| this.border_color(workbench.focus_ring))
-            .cursor_pointer()
-            .text_size(px(t.dialog_body_size))
-            .font_weight(if selected {
-                FontWeight::MEDIUM
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(if selected {
-                workbench.text_primary
-            } else {
-                workbench.text_secondary
-            })
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .truncate()
-                    .child(label),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
-                this.preview_theme_palette(option, cx);
-            }))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    focus_handle.focus(window);
-                    this.preview_theme_palette(option, cx);
-                    cx.stop_propagation();
-                }
-            }))
-    }
-
-    pub(super) fn accessibility_option(
-        &self,
-        control: PreferencesAccessibilityControl,
-        option: gmark_config::AccessibilityOverride,
-        selected: bool,
-        label: SharedString,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let workbench = &theme.colors.workbench;
-        let visual_preferences = cx
-            .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()
-            .map(crate::ui::visual_preferences::VisualPreferencesManager::current)
-            .unwrap_or_default();
-        let material = workbench.material(
-            crate::theme::workbench::SurfaceKind::Solid,
-            visual_preferences,
-        );
-        let option_index = match option {
-            gmark_config::AccessibilityOverride::System => 0,
-            gmark_config::AccessibilityOverride::Enabled => 1,
-            gmark_config::AccessibilityOverride::Disabled => 2,
-        };
-        let focus_handle = self.accessibility_focus_handles[control.index()][option_index].clone();
-        let pointer_focus_handle = focus_handle.clone();
-        let id = control.id();
-        div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .flex_1()
-            .min_w(px(0.0))
-            .h(px(36.0))
-            .tab_index(0)
-            .track_focus(&focus_handle)
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(8.0))
-            .rounded(px(theme.dimensions.menu_item_radius))
-            .border(px(theme.dimensions.dialog_border_width))
-            .border_color(if selected {
-                workbench.accent
-            } else {
-                material.border
-            })
-            .bg(if selected {
-                workbench.accent_soft
-            } else {
-                material.background
-            })
-            .hover(|this| this.bg(workbench.control_hover))
-            .focus(|this| this.border_color(workbench.focus_ring))
-            .cursor_pointer()
-            .text_size(px(theme.typography.dialog_body_size))
-            .font_weight(if selected {
-                FontWeight::MEDIUM
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(if selected {
-                workbench.text_primary
-            } else {
-                workbench.text_secondary
-            })
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .truncate()
-                    .child(label),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                pointer_focus_handle.focus(window);
-                this.set_accessibility_override(control, option, cx);
-            }))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                let key = event.keystroke.key.as_str();
-                if matches!(key, "enter" | "space") {
-                    focus_handle.focus(window);
-                    this.set_accessibility_override(control, option, cx);
-                    cx.stop_propagation();
-                }
-            }))
-    }
-
+    /// 渲染带减号/加号步进按钮与单行 `TextInput` 的数值输入控件，经 `text_input_host` 防止水平 flex 塌缩。
     pub(super) fn numeric_stepper(
         &self,
         id: &'static str,
         input: PreferencesNumericInput,
         decrease: PreferencesStepperControl,
         increase: PreferencesStepperControl,
-        unit: &'static str,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let workbench = &theme.colors.workbench;
-        let visual_preferences =
-            crate::ui::visual_preferences::VisualPreferencesManager::resolved_in(cx);
-        let material = workbench.material(
-            crate::theme::workbench::SurfaceKind::Solid,
-            visual_preferences,
-        );
+        let visual_preferences = VisualPreferencesManager::resolved_in(cx);
+        let material = workbench.material(SurfaceKind::Solid, visual_preferences);
         let d = &theme.dimensions;
-        let t = &theme.typography;
         let input_id = input.input_id();
         let input_is_valid = self.numeric_input_is_valid(input, cx);
-        let input_focus_handle = self.numeric_inputs[input.index()]
-            .read(cx)
-            .focus_handle
-            .clone();
+        let input_focus_handle = self.numeric_inputs[input.index()].focus_handle(cx);
         let button =
             |control: PreferencesStepperControl, icon: &'static str, cx: &mut Context<Self>| {
                 let focus_handle = self.stepper_focus_handles[control.index()].clone();
@@ -503,7 +242,7 @@ impl PreferencesWindow {
         div()
             .id(id)
             .debug_selector(move || id.to_owned())
-            .w(px(160.0))
+            .w(px(176.0))
             .h(px(32.0))
             .flex()
             .items_center()
@@ -521,31 +260,11 @@ impl PreferencesWindow {
                     .items_center()
                     .overflow_hidden()
                     .rounded(px(d.menu_item_radius))
-                    .border(px(d.dialog_border_width))
-                    .border_color(if input_is_valid {
-                        material.border
-                    } else {
-                        workbench.danger
+                    .when(!input_is_valid, |this| {
+                        this.border(px(d.dialog_border_width))
+                            .border_color(workbench.danger)
                     })
-                    .bg(workbench.input_surface)
-                    .px(px(7.0))
-                    .cursor(CursorStyle::IBeam)
-                    .text_size(px(t.dialog_body_size))
-                    .text_color(workbench.text_primary)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .overflow_hidden()
-                            .child(self.numeric_inputs[input.index()].clone()),
-                    )
-                    .children((!unit.is_empty()).then(|| {
-                        div()
-                            .flex_shrink_0()
-                            .pl(px(3.0))
-                            .text_color(workbench.text_tertiary)
-                            .child(unit)
-                    }))
+                    .child(text_input_host(&self.numeric_inputs[input.index()]).overflow_hidden())
                     .on_click(move |_, window, _| input_focus_handle.focus(window)),
             )
             .child(button(increase, PLUS_ICON, cx))

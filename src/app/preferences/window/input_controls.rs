@@ -256,13 +256,14 @@ impl PreferencesWindow {
         }
     }
 
+    /// 处理单行数值 `TextInput` 的变更事件，仅在校验通过时写入草稿并刷新实时排版预览。
     pub(super) fn on_numeric_input_event(
         &mut self,
-        input: Entity<Block>,
-        event: &BlockEvent,
+        input: Entity<TextInput>,
+        event: &TextInputEvent,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(event, BlockEvent::Changed) {
+        if !matches!(event, TextInputEvent::Changed(_)) {
             return;
         }
         let Some(index) = self
@@ -273,7 +274,7 @@ impl PreferencesWindow {
             return;
         };
         let field = PreferencesNumericInput::ORDER[index];
-        let text = input.read(cx).display_text().to_owned();
+        let text = input.read(cx).text().to_owned();
         let Some(value) = parse_numeric_input(field, &text) else {
             // 编辑期间允许空值或尚未完成的数字；无效值不会进入设置草稿，也会禁用保存。
             cx.notify();
@@ -300,11 +301,7 @@ impl PreferencesWindow {
     }
 
     pub(super) fn numeric_input_is_valid(&self, field: PreferencesNumericInput, cx: &App) -> bool {
-        parse_numeric_input(
-            field,
-            self.numeric_inputs[field.index()].read(cx).display_text(),
-        )
-        .is_some()
+        parse_numeric_input(field, self.numeric_inputs[field.index()].read(cx).text()).is_some()
     }
 
     pub(super) fn has_invalid_numeric_input(&self, cx: &App) -> bool {
@@ -324,15 +321,12 @@ impl PreferencesWindow {
         }
     }
 
+    /// 步进器调整数值后静默回写 `TextInput`，避免二次触发 `Changed` 事件造成预览重入。
     fn sync_numeric_input(&mut self, field: PreferencesNumericInput, cx: &mut Context<Self>) {
         let value = self.numeric_input_value(field).to_string();
         let input = self.numeric_inputs[field.index()].clone();
         input.update(cx, |input, cx| {
-            if input.display_text() == value {
-                return;
-            }
-            let len = input.visible_len();
-            input.replace_text_in_visible_range(0..len, &value, None, false, cx);
+            input.set_text_silent(value, cx);
         });
     }
 }
