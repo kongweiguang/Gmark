@@ -315,11 +315,14 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
             assert_eq!(bar.is_item_enabled(1, "menu.edit.find", cx), Some(true));
             assert_eq!(bar.is_item_enabled(1, "menu.edit.format", cx), Some(true));
         });
+        let mut find_index = 0usize;
         menu_bar.update(cx, |bar, cx| {
             bar.toggle_menu(1, cx);
             assert_eq!(bar.open_menu_index(), Some(1));
-            // index 3 为 menu.edit.find（0:Undo, 1:Redo, 2:Sep, 3:Find）
-            assert!(bar.activate_item(1, 3, window, cx));
+            find_index = bar
+                .find_item_index(1, "menu.edit.find")
+                .expect("menu.edit.find must exist in Edit menu");
+            assert!(bar.activate_item(1, find_index, window, cx));
             assert_eq!(bar.open_menu_index(), None);
         });
 
@@ -337,7 +340,7 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
             );
         });
         menu_bar.update(cx, |bar, cx| {
-            assert!(!bar.activate_item(1, 3, window, cx));
+            assert!(!bar.activate_item(1, find_index, window, cx));
         });
 
         // 切回 Markdown 并核对标题栏与菜单栏均严格消费 WorkbenchThemeTokens。

@@ -7,6 +7,7 @@ use gmark_document_runtime::DocumentId;
 use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{AnyPaneItem, DiscardOutcome, NoticeLevel};
+use crate::i18n::current_i18n;
 use crate::overlay::{EncodingConversionModal, ExternalConflictModal, ModalDialogState};
 use crate::pane_tree::{PaneId, PaneTabEntry, TabId};
 
@@ -96,7 +97,13 @@ impl Workbench {
                     );
                     return CloseStepOutcome::Completed;
                 }
-                CloseWorkflowStep::PromptSaveAs { .. } | CloseWorkflowStep::PromptUser { .. } => {
+                CloseWorkflowStep::PromptSaveAs { document_id, .. } => {
+                    self.active_close = Some(workflow);
+                    let _ = self.trigger_host_save_as(true, Some(document_id), window, cx);
+                    cx.notify();
+                    return CloseStepOutcome::AwaitingUserInput;
+                }
+                CloseWorkflowStep::PromptUser { .. } => {
                     self.active_close = Some(workflow);
                     cx.notify();
                     return CloseStepOutcome::AwaitingUserInput;
@@ -105,14 +112,16 @@ impl Workbench {
                     document_id,
                     target_path,
                 } => {
+                    let strings = current_i18n(cx);
+                    let message = strings
+                        .shell
+                        .external_change_disk_modified_template
+                        .replace("{path}", &target_path.display().to_string());
                     self.active_close = Some(workflow);
                     self.open_modal(
                         ModalDialogState::ExternalConflict(ExternalConflictModal {
                             document_id,
-                            message: SharedString::from(format!(
-                                "'{}' changed on disk outside GMark.",
-                                target_path.display()
-                            )),
+                            message: SharedString::from(message),
                             target_path,
                         }),
                         cx,

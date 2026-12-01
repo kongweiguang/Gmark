@@ -107,6 +107,16 @@ pub fn format_titlebar_caption(snapshot: &ChromeSnapshot, app_name: &str) -> Sha
     SharedString::from(format!("{dirty_prefix}{} — {app_name}", snapshot.title))
 }
 
+/// 将格式标识映射为人类可读的标题栏徽标文案（如 `JSON_LINES` -> `JSONL`）。
+#[must_use]
+pub fn format_titlebar_badge(format: gmark_document_core::FormatId) -> SharedString {
+    if format == gmark_document_core::FormatId::JSON_LINES {
+        SharedString::from("JSONL")
+    } else {
+        SharedString::from(format.as_str().to_ascii_uppercase())
+    }
+}
+
 /// 渲染窗口标题栏，支持可选左侧嵌入自绘菜单栏。
 pub fn render_titlebar(
     snapshot: &ChromeSnapshot,
@@ -126,9 +136,7 @@ pub fn render_titlebar(
     let style = titlebar_surface_style(&theme, visual_prefs);
     let caption = format_titlebar_caption(snapshot, config.app_name.as_ref());
     let caption_tooltip = caption.clone();
-    let format_badge = snapshot
-        .format_id
-        .map(|format| SharedString::from(format.as_str().to_ascii_uppercase()));
+    let format_badge = snapshot.format_id.map(format_titlebar_badge);
 
     let left_section = div()
         .id("wb-titlebar-left")

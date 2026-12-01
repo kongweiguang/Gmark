@@ -12,6 +12,9 @@
 mod close;
 mod close_exec;
 mod events;
+mod hooks;
+mod modal_actions;
+mod modal_diagram_drop;
 mod render;
 
 use std::path::PathBuf;
@@ -31,11 +34,14 @@ use crate::contracts::{
 use crate::overlay::OverlayStack;
 use crate::pane_tree::{
     DEFAULT_SPLIT_RATIO, FocusDirection, PaneError, PaneId, PaneSplitDirection, PaneTabEntry,
-    PaneTree, SessionChromeMetadata, TabId, restore_pane_tree_session, serialize_pane_tree_session,
+    PaneTree, TabId, restore_pane_tree_session,
 };
-use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
+use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
 
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
+pub use hooks::{
+    ExportCommandHandler, ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest,
+};
 
 /// 关闭标签历史记录，供 `reopen_closed_tab` 完整还原格式与独立视图状态。
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +79,8 @@ pub struct Workbench {
     closed_tabs: Vec<ClosedTabRecord>,
     pub(super) window_close_completed: bool,
     last_notice: Option<(NoticeLevel, SharedString)>,
+    host_hooks: hooks::WorkbenchHostHooks,
+    modal_aux: hooks::WorkbenchModalAuxState,
 }
 
 impl Workbench {
@@ -95,6 +103,8 @@ impl Workbench {
             closed_tabs: Vec::new(),
             window_close_completed: false,
             last_notice: None,
+            host_hooks: hooks::WorkbenchHostHooks::default(),
+            modal_aux: hooks::WorkbenchModalAuxState::default(),
         }
     }
 
@@ -119,6 +129,8 @@ impl Workbench {
             closed_tabs: Vec::new(),
             window_close_completed: false,
             last_notice: None,
+            host_hooks: hooks::WorkbenchHostHooks::default(),
+            modal_aux: hooks::WorkbenchModalAuxState::default(),
         })
     }
 
@@ -365,6 +377,33 @@ impl Workbench {
         let Some(item) = self.pane_tree.focused_item() else {
             return CommandDispatchResult::Ignored;
         };
+        match &command {
+            DocumentCommand::SaveAs if item.capabilities(cx).saveable => {
+                if self.trigger_host_save_as(false, None, window, cx) {
+                    cx.notify();
+                    return CommandDispatchResult::Handled;
+                }
+            }
+            DocumentCommand::Save
+                if item.file_path(cx).is_none() && item.capabilities(cx).saveable =>
+            {
+                if self.trigger_host_save_as(false, None, window, cx) {
+                    cx.notify();
+                    return CommandDispatchResult::Handled;
+                }
+            }
+            DocumentCommand::ExportHtml
+            | DocumentCommand::ExportPdf
+            | DocumentCommand::ExportImage
+            | DocumentCommand::ExportSelection => {
+                if let Some(handler) = self.host_hooks.on_export_request.clone() {
+                    handler(command, item, window, cx);
+                    cx.notify();
+                    return CommandDispatchResult::Handled;
+                }
+            }
+            _ => {}
+        }
         let result = item.dispatch_command(command, window, cx);
         cx.notify();
         result
@@ -411,64 +450,6 @@ impl Workbench {
             .focused_item()
             .map(|item| item.capabilities(cx))
             .unwrap_or_default()
-    }
-
-    /// 序列化当前整棵 `PaneTree` 与 Chrome 停靠状态为 v10 `WorkspaceSession`。
-    #[must_use]
-    pub fn serialize_session(&self, cx: &App) -> WorkspaceSession {
-        let metadata = SessionChromeMetadata {
-            window: None,
-            workspace_panel_width: self.workspace_slot.sidebar_width(),
-            workspace_docked_open: self.workspace_slot.sidebar_open(),
-            document_sidebar_width: self.chrome_slot.document_sidebar_width(),
-            document_sidebar_docked_open: self.chrome_slot.document_sidebar_open(),
-        };
-        serialize_pane_tree_session(
-            &self.pane_tree,
-            self.window_id,
-            self.workspace_slot.workspace_root(),
-            metadata,
-            cx,
-        )
-    }
-
-    pub(crate) fn push_notice(
-        &mut self,
-        level: NoticeLevel,
-        message: SharedString,
-        cx: &mut Context<Self>,
-    ) {
-        self.last_notice = Some((level, message.clone()));
-        cx.emit(WorkbenchEvent::Notice { level, message });
-        cx.notify();
-    }
-
-    pub(crate) fn current_restore_focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.pane_tree
-            .focused_item()
-            .map(|item| item.focus_handle(cx))
-            .or_else(|| Some(self.focus_handle.clone()))
-    }
-
-    pub(crate) fn workspace_slot_snapshot(&self, cx: &App) -> WorkspaceSlotSnapshot {
-        WorkspaceSlotSnapshot {
-            workspace_root: self.workspace_slot.workspace_root(),
-            focused_file_path: self
-                .pane_tree
-                .focused_item()
-                .and_then(|item| item.file_path(cx)),
-        }
-    }
-
-    pub(crate) fn record_closed_tab(&mut self, pane_id: PaneId, entry: &PaneTabEntry, cx: &App) {
-        self.closed_tabs.push(ClosedTabRecord {
-            format_id: entry.item.format_id(),
-            path: entry.item.file_path(cx),
-            recovery_id: entry.recovery_id,
-            view_state: entry.item.serialize_view_state(cx),
-            pinned: entry.pinned,
-            original_pane: pane_id,
-        });
     }
 }
 

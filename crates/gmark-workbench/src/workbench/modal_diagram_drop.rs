@@ -1,0 +1,264 @@
+// @author kongweiguang
+
+//! Mermaid/SVG 大图缩放与保存、导出进度取消、外部文件拖放与宿主 SaveAs 请求调度。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use gmark_document_core::FormatId;
+use gmark_document_runtime::DocumentId;
+use gpui::{AppContext as _, Context, SharedString, Window};
+use uuid::Uuid;
+
+use crate::contracts::{CommandDispatchResult, DocumentCommand, NoticeLevel};
+use crate::i18n::current_i18n;
+use crate::overlay::{
+    DiagramZoomAction, DropReplaceModal, ExportProgressModal, ModalDialogState,
+};
+
+use super::Workbench;
+use super::hooks::{SaveAsPromptRequest, default_filename_for_format};
+
+impl Workbench {
+    /// 加载 Mermaid/SVG 大图预览源（支持直接传入 `<svg` 源码落盘或已有 SVG 文件路径）。
+    pub(super) fn prepare_diagram_payload(&mut self, payload: &str) {
+        let trimmed = payload.trim();
+        self.modal_aux.diagram_zoom = 1.0;
+        if trimmed.is_empty() {
+            return;
+        }
+        if trimmed.contains("<svg") {
+            let temp_path =
+                std::env::temp_dir().join(format!("gmark-mermaid-{}.svg", Uuid::new_v4()));
+            if fs::write(&temp_path, trimmed.as_bytes()).is_ok() {
+                self.modal_aux.diagram_svg_path = Some(temp_path.clone());
+                self.modal_aux.diagram_temp_file = Some(temp_path);
+                self.modal_aux.diagram_svg_source = Some(trimmed.to_owned());
+            }
+            return;
+        }
+        let path = PathBuf::from(trimmed);
+        if path.is_file() {
+            self.modal_aux.diagram_svg_path = Some(path.clone());
+            self.modal_aux.diagram_svg_source = fs::read_to_string(&path).ok();
+        }
+    }
+
+    /// 调整 Mermaid/SVG 大图弹窗缩放比例。
+    pub fn adjust_diagram_zoom(&mut self, action: DiagramZoomAction, cx: &mut Context<Self>) {
+        let next = match action {
+            DiagramZoomAction::ZoomOut => (self.modal_aux.diagram_zoom - 0.25).clamp(0.25, 4.0),
+            DiagramZoomAction::Reset | DiagramZoomAction::Fit => 1.0,
+            DiagramZoomAction::ZoomIn => (self.modal_aux.diagram_zoom + 0.25).clamp(0.25, 4.0),
+        };
+        self.modal_aux.diagram_zoom = next;
+        cx.notify();
+    }
+
+    /// 弹出原生保存路径选择器并将当前 Mermaid SVG 写入磁盘。
+    pub fn save_diagram_svg(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(svg_source) = self.modal_aux.diagram_svg_source.clone() else {
+            let strings = current_i18n(cx);
+            self.push_notice(
+                NoticeLevel::Warning,
+                SharedString::from(strings.mermaid_export_unavailable.clone()),
+                cx,
+            );
+            return;
+        };
+        let default_dir = self
+            .focused_item()
+            .and_then(|item| item.file_path(cx))
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .or_else(|| self.workspace_slot.workspace_root())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(std::env::temp_dir);
+        let prompt = cx.prompt_for_new_path(&default_dir, Some("diagram.svg"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(target_path))) = prompt.await else {
+                return;
+            };
+            let write_path = target_path.clone();
+            let result = cx
+                .background_spawn(async move { fs::write(&write_path, svg_source.as_bytes()) })
+                .await;
+            let _ = this.update(cx, |wb, cx| {
+                let strings = current_i18n(cx);
+                match result {
+                    Ok(()) => {
+                        let msg = strings
+                            .export_completed_template
+                            .replace("{path}", &target_path.display().to_string());
+                        wb.push_notice(NoticeLevel::Info, SharedString::from(msg), cx);
+                    }
+                    Err(error) => {
+                        let msg = strings
+                            .export_failed_generic_template
+                            .replace("{error}", &error.to_string());
+                        wb.push_notice(NoticeLevel::Error, SharedString::from(msg), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 展示可取消的导出进度模态，并注册后台取消令牌。
+    pub fn begin_export_progress(
+        &mut self,
+        label: impl Into<SharedString>,
+        cancel_flag: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal_aux.active_export_cancel = Some(cancel_flag);
+        self.open_modal(
+            ModalDialogState::ExportProgress(ExportProgressModal {
+                label: label.into(),
+                progress: None,
+                cancellable: true,
+            }),
+            cx,
+        );
+    }
+
+    /// 结束当前导出进度模态并释放取消令牌。
+    pub fn finish_export_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal_aux.active_export_cancel = None;
+        if matches!(
+            self.overlays.modal(),
+            Some(ModalDialogState::ExportProgress(_))
+        ) {
+            self.close_modal_and_cleanup(window, cx);
+        }
+    }
+
+    /// 取消当前进行中的导出任务并关闭进度弹窗。
+    pub fn cancel_active_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal_aux.cancel_export();
+        let strings = current_i18n(cx);
+        self.close_modal_and_cleanup(window, cx);
+        self.push_notice(
+            NoticeLevel::Info,
+            SharedString::from(strings.export_cancelled.clone()),
+            cx,
+        );
+    }
+
+    /// 响应窗口级外部文件拖放：Markdown 窗格拖入图片优先转交插件插入，其余走 OpenRouter 或 `DropReplaceModal`。
+    pub fn handle_external_drop(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let valid_paths: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect();
+        if valid_paths.is_empty() {
+            return;
+        }
+        let focused_pane = self.focused_pane_id();
+        let mut remaining_files = Vec::new();
+        let focused_is_editable_md = self.focused_item().is_some_and(|item| {
+            item.format_id() == FormatId::MARKDOWN && item.capabilities(cx).editable
+        });
+
+        for path in valid_paths {
+            if focused_is_editable_md && is_image_path(&path) {
+                let result = self.dispatch_document_command(
+                    DocumentCommand::Custom(format!(
+                        "markdown:insert_dropped_image:{}",
+                        path.display()
+                    )),
+                    window,
+                    cx,
+                );
+                if matches!(result, CommandDispatchResult::Handled) {
+                    continue;
+                }
+            }
+            remaining_files.push(path);
+        }
+        if remaining_files.is_empty() {
+            return;
+        }
+
+        let focused_dirty = self.focused_item().is_some_and(|item| item.is_dirty(cx));
+        if focused_dirty {
+            self.open_modal(
+                ModalDialogState::DropReplace(DropReplaceModal {
+                    target_pane: focused_pane,
+                    incoming_paths: remaining_files,
+                }),
+                cx,
+            );
+            return;
+        }
+
+        if let Some(handler) = self.host_hooks.on_external_drop.clone() {
+            handler(remaining_files, false, focused_pane, window, cx);
+        }
+    }
+
+    /// 构造并派发另存为请求给桌面宿主（若未挂载宿主回调返回 `false`）。
+    pub(super) fn trigger_host_save_as(
+        &self,
+        is_close_workflow: bool,
+        document_id: Option<DocumentId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(handler) = self.host_hooks.on_save_as_request.clone() else {
+            return false;
+        };
+        let item = self.focused_item();
+        let format_id = item.as_ref().map(|it| it.format_id());
+        let title = item
+            .as_ref()
+            .map(|it| it.title(cx).to_string())
+            .unwrap_or_default();
+        let suggested_dir = item
+            .as_ref()
+            .and_then(|it| it.file_path(cx))
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .or_else(|| self.workspace_slot.workspace_root());
+        let suggested_name = default_filename_for_format(format_id, &title);
+        handler(
+            SaveAsPromptRequest {
+                is_close_workflow,
+                document_id,
+                suggested_name,
+                suggested_dir,
+                format_id,
+            },
+            window,
+            cx,
+        );
+        true
+    }
+
+    /// 返回导出取消令牌当前是否已被取消（供测试断言）。
+    #[must_use]
+    pub fn is_export_cancelled(&self) -> bool {
+        self.modal_aux
+            .active_export_cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
+}
+
+fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
+            )
+        })
+}

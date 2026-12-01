@@ -23,7 +23,8 @@ use crate::i18n::current_i18n;
 
 use super::paths::{paths_match, stable_node_hash};
 use super::render_dialogs::{
-    render_context_menu_layer, render_operation_dialog_layer, render_status_message,
+    render_context_menu_layer, render_empty_workspace_state, render_operation_dialog_layer,
+    render_status_message,
 };
 use super::render_search::render_search_body;
 use super::tree::{VisibleTreeRow, WorkspaceScanState, WorkspaceTreeKind};
@@ -259,13 +260,7 @@ impl WorkspaceSidebarView {
                     t.text_size,
                 )
             }
-            _ if self.root.is_none() => render_status_message(
-                "wb-workspace-no-folder",
-                FOLDER_ICON,
-                &strings.workspace_no_file_title,
-                wb.text_tertiary,
-                t.text_size,
-            ),
+            _ if self.root.is_none() => render_empty_workspace_state(theme, cx),
             _ if rows.is_empty() => render_status_message(
                 "wb-workspace-empty",
                 FILES_TAB_ICON,
@@ -298,23 +293,9 @@ impl WorkspaceSidebarView {
                         div()
                             .id("wb-workspace-filter-input")
                             .debug_selector(|| "wb-workspace-filter-input".to_owned())
-                            .min_h(px(30.0))
                             .w_full()
-                            .px(px(8.0))
-                            .rounded(px(8.0))
-                            .border(px(1.0))
-                            .border_color(wb.border_subtle)
-                            .bg(wb.input_surface)
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                svg()
-                                    .path(SEARCH_TAB_ICON)
-                                    .size(px(13.0))
-                                    .flex_shrink_0()
-                                    .text_color(wb.text_secondary),
-                            )
                             .child(text_input_host(&self.filter_input)),
                     ),
             )

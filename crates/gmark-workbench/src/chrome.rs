@@ -13,7 +13,9 @@ pub mod command_palette_catalog;
 mod command_palette_defaults;
 mod command_palette_render;
 pub mod menu_bar;
+mod menu_bar_defaults;
 mod menu_bar_model;
+mod menu_bar_render;
 pub mod quick_open;
 mod quick_open_render;
 pub mod slot;
@@ -42,8 +44,9 @@ pub use command_palette_catalog::{
     filter_resolved_commands, fuzzy_match_score, resolve_palette_commands,
 };
 pub use menu_bar::{
-    MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, TopLevelMenu,
-    default_top_level_menus, default_top_level_menus_localized, menu_bar_surface_style,
+    MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, RecentFilesProvider,
+    TopLevelMenu, default_top_level_menus, default_top_level_menus_localized,
+    default_top_level_menus_with_recent, menu_bar_surface_style,
 };
 pub use quick_open::{
     QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,

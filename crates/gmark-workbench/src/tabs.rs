@@ -128,6 +128,8 @@ pub fn render_pane_tab_strip(
         let show_separator = should_render_inactive_tab_separator(index, active_index);
         let leading_color = if entry.pinned {
             style.accent
+        } else if active && !is_focused_pane {
+            style.inactive_text
         } else {
             style.icon
         };
@@ -167,6 +169,21 @@ pub fn render_pane_tab_strip(
             })
             .when(active, |this| {
                 this.rounded_t(px(TERMINAL_TAB_SHOULDER_RADIUS))
+                    .when(is_focused_pane, |tab| {
+                        // 焦点窗格活动 Tab 顶部叠加 2px 柔和强调线，纯绝对定位不改变盒尺寸且不触碰正文。
+                        tab.child(
+                            div()
+                                .id(("ui-tab-focus-accent", index))
+                                .debug_selector(move || format!("ui-tab-focus-accent-{index}"))
+                                .absolute()
+                                .top_0()
+                                .left(px(TERMINAL_TAB_SHOULDER_RADIUS))
+                                .right(px(TERMINAL_TAB_SHOULDER_RADIUS))
+                                .h(px(2.0))
+                                .rounded_b(px(2.0))
+                                .bg(style.accent),
+                        )
+                    })
                     .child(terminal_tab_shoulder_cutout(
                         style.active_surface,
                         style.strip_background,
@@ -212,7 +229,8 @@ pub fn render_pane_tab_strip(
                     .line_clamp(1)
                     .text_left()
                     .text_size(px(text_size))
-                    .text_color(if active {
+                    .when(active && is_focused_pane, |el| el.font_weight(FontWeight::MEDIUM))
+                    .text_color(if active && is_focused_pane {
                         style.active_text
                     } else {
                         style.inactive_text

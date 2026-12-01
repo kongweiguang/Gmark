@@ -9,6 +9,8 @@
 //! - Escape、失焦收起与原焦点恢复收口在本状态机统一管理。
 
 mod render;
+mod render_modals;
+mod render_modals_content;
 
 use std::path::PathBuf;
 
@@ -20,7 +22,7 @@ use gpui::{FocusHandle, SharedString, Window};
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
-pub use render::{OverlayRenderCallbacks, render_overlay_stack};
+pub use render::{DiagramZoomAction, OverlayRenderCallbacks, render_overlay_stack};
 
 /// 未保存修改确认模态载荷。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -326,6 +328,11 @@ impl OverlayStack {
     #[must_use]
     pub fn modal(&self) -> Option<&ModalDialogState> {
         self.modal.as_ref()
+    }
+
+    /// 返回当前激活模态弹窗的可变引用（用于表格行列步进器等交互状态原地更新）。
+    pub fn modal_mut(&mut self) -> Option<&mut ModalDialogState> {
+        self.modal.as_mut()
     }
 
     #[must_use]

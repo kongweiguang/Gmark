@@ -15,10 +15,30 @@ use super::paths::{file_node_id, paths_match};
 use super::routing::WorkspaceAction;
 use super::search::{WorkspaceSearchMatch, WorkspaceSearchOptions, search_workspace};
 use super::tree::{VisibleTreeRow, WorkspaceTreeKind, filter_workspace_tree, flatten_visible_rows};
-use super::view::{WorkspaceSidebarView, WorkspaceSlotMirror};
+use super::view::{WorkspaceOpenFolderHandler, WorkspaceSidebarView, WorkspaceSlotMirror};
 use super::{WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
 
 impl WorkspaceSidebarView {
+    /// 注册空工作区「打开文件夹」主操作按钮的宿主回调。
+    pub fn set_on_open_folder(&mut self, callback: WorkspaceOpenFolderHandler) {
+        self.on_open_folder = Some(callback);
+    }
+
+    /// 触发「打开文件夹」宿主流程。
+    pub fn trigger_open_folder(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(callback) = self.on_open_folder.as_ref() else {
+            return false;
+        };
+        callback(window, cx);
+        true
+    }
+
+    /// 返回当前工作区已扫描的全部磁盘文件路径切片（供 `[[` 链接补全等复用）。
+    #[must_use]
+    pub fn all_files(&self) -> &[PathBuf] {
+        &self.all_files
+    }
+
     /// 返回当前过滤条件下的可见文件树行。
     #[must_use]
     pub fn visible_rows(&self, cx: &App) -> Vec<VisibleTreeRow> {

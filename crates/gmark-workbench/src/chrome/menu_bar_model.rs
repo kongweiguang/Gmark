@@ -1,16 +1,18 @@
 // @author kongweiguang
 
-//! 自绘菜单栏的数据模型与默认顶层菜单定义（统一消费 `I18nStrings`）。
+//! 自绘菜单栏的数据模型与默认顶层菜单入口（统一消费 `I18nStrings`）。
+
+use std::path::PathBuf;
 
 use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
 
-use crate::chrome::command_palette_catalog::{
-    CommandCapabilityRequirement, PaletteAction, ShellChromeAction,
+use crate::chrome::command_palette_catalog::{CommandCapabilityRequirement, PaletteAction};
+use crate::chrome::menu_bar_defaults::{
+    build_edit_menu, build_file_menu, build_help_menu, build_recent_menu_items, build_view_menu,
 };
-use crate::contracts::DocumentCommand;
 
-/// 菜单条目模型：命令项或分隔线。
+/// 菜单条目模型：命令项、子菜单或分隔线。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuBarItem {
     Action {
@@ -20,6 +22,11 @@ pub enum MenuBarItem {
         checked: bool,
         requirement: CommandCapabilityRequirement,
         action: PaletteAction,
+    },
+    Submenu {
+        id: SharedString,
+        label: SharedString,
+        items: Vec<MenuBarItem>,
     },
     Separator,
 }
@@ -41,183 +48,20 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
 /// 按当前 `I18nStrings` 构造本地化应用自绘菜单定义，消除中文环境下的中英混排。
 #[must_use]
 pub fn default_top_level_menus_localized(strings: &I18nStrings) -> Vec<TopLevelMenu> {
+    default_top_level_menus_with_recent(strings, &[])
+}
+
+/// 按当前 `I18nStrings` 与最近文件列表构造完整应用自绘菜单定义。
+#[must_use]
+pub fn default_top_level_menus_with_recent(
+    strings: &I18nStrings,
+    recent_files: &[PathBuf],
+) -> Vec<TopLevelMenu> {
+    let recent_items = build_recent_menu_items(strings, recent_files);
     vec![
-        TopLevelMenu {
-            id: "menu.file".into(),
-            label: strings.menu_file.clone().into(),
-            items: vec![
-                menu_shell_item(
-                    "menu.file.quick_open",
-                    strings.quick_open_title.clone(),
-                    Some("Ctrl+P"),
-                    CommandCapabilityRequirement::Always,
-                    ShellChromeAction::OpenQuickOpen,
-                ),
-                MenuBarItem::Separator,
-                menu_doc_item(
-                    "menu.file.save",
-                    strings.menu_save.clone(),
-                    Some("Ctrl+S"),
-                    CommandCapabilityRequirement::Saveable,
-                    DocumentCommand::Save,
-                ),
-                menu_doc_item(
-                    "menu.file.save_as",
-                    strings.menu_save_as.clone(),
-                    Some("Ctrl+Shift+S"),
-                    CommandCapabilityRequirement::Saveable,
-                    DocumentCommand::SaveAs,
-                ),
-                MenuBarItem::Separator,
-                menu_doc_item(
-                    "menu.file.export_html",
-                    format!("{} {}", strings.menu_export, strings.menu_export_html),
-                    None,
-                    CommandCapabilityRequirement::Exportable,
-                    DocumentCommand::ExportHtml,
-                ),
-                menu_doc_item(
-                    "menu.file.export_pdf",
-                    format!("{} {}", strings.menu_export, strings.menu_export_pdf),
-                    None,
-                    CommandCapabilityRequirement::Exportable,
-                    DocumentCommand::ExportPdf,
-                ),
-                MenuBarItem::Separator,
-                menu_shell_item(
-                    "menu.file.preferences",
-                    strings.menu_preferences.clone(),
-                    Some(if cfg!(target_os = "macos") {
-                        "Cmd+,"
-                    } else {
-                        "Ctrl+,"
-                    }),
-                    CommandCapabilityRequirement::Always,
-                    ShellChromeAction::OpenPreferences,
-                ),
-            ],
-        },
-        TopLevelMenu {
-            id: "menu.edit".into(),
-            label: strings.menu_edit.clone().into(),
-            items: vec![
-                menu_doc_item(
-                    "menu.edit.undo",
-                    strings.preferences_shortcut_undo.clone(),
-                    Some("Ctrl+Z"),
-                    CommandCapabilityRequirement::Editable,
-                    DocumentCommand::Undo,
-                ),
-                menu_doc_item(
-                    "menu.edit.redo",
-                    strings.preferences_shortcut_redo.clone(),
-                    Some("Ctrl+Y"),
-                    CommandCapabilityRequirement::Editable,
-                    DocumentCommand::Redo,
-                ),
-                MenuBarItem::Separator,
-                menu_doc_item(
-                    "menu.edit.find",
-                    strings.preferences_shortcut_find_in_document.clone(),
-                    Some("Ctrl+F"),
-                    CommandCapabilityRequirement::Searchable,
-                    DocumentCommand::Find,
-                ),
-                menu_doc_item(
-                    "menu.edit.replace",
-                    strings.preferences_shortcut_replace_in_document.clone(),
-                    Some("Ctrl+H"),
-                    CommandCapabilityRequirement::Replaceable,
-                    DocumentCommand::Replace,
-                ),
-                menu_doc_item(
-                    "menu.edit.format",
-                    strings.menu_format.clone(),
-                    None,
-                    CommandCapabilityRequirement::SupportsFormatting,
-                    DocumentCommand::FormatDocument,
-                ),
-            ],
-        },
-        TopLevelMenu {
-            id: "menu.view".into(),
-            label: strings.menu_view.clone().into(),
-            items: vec![
-                menu_doc_item(
-                    "menu.view.toggle_mode",
-                    strings.preferences_shortcut_toggle_view_mode.clone(),
-                    Some("Ctrl+/"),
-                    CommandCapabilityRequirement::SupportsViewModes,
-                    DocumentCommand::ToggleViewMode,
-                ),
-                menu_doc_item(
-                    "menu.view.outline",
-                    strings.workspace_tab_outline.clone(),
-                    None,
-                    CommandCapabilityRequirement::Outline,
-                    DocumentCommand::ShowDocumentOutline,
-                ),
-                MenuBarItem::Separator,
-                menu_shell_item(
-                    "menu.view.split_right",
-                    strings.preferences_shortcut_split_right.clone(),
-                    None,
-                    CommandCapabilityRequirement::CanSplitSameDocument,
-                    ShellChromeAction::SplitRight,
-                ),
-                menu_shell_item(
-                    "menu.view.balance",
-                    strings.preferences_shortcut_balance_panes.clone(),
-                    None,
-                    CommandCapabilityRequirement::Always,
-                    ShellChromeAction::BalancePanes,
-                ),
-            ],
-        },
-        TopLevelMenu {
-            id: "menu.help".into(),
-            label: strings.menu_help.clone().into(),
-            items: vec![menu_shell_item(
-                "menu.help.updates",
-                strings.menu_check_updates.clone(),
-                None,
-                CommandCapabilityRequirement::Always,
-                ShellChromeAction::CheckUpdates,
-            )],
-        },
+        build_file_menu(strings, recent_items),
+        build_edit_menu(strings),
+        build_view_menu(strings),
+        build_help_menu(strings),
     ]
-}
-
-fn menu_doc_item(
-    id: &'static str,
-    label: String,
-    shortcut: Option<&'static str>,
-    requirement: CommandCapabilityRequirement,
-    command: DocumentCommand,
-) -> MenuBarItem {
-    MenuBarItem::Action {
-        id: id.into(),
-        label: label.into(),
-        shortcut: shortcut.map(Into::into),
-        checked: false,
-        requirement,
-        action: PaletteAction::Document(command),
-    }
-}
-
-fn menu_shell_item(
-    id: &'static str,
-    label: String,
-    shortcut: Option<&'static str>,
-    requirement: CommandCapabilityRequirement,
-    action: ShellChromeAction,
-) -> MenuBarItem {
-    MenuBarItem::Action {
-        id: id.into(),
-        label: label.into(),
-        shortcut: shortcut.map(Into::into),
-        checked: false,
-        requirement,
-        action: PaletteAction::Shell(action),
-    }
 }

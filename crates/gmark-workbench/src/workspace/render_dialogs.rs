@@ -5,13 +5,15 @@
 //! 统一复用 `gmark-ui` 标准控件（`PopupMenu`, `Dialog`, `Button`, `text_input_host`），
 //! 零裸色、零 `Entity<Block>`，所有输入框在水平 `flex()` 中受 `text_input_host` 保护不塌缩。
 
+use std::sync::Arc;
+
 use gmark_ui::{
     controls::{
         Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, PopupMenu, PopupMenuItem,
     },
     i18n::I18nStrings,
-    text::text_input_host,
-    theme::Theme,
+    text::{TextInputSlot, text_input_host},
+    theme::{Theme, ThemeManager},
 };
 use gpui::{prelude::FluentBuilder, *};
 
@@ -21,6 +23,8 @@ use super::view::{WorkspaceContextMenuItem, WorkspaceOperationKind, WorkspaceSid
 
 const WARNING_ICON: &str = "icon/ui/triangle-alert.svg";
 const FILES_ICON: &str = "icon/ui/files.svg";
+const FOLDER_ICON: &str = "icon/workspace/folder.svg";
+const SEARCH_ICON: &str = "icon/ui/search.svg";
 
 /// 渲染工作区右键上下文菜单浮层（如打开）。
 ///
@@ -147,6 +151,14 @@ pub(super) fn render_operation_dialog_layer(
     };
 
     let body: AnyElement = if dialog.kind == WorkspaceOperationKind::Delete {
+        let target_name = dialog
+            .source_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| dialog.source_path.display().to_string());
+        let delete_prompt = strings
+            .workspace_delete_message_template
+            .replace("{name}", &target_name);
         div()
             .w_full()
             .flex()
@@ -156,7 +168,7 @@ pub(super) fn render_operation_dialog_layer(
                 div()
                     .text_size(px(t.text_size * 0.9))
                     .text_color(wb.text_secondary)
-                    .child("Move this workspace item to the trash?"),
+                    .child(delete_prompt),
             )
             .child(
                 div()
@@ -183,12 +195,6 @@ pub(super) fn render_operation_dialog_layer(
             .id("wb-workspace-op-input-box")
             .debug_selector(|| "wb-workspace-op-input-box".to_owned())
             .w_full()
-            .min_h(px(34.0))
-            .px(px(8.0))
-            .rounded(px(6.0))
-            .border(px(1.0))
-            .border_color(wb.border_subtle)
-            .bg(wb.input_surface)
             .flex()
             .items_center()
             .child(text_input_host(&dialog.input))
@@ -200,7 +206,7 @@ pub(super) fn render_operation_dialog_layer(
             div()
                 .text_size(px(t.text_size * 0.85))
                 .text_color(wb.accent)
-                .child("Working..."),
+                .child(strings.workspace_operation_busy.clone()),
         )
     } else {
         dialog.error.as_ref().map(|err| {
@@ -263,6 +269,71 @@ pub(super) fn render_operation_dialog_layer(
                 ),
         );
     Some(deferred(overlay).with_priority(60).into_any_element())
+}
+
+/// 渲染空工作区状态（「未打开文件夹」）并附带「打开文件夹」主操作按钮。
+pub(super) fn render_empty_workspace_state(
+    theme: &Theme,
+    cx: &Context<WorkspaceSidebarView>,
+) -> AnyElement {
+    let wb = &theme.colors.workbench;
+    let t = &theme.typography;
+    let strings = current_i18n(cx);
+    let weak_open = cx.entity().downgrade();
+    div()
+        .id("wb-workspace-no-folder")
+        .debug_selector(|| "wb-workspace-no-folder".to_owned())
+        .w_full()
+        .px(px(12.0))
+        .py(px(20.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            svg()
+                .path(FOLDER_ICON)
+                .size(px(22.0))
+                .text_color(wb.text_tertiary),
+        )
+        .child(
+            div()
+                .text_size(px(t.text_size * 0.9))
+                .text_color(wb.text_secondary)
+                .child(strings.workspace_no_file_title.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(t.text_size * 0.8))
+                .text_color(wb.text_tertiary)
+                .text_center()
+                .child(strings.workspace_no_file_message.clone()),
+        )
+        .child(
+            Button::new("wb-workspace-open-folder-btn")
+                .debug_selector("wb-workspace-open-folder-btn")
+                .label(strings.menu_open_folder.clone())
+                .variant(ButtonVariant::Primary)
+                .on_click(move |_, window, cx| {
+                    let _ = weak_open.update(cx, |this, cx| {
+                        let _ = this.trigger_open_folder(window, cx);
+                    });
+                }),
+        )
+        .into_any_element()
+}
+
+/// 为工作区过滤/搜索输入框提供内置搜索图标前置槽位，避免在外层叠加双层边框。
+pub(super) fn search_input_prefix_slot() -> Option<TextInputSlot> {
+    Some(TextInputSlot::Element(Arc::new(|_window, cx| {
+        let wb = &cx.global::<ThemeManager>().current_arc().colors.workbench;
+        svg()
+            .path(SEARCH_ICON)
+            .size(px(13.0))
+            .flex_shrink_0()
+            .text_color(wb.text_secondary)
+            .into_any_element()
+    })))
 }
 
 /// 渲染侧栏单行状态提示（空目录、扫描中、操作报错等），确保 SVG 图标显式设置 `.text_color(...)`。
