@@ -15,8 +15,8 @@ pub(super) fn wire_subscriptions(
     domain: &StructuredDomain,
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Vec<Subscription> {
-    let mut subs =
-        vec![cx.subscribe(
+    let mut subs = vec![
+        cx.subscribe(
             source_surface,
             |this, _, event: &SourceSurfaceEvent, cx| match event {
                 SourceSurfaceEvent::ContentChanged { .. }
@@ -29,7 +29,15 @@ pub(super) fn wire_subscriptions(
                 }
                 SourceSurfaceEvent::SelectionChanged(_) => cx.notify(),
             },
-        )];
+        ),
+        // Sibling views sync via `SourceSurfaceView::sync_from_shared_document` which calls
+        // `cx.notify()` without emitting `SourceSurfaceEvent`; observe guarantees Structure-only
+        // panes rebuild their projection even when `source_surface` is not mounted in render.
+        cx.observe(source_surface, |this, _, cx| {
+            this.ensure_projection_current(cx);
+            cx.notify();
+        }),
+    ];
 
     match domain {
         StructuredDomain::JsonGraph(graph) => {

@@ -13,8 +13,8 @@ use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors};
 use gpui::{
-    App, Context, Div, Focusable as _, MouseButton, SharedString, Stateful, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Focusable as _, MouseButton, SharedString, Styled, Window, anchored,
+    deferred, div, point, prelude::*, px, relative,
 };
 
 use crate::view::StructuredSurfaceView;
@@ -208,29 +208,119 @@ pub fn cancel_edit(state: &mut JsonGraphState) {
     state.edit_issue = None;
 }
 
-/// Renders the modal overlay for editing a JSON node or scalar field using `TextInput`.
+/// Renders the modal overlay via `deferred` + `anchored` full-viewport backdrop so it never clips
+/// inside narrow Split panes and keeps all controls inside the window viewport.
 pub fn render_edit_overlay(
     state: &JsonGraphState,
     colors: &ThemeColors,
     prefs: ResolvedVisualPreferences,
+    window: &Window,
     cx: &mut Context<StructuredSurfaceView>,
-) -> Option<Stateful<Div>> {
+) -> Option<AnyElement> {
     let target = state.edit_target.clone()?;
     let wb = &colors.workbench;
+    let viewport = window.viewport_size();
     let overlay_mat = wb.material(SurfaceKind::GlassStrong, prefs);
     let control_mat = wb.material(SurfaceKind::Glass, prefs);
     let error = state.edit_error.clone();
     let issue = state.edit_issue;
     let title = format!("Edit JSON Value · {}", target.label);
 
-    Some(
+    let mut panel = div()
+        .id("structured-json-edit-panel")
+        .debug_selector(|| "structured-json-edit-panel".to_owned())
+        .w(px(460.0))
+        .max_w(relative(0.92))
+        .p(px(14.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(overlay_mat.border)
+        .bg(overlay_mat.background)
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(wb.text_primary)
+                .child(title),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(if error.is_some() {
+                    wb.warning
+                } else {
+                    overlay_mat.border
+                })
+                .bg(wb.input_surface)
+                .child(text_input_host(&state.edit_input)),
+        )
+        .children(error.map(|msg| div().text_size(px(11.0)).text_color(wb.danger).child(msg)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .id("structured-json-edit-cancel")
+                        .debug_selector(|| "structured-json-edit-cancel".to_owned())
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .bg(control_mat.background)
+                        .hover(|s| s.bg(wb.control_hover))
+                        .text_size(px(12.0))
+                        .text_color(wb.text_secondary)
+                        .child("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.cancel_json_graph_edit(cx);
+                        })),
+                )
+                .children(
+                    (!matches!(
+                        issue,
+                        Some(JsonGraphEditIssue::TooLarge | JsonGraphEditIssue::ReadOnly)
+                    ))
+                    .then(|| {
+                        div()
+                            .id("structured-json-edit-save")
+                            .debug_selector(|| "structured-json-edit-save".to_owned())
+                            .px(px(12.0))
+                            .py(px(5.0))
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .bg(wb.accent)
+                            .hover(|s| s.bg(wb.accent_hover))
+                            .text_size(px(12.0))
+                            .text_color(wb.text_inverse)
+                            .child("Apply")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.commit_json_graph_edit(cx);
+                            }))
+                    }),
+                ),
+        );
+    if !prefs.high_contrast {
+        panel = panel.shadow_lg();
+    }
+
+    let overlay = anchored().position(point(px(0.0), px(0.0))).child(
         div()
             .id("structured-json-edit-overlay")
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
+            .debug_selector(|| "structured-json-edit-overlay".to_owned())
+            .w(viewport.width)
+            .h(viewport.height)
             .flex()
             .items_center()
             .justify_center()
@@ -240,92 +330,13 @@ pub fn render_edit_overlay(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.cancel_json_graph_edit(cx)),
             )
-            .child(
-                div()
-                    .id("structured-json-edit-panel")
-                    .w(px(460.0))
-                    .p(px(14.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(overlay_mat.border)
-                    .bg(overlay_mat.background)
-                    .shadow_lg()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(wb.text_primary)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(if error.is_some() {
-                                wb.warning
-                            } else {
-                                overlay_mat.border
-                            })
-                            .bg(wb.input_surface)
-                            .child(text_input_host(&state.edit_input)),
-                    )
-                    .children(
-                        error.map(|msg| div().text_size(px(11.0)).text_color(wb.danger).child(msg)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .id("structured-json-edit-cancel")
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(6.0))
-                                    .cursor_pointer()
-                                    .bg(control_mat.background)
-                                    .hover(|s| s.bg(wb.control_hover))
-                                    .text_size(px(12.0))
-                                    .text_color(wb.text_secondary)
-                                    .child("Cancel")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cancel_json_graph_edit(cx);
-                                    })),
-                            )
-                            .children(
-                                (!matches!(
-                                    issue,
-                                    Some(
-                                        JsonGraphEditIssue::TooLarge | JsonGraphEditIssue::ReadOnly
-                                    )
-                                ))
-                                .then(|| {
-                                    div()
-                                        .id("structured-json-edit-save")
-                                        .px(px(12.0))
-                                        .py(px(5.0))
-                                        .rounded(px(6.0))
-                                        .cursor_pointer()
-                                        .bg(wb.accent)
-                                        .hover(|s| s.bg(wb.accent_hover))
-                                        .text_size(px(12.0))
-                                        .text_color(wb.text_inverse)
-                                        .child("Apply")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.commit_json_graph_edit(cx);
-                                        }))
-                                }),
-                            ),
-                    ),
-            ),
-    )
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.cancel_json_graph_edit(cx);
+                }
+            }))
+            .child(panel),
+    );
+    Some(deferred(overlay).with_priority(20).into_any_element())
 }

@@ -5,9 +5,13 @@
 //! Consumes `find_match_bg` / `find_match_active_bg` via [`JsonGraphPalette`] and explicitly
 //! applies `.text_color(...)` on every `svg()` element.
 
+use gmark_config::ResolvedVisualPreferences;
 use gmark_json_graph::{JsonGraphNode, JsonGraphProjection};
 use gmark_ui::theme::{MaterialStyle, ThemeColors};
-use gpui::{Context, Div, MouseButton, Stateful, Styled, div, prelude::*, px, svg};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, Stateful, Styled, Window, anchored, deferred, div,
+    point, prelude::*, px, svg,
+};
 
 use crate::view::StructuredSurfaceView;
 
@@ -212,32 +216,36 @@ fn render_card(
         }))
 }
 
-/// Renders the right-click context menu overlay styled with `WorkbenchThemeTokens::material`.
+/// Renders the right-click context menu via `deferred` + `anchored` in window coordinates so it
+/// escapes any Split/pane `overflow_hidden` clip and stays snapped inside the viewport.
 pub fn render_context_menu(
     menu: &JsonGraphContextMenu,
     colors: &ThemeColors,
     material: MaterialStyle,
+    prefs: ResolvedVisualPreferences,
+    window: &Window,
     cx: &mut Context<StructuredSurfaceView>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let wb = &colors.workbench;
+    let viewport = window.viewport_size();
     let edit_id = menu.item_id.clone();
     let toggle_id = menu.item_id.clone();
 
-    div()
+    let mut panel = div()
         .id("structured-json-context-menu")
-        .absolute()
-        .left(px(menu.x.max(8.0)))
-        .top(px(menu.y.max(8.0)))
+        .debug_selector(|| "structured-json-context-menu".to_owned())
         .w(px(180.0))
         .p(px(4.0))
         .rounded(px(8.0))
         .border_1()
         .border_color(material.border)
         .bg(material.background)
-        .shadow_lg()
+        .occlude()
         .flex()
         .flex_col()
         .gap(px(2.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .id("json-menu-edit")
@@ -268,5 +276,30 @@ pub fn render_context_menu(
                     this.toggle_json_graph_collapse(toggle_id.as_str(), cx);
                     this.dismiss_json_context_menu(cx);
                 })),
-        )
+        );
+    if !prefs.high_contrast {
+        panel = panel.shadow_lg();
+    }
+
+    let backdrop = anchored().position(point(px(0.0), px(0.0))).child(
+        div()
+            .id("structured-json-context-backdrop")
+            .w(viewport.width)
+            .h(viewport.height)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.dismiss_json_context_menu(cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| this.dismiss_json_context_menu(cx)),
+            )
+            .child(
+                anchored()
+                    .position(point(px(menu.x), px(menu.y)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(panel),
+            ),
+    );
+    deferred(backdrop).with_priority(10).into_any_element()
 }

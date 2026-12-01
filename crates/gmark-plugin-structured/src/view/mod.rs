@@ -49,12 +49,17 @@ pub enum StructuredViewMode {
 }
 
 impl StructuredViewMode {
-    /// Returns the canonical serialized mode string stored in `WorkspaceSessionPaneViewState`.
+    /// Returns the `WorkspaceSession` v10 canonical serialized mode string
+    /// (`"source"`, `"preview"`, or `"split"`).
+    ///
+    /// `WorkspaceSession` v10 normalization accepts `"live" | "source" | "preview" | "split"`,
+    /// so `Structure` serializes as `"preview"` while [`Self::from_mode_str`] accepts both
+    /// `"preview"` and `"structure"` (plus legacy view IDs).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Source => "source",
-            Self::Structure => "structure",
+            Self::Structure => "preview",
             Self::Split => "split",
         }
     }

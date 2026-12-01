@@ -10,7 +10,7 @@ use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, WorkbenchThemeTokens};
 use gpui::{
     AnyElement, Bounds, Context, Div, MouseButton, PathBuilder, Pixels, SharedString, Stateful,
-    Styled, canvas, div, point, prelude::*, px, svg,
+    Styled, Window, canvas, div, point, prelude::*, px, svg,
 };
 
 use crate::view::StructuredSurfaceView;
@@ -29,6 +29,7 @@ pub fn render_json_graph_panel(
     state: &mut JsonGraphState,
     colors: &ThemeColors,
     prefs: ResolvedVisualPreferences,
+    window: &Window,
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Stateful<Div> {
     let palette = JsonGraphPalette::from_theme(colors, prefs);
@@ -186,8 +187,8 @@ pub fn render_json_graph_panel(
     let context_menu = state
         .context_menu
         .clone()
-        .map(|menu| render_context_menu(&menu, colors, menu_mat, cx));
-    let edit_overlay = render_edit_overlay(state, colors, prefs, cx);
+        .map(|menu| render_context_menu(&menu, colors, menu_mat, prefs, window, cx));
+    let edit_overlay = render_edit_overlay(state, colors, prefs, window, cx);
 
     div()
         .id("structured-json-panel")

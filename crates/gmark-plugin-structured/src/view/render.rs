@@ -22,7 +22,7 @@ use crate::tabular::render::render_tabular_panel;
 use super::{SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 
 impl Render for StructuredSurfaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_projection_current(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let colors = &theme.colors;
@@ -43,7 +43,7 @@ impl Render for StructuredSurfaceView {
                 .child(self.source_surface.clone())
                 .into_any_element(),
             StructuredViewMode::Structure => {
-                let structured_el = self.render_structured_subdomain(colors, prefs, cx);
+                let structured_el = self.render_structured_subdomain(colors, prefs, window, cx);
                 div()
                     .id("structured-mode-body-structure")
                     .flex_1()
@@ -52,7 +52,7 @@ impl Render for StructuredSurfaceView {
                     .child(structured_el)
                     .into_any_element()
             }
-            StructuredViewMode::Split => self.render_split_body(colors, prefs, cx),
+            StructuredViewMode::Split => self.render_split_body(colors, prefs, window, cx),
         };
 
         div()
@@ -131,11 +131,12 @@ impl StructuredSurfaceView {
         &mut self,
         colors: &ThemeColors,
         prefs: ResolvedVisualPreferences,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match &mut self.domain {
             StructuredDomain::JsonGraph(graph) => {
-                render_json_graph_panel(graph, colors, prefs, cx).into_any_element()
+                render_json_graph_panel(graph, colors, prefs, window, cx).into_any_element()
             }
             StructuredDomain::Tabular(tabular) => {
                 render_tabular_panel(tabular, colors, prefs, cx).into_any_element()
@@ -150,12 +151,13 @@ impl StructuredSurfaceView {
         &mut self,
         colors: &ThemeColors,
         prefs: ResolvedVisualPreferences,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let wb = &colors.workbench;
         let divider_mat = wb.material(SurfaceKind::Solid, prefs);
         let left_ratio = self.split_ratio;
-        let structured_el = self.render_structured_subdomain(colors, prefs, cx);
+        let structured_el = self.render_structured_subdomain(colors, prefs, window, cx);
         let bounds_slot = Arc::clone(&self.split_bounds);
         let dragging = self.dragging_split;
 
