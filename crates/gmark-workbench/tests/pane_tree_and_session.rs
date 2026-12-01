@@ -5,19 +5,27 @@
 
 mod common;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint};
 use gmark_config::WorkspaceSessionDocumentRef;
 use gmark_document_core::{DocumentCapabilities, FormatId, FormatRegistry};
-use gmark_ui::controls::tabs::should_render_inactive_tab_separator;
+use gmark_ui::{controls::tabs::should_render_inactive_tab_separator, theme::ThemeManager};
 use gmark_workbench::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, FocusDirection, PaneSplitDirection,
-    PluginFactoryRegistry, PluginFactoryRegistryError, Workbench, pane_tab_strip_metrics,
+    PluginFactoryRegistry, PluginFactoryRegistryError, Workbench,
+    chrome::{StandardChromeSlot, TitleBarConfig},
+    pane_tab_strip_metrics,
 };
-use gpui::{App, AppContext as _, TestAppContext, Window};
+use gpui::{
+    App, AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    StyledText, TestAppContext, TextLayout, Window, WindowBounds, WindowOptions, div, point, px,
+    size,
+};
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
@@ -353,4 +361,167 @@ fn plugin_factory_registry_validates_duplicates_and_missing_factories() {
     registry
         .validate_content_factories(&descriptors)
         .expect("full registry validates cleanly");
+}
+
+struct TabTitleEllipsisProbe(f32, f32, Rc<RefCell<Option<TextLayout>>>);
+
+impl Render for TabTitleEllipsisProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let styled = StyledText::new("00-rendering-showcase.md");
+        *self.2.borrow_mut() = Some(styled.layout().clone());
+        div()
+            .w(px(self.0))
+            .overflow_hidden()
+            .text_ellipsis()
+            .line_clamp(1)
+            .text_left()
+            .text_size(px(self.1))
+            .child(styled)
+    }
+}
+
+fn pane_bounds(
+    vcx: &mut gpui::VisualTestContext,
+    prefix: &str,
+    pid: gmark_workbench::PaneId,
+) -> Bounds<gpui::Pixels> {
+    let sel: &'static str = Box::leak(format!("{prefix}-{}", pid.as_uuid()).into_boxed_str());
+    vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"))
+}
+
+fn assert_pane_strip_full_width(
+    vcx: &mut gpui::VisualTestContext,
+    pid: gmark_workbench::PaneId,
+    min_w: f32,
+) -> Bounds<gpui::Pixels> {
+    let leaf = pane_bounds(vcx, "wb-pane-leaf", pid);
+    let strip = pane_bounds(vcx, "wb-pane-tabs", pid);
+    let scroll = pane_bounds(vcx, "ui-tabs-scroll", pid);
+    let split = pane_bounds(vcx, "wb-pane-split-right", pid);
+    assert!(
+        strip.size.width >= px(min_w) && (strip.size.width - leaf.size.width).abs() <= px(1.0),
+        "tab strip ({strip:?}) must match full pane width ({leaf:?})"
+    );
+    assert!(
+        (strip.right() - split.right()).abs() <= px(8.0)
+            && (scroll.right() - split.left()).abs() <= px(8.0),
+        "split button ({split:?}) must hug right edge of strip ({strip:?}) after scroll ({scroll:?})"
+    );
+    strip
+}
+
+/// 回归验证 `1280×800` 首帧单 Tab（不触发二次 resize）在宽正文下 `wb-pane-tabs-*` 铺满窗格全宽、
+/// 分屏按钮紧贴最右端、Windows Terminal 凹圆肩与非活动分隔线完好，且长标题保持尾部 `…` 省略号。
+#[gpui::test]
+fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(0.0), px(0.0)),
+            size(px(1280.0), px(800.0)),
+        ))),
+        ..WindowOptions::default()
+    };
+
+    let (mut pane_id_out, mut wb_out) = (None, None);
+    let window = cx
+        .update(|cx| {
+            cx.open_window(options, |_, cx| {
+                let wb = cx.new(Workbench::new);
+                let mut slot = StandardChromeSlot::for_workbench(wb.downgrade());
+                slot.titlebar_config = TitleBarConfig {
+                    show_window_controls: true,
+                    ..TitleBarConfig::default()
+                };
+                // 自然宽度 ≥1280px 的正文复现 Taffy 0.9.0 Block 测宽缓存命中条件；
+                // 标题切回真实长文件名同步验证 Tab 尾部省略号截断。
+                let doc = MockDocData::new(&"W".repeat(260), "# Demo", None, false);
+                let item = MockPaneItem::create(
+                    FormatId::MARKDOWN,
+                    DocumentCapabilities::markdown(),
+                    doc.clone(),
+                    "live",
+                    None,
+                    cx,
+                );
+                doc.lock().expect("doc lock").title = "00-rendering-showcase.md".to_owned();
+                wb.update(cx, |this, cx| {
+                    this.set_chrome_slot(Box::new(slot), cx);
+                    this.open_item_in_focused_pane(item.into_any(), cx).unwrap();
+                    pane_id_out = Some(this.focused_pane_id());
+                });
+                wb_out = Some(wb.clone());
+                wb
+            })
+        })
+        .expect("open 1280x800 workbench window");
+
+    let (pane_id, wb) = (pane_id_out.expect("pane id"), wb_out.expect("workbench"));
+    let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+    vcx.update(|window, cx| window.draw(cx).clear()); // 严格首帧绘制，绝不触发二次 resize。
+
+    let strip = assert_pane_strip_full_width(&mut vcx, pane_id, 1000.0);
+    let tab = vcx.debug_bounds("ui-tab-0").expect("tab 0 bounds");
+    let title_box = vcx.debug_bounds("ui-tab-title-0").expect("tab title");
+    let left_sh = vcx.debug_bounds("ui-tab-active-shoulder-left-0").unwrap();
+    let right_sh = vcx.debug_bounds("ui-tab-active-shoulder-right-0").unwrap();
+    assert!(
+        left_sh.bottom() <= strip.bottom() + px(0.5)
+            && right_sh.bottom() <= strip.bottom() + px(0.5)
+            && tab.size.width <= px(221.0)
+            && title_box.right() <= tab.right()
+            && title_box.size.height <= px(24.0),
+        "active tab shoulders ({left_sh:?}, {right_sh:?}) or title ({title_box:?}) invalid"
+    );
+
+    // 按实测 `ui-tab-title-0` 宽度验证 GPUI 真实截断结果以 `…` 结尾且严格单行。
+    let text_size = vcx.update(|_, cx| {
+        cx.global::<ThemeManager>()
+            .current_arc()
+            .typography
+            .text_size
+            * 0.88
+    });
+    let probe_layout = Rc::new(RefCell::new(None));
+    let probe_ref = Rc::clone(&probe_layout);
+    let (_, probe_vcx) = cx.add_window_view(move |_, _| {
+        TabTitleEllipsisProbe(f32::from(title_box.size.width), text_size, probe_ref)
+    });
+    probe_vcx.update(|window, cx| window.draw(cx).clear());
+    let layout_guard = probe_layout.borrow();
+    let layout = layout_guard.as_ref().expect("tab title layout measured");
+    assert!(
+        layout.text().starts_with("00-rendering")
+            && layout.text().ends_with('…')
+            && !layout.wrapped_text().contains('\n'),
+        "tab title must stay single-line and end with '…', got {:?}",
+        layout.text()
+    );
+
+    // 扩展验证：相邻非活动 Tab 分隔线与水平分屏后双窗格 Tab 栏均铺满全宽。
+    let right_pane = vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            for name in ["second.md", "third.md"] {
+                let d = MockDocData::new(name, name, None, false);
+                let it = MockPaneItem::create(
+                    FormatId::MARKDOWN,
+                    DocumentCapabilities::markdown(),
+                    d,
+                    "live",
+                    None,
+                    cx,
+                );
+                this.open_item_in_pane(pane_id, it.into_any(), false, cx)
+                    .unwrap();
+            }
+            this.split_focused(PaneSplitDirection::Right, false, None, window, cx)
+                .unwrap()
+                .0
+        })
+    });
+    vcx.update(|window, cx| window.draw(cx).clear());
+    assert!(vcx.debug_bounds("ui-tab-inactive-separator-1").is_none());
+    assert!(vcx.debug_bounds("ui-tab-inactive-separator-2").is_some());
+    assert_pane_strip_full_width(&mut vcx, pane_id, 500.0);
+    assert_pane_strip_full_width(&mut vcx, right_pane, 500.0);
 }

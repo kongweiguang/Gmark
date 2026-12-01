@@ -185,10 +185,16 @@ impl Render for Workbench {
                     .overflow_hidden()
                     .when_some(workspace_sidebar, |this, element| this.child(element))
                     .child(
+                        // 必须保持 Flex 容器而非默认的 Display::Block：Taffy 0.9.0 在 Block 容器
+                        // 测宽阶段会对子节点执行 `RunMode::PerformLayout`（且 `known_dimensions.width = None`），
+                        // 当正文自然宽度等于视口宽度时会命中 `final_layout_entry` 缓存并跳过终轮重排，
+                        // 导致带 `w_full()` 的同级 Tab 栏被冻结在首轮固有宽度（~257px）。
                         div()
                             .flex_1()
                             .min_w(px(0.0))
                             .h_full()
+                            .flex()
+                            .flex_col()
                             .overflow_hidden()
                             .child(pane_tree_element),
                     )
@@ -228,6 +234,8 @@ impl Workbench {
                                 .w(relative(*ratio))
                                 .h_full()
                                 .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
                                 .overflow_hidden()
                                 .child(first_el),
                         )
@@ -237,6 +245,8 @@ impl Workbench {
                                 .flex_1()
                                 .h_full()
                                 .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
                                 .overflow_hidden()
                                 .child(second_el),
                         )
@@ -251,6 +261,8 @@ impl Workbench {
                                 .h(relative(*ratio))
                                 .w_full()
                                 .min_h(px(0.0))
+                                .flex()
+                                .flex_col()
                                 .overflow_hidden()
                                 .child(first_el),
                         )
@@ -260,6 +272,8 @@ impl Workbench {
                                 .flex_1()
                                 .w_full()
                                 .min_h(px(0.0))
+                                .flex()
+                                .flex_col()
                                 .overflow_hidden()
                                 .child(second_el),
                         )
@@ -329,7 +343,10 @@ impl Workbench {
                 div()
                     .flex_1()
                     .min_h(px(0.0))
+                    .min_w(px(0.0))
                     .w_full()
+                    .flex()
+                    .flex_col()
                     .overflow_hidden()
                     .bg(wb.editor_surface)
                     .when_some(active_view, |this, view| this.child(view)),
