@@ -10,11 +10,38 @@ use gpui::{prelude::FluentBuilder as _, *};
 
 use super::SvgPreviewView;
 use crate::i18n::current_strings;
-use crate::image_toolbar::{ZoomToolbarExtraAction, ZoomToolbarProps, render_zoom_toolbar};
+use crate::image_toolbar::{
+    ZoomToolbarExtraAction, ZoomToolbarProps, render_viewport_bounds_probe, render_zoom_toolbar,
+};
 use crate::image_view::current_theme;
 use crate::zoom::{
     MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction, compute_fit_stage_layout,
+    media_zoom_for_key,
 };
+
+impl SvgPreviewView {
+    /// Handles keyboard zoom shortcuts (`+`/`=`, `-`, `0`, with or without `Ctrl`/`Cmd`).
+    pub(super) fn on_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.alt {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        if let Some(next_zoom) = media_zoom_for_key(self.zoom, key) {
+            self.zoom = next_zoom;
+            self.last_actual_scale = self.last_fit_scale * self.zoom;
+            if key == "0" {
+                self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+            }
+            cx.notify();
+            cx.stop_propagation();
+        }
+    }
+}
 
 impl Render for SvgPreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -60,17 +87,28 @@ impl Render for SvgPreviewView {
             }
         };
 
+        let probed_viewport = self
+            .observed_viewport
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .filter(|(w, h)| *w > 1.0 && *h > 1.0);
         let viewport = self.scroll_handle.bounds().size;
         let fallback_viewport = window.viewport_size();
-        let viewport_width = if viewport.width > px(1.0) {
-            f32::from(viewport.width)
+        let (viewport_width, viewport_height) = if let Some((w, h)) = probed_viewport {
+            (w, h)
         } else {
-            f32::from(fallback_viewport.width)
-        };
-        let viewport_height = if viewport.height > px(1.0) {
-            f32::from(viewport.height)
-        } else {
-            (f32::from(fallback_viewport.height) - MEDIA_TOOLBAR_SAFE_HEIGHT).max(1.0)
+            let w = if viewport.width > px(1.0) {
+                f32::from(viewport.width)
+            } else {
+                f32::from(fallback_viewport.width)
+            };
+            let h = if viewport.height > px(1.0) {
+                f32::from(viewport.height)
+            } else {
+                (f32::from(fallback_viewport.height) - MEDIA_TOOLBAR_SAFE_HEIGHT).max(1.0)
+            };
+            (w, h)
         };
         let layout = compute_fit_stage_layout(
             viewport_width,
@@ -159,6 +197,9 @@ impl Render for SvgPreviewView {
             cx,
         );
 
+        let bounds_probe =
+            render_viewport_bounds_probe(Arc::clone(&self.observed_viewport), cx.weak_entity());
+
         div()
             .id("svg-preview-pane")
             .debug_selector(|| "svg-preview-pane".to_owned())
@@ -170,30 +211,43 @@ impl Render for SvgPreviewView {
             .bg(theme.colors.editor_background)
             .tab_index(0)
             .track_focus(&self.focus_handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                }),
+            )
             .on_key_down(cx.listener(Self::on_key_down))
             .child(toolbar)
             .child(
                 div()
-                    .id("svg-preview-scroll")
-                    .debug_selector(|| "svg-preview-scroll".to_owned())
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .overflow_scroll()
-                    .track_scroll(&self.scroll_handle)
-                    .scrollbar_width(px(theme.dimensions.scrollbar_width))
-                    .on_scroll(cx.listener(Self::on_scroll_wheel))
+                    .overflow_hidden()
+                    .child(bounds_probe)
                     .child(
                         div()
-                            .id("svg-preview-viewport")
-                            .debug_selector(|| "svg-preview-viewport".to_owned())
-                            .w_full()
-                            .min_h_full()
-                            .p(px(MEDIA_PREVIEW_PADDING))
-                            .flex()
-                            .items_start()
-                            .when(layout.center_canvas, |this| this.justify_center())
-                            .child(stage),
+                            .id("svg-preview-scroll")
+                            .debug_selector(|| "svg-preview-scroll".to_owned())
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll_handle)
+                            .scrollbar_width(px(theme.dimensions.scrollbar_width))
+                            .on_scroll(cx.listener(Self::on_scroll_wheel))
+                            .child(
+                                div()
+                                    .id("svg-preview-viewport")
+                                    .debug_selector(|| "svg-preview-viewport".to_owned())
+                                    .w_full()
+                                    .min_h_full()
+                                    .p(px(MEDIA_PREVIEW_PADDING))
+                                    .flex()
+                                    .items_start()
+                                    .when(layout.center_canvas, |this| this.justify_center())
+                                    .child(stage),
+                            ),
                     ),
             )
             .into_any_element()

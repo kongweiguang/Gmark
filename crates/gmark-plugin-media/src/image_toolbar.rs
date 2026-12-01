@@ -7,7 +7,7 @@
 //! `reduced_transparency` and `high_contrast` accessibility preferences degrade
 //! the floating glass bar to an opaque elevated surface automatically.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
@@ -259,4 +259,37 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
         .justify_end()
         .child(toolbar_pill)
         .into_any_element()
+}
+
+/// Renders an invisible prepaint bounds probe that notifies `weak` whenever the media scroll
+/// container's rendered width or height changes (e.g. when mounted or resized in a Split pane).
+pub(crate) fn render_viewport_bounds_probe<V: 'static>(
+    viewport_slot: Arc<Mutex<Option<(f32, f32)>>>,
+    weak: WeakEntity<V>,
+) -> AnyElement {
+    canvas(
+        move |bounds, window, cx| {
+            let next = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            if next.0 <= 1.0 || next.1 <= 1.0 {
+                return;
+            }
+            let changed = if let Ok(mut guard) = viewport_slot.lock() {
+                let prev = *guard;
+                *guard = Some(next);
+                prev.is_none_or(|(pw, ph)| (next.0 - pw).abs() > 1.0 || (next.1 - ph).abs() > 1.0)
+            } else {
+                false
+            };
+            if changed {
+                let weak = weak.clone();
+                window.defer(cx, move |_, cx| {
+                    let _ = weak.update(cx, |_, cx| cx.notify());
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
 }
