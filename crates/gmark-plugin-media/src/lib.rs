@@ -11,6 +11,7 @@
 pub mod actions;
 pub mod factory;
 pub mod handle;
+pub mod i18n;
 pub mod image_decode;
 pub mod image_toolbar;
 pub mod image_view;
@@ -28,7 +29,10 @@ pub use factory::{
     MEDIA_FORMAT_IDS, MEDIA_PLUGIN_ID, MediaPluginFactory, MediaRouteOpenResult, MediaRouteRequest,
     media_plugin_descriptor,
 };
-pub use handle::{MediaPaneItemHandle, MediaPaneItemKind};
+pub use handle::{
+    MediaPaneItemHandle, MediaPaneItemKind, SAVE_AS_PATH_COMMAND_PREFIX, parse_save_as_path_command,
+};
+pub use i18n::{MediaLocale, MediaStrings, current_locale, current_strings};
 pub use image_decode::{
     IMAGE_PREVIEW_MAX_PIXELS, IMAGE_PREVIEW_MAX_TILED_PIXELS, IMAGE_PREVIEW_TILE_EDGE,
     ImagePreviewAsset, ImagePreviewAssetLoader, ImagePreviewContent, ImagePreviewTile,
@@ -51,7 +55,8 @@ pub use svg_raster::{
 pub use svg_view::SvgPreviewView;
 pub use view_state::{MediaViewKind, MediaViewState, OpenFailureKind, sanitize_zoom};
 pub use zoom::{
-    AnchoredZoomParams, MEDIA_MAX_ZOOM, MEDIA_MIN_ZOOM, MEDIA_PREVIEW_PADDING, MediaStageLayout,
-    MediaZoomAction, compute_stage_layout, media_offset_after_anchored_zoom,
-    media_zoom_after_wheel, media_zoom_for_action, media_zoom_for_key,
+    AnchoredZoomParams, MEDIA_MAX_ZOOM, MEDIA_MIN_ZOOM, MEDIA_PREVIEW_PADDING,
+    MEDIA_TOOLBAR_SAFE_HEIGHT, MediaStageLayout, MediaZoomAction, compute_fit_stage_layout,
+    compute_stage_layout, compute_stage_layout_in_safe_viewport, media_offset_after_anchored_zoom,
+    media_zoom_after_wheel, media_zoom_for_action, media_zoom_for_key, should_fit_image_height,
 };

@@ -1,10 +1,11 @@
 // @author kongweiguang
 
 //! Shared-lease SVG persistence helpers (`prepare_save`, `execute_save`, `discard_unsaved`,
-//! encoding & external-conflict reporting) so dirty edits made in Source mode are safely
-//! preserved or discarded when the user saves or closes from SVG Preview mode.
+//! `reload_from_disk`, encoding & external-conflict reporting) so dirty edits made in
+//! Source mode are safely preserved or discarded when saving or closing from SVG Preview.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
@@ -15,6 +16,8 @@ use gmark_workbench::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, 
 use gpui::{Context, SharedString, Window};
 
 use super::{SvgPreviewView, SvgSourceBacking};
+use crate::i18n::MediaStrings;
+use crate::svg_raster::read_bounded_svg_bytes;
 
 impl SvgPreviewView {
     /// Returns the active text encoding of the backing shared SVG document (UTF-8 for standalone).
@@ -42,6 +45,35 @@ impl SvgPreviewView {
                 .is_some_and(|change| !matches!(change, ExternalChange::Unchanged)),
             SvgSourceBacking::Standalone { .. } => false,
         }
+    }
+
+    /// Reloads bounded SVG bytes from disk (for standalone views) and clears the raster cache.
+    ///
+    /// Records localized error diagnostics on failure instead of silently discarding I/O errors.
+    pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        self.cache.clear();
+        if let SvgSourceBacking::Standalone { bytes, revision } = &mut self.backing
+            && let Some(path) = self.path.as_deref()
+        {
+            match read_bounded_svg_bytes(path) {
+                Ok(loaded) => {
+                    *bytes = Ok(Arc::from(loaded));
+                    *revision = revision.saturating_add(1);
+                    self.deleted_from_disk = false;
+                }
+                Err(error) => {
+                    let message = MediaStrings::for_app(cx)
+                        .reload_failed_notice(&error.to_string())
+                        .to_string();
+                    self.last_error = Some(message);
+                    cx.notify();
+                    return Err(error);
+                }
+            }
+        }
+        self.last_error = None;
+        cx.notify();
+        Ok(())
     }
 
     /// Evaluates save readiness for a shared-lease SVG preview, mirroring `SourceSurfaceView`.
@@ -162,7 +194,9 @@ impl SvgPreviewView {
             return Err(anyhow::anyhow!(error.to_string()));
         }
 
+        let path_changed = self.path.as_deref() != Some(target_path);
         self.path = Some(target_path.to_path_buf());
+        self.deleted_from_disk = false;
         self.last_error = None;
         self.cache.clear();
         self.emit_pane_event(
@@ -173,26 +207,57 @@ impl SvgPreviewView {
             window,
             cx,
         );
+        if path_changed {
+            self.emit_pane_event(
+                PaneItemEvent::TitleChanged {
+                    item_id: self.item_id,
+                    title: self.title(),
+                },
+                window,
+                cx,
+            );
+        }
+        self.emit_pane_event(
+            PaneItemEvent::AccessibilityChanged {
+                item_id: self.item_id,
+            },
+            window,
+            cx,
+        );
         cx.notify();
         Ok(())
     }
 
-    /// Handles `Ctrl/Cmd+S` (`DocumentCommand::Save`) directly while viewing a dirty SVG preview.
+    /// Handles `Ctrl/Cmd+S` (`DocumentCommand::Save`) directly while viewing an SVG preview.
     pub fn handle_save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let strings = MediaStrings::for_app(cx);
         match self.prepare_save(SaveMode::Save) {
             Ok(PreparedSave::Ready {
                 target_path,
                 convert_to_utf8,
                 ..
-            }) => {
-                if let Err(error) = self.execute_save(&target_path, convert_to_utf8, window, cx) {
-                    self.emit_notice(NoticeLevel::Error, error.to_string(), window, cx);
+            }) => match self.execute_save(&target_path, convert_to_utf8, window, cx) {
+                Ok(()) => {
+                    self.emit_notice(
+                        NoticeLevel::Info,
+                        strings.saved_notice(&target_path),
+                        window,
+                        cx,
+                    );
                 }
-            }
+                Err(error) => {
+                    self.emit_notice(
+                        NoticeLevel::Error,
+                        strings.save_failed_notice(&error.to_string()),
+                        window,
+                        cx,
+                    );
+                }
+            },
             Ok(PreparedSave::NeedsEncodingConfirmation { encoding, .. }) => {
                 self.emit_notice(
                     NoticeLevel::Warning,
-                    format!("Confirm encoding conversion for {encoding:?} before saving."),
+                    strings.encoding_confirmation_notice(&encoding),
                     window,
                     cx,
                 );
@@ -200,7 +265,7 @@ impl SvgPreviewView {
             Ok(PreparedSave::NeedsExternalConflictResolution { .. }) => {
                 self.emit_notice(
                     NoticeLevel::Warning,
-                    "File changed externally on disk; reload or save as.",
+                    strings.external_conflict_notice(),
                     window,
                     cx,
                 );
@@ -208,17 +273,27 @@ impl SvgPreviewView {
             Ok(PreparedSave::NeedsSaveAs) => {
                 self.emit_notice(
                     NoticeLevel::Info,
-                    "Untitled document requires Save As path.",
+                    strings.untitled_save_as_required_notice(),
                     window,
                     cx,
                 );
             }
             Ok(PreparedSave::NotDirty) => {}
-            Ok(PreparedSave::Unsupported(reason)) => {
-                self.emit_notice(NoticeLevel::Warning, reason, window, cx);
+            Ok(PreparedSave::Unsupported(_)) => {
+                self.emit_notice(
+                    NoticeLevel::Warning,
+                    strings.standalone_save_unsupported_notice(),
+                    window,
+                    cx,
+                );
             }
             Err(error) => {
-                self.emit_notice(NoticeLevel::Error, error.to_string(), window, cx);
+                self.emit_notice(
+                    NoticeLevel::Error,
+                    strings.save_failed_notice(&error.to_string()),
+                    window,
+                    cx,
+                );
             }
         }
     }
@@ -256,7 +331,12 @@ impl SvgPreviewView {
         }
     }
 
-    fn emit_pane_event(&self, event: PaneItemEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn emit_pane_event(
+        &self,
+        event: PaneItemEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(sink) = self.hooks.event_sink.clone() else {
             return;
         };
@@ -265,7 +345,7 @@ impl SvgPreviewView {
         });
     }
 
-    fn emit_notice(
+    pub(super) fn emit_notice(
         &self,
         level: NoticeLevel,
         message: impl Into<SharedString>,

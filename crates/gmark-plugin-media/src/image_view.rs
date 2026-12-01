@@ -7,33 +7,36 @@
 //! decoded pixels contain `alpha < 255`, leaving opaque photos completely borderless.
 
 mod canvas;
+mod commands;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_ui::{
-    i18n::{I18nManager, I18nStrings},
-    theme::{Theme, ThemeManager},
-};
+use gmark_ui::theme::{Theme, ThemeManager};
+use gmark_workbench::PaneItemId;
 use gpui::{prelude::FluentBuilder as _, *};
 
+use crate::actions::MediaHostHooks;
+use crate::i18n::current_strings;
 use crate::image_decode::{
     ImagePreviewAssetLoader, ImagePreviewTileLoader, ImagePreviewTileSource,
 };
 use crate::image_toolbar::{ZoomToolbarProps, render_zoom_toolbar};
 use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
 use crate::zoom::{
-    AnchoredZoomParams, MEDIA_PREVIEW_PADDING, MediaZoomAction, compute_stage_layout,
-    media_offset_after_anchored_zoom, media_zoom_after_wheel, media_zoom_for_action,
-    media_zoom_for_key,
+    AnchoredZoomParams, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction,
+    compute_fit_stage_layout, media_offset_after_anchored_zoom, media_zoom_after_wheel,
+    media_zoom_for_action, media_zoom_for_key, should_fit_image_height,
 };
 
 use canvas::{render_image_message, render_tiled_image_canvas};
 
 /// Read-only GPUI view displaying a local raster image with bounded tiling and independent zoom.
 pub struct ImagePreviewView {
+    item_id: PaneItemId,
     path: PathBuf,
+    hooks: MediaHostHooks,
     zoom: f32,
     scroll_handle: ScrollHandle,
     pending_scroll_restore: Option<Point<Pixels>>,
@@ -43,6 +46,7 @@ pub struct ImagePreviewView {
     last_dimensions: Option<(u32, u32)>,
     last_has_transparency: Option<bool>,
     last_error: Option<String>,
+    deleted_from_disk: bool,
     last_fit_scale: f32,
     last_actual_scale: f32,
 }
@@ -54,12 +58,31 @@ impl ImagePreviewView {
         initial_state: Option<&WorkspaceSessionPaneViewState>,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::with_hooks(
+            PaneItemId::new(),
+            path,
+            initial_state,
+            MediaHostHooks::default(),
+            cx,
+        )
+    }
+
+    /// Creates an `ImagePreviewView` bound to a specific `item_id` and runtime host hooks.
+    pub fn with_hooks(
+        item_id: PaneItemId,
+        path: PathBuf,
+        initial_state: Option<&WorkspaceSessionPaneViewState>,
+        hooks: MediaHostHooks,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let restored =
             MediaViewState::from_session_view_state(MediaViewKind::ImagePreview, initial_state);
         let pending_scroll_restore = (restored.scroll_x != 0.0 || restored.scroll_y != 0.0)
             .then_some(point(px(restored.scroll_x), px(restored.scroll_y)));
         Self {
+            item_id,
             path,
+            hooks,
             zoom: sanitize_zoom(restored.zoom),
             scroll_handle: ScrollHandle::new(),
             pending_scroll_restore,
@@ -69,9 +92,22 @@ impl ImagePreviewView {
             last_dimensions: None,
             last_has_transparency: None,
             last_error: None,
+            deleted_from_disk: false,
             last_fit_scale: 1.0,
             last_actual_scale: sanitize_zoom(restored.zoom),
         }
+    }
+
+    /// Returns the stable `PaneItemId` bound to this image preview.
+    #[must_use]
+    pub const fn item_id(&self) -> PaneItemId {
+        self.item_id
+    }
+
+    /// Returns a cloned copy of the host hooks for `fork_view`.
+    #[must_use]
+    pub fn hooks(&self) -> MediaHostHooks {
+        self.hooks.clone()
     }
 
     /// Returns the disk path displayed by this preview.
@@ -121,6 +157,12 @@ impl ImagePreviewView {
         self.last_error.as_deref()
     }
 
+    /// Returns whether the workspace reported that the backing image file was deleted from disk.
+    #[must_use]
+    pub const fn is_deleted_from_disk(&self) -> bool {
+        self.deleted_from_disk
+    }
+
     /// Returns the four zoom toolbar focus handles in exact keyboard tab order:
     /// `[ZoomOut, ActualSize, ZoomIn, FitWidth]`.
     #[must_use]
@@ -146,8 +188,7 @@ impl ImagePreviewView {
         self.last_fit_scale = fit_scale;
         self.last_actual_scale = self.last_fit_scale * self.zoom;
         if action == MediaZoomAction::FitWidth {
-            let offset = self.scroll_handle.offset();
-            self.scroll_handle.set_offset(point(px(0.0), offset.y));
+            self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
         }
         cx.notify();
     }
@@ -204,10 +245,25 @@ impl ImagePreviewView {
             if viewport.size.width > px(1.0)
                 && let Some(Ok(asset)) = window.use_asset::<ImagePreviewAssetLoader>(&self.path, cx)
             {
-                let old_layout =
-                    compute_stage_layout(f32::from(viewport.size.width), asset.width, self.zoom);
-                let new_layout =
-                    compute_stage_layout(f32::from(viewport.size.width), asset.width, next_zoom);
+                let fit_height = should_fit_image_height(asset.width, asset.height);
+                let old_layout = compute_fit_stage_layout(
+                    f32::from(viewport.size.width),
+                    f32::from(viewport.size.height),
+                    asset.width,
+                    asset.height,
+                    0.0,
+                    fit_height,
+                    self.zoom,
+                );
+                let new_layout = compute_fit_stage_layout(
+                    f32::from(viewport.size.width),
+                    f32::from(viewport.size.height),
+                    asset.width,
+                    asset.height,
+                    0.0,
+                    fit_height,
+                    next_zoom,
+                );
                 let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
                     current_offset: self.scroll_handle.offset(),
                     pointer: event.position,
@@ -288,9 +344,18 @@ impl Render for ImagePreviewView {
         let viewport_height = if viewport.height > px(1.0) {
             f32::from(viewport.height)
         } else {
-            f32::from(fallback_viewport.height)
+            (f32::from(fallback_viewport.height) - MEDIA_TOOLBAR_SAFE_HEIGHT).max(1.0)
         };
-        let layout = compute_stage_layout(viewport_width, asset.width, self.zoom);
+        let fit_height = should_fit_image_height(asset.width, asset.height);
+        let layout = compute_fit_stage_layout(
+            viewport_width,
+            viewport_height,
+            asset.width,
+            asset.height,
+            0.0,
+            fit_height,
+            self.zoom,
+        );
         self.last_fit_scale = layout.fit_scale;
         self.last_actual_scale = layout.actual_scale;
 
@@ -336,17 +401,21 @@ impl Render for ImagePreviewView {
             .debug_selector(|| "image-preview".to_owned())
             .size_full()
             .min_w(px(0.0))
-            .relative()
+            .flex()
+            .flex_col()
             .overflow_hidden()
             .bg(theme.colors.editor_background)
             .tab_index(0)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .child(toolbar)
             .child(
                 div()
                     .id("image-preview-scroll")
                     .debug_selector(|| "image-preview-scroll".to_owned())
-                    .size_full()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
                     .overflow_scroll()
                     .track_scroll(&self.scroll_handle)
                     .scrollbar_width(px(theme.dimensions.scrollbar_width))
@@ -364,7 +433,6 @@ impl Render for ImagePreviewView {
                             .child(canvas),
                     ),
             )
-            .child(toolbar)
             .into_any_element()
     }
 }
@@ -373,10 +441,4 @@ pub(crate) fn current_theme(cx: &App) -> Arc<Theme> {
     cx.try_global::<ThemeManager>()
         .map(ThemeManager::current_arc)
         .unwrap_or_else(|| Arc::new(Theme::paper_light()))
-}
-
-pub(crate) fn current_strings(cx: &App) -> Arc<I18nStrings> {
-    cx.try_global::<I18nManager>()
-        .map(I18nManager::strings_arc)
-        .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
 }

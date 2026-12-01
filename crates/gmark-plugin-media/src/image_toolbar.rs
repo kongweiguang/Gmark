@@ -18,7 +18,8 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder as _, *};
 
-use crate::zoom::MediaZoomAction;
+use crate::i18n::MediaStrings;
+use crate::zoom::{MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction};
 
 /// Fully resolved visual style for the floating media zoom toolbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +83,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
     let wb = &props.theme.colors.workbench;
     let visual_preferences = VisualPreferencesManager::resolved_in(cx);
     let style = resolve_zoom_toolbar_material(props.theme, visual_preferences);
+    let media_strings = MediaStrings::for_app(cx);
 
     let icon_button = |id: &'static str,
                        icon: &'static str,
@@ -128,7 +130,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
     let actual_click_zoom = Arc::clone(&props.on_zoom);
     let actual_key_zoom = Arc::clone(&props.on_zoom);
     let actual_label = format!("{}%", (props.actual_scale * 100.0).round() as i32);
-    let actual_tooltip: SharedString = "100%".into();
+    let actual_tooltip = media_strings.actual_size_tooltip();
     let actual_id = props.actual_size_id;
     let actual_size = div()
         .id(actual_id)
@@ -202,12 +204,9 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
     });
 
     let toolbar_id = props.toolbar_id;
-    div()
+    let toolbar_pill = div()
         .id(toolbar_id)
         .debug_selector(move || toolbar_id.to_owned())
-        .absolute()
-        .top(px(12.0))
-        .right(px(16.0))
         .h(px(38.0))
         .px(px(4.0))
         .flex()
@@ -244,6 +243,20 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
             props.strings.json_graph_fit.clone().into(),
             props.on_zoom,
         ))
-        .children(extra_element)
+        .children(extra_element);
+
+    // Reserve a dedicated, seamless top safe band above the scroll viewport so
+    // the toolbar pill never overlaps SVG or raster canvas content in any zoom mode.
+    div()
+        .w_full()
+        .h(px(MEDIA_TOOLBAR_SAFE_HEIGHT))
+        .flex_shrink_0()
+        .px(px(16.0))
+        .pt(px(10.0))
+        .pb(px(4.0))
+        .flex()
+        .items_center()
+        .justify_end()
+        .child(toolbar_pill)
         .into_any_element()
 }

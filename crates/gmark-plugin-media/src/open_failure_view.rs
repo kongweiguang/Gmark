@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_ui::theme::Theme;
-use gmark_workbench::{PaneItemEvent, PaneItemId};
+use gmark_workbench::{NoticeLevel, PaneItemEvent, PaneItemId};
 use gpui::*;
 
 use crate::actions::MediaHostHooks;
-use crate::image_view::{current_strings, current_theme};
+use crate::i18n::{MediaStrings, current_strings};
+use crate::image_view::current_theme;
 use crate::view_state::{MediaViewState, OpenFailureKind};
 
 /// GPUI view displaying a file-open failure with four keyboard-accessible recovery actions:
@@ -121,7 +122,7 @@ impl OpenFailureView {
     /// Triggers the Retry action through the injected callback, keeping errors local.
     pub fn trigger_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(callback) = self.hooks.on_open_failure_retry.clone() else {
-            self.action_error = Some("Retry handler is not configured for this pane".to_owned());
+            self.action_error = Some(MediaStrings::for_app(cx).retry_handler_missing_error());
             cx.notify();
             return;
         };
@@ -161,6 +162,50 @@ impl OpenFailureView {
         window.defer(cx, move |window, cx| {
             sink(PaneItemEvent::RequestClose { item_id }, window, cx);
         });
+    }
+
+    /// Synchronizes the bound file path and tab title after a workspace rename or move.
+    pub fn handle_path_renamed(
+        &mut self,
+        new_path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.path = new_path;
+        let title = self.title();
+        if let Some(sink) = self.hooks.event_sink.clone() {
+            let item_id = self.item_id;
+            window.defer(cx, move |window, cx| {
+                sink(PaneItemEvent::TitleChanged { item_id, title }, window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Surfaces a localized deletion warning when the workspace deletes the target file.
+    pub fn handle_path_deleted(
+        &mut self,
+        deleted_path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let message = MediaStrings::for_app(cx).file_deleted_notice(deleted_path);
+        self.action_error = Some(message.to_string());
+        if let Some(sink) = self.hooks.event_sink.clone() {
+            let item_id = self.item_id;
+            window.defer(cx, move |window, cx| {
+                sink(
+                    PaneItemEvent::Notice {
+                        item_id,
+                        level: NoticeLevel::Warning,
+                        message,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        }
+        cx.notify();
     }
 }
 

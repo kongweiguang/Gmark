@@ -13,6 +13,13 @@ pub const MEDIA_MIN_ZOOM: f32 = 0.25;
 pub const MEDIA_MAX_ZOOM: f32 = 8.0;
 /// Viewport padding around the centered media stage in logical pixels.
 pub const MEDIA_PREVIEW_PADDING: f32 = 24.0;
+/// Reserved top safe-area height for the right-aligned zoom toolbar band.
+///
+/// Keeping the zoom toolbar in a dedicated non-overlapping top band guarantees
+/// SVG and raster content is never occluded in Fit, 100%, or zoomed states.
+pub const MEDIA_TOOLBAR_SAFE_HEIGHT: f32 = 52.0;
+/// Aspect ratio threshold above which very tall raster strips fit width rather than height.
+const TALL_IMAGE_ASPECT_THRESHOLD: u32 = 3;
 /// Incremental actual-scale step applied by toolbar zoom in/out controls.
 const MEDIA_ZOOM_STEP: f32 = 0.1;
 
@@ -121,13 +128,55 @@ pub fn compute_stage_layout(
     intrinsic_width: u32,
     zoom: f32,
 ) -> MediaStageLayout {
-    let intrinsic_width = (intrinsic_width.max(1)) as f32;
+    compute_fit_stage_layout(
+        viewport_width,
+        f32::MAX,
+        intrinsic_width,
+        1,
+        0.0,
+        false,
+        zoom,
+    )
+}
+
+/// Returns whether a raster image should fit both width and safe viewport height in Fit mode.
+///
+/// Normal photos and diagrams fit both axes so the entire image is visible below the toolbar;
+/// ultra-tall scrolling strips (height > 3× width, e.g. full-page screenshots) fit width so
+/// they stay legible and vertically scrollable.
+#[must_use]
+pub const fn should_fit_image_height(intrinsic_width: u32, intrinsic_height: u32) -> bool {
+    intrinsic_height <= intrinsic_width.saturating_mul(TALL_IMAGE_ASPECT_THRESHOLD)
+}
+
+/// Computes stage dimensions inside a scrollable viewport, optionally fitting both width and
+/// height after reserving `top_safe_inset` and symmetric [`MEDIA_PREVIEW_PADDING`].
+#[must_use]
+pub fn compute_fit_stage_layout(
+    viewport_width: f32,
+    viewport_height: f32,
+    intrinsic_width: u32,
+    intrinsic_height: u32,
+    top_safe_inset: f32,
+    fit_height: bool,
+    zoom: f32,
+) -> MediaStageLayout {
+    let intrinsic_w = (intrinsic_width.max(1)) as f32;
+    let intrinsic_h = (intrinsic_height.max(1)) as f32;
     let inner_width = (viewport_width - MEDIA_PREVIEW_PADDING * 2.0).max(1.0);
-    let fitted_width = inner_width.min(intrinsic_width);
-    let fit_scale = fitted_width / intrinsic_width;
+    let width_fit = (inner_width / intrinsic_w).min(1.0);
+    let fit_scale = if fit_height && viewport_height.is_finite() {
+        let inner_height =
+            (viewport_height - top_safe_inset.max(0.0) - MEDIA_PREVIEW_PADDING * 2.0).max(1.0);
+        let height_fit = (inner_height / intrinsic_h).min(1.0);
+        width_fit.min(height_fit)
+    } else {
+        width_fit
+    };
+    let fitted_width = (intrinsic_w * fit_scale).max(1.0);
     let clamped_zoom = zoom.clamp(MEDIA_MIN_ZOOM, MEDIA_MAX_ZOOM);
     let canvas_width = (fitted_width * clamped_zoom).max(1.0);
-    let actual_scale = canvas_width / intrinsic_width;
+    let actual_scale = canvas_width / intrinsic_w;
     MediaStageLayout {
         fitted_width,
         fit_scale,
@@ -135,4 +184,26 @@ pub fn compute_stage_layout(
         actual_scale,
         center_canvas: canvas_width <= inner_width,
     }
+}
+
+/// Computes stage dimensions for a full media pane of `(pane_width, pane_height)` by reserving
+/// [`MEDIA_TOOLBAR_SAFE_HEIGHT`] for the top toolbar band before fitting the canvas.
+#[must_use]
+pub fn compute_stage_layout_in_safe_viewport(
+    pane_width: f32,
+    pane_height: f32,
+    intrinsic_width: u32,
+    intrinsic_height: u32,
+    fit_height: bool,
+    zoom: f32,
+) -> MediaStageLayout {
+    compute_fit_stage_layout(
+        pane_width,
+        pane_height,
+        intrinsic_width,
+        intrinsic_height,
+        MEDIA_TOOLBAR_SAFE_HEIGHT,
+        fit_height,
+        zoom,
+    )
 }
