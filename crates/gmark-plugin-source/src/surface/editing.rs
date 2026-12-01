@@ -115,6 +115,7 @@ impl SourceSurfaceView {
     /// Clears decoded line windows while keeping any `SourceLine` with an active IME session alive.
     pub(super) fn invalidate_row_cache(&mut self) {
         self.row_cache.clear();
+        self.h_width_cache_key = None;
         self.highlight.invalidate();
     }
 

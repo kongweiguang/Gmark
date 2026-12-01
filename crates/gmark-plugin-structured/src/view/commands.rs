@@ -281,9 +281,11 @@ impl StructuredSurfaceView {
                         record: Some(record_idx),
                         column: col,
                     });
-                    tabular
-                        .scroll_handle
-                        .scroll_to_item(record_idx as usize, ScrollStrategy::Center);
+                    if let Some(display_row) = tabular.model.display_row_for_record(record_idx) {
+                        tabular
+                            .scroll_handle
+                            .scroll_to_item(display_row, ScrollStrategy::Center);
+                    }
                 }
             }
             StructuredDomain::JsonLines(jsonl) => {

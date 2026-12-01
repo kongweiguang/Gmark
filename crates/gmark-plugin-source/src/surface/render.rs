@@ -214,6 +214,15 @@ impl Render for SourceSurfaceView {
                             }
                         }),
                     )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                            if this.dragging_h_scrollbar {
+                                this.dragging_h_scrollbar = false;
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .child(list)
                     .children(v_scrollbar)
                     .children(h_scrollbar)

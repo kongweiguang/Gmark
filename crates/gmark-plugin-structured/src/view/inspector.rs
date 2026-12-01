@@ -129,7 +129,7 @@ impl StructuredSurfaceView {
                 ));
                 detail_rows.push((
                     i18n::inspector_field_label(cx, "type").into(),
-                    SharedString::from(format!("{:?}", node.kind)),
+                    i18n::json_value_kind_label(cx, node.kind),
                 ));
                 detail_rows.push((
                     i18n::inspector_field_label(cx, "children").into(),
@@ -150,7 +150,7 @@ impl StructuredSurfaceView {
                 ));
                 detail_rows.push((
                     i18n::inspector_field_label(cx, "type").into(),
-                    SharedString::from(format!("{:?}", field.kind)),
+                    i18n::json_value_kind_label(cx, field.kind),
                 ));
                 detail_rows.push((
                     i18n::inspector_field_label(cx, "value").into(),
@@ -169,7 +169,7 @@ impl StructuredSurfaceView {
             ));
             detail_rows.push((
                 i18n::inspector_field_label(cx, "type").into(),
-                SharedString::from(format!("{:?}", root.kind)),
+                i18n::json_value_kind_label(cx, root.kind),
             ));
             detail_rows.push((
                 i18n::inspector_field_label(cx, "children").into(),

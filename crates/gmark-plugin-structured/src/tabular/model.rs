@@ -195,6 +195,19 @@ impl TabularModel {
         }
     }
 
+    /// Maps an underlying CSV/TSV record index to its current visible row index under active
+    /// filtering and sorting, returning `None` if the record is filtered out.
+    #[must_use]
+    pub fn display_row_for_record(&self, record_index: u64) -> Option<usize> {
+        if record_index >= self.total_record_count() {
+            return None;
+        }
+        match &self.display_rows {
+            Some(rows) => rows.iter().position(|&rec| rec == record_index),
+            None => usize::try_from(record_index).ok(),
+        }
+    }
+
     /// Reads the visible column slice for `record_index`, applying any pending overrides.
     #[must_use]
     pub fn read_visible_row_cells(&self, record_index: u64) -> Vec<String> {

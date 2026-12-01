@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use gmark_document_core::FormatId;
+use gmark_json_graph::JsonValueKind;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{App, SharedString};
 
@@ -428,4 +429,17 @@ pub fn inspector_field_label(cx: &App, key: &str) -> &'static str {
 #[must_use]
 pub fn inspector_locate_source(cx: &App) -> SharedString {
     SharedString::from(current_strings(cx).json_graph_locate_source.clone())
+}
+
+/// Localized display label for a [`JsonValueKind`] inside the structured inspector.
+#[must_use]
+pub fn json_value_kind_label(cx: &App, kind: JsonValueKind) -> SharedString {
+    match kind {
+        JsonValueKind::Object => pick(cx, "对象", "Object"),
+        JsonValueKind::Array => pick(cx, "数组", "Array"),
+        JsonValueKind::String => pick(cx, "字符串", "String"),
+        JsonValueKind::Number => pick(cx, "数字", "Number"),
+        JsonValueKind::Boolean => pick(cx, "布尔值", "Boolean"),
+        JsonValueKind::Null => pick(cx, "空值", "Null"),
+    }
 }

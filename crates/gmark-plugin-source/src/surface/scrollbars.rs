@@ -23,15 +23,58 @@ use super::SourceSurfaceView;
 
 pub(super) const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 12.0;
 
+/// Cache key gating horizontal content width measurement so unchanged frames never re-scan
+/// the document or re-shape sample text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HorizontalWidthCacheKey {
+    document_epoch: u64,
+    revision: u64,
+    text_size_bits: u32,
+    row_cache_len: usize,
+    first_cached_row: Option<usize>,
+    last_cached_row: Option<usize>,
+    soft_wrap: bool,
+}
+
 impl SourceSurfaceView {
+    /// Returns how many times unwrapped horizontal content width was recomputed (for cache tests).
+    #[must_use]
+    pub const fn horizontal_width_recompute_count(&self) -> u64 {
+        self.h_width_recompute_count
+    }
+
+    /// Returns whether the horizontal scrollbar thumb is currently being dragged.
+    #[must_use]
+    pub const fn is_dragging_horizontal_scrollbar(&self) -> bool {
+        self.dragging_h_scrollbar
+    }
+
     /// Measures/estimates the maximum visual width of unwrapped lines so horizontal scrolling and
     /// scrollbar thumb sizing work for both Resident and Paged documents.
+    ///
+    /// Cached by `(document_epoch, revision, text_size, row_cache window, soft_wrap)` so steady
+    /// frames (drag moves, hover, 80ms sync ticks) skip text shaping and document byte reads.
     pub(super) fn refresh_horizontal_content_width(
         &mut self,
         window: &Window,
         text_size: f32,
         text_color: Hsla,
     ) {
+        let key = HorizontalWidthCacheKey {
+            document_epoch: self.document_epoch,
+            revision: self.document.revision(),
+            text_size_bits: text_size.to_bits(),
+            row_cache_len: self.row_cache.len(),
+            first_cached_row: self.row_cache.keys().next().copied(),
+            last_cached_row: self.row_cache.keys().next_back().copied(),
+            soft_wrap: self.soft_wrap,
+        };
+        if self.h_width_cache_key == Some(key) {
+            return;
+        }
+        self.h_width_cache_key = Some(key);
+        self.h_width_recompute_count = self.h_width_recompute_count.saturating_add(1);
+
         if self.soft_wrap {
             self.max_content_width_px = 0.0;
             self.horizontal_scroll_px = 0.0;
@@ -111,12 +154,20 @@ impl SourceSurfaceView {
     }
 
     /// Updates horizontal scroll offset while dragging the horizontal scrollbar thumb.
+    ///
+    /// Automatically ends the drag if the left mouse button is no longer held so releasing outside
+    /// the editor viewport can never leave `dragging_h_scrollbar` stuck on.
     pub(super) fn handle_horizontal_scrollbar_drag(
         &mut self,
         event: &MouseMoveEvent,
         cx: &mut Context<Self>,
     ) {
         if !self.dragging_h_scrollbar {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.dragging_h_scrollbar = false;
+            cx.notify();
             return;
         }
         if let Some((track_left, track_w, thumb_w, max_scroll)) = self.h_scrollbar_track {

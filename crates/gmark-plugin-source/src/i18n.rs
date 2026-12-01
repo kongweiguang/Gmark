@@ -266,6 +266,38 @@ pub fn confirm_encoding_before_save(cx: &App, encoding: &TextEncoding) -> Shared
     }
 }
 
+/// Localized modal title when saving a non-UTF-8 file requires encoding confirmation.
+#[must_use]
+pub fn encoding_conversion_modal_title(cx: &App) -> SharedString {
+    if is_chinese(cx) {
+        SharedString::from("确认非 UTF-8 编码保存")
+    } else {
+        SharedString::from("Confirm Non-UTF-8 Encoding Conversion")
+    }
+}
+
+/// Localized modal detail when saving a non-UTF-8 file requires encoding confirmation.
+#[must_use]
+pub fn encoding_conversion_modal_detail(
+    cx: &App,
+    path: Option<&Path>,
+    encoding: &TextEncoding,
+) -> SharedString {
+    let label = text_encoding_label(encoding);
+    let target = path
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| untitled_title(cx).to_string());
+    if is_chinese(cx) {
+        SharedString::from(format!(
+            "文件「{target}」当前编码为 {label}，请先转换为 UTF-8 后保存或取消本次保存。"
+        ))
+    } else {
+        SharedString::from(format!(
+            "File \"{target}\" uses {label}. Convert to UTF-8 before saving or cancel."
+        ))
+    }
+}
+
 /// Localized warning when saving is blocked by an external file conflict.
 #[must_use]
 pub fn external_conflict_save_warning(cx: &App) -> SharedString {

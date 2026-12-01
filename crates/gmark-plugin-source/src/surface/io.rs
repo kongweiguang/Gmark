@@ -18,7 +18,7 @@ use gmark_paged_document::{OpenStrategy, ProbeOptions, SearchCancellation, probe
 use gmark_workbench::{
     DiscardOutcome, NoticeLevel, OverlayRequest, PaneItemEvent, PreparedSave, SaveMode,
 };
-use gpui::{Context, Window};
+use gpui::{Context, SharedString, Window};
 
 use crate::highlight::resolve_source_language;
 use crate::i18n;
@@ -192,13 +192,7 @@ impl SourceSurfaceView {
             )
         {
             eprintln!("gmark-plugin-source: failed to checkpoint recovery after save: {error}");
-            let message = i18n::recovery_checkpoint_failed_message(cx, &error);
-            self.status_message = Some(message.clone());
-            self.queue_pane_event(PaneItemEvent::Notice {
-                item_id: self.item_id,
-                level: NoticeLevel::Warning,
-                message,
-            });
+            self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
         }
         cx.emit(SourceSurfaceEvent::Saved(target_path.to_path_buf()));
         cx.notify();
@@ -225,10 +219,27 @@ impl SourceSurfaceView {
                     );
                 }
             }
-            Ok(PreparedSave::NeedsEncodingConfirmation { encoding, .. }) => {
-                self.emit_notice_deferred(
-                    NoticeLevel::Warning,
-                    i18n::confirm_encoding_before_save(cx, &encoding),
+            Ok(PreparedSave::NeedsEncodingConfirmation {
+                target_path,
+                encoding,
+            }) => {
+                let warning = i18n::confirm_encoding_before_save(cx, &encoding);
+                let title = i18n::encoding_conversion_modal_title(cx);
+                let detail = i18n::encoding_conversion_modal_detail(
+                    cx,
+                    Some(target_path.as_path()),
+                    &encoding,
+                );
+                self.emit_notice_deferred(NoticeLevel::Warning, warning, window, cx);
+                self.emit_pane_event(
+                    PaneItemEvent::RequestOverlay {
+                        item_id: self.item_id,
+                        request: OverlayRequest::OpenCustomModal {
+                            kind: "encoding_conversion".into(),
+                            title,
+                            detail,
+                        },
+                    },
                     window,
                     cx,
                 );
@@ -391,13 +402,10 @@ impl SourceSurfaceView {
                     eprintln!(
                         "gmark-plugin-source: failed to create replacement recovery journal on reload: {error}"
                     );
-                    let message = i18n::recovery_checkpoint_failed_message(cx, &error.to_string());
-                    self.status_message = Some(message.clone());
-                    self.queue_pane_event(PaneItemEvent::Notice {
-                        item_id: self.item_id,
-                        level: NoticeLevel::Warning,
-                        message,
-                    });
+                    self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(
+                        cx,
+                        &error.to_string(),
+                    ));
                     None
                 }
             };
@@ -413,13 +421,7 @@ impl SourceSurfaceView {
                 eprintln!(
                     "gmark-plugin-source: failed to enqueue recovery checkpoint on reload: {error}"
                 );
-                let message = i18n::recovery_checkpoint_failed_message(cx, &error);
-                self.status_message = Some(message.clone());
-                self.queue_pane_event(PaneItemEvent::Notice {
-                    item_id: self.item_id,
-                    level: NoticeLevel::Warning,
-                    message,
-                });
+                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
             }
         }
         cx.emit(SourceSurfaceEvent::Reloaded);
@@ -483,13 +485,16 @@ impl SourceSurfaceView {
             record,
         }) {
             eprintln!("gmark-plugin-source: failed to enqueue recovery record: {error}");
-            let message = i18n::recovery_record_failed_message(cx, &error);
-            self.status_message = Some(message.clone());
-            self.queue_pane_event(PaneItemEvent::Notice {
-                item_id: self.item_id,
-                level: NoticeLevel::Warning,
-                message,
-            });
+            self.report_recovery_warning(i18n::recovery_record_failed_message(cx, &error));
         }
+    }
+
+    fn report_recovery_warning(&mut self, message: SharedString) {
+        self.status_message = Some(message.clone());
+        self.queue_pane_event(PaneItemEvent::Notice {
+            item_id: self.item_id,
+            level: NoticeLevel::Warning,
+            message,
+        });
     }
 }

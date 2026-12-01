@@ -27,7 +27,7 @@ use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, OverlayRequest, PaneItemEvent,
     PaneItemEventSink, PaneItemHandle as _,
 };
-use gpui::{TestAppContext, px, size};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px, size};
 use tempfile::TempDir;
 
 use common::init_test_app;
@@ -73,12 +73,72 @@ fn resident_long_line_shows_horizontal_scrollbar_and_scrolls_horizontally(
         "horizontal scrollbar must have visible dimensions: {scrollbar_bounds:?}"
     );
 
+    let recompute_after_initial = visual_cx.update(|window, cx| {
+        let count_before = view.read(cx).horizontal_width_recompute_count();
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+        assert_eq!(
+            view.read(cx).horizontal_width_recompute_count(),
+            count_before,
+            "unchanged frames must hit horizontal width cache without re-scanning document"
+        );
+        count_before
+    });
+
+    // Drag scrollbar and release outside editor bottom edge: on_mouse_up_out must end drag.
+    let bar_center = scrollbar_bounds.center();
+    visual_cx.simulate_mouse_down(bar_center, MouseButton::Left, Modifiers::none());
     visual_cx.update(|_window, cx| {
+        assert!(
+            view.read(cx).is_dragging_horizontal_scrollbar(),
+            "mouse down on horizontal scrollbar must enter drag state"
+        );
+    });
+    visual_cx.simulate_mouse_up(
+        point(bar_center.x, scrollbar_bounds.bottom() + px(40.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    visual_cx.update(|_window, cx| {
+        assert!(
+            !view.read(cx).is_dragging_horizontal_scrollbar(),
+            "releasing left button outside editor container must end horizontal scrollbar drag"
+        );
+    });
+
+    // Defense-in-depth: if mouse move arrives without left button pressed, drag must also terminate.
+    visual_cx.simulate_mouse_down(bar_center, MouseButton::Left, Modifiers::none());
+    visual_cx.update(|_window, cx| {
+        assert!(view.read(cx).is_dragging_horizontal_scrollbar());
+    });
+    visual_cx.simulate_mouse_move(
+        point(bar_center.x + px(24.0), bar_center.y - px(20.0)),
+        None,
+        Modifiers::none(),
+    );
+    visual_cx.update(|_window, cx| {
+        assert!(
+            !view.read(cx).is_dragging_horizontal_scrollbar(),
+            "mouse move without left button held must automatically clear drag state"
+        );
+    });
+
+    visual_cx.update(|window, cx| {
         view.update(cx, |surface, cx| {
             assert!(surface.max_content_width_px() > 480.0);
             surface.set_horizontal_scroll_px(180.0, cx);
             assert!((surface.horizontal_scroll_px() - 180.0).abs() < 0.5);
+            surface
+                .document()
+                .replace_range(0..0, "prefix ".to_owned())
+                .expect("mutate doc to invalidate width cache");
         });
+        let _ = window.draw(cx);
+        assert!(
+            view.read(cx).horizontal_width_recompute_count() > recompute_after_initial,
+            "document edit must invalidate horizontal width cache and recompute"
+        );
     });
 }
 
@@ -253,7 +313,7 @@ fn external_conflict_save_as_and_workspace_commands_end_to_end(cx: &mut TestAppC
         utf16.extend_from_slice(&u.to_le_bytes());
     }
     std::fs::write(&utf16_path, &utf16).expect("write utf16");
-    visual_cx.update(|window, cx| {
+    let ro = visual_cx.update(|window, cx| {
         let ro = factory
             .create_source_handle(
                 DocumentOpenRequest::for_path(
@@ -265,6 +325,31 @@ fn external_conflict_save_as_and_workspace_commands_end_to_end(cx: &mut TestAppC
             )
             .expect("open utf16");
         assert!(ro.capabilities(cx).read_only_forced);
+        // Simulate a dirty non-UTF-8 buffer attempting Save: must request encoding_conversion modal.
+        recorded_events.lock().expect("lock").clear();
+        ro.surface().update(cx, |v, _| {
+            v.document()
+                .replace_range(0..0, "!".to_owned())
+                .expect("mark dirty for encoding gate test");
+        });
+        assert_eq!(
+            ro.dispatch_command(DocumentCommand::Save, window, cx),
+            CommandDispatchResult::Handled
+        );
+        ro
+    });
+    visual_cx.run_until_parked();
+    assert!(
+        recorded_events.lock().expect("lock").iter().any(|ev| matches!(
+            ev,
+            PaneItemEvent::RequestOverlay {
+                request: OverlayRequest::OpenCustomModal { kind, .. },
+                ..
+            } if kind.as_ref() == "encoding_conversion"
+        )),
+        "saving dirty non-UTF-8 document must request encoding_conversion modal"
+    );
+    visual_cx.update(|window, cx| {
         assert_eq!(
             ro.dispatch_command(
                 DocumentCommand::Custom("document:convert_encoding_utf8".to_owned()),
