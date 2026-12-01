@@ -2,14 +2,16 @@
 
 //! A pill-shaped toggle switch component with slide animation backed by `WorkbenchThemeTokens`.
 
-use std::time::Instant;
-
 use gpui::{prelude::FluentBuilder, *};
+use gpui_kit::{
+    base::{Switch as BaseSwitch, SwitchThumb, SwitchTrack, spring},
+    component::ActiveTheme as _,
+};
 
 use crate::{
-    motion::{MotionOrigin, MotionTokens, TransitionState},
     theme::{
         Theme, ThemeManager,
+        kit::ensure_gpui_kit_initialized,
         workbench::{ResolvedVisualPreferences, SurfaceKind},
     },
     visual_preferences::VisualPreferencesManager,
@@ -153,69 +155,44 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
+    /// Delegates switch role, aria-toggled semantics, and spring thumb motion to `gpui-kit`'s
+    /// `BaseSwitch`/`SwitchTrack`/`SwitchThumb` while preserving caller-owned `FocusHandle`,
+    /// `debug_selector`, `on_key_down`, and `WorkbenchThemeTokens::material` high-contrast borders.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        ensure_gpui_kit_initialized(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_preferences = VisualPreferencesManager::resolved_in(cx);
         let checked = self.checked;
         let disabled = self.disabled;
+        let has_key_down = self.on_key_down.is_some();
         let style = switch_style(&theme, checked, disabled, visual_preferences);
 
-        let target = if checked { 1.0 } else { 0.0 };
-        let duration = MotionTokens::default()
-            .resolved(visual_preferences.reduced_motion)
-            .switch;
-        let now = Instant::now();
-        let toggle_state =
-            window.use_keyed_state::<TransitionState>(self.id.clone(), cx, |_, _| {
-                if checked {
-                    TransitionState::visible()
-                } else {
-                    TransitionState::hidden()
-                }
-            });
-        toggle_state.update(cx, |state, _| {
-            state.sample(now);
-            if (state.target() - target).abs() >= f32::EPSILON {
-                state.retarget(target, now, duration, MotionOrigin::Programmatic);
-            }
-        });
-        let transition = toggle_state.read(cx).clone();
-        let origin = transition.value() * 16.0;
-        let target_margin = target * 16.0;
-        let needs_animation = transition.is_active() && !duration.is_zero();
-        let generation = transition.generation();
+        let thumb_travel = if checked { px(16.0) } else { px(0.0) };
+        let thumb_x = spring(
+            (self.id.clone(), "thumb"),
+            thumb_travel,
+            cx.theme().motion_tokens().spring_move,
+            window,
+            cx,
+        );
 
-        let thumb = div()
+        let is_focused = self
+            .focus_handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window));
+
+        let thumb = SwitchThumb::new(checked)
+            .disabled(disabled)
             .w(px(16.0))
             .h(px(16.0))
+            .ml(thumb_x)
             .rounded(px(8.0))
             .bg(style.thumb)
-            .when(style.thumb_shadow, |this| this.shadow_xs())
-            .map(|mut this| {
-                if needs_animation {
-                    this.with_animation(
-                        ElementId::NamedInteger("switch-move".into(), generation),
-                        Animation::new(duration).with_easing(ease_out_quint()),
-                        move |mut this, delta| {
-                            let margin = origin + (target_margin - origin) * delta;
-                            this.style().margin.left =
-                                Some(Length::Definite(DefiniteLength::from(px(margin))));
-                            this
-                        },
-                    )
-                    .into_any_element()
-                } else {
-                    this.style().margin.left =
-                        Some(Length::Definite(DefiniteLength::from(px(target_margin))));
-                    this.into_any_element()
-                }
-            });
+            .when(style.thumb_shadow, |this| this.shadow_xs());
 
-        div()
-            .id(self.id)
-            .when_some(self.debug_selector, |this, selector| {
-                this.debug_selector(move || selector.to_owned())
-            })
+        let track = SwitchTrack::new((self.id.clone(), "track"))
+            .checked(checked)
+            .disabled(disabled)
             .w(px(36.0))
             .h(px(20.0))
             .px(px(1.0))
@@ -223,24 +200,45 @@ impl RenderOnce for Switch {
             .items_center()
             .rounded(px(10.0))
             .border(px(1.0))
-            .border_color(style.track_border)
+            .border_color(if is_focused {
+                style.focus_ring
+            } else {
+                style.track_border
+            })
             .bg(style.track)
             .when(!disabled, |this| {
                 this.cursor_pointer()
                     .hover(move |s| s.bg(style.track_hover))
                     .active(move |s| s.bg(style.track_pressed))
             })
-            .when_some(self.focus_handle, |this, focus_handle| {
-                this.tab_index(0)
-                    .track_focus(&focus_handle)
-                    .focus(move |this| this.border_color(style.focus_ring))
+            .child(thumb);
+
+        BaseSwitch::new(self.id)
+            .checked(checked)
+            .disabled(disabled)
+            .when_some(self.debug_selector, |this, selector| {
+                this.debug_selector(move || selector.to_owned())
             })
-            .child(thumb)
+            .w(px(36.0))
+            .h(px(20.0))
+            .rounded(px(10.0))
+            .when_some(self.focus_handle, |this, focus_handle| {
+                this.tab_index(0).track_focus(&focus_handle)
+            })
+            .child(track)
             .when(!disabled, |this| {
-                this.when_some(self.on_click, |this, on_click| this.on_click(on_click))
-                    .when_some(self.on_key_down, |this, on_key_down| {
-                        this.on_key_down(on_key_down)
+                this.when_some(self.on_click, |this, on_click| {
+                    this.on_change(move |_next, event, window, cx| {
+                        // Avoid double-toggling when the caller explicitly handles Enter/Space.
+                        if has_key_down && matches!(event, ClickEvent::Keyboard(_)) {
+                            return;
+                        }
+                        on_click(event, window, cx);
                     })
+                })
+                .when_some(self.on_key_down, |this, on_key_down| {
+                    this.on_key_down(on_key_down)
+                })
             })
     }
 }

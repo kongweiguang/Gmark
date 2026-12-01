@@ -16,9 +16,12 @@ const STARTUP_RESTORE_DEADLINE: Duration = Duration::from_secs(30);
 fn install_system_theme_observer(cx: &mut App) {
     cx.observe_new::<Workbench>(|_, window, cx| {
         if window.is_some() && cx.try_global::<VisualPreferencesManager>().is_some() {
-            cx.update_global::<VisualPreferencesManager, _>(|manager, _| {
-                manager.refresh_system();
+            let changed = cx.update_global::<VisualPreferencesManager, _>(|manager, _| {
+                manager.refresh_system()
             });
+            if changed {
+                crate::theme::sync_current_gpui_kit_theme(cx);
+            }
         }
     })
     .detach();
@@ -426,6 +429,7 @@ pub(crate) fn run_app() {
         cx.set_global(gmark_plugin_markdown::SharedMarkdownViewState::default());
         cx.set_global(gmark_plugin_markdown::SharedRenderAssetManager::default());
         crate::ui::visual_preferences::init_platform(cx, preferences.visual_accessibility);
+        crate::theme::init_gpui_kit(cx);
         config::EditorSettings::init_from_preferences(cx, &preferences);
         DocumentService::init(cx);
         let _composition = DesktopComposition::init(cx);

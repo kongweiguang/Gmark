@@ -3,10 +3,12 @@
 //! Shared visual treatment for icon-only control tooltips.
 
 use gpui::{prelude::FluentBuilder, *};
+use gpui_kit::base::Tooltip as BaseTooltip;
 
 use crate::{
     theme::{
         Theme, ThemeManager,
+        kit::ensure_gpui_kit_initialized,
         workbench::{MaterialStyle, ResolvedVisualPreferences, SurfaceKind},
     },
     visual_preferences::VisualPreferencesManager,
@@ -56,8 +58,10 @@ impl Tooltip {
 }
 
 impl Render for Tooltip {
-    /// 统一通过 `WorkbenchThemeTokens::material` 解析材质，使 Tooltip 自动响应高对比度与降透明度。
+    /// 统一通过 `WorkbenchThemeTokens::material` 与 `gpui_kit::base::Tooltip` 渲染，使 Tooltip
+    /// 具备标准 `Role::Tooltip` 无障碍语义并自动响应高对比度与降透明度。
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ensure_gpui_kit_initialized(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_preferences = VisualPreferencesManager::resolved_in(cx);
         let style = tooltip_surface_style(&theme, visual_preferences);
@@ -65,20 +69,23 @@ impl Render for Tooltip {
         div()
             .id("ui-tooltip")
             .debug_selector(|| "ui-tooltip".to_owned())
-            .max_w(px(280.0))
-            .px(px(8.0))
-            .py(px(5.0))
-            .overflow_hidden()
-            .text_ellipsis()
-            .whitespace_nowrap()
-            .rounded(px(6.0))
-            .border(px(theme.dimensions.dialog_border_width))
-            .border_color(style.material.border)
-            .bg(style.material.background)
-            .text_size(px((theme.dimensions.menu_text_size - 1.0).max(10.0)))
-            .text_color(style.text)
-            .when(style.show_shadow, |this| this.shadow_md())
-            .child(self.label.clone())
+            .child(
+                BaseTooltip::new("ui-tooltip-popup")
+                    .max_w(px(280.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .rounded(px(6.0))
+                    .border(px(theme.dimensions.dialog_border_width))
+                    .border_color(style.material.border)
+                    .bg(style.material.background)
+                    .text_size(px((theme.dimensions.menu_text_size - 1.0).max(10.0)))
+                    .text_color(style.text)
+                    .when(style.show_shadow, |this| this.shadow_md())
+                    .child(self.label.clone()),
+            )
     }
 }
 

@@ -3,10 +3,12 @@
 //! Unified popup/context menu surface and item primitives backed by `WorkbenchThemeTokens::material`.
 
 use gpui::{prelude::FluentBuilder, *};
+use gpui_kit::component::separator::Separator as KitSeparator;
 
 use crate::{
     theme::{
         Theme, ThemeManager,
+        kit::ensure_gpui_kit_initialized,
         workbench::{MaterialStyle, ResolvedVisualPreferences, SurfaceKind},
     },
     visual_preferences::VisualPreferencesManager,
@@ -56,17 +58,20 @@ pub fn popup_menu_surface_style(
 pub struct PopupMenuSeparator;
 
 impl RenderOnce for PopupMenuSeparator {
+    /// Delegates horizontal menu dividers to `gpui_kit::component::separator::Separator`
+    /// while binding divider color strictly to `popup_menu_surface_style`.
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        ensure_gpui_kit_initialized(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_preferences = VisualPreferencesManager::resolved_in(cx);
         let style = popup_menu_surface_style(&theme, visual_preferences);
         let d = &theme.dimensions;
 
-        div()
+        KitSeparator::horizontal()
+            .color(style.separator)
             .mx(px(d.menu_separator_margin_x))
             .my(px(d.menu_separator_margin_y))
             .h(px(d.menu_separator_height))
-            .bg(style.separator)
     }
 }
 

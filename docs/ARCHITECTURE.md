@@ -3,10 +3,24 @@
 # GMark architecture
 
 This document is the architecture contract for the workspace. It records the
-landed five-layer pluginized clean architecture, all 24 workspace crates,
+landed five-layer pluginized clean architecture, the Rust `1.98` / `gpui-pre 0.3.14`
+/ `gpui-kit 0.11.0` desktop runtime baseline, all 24 workspace crates,
 dependency directions, feature-forwarding rules, and the quality gates enforced
 by `xtask`. Changes that cross a boundary must update code, tests, and this
 contract together.
+
+## Runtime engine & UI kit baseline (Rust 1.98)
+
+- **Toolchain & Cargo resolver**: Rust `1.98` (`edition = "2024"`, `resolver = "3"`).
+- **Rendering engine (`gpui-pre 0.3.14`)**: Workspace aliases `gpui = { package = "gpui-pre", version = "=0.3.14" }` and `gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", ... }`, while `gmark-paged-document` aligns on `gpui-pre-sum-tree = "=0.3.14"` (zero dual-version engine crates).
+- **Minimal upstream vendor patches (`UPSTREAM_PATCHES.md`)**: Root `[patch.crates-io]` patches only `vendor/gpui-pre` and `vendor/gpui-pre-windows` for three audited GMark requirements documented in `UPSTREAM_PATCHES.md`:
+  1. Windows IME composition terminal protocol (`CompositionEnd::{Committed, Cancelled}` + `finish_ime_composition`);
+  2. Zero-relayout syntax recoloring (`WrappedLine::with_decoration_runs`) and fractional long-line glyph precision;
+  3. Minimal Linux font environment fallback (`Liberation Sans` + `all_font_names()` scan).
+- **Trimmed `gpui-kit 0.11.0` integration (Layer 3 `gmark-ui` only)**:
+  - Root `[workspace.dependencies]` pins `gpui_kit = { package = "gpui-kit", version = "=0.11.0", default-features = false, features = ["component", "x11"] }` — strictly disabling `assets`, `tree-sitter`, and `syntect` to prevent asset/grammar duplication or binary bloat, and resolving against the single patched `gpui-pre 0.3.14`.
+  - **Unidirectional theme bridge (`crates/gmark-ui/src/theme/kit.rs`)**: `init_gpui_kit` and `sync_gpui_kit_theme` project GMark's 5 built-in palettes (10 light/dark themes) and `WorkbenchThemeTokens::material` (`high_contrast`, `reduced_transparency`, `reduced_motion`) one-way into `gpui_kit::component::Theme` on startup and whenever appearance/theme/accessibility preferences change.
+  - **Strict control boundary**: `gmark-ui::controls` adopts `gpui-kit` primitives through thin adapters (`Button`, `Switch`, `Tooltip`, `PopupMenuSeparator`) while keeping GMark's custom Windows Terminal `controls/tabs.rs`, Windows IME `text/input*.rs`, zero-relayout `text/source_line*.rs`, and single-authority `Workbench::OverlayStack` (never mounting `gpui_base::Root`).
 
 ## Landed five-layer pluginized architecture
 
@@ -25,7 +39,7 @@ Layer 4: Workbench shell (1 crate)
   gmark-workbench         (Workbench, single-track PaneTree, OverlayStack, Windows Terminal tabs, Chrome & Workspace slots)
    ↓
 Layer 3: UI foundation (1 crate)
-  gmark-ui                (Theme/WorkbenchThemeTokens::material, i18n, actions, controls, TextInput/SourceLine, accessibility DTOs)
+  gmark-ui                (Theme/WorkbenchThemeTokens::material, gpui-kit 0.11.0 bridge, i18n, actions, controls, TextInput/SourceLine, accessibility DTOs)
    ↓
 Layer 2: Application & Infrastructure (2 crates, strictly UI/platform-free)
   gmark-application       (DocumentService, OpenRouter, DocumentPluginRegistry, Ports, Close/Persistence/AutoSave workflows)
@@ -50,7 +64,7 @@ Tooling: xtask (repository quality & architecture gate runner, zero workspace de
 | Layer 5 | `gmark-plugin-structured` | `crates/gmark-plugin-structured/src/` | JSON Graph, JSONL, CSV/TSV `StructuredSurfaceView`, real `DerivedProjectionProvider` implementations, in-tab `Source`/`Structure`/`Split` over `SourceSurfaceView`, and `StructuredPluginFactory`. |
 | Layer 5 | `gmark-plugin-media` | `crates/gmark-plugin-media/src/` | Read-only raster `ImagePreviewView`, resident `SvgPreviewView`, `OpenFailureView`, and `MediaPluginFactory`. |
 | Layer 4 | `gmark-workbench` | `crates/gmark-workbench/src/` | Window-scoped `Workbench`, single-track `PaneTree`, single `OverlayStack`, Windows Terminal tab bar, `PluginFactoryRegistry` (`validate_content_factories`), `StandardChromeSlot`, and `WorkspaceSidebarSlot`. |
-| Layer 3 | `gmark-ui` | `crates/gmark-ui/src/` | Semantic `ThemeColors`/`WorkbenchThemeTokens::material`, localization globals, GPUI actions/keybindings, shell controls, `TextInput`/`SourceLine` text primitives, and platform-free accessibility DTOs. |
+| Layer 3 | `gmark-ui` | `crates/gmark-ui/src/` | Semantic `ThemeColors`/`WorkbenchThemeTokens::material`, unidirectional `gpui-kit 0.11.0` theme bridge (`theme/kit.rs`), localization globals, GPUI actions/keybindings, `gpui-kit`-backed shell controls (`Button`, `Switch`, `Tooltip`, `PopupMenuSeparator`) plus custom Windows Terminal tabs, `TextInput`/`SourceLine` text primitives, and platform-free accessibility DTOs. |
 | Layer 2 | `gmark-application` | `crates/gmark-application/src/` | Process-wide `DocumentService`, unified `OpenRouter`, declarative `DocumentPluginRegistry`, inverted IO/watcher/spellcheck ports, and close/persistence/auto-save workflow state machines. |
 | Layer 2 | `gmark-infrastructure` | `crates/gmark-infrastructure/src/` | Pure-Rust filesystem IO, debounced file watching, crash-recovery persistence, export adapters, HTTP/updater transport, and local Harper spellchecking. |
 | Layer 1 | `gmark-config` | `crates/gmark-config/src/` | Configuration directories (`AppDirs`), preferences, recent files, and workspace-session v1–v10 codecs. |
@@ -118,12 +132,15 @@ gmark-application       -> Layer 1
 
 The directional boundaries enforced by `xtask architecture` are:
 
-- **Layer 1 (all 14 pure-domain crates)**: must not depend on GPUI, AccessKit,
-  window-platform crates/APIs, `std::os::windows::process`, `gmark`, or any
-  higher-layer crate. `gmark-export` may depend on workspace crates only
-  through `gmark-markdown` and `gmark-source-tools`.
+- **Layer 1 (all 14 pure-domain crates)**: must not depend on GPUI (`gpui`,
+  `gpui-pre*` except pure-data `gpui-pre-sum-tree`, `gpui-kit*`,
+  `gpui-component*`, `gpui-base`), AccessKit, window-platform crates/APIs,
+  `std::os::windows::process`, `gmark`, or any higher-layer crate.
+  `gmark-export` may depend on workspace crates only through `gmark-markdown`
+  and `gmark-source-tools`.
 - **Layer 2 (`gmark-application`, `gmark-infrastructure`)**: must not depend on
-  GPUI, AccessKit, window-platform crates/APIs, `gmark-ui`, `gmark-workbench`,
+  GPUI (`gpui*` / `gpui-kit*` / `gpui-component*` / `gpui-base`), AccessKit,
+  window-platform crates/APIs, `gmark-ui`, `gmark-workbench`,
   `gmark-plugin-*`, or `gmark`. `gmark-application` also forbids
   `std::os::windows::process`.
 - **Layer 3 (`gmark-ui`)**: must not depend on `gmark-workbench`,

@@ -419,6 +419,7 @@ impl DesktopComposition {
                     manager.update_system_appearance(window.appearance())
                 });
                 if changed {
+                    crate::theme::sync_current_gpui_kit_theme(cx);
                     crate::app_menu::install_menus(cx);
                     cx.refresh_windows();
                 }

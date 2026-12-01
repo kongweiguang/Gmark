@@ -42,6 +42,7 @@ gmark-i18n = { path = "../gmark-i18n" }
 gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gpui = { workspace = true }
+gpui_kit.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

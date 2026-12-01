@@ -38,6 +38,7 @@ impl PreferencesWindow {
         self.editor_font_family = self.saved_editor_font_family.clone();
         let restored_font = self.saved_editor_font_family.clone();
         EditorSettings::update_editor_font_family(cx, restored_font);
+        crate::theme::sync_current_gpui_kit_theme(cx);
         cx.refresh_windows();
         cx.notify();
     }
@@ -203,6 +204,7 @@ impl PreferencesWindow {
                 },
             );
         }
+        crate::theme::sync_current_gpui_kit_theme(cx);
         cx.refresh_windows();
         window.activate_window();
         self.focus_handle.focus(window, cx);
