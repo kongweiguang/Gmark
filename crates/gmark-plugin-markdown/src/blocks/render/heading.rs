@@ -15,7 +15,12 @@ impl Block {
         let key = self.presentation_fold_key.as_ref()?.to_string();
         let collapsed = self.presentation_collapsed;
         let focus_handle = self.fold_focus_handle.clone();
-        let label = if collapsed { "展开" } else { "折叠" };
+        let ui = crate::i18n::markdown_strings(cx);
+        let label = if collapsed {
+            ui.fold_expand
+        } else {
+            ui.fold_collapse
+        };
         let icon = if collapsed {
             "icon/ui/chevron-right.svg"
         } else {

@@ -8,11 +8,16 @@
 //! - 所有模态弹窗与瞬态浮层全部经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 唯一 `OverlayStack` 承载（根治 BUG-08）。
 
 mod asset_sync;
+mod block_actions;
+mod block_commands;
 mod block_events;
+mod block_ops;
 mod commands;
+mod custom_commands;
 mod find_ops;
 mod footnote_sync;
 mod io;
+mod link_ops;
 mod mode;
 mod overlays;
 mod projection_sync;
@@ -21,7 +26,9 @@ mod render_rows;
 mod session_and_a11y;
 mod shared_doc;
 mod shared_doc_ops;
+mod source_render;
 mod state;
+mod table_ops;
 mod table_runtime;
 
 use std::collections::HashMap;
@@ -33,7 +40,7 @@ use anyhow::Result;
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_paged_document::OpenProbe;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
-use gmark_workbench::{OverlayRequest, PaneItemEventSink, PaneItemId};
+use gmark_workbench::{NoticeLevel, OverlayRequest, PaneItemEventSink, PaneItemId};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
     IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
@@ -42,6 +49,7 @@ use gpui::{
 use uuid::Uuid;
 
 use crate::assets::{AssetKey, AssetLoadToken, SharedRenderAssetManager};
+use crate::blocks::{Block, BlockImeInteraction};
 use crate::find_replace::MarkdownFindState;
 use crate::link_completion::{WorkspaceLinkCompletionState, WorkspaceMarkdownProvider};
 use crate::markdown::footnote::FootnoteRegistry;
@@ -55,10 +63,16 @@ pub use mode::{
     DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, MarkdownNavigationEntry,
     MarkdownViewConfig, MarkdownViewEvent, MarkdownViewMode, clamp_split_ratio, overlay_kind,
 };
+pub use overlays::build_table_axis_context_menu_request_with_strings;
 pub use shared_doc::{
     MarkdownRecoveryCheckpointState, SharedMarkdownDocument, build_markdown_session_for_path,
-    events_include_body_change, markdown_encoding_label, markdown_format_id,
+    events_include_body_change, events_include_external_conflict, markdown_encoding_label,
+    markdown_format_id,
 };
+pub use source_render::{
+    SourceHorizontalMetrics, compute_source_horizontal_metrics, estimate_source_line_width_px,
+};
+pub use table_ops::merge_markdown_table_fragments;
 
 const SHARED_SYNC_POLL_MS: u64 = 16;
 
@@ -82,7 +96,21 @@ pub struct MarkdownView {
     pub(super) split_ratio: f32,
     pub(super) split_dragging: bool,
     pub(super) split_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    pub(super) source_scroll_x: f32,
+    pub(super) source_measured_revision: Option<u64>,
+    pub(super) source_max_line_width: f32,
+    pub(super) source_viewport_width: Arc<Mutex<f32>>,
+    pub(super) source_scrollbar_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    pub(super) source_scrollbar_drag: Option<(f32, f32)>,
     pub(super) pending_overlay_requests: Vec<OverlayRequest>,
+    pub(super) pending_notices: Vec<(NoticeLevel, SharedString)>,
+    pub(super) pending_focus_block: Option<EntityId>,
+    pub(super) pending_ime_interactions: Vec<(Entity<Block>, BlockImeInteraction)>,
+    pub(super) pending_resource_path: Option<PathBuf>,
+    pub(super) last_mermaid_svg: Option<String>,
+    pub(super) focus_mode: bool,
+    pub(super) typewriter_mode: bool,
+    pub(super) outline_visible: bool,
     pub(super) focus_handle: FocusHandle,
     pub(super) rendered_scroll_handle: ScrollHandle,
     pub(super) source_scroll_handle: UniformListScrollHandle,
@@ -118,6 +146,8 @@ pub struct MarkdownView {
     pub(super) status_message: Option<SharedString>,
     pub(super) error: Option<SharedString>,
     pub(super) recovery_dir: Option<PathBuf>,
+    pub(super) recovery_base_source: String,
+    pub(super) recovery_debounce_task: Option<Task<()>>,
     pub(super) event_sink: Option<PaneItemEventSink>,
     pub(super) _find_subscriptions: Vec<Subscription>,
     pub(super) _shared_sync_task: Option<Task<()>>,
@@ -153,12 +183,15 @@ impl MarkdownView {
         let initial_view_state =
             Self::register_process_view_state(file_path.as_deref(), tab_state_id, cx);
         let last_observed_revision = document.revision();
+        let recovery_base_source = document.text();
         let find_state = MarkdownFindState::new(cx);
+        let go_to_placeholder =
+            SharedString::from(crate::i18n::markdown_strings(cx).go_to_line_placeholder);
         let go_to_input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: SharedString::from("Go to line…"),
+                    placeholder: go_to_placeholder,
                     select_all_on_focus: true,
                     ..TextInputOptions::default()
                 },
@@ -175,7 +208,21 @@ impl MarkdownView {
             split_ratio: clamp_split_ratio(config.split_ratio),
             split_dragging: false,
             split_bounds: Arc::new(Mutex::new(None)),
+            source_scroll_x: 0.0,
+            source_measured_revision: None,
+            source_max_line_width: 0.0,
+            source_viewport_width: Arc::new(Mutex::new(0.0)),
+            source_scrollbar_bounds: Arc::new(Mutex::new(None)),
+            source_scrollbar_drag: None,
             pending_overlay_requests: Vec::new(),
+            pending_notices: Vec::new(),
+            pending_focus_block: None,
+            pending_ime_interactions: Vec::new(),
+            pending_resource_path: None,
+            last_mermaid_svg: None,
+            focus_mode: false,
+            typewriter_mode: false,
+            outline_visible: false,
             focus_handle: cx.focus_handle(),
             rendered_scroll_handle: ScrollHandle::new(),
             source_scroll_handle: UniformListScrollHandle::new(),
@@ -211,6 +258,8 @@ impl MarkdownView {
             status_message: None,
             error: None,
             recovery_dir: config.recovery_dir,
+            recovery_base_source,
+            recovery_debounce_task: None,
             event_sink: config.event_sink,
             _find_subscriptions: Vec::new(),
             _shared_sync_task: None,
@@ -353,11 +402,15 @@ impl MarkdownView {
                     continue;
                 }
                 let changed = events_include_body_change(&events, document_id);
+                let external_conflict = events_include_external_conflict(&events, document_id);
                 let alive = weak
                     .update(cx, |this, cx| {
+                        if external_conflict {
+                            this.notify_external_conflict(cx);
+                        }
                         if changed {
                             let _ = this.sync_from_shared_document(cx);
-                        } else {
+                        } else if !external_conflict {
                             cx.notify();
                         }
                     })
@@ -368,6 +421,18 @@ impl MarkdownView {
             }
         });
         self._shared_sync_task = Some(task);
+    }
+
+    /// 标记外部磁盘冲突并向 `Workbench` `OverlayStack` 请求弹出外部冲突确认框。
+    pub fn notify_external_conflict(&mut self, cx: &mut Context<Self>) {
+        let already_flagged = self.has_external_conflict;
+        self.has_external_conflict = true;
+        if !already_flagged {
+            let request =
+                overlays::build_external_conflict_overlay_request(self.file_path.as_deref(), cx);
+            self.queue_overlay_request(request);
+        }
+        cx.notify();
     }
 
     pub(super) fn bump_accessibility_revision(&mut self) {

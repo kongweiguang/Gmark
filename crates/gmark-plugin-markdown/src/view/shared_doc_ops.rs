@@ -260,6 +260,20 @@ pub fn events_include_body_change(events: &[DocumentEvent], document_id: Documen
     })
 }
 
+/// 过滤控制器事件，判断目标共享文档是否收到外部磁盘冲突通知。
+#[must_use]
+pub fn events_include_external_conflict(events: &[DocumentEvent], document_id: DocumentId) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            DocumentEvent::ExternalConflict {
+                document_id: id,
+                ..
+            } if *id == document_id
+        )
+    })
+}
+
 /// 返回面向用户展示的编码名称标签。
 #[must_use]
 pub fn markdown_encoding_label(encoding: &TextEncoding) -> String {

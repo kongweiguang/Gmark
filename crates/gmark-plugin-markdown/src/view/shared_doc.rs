@@ -17,31 +17,33 @@ use gmark_application::DocumentService;
 use gmark_document::{DocumentSnapshot as ResidentDocumentSnapshot, LineEnding};
 use gmark_document_core::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, LoadingPolicy, OpenPolicyResolver,
-    TextEncoding,
+    SourceSelection, TextEncoding,
 };
 use gmark_document_runtime::{
     DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
     DocumentSession, DocumentStore, DocumentViewInstanceId, FileIdentity, ResidentDocument,
 };
+use gmark_infrastructure::recovery::{RecoveryJournal, RecoverySelection};
 use gmark_paged_document::{
     FileSource, OpenProbe, OpenStrategy, ProbeOptions, prepare_utf8_source, probe_file,
 };
 
 pub use super::shared_doc_ops::{
-    build_markdown_session_for_path, events_include_body_change, markdown_encoding_label,
-    markdown_format_id,
+    build_markdown_session_for_path, events_include_body_change, events_include_external_conflict,
+    markdown_encoding_label, markdown_format_id,
 };
 
-/// 挂在共享 `DocumentHandle` 上的恢复检查点记录，供丢弃修改后的多视图联动同步。
+/// 挂在共享 `DocumentHandle` 上的恢复检查点与真实磁盘恢复日志状态，供多视图共用并防重放。
 #[derive(Default)]
 pub struct MarkdownRecoveryCheckpointState {
     checkpoint_count: AtomicU64,
     last_checkpoint_revision: AtomicU64,
     last_discarded_path: Mutex<Option<PathBuf>>,
+    journal: Mutex<Option<RecoveryJournal>>,
 }
 
 impl MarkdownRecoveryCheckpointState {
-    /// 记录一次恢复状态检查点（保存或丢弃未保存修改后触发）。
+    /// 记录一次恢复状态检查点（保存或丢弃未保存修改后触发），并尝试清理已有磁盘恢复日志。
     pub fn record_checkpoint(&self, revision: u64, path: Option<&Path>) {
         self.checkpoint_count.fetch_add(1, Ordering::AcqRel);
         self.last_checkpoint_revision
@@ -49,6 +51,74 @@ impl MarkdownRecoveryCheckpointState {
         if let Ok(mut slot) = self.last_discarded_path.lock() {
             *slot = path.map(Path::to_path_buf);
         }
+    }
+
+    /// 在脏变防抖后向 `recovery_dir` 真实写入一条崩溃恢复日志记录。
+    pub fn record_dirty_snapshot(
+        &self,
+        recovery_dir: &Path,
+        file_path: Option<PathBuf>,
+        base_source: &str,
+        current_source: &str,
+        selection: SourceSelection,
+        view_mode: &str,
+    ) -> Result<bool> {
+        std::fs::create_dir_all(recovery_dir).with_context(|| {
+            format!(
+                "failed to create recovery directory '{}'",
+                recovery_dir.display()
+            )
+        })?;
+        let mut guard = self
+            .journal
+            .lock()
+            .map_err(|error| anyhow::anyhow!("recovery journal lock poisoned: {error}"))?;
+        if guard.is_none() {
+            let created = RecoveryJournal::create(
+                recovery_dir,
+                file_path.filter(|p| !p.as_os_str().is_empty()),
+                base_source.to_owned(),
+            )?;
+            *guard = Some(created);
+        }
+        let Some(journal) = guard.as_mut() else {
+            return Ok(false);
+        };
+        journal.record(
+            current_source,
+            RecoverySelection::from_source_selection(selection),
+            view_mode,
+        )
+    }
+
+    /// 保存或放弃修改后清理磁盘恢复检查点并推进检查点计数，失败时显式返回错误。
+    pub fn checkpoint_and_clear(
+        &self,
+        revision: u64,
+        file_path: Option<&Path>,
+        clean_source: String,
+    ) -> Result<()> {
+        self.record_checkpoint(revision, file_path);
+        let mut guard = self
+            .journal
+            .lock()
+            .map_err(|error| anyhow::anyhow!("recovery journal lock poisoned: {error}"))?;
+        if let Some(journal) = guard.as_mut() {
+            let normalized_path = file_path
+                .map(Path::to_path_buf)
+                .filter(|p| !p.as_os_str().is_empty());
+            journal.checkpoint(normalized_path, clean_source)?;
+        }
+        Ok(())
+    }
+
+    /// 返回当前已打开的磁盘恢复日志路径（若有）。
+    #[must_use]
+    pub fn journal_path(&self) -> Option<PathBuf> {
+        self.journal
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|journal| journal.path().to_path_buf()))
     }
 
     /// 返回累计检查点次数，供关闭/丢弃恢复回归测试核验。

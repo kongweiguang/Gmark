@@ -13,9 +13,10 @@ use std::sync::Arc;
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
+use gmark_workbench::NoticeLevel;
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString,
-    Styled, Window, canvas, div, prelude::*, px, relative, uniform_list,
+    AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled, Window,
+    canvas, div, prelude::*, px, relative,
 };
 
 use crate::find_replace::{FindReplaceBarCallbacks, render_find_replace_bar};
@@ -25,7 +26,6 @@ use super::shared_doc::markdown_encoding_label;
 use super::{MarkdownView, MarkdownViewMode};
 
 const SPLIT_DIVIDER_HIT_WIDTH: f32 = 7.0;
-const SOURCE_ROW_HEIGHT: f32 = 22.0;
 
 impl MarkdownView {
     /// 渲染 `MarkdownView` 顶层正文容器，并在渲染入口刷新待投递的 `OverlayStack` 请求队列。
@@ -94,6 +94,7 @@ impl MarkdownView {
     fn render_top_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
+        let ui = crate::i18n::markdown_strings(cx);
         if self.encoding_read_only_locked {
             let label = markdown_encoding_label(&self.encoding());
             return Some(
@@ -112,9 +113,7 @@ impl MarkdownView {
                     .border_color(wb.warning)
                     .text_size(px(12.0))
                     .text_color(wb.text_primary)
-                    .child(format!(
-                        "Read-only ({label}): convert to UTF-8 to enable Markdown editing."
-                    ))
+                    .child(ui.format_encoding_banner(&label))
                     .child(
                         div()
                             .id("markdown-convert-utf8-btn")
@@ -124,9 +123,30 @@ impl MarkdownView {
                             .bg(wb.accent)
                             .text_color(wb.text_inverse)
                             .cursor_pointer()
-                            .child("Convert to UTF-8")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let _ = this.unlock_encoding_convert_to_utf8(cx);
+                            .child(ui.convert_to_utf8)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                match this.unlock_encoding_convert_to_utf8(cx) {
+                                    Ok(()) => {
+                                        this.emit_pane_event(
+                                            gmark_workbench::PaneItemEvent::DirtyChanged {
+                                                item_id: this.item_id,
+                                                dirty: this.is_dirty(),
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                    Err(error) => {
+                                        this.error = Some(error.to_string().into());
+                                        this.emit_notice_deferred(
+                                            NoticeLevel::Error,
+                                            error.to_string(),
+                                            window,
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    }
+                                }
                             })),
                     )
                     .into_any_element(),
@@ -230,7 +250,6 @@ impl MarkdownView {
         let wb = &theme.colors.workbench;
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let panel_mat = wb.material(SurfaceKind::Elevated, visual_prefs);
-        let input_mat = wb.material(SurfaceKind::Solid, visual_prefs);
 
         Some(
             div()
@@ -255,14 +274,8 @@ impl MarkdownView {
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .h(px(28.0))
-                        .px(px(6.0))
                         .flex()
                         .items_center()
-                        .rounded(px(5.0))
-                        .bg(input_mat.background)
-                        .border(px(1.0))
-                        .border_color(input_mat.border)
                         .child(text_input_host(&self.go_to_input)),
                 )
                 .into_any_element(),
@@ -313,66 +326,6 @@ impl MarkdownView {
                     .gap(px(0.0))
                     .children(rows),
             )
-            .into_any_element()
-    }
-
-    fn render_source_column(&mut self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.global::<ThemeManager>().current_arc();
-        let wb = &theme.colors.workbench;
-        let raw_text = self.document.text();
-        let lines: Vec<String> = raw_text.split('\n').map(ToOwned::to_owned).collect();
-        let line_count = lines.len().max(1);
-        let gutter_color = wb.text_tertiary;
-        let active_bg = wb.control_hover;
-        let active_line = self.active_source_line;
-
-        let list = uniform_list(
-            id,
-            line_count,
-            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                let mut rows = Vec::with_capacity(range.len());
-                for line_idx in range {
-                    let line_text = lines.get(line_idx).map(String::as_str).unwrap_or("");
-                    let entity = this.ensure_source_line(line_idx, line_text, cx);
-                    let mut row = div()
-                        .id(("md-src-row", line_idx))
-                        .w_full()
-                        .h(px(SOURCE_ROW_HEIGHT))
-                        .px(px(10.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0));
-                    if line_idx == active_line {
-                        row = row.bg(active_bg);
-                    }
-                    row = row
-                        .child(
-                            div()
-                                .w(px(44.0))
-                                .flex_shrink_0()
-                                .text_right()
-                                .text_size(px(12.0))
-                                .text_color(gutter_color)
-                                .child(SharedString::from(format!("{}", line_idx + 1))),
-                        )
-                        .child(div().flex_1().min_w(px(0.0)).child(entity));
-                    rows.push(row.into_any_element());
-                }
-                rows
-            }),
-        )
-        .size_full()
-        .track_scroll(&self.source_scroll_handle);
-
-        let source_id_key = self.item_id.as_uuid().as_u128() as u64;
-        div()
-            .id(("markdown-source-container", source_id_key))
-            .debug_selector(move || id.to_owned())
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .bg(wb.editor_surface)
-            .child(list)
             .into_any_element()
     }
 

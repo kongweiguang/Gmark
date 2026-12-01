@@ -3,6 +3,7 @@
 //! `MarkdownView` 保存、另存为、非 UTF-8 编码只读门禁、外部变更重载、丢弃修改与恢复检查点。
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
@@ -12,12 +13,62 @@ use gmark_paged_document::{ExternalChange, ProbeOptions, SearchCancellation, pro
 use gmark_workbench::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
 use gpui::{Context, Window};
 
+use crate::i18n::markdown_strings;
 use crate::view_state::{MarkdownTabIdentity, SharedMarkdownViewState};
 
 use super::shared_doc::build_markdown_session_for_path;
 use super::{MarkdownView, MarkdownViewEvent};
 
+const RECOVERY_DEBOUNCE_MS: u64 = 250;
+
 impl MarkdownView {
+    /// 内容变脏后启动防抖后台写入，将最新快照真实落盘至 `recovery_dir`。
+    pub(super) fn schedule_recovery_persist(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_dir.is_none() || !self.document.is_dirty() {
+            return;
+        }
+        let task = cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(RECOVERY_DEBOUNCE_MS))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Err(error) = this.flush_recovery_checkpoint_now(cx) {
+                    eprintln!("markdown crash recovery write failed: {error}");
+                    let ui = markdown_strings(cx);
+                    this.queue_notice(
+                        NoticeLevel::Warning,
+                        format!("{}{error}", ui.recovery_write_failed_prefix),
+                        cx,
+                    );
+                }
+            });
+        });
+        self.recovery_debounce_task = Some(task);
+    }
+
+    /// 立即将当前脏文档内容写入 `recovery_dir` 磁盘恢复日志，返回是否写入了新记录。
+    pub fn flush_recovery_checkpoint_now(&mut self, cx: &mut Context<Self>) -> Result<bool> {
+        let Some(recovery_dir) = self.recovery_dir.clone() else {
+            return Ok(false);
+        };
+        if !self.document.is_dirty() {
+            return Ok(false);
+        }
+        let current_source = self.document.text();
+        let selection = self.document.selection();
+        let view_mode = self.view_mode.as_session_str();
+        let written = self.document.recovery_state().record_dirty_snapshot(
+            &recovery_dir,
+            self.file_path.clone(),
+            &self.recovery_base_source,
+            &current_source,
+            selection,
+            view_mode,
+        )?;
+        let _ = cx;
+        Ok(written)
+    }
+
     /// 显式将非 UTF-8 文档转为 UTF-8 并解除只读保护门禁，同时刷新所有已挂载块与源码行。
     pub fn unlock_encoding_convert_to_utf8(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let target = TextEncoding::Utf8 { bom: false };
@@ -25,7 +76,7 @@ impl MarkdownView {
         self.last_observed_revision = revision.0;
         self.encoding_read_only_locked = false;
         self.error = None;
-        self.status_message = Some("Converted encoding to UTF-8 (unsaved)".into());
+        self.status_message = Some(markdown_strings(cx).encoding_converted_status.into());
 
         let block_read_only = self.is_rendered_read_only();
         self.set_all_blocks_read_only(block_read_only, cx);
@@ -35,6 +86,7 @@ impl MarkdownView {
             });
         }
 
+        self.schedule_recovery_persist(cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::EncodingChanged(target));
         cx.emit(MarkdownViewEvent::ContentChanged {
@@ -157,15 +209,28 @@ impl MarkdownView {
         self.error = None;
         self.file_path = Some(target_path.to_path_buf());
         self.last_observed_revision = self.document.revision();
+        let clean_source = self.document.text();
+        self.recovery_base_source = clean_source.clone();
+        self.recovery_debounce_task = None;
         if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
             let _ = shared.rekey_tab(
                 self.tab_state_id,
                 MarkdownTabIdentity::saved(target_path, self.tab_state_id),
             );
         }
-        self.document
-            .recovery_state()
-            .record_checkpoint(self.last_observed_revision, Some(target_path));
+        if let Err(error) = self.document.recovery_state().checkpoint_and_clear(
+            self.last_observed_revision,
+            Some(target_path),
+            clean_source,
+        ) {
+            eprintln!("markdown crash recovery checkpoint cleanup failed: {error}");
+            let ui = markdown_strings(cx);
+            self.queue_notice(
+                NoticeLevel::Warning,
+                format!("{}{error}", ui.recovery_write_failed_prefix),
+                cx,
+            );
+        }
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::Saved(target_path.to_path_buf()));
         cx.notify();
@@ -174,6 +239,7 @@ impl MarkdownView {
 
     /// 处理由 `Workbench` 路由而来的 `DocumentCommand::Save`。
     pub(super) fn handle_save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ui = markdown_strings(cx);
         match self.prepare_save(SaveMode::Save) {
             Ok(PreparedSave::Ready {
                 target_path,
@@ -193,13 +259,10 @@ impl MarkdownView {
                     );
                 }
             }
-            Ok(PreparedSave::NeedsEncodingConfirmation { encoding, .. }) => {
+            Ok(PreparedSave::NeedsEncodingConfirmation { .. }) => {
                 self.emit_notice_deferred(
                     NoticeLevel::Warning,
-                    format!(
-                        "Confirm encoding conversion for {:?} before saving.",
-                        encoding
-                    ),
+                    ui.save_confirm_encoding,
                     window,
                     cx,
                 );
@@ -207,7 +270,7 @@ impl MarkdownView {
             Ok(PreparedSave::NeedsExternalConflictResolution { .. }) => {
                 self.emit_notice_deferred(
                     NoticeLevel::Warning,
-                    "File changed externally on disk; reload or save as.",
+                    ui.save_external_conflict,
                     window,
                     cx,
                 );
@@ -215,7 +278,7 @@ impl MarkdownView {
             Ok(PreparedSave::NeedsSaveAs) => {
                 self.emit_notice_deferred(
                     NoticeLevel::Info,
-                    "Untitled document requires Save As path.",
+                    ui.save_untitled_needs_path,
                     window,
                     cx,
                 );
@@ -254,13 +317,17 @@ impl MarkdownView {
         }
     }
 
-    /// 在共享文档被丢弃修改后同步检查点其恢复状态。
+    /// 在共享文档被丢弃修改后同步检查点并清理其磁盘恢复日志。
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
         let revision = self.document.revision();
-        self.document
-            .recovery_state()
-            .record_checkpoint(revision, self.file_path.as_deref());
-        Ok(())
+        let clean_source = self.document.text();
+        self.recovery_base_source = clean_source.clone();
+        self.recovery_debounce_task = None;
+        self.document.recovery_state().checkpoint_and_clear(
+            revision,
+            self.file_path.as_deref(),
+            clean_source,
+        )
     }
 
     /// 主动检测磁盘文件是否相对基线发生外部修改，并更新 `has_external_conflict` 标志。
@@ -270,7 +337,9 @@ impl MarkdownView {
             .external_change()
             .unwrap_or(ExternalChange::Unchanged);
         let conflicted = !matches!(change, ExternalChange::Unchanged);
-        if self.has_external_conflict != conflicted {
+        if conflicted && !self.has_external_conflict {
+            self.notify_external_conflict(cx);
+        } else if self.has_external_conflict != conflicted {
             self.has_external_conflict = conflicted;
             cx.notify();
         }
@@ -311,6 +380,16 @@ impl MarkdownView {
             self.encoding_read_only_locked =
                 EncodingConversionGate::requires_confirmation(&self.document.encoding());
             self.last_observed_revision = self.document.revision();
+            let reloaded_text = self.document.text();
+            self.recovery_base_source = reloaded_text.clone();
+            self.recovery_debounce_task = None;
+            if let Err(error) = self.document.recovery_state().checkpoint_and_clear(
+                self.last_observed_revision,
+                Some(&path),
+                reloaded_text,
+            ) {
+                eprintln!("markdown crash recovery cleanup after reload failed: {error}");
+            }
             self.source_line_views.clear();
             self.source_line_subscriptions.clear();
             self.rebuild_projection_from_document(cx);

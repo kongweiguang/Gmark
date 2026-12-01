@@ -1,20 +1,18 @@
 // @author kongweiguang
 
-//! 富文本 `BlockEvent` 订阅路由：结构编辑提交、折叠切换、表格列宽与 `OverlayStack` 请求转发。
+//! 富文本 `BlockEvent` 订阅路由：结构编辑提交、折叠切换、表格列宽、导航与 `OverlayStack` 请求转发。
+//!
+//! 约束：严禁使用 `_ => {}` 静默吞事件；所有 `BlockEvent` 变体均须显式匹配并完成业务闭环。
 
-use gmark_workbench::OverlayRequest;
+use gmark_workbench::NoticeLevel;
 use gpui::{AppContext as _, Context, Entity, EntityId, Window};
 
 use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
-use crate::link_completion::{
-    WorkspaceLinkCompletionState, detect_workspace_link_trigger, format_completed_markdown_link,
-    rank_workspace_link_candidates, workspace_link_block_kind,
-};
 use crate::markdown::table::TableAxisKind;
 use crate::view_state::SharedMarkdownViewState;
 
 use super::MarkdownView;
-use super::overlays::{build_diagram_overlay_request, build_table_axis_context_menu_request};
+use super::overlays::build_table_axis_context_menu_request;
 
 impl MarkdownView {
     /// 为 `DocumentTree` 中所有可见块与表格单元格重新建立 `BlockEvent` 订阅。
@@ -40,7 +38,7 @@ impl MarkdownView {
         }
     }
 
-    /// 消费单个块（含表格单元格）发射的 `BlockEvent`，并将变更回写共享文档或更新视图状态。
+    /// 消费单个块（含表格单元格）发射的全部 `BlockEvent`，并将变更回写共享文档或更新视图状态。
     fn handle_block_event(
         &mut self,
         entity_id: EntityId,
@@ -49,6 +47,8 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         match event {
+            // Undo 边界由 `SharedMarkdownDocument` 的事务提交统一记录，此处显式确认不吞未知事件。
+            BlockEvent::PrepareUndo { .. } | BlockEvent::PrepareUndoFromSourceSnapshot { .. } => {}
             BlockEvent::Changed => {
                 self.active_block_id = Some(entity_id);
                 if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
@@ -63,14 +63,48 @@ impl MarkdownView {
                 self.bump_accessibility_revision();
                 cx.notify();
             }
-            BlockEvent::ToggleTaskChecked if !self.is_rendered_read_only() => {
-                block.update(cx, |blk, cx| {
-                    if let BlockKind::TaskListItem { checked } = &mut blk.record.kind {
-                        *checked = !*checked;
-                        cx.notify();
+            BlockEvent::RequestImeInteraction { interaction } => {
+                self.active_block_id = Some(entity_id);
+                self.pending_ime_interactions
+                    .push((block, interaction.clone()));
+                cx.notify();
+            }
+            BlockEvent::RequestClipboardFailure => {
+                let msg = if crate::i18n::is_chinese(cx) {
+                    "访问系统剪贴板失败，请重试。"
+                } else {
+                    "System clipboard operation failed; please try again."
+                };
+                self.queue_notice(NoticeLevel::Warning, msg, cx);
+            }
+            BlockEvent::ImeCompositionStarted => {
+                self.active_block_id = Some(entity_id);
+                self.bump_accessibility_revision();
+                cx.notify();
+            }
+            BlockEvent::ImeCompositionEnded { committed } => {
+                if *committed {
+                    if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+                        self.sync_table_record_from_runtime(&binding.table_block, cx);
                     }
-                });
-                self.commit_tree_to_shared_document(cx);
+                    self.commit_tree_to_shared_document(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            BlockEvent::ImeCompositionFinishFailed => {
+                cx.notify();
+            }
+            BlockEvent::ToggleTaskChecked => {
+                if !self.is_rendered_read_only() {
+                    block.update(cx, |blk, cx| {
+                        if let BlockKind::TaskListItem { checked } = &mut blk.record.kind {
+                            *checked = !*checked;
+                            cx.notify();
+                        }
+                    });
+                    self.commit_tree_to_shared_document(cx);
+                }
             }
             BlockEvent::RequestToggleCollapse { key, heading } => {
                 self.toggle_rendered_collapse(key, *heading, cx);
@@ -96,16 +130,97 @@ impl MarkdownView {
                 trailing,
                 insert_before,
                 ..
-            } if !self.is_rendered_read_only() => {
-                self.insert_sibling_after_block(entity_id, trailing.clone(), *insert_before, cx);
+            } => {
+                if !self.is_rendered_read_only() {
+                    self.insert_sibling_after_block(entity_id, trailing.clone(), *insert_before, cx);
+                }
             }
-            BlockEvent::RequestDelete
-                if !self.is_rendered_read_only() && self.tree.root_count() > 1 =>
-            {
-                let _ = self.tree.remove_block_by_id_raw(entity_id, cx);
-                self.tree.rebuild_metadata_and_snapshot(cx);
-                self.resubscribe_blocks(cx);
-                self.commit_tree_to_shared_document(cx);
+            BlockEvent::RequestEnterCalloutBody => {
+                self.enter_callout_body(entity_id, cx);
+            }
+            BlockEvent::RequestQuoteBreak => {
+                self.insert_quote_break(entity_id, cx);
+            }
+            BlockEvent::RequestCalloutBreak => {
+                self.insert_callout_break(entity_id, cx);
+            }
+            BlockEvent::RequestMergeIntoPrev { content } => {
+                self.merge_block_into_previous(entity_id, content.clone(), cx);
+            }
+            BlockEvent::RequestPasteMultiline {
+                leading,
+                lines,
+                trailing,
+                split_physical_lines,
+            } => {
+                self.paste_multiline_into_block(
+                    entity_id,
+                    leading.clone(),
+                    lines,
+                    trailing.clone(),
+                    *split_physical_lines,
+                    cx,
+                );
+            }
+            BlockEvent::RequestPasteImage {
+                leading,
+                source,
+                trailing,
+            } => {
+                self.paste_image_into_block(
+                    entity_id,
+                    leading.clone(),
+                    source,
+                    trailing.clone(),
+                    cx,
+                );
+            }
+            BlockEvent::RequestSlashCommand {
+                command,
+                trigger_range,
+            } => {
+                self.execute_slash_command(
+                    entity_id,
+                    &block,
+                    *command,
+                    trigger_range.clone(),
+                    cx,
+                );
+            }
+            BlockEvent::RequestEditingCommand { command } => {
+                self.execute_editing_command(entity_id, &block, *command, cx);
+            }
+            BlockEvent::RequestMoveBlock { source, placement } => {
+                self.move_block_relative(*source, entity_id, *placement, cx);
+            }
+            BlockEvent::RequestReplaceCrossBlockSelection { text, .. } => {
+                self.replace_cross_block_selection(text, cx);
+            }
+            BlockEvent::RequestIndent => {
+                self.indent_block(entity_id, cx);
+            }
+            BlockEvent::RequestOutdent => {
+                self.outdent_block(entity_id, cx);
+            }
+            BlockEvent::RequestDowngradeNestedListItemToChildParagraph => {
+                self.downgrade_nested_list_item(entity_id, cx);
+            }
+            BlockEvent::RequestDelete => {
+                if !self.is_rendered_read_only() && self.tree.root_count() > 1 {
+                    let prev_focus = self
+                        .tree
+                        .visible_index_for_entity_id(entity_id)
+                        .and_then(|idx| idx.checked_sub(1))
+                        .and_then(|prev| self.tree.visible_blocks().get(prev))
+                        .map(|visible| visible.entity.entity_id());
+                    let _ = self.tree.remove_block_by_id_raw(entity_id, cx);
+                    self.tree.rebuild_metadata_and_snapshot(cx);
+                    self.resubscribe_blocks(cx);
+                    if let Some(target_id) = prev_focus {
+                        self.focus_block_on_next_frame(target_id, cx);
+                    }
+                    self.commit_tree_to_shared_document(cx);
+                }
             }
             BlockEvent::RequestRenderedSelectAll => {
                 let visible = self.visible_blocks_after_folds(cx);
@@ -120,10 +235,23 @@ impl MarkdownView {
                     cx.notify();
                 }
             }
+            BlockEvent::RequestOpenLink {
+                prompt_target,
+                open_target,
+            } => {
+                self.open_rendered_link_target(prompt_target, open_target, cx);
+            }
+            BlockEvent::RequestOpenMermaidOverlay {
+                preview_key,
+                rendered,
+            } => {
+                self.open_mermaid_overlay(*preview_key, rendered, cx);
+            }
+            BlockEvent::RequestExportMermaidSvg(request) => {
+                self.handle_export_mermaid_svg(request, cx);
+            }
             BlockEvent::RequestJumpToTocHeading { target } => {
-                self.active_block_id = Some(*target);
-                self.bump_accessibility_revision();
-                cx.notify();
+                self.focus_block_on_next_frame(*target, cx);
             }
             BlockEvent::RequestJumpToFootnoteDefinition { id } => {
                 self.jump_to_footnote_definition(id, cx);
@@ -131,12 +259,11 @@ impl MarkdownView {
             BlockEvent::RequestJumpToFootnoteBackref { id } => {
                 self.jump_to_footnote_backref(id, cx);
             }
-            BlockEvent::RequestOpenMermaidOverlay { .. } => {
-                self.queue_overlay_request(build_diagram_overlay_request(
-                    "Mermaid Diagram",
-                    "mermaid",
-                ));
-                cx.notify();
+            BlockEvent::RequestTableCellMoveHorizontal { delta } => {
+                self.move_table_cell_horizontal(entity_id, *delta, cx);
+            }
+            BlockEvent::RequestTableCellMoveVertical { delta } => {
+                self.move_table_cell_vertical(entity_id, *delta, cx);
             }
             BlockEvent::RequestAppendTableColumn => {
                 self.append_table_column(&block, cx);
@@ -163,11 +290,23 @@ impl MarkdownView {
                     f32::from(position.x),
                     f32::from(position.y),
                     self.is_editing_blocked(),
+                    cx,
                 );
                 self.queue_overlay_request(request);
                 cx.notify();
             }
-            _ => {}
+            BlockEvent::RequestFocusPrev { preferred_x } => {
+                self.focus_adjacent_block(entity_id, false, *preferred_x, false, cx);
+            }
+            BlockEvent::RequestFocusNext { preferred_x } => {
+                self.focus_adjacent_block(entity_id, true, *preferred_x, false, cx);
+            }
+            BlockEvent::RequestBlockUp => {
+                self.focus_adjacent_block(entity_id, false, None, true, cx);
+            }
+            BlockEvent::RequestBlockDown => {
+                self.focus_adjacent_block(entity_id, true, None, true, cx);
+            }
         }
     }
 
@@ -208,121 +347,6 @@ impl MarkdownView {
         next
     }
 
-    /// 检测活动块中是否存在 `[[query` 触发前缀，自动刷新候选并入队 `OverlayStack` 展示或收起请求。
-    pub fn refresh_workspace_link_completion(
-        &mut self,
-        block: &Entity<Block>,
-        cx: &mut Context<Self>,
-    ) {
-        let had_completion = self.link_completion.is_some();
-        self.link_completion = None;
-
-        let next_state = self.compute_workspace_link_completion(block, cx);
-        if let Some((state, anchor_x, anchor_y)) = next_state {
-            let request = state.to_overlay_request(anchor_x, anchor_y);
-            self.link_completion = Some(state);
-            self.queue_overlay_request(request);
-            cx.notify();
-        } else if had_completion {
-            self.queue_overlay_request(OverlayRequest::DismissTransient);
-            cx.notify();
-        }
-    }
-
-    fn compute_workspace_link_completion(
-        &self,
-        block: &Entity<Block>,
-        cx: &Context<Self>,
-    ) -> Option<(WorkspaceLinkCompletionState, f32, f32)> {
-        if self.view_mode != super::MarkdownViewMode::Live || self.is_editing_blocked() {
-            return None;
-        }
-        let current_file = self.file_path.as_ref()?;
-        let block_ref = block.read(cx);
-        if !workspace_link_block_kind(&block_ref.kind()) || !block_ref.selected_range.is_empty() {
-            return None;
-        }
-        let caret = block_ref.current_to_clean_offset(block_ref.selected_range.end);
-        let text = block_ref.record.title.visible_text();
-        if block_ref
-            .record
-            .title
-            .attributes_for_insertion_at(caret)
-            .style
-            .code
-        {
-            return None;
-        }
-        let (trigger_range, query) = detect_workspace_link_trigger(&text, caret)?;
-        let provider = self.workspace_markdown_provider.as_ref()?;
-        let (root, paths) = provider()?;
-        if !current_file.starts_with(&root) {
-            return None;
-        }
-        let candidates = rank_workspace_link_candidates(&root, paths, current_file, &query);
-        if candidates.is_empty() {
-            return None;
-        }
-        let (anchor_x, anchor_y) = block_ref
-            .last_bounds
-            .map(|bounds| (f32::from(bounds.origin.x), f32::from(bounds.bottom())))
-            .unwrap_or((120.0, 200.0));
-        Some((
-            WorkspaceLinkCompletionState {
-                block_id: block.entity_id(),
-                base_revision: self.document.revision(),
-                trigger_range,
-                selected: 0,
-                candidates,
-            },
-            anchor_x,
-            anchor_y,
-        ))
-    }
-
-    /// 接受指定索引的工作区链接补全候选，将其替换为相对 Markdown 链接并同步共享文档。
-    pub fn accept_workspace_link_completion(
-        &mut self,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(state) = self.link_completion.clone() else {
-            return false;
-        };
-        if self.document.revision() != state.base_revision {
-            self.link_completion = None;
-            return false;
-        }
-        let Some(candidate) = state.candidates.get(index) else {
-            self.link_completion = None;
-            return false;
-        };
-        let Some(current_file) = self.file_path.as_ref() else {
-            self.link_completion = None;
-            return false;
-        };
-        let Some(markdown) = format_completed_markdown_link(current_file, candidate) else {
-            self.link_completion = None;
-            return false;
-        };
-        let Some(block) = self.tree.block_entity_by_id(state.block_id) else {
-            self.link_completion = None;
-            return false;
-        };
-        block.update(cx, |blk, cx| {
-            blk.replace_text_in_visible_range(
-                state.trigger_range.clone(),
-                &markdown,
-                None,
-                false,
-                cx,
-            );
-        });
-        self.link_completion = None;
-        self.commit_tree_to_shared_document(cx);
-        true
-    }
-
     /// 在指定窗口坐标请求 `Workbench` `OverlayStack` 展示表格轴右键菜单。
     pub fn open_table_axis_context_menu(
         &self,
@@ -339,6 +363,7 @@ impl MarkdownView {
             anchor_x,
             anchor_y,
             self.is_editing_blocked(),
+            cx,
         );
         self.emit_pane_event(
             gmark_workbench::PaneItemEvent::RequestOverlay {
@@ -374,8 +399,8 @@ impl MarkdownView {
         };
         self.tree
             .insert_blocks_at(location.parent, insert_idx, vec![new_block], cx);
-        self.active_block_id = Some(new_id);
         self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(new_id, cx);
         self.commit_tree_to_shared_document(cx);
     }
 }

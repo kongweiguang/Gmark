@@ -19,6 +19,7 @@ pub mod accessibility;
 pub mod assets;
 pub mod blocks;
 pub mod find_replace;
+pub mod i18n;
 pub mod link_completion;
 pub mod markdown;
 pub mod math_edit;
@@ -51,9 +52,15 @@ pub use blocks::{
     EditingCommandCategory, EditingCommandDescriptor, EditingCommandId, EditingCommandPlan,
     EditingCommandSpec, EditingCommandSurfaces, EditingContext, EditingSelectionContext,
     EditingViewMode, INLINE_COMMANDS, INSERT_COMMANDS, ImageRuntime, InlineFormat, LineEdit,
-    LineOperation, MathPalettePage, MermaidSvgExportRequest, MermaidViewMode, PastedImageSource,
-    SLASH_COMMANDS, TRANSFORM_COMMANDS, TocRuntimeEntry, UndoCaptureKind,
+    LineOperation, MathPalettePage, MermaidSvgExportRequest, MermaidViewMode,
+    MixedInlineFindHighlight, MixedInlineTextPiece, PastedImageSource, SLASH_COMMANDS,
+    TRANSFORM_COMMANDS, TocRuntimeEntry, UndoCaptureKind, inline_range_find_highlight,
     natural_image_frame_width_px, plan_line_operation, rendered_content_inset,
+    split_inline_text_for_find_matches,
+};
+pub use i18n::{
+    MarkdownUiStrings, current_language_id, is_chinese, is_chinese_locale, markdown_strings,
+    markdown_strings_for_locale,
 };
 pub use find_replace::{
     FindReplaceBarCallbacks, MarkdownFindMatch, MarkdownFindOptions, MarkdownFindState,
@@ -140,9 +147,11 @@ pub use tree::{
 pub use view::{
     CrossBlockSelection, DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
     MarkdownNavigationEntry, MarkdownRecoveryCheckpointState, MarkdownView, MarkdownViewConfig,
-    MarkdownViewEvent, MarkdownViewMode, SharedMarkdownDocument, build_markdown_session_for_path,
-    clamp_split_ratio, events_include_body_change, markdown_encoding_label, markdown_format_id,
-    overlay_kind,
+    MarkdownViewEvent, MarkdownViewMode, SharedMarkdownDocument, SourceHorizontalMetrics,
+    build_markdown_session_for_path, build_table_axis_context_menu_request_with_strings,
+    clamp_split_ratio, compute_source_horizontal_metrics, estimate_source_line_width_px,
+    events_include_body_change, events_include_external_conflict, markdown_encoding_label,
+    markdown_format_id, merge_markdown_table_fragments, overlay_kind,
 };
 pub use view_state::{
     MarkdownTabIdentity, MarkdownViewState, MarkdownViewStateManager, SharedMarkdownViewState,

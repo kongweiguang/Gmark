@@ -5,16 +5,12 @@
 use std::path::PathBuf;
 
 use gmark_document::LineEnding;
-use gmark_workbench::workspace::parse_outline_jump_command;
 use gmark_workbench::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gpui::{Context, Window};
 
-use crate::link_completion::parse_link_complete_command;
+use crate::i18n::markdown_strings;
 
 use super::{MarkdownView, MarkdownViewMode};
-
-const TABLE_INSERT_PREFIX: &str = "markdown:table_insert:";
-const RESOURCE_TITLE_PREFIX: &str = "markdown:resource_title:";
 
 impl MarkdownView {
     /// 消费由 `Workbench` 精准路由至当前焦点 Markdown 窗格的语义文档命令（根治 BUG-05）。
@@ -59,12 +55,8 @@ impl MarkdownView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::SaveAs => {
-                self.emit_notice_deferred(
-                    NoticeLevel::Info,
-                    "Save As requested for Markdown document.",
-                    window,
-                    cx,
-                );
+                let ui = markdown_strings(cx);
+                self.emit_notice_deferred(NoticeLevel::Info, ui.save_as_requested, window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::Undo => {
@@ -186,18 +178,25 @@ impl MarkdownView {
                 }
             }
             DocumentCommand::InsertResource => {
+                let ui = markdown_strings(cx);
                 let path = self
                     .file_path
                     .clone()
                     .unwrap_or_else(|| PathBuf::from("resource.bin"));
-                self.request_resource_title_overlay(&path, "Resource", window, cx);
+                self.request_resource_title_overlay(&path, ui.resource_default_label, window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::ShowDocumentInfo => {
+                let ui = markdown_strings(cx);
                 let (line, col) = self.cursor_line_and_column();
-                let body = format!(
-                    "Mode: {}\nLines: {}\nCursor: Ln {}, Col {}\nDirty: {}",
-                    self.view_mode.status_label(),
+                let mode_label = match self.view_mode {
+                    MarkdownViewMode::Live => ui.mode_live.as_str(),
+                    MarkdownViewMode::Source => ui.mode_source.as_str(),
+                    MarkdownViewMode::Split => ui.mode_split.as_str(),
+                    MarkdownViewMode::Preview => ui.mode_preview.as_str(),
+                };
+                let body = ui.format_document_info(
+                    mode_label,
                     self.document.line_count(),
                     line,
                     col,
@@ -207,8 +206,8 @@ impl MarkdownView {
                     PaneItemEvent::RequestOverlay {
                         item_id: self.item_id,
                         request: gmark_workbench::OverlayRequest::OpenInfoModal {
-                            title: self.title(),
-                            body: body.into(),
+                            title: self.localized_title(cx),
+                            body,
                         },
                     },
                     window,
@@ -216,77 +215,25 @@ impl MarkdownView {
                 );
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::ShowDocumentOutline => CommandDispatchResult::Handled,
+            DocumentCommand::ShowDocumentOutline => {
+                self.outline_visible = !self.outline_visible;
+                let ui = markdown_strings(cx);
+                let message = if self.outline_visible {
+                    ui.outline_opened
+                } else {
+                    ui.outline_closed
+                };
+                self.bump_accessibility_revision();
+                self.emit_accessibility_changed_deferred(window, cx);
+                self.emit_notice_deferred(NoticeLevel::Info, message, window, cx);
+                cx.notify();
+                CommandDispatchResult::Handled
+            }
             DocumentCommand::Custom(custom) => self.dispatch_custom_command(&custom, window, cx),
             other => CommandDispatchResult::Unsupported(format!(
                 "markdown view does not handle command: {other:?}"
             )),
         }
-    }
-
-    fn dispatch_custom_command(
-        &mut self,
-        custom: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> CommandDispatchResult {
-        let wrapped = DocumentCommand::Custom(custom.to_owned());
-        if let Some(target) = parse_outline_jump_command(&wrapped) {
-            self.jump_to_source_line(
-                target.source_line.saturating_sub(1),
-                Some(target.entry_id.to_string()),
-                cx,
-            );
-            return CommandDispatchResult::Handled;
-        }
-        if let Some(index) = parse_link_complete_command(&wrapped) {
-            return if self.accept_workspace_link_completion(index, cx) {
-                self.dismiss_transient_overlay(window, cx);
-                CommandDispatchResult::Handled
-            } else {
-                CommandDispatchResult::Ignored
-            };
-        }
-        if let Some(dims) = custom.strip_prefix(TABLE_INSERT_PREFIX) {
-            let (rows, cols) = parse_table_dimensions(dims).unwrap_or((3, 3));
-            self.request_table_insert_overlay(rows, cols, window, cx);
-            return CommandDispatchResult::Handled;
-        }
-        if custom == "markdown:table_merge" {
-            self.request_table_fragment_merge_overlay(
-                2,
-                "Merge adjacent table fragments into one GFM table",
-                window,
-                cx,
-            );
-            return CommandDispatchResult::Handled;
-        }
-        if custom == "markdown:diagram_overlay" {
-            self.request_diagram_overlay("Mermaid Diagram", "mermaid", window, cx);
-            return CommandDispatchResult::Handled;
-        }
-        if let Some(path_str) = custom.strip_prefix(RESOURCE_TITLE_PREFIX) {
-            let path = PathBuf::from(path_str);
-            let default_title = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Resource".to_owned());
-            self.request_resource_title_overlay(&path, default_title, window, cx);
-            return CommandDispatchResult::Handled;
-        }
-        if custom == "markdown:convert_utf8" {
-            return match self.unlock_encoding_convert_to_utf8(cx) {
-                Ok(()) => {
-                    self.emit_dirty_changed(window, cx);
-                    CommandDispatchResult::Handled
-                }
-                Err(error) => {
-                    self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
-                    CommandDispatchResult::Ignored
-                }
-            };
-        }
-        CommandDispatchResult::Unsupported(format!("unknown markdown custom command: {custom}"))
     }
 
     fn set_active_fold_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) -> bool {
@@ -349,7 +296,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    fn emit_dirty_changed(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn emit_dirty_changed(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.emit_pane_event(
             PaneItemEvent::DirtyChanged {
                 item_id: self.item_id,
@@ -359,11 +306,4 @@ impl MarkdownView {
             cx,
         );
     }
-}
-
-fn parse_table_dimensions(raw: &str) -> Option<(usize, usize)> {
-    let (rows_str, cols_str) = raw.split_once('x')?;
-    let rows = rows_str.trim().parse::<usize>().ok()?;
-    let cols = cols_str.trim().parse::<usize>().ok()?;
-    Some((rows.max(1), cols.max(1)))
 }

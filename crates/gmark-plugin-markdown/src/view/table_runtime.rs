@@ -281,7 +281,7 @@ impl MarkdownView {
         self.apply_table_structure_mutation(table_block, table, cx);
     }
 
-    fn apply_table_structure_mutation(
+    pub(super) fn apply_table_structure_mutation(
         &mut self,
         table_block: &Entity<Block>,
         table: TableData,
