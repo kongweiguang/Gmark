@@ -13,9 +13,7 @@ use gmark_ui::{
         self, Copy, Cut, DeleteBack, DismissTransientUi, End, MoveLeft, Newline, Paste, Redo,
         SelectAll, SelectLeft, Undo, WordMoveLeft,
     },
-    code_highlight::{
-        CodeHighlightClass, CodeHighlightResult, CodeHighlightSpan, highlight_code_block,
-    },
+    code_highlight::{CodeHighlightClass, CodeHighlightResult, CodeHighlightSpan},
     text::{
         SourceLayoutIdentity, SourceLine, SourceLineEvent, SourceLineHostAction, TextInput,
         TextInputEvent, TextInputOptions, source_line_number_digits_width, text_input_host,
@@ -299,9 +297,7 @@ async fn source_line_decoration_cache_find_overlap_host_bridge_and_pan(cx: &mut 
         );
 
         // Apply Rust syntax highlights: next frame MUST reuse shaped WrappedLine (zero re-shape!).
-        let highlighted = Arc::new(
-            highlight_code_block(Some("rust"), sample).expect("rust highlighter available"),
-        );
+        let highlighted = Arc::new(sample_rust_highlights(sample));
         assert!(!highlighted.spans.is_empty());
         view.line.update(cx, |source, cx| {
             source.set_syntax_highlight(Some("rust"), None, Some(highlighted), cx);
@@ -415,4 +411,31 @@ fn view_edited_contains_prefix(events: &[SourceLineEvent], prefix: &str) -> bool
         SourceLineEvent::Edited { text, .. } => text.starts_with(prefix),
         _ => false,
     })
+}
+
+/// Uses the real Rust tree-sitter highlighter when `code-highlight-official` is enabled,
+/// and deterministic multi-token spans under `--no-default-features` so `with_decoration_runs`
+/// cache reuse stays exercised in both feature matrices.
+#[cfg(feature = "code-highlight-official")]
+fn sample_rust_highlights(sample: &str) -> CodeHighlightResult {
+    gmark_ui::code_highlight::highlight_code_block(Some("rust"), sample)
+        .expect("rust highlighter available with code-highlight-official")
+}
+
+#[cfg(not(feature = "code-highlight-official"))]
+fn sample_rust_highlights(sample: &str) -> CodeHighlightResult {
+    let number_start = sample.find("42").expect("number token in sample");
+    CodeHighlightResult {
+        language: gmark_ui::code_highlight::CodeLanguageKey::Rust,
+        spans: vec![
+            CodeHighlightSpan {
+                range: 0..2,
+                class: CodeHighlightClass::Keyword,
+            },
+            CodeHighlightSpan {
+                range: number_start..(number_start + 2),
+                class: CodeHighlightClass::Number,
+            },
+        ],
+    }
 }
