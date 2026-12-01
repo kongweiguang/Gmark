@@ -3,10 +3,17 @@
 //! Unified minimalist shell button primitive powered by `WorkbenchThemeTokens`.
 
 use gpui::{prelude::FluentBuilder, *};
+use gpui_kit::component::{
+    Disableable as _, FocusableExt as _,
+    button::{
+        Button as KitButton, ButtonRounded, ButtonVariant as KitButtonVariant, ButtonVariants as _,
+    },
+};
 
 use crate::{
     theme::{
         Theme, ThemeManager,
+        kit::ensure_gpui_kit_initialized,
         workbench::{ResolvedVisualPreferences, SurfaceKind},
     },
     visual_preferences::VisualPreferencesManager,
@@ -225,7 +232,11 @@ impl Button {
 }
 
 impl RenderOnce for Button {
+    /// Delegates shell button interaction, accessibility role, and variant surfaces to
+    /// `gpui_kit::component::button::Button` while preserving GMark's geometry, `debug_selector`,
+    /// explicit SVG `text_color`, and `WorkbenchThemeTokens::material` high-contrast borders.
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        ensure_gpui_kit_initialized(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_preferences = VisualPreferencesManager::resolved_in(cx);
         let style = button_style(&theme, self.variant, self.disabled, visual_preferences);
@@ -249,40 +260,49 @@ impl RenderOnce for Button {
             ),
         };
 
+        let kit_variant = match self.variant {
+            ButtonVariant::Primary => KitButtonVariant::Primary,
+            ButtonVariant::Secondary => KitButtonVariant::Secondary,
+            ButtonVariant::Ghost => KitButtonVariant::Ghost,
+            ButtonVariant::Danger => KitButtonVariant::Danger,
+        };
+
         let disabled = self.disabled;
+        let has_label = self.label.is_some();
+        let has_key_down = self.on_key_down.is_some();
         let icon_color = style.icon;
         let focus_ring = style.focus_ring;
+        let accessibility_label = self.label.clone();
 
-        div()
-            .id(self.id)
+        KitButton::new(self.id)
+            .with_variant(kit_variant)
+            .focus_ring(false)
+            .disabled(disabled)
+            .rounded(ButtonRounded::Size(px(radius)))
+            .when_some(accessibility_label, |this, label| {
+                this.accessibility_label(label)
+            })
             .when_some(self.debug_selector, |this, selector| {
                 this.debug_selector(move || selector.to_string())
             })
-            .min_w(px(if self.label.is_some() { 64.0 } else { height }))
+            .min_w(px(if has_label { 64.0 } else { height }))
             .h(px(height))
             .px(px(padding_x))
-            .flex()
-            .items_center()
-            .justify_center()
             .gap(px(6.0))
             .flex_shrink_0()
             .whitespace_nowrap()
-            .rounded(px(radius))
             .border(px(if style.bordered {
                 d.dialog_border_width
             } else {
                 0.0
             }))
             .border_color(style.border)
-            .bg(style.background)
             .text_size(px(text_size))
             .font_weight(t.dialog_button_weight.to_font_weight())
-            .text_color(style.text)
-            .when(!disabled, |this| {
-                this.cursor_pointer()
-                    .hover(move |s| s.bg(style.hover_background))
-                    .active(move |s| s.bg(style.pressed_background))
+            .when(disabled, |this| {
+                this.bg(style.background).text_color(style.text)
             })
+            .when(!disabled, |this| this.cursor_pointer())
             .when_some(self.focus_handle, |this, focus_handle| {
                 this.tab_index(0)
                     .track_focus(&focus_handle)
@@ -293,8 +313,16 @@ impl RenderOnce for Button {
             })
             .when_some(self.label, |this, label| this.child(label))
             .when(!disabled, |this| {
-                this.when_some(self.on_click, |this, handler| this.on_click(handler))
-                    .when_some(self.on_key_down, |this, handler| this.on_key_down(handler))
+                this.when_some(self.on_click, |this, handler| {
+                    this.on_click(move |event, window, cx| {
+                        // Avoid double-firing Enter/Space when the caller also binds `on_key_down`.
+                        if has_key_down && matches!(event, ClickEvent::Keyboard(_)) {
+                            return;
+                        }
+                        handler(event, window, cx);
+                    })
+                })
+                .when_some(self.on_key_down, |this, handler| this.on_key_down(handler))
             })
     }
 }

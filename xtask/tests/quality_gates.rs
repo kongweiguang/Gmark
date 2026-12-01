@@ -235,6 +235,9 @@ fn domain_crates_reject_ui_accessibility_window_and_main_application_edges() {
         ("gmark-export", "raw-window-handle", "raw-window-handle"),
         ("gmark-update-core", "", "std::os::windows::process"),
         ("gmark-document-core", gpui_platform, gpui_platform),
+        ("gmark-document", "gpui-kit", "gpui-kit"),
+        ("gmark-paged-document", "gpui-component", "gpui-component"),
+        ("gmark-recovery-codec", "gpui-base", "gpui-base"),
         ("gmark-document-runtime", "accesskit", "accesskit"),
         ("gmark-math-edit", "winit", "winit"),
         ("gmark-json-graph", "gmark", "main application package"),
@@ -441,8 +444,9 @@ impl Fixture {
             .filter(|spec| !spec.is_empty())
             .map(|spec| match *spec {
                 "gmark" => "gmark = { path = \"../..\" }".to_owned(),
-                ext @ ("gpui" | "gpui-pre" | "gpui-pre-platform" | "accesskit" | "windows"
-                | "winit" | "raw-window-handle") => {
+                ext @ ("gpui" | "gpui-pre" | "gpui-pre-platform" | "gpui-kit"
+                | "gpui-component" | "gpui-base" | "accesskit" | "windows" | "winit"
+                | "raw-window-handle") => {
                     format!("{ext} = \"0.3\"")
                 }
                 dep => format!("{dep} = {{ path = \"../{dep}\" }}"),

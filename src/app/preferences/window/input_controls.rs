@@ -38,6 +38,7 @@ impl PreferencesWindow {
             false
         };
         if changed {
+            crate::theme::sync_current_gpui_kit_theme(cx);
             cx.refresh_windows();
         }
         cx.notify();
@@ -131,6 +132,7 @@ impl PreferencesWindow {
             changed
         });
         if changed {
+            crate::theme::sync_current_gpui_kit_theme(cx);
             cx.refresh_windows();
         }
         cx.notify();

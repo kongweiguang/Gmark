@@ -154,7 +154,10 @@ impl ThemeManager {
     pub fn init_with_preference(cx: &mut App, appearance: ThemeAppearance, palette: ThemePalette) {
         let mut manager = Self::default();
         manager.set_theme_preference(appearance, palette, cx.window_appearance());
+        let theme = manager.current_arc();
         cx.set_global(manager);
+        let visual_prefs = crate::visual_preferences::VisualPreferencesManager::resolved_in(cx);
+        crate::theme::kit::sync_gpui_kit_theme(&theme, visual_prefs, cx);
     }
 
     #[must_use]

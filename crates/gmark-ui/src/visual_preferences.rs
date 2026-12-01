@@ -89,6 +89,12 @@ impl VisualPreferencesManager {
             provider,
         });
         ACTIVE_VISUAL_PREFERENCES.with(|slot| slot.set((Some(instance_id), resolved)));
+        if let Some(theme) = cx
+            .try_global::<crate::theme::ThemeManager>()
+            .map(crate::theme::ThemeManager::current_arc)
+        {
+            crate::theme::kit::sync_gpui_kit_theme(&theme, resolved, cx);
+        }
     }
 
     /// Returns the resolved accessibility preferences for the active render frame.
