@@ -4201,6 +4201,7 @@ dependencies = [
  "gmark-markdown",
  "gmark-math-edit",
  "gmark-paged-document",
+ "gmark-plugin-media",
  "gmark-recovery-codec",
  "gmark-source-tools",
  "gmark-ui",
@@ -4457,6 +4458,31 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "winsafe",
+]
+
+[[package]]
+name = "gmark-plugin-media"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-paged-document",
+ "gmark-ui",
+ "gmark-workbench",
+ "gpui",
+ "image",
+ "png 0.18.1",
+ "resvg",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tempfile",
+ "thiserror 2.0.19",
+ "uuid",
 ]
 
 [[package]]

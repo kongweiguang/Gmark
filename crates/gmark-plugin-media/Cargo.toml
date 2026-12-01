@@ -1,0 +1,38 @@
+# @author kongweiguang
+
+[package]
+name = "gmark-plugin-media"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+gmark-application = { path = "../gmark-application" }
+gmark-config = { path = "../gmark-config" }
+gmark-document-core = { path = "../gmark-document-core" }
+gmark-document-runtime = { path = "../gmark-document-runtime" }
+gmark-ui = { path = "../gmark-ui", default-features = false }
+gmark-workbench = { path = "../gmark-workbench" }
+gpui = { workspace = true }
+image.workspace = true
+png.workspace = true
+resvg.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+gmark-paged-document = { path = "../gmark-paged-document" }
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
