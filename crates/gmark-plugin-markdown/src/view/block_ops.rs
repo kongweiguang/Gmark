@@ -21,6 +21,8 @@ impl MarkdownView {
     ) {
         self.active_block_id = Some(target_id);
         self.pending_focus_block = Some(target_id);
+        self.sync_live_cursor_and_selection(cx);
+        self.request_typewriter_scroll();
         self.bump_accessibility_revision();
         cx.notify();
     }

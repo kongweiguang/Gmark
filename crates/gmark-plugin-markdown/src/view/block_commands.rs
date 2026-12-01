@@ -3,7 +3,6 @@
 //! `MarkdownView` 斜杠命令、选区/块级编辑命令与 `markdown:set_block:*` 类型转换执行器。
 
 use std::ops::Range;
-use std::path::PathBuf;
 
 use gmark_workbench::OverlayRequest;
 use gpui::{AppContext as _, Context, Entity, EntityId, SharedString};
@@ -107,21 +106,7 @@ impl MarkdownView {
                 cx.notify();
             }
             EditingCommandId::Image | EditingCommandId::Resource => {
-                let ui = crate::i18n::markdown_strings(cx);
-                let path = self
-                    .file_path
-                    .clone()
-                    .unwrap_or_else(|| PathBuf::from("resource.bin"));
-                self.pending_resource_path = Some(path.clone());
-                self.queue_overlay_request(OverlayRequest::OpenCustomModal {
-                    kind: SharedString::from(super::mode::overlay_kind::RESOURCE_TITLE),
-                    title: SharedString::from(ui.resource_title_modal),
-                    detail: SharedString::from(format!(
-                        "{} ({})",
-                        ui.resource_default_label,
-                        path.display()
-                    )),
-                });
+                self.pending_insert_resource_prompt = true;
                 cx.notify();
             }
             EditingCommandId::Math => {

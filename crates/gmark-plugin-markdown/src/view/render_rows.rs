@@ -213,7 +213,9 @@ pub(super) fn footnote_group_shell(
 pub(super) fn render_grouped_document_rows(
     visible_blocks: &[VisibleBlock],
     is_preview: bool,
+    focus_mode: bool,
     focused_entity_id: Option<EntityId>,
+    active_entity_id: Option<EntityId>,
     theme: &Theme,
     cx: &App,
 ) -> Vec<AnyElement> {
@@ -292,10 +294,17 @@ pub(super) fn render_grouped_document_rows(
             }
 
             let (accent, background) = markdown_callout_colors(variant, theme);
+            let group_active = active_entity_id.is_some_and(|active_id| {
+                visible_blocks[group_start..index]
+                    .iter()
+                    .any(|visible| visible.entity.entity_id() == active_id)
+            });
+            let group_opacity = super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
             rows.push(
                 div()
                     .w_full()
                     .flex_shrink_0()
+                    .opacity(group_opacity)
                     .mt(px(top_gap))
                     .px(px(crate::blocks::rendered_content_inset(d)))
                     .child(
@@ -341,10 +350,17 @@ pub(super) fn render_grouped_document_rows(
                     children.push(wrap_entity_row(entity, gap));
                 }
             }
+            let group_active = active_entity_id.is_some_and(|active_id| {
+                visible_blocks[group_start..index]
+                    .iter()
+                    .any(|visible| visible.entity.entity_id() == active_id)
+            });
+            let group_opacity = super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
             rows.push(
                 div()
                     .w_full()
                     .flex_shrink_0()
+                    .opacity(group_opacity)
                     .mt(px(top_gap))
                     .child(footnote_group_shell(children, theme, d))
                     .into_any_element(),
@@ -355,9 +371,12 @@ pub(super) fn render_grouped_document_rows(
 
         // 3. 普通块、引用块与源码空行：空行代理在失焦/预览态折叠，其余按 `root_gaps` 留白。
         let entity = visible_blocks[index].entity.clone();
+        let is_heading = matches!(entity.read(cx).kind(), BlockKind::Heading { .. });
+        let is_active = active_entity_id == Some(entity.entity_id());
+        let row_opacity = super::focus_modes::focus_row_opacity(focus_mode, is_active, is_heading);
         let gap = root_gaps.root_gap(spacing, d.block_gap);
         if let Some(gap) = resolve_row_gap(gap, spacing, is_preview, focused_entity_id, &entity) {
-            rows.push(wrap_entity_row(entity, gap));
+            rows.push(wrap_entity_row_with_opacity(entity, gap, row_opacity));
         }
         index += 1;
     }
@@ -385,9 +404,14 @@ fn resolve_row_gap(
 }
 
 fn wrap_entity_row(entity: Entity<Block>, top_gap: f32) -> AnyElement {
+    wrap_entity_row_with_opacity(entity, top_gap, 1.0)
+}
+
+fn wrap_entity_row_with_opacity(entity: Entity<Block>, top_gap: f32, opacity: f32) -> AnyElement {
     div()
         .w_full()
         .flex_shrink_0()
+        .opacity(opacity)
         .mt(px(top_gap))
         .child(entity)
         .into_any_element()

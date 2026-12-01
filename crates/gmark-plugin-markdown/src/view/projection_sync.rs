@@ -116,6 +116,8 @@ impl MarkdownView {
         self.prepared_projection = Some(next_projection);
         self.apply_presentation_state_to_blocks(cx);
         self.resubscribe_blocks(cx);
+        self.sync_live_cursor_and_selection(cx);
+        self.sync_spellcheck_state(cx);
     }
 
     /// 将进程局部 `MarkdownViewState`（标题/Callout 折叠与表格列宽）同步应用到所有块。
@@ -301,9 +303,18 @@ impl MarkdownView {
             line.set_syntax_highlight(Some("markdown"), None, None, cx);
             line
         });
-        let sub = cx.subscribe(&line_entity, move |this, _, event, cx| {
-            if let SourceLineEvent::Edited { text, .. } = event {
+        let sub = cx.subscribe(&line_entity, move |this, _, event, cx| match event {
+            SourceLineEvent::Edited { text, .. } => {
                 this.commit_source_line_edit(line_index, text, cx);
+            }
+            SourceLineEvent::SelectionChanged { range, reversed } => {
+                this.sync_source_line_selection(line_index, range.clone(), *reversed);
+                this.request_typewriter_scroll();
+                cx.notify();
+            }
+            SourceLineEvent::ImeCompositionEnded { .. }
+            | SourceLineEvent::ImeCompositionFinishFailed => {
+                cx.notify();
             }
         });
         self.source_line_views

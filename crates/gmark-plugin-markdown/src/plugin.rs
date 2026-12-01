@@ -202,8 +202,8 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
         self.view.read(cx).status_bar_contribution()
     }
 
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.view.read(cx).localized_toolbar_contribution(cx)
+    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
+        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

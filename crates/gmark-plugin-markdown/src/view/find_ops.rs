@@ -60,7 +60,10 @@ impl MarkdownView {
         );
         let _ = self.document.set_selection(selection);
         self.active_source_line = hit.line;
+        self.live_cursor_position = None;
+        self.live_selection_chars = None;
         self.sync_find_highlights_to_surfaces(cx);
+        self.request_typewriter_scroll();
         cx.notify();
         true
     }
@@ -150,9 +153,14 @@ impl MarkdownView {
             })
         {
             self.active_block_id = Some(visible.entity.entity_id());
+            self.sync_live_cursor_and_selection(cx);
+        } else {
+            self.live_cursor_position = None;
+            self.live_selection_chars = None;
         }
         self.source_scroll_handle
             .scroll_to_item(clamped_line, gpui::ScrollStrategy::Center);
+        self.request_typewriter_scroll();
         self.bump_accessibility_revision();
         cx.notify();
     }

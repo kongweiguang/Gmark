@@ -165,6 +165,7 @@ impl MarkdownView {
         let active_bg = wb.control_hover;
         let editor_bg = wb.editor_surface;
         let active_line = self.active_source_line;
+        let focus_mode = self.focus_mode;
         let scroll_x = metrics.scroll_x;
         let content_width = metrics.content_width;
 
@@ -181,6 +182,11 @@ impl MarkdownView {
                     } else {
                         editor_bg
                     };
+                    let row_opacity = super::focus_modes::focus_row_opacity(
+                        focus_mode,
+                        line_idx == active_line,
+                        false,
+                    );
                     let row = div()
                         .id(("md-src-row", line_idx))
                         .w_full()
@@ -189,6 +195,7 @@ impl MarkdownView {
                         .flex()
                         .items_center()
                         .gap(px(10.0))
+                        .opacity(row_opacity)
                         .bg(row_bg)
                         .child(
                             div()
@@ -261,6 +268,7 @@ impl MarkdownView {
 
         let max_scroll = metrics.max_scroll;
         let source_id_key = self.item_id.as_uuid().as_u128() as u64;
+        let editor_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx);
         div()
             .id(("markdown-source-container", source_id_key))
             .debug_selector(move || id.to_owned())
@@ -272,6 +280,19 @@ impl MarkdownView {
             .flex_col()
             .overflow_hidden()
             .bg(wb.editor_surface)
+            .when_some(editor_font, |this, family| this.font_family(family))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_editor_context_menu(
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        window,
+                        cx,
+                    );
+                }),
+            )
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
                 if max_scroll <= 1.0 {
                     return;

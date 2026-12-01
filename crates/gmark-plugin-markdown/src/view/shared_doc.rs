@@ -393,6 +393,19 @@ impl SharedMarkdownDocument {
         .unwrap_or_default()
     }
 
+    /// 仅按字节范围读取局部 UTF-8 片段，避免状态栏等每帧热路径克隆整篇文档。
+    #[must_use]
+    pub fn read_text_range(&self, range: Range<u64>) -> Option<String> {
+        if range.end <= range.start {
+            return Some(String::new());
+        }
+        let bytes = self
+            .with_session(|session| session.read_range(range))
+            .ok()?
+            .ok()?;
+        String::from_utf8(bytes).ok()
+    }
+
     /// 返回常驻 `gmark_document::DocumentSnapshot`，用于增量投影计算。
     #[must_use]
     pub fn resident_snapshot(&self) -> Option<ResidentDocumentSnapshot> {
