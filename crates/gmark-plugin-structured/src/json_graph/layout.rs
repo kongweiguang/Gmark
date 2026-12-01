@@ -10,10 +10,15 @@ use std::sync::Arc;
 
 use gmark_json_graph::{JsonGraphItemId, JsonGraphProjection};
 
-pub const CARD_MIN_WIDTH: f32 = 224.0;
-pub const CARD_MAX_WIDTH: f32 = 336.0;
-pub const CARD_HEADER_HEIGHT: f32 = 32.0;
-pub const CARD_ROW_HEIGHT: f32 = 26.0;
+pub use super::camera::{edge_intersects_viewport, fit_camera, node_intersects_viewport};
+pub use super::geometry::{
+    CARD_HEADER_HEIGHT, CARD_MAX_WIDTH, CARD_MIN_WIDTH, CARD_ROW_HEIGHT, CardGeometryPlan,
+    CardRowKind, DEFAULT_ROW_LIMIT, ROW_LIMIT_STEP, card_header_center_y, card_height_for_rows,
+    card_row_center_y, card_row_plan, row_limit, visible_row_count,
+};
+
+use super::geometry::outgoing_edge_indices;
+
 pub const COLUMN_GAP: f32 = 112.0;
 pub const ROW_GAP: f32 = 20.0;
 pub const CANVAS_PADDING: f32 = 64.0;
@@ -21,8 +26,6 @@ pub const MIN_ZOOM: f32 = 0.35;
 pub const READABLE_MIN_ZOOM: f32 = 0.78;
 pub const SEARCH_REVEAL_ZOOM: f32 = 0.9;
 pub const MAX_ZOOM: f32 = 2.0;
-pub const DEFAULT_ROW_LIMIT: usize = 12;
-pub const ROW_LIMIT_STEP: usize = 24;
 pub const SMALL_GRAPH_NODE_LIMIT: usize = 80;
 pub const INITIAL_VISIBLE_NODE_BUDGET: usize = 120;
 pub const INITIAL_DEPTH_LIMIT: usize = 6;
@@ -51,7 +54,7 @@ pub struct PositionedGraphEdge {
     pub to_y: f32,
 }
 
-/// Complete laid-out graph geometry plus parent/child topology for keyboard navigation.
+/// Complete laid-out graph geometry, parent/child topology, and per-node card row plans.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphLayout {
     pub nodes: Vec<PositionedGraphNode>,
@@ -61,6 +64,18 @@ pub struct GraphLayout {
     pub parent_by_node: Vec<Option<usize>>,
     pub children_by_node: Vec<Vec<usize>>,
     pub visible_order: Vec<usize>,
+    pub card_rows_by_node: Vec<Vec<CardRowKind>>,
+}
+
+impl GraphLayout {
+    /// Returns the single-source-of-truth body row plan used to size `node_index` and anchor its
+    /// outgoing edges.
+    #[must_use]
+    pub fn card_rows(&self, node_index: usize) -> &[CardRowKind] {
+        self.card_rows_by_node
+            .get(node_index)
+            .map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Memoization key capturing all inputs that affect [`graph_layout`].
@@ -110,62 +125,6 @@ pub struct GraphLayoutCache {
     pub layout: Arc<GraphLayout>,
 }
 
-fn outgoing_edge_indices(graph: &JsonGraphProjection) -> Vec<Vec<usize>> {
-    let index_by_id = graph
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(index, node)| (node.id.as_str(), index))
-        .collect::<HashMap<_, _>>();
-    let mut outgoing = vec![Vec::new(); graph.nodes.len()];
-    for (edge_index, edge) in graph.edges.iter().enumerate() {
-        if let Some(parent) = index_by_id.get(edge.from.as_str()) {
-            outgoing[*parent].push(edge_index);
-        }
-    }
-    outgoing
-}
-
-fn ordered_row_edges(
-    graph: &JsonGraphProjection,
-    node_index: usize,
-    outgoing: &[Vec<usize>],
-) -> Vec<Option<usize>> {
-    let node = &graph.nodes[node_index];
-    let mut rows = node
-        .fields
-        .iter()
-        .map(|field| (field.source.range.start, None))
-        .chain(outgoing[node_index].iter().map(|edge_index| {
-            (
-                graph.edges[*edge_index].source.range.start,
-                Some(*edge_index),
-            )
-        }))
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|row| row.0);
-    rows.into_iter().map(|row| row.1).collect()
-}
-
-/// Resolves the active visible row budget for `node_id`.
-#[must_use]
-pub fn row_limit(node_id: &JsonGraphItemId, row_limits: &HashMap<JsonGraphItemId, usize>) -> usize {
-    row_limits
-        .get(node_id)
-        .copied()
-        .unwrap_or(DEFAULT_ROW_LIMIT)
-        .max(1)
-}
-
-/// Computes the rendered row slot count including the optional "+N more" expansion row.
-#[must_use]
-pub fn visible_row_count(total: usize, limit: usize) -> usize {
-    total
-        .min(limit)
-        .saturating_add(usize::from(total > limit))
-        .max(1)
-}
-
 /// Computes an initial collapsed-node set so large graphs open within the readable node budget.
 #[must_use]
 pub fn initial_collapsed_items(
@@ -181,7 +140,7 @@ pub fn initial_collapsed_items(
         .enumerate()
         .map(|(index, node)| (node.id.as_str(), index))
         .collect::<HashMap<_, _>>();
-    let outgoing = outgoing_edge_indices(graph);
+    let outgoing = outgoing_edge_indices(graph, &index_by_id);
     let mut parent = vec![None; graph.nodes.len()];
     for edge in graph.edges.iter() {
         if let (Some(from), Some(to)) = (
@@ -203,16 +162,17 @@ pub fn initial_collapsed_items(
         .map(|root| (root, 0usize))
         .collect::<VecDeque<_>>();
     while let Some((index, depth)) = queue.pop_front() {
-        let rows = ordered_row_edges(graph, index, &outgoing);
-        let limit = row_limit(&graph.nodes[index].id, row_limits);
-        let children = rows
+        let plan = card_row_plan(graph, index, &outgoing[index], row_limits);
+        let children = plan
+            .rows
             .into_iter()
-            .take(limit)
-            .flatten()
-            .filter_map(|edge_index| {
-                index_by_id
+            .filter_map(|row| match row {
+                CardRowKind::ChildEdge(edge_index) => index_by_id
                     .get(graph.edges[edge_index].to.as_str())
-                    .copied()
+                    .copied(),
+                CardRowKind::Field(_)
+                | CardRowKind::EmptyPlaceholder
+                | CardRowKind::Overflow { .. } => None,
             })
             .collect::<Vec<_>>();
         if children.is_empty() {
@@ -230,38 +190,11 @@ pub fn initial_collapsed_items(
     collapsed
 }
 
-fn card_size(
-    graph: &JsonGraphProjection,
-    node_index: usize,
-    outgoing: &[Vec<usize>],
-    row_limits: &HashMap<JsonGraphItemId, usize>,
-) -> (f32, f32) {
-    let node = &graph.nodes[node_index];
-    let limit = row_limit(&node.id, row_limits);
-    let rows = ordered_row_edges(graph, node_index, outgoing);
-    let widest = std::iter::once(node.label.chars().count())
-        .chain(
-            node.fields
-                .iter()
-                .take(limit)
-                .map(|field| field.label.chars().count() + field.display_value.chars().count() + 3),
-        )
-        .chain(
-            rows.iter()
-                .take(limit)
-                .flatten()
-                .map(|edge_index| graph.edges[*edge_index].label.chars().count() + 10),
-        )
-        .max()
-        .unwrap_or(8);
-    let width = (60.0 + widest.min(40) as f32 * 7.0).clamp(CARD_MIN_WIDTH, CARD_MAX_WIDTH);
-    let height = CARD_HEADER_HEIGHT
-        + visible_row_count(node.fields.len() + outgoing[node_index].len(), limit) as f32
-            * CARD_ROW_HEIGHT;
-    (width, height)
-}
-
 /// Computes left-to-right hierarchical node and edge coordinates for a [`JsonGraphProjection`].
+///
+/// Builds each node's [`CardGeometryPlan`] once and derives card sizes, visible child topology,
+/// outgoing edge `from_y` anchors, and stored [`GraphLayout::card_rows_by_node`] from that single
+/// plan so layout geometry and GPUI card rendering remain strictly synchronized.
 #[must_use]
 pub fn graph_layout(
     graph: &JsonGraphProjection,
@@ -277,31 +210,41 @@ pub fn graph_layout(
         .enumerate()
         .map(|(index, node)| (node.id.as_str(), index))
         .collect::<HashMap<_, _>>();
-    let outgoing = outgoing_edge_indices(graph);
-    let mut children = vec![Vec::new(); graph.nodes.len()];
+    let outgoing = outgoing_edge_indices(graph, &index_by_id);
+
+    // Record every edge's parent up front so children hidden behind "+N more…" stay hidden instead
+    // of detaching into orphan root cards in column 0.
     let mut parent = vec![None; graph.nodes.len()];
+    for edge in graph.edges.iter() {
+        if let (Some(&from), Some(&to)) = (
+            index_by_id.get(edge.from.as_str()),
+            index_by_id.get(edge.to.as_str()),
+        ) {
+            parent[to] = Some(from);
+        }
+    }
+
+    let mut children = vec![Vec::new(); graph.nodes.len()];
+    let mut sizes = Vec::with_capacity(graph.nodes.len());
+    let mut card_rows_by_node = Vec::with_capacity(graph.nodes.len());
     let mut row_by_edge = HashMap::new();
+
     for (node_index, node_children) in children.iter_mut().enumerate() {
-        let limit = row_limit(&graph.nodes[node_index].id, row_limits);
-        for (row_index, edge_index) in ordered_row_edges(graph, node_index, &outgoing)
-            .into_iter()
-            .take(limit)
-            .enumerate()
-        {
-            let Some(edge_index) = edge_index else {
+        let plan = card_row_plan(graph, node_index, &outgoing[node_index], row_limits);
+        for (row_index, row) in plan.rows.iter().copied().enumerate() {
+            let CardRowKind::ChildEdge(edge_index) = row else {
                 continue;
             };
-            let Some(child) = index_by_id
-                .get(graph.edges[edge_index].to.as_str())
-                .copied()
-            else {
+            let Some(&child) = index_by_id.get(graph.edges[edge_index].to.as_str()) else {
                 continue;
             };
             node_children.push(child);
-            parent[child] = Some(node_index);
             row_by_edge.insert(edge_index, row_index);
         }
+        sizes.push((plan.width, plan.height));
+        card_rows_by_node.push(plan.rows);
     }
+
     let roots = parent
         .iter()
         .enumerate()
@@ -332,9 +275,7 @@ pub fn graph_layout(
             stack.push((child, false));
         }
     }
-    let sizes = (0..graph.nodes.len())
-        .map(|index| card_size(graph, index, &outgoing, row_limits))
-        .collect::<Vec<_>>();
+
     let mut subtree_height = vec![0.0f32; graph.nodes.len()];
     for index in postorder.iter().copied() {
         let visible_children = children[index]
@@ -399,6 +340,7 @@ pub fn graph_layout(
             child_top += subtree_height[child] + ROW_GAP;
         }
     }
+
     let nodes = positions.iter().flatten().cloned().collect::<Vec<_>>();
     let mut edges = Vec::new();
     for (edge_index, edge) in graph.edges.iter().enumerate() {
@@ -417,9 +359,9 @@ pub fn graph_layout(
             from_index,
             to_index,
             from_x: from.x + from.width,
-            from_y: from.y + CARD_HEADER_HEIGHT + (row_index as f32 + 0.5) * CARD_ROW_HEIGHT,
+            from_y: card_row_center_y(from.y, row_index),
             to_x: to.x,
-            to_y: to.y + CARD_HEADER_HEIGHT * 0.5,
+            to_y: card_header_center_y(to.y),
         });
     }
     let width = nodes
@@ -441,7 +383,6 @@ pub fn graph_layout(
         parent_by_node: parent,
         children_by_node: children,
         visible_order,
+        card_rows_by_node,
     }
 }
-
-pub use super::camera::{edge_intersects_viewport, fit_camera, node_intersects_viewport};
