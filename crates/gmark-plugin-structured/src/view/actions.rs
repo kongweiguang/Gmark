@@ -5,9 +5,9 @@
 use gmark_json_graph::JsonGraphItemId;
 use gpui::{Context, Window};
 
-use crate::json_graph::layout::{MIN_ZOOM, READABLE_MIN_ZOOM};
+use crate::json_graph::layout::{MAX_ZOOM, MIN_ZOOM, READABLE_MIN_ZOOM};
 use crate::json_graph::{JsonGraphContextMenu, editing as json_editing};
-use crate::tabular::TabularCellCoord;
+use crate::tabular::{SortDirection, TabularCellCoord};
 
 use super::{SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 
@@ -168,6 +168,35 @@ impl StructuredSurfaceView {
         }
     }
 
+    /// Adjusts the JSON Graph zoom by `delta` clamped to `[MIN_ZOOM, MAX_ZOOM]`.
+    pub fn json_graph_adjust_zoom(&mut self, delta: f32, cx: &mut Context<Self>) {
+        if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
+            let next = (graph.zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+            graph.set_zoom(next);
+            cx.notify();
+        }
+    }
+
+    /// Resets the JSON Graph camera to 100% actual size centered around the current viewport focus.
+    pub fn json_graph_reset_actual_size(&mut self, cx: &mut Context<Self>) {
+        if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
+            let (vw, vh) = graph
+                .canvas_bounds
+                .lock()
+                .ok()
+                .and_then(|b| *b)
+                .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+                .filter(|(w, h)| *w > 1.0 && *h > 1.0)
+                .unwrap_or((960.0, 600.0));
+            let world_x = (vw * 0.5 - graph.camera_x) / graph.zoom.max(f32::EPSILON);
+            let world_y = (vh * 0.5 - graph.camera_y) / graph.zoom.max(f32::EPSILON);
+            graph.zoom = 1.0;
+            graph.camera_x = vw * 0.5 - world_x;
+            graph.camera_y = vh * 0.5 - world_y;
+            cx.notify();
+        }
+    }
+
     /// Opens the right-click context menu anchored at `(x, y)` for `item_id`.
     pub fn open_json_context_menu(
         &mut self,
@@ -236,6 +265,7 @@ impl StructuredSurfaceView {
             _ => false,
         };
         if committed {
+            self.pending_focus_restore = true;
             self.sync_after_structured_mutation(cx);
         } else {
             cx.notify();
@@ -246,6 +276,7 @@ impl StructuredSurfaceView {
     pub fn cancel_json_graph_edit(&mut self, cx: &mut Context<Self>) {
         if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
             json_editing::cancel_edit(graph);
+            self.pending_focus_restore = true;
             cx.notify();
         }
     }
@@ -268,6 +299,53 @@ impl StructuredSurfaceView {
         }
     }
 
+    /// Explicitly sets a column's sort direction (used by right-click context menu).
+    pub fn tabular_set_sort(
+        &mut self,
+        column: usize,
+        direction: SortDirection,
+        cx: &mut Context<Self>,
+    ) {
+        if let StructuredDomain::Tabular(tabular) = &mut self.domain {
+            tabular.model.set_sort(column, direction);
+            cx.notify();
+        }
+    }
+
+    /// Handles single-click sort and double-click inline rename on CSV/TSV column headers.
+    ///
+    /// Restores the pre-first-click sort state on `click_count >= 2` so double-clicking a header
+    /// to edit its name never leaves the table unexpectedly re-sorted.
+    pub fn tabular_handle_header_click(
+        &mut self,
+        column: usize,
+        click_count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if click_count >= 2 {
+            if let StructuredDomain::Tabular(tabular) = &mut self.domain
+                && let Some((prev_col, prev_sort)) = tabular.last_header_click_prev_sort.take()
+                && prev_col == column
+            {
+                tabular.model.restore_sort(prev_sort);
+            }
+            let _ = self.begin_tabular_cell_edit(
+                TabularCellCoord {
+                    record: None,
+                    column,
+                },
+                Some(window),
+                cx,
+            );
+        } else if let StructuredDomain::Tabular(tabular) = &mut self.domain {
+            tabular.last_header_click_prev_sort = Some((column, tabular.model.sort));
+            tabular.model.toggle_sort(column);
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+    }
+
     /// Selects a cell, or starts inline editing if it was already selected.
     pub fn tabular_select_or_edit_cell(
         &mut self,
@@ -283,6 +361,7 @@ impl StructuredSurfaceView {
             let _ = self.begin_tabular_cell_edit(coord, Some(window), cx);
         } else if let StructuredDomain::Tabular(tabular) = &mut self.domain {
             tabular.selected_cell = Some(coord);
+            window.focus(&self.focus_handle, cx);
             cx.notify();
         }
     }
@@ -314,6 +393,7 @@ impl StructuredSurfaceView {
             _ => false,
         };
         if committed {
+            self.pending_focus_restore = true;
             self.source_surface.update(cx, |source, cx| {
                 source.sync_from_shared_document(cx);
             });
@@ -340,6 +420,7 @@ impl StructuredSurfaceView {
             let _ = self.begin_jsonl_record_edit(record_idx, Some(window), cx);
         } else if let StructuredDomain::JsonLines(jsonl) = &mut self.domain {
             jsonl.selected_record = Some(record_idx);
+            window.focus(&self.focus_handle, cx);
             cx.notify();
         }
     }
@@ -374,6 +455,7 @@ impl StructuredSurfaceView {
             _ => false,
         };
         if committed {
+            self.pending_focus_restore = true;
             self.sync_after_structured_mutation(cx);
         } else {
             cx.notify();

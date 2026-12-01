@@ -17,7 +17,7 @@ use gpui::{
 
 use crate::i18n;
 
-use super::model::{TabularCellCoord, TabularModel};
+use super::model::{ColumnSort, TabularCellCoord, TabularModel};
 
 const ICON_SEARCH: &str = "icon/ui/search.svg";
 
@@ -29,6 +29,7 @@ pub struct TabularState {
     pub cell_input: Entity<TextInput>,
     pub selected_cell: Option<TabularCellCoord>,
     pub editing_cell: Option<TabularCellCoord>,
+    pub last_header_click_prev_sort: Option<(usize, Option<ColumnSort>)>,
     pub active_match: usize,
     pub error: Option<SharedString>,
     pub viewport_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
@@ -82,6 +83,7 @@ impl TabularState {
                 column: 0,
             }),
             editing_cell: None,
+            last_header_click_prev_sort: None,
             active_match: 0,
             error: None,
             viewport_bounds: Arc::new(Mutex::new(None)),

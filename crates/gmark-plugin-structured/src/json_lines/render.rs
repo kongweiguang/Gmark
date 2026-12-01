@@ -5,7 +5,9 @@
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors};
-use gpui::{Context, Div, Stateful, Styled, div, prelude::*, px, uniform_list};
+use gpui::{
+    Context, Div, MouseButton, MouseDownEvent, Stateful, Styled, div, prelude::*, px, uniform_list,
+};
 
 use crate::i18n;
 use crate::projections::JsonLinesValueKind;
@@ -147,6 +149,18 @@ pub fn render_json_lines_panel(
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.jsonl_select_or_edit_record(record_idx, window, cx);
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_jsonl_context_menu(
+                                        record_idx,
+                                        event.position,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )
                             .child(
                                 div()
                                     .w(px(44.0))

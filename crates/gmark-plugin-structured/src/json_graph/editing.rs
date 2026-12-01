@@ -319,10 +319,11 @@ pub fn render_edit_overlay(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.cancel_json_graph_edit(cx)),
             )
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
                     this.cancel_json_graph_edit(cx);
+                    window.focus(&this.focus_handle, cx);
                 }
             }))
             .child(panel),

@@ -13,6 +13,7 @@ use gmark_workbench::{
 use gpui::{App, Context, SharedString, Window};
 
 use crate::i18n;
+use crate::json_graph::editing as json_editing;
 
 use super::{
     MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, StructuredDomain, StructuredSurfaceView, StructuredViewMode,
@@ -21,6 +22,46 @@ use super::{
 const MAX_OUTLINE_ENTRIES: usize = 128;
 
 impl StructuredSurfaceView {
+    /// Returns the currently selected text snapshot for `ExportSelection`.
+    ///
+    /// - `Source` mode: delegates to the embedded `SourceSurfaceView` selection;
+    /// - `Split` mode: prefers an active source selection, falling back to the structured selection;
+    /// - `Structure` mode: returns selected Tabular cell text, selected JSONL record line, or
+    ///   selected JSON Graph node/field JSON slice.
+    #[must_use]
+    pub fn selected_text_snapshot(&self, cx: &App) -> Option<String> {
+        let source_selection = self.source_surface.read(cx).selected_text_snapshot(cx);
+        match self.mode {
+            StructuredViewMode::Source => source_selection,
+            StructuredViewMode::Split => {
+                source_selection.or_else(|| self.structured_selection_snapshot(cx))
+            }
+            StructuredViewMode::Structure => self.structured_selection_snapshot(cx),
+        }
+    }
+
+    fn structured_selection_snapshot(&self, cx: &App) -> Option<String> {
+        match &self.domain {
+            StructuredDomain::Tabular(tabular) => {
+                let coord = tabular.selected_cell?;
+                let value = tabular.model.cell_value(coord)?;
+                (!value.is_empty()).then_some(value)
+            }
+            StructuredDomain::JsonLines(jsonl) => {
+                let idx = jsonl.selected_record?;
+                self.read_jsonl_record_text(idx, cx)
+            }
+            StructuredDomain::JsonGraph(graph) => {
+                let item_id = graph.selected_item.as_ref()?;
+                let snap = graph.snapshot.as_ref()?;
+                let target = json_editing::resolve_edit_target(snap, item_id)?;
+                let doc = self.source_surface.read(cx).document();
+                let bytes = doc.read_range(target.range).ok()?;
+                Some(String::from_utf8_lossy(&bytes).into_owned())
+            }
+        }
+    }
+
     /// Serializes strongly typed `WorkspaceSessionPaneViewState` including `view_mode`, `split_ratio`,
     /// `table_layout`, and source selection/scroll state.
     #[must_use]

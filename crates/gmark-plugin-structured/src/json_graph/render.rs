@@ -1,16 +1,15 @@
 // @author kongweiguang
 
-//! GPUI canvas, bezier-edge, and toolbar renderer for the JSON Graph subdomain.
+//! GPUI canvas, bezier-edge, and floating-controls renderer for the JSON Graph subdomain.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gmark_config::ResolvedVisualPreferences;
-use gmark_ui::text::text_input_host;
-use gmark_ui::theme::{SurfaceKind, ThemeColors, WorkbenchThemeTokens};
+use gmark_ui::theme::{SurfaceKind, ThemeColors};
 use gpui::{
-    AnyElement, Bounds, Context, Div, MouseButton, PathBuilder, Pixels, SharedString, Stateful,
-    Styled, WeakEntity, Window, canvas, div, point, prelude::*, px,
+    AnyElement, Bounds, Context, Div, MouseButton, PathBuilder, Pixels, Stateful, Styled,
+    WeakEntity, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::i18n;
@@ -18,6 +17,7 @@ use crate::view::StructuredSurfaceView;
 
 use super::camera::edge_intersects_viewport;
 use super::cards::{render_context_menu, render_visible_cards};
+use super::controls::render_json_graph_floating_controls;
 use super::editing::render_edit_overlay;
 use super::layout::{GraphLayout, MIN_ZOOM, READABLE_MIN_ZOOM};
 use super::palette::JsonGraphPalette;
@@ -25,7 +25,7 @@ use super::state::JsonGraphState;
 
 const NARROW_VIEWPORT_FIT_THRESHOLD: f32 = 760.0;
 
-/// Renders the complete JSON Graph panel: filter/zoom bar, interactive canvas, context menu, and edit modal.
+/// Renders the full-bleed JSON Graph canvas with floating search/zoom controls, context menu, and edit modal.
 pub fn render_json_graph_panel(
     state: &mut JsonGraphState,
     colors: &ThemeColors,
@@ -35,7 +35,6 @@ pub fn render_json_graph_panel(
 ) -> Stateful<Div> {
     let palette = JsonGraphPalette::from_theme(colors, prefs);
     let wb = &colors.workbench;
-    let toolbar_mat = wb.material(SurfaceKind::Solid, prefs);
     let menu_mat = wb.material(SurfaceKind::GlassStrong, prefs);
 
     let measured = state
@@ -68,82 +67,14 @@ pub fn render_json_graph_panel(
 
     let layout = state.ensure_layout();
     let parse_error = state.parse_error.clone();
-    let match_summary = if state.filter_query.trim().is_empty() {
-        SharedString::from("")
-    } else if state.matches.is_empty() {
-        i18n::json_graph_zero_matches(cx)
-    } else {
-        SharedString::from(format!(
-            "{}/{}",
-            state.active_match.saturating_add(1),
-            state.matches.len()
-        ))
-    };
-    let zoom_label = SharedString::from(format!("{}%", (state.zoom * 100.0).round() as i32));
-    let node_count = state.nodes().len();
-
-    let toolbar = div()
-        .id("structured-json-toolbar")
-        .h(px(36.0))
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .border_b_1()
-        .border_color(toolbar_mat.border)
-        .bg(toolbar_mat.background)
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w(px(120.0))
-                .max_w(px(320.0))
-                .items_center()
-                .child(text_input_host(&state.filter_input)),
-        )
-        .children((!match_summary.is_empty()).then(|| {
-            div()
-                .whitespace_nowrap()
-                .text_size(px(11.0))
-                .text_color(wb.text_secondary)
-                .child(match_summary)
-        }))
-        .child(toolbar_btn(
-            "json-find-prev",
-            i18n::json_graph_prev_match(cx),
-            wb,
-            cx.listener(|this, _, _, cx| this.json_graph_find_previous(cx)),
-        ))
-        .child(toolbar_btn(
-            "json-find-next",
-            i18n::json_graph_next_match(cx),
-            wb,
-            cx.listener(|this, _, _, cx| this.json_graph_find_next(cx)),
-        ))
-        .child(toolbar_btn(
-            "json-fit",
-            i18n::json_graph_fit(cx),
-            wb,
-            cx.listener(|this, _, _, cx| this.json_graph_fit(MIN_ZOOM, cx)),
-        ))
-        .child(
-            div()
-                .ml_auto()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .whitespace_nowrap()
-                .text_size(px(11.0))
-                .text_color(wb.text_tertiary)
-                .child(i18n::json_graph_nodes_count(cx, node_count))
-                .child(zoom_label),
-        );
-
+    let floating = render_json_graph_floating_controls(state, colors, prefs, cx);
     let (viewport_w, viewport_h) = measured.unwrap_or((960.0, 600.0));
 
     let canvas_layer = if let Some(error) = parse_error {
         div()
-            .flex_1()
+            .id("structured-json-canvas")
+            .debug_selector(|| "structured-json-canvas".to_owned())
+            .size_full()
             .flex()
             .items_center()
             .justify_center()
@@ -178,21 +109,26 @@ pub fn render_json_graph_panel(
         );
         div()
             .id("structured-json-canvas")
+            .debug_selector(|| "structured-json-canvas".to_owned())
             .relative()
-            .flex_1()
-            .min_h(px(0.0))
+            .size_full()
             .overflow_hidden()
             .bg(palette.canvas_bg)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.dismiss_json_context_menu(cx)),
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.dismiss_json_context_menu(cx);
+                }),
             )
             .child(edges_el)
             .children(cards)
             .into_any_element()
     } else {
         div()
-            .flex_1()
+            .id("structured-json-canvas")
+            .debug_selector(|| "structured-json-canvas".to_owned())
+            .size_full()
             .flex()
             .items_center()
             .justify_center()
@@ -210,37 +146,16 @@ pub fn render_json_graph_panel(
 
     div()
         .id("structured-json-panel")
+        .debug_selector(|| "structured-json-panel".to_owned())
         .relative()
         .size_full()
-        .flex()
-        .flex_col()
         .overflow_hidden()
         .bg(palette.canvas_bg)
-        .child(toolbar)
         .child(canvas_layer)
+        .child(floating.search_toolbar)
+        .child(floating.zoom_toolbar)
         .children(context_menu)
         .children(edit_overlay)
-}
-
-fn toolbar_btn(
-    id: &'static str,
-    label: SharedString,
-    wb: &WorkbenchThemeTokens,
-    handler: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .px(px(8.0))
-        .py(px(3.0))
-        .rounded(px(5.0))
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .bg(wb.control_surface)
-        .hover(|s| s.bg(wb.control_hover))
-        .text_size(px(11.0))
-        .text_color(wb.text_secondary)
-        .child(label)
-        .on_click(handler)
 }
 
 #[derive(Clone, Copy)]

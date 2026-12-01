@@ -12,7 +12,10 @@ use std::sync::Arc;
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors};
-use gpui::{Context, Div, Stateful, Styled, canvas, div, prelude::*, px, uniform_list};
+use gpui::{
+    ClickEvent, Context, Div, MouseButton, MouseDownEvent, Stateful, Styled, canvas, div,
+    prelude::*, px, uniform_list,
+};
 
 use crate::i18n;
 use crate::view::StructuredSurfaceView;
@@ -141,9 +144,24 @@ pub fn render_tabular_panel(
                 .text_color(wb.text_primary)
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.tabular_toggle_sort(col, cx);
-                }));
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.tabular_handle_header_click(col, event.click_count(), window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_tabular_context_menu(
+                            TabularCellCoord {
+                                record: None,
+                                column: col,
+                            },
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                );
             if is_editing {
                 cell = cell.child(text_input_host(&state.cell_input));
             } else {
@@ -252,7 +270,19 @@ pub fn render_tabular_panel(
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.tabular_select_or_edit_cell(coord, window, cx);
-                                }));
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_tabular_context_menu(
+                                            coord,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                );
                             if is_editing {
                                 cell = cell.child(text_input_host(&tabular.cell_input));
                             } else {

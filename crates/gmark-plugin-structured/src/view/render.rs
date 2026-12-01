@@ -25,6 +25,10 @@ use super::{SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView, Struct
 
 impl Render for StructuredSurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_focus_restore {
+            self.pending_focus_restore = false;
+            window.focus(&self.focus_handle, cx);
+        }
         if self.source_surface.read(cx).has_pending_pane_events() {
             self.source_surface.update(cx, |source, cx| {
                 source.flush_pending_pane_events(window, cx);
@@ -91,6 +95,7 @@ impl Render for StructuredSurfaceView {
         div()
             .id(("gmark-structured-surface", cx.entity().entity_id()))
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
             .size_full()
             .flex()
             .flex_col()

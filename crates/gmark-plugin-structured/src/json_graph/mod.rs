@@ -5,6 +5,7 @@
 pub mod camera;
 pub mod cards;
 pub mod context_menu;
+pub mod controls;
 pub mod editing;
 pub mod geometry;
 pub mod layout;
