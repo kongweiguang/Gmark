@@ -8,10 +8,10 @@ use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
-    MixedInlineFindHighlight, SharedMarkdownViewState, SharedRenderAssetManager, TableAxisKind,
-    build_table_axis_context_menu_request_with_strings, compute_source_horizontal_metrics,
-    estimate_source_line_width_px, inline_range_find_highlight, markdown_strings_for_locale,
-    split_inline_text_for_find_matches,
+    MarkdownViewMode, MixedInlineFindHighlight, SharedMarkdownViewState, SharedRenderAssetManager,
+    TableAxisKind, build_table_axis_context_menu_request_with_strings,
+    compute_source_horizontal_metrics, estimate_source_line_width_px, inline_range_find_highlight,
+    markdown_strings_for_locale, split_inline_text_for_find_matches,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -262,6 +262,8 @@ fn localization_strings_have_zero_cross_language_leaks() {
     assert_eq!(zh.table_insert_col_right, "右侧插入列");
     assert!(!zh.find_no_results.contains("No results"));
     assert!(!zh.convert_to_utf8.contains("Convert"));
+    assert!(zh.invalid_regex_prefix.contains("正则"));
+    assert!(zh.encoding_conversion_title.contains("UTF-8"));
 
     let en = markdown_strings_for_locale("en-US");
     assert_eq!(en.fold_expand, "Expand");
@@ -269,6 +271,8 @@ fn localization_strings_have_zero_cross_language_leaks() {
     assert!(en.find_placeholder.contains("Find"));
     assert!(!en.fold_expand.contains('展'));
     assert!(!en.fold_collapse.contains('折'));
+    assert!(en.invalid_regex_prefix.contains("Invalid regex"));
+    assert!(en.encoding_conversion_title.contains("UTF-8"));
 
     // 中文表格行/列轴菜单覆盖全部 11 项核心操作且无英文泄漏。
     let OverlayRequest::OpenContextMenu {
@@ -313,4 +317,89 @@ fn localization_strings_have_zero_cross_language_leaks() {
     assert!(col_labels.contains(&"左侧插入列"));
     assert!(col_labels.contains(&"右侧插入列"));
     assert_eq!(col_items.len(), 8);
+}
+
+/// 切换 `Source` ↔ `Split` 时 `width_probe` 刷新视口宽度并触发重绘，且非法正则报错在中文下无英文泄漏。
+#[gpui::test]
+fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut TestAppContext) {
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("long-source.md");
+    let long_line = format!("# Heading\n\n{}\n", "abcdefghij".repeat(12));
+    std::fs::write(&path, &long_line).expect("write");
+
+    let (workbench, vcx) = build_workbench("zh-CN", MarkdownOpenOptions::default(), cx);
+    let md_view = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_document(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                None,
+                window,
+                cx,
+            )
+            .expect("open");
+            wb.focused_item()
+                .expect("focused")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("md view")
+        })
+    });
+
+    // 先在 Source 模式绘制一帧，使 width_probe 捕获宽屏宽度，再切入 Split（半宽）并绘制两帧验证重绘刷新。
+    vcx.update(|window, cx| {
+        md_view.update(cx, |view, cx| {
+            view.set_view_mode(MarkdownViewMode::Source, cx);
+        });
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    let source_w = vcx.read(|cx| md_view.read(cx).source_viewport_width_px());
+
+    vcx.update(|window, cx| {
+        md_view.update(cx, |view, cx| {
+            view.set_view_mode(MarkdownViewMode::Split, cx);
+        });
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let split_w = vcx.read(|cx| md_view.read(cx).source_viewport_width_px());
+    assert!(
+        source_w > 0.0 && split_w > 0.0 && split_w < source_w,
+        "Split width probe must shrink viewport width: source={source_w} split={split_w}"
+    );
+    let long_w = estimate_source_line_width_px(&"abcdefghij".repeat(12));
+    let split_metrics = compute_source_horizontal_metrics(long_w, split_w, 0.0);
+    assert!(
+        split_metrics.needs_scrollbar(),
+        "Split mode should show horizontal scrollbar for long source line (long_w={long_w}, split_w={split_w})"
+    );
+
+    // 验证中文模式下非法正则表达式错误文案走本地化前缀而非英文 "Invalid regex"。
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.dispatch_document_command(DocumentCommand::Find, window, cx);
+        });
+        md_view.update(cx, |view, cx| {
+            view.toggle_find_option(|opts| opts.regex = true, cx);
+        });
+        let query_input = md_view.read(cx).find_state().query_input.clone();
+        query_input.update(cx, |input, cx| input.set_text("[unclosed", cx));
+    });
+    vcx.read(|cx| {
+        let err = md_view
+            .read(cx)
+            .find_state()
+            .error
+            .as_ref()
+            .expect("regex error");
+        assert!(err.contains("正则表达式无效"), "got: {err}");
+        assert!(!err.contains("Invalid regex"), "got: {err}");
+    });
 }

@@ -16,7 +16,11 @@ use gpui::{Context, Window};
 use crate::i18n::markdown_strings;
 use crate::view_state::{MarkdownTabIdentity, SharedMarkdownViewState};
 
+use super::overlays::{
+    build_encoding_conversion_overlay_request, build_external_conflict_overlay_request,
+};
 use super::shared_doc::build_markdown_session_for_path;
+use super::shared_doc_ops::markdown_encoding_label;
 use super::{MarkdownView, MarkdownViewEvent};
 
 const RECOVERY_DEBOUNCE_MS: u64 = 250;
@@ -259,18 +263,41 @@ impl MarkdownView {
                     );
                 }
             }
-            Ok(PreparedSave::NeedsEncodingConfirmation { .. }) => {
+            Ok(PreparedSave::NeedsEncodingConfirmation {
+                target_path,
+                encoding,
+            }) => {
                 self.emit_notice_deferred(
                     NoticeLevel::Warning,
                     ui.save_confirm_encoding,
                     window,
                     cx,
                 );
+                let label = markdown_encoding_label(&encoding);
+                let request =
+                    build_encoding_conversion_overlay_request(Some(&target_path), &label, cx);
+                self.emit_pane_event(
+                    PaneItemEvent::RequestOverlay {
+                        item_id: self.item_id,
+                        request,
+                    },
+                    window,
+                    cx,
+                );
             }
-            Ok(PreparedSave::NeedsExternalConflictResolution { .. }) => {
+            Ok(PreparedSave::NeedsExternalConflictResolution { target_path }) => {
                 self.emit_notice_deferred(
                     NoticeLevel::Warning,
                     ui.save_external_conflict,
+                    window,
+                    cx,
+                );
+                let request = build_external_conflict_overlay_request(Some(&target_path), cx);
+                self.emit_pane_event(
+                    PaneItemEvent::RequestOverlay {
+                        item_id: self.item_id,
+                        request,
+                    },
                     window,
                     cx,
                 );

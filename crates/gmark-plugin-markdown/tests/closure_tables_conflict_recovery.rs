@@ -352,3 +352,130 @@ fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut Te
         );
     });
 }
+
+/// 回归验证：`workspace:outline_jump:` 双前缀兼容，以及外部冲突 / 非 UTF-8 编码保存门禁触发确认弹窗。
+#[gpui::test]
+fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestAppContext) {
+    let content = "# Intro\n\nBody A\n\n## Section B\n\nBody B\n";
+    let (_dir, _path, _rec, workbench, md_view, vcx) = open_md_in_workbench(content, false, cx);
+
+    // 1. workspace:outline_jump:<line>:<id> 与 workspace:outline_jump:<line> 均能跳转定位。
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("workspace:outline_jump:5:section-b".into()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(md_view.read(cx).cursor_line_and_column().0, 5);
+    });
+
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("workspace:outline_jump:1".into()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(md_view.read(cx).cursor_line_and_column().0, 1);
+    });
+
+    // 2. 外部冲突时按 Ctrl+S（DocumentCommand::Save）重新请求 external_conflict 模态弹窗。
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, cx| {
+            let _ = view
+                .document()
+                .replace_range(0..0, " ")
+                .expect("dirty conflict doc");
+            view.notify_external_conflict(cx);
+        });
+    });
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.dismiss_escape(window, cx);
+            assert!(wb.overlays().modal().is_none(), "modal should be dismissed");
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Save, window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::Custom(custom)) if custom.kind.as_ref() == overlay_kind::EXTERNAL_CONFLICT
+        ));
+    });
+
+    // 3. 非 UTF-8 文档在脏态按 Save 时请求 encoding_conversion 模态弹窗。
+    let dir_enc = TempDir::new().expect("tempdir");
+    let gbk_path = dir_enc.path().join("gbk.md");
+    // GB18030 编码的 "# 标题\n\n中文内容\n"，避免依赖外部 crate。
+    let gbk_bytes: &[u8] = &[
+        b'#', b' ', 0xB1, 0xEA, 0xCC, 0xE2, b'\n', b'\n', 0xD6, 0xD0, 0xCE, 0xC4, 0xC4, 0xDA,
+        0xC8, 0xDD, b'\n',
+    ];
+    std::fs::write(&gbk_path, gbk_bytes).expect("write gbk");
+    let gbk_view = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.dismiss_escape(window, cx);
+            wb.open_document(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    gbk_path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                None,
+                window,
+                cx,
+            )
+            .expect("open gbk");
+            wb.focused_item()
+                .expect("focused")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("gbk md view")
+        })
+    });
+    vcx.update(|window, cx| {
+        gbk_view.update(cx, |view, cx| {
+            let _ = view
+                .document()
+                .replace_range(0..0, " ")
+                .expect("dirty non-utf8");
+            cx.notify();
+        });
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Save, window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::Custom(custom)) if custom.kind.as_ref() == overlay_kind::ENCODING_CONVERSION
+        ));
+    });
+}

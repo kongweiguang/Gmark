@@ -97,6 +97,16 @@ impl MarkdownView {
         self.source_scroll_x
     }
 
+    /// 返回 `width_probe` 最近一次测得的源码面板容器宽度（供测试核验模式切换重绘）。
+    #[must_use]
+    pub fn source_viewport_width_px(&self) -> f32 {
+        self.source_viewport_width
+            .lock()
+            .ok()
+            .map(|guard| *guard)
+            .unwrap_or(0.0)
+    }
+
     /// 设置源码面板横向滚动偏移并触发重绘。
     pub fn set_source_horizontal_scroll_px(&mut self, offset: f32, cx: &mut Context<Self>) {
         let clamped = if offset.is_finite() {
@@ -215,10 +225,22 @@ impl MarkdownView {
         .track_scroll(&self.source_scroll_handle);
 
         let width_slot = Arc::clone(&self.source_viewport_width);
+        let weak_view = cx.entity().downgrade();
         let width_probe = canvas(
-            move |bounds, _, _| {
-                if let Ok(mut guard) = width_slot.lock() {
-                    *guard = f32::from(bounds.size.width).max(120.0);
+            move |bounds, window, cx| {
+                let next_w = f32::from(bounds.size.width).max(120.0);
+                let mut changed = false;
+                if let Ok(mut guard) = width_slot.lock()
+                    && (*guard - next_w).abs() > 1.0
+                {
+                    *guard = next_w;
+                    changed = true;
+                }
+                if changed {
+                    let weak = weak_view.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    });
                 }
             },
             |_, _, _, _| {},

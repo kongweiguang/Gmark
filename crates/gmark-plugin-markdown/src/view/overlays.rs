@@ -337,6 +337,26 @@ pub(super) fn build_external_conflict_overlay_request(
     }
 }
 
+/// 构造非 UTF-8 编码转换确认模态载荷（对齐 `Workbench` 编码转换模态协议）。
+#[must_use]
+pub(super) fn build_encoding_conversion_overlay_request(
+    path: Option<&Path>,
+    encoding_label: &str,
+    cx: &App,
+) -> OverlayRequest {
+    let ui = markdown_strings(cx);
+    let summary = format!("{encoding_label}: {}", ui.save_confirm_encoding);
+    let detail = match path {
+        Some(path) => format!("{}\n{summary}", path.display()),
+        None => summary,
+    };
+    OverlayRequest::OpenCustomModal {
+        kind: SharedString::from(overlay_kind::ENCODING_CONVERSION),
+        title: SharedString::from(ui.encoding_conversion_title),
+        detail: SharedString::from(detail),
+    }
+}
+
 /// 构造完整的本地化表格行/列轴上下文菜单载荷（含行列增删、对齐、插入表格与合并碎片）。
 #[must_use]
 pub fn build_table_axis_context_menu_request_with_strings(

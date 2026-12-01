@@ -166,7 +166,7 @@ fn find_regex_ranges(
         .multi_line(true)
         .size_limit(4 * 1024 * 1024)
         .build()
-        .map_err(|err| format!("Invalid regex: {err}"))?;
+        .map_err(|err| err.to_string())?;
     Ok(regex
         .find_iter(text)
         .take(MAX_FIND_MATCHES)

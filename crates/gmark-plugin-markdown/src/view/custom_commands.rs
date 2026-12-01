@@ -28,8 +28,39 @@ const SET_BLOCK_PREFIX: &str = "markdown:set_block:";
 const SAVE_AS_PATH_PREFIX: &str = "document:save_as_path:";
 const EXPORT_MERMAID_SVG_PREFIX: &str = "document:export_mermaid_svg:";
 const MARKDOWN_MERMAID_SVG_PREFIX: &str = "markdown:mermaid_export_svg:";
+const WORKSPACE_OUTLINE_JUMP_PREFIX: &str = "workspace:outline_jump:";
 
 impl MarkdownView {
+    /// 解析 `outline:jump:<line>:<id>` 与 `workspace:outline_jump:<line>[:<id>]|<id>` 双前缀大纲跳转目标。
+    fn resolve_outline_jump_target(
+        &self,
+        custom: &str,
+        cx: &Context<Self>,
+    ) -> Option<(usize, Option<String>)> {
+        let wrapped = DocumentCommand::Custom(custom.to_owned());
+        if let Some(target) = parse_outline_jump_command(&wrapped) {
+            return Some((target.source_line, Some(target.entry_id.to_string())));
+        }
+        let rest = custom.strip_prefix(WORKSPACE_OUTLINE_JUMP_PREFIX)?.trim();
+        if rest.is_empty() {
+            return None;
+        }
+        if let Some((line_str, id_str)) = rest.split_once(':')
+            && let Ok(line) = line_str.trim().parse::<usize>()
+        {
+            let entry_id = (!id_str.trim().is_empty()).then(|| id_str.trim().to_owned());
+            return Some((line, entry_id));
+        }
+        if let Ok(line) = rest.parse::<usize>() {
+            return Some((line, None));
+        }
+        self.outline_contribution(cx)
+            .entries
+            .into_iter()
+            .find(|entry| entry.id.as_ref() == rest || entry.title.as_ref() == rest)
+            .map(|entry| (entry.source_line, Some(entry.id.to_string())))
+    }
+
     /// 分发全部 `DocumentCommand::Custom` 协议命令，保证与 `Workbench` / 原生菜单 / 浮层弹窗零断链。
     pub(super) fn dispatch_custom_command(
         &mut self,
@@ -38,12 +69,8 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
         let wrapped = DocumentCommand::Custom(custom.to_owned());
-        if let Some(target) = parse_outline_jump_command(&wrapped) {
-            self.jump_to_source_line(
-                target.source_line.saturating_sub(1),
-                Some(target.entry_id.to_string()),
-                cx,
-            );
+        if let Some((source_line, entry_id)) = self.resolve_outline_jump_target(custom, cx) {
+            self.jump_to_source_line(source_line.saturating_sub(1), entry_id, cx);
             return CommandDispatchResult::Handled;
         }
         if let Some(line_one_based) = parse_jump_line_command(&wrapped) {

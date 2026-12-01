@@ -29,6 +29,7 @@ pub mod overlay_kind {
     pub const MERMAID_SVG: &str = "mermaid_svg";
     pub const RESOURCE_TITLE: &str = "resource_title";
     pub const EXTERNAL_CONFLICT: &str = "external_conflict";
+    pub const ENCODING_CONVERSION: &str = "encoding_conversion";
 }
 
 /// 单个 Markdown 窗格实例的独立视图模式。

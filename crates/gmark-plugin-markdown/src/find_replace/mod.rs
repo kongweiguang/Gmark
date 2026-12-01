@@ -169,7 +169,8 @@ impl MarkdownFindState {
             Err(message) => {
                 self.matches.clear();
                 self.active_index = 0;
-                self.error = Some(message.into());
+                let ui = crate::i18n::markdown_strings(cx);
+                self.error = Some(format!("{}{message}", ui.invalid_regex_prefix).into());
             }
         }
     }
