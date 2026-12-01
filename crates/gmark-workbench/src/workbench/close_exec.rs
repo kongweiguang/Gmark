@@ -231,12 +231,31 @@ impl Workbench {
             }
             CloseTargetScope::Pane { .. } => {
                 if let Some(pane_id) = pane_target {
-                    let _ = self.pane_tree.close_pane(pane_id);
+                    self.finish_close_pane_tabs(pane_id, cx);
                 }
             }
             CloseTargetScope::Window => {
                 self.window_close_completed = true;
                 cx.emit(WorkbenchEvent::WindowCloseCompleted);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 关闭指定窗格内的全部标签（逐条记录关闭历史），空非根叶子随后自动折叠至兄弟边界。
+    pub(super) fn finish_close_pane_tabs(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
+        let tab_ids: Vec<TabId> = self
+            .pane_tree
+            .pane(pane_id)
+            .map(|leaf| leaf.tabs().iter().map(|entry| entry.tab_id).collect())
+            .unwrap_or_default();
+        if tab_ids.is_empty() {
+            let _ = self.pane_tree.close_pane(pane_id);
+        } else {
+            for tab_id in tab_ids {
+                if let Ok(removed) = self.pane_tree.close_tab_entry(pane_id, tab_id) {
+                    self.record_closed_tab(pane_id, &removed, cx);
+                }
             }
         }
         cx.notify();

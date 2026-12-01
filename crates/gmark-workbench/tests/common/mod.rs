@@ -46,6 +46,7 @@ pub struct MockDocData {
     pub save_count: usize,
     pub saved_targets: Vec<PathBuf>,
     pub discard_count: usize,
+    pub last_discard_expected_leases: Option<usize>,
     pub lease_count: usize,
 }
 
@@ -62,6 +63,7 @@ impl MockDocData {
             save_count: 0,
             saved_targets: Vec::new(),
             discard_count: 0,
+            last_discard_expected_leases: None,
             lease_count: 1,
         }))
     }
@@ -371,6 +373,7 @@ impl PaneItemHandle for MockPaneItem {
         }
         doc.dirty = false;
         doc.discard_count += 1;
+        doc.last_discard_expected_leases = Some(expected_owned_leases);
         Ok(DiscardOutcome::Discarded {
             document_id: Some(doc.document_id),
             discarded_dirty: true,

@@ -12,6 +12,7 @@ use gmark_workbench::{
     CloseRequestOutcome, CloseStepOutcome, DetachGuard, PaneError, PaneSplitDirection, Workbench,
 };
 use gpui::TestAppContext;
+use tempfile::tempdir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
@@ -235,4 +236,166 @@ fn discard_shared_document_notifies_checkpoint_across_all_views(cx: &mut TestApp
             .checkpoint_recovery_count,
         1
     );
+}
+
+#[gpui::test]
+fn close_pane_aggregates_duplicate_shared_dirty_views_and_prompts_user(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = tempdir().expect("tempdir");
+    let save_path = dir.path().join("pane-shared-save.md");
+
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+
+    let still_shared_doc = MockDocData::new("still_shared.md", "keep dirty in left", None, true);
+    still_shared_doc.lock().expect("doc").lease_count = 2;
+
+    let pane_only_discard_doc = MockDocData::new(
+        "pane_only_discard.md",
+        "two views in right pane",
+        None,
+        true,
+    );
+    pane_only_discard_doc.lock().expect("doc").lease_count = 2;
+
+    let (right_v1, right_v2) = visual_cx.update(|window, cx| {
+        let left_shared = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            still_shared_doc.clone(),
+            "live",
+            None,
+            cx,
+        );
+        let right_shared = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            still_shared_doc.clone(),
+            "source",
+            None,
+            cx,
+        );
+        let right_v1 = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            pane_only_discard_doc.clone(),
+            "live",
+            None,
+            cx,
+        );
+        let right_v2 = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            pane_only_discard_doc.clone(),
+            "source",
+            None,
+            cx,
+        );
+
+        let pane_right = workbench.update(cx, |wb, cx| {
+            let left = wb.focused_pane_id();
+            wb.open_item_in_pane(left, left_shared.into_any(), true, cx)
+                .expect("open shared on left");
+            let (right, _) = wb
+                .split_focused(PaneSplitDirection::Right, false, None, window, cx)
+                .expect("split right");
+            wb.open_item_in_pane(right, right_shared.into_any(), false, cx)
+                .expect("open shared copy on right");
+            wb.open_item_in_pane(right, right_v1.clone().into_any(), true, cx)
+                .expect("open pane-only shared view 1");
+            wb.open_item_in_pane(right, right_v2.clone().into_any(), false, cx)
+                .expect("open pane-only shared view 2");
+            right
+        });
+
+        // 关闭右窗格：pane_only_discard_doc 聚合租约 2 >= 2 必须弹出确认，
+        // 而 still_shared_doc 在左窗格仍有租约 (1 < 2) 不应被误提示或丢弃。
+        let outcome = workbench.update(cx, |wb, cx| wb.request_close_pane(pane_right, window, cx));
+        assert_eq!(
+            outcome,
+            CloseRequestOutcome::PromptingUser { dirty_count: 1 }
+        );
+
+        let step = workbench.update(cx, |wb, cx| wb.confirm_close_discard(window, cx));
+        assert_eq!(step, CloseStepOutcome::Completed);
+
+        workbench.read_with(cx, |wb, _| {
+            assert_eq!(wb.pane_tree().pane_count(), 1);
+            assert!(wb.pane_tree().pane(pane_right).is_none());
+        });
+        (right_v1, right_v2)
+    });
+
+    {
+        let discarded = pane_only_discard_doc.lock().expect("discarded doc");
+        assert!(!discarded.dirty);
+        assert_eq!(discarded.discard_count, 1);
+        assert_eq!(discarded.last_discard_expected_leases, Some(2));
+        assert_eq!(
+            right_v1.state.lock().expect("v1").checkpoint_recovery_count,
+            1
+        );
+        assert_eq!(
+            right_v2.state.lock().expect("v2").checkpoint_recovery_count,
+            1
+        );
+
+        let kept = still_shared_doc.lock().expect("kept shared doc");
+        assert!(
+            kept.dirty,
+            "sibling pane shared dirty doc must remain dirty"
+        );
+        assert_eq!(kept.discard_count, 0);
+    }
+
+    // 同步验证同窗格 2 个共享脏视图在关闭窗格时走“保存并关闭”路径只落盘 1 次。
+    let pane_only_save_doc = MockDocData::new(
+        "pane-shared-save.md",
+        "# Saved Once",
+        Some(save_path.clone()),
+        true,
+    );
+    pane_only_save_doc.lock().expect("doc").lease_count = 2;
+
+    visual_cx.update(|window, cx| {
+        let sv1 = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            pane_only_save_doc.clone(),
+            "live",
+            None,
+            cx,
+        );
+        let sv2 = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            pane_only_save_doc.clone(),
+            "source",
+            None,
+            cx,
+        );
+        let pane_right = workbench.update(cx, |wb, cx| {
+            let (right, _) = wb
+                .split_focused(PaneSplitDirection::Right, false, None, window, cx)
+                .expect("split right for save test");
+            wb.open_item_in_pane(right, sv1.into_any(), true, cx)
+                .expect("open save view 1");
+            wb.open_item_in_pane(right, sv2.into_any(), false, cx)
+                .expect("open save view 2");
+            right
+        });
+
+        let outcome = workbench.update(cx, |wb, cx| wb.request_close_pane(pane_right, window, cx));
+        assert_eq!(
+            outcome,
+            CloseRequestOutcome::PromptingUser { dirty_count: 1 }
+        );
+        let step = workbench.update(cx, |wb, cx| wb.confirm_close_save(window, cx));
+        assert_eq!(step, CloseStepOutcome::Completed);
+    });
+
+    assert_eq!(
+        std::fs::read_to_string(&save_path).expect("read saved file"),
+        "# Saved Once"
+    );
+    assert_eq!(pane_only_save_doc.lock().expect("save doc").save_count, 1);
 }

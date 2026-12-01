@@ -7,12 +7,14 @@
 //!   按 `DocumentId` 去重保存每一份脏文档；
 //! - 任一标签处于 `Saving` / `Reloading` / `ActiveIme` 时由 `can_detach(cx)` 明确拦截。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gmark_application::workflows::{
     CloseTargetScope, CloseWorkflowState, CloseWorkflowStep, EncodingConversionDecision,
     ExternalConflictDecision,
 };
+use gmark_document_runtime::DocumentId;
 use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{DetachGuard, NoticeLevel};
@@ -110,15 +112,25 @@ impl Workbench {
         let scope = CloseTargetScope::Pane {
             pane_id: pane_id.short_u64(),
         };
-        let filtered: Vec<_> = self
-            .pane_tree
-            .collect_dirty_candidates(scope, None, cx)
+        let candidates = self.pane_tree.collect_dirty_candidates(scope, None, cx);
+        // 先按 DocumentId 聚合本窗格内持有的全部租约，再与整棵树的 total_leases 比较；
+        // 避免同窗格内含同一脏文档的 2+ 视图时，在聚合前因单条 1 < 2 被误过滤而静默丢数据。
+        let mut pane_owned_by_doc: HashMap<DocumentId, usize> = HashMap::new();
+        for candidate in &candidates {
+            *pane_owned_by_doc.entry(candidate.document_id).or_insert(0) += candidate.owned_leases;
+        }
+        let filtered: Vec<_> = candidates
             .into_iter()
-            .filter(|candidate| candidate.owned_leases >= candidate.total_leases)
+            .filter(|candidate| {
+                pane_owned_by_doc
+                    .get(&candidate.document_id)
+                    .copied()
+                    .unwrap_or(0)
+                    >= candidate.total_leases
+            })
             .collect();
         if filtered.is_empty() {
-            let _ = self.pane_tree.close_pane(pane_id);
-            cx.notify();
+            self.finish_close_pane_tabs(pane_id, cx);
             return CloseRequestOutcome::ClosedImmediately;
         }
         let workflow = CloseWorkflowState::begin(scope, filtered);

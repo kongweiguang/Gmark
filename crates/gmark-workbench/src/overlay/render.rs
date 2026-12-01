@@ -252,6 +252,7 @@ fn render_transient(
                 .absolute()
                 .left(px(menu.anchor_x.max(0.0)))
                 .top(px(menu.anchor_y.max(0.0)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(popup)
                 .into_any_element()
         }
@@ -284,25 +285,41 @@ fn render_transient(
                 }
                 container = container.child(row);
             }
+            // 仅在紧贴可见面板的包裹层阻止事件冒泡，确保点击外部空白区域仍能关闭浮层。
             div()
                 .w_full()
                 .pt(px(56.0))
                 .flex()
                 .justify_center()
-                .child(container)
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(container),
+                )
                 .into_any_element()
         }
         other => {
             let selector = format!("wb-transient-{}", other.kind_name());
-            Popover::new(SharedString::from(selector.clone()))
-                .debug_selector(selector)
-                .surface(PopoverSurfaceKind::GlassStrong)
-                .width(320.0)
+            div()
+                .w_full()
+                .pt(px(56.0))
+                .flex()
+                .justify_center()
                 .child(
                     div()
-                        .text_size(px(theme.typography.text_size * 0.9))
-                        .text_color(wb.text_primary)
-                        .child(other.kind_name()),
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            Popover::new(SharedString::from(selector.clone()))
+                                .debug_selector(selector)
+                                .surface(PopoverSurfaceKind::GlassStrong)
+                                .width(320.0)
+                                .child(
+                                    div()
+                                        .text_size(px(theme.typography.text_size * 0.9))
+                                        .text_color(wb.text_primary)
+                                        .child(other.kind_name()),
+                                ),
+                        ),
                 )
                 .into_any_element()
         }
