@@ -112,7 +112,11 @@ pub fn render_pane_tab_strip(
     let active_index = leaf.active_index().unwrap_or(0);
     let inactive_height = (WORKBENCH_TAB_STRIP_HEIGHT - 6.0).max(24.0);
     let text_size = theme.typography.text_size * 0.88;
-    let strip_id = SharedString::from(format!("wb-pane-tabs-{}", pane_id.as_uuid()));
+    let strip_selector = format!("wb-pane-tabs-{}", pane_id.as_uuid());
+    let strip_id = SharedString::from(strip_selector.clone());
+    let scroll_selector = format!("ui-tabs-scroll-{}", pane_id.as_uuid());
+    let scroll_id = SharedString::from(scroll_selector.clone());
+    let trailing_selector = format!("wb-pane-tabs-trailing-{}", pane_id.as_uuid());
 
     let tabs = leaf.tabs().iter().enumerate().map(|(index, entry)| {
         let tab_id = entry.tab_id;
@@ -273,18 +277,19 @@ pub fn render_pane_tab_strip(
 
     div()
         .id(strip_id)
+        .debug_selector(move || strip_selector.clone())
         .w_full()
+        .min_w(px(0.0))
         .h(px(WORKBENCH_TAB_STRIP_HEIGHT))
+        .flex_shrink_0()
         .flex()
         .items_center()
         .overflow_hidden()
         .bg(style.strip_background)
         .child(
             div()
-                .id(SharedString::from(format!(
-                    "ui-tabs-scroll-{}",
-                    pane_id.as_uuid()
-                )))
+                .id(scroll_id)
+                .debug_selector(move || scroll_selector.clone())
                 .flex_1()
                 .min_w(px(0.0))
                 .h_full()
@@ -296,6 +301,7 @@ pub fn render_pane_tab_strip(
         .when(!trailing.is_empty(), |this| {
             this.child(
                 div()
+                    .debug_selector(move || trailing_selector.clone())
                     .h_full()
                     .px(px(4.0))
                     .gap(px(2.0))
@@ -342,8 +348,10 @@ fn render_strip_icon_button(
         style.icon
     };
     let hover_bg = style.inactive_hover;
+    let button_selector = id.clone();
     div()
         .id(SharedString::from(id))
+        .debug_selector(move || button_selector.clone())
         .size(px(24.0))
         .rounded(px(5.0))
         .flex()
