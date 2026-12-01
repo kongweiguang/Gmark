@@ -29,6 +29,7 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::i18n::current_i18n;
 use crate::pane_tree::{PaneId, PaneLeafState, TabId};
+use crate::tabs_drag::{TabDragPayload, TabDragPreview};
 
 /// 统一的窗格标签栏固定高度（单叶子与多叶子完全一致，杜绝布局跳变）。
 pub const WORKBENCH_TAB_STRIP_HEIGHT: f32 = 36.0;
@@ -85,6 +86,12 @@ pub fn pane_tab_strip_metrics(leaf: &PaneLeafState, cx: &App) -> PaneTabStripMet
 
 /// 绑定到具体 `(PaneId, TabId)` 的标签交互回调。
 pub type PaneTabAction = Rc<dyn Fn(PaneId, TabId, &mut Window, &mut App) + 'static>;
+/// 标签右键上下文菜单回调。
+pub type PaneTabContextMenuAction =
+    Rc<dyn Fn(PaneId, TabId, Point<Pixels>, &mut Window, &mut App) + 'static>;
+/// 标签拖放回调：`(source_pane, tab_id, target_pane, target_index)`。
+pub type PaneTabDropAction =
+    Rc<dyn Fn(PaneId, TabId, PaneId, Option<usize>, &mut Window, &mut App) + 'static>;
 
 /// 绑定到具体 `PaneId` 的窗格交互回调。
 pub type PaneAction = Rc<dyn Fn(PaneId, &mut Window, &mut App) + 'static>;
@@ -93,6 +100,8 @@ pub type PaneAction = Rc<dyn Fn(PaneId, &mut Window, &mut App) + 'static>;
 pub struct PaneTabStripCallbacks {
     pub on_select_tab: PaneTabAction,
     pub on_close_tab: PaneTabAction,
+    pub on_tab_context_menu: Option<PaneTabContextMenuAction>,
+    pub on_drop_tab: Option<PaneTabDropAction>,
     pub on_new_tab: Option<PaneAction>,
     pub on_split_right: Option<PaneAction>,
     pub on_quick_open: Option<PaneAction>,
@@ -143,6 +152,15 @@ pub fn render_pane_tab_strip(
         let tab_width = estimate_tab_width(title.as_ref(), icon.is_some(), dirty, text_size);
         let on_select = callbacks.on_select_tab.clone();
         let on_close = callbacks.on_close_tab.clone();
+        let on_middle_close = callbacks.on_close_tab.clone();
+        let on_context = callbacks.on_tab_context_menu.clone();
+        let on_drop_tab = callbacks.on_drop_tab.clone();
+        let drag_payload = TabDragPayload {
+            source_pane: pane_id,
+            tab_id,
+            title: title.clone(),
+        };
+        let drop_hover_bg = style.inactive_hover;
 
         div()
             .id(SharedString::from(format!("wb-tab-{}", tab_id.as_uuid())))
@@ -279,6 +297,34 @@ pub fn render_pane_tab_strip(
                     }),
             )
             .on_click(move |_, window, cx| on_select(pane_id, tab_id, window, cx))
+            .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
+                on_middle_close(pane_id, tab_id, window, cx);
+                cx.stop_propagation();
+            })
+            .when_some(on_context, |this, on_ctx| {
+                this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    on_ctx(pane_id, tab_id, event.position, window, cx);
+                    cx.stop_propagation();
+                })
+            })
+            .on_drag(drag_payload, |payload, _, _, cx| {
+                cx.new(|_| TabDragPreview {
+                    title: payload.title.clone(),
+                })
+            })
+            .drag_over::<TabDragPayload>(move |s, _, _, _| s.bg(drop_hover_bg))
+            .when_some(on_drop_tab, |this, on_drop| {
+                this.on_drop::<TabDragPayload>(move |payload, window, cx| {
+                    on_drop(
+                        payload.source_pane,
+                        payload.tab_id,
+                        pane_id,
+                        Some(index),
+                        window,
+                        cx,
+                    );
+                })
+            })
     });
 
     let mut trailing: Vec<AnyElement> = Vec::new();
@@ -333,6 +379,8 @@ pub fn render_pane_tab_strip(
         ));
     }
 
+    let on_drop_strip = callbacks.on_drop_tab.clone();
+    let strip_drop_bg = style.inactive_hover;
     div()
         .id(strip_id)
         .debug_selector(move || strip_selector.clone())
@@ -357,6 +405,12 @@ pub fn render_pane_tab_strip(
                 .flex()
                 .items_end()
                 .overflow_x_scroll()
+                .drag_over::<TabDragPayload>(move |s, _, _, _| s.bg(strip_drop_bg))
+                .when_some(on_drop_strip, |this, on_drop| {
+                    this.on_drop::<TabDragPayload>(move |payload, window, cx| {
+                        on_drop(payload.source_pane, payload.tab_id, pane_id, None, window, cx);
+                    })
+                })
                 .children(tabs),
         )
         .when(!trailing.is_empty(), |this| {

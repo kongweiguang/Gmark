@@ -17,6 +17,7 @@ mod modal_actions;
 mod modal_diagram_drop;
 mod render;
 mod resize_drag;
+mod tab_actions;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -364,6 +365,21 @@ impl Workbench {
         Ok(())
     }
 
+    /// 在同一窗格内将指定标签拖拽重排至目标下标。
+    pub fn reorder_tab(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        target_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, PaneError> {
+        let changed = self.pane_tree.reorder_tab(pane_id, tab_id, target_index)?;
+        if changed {
+            cx.notify();
+        }
+        Ok(changed)
+    }
+
     /// 平衡整棵 `PaneTree` 的所有拆分比例。
     pub fn balance_panes(&mut self, cx: &mut Context<Self>) {
         self.pane_tree.balance();
@@ -377,26 +393,30 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
-        if let DocumentCommand::Custom(raw) = &command
-            && let Some(action_id) =
+        if let DocumentCommand::Custom(raw) = &command {
+            if self.dispatch_tab_context_command(raw, window, cx) {
+                return CommandDispatchResult::Handled;
+            }
+            if let Some(action_id) =
                 raw.strip_prefix(crate::chrome::STATUS_BAR_CUSTOM_ACTION_PREFIX)
-        {
-            if let Some(action) =
-                crate::chrome::status_bar_overflow::resolve_window_action(action_id, window, cx)
             {
-                window.dispatch_action(action, cx);
-                cx.notify();
-                return CommandDispatchResult::Handled;
+                if let Some(action) =
+                    crate::chrome::status_bar_overflow::resolve_window_action(action_id, window, cx)
+                {
+                    window.dispatch_action(action, cx);
+                    cx.notify();
+                    return CommandDispatchResult::Handled;
+                }
+                if self.trigger_shell_action(
+                    crate::chrome::ShellChromeAction::Custom(action_id.to_owned().into()),
+                    window,
+                    cx,
+                ) {
+                    cx.notify();
+                    return CommandDispatchResult::Handled;
+                }
+                return CommandDispatchResult::Ignored;
             }
-            if self.trigger_shell_action(
-                crate::chrome::ShellChromeAction::Custom(action_id.to_owned().into()),
-                window,
-                cx,
-            ) {
-                cx.notify();
-                return CommandDispatchResult::Handled;
-            }
-            return CommandDispatchResult::Ignored;
         }
         if matches!(command, DocumentCommand::ShowDocumentOutline)
             && self.trigger_shell_action(

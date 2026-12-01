@@ -152,4 +152,22 @@ impl PaneLeafState {
         }
         Some(removed)
     }
+
+    /// 在同一叶子窗格内将指定标签移动到 `target_index` 位置。
+    pub(super) fn reorder_tab(
+        &mut self,
+        tab_id: TabId,
+        target_index: usize,
+    ) -> Result<bool, PaneError> {
+        let Some(from_index) = self.tabs.iter().position(|entry| entry.tab_id == tab_id) else {
+            return Err(PaneError::TabNotFound(tab_id));
+        };
+        let clamped = target_index.min(self.tabs.len().saturating_sub(1));
+        if from_index == clamped {
+            return Ok(false);
+        }
+        let entry = self.tabs.remove(from_index);
+        self.tabs.insert(clamped, entry);
+        Ok(true)
+    }
 }

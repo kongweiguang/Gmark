@@ -15,6 +15,7 @@ pub mod overlay;
 pub mod pane_tree;
 pub mod settings;
 pub mod tabs;
+mod tabs_drag;
 pub mod workbench;
 pub mod workspace;
 
@@ -43,9 +44,10 @@ pub use pane_tree::{
 };
 pub use settings::GlobalEditorSettings;
 pub use tabs::{
-    PaneTabStripCallbacks, PaneTabStripMetrics, WORKBENCH_TAB_STRIP_HEIGHT, pane_tab_strip_metrics,
-    render_pane_tab_strip,
+    PaneTabContextMenuAction, PaneTabDropAction, PaneTabStripCallbacks, PaneTabStripMetrics,
+    WORKBENCH_TAB_STRIP_HEIGHT, pane_tab_strip_metrics, render_pane_tab_strip,
 };
+pub use tabs_drag::TabDragPayload;
 pub use workbench::{
     CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, ExportCommandHandler,
     ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest, Workbench, WorkbenchEvent,

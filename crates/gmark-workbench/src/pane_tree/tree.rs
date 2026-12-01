@@ -346,6 +346,20 @@ impl PaneTree {
         let _ = balance_node(&mut self.root);
     }
 
+    /// 在同一叶子窗格内重排指定标签到 `target_index`。
+    pub fn reorder_tab(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        target_index: usize,
+    ) -> Result<bool, PaneError> {
+        let leaf = self
+            .panes
+            .get_mut(&pane_id)
+            .ok_or(PaneError::PaneNotFound(pane_id))?;
+        leaf.reorder_tab(tab_id, target_index)
+    }
+
     /// 跨窗格移动标签，执行前强制校验 `can_detach(cx)` 与目标窗格共享文档唯一性。
     pub fn move_tab(
         &mut self,

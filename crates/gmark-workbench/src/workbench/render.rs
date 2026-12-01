@@ -316,6 +316,8 @@ impl Workbench {
         let wb = &theme.colors.workbench;
         let weak_select = cx.entity().downgrade();
         let weak_close = cx.entity().downgrade();
+        let weak_tab_ctx = cx.entity().downgrade();
+        let weak_tab_drop = cx.entity().downgrade();
         let weak_new_tab = cx.entity().downgrade();
         let weak_split = cx.entity().downgrade();
 
@@ -336,6 +338,16 @@ impl Workbench {
                     let _ = this.request_close_tab(pid, tid, window, cx);
                 });
             }),
+            on_tab_context_menu: Some(Rc::new(move |pid, tid, anchor, _window, cx| {
+                let _ = weak_tab_ctx.update(cx, |this, cx| {
+                    let _ = this.open_tab_context_menu(pid, tid, anchor, cx);
+                });
+            })),
+            on_drop_tab: Some(Rc::new(move |src, tid, dst, idx, window, cx| {
+                let _ = weak_tab_drop.update(cx, |this, cx| {
+                    this.handle_tab_drop(src, tid, dst, idx, window, cx);
+                });
+            })),
             on_new_tab: Some(Rc::new(move |pid, window, cx| {
                 let _ = weak_new_tab.update(cx, |this, cx| {
                     if let Err(error) = this.open_document(
