@@ -45,12 +45,18 @@ pub struct SvgRasterSize {
     pub scale: f32,
 }
 
-/// Rasterized SVG preview bitmap plus transparency detection flag.
+/// Rasterized SVG preview bitmap plus logical SVG dimensions and transparency flag.
+///
+/// `width`/`height` hold the crisp 2x HiDPI raster bitmap pixel size, while
+/// `logical_width`/`logical_height` preserve the intrinsic SVG coordinate size
+/// reported to layout fit calculations and the status bar.
 #[derive(Clone)]
 pub struct SvgPreviewAsset {
     pub image: Arc<RenderImage>,
     pub width: u32,
     pub height: u32,
+    pub logical_width: u32,
+    pub logical_height: u32,
     pub has_transparency: bool,
 }
 
@@ -224,6 +230,8 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
 pub fn rasterize_svg_preview(source: &[u8]) -> Result<SvgPreviewAsset> {
     let tree = parse_restricted_svg(source).context("failed to parse SVG preview")?;
     let size = tree.size();
+    let logical_width = size.width().round().max(1.0) as u32;
+    let logical_height = size.height().round().max(1.0) as u32;
     let raster_size = svg_preview_raster_size(size.width(), size.height())?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(raster_size.width, raster_size.height)
         .context("SVG preview dimensions exceed the renderer limit")?;
@@ -251,6 +259,8 @@ pub fn rasterize_svg_preview(source: &[u8]) -> Result<SvgPreviewAsset> {
     Ok(SvgPreviewAsset {
         width: raster_size.width,
         height: raster_size.height,
+        logical_width,
+        logical_height,
         has_transparency,
         image: Arc::new(RenderImage::new(smallvec![Frame::new(buffer)])),
     })

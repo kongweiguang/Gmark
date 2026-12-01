@@ -131,6 +131,7 @@ impl ImagePreviewView {
     /// Sets the fit-width-relative zoom factor (independent of any document transaction).
     pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = sanitize_zoom(zoom);
+        self.last_actual_scale = self.last_fit_scale * self.zoom;
         cx.notify();
     }
 
@@ -142,6 +143,8 @@ impl ImagePreviewView {
         cx: &mut Context<Self>,
     ) {
         self.zoom = media_zoom_for_action(self.zoom, fit_scale, action);
+        self.last_fit_scale = fit_scale;
+        self.last_actual_scale = self.last_fit_scale * self.zoom;
         if action == MediaZoomAction::FitWidth {
             let offset = self.scroll_handle.offset();
             self.scroll_handle.set_offset(point(px(0.0), offset.y));
@@ -218,6 +221,7 @@ impl ImagePreviewView {
                 self.scroll_handle.set_offset(offset);
             }
             self.zoom = next_zoom;
+            self.last_actual_scale = self.last_fit_scale * self.zoom;
             cx.notify();
         }
         cx.stop_propagation();
@@ -226,6 +230,7 @@ impl ImagePreviewView {
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next_zoom) = media_zoom_for_key(self.zoom, event.keystroke.key.as_str()) {
             self.zoom = next_zoom;
+            self.last_actual_scale = self.last_fit_scale * self.zoom;
             cx.notify();
             cx.stop_propagation();
         }

@@ -233,3 +233,264 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         assert!(has_item);
     });
 }
+
+fn open_svg_preview_window(
+    svg_path: &std::path::Path,
+    cx: &mut TestAppContext,
+) -> (
+    gpui::WindowHandle<gmark_workbench::Workbench>,
+    gmark_workbench::PaneId,
+    gmark_workbench::TabId,
+    gmark_document_runtime::DocumentId,
+    std::path::PathBuf,
+) {
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        EditorSettings::init_from_preferences(cx, &AppPreferences::default());
+        DesktopComposition::init(cx);
+    });
+    let open_path = svg_path.to_path_buf();
+    let window_handle = cx
+        .update(|cx| {
+            let composition = DesktopComposition::ensure(cx);
+            let outcome = composition.open_router().prepare_open_for(
+                gmark_application::OpenEntryPoint::NewWindow,
+                &open_path,
+                LoadingPolicy::default(),
+            );
+            let wire_composition = composition.clone();
+            composition.open_workbench_window(
+                cx,
+                WindowOptions::default(),
+                LoadingPolicy::default(),
+                move |wb, _window, cx| {
+                    let weak_wb = cx.entity().downgrade();
+                    let media_factory =
+                        wire_composition.media_factory_for(weak_wb, LoadingPolicy::default());
+                    let gmark_plugin_media::MediaRouteOpenResult::Opened(item) =
+                        media_factory.open_from_route(outcome, None, None, cx)
+                    else {
+                        panic!("SVG fixture must open via MediaPluginFactory");
+                    };
+                    wb.open_item_in_focused_pane(item.into_any_item(), cx)
+                        .expect("open SVG preview item");
+                },
+            )
+        })
+        .expect("open SVG workbench window");
+
+    let (pane_id, tab_id, initial_doc_id, initial_path) = cx
+        .update(|cx| {
+            window_handle.update(cx, |wb, _window, cx| {
+                let pane_id = wb.focused_pane_id();
+                let tab_id = wb
+                    .pane_tree()
+                    .pane(pane_id)
+                    .and_then(|leaf| leaf.active_tab_id())
+                    .expect("active svg tab");
+                let item = wb.focused_item().expect("focused svg preview");
+                assert_eq!(item.format_id(), FormatId::SVG);
+                assert!(item.capabilities(cx).read_only_forced);
+                assert!(item.capabilities(cx).supports_view_modes);
+                let doc_id = item
+                    .shared_document_id(cx)
+                    .expect("SVG preview opened via OpenRouter must hold shared DocumentId");
+                let path = item.file_path(cx).expect("SVG preview file path");
+                (pane_id, tab_id, doc_id, path)
+            })
+        })
+        .expect("inspect initial SVG preview tab");
+    (window_handle, pane_id, tab_id, initial_doc_id, initial_path)
+}
+
+fn switch_svg_view_mode(
+    win: &gpui::WindowHandle<gmark_workbench::Workbench>,
+    mode: &str,
+    cx: &mut TestAppContext,
+) {
+    let mode_owned = mode.to_owned();
+    let res = cx
+        .update(|cx| {
+            win.update(cx, |wb, window, cx| {
+                wb.dispatch_document_command(
+                    gmark_workbench::DocumentCommand::SetViewMode(mode_owned),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .expect("dispatch view mode");
+    assert_eq!(res, CommandDispatchResult::Handled);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_preview(
+    cx: &mut TestAppContext,
+) {
+    let workspace_dir = tempfile::tempdir().expect("create svg workspace tempdir");
+    let svg_path = workspace_dir.path().join("diagram.svg");
+    let svg_source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"720\" height=\"280\" viewBox=\"0 0 720 280\">",
+        "<rect x=\"0\" y=\"0\" width=\"720\" height=\"280\" fill=\"#2563eb\"/>",
+        "</svg>\n"
+    );
+    std::fs::write(&svg_path, svg_source).expect("write svg fixture");
+    let (window_handle, pane_id, tab_id, initial_doc_id, initial_path) =
+        open_svg_preview_window(&svg_path, cx);
+
+    switch_svg_view_mode(&window_handle, "source", cx);
+
+    // 断言同一窗格、同一 Tab 已原地切换为可编辑源码视图，且共享完全一致的 DocumentId 与路径。
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, _window, cx| {
+                let leaf = wb.pane_tree().pane(pane_id).expect("pane still exists");
+                assert_eq!(leaf.tabs().len(), 1);
+                assert_eq!(leaf.active_tab_id(), Some(tab_id));
+                let item = wb.focused_item().expect("focused source item");
+                assert_eq!(item.format_id(), FormatId::SVG);
+                assert_eq!(item.file_path(cx).as_deref(), Some(initial_path.as_path()));
+                assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
+                let caps = item.capabilities(cx);
+                assert!(caps.editable && caps.supports_view_modes);
+                assert_eq!(
+                    item.status_bar_contribution(cx)
+                        .mode_label
+                        .as_ref()
+                        .map(AsRef::as_ref),
+                    Some("Source")
+                );
+                assert!(item.toolbar_contribution(cx).items.iter().any(|btn| {
+                    btn.command
+                        == gmark_workbench::DocumentCommand::SetViewMode("preview".to_owned())
+                }));
+            })
+            .expect("verify SVG source state");
+    });
+
+    switch_svg_view_mode(&window_handle, "preview", cx);
+
+    // 断言已切回 SVG 预览视图，且不丢路径与共享 DocumentId。
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, _window, cx| {
+                let leaf = wb.pane_tree().pane(pane_id).expect("pane still exists");
+                assert_eq!(leaf.tabs().len(), 1);
+                assert_eq!(leaf.active_tab_id(), Some(tab_id));
+                let item = wb.focused_item().expect("focused svg preview again");
+                assert_eq!(item.format_id(), FormatId::SVG);
+                assert_eq!(item.file_path(cx).as_deref(), Some(initial_path.as_path()));
+                assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
+                assert!(item.capabilities(cx).read_only_forced);
+                assert_eq!(
+                    item.status_bar_contribution(cx)
+                        .mode_label
+                        .as_ref()
+                        .map(AsRef::as_ref),
+                    Some("SVG Preview")
+                );
+            })
+            .expect("verify SVG preview restored");
+    });
+}
+
+fn mutate_shared_svg_via_router(
+    svg_path: &std::path::Path,
+    new_svg: &str,
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        let composition = DesktopComposition::ensure(cx);
+        let gmark_application::OpenRouteOutcome::Svg(route) =
+            composition.open_router().prepare_open_for(
+                gmark_application::OpenEntryPoint::WorkspaceTree,
+                svg_path,
+                LoadingPolicy::default(),
+            )
+        else {
+            panic!("expected Svg route for shared SVG mutation");
+        };
+        let handle = route.open.lease.handle();
+        let mut ctrl = handle.lock().expect("lock svg ctrl");
+        let len = ctrl.session().store.snapshot().len();
+        ctrl.session_mut()
+            .replace_text(0..len, new_svg)
+            .expect("mutate shared svg text");
+    });
+}
+
+#[gpui::test]
+async fn dirty_svg_preview_save_and_discard_close_preserve_or_discard_edits(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let orig = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"60\"><rect width=\"100\" height=\"60\" fill=\"#2563eb\"/></svg>\n";
+    let edited = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"80\"><rect width=\"200\" height=\"80\" fill=\"#16a34a\"/></svg>\n";
+
+    // 1) Save & Close 路径 + SVG Source fork 保留切回预览能力
+    let save_path = dir.path().join("save_case.svg");
+    std::fs::write(&save_path, orig).expect("seed save_case.svg");
+    let (win, pane_id, tab_id, _, _) = open_svg_preview_window(&save_path, cx);
+    switch_svg_view_mode(&win, "source", cx);
+    cx.update(|cx| {
+        win.update(cx, |wb, window, cx| {
+            let forked = wb
+                .focused_item()
+                .expect("svg source item")
+                .fork_view(window, cx)
+                .expect("fork svg source view");
+            assert_eq!(forked.format_id(), FormatId::SVG);
+            assert!(forked.capabilities(cx).supports_view_modes);
+        })
+        .expect("verify forked svg source")
+    });
+    mutate_shared_svg_via_router(&save_path, edited, cx);
+    switch_svg_view_mode(&win, "preview", cx);
+    cx.update(|cx| {
+        win.update(cx, |wb, window, cx| {
+            let item = wb.focused_item().expect("dirty svg preview");
+            assert!(item.is_dirty(cx) && item.detach_state(cx).dirty);
+            assert_eq!(
+                wb.request_close_tab(pane_id, tab_id, window, cx),
+                gmark_workbench::CloseRequestOutcome::PromptingUser { dirty_count: 1 }
+            );
+            assert_eq!(
+                wb.confirm_close_save(window, cx),
+                gmark_workbench::CloseStepOutcome::Completed
+            );
+            assert!(wb.pane_tree().tab(pane_id, tab_id).is_none());
+        })
+        .expect("save and close dirty svg preview");
+    });
+    assert_eq!(
+        std::fs::read_to_string(&save_path).expect("read saved"),
+        edited
+    );
+
+    // 2) Discard & Close 路径：丢弃未保存修改并保持磁盘原内容不变
+    let discard_path = dir.path().join("discard_case.svg");
+    std::fs::write(&discard_path, orig).expect("seed discard_case.svg");
+    let (win2, pane2, tab2, _, _) = open_svg_preview_window(&discard_path, cx);
+    mutate_shared_svg_via_router(&discard_path, edited, cx);
+    cx.update(|cx| {
+        win2.update(cx, |wb, window, cx| {
+            assert_eq!(
+                wb.request_close_tab(pane2, tab2, window, cx),
+                gmark_workbench::CloseRequestOutcome::PromptingUser { dirty_count: 1 }
+            );
+            assert_eq!(
+                wb.confirm_close_discard(window, cx),
+                gmark_workbench::CloseStepOutcome::Completed
+            );
+            assert!(wb.pane_tree().tab(pane2, tab2).is_none());
+        })
+        .expect("discard and close dirty svg preview");
+    });
+    assert_eq!(
+        std::fs::read_to_string(&discard_path).expect("read original"),
+        orig
+    );
+}

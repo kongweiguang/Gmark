@@ -5,6 +5,8 @@
 use gmark_ui::{text::text_input_host, theme::Theme};
 use gpui::*;
 
+use crate::i18n::current_i18n;
+
 use super::search::WorkspaceSearchOptions;
 use super::view::WorkspaceSidebarView;
 
@@ -24,6 +26,7 @@ pub(super) fn render_search_body(
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let t = &theme.typography;
+    let strings = current_i18n(cx);
     let transparent = wb.control_surface.opacity(0.0);
 
     let opt_btn = |id: &'static str,
@@ -57,7 +60,7 @@ pub(super) fn render_search_body(
         render_search_status(
             "wb-search-running",
             REFRESH_ICON,
-            "Searching...",
+            &strings.workspace_search_running,
             wb.accent,
             t.text_size * 0.88,
         )
@@ -71,9 +74,9 @@ pub(super) fn render_search_body(
         )
     } else if view.search_results.is_empty() {
         let msg = if view.search_input.read(cx).text().is_empty() {
-            "Type to search workspace"
+            strings.workspace_search_prompt.as_str()
         } else {
-            "No matches found"
+            strings.workspace_search_no_results.as_str()
         };
         render_search_status(
             "wb-search-empty",

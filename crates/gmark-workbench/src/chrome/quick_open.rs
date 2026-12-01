@@ -20,6 +20,7 @@ use gpui::{
 };
 
 use crate::chrome::command_palette_catalog::fuzzy_match_score;
+use crate::i18n::current_i18n;
 use crate::overlay::{QuickOpenOverlay, TransientOverlayState};
 use crate::workbench::Workbench;
 
@@ -127,11 +128,12 @@ impl QuickOpenView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let prompt: SharedString = current_i18n(cx).quick_open_prompt.clone().into();
         let input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Search files by name or path...".into(),
+                    placeholder: prompt,
                     ..TextInputOptions::default()
                 },
             )

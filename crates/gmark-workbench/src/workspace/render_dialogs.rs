@@ -9,10 +9,13 @@ use gmark_ui::{
     controls::{
         Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, PopupMenu, PopupMenuItem,
     },
+    i18n::I18nStrings,
     text::text_input_host,
     theme::Theme,
 };
 use gpui::{prelude::FluentBuilder, *};
+
+use crate::i18n::current_i18n;
 
 use super::view::{WorkspaceContextMenuItem, WorkspaceOperationKind, WorkspaceSidebarView};
 
@@ -32,10 +35,11 @@ pub(super) fn render_context_menu_layer(
 ) -> Option<AnyElement> {
     let menu = view.context_menu.as_ref()?;
     let viewport = window.viewport_size();
+    let strings = current_i18n(cx);
     let mut popup =
         PopupMenu::new("wb-workspace-context-menu").debug_selector("wb-workspace-context-menu");
     for (idx, item) in menu.items.iter().copied().enumerate() {
-        let label = context_menu_label(item);
+        let label = context_menu_label(item, &strings);
         let danger = item == WorkspaceContextMenuItem::Delete;
         let weak = cx.entity().downgrade();
         let row = PopupMenuItem::new(("wb-ws-ctx-item", idx), label)
@@ -100,37 +104,44 @@ pub(super) fn render_operation_dialog_layer(
 ) -> Option<AnyElement> {
     let dialog = view.operation_dialog.as_ref()?;
     let viewport = window.viewport_size();
+    let strings = current_i18n(cx);
     let wb = &theme.colors.workbench;
     let t = &theme.typography;
 
     let (title, icon, is_warning, primary_label, primary_variant) = match dialog.kind {
         WorkspaceOperationKind::NewFile => (
-            "New File",
+            strings.workspace_new_file_title.clone(),
             FILES_ICON,
             false,
-            "Create",
+            strings.workspace_apply_operation.clone(),
             ButtonVariant::Primary,
         ),
         WorkspaceOperationKind::NewFolder => (
-            "New Folder",
+            strings.workspace_new_folder_title.clone(),
             FILES_ICON,
             false,
-            "Create",
+            strings.workspace_apply_operation.clone(),
             ButtonVariant::Primary,
         ),
         WorkspaceOperationKind::Rename => (
-            "Rename",
+            strings.workspace_rename_title.clone(),
             FILES_ICON,
             false,
-            "Rename",
+            strings.workspace_rename.clone(),
             ButtonVariant::Primary,
         ),
-        WorkspaceOperationKind::Move => ("Move", FILES_ICON, false, "Move", ButtonVariant::Primary),
+        WorkspaceOperationKind::Move => (
+            strings.workspace_move_title.clone(),
+            FILES_ICON,
+            false,
+            strings.workspace_move.clone(),
+            ButtonVariant::Primary,
+        ),
         WorkspaceOperationKind::Delete => (
-            "Move to Trash",
+            strings.workspace_delete_title.clone(),
             WARNING_ICON,
             true,
-            "Move to Trash",
+            strings.workspace_delete_confirm.clone(),
             ButtonVariant::Danger,
         ),
     };
@@ -209,7 +220,7 @@ pub(super) fn render_operation_dialog_layer(
         .child(
             Button::new("wb-workspace-op-cancel")
                 .debug_selector("wb-workspace-op-cancel")
-                .label("Cancel")
+                .label(strings.preferences_cancel.clone())
                 .variant(ButtonVariant::Secondary)
                 .on_click(move |_, window, cx| {
                     let _ = weak_cancel.update(cx, |this, cx| {
@@ -290,16 +301,18 @@ pub(super) fn render_status_message(
         .into_any_element()
 }
 
-const fn context_menu_label(item: WorkspaceContextMenuItem) -> &'static str {
+fn context_menu_label(item: WorkspaceContextMenuItem, strings: &I18nStrings) -> SharedString {
     match item {
-        WorkspaceContextMenuItem::Open => "Open",
-        WorkspaceContextMenuItem::NewFile => "New File",
-        WorkspaceContextMenuItem::NewFolder => "New Folder",
-        WorkspaceContextMenuItem::Rename => "Rename",
-        WorkspaceContextMenuItem::Move => "Move",
-        WorkspaceContextMenuItem::CopyPath => "Copy Path",
-        WorkspaceContextMenuItem::CopyRelativePath => "Copy Relative Path",
-        WorkspaceContextMenuItem::Refresh => "Refresh",
-        WorkspaceContextMenuItem::Delete => "Move to Trash",
+        WorkspaceContextMenuItem::Open => strings.workspace_open.clone().into(),
+        WorkspaceContextMenuItem::NewFile => strings.workspace_new_file.clone().into(),
+        WorkspaceContextMenuItem::NewFolder => strings.workspace_new_folder.clone().into(),
+        WorkspaceContextMenuItem::Rename => strings.workspace_rename.clone().into(),
+        WorkspaceContextMenuItem::Move => strings.workspace_move.clone().into(),
+        WorkspaceContextMenuItem::CopyPath => strings.workspace_copy_path.clone().into(),
+        WorkspaceContextMenuItem::CopyRelativePath => {
+            strings.workspace_copy_relative_path.clone().into()
+        }
+        WorkspaceContextMenuItem::Refresh => strings.workspace_refresh.clone().into(),
+        WorkspaceContextMenuItem::Delete => strings.workspace_delete.clone().into(),
     }
 }

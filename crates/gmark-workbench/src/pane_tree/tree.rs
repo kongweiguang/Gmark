@@ -243,6 +243,23 @@ impl PaneTree {
         Ok(())
     }
 
+    /// 原地替换 `(pane_id, tab_id)` 对应的视图项并返回旧项，保留标签位置与活动状态。
+    ///
+    /// 调用方在先构造新视图项（完成共享 `DocumentLease` 交接）后再调用本方法并丢弃旧项，
+    /// 可保证租约计数在视图切换期间永不归零。
+    pub fn replace_tab_item(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        item: AnyPaneItem,
+    ) -> Result<AnyPaneItem, PaneError> {
+        self.panes
+            .get_mut(&pane_id)
+            .ok_or(PaneError::PaneNotFound(pane_id))?
+            .replace_tab_item(tab_id, item)
+            .ok_or(PaneError::TabNotFound(tab_id))
+    }
+
     /// 拆分指定窗格并聚焦新生成的空叶子。
     pub fn split_pane(
         &mut self,

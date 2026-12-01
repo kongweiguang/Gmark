@@ -10,6 +10,7 @@
 
 pub mod chrome;
 pub mod contracts;
+pub(crate) mod i18n;
 pub mod overlay;
 pub mod pane_tree;
 pub mod tabs;

@@ -24,6 +24,7 @@ use crate::chrome::{
     },
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
 };
+use crate::i18n::current_i18n;
 use crate::workbench::Workbench;
 
 /// 标准窗口级 Chrome 插槽：组合标题栏、菜单栏、底部状态栏与可选右侧文档大纲侧栏。
@@ -135,6 +136,7 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
         }
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+        let strings = current_i18n(cx);
         let wb = &theme.colors.workbench;
         let material = wb.material(SurfaceKind::Navigation, visual_prefs);
         let text_size = theme.dimensions.menu_text_size;
@@ -164,7 +166,7 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
                         .text_size(px(text_size))
                         .font_weight(theme.typography.dialog_title_weight.to_font_weight())
                         .text_color(wb.text_primary)
-                        .child("Outline"),
+                        .child(strings.workspace_tab_outline.clone()),
                 )
                 .child(
                     div()
@@ -183,7 +185,7 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
                                     .py(px(8.0))
                                     .text_size(px(text_size))
                                     .text_color(wb.text_tertiary)
-                                    .child("No outline entries"),
+                                    .child(strings.document_sidebar_empty.clone()),
                             )
                         })
                         .children(entries.iter().enumerate().map(|(index, entry)| {

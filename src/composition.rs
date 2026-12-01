@@ -12,6 +12,8 @@
 mod accessibility_wiring;
 #[path = "composition_ports.rs"]
 mod ports;
+#[path = "composition_svg_source.rs"]
+mod svg_source;
 #[path = "composition_update.rs"]
 mod update_wiring;
 
@@ -47,7 +49,8 @@ use ports::{
     ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
     build_chrome_slot, build_menu_bar, build_shell_action_callback, collect_quick_open_candidates,
 };
-use update_wiring::{build_media_hooks, build_update_panel, sync_update_panel};
+use svg_source::SvgSwitchContext;
+use update_wiring::{build_update_panel, sync_update_panel};
 
 /// 每个桌面窗口在组合根侧保留的轻量插槽控制柄，供菜单命令与端到端测试访问侧栏与浮层视图。
 #[derive(Clone)]
@@ -160,18 +163,21 @@ impl DesktopComposition {
         })
     }
 
-    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、防重入事件通道与失败重试）。
+    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、防重入事件通道、SVG 共享租约双向切换与失败重试）。
     pub(crate) fn media_hooks_for(
         &self,
         workbench: WeakEntity<Workbench>,
         loading_policy: LoadingPolicy,
     ) -> MediaHostHooks {
-        build_media_hooks(
-            workbench.clone(),
-            Arc::clone(&self.open_router),
-            self.event_sink_for(workbench),
+        SvgSwitchContext {
+            workbench: workbench.clone(),
+            document_service: self.document_service.inner().clone(),
+            open_router: Arc::clone(&self.open_router),
+            event_sink: self.event_sink_for(workbench),
+            recovery_dir: self.recovery_dir.clone(),
             loading_policy,
-        )
+        }
+        .build_media_hooks()
     }
 
     /// 为直建或恢复 Markdown 视图构造带完整 `service`/`recovery_dir`/`event_sink` 的打开选项。

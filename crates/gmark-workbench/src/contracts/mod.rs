@@ -83,8 +83,8 @@ pub trait PaneItemHandle: Send + Sync {
 
     /// 按关闭工作流或保存命令给出的最终路径执行落盘保存。
     ///
-    /// 默认实现先校验 `prepare_save` 是否就绪，便于只需声明准备结果的轻量实现；真实文档插件
-    /// 应覆写该方法执行原子落盘并清理脏标记。
+    /// 默认实现先通过 `prepare_save` 校验是否可保存：仅在 `Ready`/`NotDirty` 时视为成功，
+    /// 若返回 `Unsupported` 或未解决的门禁状态则显式返回 `Err`，防止关闭流程吞掉保存失败导致静默丢数。
     fn execute_save(
         &self,
         target_path: &Path,
@@ -97,8 +97,20 @@ pub trait PaneItemHandle: Send + Sync {
         } else {
             SaveMode::SaveAs(target_path.to_path_buf())
         };
-        let _ = self.prepare_save(mode, window, cx)?;
-        Ok(())
+        match self.prepare_save(mode, window, cx)? {
+            PreparedSave::Ready { .. } | PreparedSave::NotDirty => Ok(()),
+            PreparedSave::Unsupported(reason) => Err(anyhow::anyhow!(reason)),
+            PreparedSave::NeedsSaveAs => {
+                Err(anyhow::anyhow!("save requires an explicit target path"))
+            }
+            PreparedSave::NeedsEncodingConfirmation { encoding, .. } => Err(anyhow::anyhow!(
+                "encoding conversion confirmation required before saving ({encoding:?})"
+            )),
+            PreparedSave::NeedsExternalConflictResolution { target_path } => Err(anyhow::anyhow!(
+                "external file conflict must be resolved before saving '{}'",
+                target_path.display()
+            )),
+        }
     }
 
     /// 返回当前文档编码；默认 UTF-8 无 BOM。

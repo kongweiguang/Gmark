@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentId, DocumentLease};
 use gmark_workbench::{PaneItemEventSink, PaneItemId};
 use gpui::{App, Window};
 
@@ -111,6 +111,11 @@ pub struct SvgSourceSwitchRequest {
 pub type SvgSwitchToSourceCallback =
     Arc<dyn Fn(SvgSourceSwitchRequest, &mut Window, &mut App) + Send + Sync>;
 
+/// Callback allowing `MediaPluginFactory::create_item` to acquire a shared `DocumentLease`
+/// from the host `OpenRouter` / `DocumentService` when opening an SVG by path.
+pub type SvgLeaseAcquireCallback =
+    Arc<dyn Fn(&Path) -> Option<(DocumentLease, DocumentId)> + Send + Sync>;
+
 /// Callback invoked when the user triggers Retry on an `OpenFailureView`.
 ///
 /// Returning `Err` surfaces the error strictly inside the failure view's content area
@@ -123,6 +128,7 @@ pub type OpenFailureRetryCallback =
 pub struct MediaHostHooks {
     pub system_actions: Arc<dyn MediaSystemActionPort>,
     pub event_sink: Option<PaneItemEventSink>,
+    pub on_acquire_svg_lease: Option<SvgLeaseAcquireCallback>,
     pub on_svg_switch_to_source: Option<SvgSwitchToSourceCallback>,
     pub on_open_failure_retry: Option<OpenFailureRetryCallback>,
 }
@@ -132,6 +138,7 @@ impl Default for MediaHostHooks {
         Self {
             system_actions: Arc::new(StdSystemActionPort),
             event_sink: None,
+            on_acquire_svg_lease: None,
             on_svg_switch_to_source: None,
             on_open_failure_retry: None,
         }
@@ -143,6 +150,10 @@ impl std::fmt::Debug for MediaHostHooks {
         formatter
             .debug_struct("MediaHostHooks")
             .field("has_event_sink", &self.event_sink.is_some())
+            .field(
+                "has_acquire_svg_lease",
+                &self.on_acquire_svg_lease.is_some(),
+            )
             .field(
                 "has_svg_switch_to_source",
                 &self.on_svg_switch_to_source.is_some(),

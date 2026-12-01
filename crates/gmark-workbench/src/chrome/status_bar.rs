@@ -13,11 +13,15 @@ use std::rc::Rc;
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_document_core::FormatId;
-use gmark_ui::theme::{MaterialStyle, SurfaceKind, Theme};
+use gmark_ui::{
+    i18n::I18nStrings,
+    theme::{MaterialStyle, SurfaceKind, Theme},
+};
 use gpui::{App, Context, Hsla, SharedString, Window};
 
 use crate::chrome::ChromeSnapshot;
 use crate::contracts::{DocumentCommand, NoticeLevel, OverlayMenuEntry};
+use crate::i18n::{current_i18n, is_chinese_strings, localize_mode_label};
 use crate::overlay::{StatusPickerOverlay, TransientOverlayState};
 use crate::workbench::Workbench;
 
@@ -169,28 +173,138 @@ pub fn summarize_status_bar(snapshot: &ChromeSnapshot) -> StatusBarDisplaySummar
     }
 }
 
-/// 根据焦点窗格格式与能力构造模式切换 `StatusPickerOverlay` 载荷。
+/// 将当前焦点窗格的 `ChromeSnapshot` 按当前 `I18nStrings` 映射为本地化状态栏展示摘要。
+///
+/// 仅消费焦点项贡献与共享视图计数，确保多窗格切换焦点时状态栏即时反映新焦点项，
+/// 同时消除中文环境下的中英混排。
+#[must_use]
+pub fn summarize_status_bar_localized(
+    snapshot: &ChromeSnapshot,
+    strings: &I18nStrings,
+) -> StatusBarDisplaySummary {
+    let contrib = &snapshot.status_bar;
+    let chinese = is_chinese_strings(strings);
+    let cursor_text = match (contrib.cursor_line, contrib.cursor_column) {
+        (Some(line), Some(col)) if chinese => {
+            Some(SharedString::from(format!("行 {line}, 列 {col}")))
+        }
+        (Some(line), None) if chinese => Some(SharedString::from(format!("行 {line}"))),
+        (Some(line), Some(col)) => Some(SharedString::from(format!("Ln {line}, Col {col}"))),
+        (Some(line), None) => Some(SharedString::from(format!("Ln {line}"))),
+        _ => None,
+    };
+    let word_count_text = contrib.word_count.map(|total| {
+        if chinese {
+            let suffix = &strings.status_bar_word_count_suffix;
+            match contrib.selection_chars {
+                Some(selected) if selected > 0 => {
+                    SharedString::from(format!("{selected}/{total} {suffix}"))
+                }
+                _ => SharedString::from(format!("{total} {suffix}")),
+            }
+        } else {
+            match contrib.selection_chars {
+                Some(selected) if selected > 0 => {
+                    SharedString::from(format!("{selected}/{total} chars"))
+                }
+                _ => SharedString::from(format!("{total} chars")),
+            }
+        }
+    });
+    let shared_views_label = (snapshot.shared_views_for_focused_document > 1).then(|| {
+        let count = snapshot.shared_views_for_focused_document.to_string();
+        if chinese {
+            let views = strings
+                .status_bar_shared_views_template
+                .replace("{count}", &count);
+            SharedString::from(format!("{} · {views}", strings.status_bar_shared_document))
+        } else {
+            SharedString::from(format!("Shared · {count} views"))
+        }
+    });
+    let read_only = contrib.read_only || snapshot.capabilities.read_only_forced;
+    let mode_label = contrib
+        .mode_label
+        .as_ref()
+        .map(|raw| localize_mode_label(raw.as_ref(), strings));
+
+    StatusBarDisplaySummary {
+        mode_label,
+        mode_picker_enabled: snapshot.capabilities.supports_view_modes,
+        encoding_label: contrib.encoding_label.clone(),
+        line_ending_label: contrib.line_ending_label.clone(),
+        line_ending_picker_enabled: snapshot.capabilities.editable && !read_only,
+        cursor_text,
+        word_count_text,
+        shared_views_label,
+        read_only,
+        notice: snapshot.notice.clone(),
+        custom_segment_labels: contrib
+            .custom_segments
+            .iter()
+            .map(|seg| seg.label.clone())
+            .collect(),
+    }
+}
+
+/// 根据焦点窗格格式与能力构造模式切换 `StatusPickerOverlay` 载荷（默认英文）。
 #[must_use]
 pub fn build_view_mode_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPickerOverlay {
+    build_view_mode_picker_overlay_localized(snapshot, &I18nStrings::en_us())
+}
+
+/// 根据焦点窗格格式、能力与 `I18nStrings` 构造本地化模式切换 `StatusPickerOverlay` 载荷。
+#[must_use]
+pub fn build_view_mode_picker_overlay_localized(
+    snapshot: &ChromeSnapshot,
+    strings: &I18nStrings,
+) -> StatusPickerOverlay {
     let options = if !snapshot.capabilities.supports_view_modes {
         Vec::new()
     } else {
         match snapshot.format_id {
             Some(FormatId::SVG) => vec![
-                mode_option("mode-source", "Source", "source"),
-                mode_option("mode-split", "Split", "split"),
-                mode_option("mode-preview", "Preview", "preview"),
+                mode_option(
+                    "mode-source",
+                    strings.status_bar_mode_source.clone(),
+                    "source",
+                ),
+                mode_option(
+                    "mode-preview",
+                    strings.status_bar_mode_preview.clone(),
+                    "preview",
+                ),
             ],
             Some(FormatId::JSON | FormatId::JSON_LINES | FormatId::CSV | FormatId::TSV) => vec![
-                mode_option("mode-source", "Source", "source"),
-                mode_option("mode-structure", "Structured View", "structure"),
-                mode_option("mode-split", "Split", "split"),
+                mode_option(
+                    "mode-source",
+                    strings.status_bar_mode_source.clone(),
+                    "source",
+                ),
+                mode_option(
+                    "mode-structure",
+                    strings.document_sidebar_structure.clone(),
+                    "structure",
+                ),
+                mode_option("mode-split", strings.status_bar_mode_split.clone(), "split"),
             ],
             _ => vec![
-                mode_option("mode-live", "Live", "live"),
-                mode_option("mode-source", "Source", "source"),
-                mode_option("mode-split", "Split", "split"),
-                mode_option("mode-preview", "Preview", "preview"),
+                mode_option(
+                    "mode-live",
+                    strings.status_bar_mode_rendered.clone(),
+                    "live",
+                ),
+                mode_option(
+                    "mode-source",
+                    strings.status_bar_mode_source.clone(),
+                    "source",
+                ),
+                mode_option("mode-split", strings.status_bar_mode_split.clone(), "split"),
+                mode_option(
+                    "mode-preview",
+                    strings.status_bar_mode_preview.clone(),
+                    "preview",
+                ),
             ],
         }
     };
@@ -204,12 +318,21 @@ pub fn build_view_mode_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPicker
 /// 根据焦点窗格可编辑能力构造行尾归一化 `StatusPickerOverlay` 载荷。
 #[must_use]
 pub fn build_line_ending_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPickerOverlay {
+    build_line_ending_picker_overlay_localized(snapshot, &I18nStrings::en_us())
+}
+
+/// 根据焦点窗格可编辑能力与 `I18nStrings` 构造行尾归一化 `StatusPickerOverlay` 载荷。
+#[must_use]
+pub fn build_line_ending_picker_overlay_localized(
+    snapshot: &ChromeSnapshot,
+    strings: &I18nStrings,
+) -> StatusPickerOverlay {
     let read_only = snapshot.status_bar.read_only || snapshot.capabilities.read_only_forced;
     let disabled = !snapshot.capabilities.editable || read_only;
     let options = vec![
         OverlayMenuEntry {
             id: "line-ending-lf".into(),
-            label: "LF (Unix)".into(),
+            label: format!("{} (Unix)", strings.menu_line_ending_lf).into(),
             shortcut: None,
             disabled,
             danger: false,
@@ -217,7 +340,7 @@ pub fn build_line_ending_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPick
         },
         OverlayMenuEntry {
             id: "line-ending-crlf".into(),
-            label: "CRLF (Windows)".into(),
+            label: format!("{} (Windows)", strings.menu_line_ending_crlf).into(),
             shortcut: None,
             disabled,
             danger: false,
@@ -225,7 +348,7 @@ pub fn build_line_ending_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPick
         },
         OverlayMenuEntry {
             id: "line-ending-cr".into(),
-            label: "CR (Legacy)".into(),
+            label: format!("{} (Legacy)", strings.menu_line_ending_cr).into(),
             shortcut: None,
             disabled,
             danger: false,
@@ -245,7 +368,8 @@ pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workben
     if !snapshot.capabilities.supports_view_modes {
         return false;
     }
-    let picker = build_view_mode_picker_overlay(&snapshot);
+    let strings = current_i18n(cx);
+    let picker = build_view_mode_picker_overlay_localized(&snapshot, &strings);
     workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx)
 }
 
@@ -256,11 +380,12 @@ pub fn open_line_ending_picker(workbench: &mut Workbench, cx: &mut Context<Workb
     if !snapshot.capabilities.editable || read_only {
         return false;
     }
-    let picker = build_line_ending_picker_overlay(&snapshot);
+    let strings = current_i18n(cx);
+    let picker = build_line_ending_picker_overlay_localized(&snapshot, &strings);
     workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx)
 }
 
-fn mode_option(id: &'static str, label: &'static str, mode: &str) -> OverlayMenuEntry {
+fn mode_option(id: &'static str, label: String, mode: &str) -> OverlayMenuEntry {
     OverlayMenuEntry {
         id: id.into(),
         label: label.into(),

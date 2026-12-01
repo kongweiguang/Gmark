@@ -384,3 +384,72 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
         &[DocumentCommand::Find]
     );
 }
+
+#[gpui::test]
+fn zh_cn_chrome_localizes_menus_status_bar_and_uses_noun_title_for_outline(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    cx.update(|cx| {
+        gmark_ui::i18n::I18nManager::init_with_language_id(cx, "zh-CN");
+    });
+
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual_cx.update(|_window, cx| {
+        let strings = cx.global::<gmark_ui::i18n::I18nManager>().strings_arc();
+        assert_eq!(strings.workspace_tab_outline, "大纲");
+        assert_ne!(
+            strings.workspace_tab_outline, strings.menu_toggle_document_sidebar,
+            "outline sidebar title must use noun copy ('大纲'), never toggle action verb"
+        );
+
+        let menu_bar = cx.new(|cx| MenuBarView::new(workbench.downgrade(), cx));
+        let top_labels: Vec<String> = menu_bar
+            .read(cx)
+            .menus()
+            .iter()
+            .map(|menu| menu.label.to_string())
+            .collect();
+        assert_eq!(top_labels, vec!["文件", "编辑", "视图", "帮助"]);
+
+        let snapshot = gmark_workbench::ChromeSnapshot {
+            format_id: Some(FormatId::SVG),
+            capabilities: DocumentCapabilities {
+                supports_view_modes: true,
+                ..DocumentCapabilities::read_only_media()
+            },
+            status_bar: gmark_workbench::StatusBarContribution {
+                mode_label: Some("SVG Preview".into()),
+                cursor_line: Some(3),
+                cursor_column: Some(7),
+                word_count: Some(42),
+                ..gmark_workbench::StatusBarContribution::default()
+            },
+            shared_views_for_focused_document: 2,
+            ..gmark_workbench::ChromeSnapshot::default()
+        };
+
+        let summary = gmark_workbench::chrome::summarize_status_bar_localized(&snapshot, &strings);
+        assert_eq!(
+            summary.mode_label.as_ref().map(AsRef::as_ref),
+            Some("SVG 预览")
+        );
+        assert_eq!(
+            summary.cursor_text.as_ref().map(AsRef::as_ref),
+            Some("行 3, 列 7")
+        );
+        assert_eq!(
+            summary.word_count_text.as_ref().map(AsRef::as_ref),
+            Some("42 个字符")
+        );
+        assert_eq!(
+            summary.shared_views_label.as_ref().map(AsRef::as_ref),
+            Some("共享文档 · 2 个视图")
+        );
+
+        let picker =
+            gmark_workbench::chrome::build_view_mode_picker_overlay_localized(&snapshot, &strings);
+        let picker_labels: Vec<&str> = picker.options.iter().map(|o| o.label.as_ref()).collect();
+        assert_eq!(picker_labels, vec!["源码", "预览"]);
+    });
+}

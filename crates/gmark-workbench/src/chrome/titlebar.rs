@@ -18,6 +18,7 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::ChromeSnapshot;
+use crate::i18n::{current_i18n, is_chinese_strings};
 
 const SEARCH_ICON: &str = "icon/ui/search.svg";
 const COMMAND_ICON: &str = "icon/ui/code.svg";
@@ -120,8 +121,11 @@ pub fn render_titlebar(
 
     let theme = cx.global::<ThemeManager>().current_arc();
     let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+    let strings = current_i18n(cx);
+    let chinese = is_chinese_strings(&strings);
     let style = titlebar_surface_style(&theme, visual_prefs);
     let caption = format_titlebar_caption(snapshot, config.app_name.as_ref());
+    let caption_tooltip = caption.clone();
     let format_badge = snapshot
         .format_id
         .map(|format| SharedString::from(format.as_str().to_ascii_uppercase()));
@@ -130,6 +134,7 @@ pub fn render_titlebar(
         .id("wb-titlebar-left")
         .debug_selector(|| "wb-titlebar-left".to_owned())
         .h_full()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -146,10 +151,15 @@ pub fn render_titlebar(
         .justify_center()
         .gap(px(8.0))
         .overflow_hidden()
+        .tooltip(move |_window, cx| ui_tooltip(caption_tooltip.clone(), cx))
         .child(
             div()
+                .flex_1()
                 .min_w(px(0.0))
-                .truncate()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .text_center()
                 .text_size(px(theme.dimensions.menu_text_size))
                 .font_weight(theme.typography.dialog_button_weight.to_font_weight())
                 .text_color(style.text_primary)
@@ -178,7 +188,7 @@ pub fn render_titlebar(
         right_actions.push(render_titlebar_icon_button(
             "wb-titlebar-quick-open",
             SEARCH_ICON,
-            "Quick Open (Ctrl+P)",
+            SharedString::from(format!("{} (Ctrl+P)", strings.quick_open_title)),
             false,
             cb,
             style,
@@ -188,7 +198,7 @@ pub fn render_titlebar(
         right_actions.push(render_titlebar_icon_button(
             "wb-titlebar-command-palette",
             COMMAND_ICON,
-            "Command Palette (Ctrl+Shift+P)",
+            SharedString::from(format!("{} (Ctrl+Shift+P)", strings.command_palette_title)),
             false,
             cb,
             style,
@@ -198,7 +208,7 @@ pub fn render_titlebar(
         right_actions.push(render_titlebar_icon_button(
             "wb-titlebar-doc-sidebar",
             SIDEBAR_ICON,
-            "Toggle Document Sidebar",
+            SharedString::from(strings.menu_toggle_document_sidebar.clone()),
             false,
             cb,
             style,
@@ -208,7 +218,7 @@ pub fn render_titlebar(
         right_actions.push(render_titlebar_icon_button(
             "wb-titlebar-updates",
             UPDATE_ICON,
-            "Check for Updates",
+            SharedString::from(strings.menu_check_updates.clone()),
             config.update_available_badge,
             cb,
             style,
@@ -219,7 +229,7 @@ pub fn render_titlebar(
             right_actions.push(render_window_text_control(
                 "wb-titlebar-min",
                 "—",
-                "Minimize",
+                SharedString::from(if chinese { "最小化" } else { "Minimize" }),
                 false,
                 cb,
                 style,
@@ -229,7 +239,7 @@ pub fn render_titlebar(
             right_actions.push(render_window_text_control(
                 "wb-titlebar-max",
                 "□",
-                "Maximize",
+                SharedString::from(if chinese { "最大化" } else { "Maximize" }),
                 false,
                 cb,
                 style,
@@ -239,7 +249,7 @@ pub fn render_titlebar(
             right_actions.push(render_titlebar_icon_button(
                 "wb-titlebar-close",
                 CLOSE_ICON,
-                "Close Window",
+                SharedString::from(strings.menu_close_window.clone()),
                 false,
                 cb,
                 TitleBarSurfaceStyle {
@@ -271,6 +281,7 @@ pub fn render_titlebar(
                     .id("wb-titlebar-right")
                     .debug_selector(|| "wb-titlebar-right".to_owned())
                     .h_full()
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .gap(px(4.0))
@@ -283,7 +294,7 @@ pub fn render_titlebar(
 fn render_titlebar_icon_button(
     id: &'static str,
     icon_path: &'static str,
-    tooltip: &'static str,
+    tooltip: SharedString,
     accented: bool,
     on_click: TitleBarCallback,
     style: TitleBarSurfaceStyle,
@@ -299,7 +310,7 @@ fn render_titlebar_icon_button(
         .rounded(px(5.0))
         .cursor_pointer()
         .hover(move |s| s.bg(style.hover_bg))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip, cx))
+        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
         .child(svg().path(icon_path).size(px(14.0)).text_color(icon_color))
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
@@ -308,7 +319,7 @@ fn render_titlebar_icon_button(
 fn render_window_text_control(
     id: &'static str,
     glyph: &'static str,
-    tooltip: &'static str,
+    tooltip: SharedString,
     danger: bool,
     on_click: TitleBarCallback,
     style: TitleBarSurfaceStyle,
@@ -329,7 +340,7 @@ fn render_window_text_control(
         .rounded(px(4.0))
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip, cx))
+        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
         .text_size(px(12.0))
         .text_color(style.text_secondary)
         .child(glyph)

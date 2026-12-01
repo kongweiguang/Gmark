@@ -18,6 +18,7 @@ use gpui::{
     Subscription, Task, WeakEntity, prelude::*,
 };
 
+use crate::i18n::current_i18n;
 use crate::workbench::Workbench;
 
 use super::file_ops::{
@@ -181,11 +182,14 @@ impl Focusable for WorkspaceSidebarView {
 impl WorkspaceSidebarView {
     /// 创建默认工作区侧栏视图，过滤与搜索框均由 `gmark-ui::text::TextInput` 承载。
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let strings = current_i18n(cx);
+        let filter_placeholder: gpui::SharedString = strings.quick_open_prompt.clone().into();
+        let search_placeholder: gpui::SharedString = strings.workspace_search_prompt.clone().into();
         let filter_input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Filter files...".into(),
+                    placeholder: filter_placeholder,
                     ..TextInputOptions::default()
                 },
             )
@@ -194,7 +198,7 @@ impl WorkspaceSidebarView {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Search workspace...".into(),
+                    placeholder: search_placeholder,
                     ..TextInputOptions::default()
                 },
             )

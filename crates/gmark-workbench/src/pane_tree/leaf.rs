@@ -124,6 +124,16 @@ impl PaneLeafState {
         }
     }
 
+    /// 原地替换指定标签持有的 `AnyPaneItem`，保留原 `TabId`、顺序、固定标记与活动状态。
+    pub(super) fn replace_tab_item(
+        &mut self,
+        tab_id: TabId,
+        item: AnyPaneItem,
+    ) -> Option<AnyPaneItem> {
+        let entry = self.tab_mut(tab_id)?;
+        Some(std::mem::replace(&mut entry.item, item))
+    }
+
     pub(super) fn remove_tab(&mut self, tab_id: TabId) -> Option<PaneTabEntry> {
         let index = self.tabs.iter().position(|entry| entry.tab_id == tab_id)?;
         let removed_active = self.active_tab == Some(tab_id);

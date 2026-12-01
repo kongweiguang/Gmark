@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! 自绘菜单栏的数据模型与默认顶层菜单定义。
+//! 自绘菜单栏的数据模型与默认顶层菜单定义（统一消费 `I18nStrings`）。
 
+use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
 
 use crate::chrome::command_palette_catalog::{
@@ -23,7 +24,7 @@ pub enum MenuBarItem {
     Separator,
 }
 
-/// 一级菜单定义（如 File / Edit / View / Help）。
+/// 一级菜单定义（如 File / Edit / View / Help 或 文件 / 编辑 / 视图 / 帮助）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TopLevelMenu {
     pub id: SharedString,
@@ -31,17 +32,23 @@ pub struct TopLevelMenu {
     pub items: Vec<MenuBarItem>,
 }
 
-/// 构造默认应用自绘菜单定义（File / Edit / View / Help）。
+/// 使用默认英文文案构造应用自绘菜单定义（File / Edit / View / Help）。
 #[must_use]
 pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
+    default_top_level_menus_localized(&I18nStrings::en_us())
+}
+
+/// 按当前 `I18nStrings` 构造本地化应用自绘菜单定义，消除中文环境下的中英混排。
+#[must_use]
+pub fn default_top_level_menus_localized(strings: &I18nStrings) -> Vec<TopLevelMenu> {
     vec![
         TopLevelMenu {
             id: "menu.file".into(),
-            label: "File".into(),
+            label: strings.menu_file.clone().into(),
             items: vec![
                 menu_shell_item(
                     "menu.file.quick_open",
-                    "Quick Open...",
+                    strings.quick_open_title.clone(),
                     Some("Ctrl+P"),
                     CommandCapabilityRequirement::Always,
                     ShellChromeAction::OpenQuickOpen,
@@ -49,14 +56,14 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
                 MenuBarItem::Separator,
                 menu_doc_item(
                     "menu.file.save",
-                    "Save",
+                    strings.menu_save.clone(),
                     Some("Ctrl+S"),
                     CommandCapabilityRequirement::Saveable,
                     DocumentCommand::Save,
                 ),
                 menu_doc_item(
                     "menu.file.save_as",
-                    "Save As...",
+                    strings.menu_save_as.clone(),
                     Some("Ctrl+Shift+S"),
                     CommandCapabilityRequirement::Saveable,
                     DocumentCommand::SaveAs,
@@ -64,14 +71,14 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
                 MenuBarItem::Separator,
                 menu_doc_item(
                     "menu.file.export_html",
-                    "Export HTML",
+                    format!("{} {}", strings.menu_export, strings.menu_export_html),
                     None,
                     CommandCapabilityRequirement::Exportable,
                     DocumentCommand::ExportHtml,
                 ),
                 menu_doc_item(
                     "menu.file.export_pdf",
-                    "Export PDF",
+                    format!("{} {}", strings.menu_export, strings.menu_export_pdf),
                     None,
                     CommandCapabilityRequirement::Exportable,
                     DocumentCommand::ExportPdf,
@@ -80,18 +87,18 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
         },
         TopLevelMenu {
             id: "menu.edit".into(),
-            label: "Edit".into(),
+            label: strings.menu_edit.clone().into(),
             items: vec![
                 menu_doc_item(
                     "menu.edit.undo",
-                    "Undo",
+                    strings.preferences_shortcut_undo.clone(),
                     Some("Ctrl+Z"),
                     CommandCapabilityRequirement::Editable,
                     DocumentCommand::Undo,
                 ),
                 menu_doc_item(
                     "menu.edit.redo",
-                    "Redo",
+                    strings.preferences_shortcut_redo.clone(),
                     Some("Ctrl+Y"),
                     CommandCapabilityRequirement::Editable,
                     DocumentCommand::Redo,
@@ -99,21 +106,21 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
                 MenuBarItem::Separator,
                 menu_doc_item(
                     "menu.edit.find",
-                    "Find",
+                    strings.preferences_shortcut_find_in_document.clone(),
                     Some("Ctrl+F"),
                     CommandCapabilityRequirement::Searchable,
                     DocumentCommand::Find,
                 ),
                 menu_doc_item(
                     "menu.edit.replace",
-                    "Replace",
+                    strings.preferences_shortcut_replace_in_document.clone(),
                     Some("Ctrl+H"),
                     CommandCapabilityRequirement::Replaceable,
                     DocumentCommand::Replace,
                 ),
                 menu_doc_item(
                     "menu.edit.format",
-                    "Format Document",
+                    strings.menu_format.clone(),
                     None,
                     CommandCapabilityRequirement::SupportsFormatting,
                     DocumentCommand::FormatDocument,
@@ -122,18 +129,18 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
         },
         TopLevelMenu {
             id: "menu.view".into(),
-            label: "View".into(),
+            label: strings.menu_view.clone().into(),
             items: vec![
                 menu_doc_item(
                     "menu.view.toggle_mode",
-                    "Toggle View Mode",
+                    strings.preferences_shortcut_toggle_view_mode.clone(),
                     Some("Ctrl+/"),
                     CommandCapabilityRequirement::SupportsViewModes,
                     DocumentCommand::ToggleViewMode,
                 ),
                 menu_doc_item(
                     "menu.view.outline",
-                    "Document Outline",
+                    strings.workspace_tab_outline.clone(),
                     None,
                     CommandCapabilityRequirement::Outline,
                     DocumentCommand::ShowDocumentOutline,
@@ -141,14 +148,14 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
                 MenuBarItem::Separator,
                 menu_shell_item(
                     "menu.view.split_right",
-                    "Split Right",
+                    strings.preferences_shortcut_split_right.clone(),
                     None,
                     CommandCapabilityRequirement::CanSplitSameDocument,
                     ShellChromeAction::SplitRight,
                 ),
                 menu_shell_item(
                     "menu.view.balance",
-                    "Balance Panes",
+                    strings.preferences_shortcut_balance_panes.clone(),
                     None,
                     CommandCapabilityRequirement::Always,
                     ShellChromeAction::BalancePanes,
@@ -157,10 +164,10 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
         },
         TopLevelMenu {
             id: "menu.help".into(),
-            label: "Help".into(),
+            label: strings.menu_help.clone().into(),
             items: vec![menu_shell_item(
                 "menu.help.updates",
-                "Check for Updates...",
+                strings.menu_check_updates.clone(),
                 None,
                 CommandCapabilityRequirement::Always,
                 ShellChromeAction::CheckUpdates,
@@ -171,7 +178,7 @@ pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
 
 fn menu_doc_item(
     id: &'static str,
-    label: &'static str,
+    label: String,
     shortcut: Option<&'static str>,
     requirement: CommandCapabilityRequirement,
     command: DocumentCommand,
@@ -188,7 +195,7 @@ fn menu_doc_item(
 
 fn menu_shell_item(
     id: &'static str,
-    label: &'static str,
+    label: String,
     shortcut: Option<&'static str>,
     requirement: CommandCapabilityRequirement,
     action: ShellChromeAction,

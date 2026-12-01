@@ -41,7 +41,7 @@ pub use command_palette_catalog::{
 };
 pub use menu_bar::{
     MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, TopLevelMenu,
-    default_top_level_menus, menu_bar_surface_style,
+    default_top_level_menus, default_top_level_menus_localized, menu_bar_surface_style,
 };
 pub use quick_open::{
     QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,
@@ -50,9 +50,11 @@ pub use quick_open::{
 pub use slot::StandardChromeSlot;
 pub use status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarDisplaySummary,
-    StatusBarSurfaceStyle, build_line_ending_picker_overlay, build_view_mode_picker_overlay,
-    open_line_ending_picker, open_view_mode_picker, render_status_bar, status_bar_surface_style,
-    summarize_status_bar,
+    StatusBarSurfaceStyle, build_line_ending_picker_overlay,
+    build_line_ending_picker_overlay_localized, build_view_mode_picker_overlay,
+    build_view_mode_picker_overlay_localized, open_line_ending_picker, open_view_mode_picker,
+    render_status_bar, status_bar_surface_style, summarize_status_bar,
+    summarize_status_bar_localized,
 };
 pub use titlebar::{
     TitleBarCallback, TitleBarCallbacks, TitleBarConfig, TitleBarSurfaceStyle,

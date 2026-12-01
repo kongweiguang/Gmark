@@ -12,11 +12,14 @@ use std::path::Path;
 
 use gmark_ui::{
     actions::DismissTransientUi,
+    controls::ui_tooltip,
     text::text_input_host,
     theme::{SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
+
+use crate::i18n::current_i18n;
 
 use super::paths::{paths_match, stable_node_hash};
 use super::render_dialogs::{
@@ -144,12 +147,14 @@ impl WorkspaceSidebarView {
     fn render_header(&self, theme: &Theme, border_color: Hsla, cx: &Context<Self>) -> AnyElement {
         let wb = &theme.colors.workbench;
         let t = &theme.typography;
+        let strings = current_i18n(cx);
+        let refresh_tooltip: SharedString = strings.workspace_refresh.clone().into();
         let transparent = wb.control_surface.opacity(0.0);
         let files_active = self.active_tab == WorkspaceSidebarTab::Files;
         let search_active = self.active_tab == WorkspaceSidebarTab::Search;
 
         let tab_button = |id: &'static str,
-                          label: &'static str,
+                          label: SharedString,
                           icon: &'static str,
                           active: bool,
                           target: WorkspaceSidebarTab| {
@@ -196,14 +201,14 @@ impl WorkspaceSidebarView {
                     .gap(px(4.0))
                     .child(tab_button(
                         "wb-workspace-tab-files",
-                        "Files",
+                        strings.workspace_tab_files.clone().into(),
                         FILES_TAB_ICON,
                         files_active,
                         WorkspaceSidebarTab::Files,
                     ))
                     .child(tab_button(
                         "wb-workspace-tab-search",
-                        "Search",
+                        strings.workspace_tab_search.clone().into(),
                         SEARCH_TAB_ICON,
                         search_active,
                         WorkspaceSidebarTab::Search,
@@ -220,6 +225,7 @@ impl WorkspaceSidebarView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|s| s.bg(wb.control_hover))
+                    .tooltip(move |_window, cx| ui_tooltip(refresh_tooltip.clone(), cx))
                     .child(svg().path(REFRESH_ICON).size(px(14.0)).text_color(wb.icon))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(root) = this.root.clone() {
@@ -233,6 +239,7 @@ impl WorkspaceSidebarView {
     fn render_files_body(&self, theme: &Theme, content_bg: Hsla, cx: &Context<Self>) -> AnyElement {
         let wb = &theme.colors.workbench;
         let t = &theme.typography;
+        let strings = current_i18n(cx);
         let rows = self.visible_rows(cx);
 
         let tree_content: AnyElement = match &self.scan_state {
@@ -247,7 +254,7 @@ impl WorkspaceSidebarView {
                 render_status_message(
                     "wb-workspace-scanning",
                     REFRESH_ICON,
-                    "Scanning workspace...",
+                    &strings.workspace_scanning_files,
                     wb.text_secondary,
                     t.text_size,
                 )
@@ -255,14 +262,14 @@ impl WorkspaceSidebarView {
             _ if self.root.is_none() => render_status_message(
                 "wb-workspace-no-folder",
                 FOLDER_ICON,
-                "No workspace folder open",
+                &strings.workspace_no_file_title,
                 wb.text_tertiary,
                 t.text_size,
             ),
             _ if rows.is_empty() => render_status_message(
                 "wb-workspace-empty",
                 FILES_TAB_ICON,
-                "No matching files",
+                &strings.workspace_empty_files,
                 wb.text_tertiary,
                 t.text_size,
             ),

@@ -6,24 +6,37 @@
 //! - 复用 `gmark_ui::controls::tabs` 的活动 Tab 连续表面、下沿凹圆肩与相邻非活动 Tab 分隔线；
 //! - 单叶子与多叶子均使用同一固定高度标签栏，绝不在 Tab 栏与正文之间增加常驻条；
 //! - 活动 Tab 表面采用 `workbench.editor_surface` 直接接到正文且绝不向正文下探；
-//! - 焦点窗格不通过改变盒尺寸的整窗格描边表达。
+//! - 焦点窗格不通过改变盒尺寸的整窗格描边表达；
+//! - 标签标题显式声明 `.overflow_hidden().text_ellipsis().whitespace_nowrap()` 并给予确定宽度，
+//!   避免 GPUI 在 `MaxContent` 首轮缓存后于字母中间硬截断而丢失省略号。
 
 use std::rc::Rc;
 
 use gmark_ui::{
-    controls::tabs::{
-        TERMINAL_INACTIVE_TAB_SEPARATOR_HEIGHT, TERMINAL_TAB_SHOULDER_RADIUS, TabItem,
-        TabStripStyle, Tabs, should_render_inactive_tab_separator, tab_strip_style,
+    controls::{
+        tabs::{
+            TERMINAL_INACTIVE_TAB_SEPARATOR_HEIGHT, TERMINAL_TAB_SHOULDER_RADIUS, TabStripStyle,
+            should_render_inactive_tab_separator, tab_strip_style, terminal_inactive_tab_separator,
+            terminal_tab_shoulder_cutout,
+        },
+        ui_tooltip,
     },
     theme::ThemeManager,
     visual_preferences::VisualPreferencesManager,
 };
-use gpui::*;
+use gpui::{prelude::FluentBuilder, *};
 
+use crate::i18n::current_i18n;
 use crate::pane_tree::{PaneId, PaneLeafState, TabId};
 
 /// 统一的窗格标签栏固定高度（单叶子与多叶子完全一致，杜绝布局跳变）。
 pub const WORKBENCH_TAB_STRIP_HEIGHT: f32 = 36.0;
+
+const TAB_MIN_WIDTH: f32 = 96.0;
+const TAB_MAX_WIDTH: f32 = 220.0;
+const TAB_CLOSE_ICON: &str = "icon/ui/close.svg";
+const TAB_NEW_ICON: &str = "icon/ui/plus.svg";
+const TAB_SPLIT_ICON: &str = "icon/ui/split.svg";
 
 /// 供布局不变量与视觉断言消费的标签栏几何摘要。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,65 +106,229 @@ pub fn render_pane_tab_strip(
 ) -> impl IntoElement {
     let theme = cx.global::<ThemeManager>().current_arc();
     let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+    let strings = current_i18n(cx);
     let style = tab_strip_style(&theme, visual_prefs);
     let active_index = leaf.active_index().unwrap_or(0);
+    let inactive_height = (WORKBENCH_TAB_STRIP_HEIGHT - 6.0).max(24.0);
+    let text_size = theme.typography.text_size * 0.88;
     let strip_id = SharedString::from(format!("wb-pane-tabs-{}", pane_id.as_uuid()));
 
-    let mut tabs = Tabs::new(strip_id, active_index).height(WORKBENCH_TAB_STRIP_HEIGHT);
-
-    for entry in leaf.tabs() {
+    let tabs = leaf.tabs().iter().enumerate().map(|(index, entry)| {
         let tab_id = entry.tab_id;
         let title = entry.item.title(cx);
+        let tooltip_title = title.clone();
         let dirty = entry.item.is_dirty(cx);
         let icon = entry.item.icon_path(cx);
+        let active = index == active_index;
+        let show_separator = should_render_inactive_tab_separator(index, active_index);
+        let leading_color = if entry.pinned {
+            style.accent
+        } else {
+            style.icon
+        };
+        let tab_width = estimate_tab_width(title.as_ref(), icon.is_some(), dirty, text_size);
         let on_select = callbacks.on_select_tab.clone();
         let on_close = callbacks.on_close_tab.clone();
 
-        let mut item = TabItem::new(
-            SharedString::from(format!("wb-tab-{}", tab_id.as_uuid())),
-            title,
-        )
-        .dirty(dirty)
-        .pinned(entry.pinned)
-        .on_select(move |_, window, cx| on_select(pane_id, tab_id, window, cx))
-        .on_close(move |_, window, cx| on_close(pane_id, tab_id, window, cx));
+        div()
+            .id(SharedString::from(format!("wb-tab-{}", tab_id.as_uuid())))
+            .debug_selector(move || format!("ui-tab-{index}"))
+            .w(px(tab_width))
+            .min_w(px(TAB_MIN_WIDTH))
+            .max_w(px(TAB_MAX_WIDTH))
+            .flex_shrink_0()
+            .h(px(inactive_height))
+            .when(active, |this| this.h_full())
+            .mx(px(2.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .gap(px(7.0))
+            .relative()
+            .cursor_pointer()
+            .tooltip(move |_window, cx| ui_tooltip(tooltip_title.clone(), cx))
+            .bg(if active {
+                style.active_surface
+            } else {
+                style.strip_background
+            })
+            .when(show_separator, |this| {
+                this.child(terminal_inactive_tab_separator(
+                    style.separator,
+                    -2.0,
+                    inactive_height,
+                    format!("ui-tab-inactive-separator-{index}"),
+                ))
+            })
+            .when(active, |this| {
+                this.rounded_t(px(TERMINAL_TAB_SHOULDER_RADIUS))
+                    .child(terminal_tab_shoulder_cutout(
+                        style.active_surface,
+                        style.strip_background,
+                        true,
+                        format!("ui-tab-active-shoulder-left-{index}"),
+                    ))
+                    .child(terminal_tab_shoulder_cutout(
+                        style.active_surface,
+                        style.strip_background,
+                        false,
+                        format!("ui-tab-active-shoulder-right-{index}"),
+                    ))
+            })
+            .hover(move |s| {
+                s.bg(if active {
+                    style.active_surface
+                } else {
+                    style.inactive_hover
+                })
+            })
+            .when_some(icon, |this, path| {
+                this.child(
+                    div()
+                        .size(px(16.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(svg().path(path).size(px(13.0)).text_color(leading_color)),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(px(text_size))
+                    .text_color(if active {
+                        style.active_text
+                    } else {
+                        style.inactive_text
+                    })
+                    .child(title),
+            )
+            .when(dirty, |this| {
+                this.child(
+                    div()
+                        .size(px(6.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(style.accent),
+                )
+            })
+            .child(
+                div()
+                    .id(("ui-tab-close", index))
+                    .size(px(18.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .hover(move |s| s.bg(style.inactive_hover))
+                    .cursor_pointer()
+                    .child(
+                        svg()
+                            .path(TAB_CLOSE_ICON)
+                            .size(px(13.0))
+                            .text_color(style.icon),
+                    )
+                    .on_click(move |_, window, cx| {
+                        on_close(pane_id, tab_id, window, cx);
+                        cx.stop_propagation();
+                    }),
+            )
+            .on_click(move |_, window, cx| on_select(pane_id, tab_id, window, cx))
+    });
 
-        if let Some(icon_path) = icon {
-            item = item.icon(icon_path);
-        }
-        tabs = tabs.item(item);
-    }
-
+    let mut trailing: Vec<AnyElement> = Vec::new();
     if let Some(on_new_tab) = callbacks.on_new_tab {
-        tabs = tabs.trailing(render_strip_icon_button(
+        trailing.push(render_strip_icon_button(
             format!("wb-pane-new-tab-{}", pane_id.as_uuid()),
-            "icon/ui/plus.svg",
+            TAB_NEW_ICON,
+            SharedString::from(strings.menu_new_tab.clone()),
             &style,
             is_focused_pane,
             move |_, window, cx| on_new_tab(pane_id, window, cx),
         ));
     }
-
     if let Some(on_split_right) = callbacks.on_split_right {
-        tabs = tabs.trailing(render_strip_icon_button(
+        trailing.push(render_strip_icon_button(
             format!("wb-pane-split-right-{}", pane_id.as_uuid()),
-            "icon/ui/split-horizontal.svg",
+            TAB_SPLIT_ICON,
+            SharedString::from(strings.preferences_shortcut_split_right.clone()),
             &style,
             is_focused_pane,
             move |_, window, cx| on_split_right(pane_id, window, cx),
         ));
     }
 
-    tabs
+    div()
+        .id(strip_id)
+        .w_full()
+        .h(px(WORKBENCH_TAB_STRIP_HEIGHT))
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .bg(style.strip_background)
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "ui-tabs-scroll-{}",
+                    pane_id.as_uuid()
+                )))
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .flex()
+                .items_end()
+                .overflow_x_scroll()
+                .children(tabs),
+        )
+        .when(!trailing.is_empty(), |this| {
+            this.child(
+                div()
+                    .h_full()
+                    .px(px(4.0))
+                    .gap(px(2.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .bg(style.strip_background)
+                    .border_l(px(theme.dimensions.dialog_border_width))
+                    .border_color(style.strip_material.border)
+                    .children(trailing),
+            )
+        })
+}
+
+/// 为标签估算确定宽度并钳制到 `[TAB_MIN_WIDTH, TAB_MAX_WIDTH]`，
+/// 使 GPUI 在首轮布局即获得明确可用宽度以触发像素级省略号截断。
+fn estimate_tab_width(title: &str, has_icon: bool, dirty: bool, text_size: f32) -> f32 {
+    let char_width = title
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii() {
+                text_size * 0.62
+            } else {
+                text_size * 1.05
+            }
+        })
+        .sum::<f32>();
+    let chrome_width =
+        20.0 + if has_icon { 23.0 } else { 0.0 } + if dirty { 13.0 } else { 0.0 } + 25.0 + 8.0;
+    (char_width + chrome_width).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
 }
 
 fn render_strip_icon_button(
     id: String,
     icon_path: &'static str,
+    tooltip: SharedString,
     style: &TabStripStyle,
     emphasized: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> AnyElement {
     let icon_color = if emphasized {
         style.active_text
     } else {
@@ -167,6 +344,8 @@ fn render_strip_icon_button(
         .justify_center()
         .cursor_pointer()
         .hover(move |this| this.bg(hover_bg))
+        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
         .child(svg().path(icon_path).size(px(14.0)).text_color(icon_color))
         .on_click(on_click)
+        .into_any_element()
 }

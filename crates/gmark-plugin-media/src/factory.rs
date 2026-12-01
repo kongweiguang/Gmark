@@ -258,8 +258,25 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 };
                 let state = open.view_state;
                 let hooks = self.hooks.clone();
-                let view = cx
-                    .new(|cx| SvgPreviewView::from_path(item_id, path, state.as_ref(), hooks, cx));
+                let shared = hooks
+                    .on_acquire_svg_lease
+                    .as_ref()
+                    .and_then(|acquire| acquire(&path));
+                let view = if let Some((lease, document_id)) = shared {
+                    cx.new(|cx| {
+                        SvgPreviewView::from_shared_lease(
+                            item_id,
+                            Some(path),
+                            lease,
+                            document_id,
+                            state.as_ref(),
+                            hooks,
+                            cx,
+                        )
+                    })
+                } else {
+                    cx.new(|cx| SvgPreviewView::from_path(item_id, path, state.as_ref(), hooks, cx))
+                };
                 Ok(MediaPaneItemHandle::svg(item_id, view).into_any_item())
             }
             FormatId::OPEN_FAILURE => {

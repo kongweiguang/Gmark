@@ -2,15 +2,15 @@
 
 //! 桌面组合根的更新浮层（`UpdatePanelView`）与全局 `UpdateCoordinator` 双向状态/动作桥接。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gmark_application::{OpenEntryPoint, OpenRouter};
-use gmark_document_core::{FormatId, LoadingPolicy};
-use gmark_plugin_media::{MediaHostHooks, StdSystemActionPort};
+use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
+use gmark_document_core::LoadingPolicy;
+use gmark_plugin_media::{OpenFailureRetryCallback, SvgLeaseAcquireCallback};
+use gmark_workbench::Workbench;
 use gmark_workbench::chrome::{UpdatePanelAction, UpdatePanelState, UpdatePanelView};
 use gmark_workbench::workspace::WorkspacePathOpen;
-use gmark_workbench::{DocumentOpenRequest, PaneItemEventSink, Workbench};
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
 use crate::net::update_v2::SystemTrust;
@@ -163,17 +163,15 @@ fn dispatch_update_panel_action(action: UpdatePanelAction, cx: &mut App) {
     }
 }
 
-/// 构造绑定到指定窗口的 `MediaHostHooks`（系统打开/文件管理器、防重入事件、SVG 切源码与失败重试）。
-pub(super) fn build_media_hooks(
+/// 构造 `OpenFailureView` 重试回调，经 `OpenRouter` 重新路由并避免持锁重入。
+pub(super) fn build_open_failure_retry_hook(
     workbench: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
-    event_sink: PaneItemEventSink,
     loading_policy: LoadingPolicy,
-) -> MediaHostHooks {
-    let retry_wb = workbench.clone();
-    let on_open_failure_retry = Arc::new(
+) -> OpenFailureRetryCallback {
+    Arc::new(
         move |_item_id, path: PathBuf, window: &mut Window, cx: &mut App| {
-            let wb = retry_wb.clone();
+            let wb = workbench.clone();
             let router = Arc::clone(&open_router);
             window.defer(cx, move |window, cx| {
                 let _ = wb.update(cx, |this, cx| {
@@ -192,34 +190,18 @@ pub(super) fn build_media_hooks(
             });
             Ok(())
         },
-    );
+    )
+}
 
-    let on_svg_switch_to_source = Arc::new(
-        move |request: gmark_plugin_media::SvgSourceSwitchRequest,
-              window: &mut Window,
-              cx: &mut App| {
-            let Some(path) = request.path else {
-                return;
-            };
-            let wb = workbench.clone();
-            window.defer(cx, move |window, cx| {
-                let _ = wb.update(cx, |this, cx| {
-                    let mut open = DocumentOpenRequest::for_path(
-                        FormatId::PLAIN_TEXT,
-                        path,
-                        OpenEntryPoint::WorkspaceTree,
-                    );
-                    open.view_state = Some(request.view_state);
-                    let _ = this.open_document(open, None, window, cx);
-                });
-            });
-        },
-    );
-
-    MediaHostHooks {
-        system_actions: Arc::new(StdSystemActionPort),
-        event_sink: Some(event_sink),
-        on_svg_switch_to_source: Some(on_svg_switch_to_source),
-        on_open_failure_retry: Some(on_open_failure_retry),
-    }
+/// 构造 SVG 共享租约获取回调，使 `MediaPluginFactory::create_item` 也复用唯一 `OpenRouter` 租约。
+pub(super) fn build_svg_lease_acquire_hook(
+    open_router: Arc<OpenRouter>,
+    loading_policy: LoadingPolicy,
+) -> SvgLeaseAcquireCallback {
+    Arc::new(move |path: &Path| {
+        match open_router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy) {
+            OpenRouteOutcome::Svg(route) => Some((route.open.lease, route.open.document_id)),
+            _ => None,
+        }
+    })
 }
