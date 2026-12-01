@@ -25,7 +25,7 @@ use gmark_workbench::workspace::{
     WorkspaceSidebarView, WorkspaceTrashPort, WorkspaceTreeKind, WorkspaceTreeNode,
     dispatch_outline_jump, render_outline_sidebar_panel,
 };
-use gmark_workbench::{ChromeSnapshot, PaneSplitDirection, Workbench};
+use gmark_workbench::{ChromeSnapshot, Workbench};
 use gpui::{
     AnyElement, App, AppContext as _, Entity, Focusable as _, IntoElement as _, ParentElement as _,
     Styled as _, WeakEntity, Window, anchored, deferred, div, point, px,
@@ -292,20 +292,11 @@ pub(super) fn build_shell_action_callback(
                 UpdateCoordinator::check(CheckOrigin::Manual, cx);
             }
         }
-        ShellChromeAction::SplitRight => {
-            let _ = weak_wb.update(cx, |wb, cx| {
-                let _ = wb.split_focused(PaneSplitDirection::Right, true, None, window, cx);
-            });
-        }
-        ShellChromeAction::SplitDown => {
-            let _ = weak_wb.update(cx, |wb, cx| {
-                let _ = wb.split_focused(PaneSplitDirection::Down, true, None, window, cx);
-            });
-        }
-        ShellChromeAction::BalancePanes => {
-            let _ = weak_wb.update(cx, |wb, cx| wb.balance_panes(cx));
-        }
-        ShellChromeAction::Custom(_) => {}
+        // `CommandPaletteView` 与 `MenuBarView` 在触发宿主回调前已执行窗格拆分与均衡，这里保持幂等空转避免重复分屏。
+        ShellChromeAction::SplitRight
+        | ShellChromeAction::SplitDown
+        | ShellChromeAction::BalancePanes
+        | ShellChromeAction::Custom(_) => {}
     })
 }
 

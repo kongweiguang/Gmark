@@ -148,11 +148,25 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         );
     });
     let _ = cx.update(|cx| {
-        window_handle.update(cx, |wb, window, cx| {
-            let _ = wb.dismiss_escape(window, cx);
+        window_handle.update(cx, |_wb, window, cx| {
+            let palette = slots.command_palette.clone();
+            window.defer(cx, move |window, cx| {
+                if let Some(palette) = palette.upgrade() {
+                    let _ = palette.update(cx, |view, cx| {
+                        view.execute_by_id("shell.split_right", window, cx)
+                    });
+                }
+            });
         })
     });
     cx.run_until_parked();
+    let pane_count = cx
+        .update(|cx| window_handle.update(cx, |wb, _window, _cx| wb.pane_tree().pane_count()))
+        .expect("read pane count after split");
+    assert_eq!(
+        pane_count, 2,
+        "command palette shell.split_right must split once (1 -> 2), never twice"
+    );
 
     // 4. 扫描工作区文件并打开真实 `QuickOpenView`，断言采集到工作区候选文件。
     let root_path = workspace_dir.path().to_path_buf();
