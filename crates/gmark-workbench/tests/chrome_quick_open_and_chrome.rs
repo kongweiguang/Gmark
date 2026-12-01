@@ -1,0 +1,386 @@
+// @author kongweiguang
+
+//! QuickOpen 过滤与统一打开回调、更新进度浮层 Elevated 材质与焦点稳定性、
+//! 标题栏/自绘菜单栏令牌消费与能力门禁集成测试。
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use gmark_application::OpenEntryPoint;
+use gmark_config::ResolvedVisualPreferences;
+use gmark_document_core::{DocumentCapabilities, FormatId, FormatRegistry};
+use gmark_ui::theme::ThemeManager;
+use gmark_workbench::{
+    DocumentCommand, DocumentOpenRequest, PaneSplitDirection, Workbench,
+    chrome::{
+        MenuBarView, QuickOpenCandidate, QuickOpenView, StandardChromeSlot, UpdatePanelAction,
+        UpdatePanelState, UpdatePanelView, menu_bar_surface_style, quick_open_surface_style,
+        titlebar_surface_style, update_panel_surface_style,
+    },
+};
+use gpui::{AppContext, Focusable, TestAppContext};
+
+use common::{MockDocData, MockPaneItem, init_test_app};
+
+#[gpui::test]
+fn quick_open_filters_with_text_input_routes_unified_callback_and_high_contrast(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let readme = temp_dir.path().join("README.md");
+    let design = temp_dir.path().join("docs").join("design-spec.md");
+    let config = temp_dir.path().join("config.json");
+    fs::create_dir_all(design.parent().expect("docs dir")).expect("mkdir");
+    fs::write(&readme, "# Readme\n").expect("write readme");
+    fs::write(&design, "# Design Spec\n").expect("write design");
+    fs::write(&config, "{\"ok\":true}\n").expect("write config");
+
+    let formats = FormatRegistry::builtin_default();
+    let routed_requests = Arc::new(Mutex::new(Vec::<DocumentOpenRequest>::new()));
+
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let (item_focus, quick_open) = visual_cx.update(|window, cx| {
+        let doc = MockDocData::new("active.md", "hello", None, false);
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            doc,
+            "live",
+            None,
+            cx,
+        );
+        let focus = item.view_entity.focus_handle(cx);
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(item.into_any(), cx)
+                .expect("open item");
+        });
+        window.focus(&focus);
+
+        let quick_open = cx.new(|cx| QuickOpenView::new(workbench.downgrade(), window, cx));
+        let formats_clone = formats.clone();
+        let requests_clone = Arc::clone(&routed_requests);
+        quick_open.update(cx, |view, _| {
+            view.set_on_open_file(Arc::new(move |path, entry_point, _window, _cx| {
+                let format_id = formats_clone
+                    .resolve_by_path(&path)
+                    .map(|desc| desc.id)
+                    .unwrap_or(FormatId::PLAIN_TEXT);
+                let request = DocumentOpenRequest::for_path(format_id, path, entry_point);
+                if let Ok(mut guard) = requests_clone.lock() {
+                    guard.push(request);
+                }
+            }));
+        });
+        (focus, quick_open)
+    });
+
+    let candidates = vec![
+        QuickOpenCandidate::from_path(readme.clone(), Some(temp_dir.path())),
+        QuickOpenCandidate::from_path(design.clone(), Some(temp_dir.path())),
+        QuickOpenCandidate::from_path(config.clone(), Some(temp_dir.path())),
+    ];
+
+    visual_cx.update(|window, cx| {
+        assert!(quick_open.update(cx, |view, cx| {
+            view.open_with_candidates(candidates, window, cx)
+        }));
+        quick_open.read_with(cx, |view, cx| {
+            assert!(view.input().focus_handle(cx).is_focused(window));
+            assert_eq!(view.filtered_candidates().len(), 3);
+        });
+
+        let selected = quick_open.update(cx, |view, cx| {
+            view.set_query("design", cx);
+            let matches = view.filtered_candidates();
+            assert_eq!(matches.len(), 1);
+            assert_eq!(matches[0].path, design);
+            view.confirm_selected(window, cx)
+        });
+        assert_eq!(selected, Some(design.clone()));
+        assert!(!quick_open.read(cx).is_open());
+        assert!(
+            item_focus.is_focused(window),
+            "closing quick open after selecting file must restore original editor focus"
+        );
+
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let hc = quick_open_surface_style(
+            &theme,
+            ResolvedVisualPreferences {
+                reduced_motion: false,
+                reduced_transparency: false,
+                high_contrast: true,
+            },
+        );
+        assert!(!hc.overlay_material.is_translucent);
+        assert_eq!(
+            hc.overlay_material.background,
+            theme.colors.workbench.elevated_surface
+        );
+        assert_eq!(
+            hc.overlay_material.border,
+            theme.colors.workbench.border_strong
+        );
+        assert!(!hc.show_shadow);
+    });
+
+    let requests = routed_requests.lock().expect("routed requests");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].format_id, FormatId::MARKDOWN);
+    assert_eq!(requests[0].path, Some(PathBuf::from(&design)));
+    assert_eq!(requests[0].entry_point, OpenEntryPoint::WorkspaceTree);
+    drop(requests);
+
+    // 验证 QuickOpenView 在真实 GPUI 窗口中完整渲染无 panic（覆盖 TextInput 与 SVG 显式着色）。
+    let (rendered_qo, qo_visual_cx) =
+        cx.add_window_view(|window, cx| QuickOpenView::new(workbench.downgrade(), window, cx));
+    qo_visual_cx.update(|window, cx| {
+        assert!(rendered_qo.update(cx, |view, cx| {
+            view.open_with_candidates(
+                vec![QuickOpenCandidate::from_path(
+                    design.clone(),
+                    Some(temp_dir.path()),
+                )],
+                window,
+                cx,
+            )
+        }));
+    });
+    qo_visual_cx.run_until_parked();
+}
+
+#[gpui::test]
+fn update_panel_uses_elevated_material_and_keeps_focus_stable_across_refreshes(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let (panel, visual_cx) = cx.add_window_view(|_window, cx| UpdatePanelView::new(cx));
+
+    let triggered = Arc::new(Mutex::new(Vec::<UpdatePanelAction>::new()));
+    let triggered_clone = Arc::clone(&triggered);
+
+    let (primary_handle, secondary_handle) = visual_cx.update(|window, cx| {
+        panel.update(cx, |view, cx| {
+            view.set_on_action(Arc::new(move |action, _window, _cx| {
+                if let Ok(mut guard) = triggered_clone.lock() {
+                    guard.push(action);
+                }
+            }));
+            view.set_state(
+                UpdatePanelState::Available {
+                    version: "1.2.0".into(),
+                    notes: "Release highlights".into(),
+                    can_self_install: true,
+                    unsigned: false,
+                },
+                cx,
+            );
+            let primary = view.primary_focus_handle();
+            let secondary = view.secondary_focus_handle();
+            window.focus(&secondary);
+            (primary, secondary)
+        })
+    });
+    visual_cx.run_until_parked();
+
+    // 多次进度刷新期间，持久 FocusHandle 保持稳定聚焦不丢失。
+    for downloaded in [100_000_u64, 500_000, 950_000] {
+        visual_cx.update(|window, cx| {
+            panel.update(cx, |view, cx| {
+                view.set_state(
+                    UpdatePanelState::Downloading {
+                        version: "1.2.0".into(),
+                        downloaded_bytes: downloaded,
+                        total_bytes: 1_000_000,
+                        bytes_per_second: 120_000,
+                    },
+                    cx,
+                );
+            });
+            assert!(
+                secondary_handle.is_focused(window),
+                "secondary focus handle must remain focused across progress update ({downloaded})"
+            );
+        });
+        visual_cx.run_until_parked();
+    }
+
+    visual_cx.update(|window, cx| {
+        panel.update(cx, |view, cx| {
+            view.set_state(
+                UpdatePanelState::Ready {
+                    version: "1.2.0".into(),
+                    unsigned: false,
+                },
+                cx,
+            );
+            assert!(secondary_handle.is_focused(window));
+            assert!(view.cycle_focus(false, window));
+            assert!(primary_handle.is_focused(window));
+            view.trigger_action(UpdatePanelAction::InstallAndRestart, window, cx);
+        });
+
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let normal = update_panel_surface_style(&theme, ResolvedVisualPreferences::default());
+        assert_eq!(
+            normal.material.background,
+            theme.colors.workbench.elevated_surface
+        );
+        assert!(!normal.material.is_translucent);
+
+        let high_contrast = update_panel_surface_style(
+            &theme,
+            ResolvedVisualPreferences {
+                reduced_motion: false,
+                reduced_transparency: false,
+                high_contrast: true,
+            },
+        );
+        assert_eq!(
+            high_contrast.material.background,
+            theme.colors.workbench.elevated_surface
+        );
+        assert_eq!(
+            high_contrast.material.border,
+            theme.colors.workbench.border_strong
+        );
+        assert!(!high_contrast.show_shadow);
+    });
+    visual_cx.run_until_parked();
+
+    assert_eq!(
+        triggered.lock().expect("triggered actions").as_slice(),
+        &[UpdatePanelAction::InstallAndRestart]
+    );
+}
+
+#[gpui::test]
+fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+
+    let md_doc = MockDocData::new("article.md", "# Article", None, true);
+    let img_doc = MockDocData::new("photo.png", "", None, false);
+
+    let (pane_md, pane_img, md_item, menu_bar) = visual_cx.update(|window, cx| {
+        let menu_bar = cx.new(|cx| MenuBarView::new(workbench.downgrade(), cx));
+        let slot = StandardChromeSlot::for_workbench(workbench.downgrade())
+            .with_menu_bar(menu_bar.clone())
+            .with_document_sidebar(true, 220.0);
+
+        let md_item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            md_doc,
+            "live",
+            None,
+            cx,
+        );
+        let img_item = MockPaneItem::create(
+            FormatId::IMAGE,
+            DocumentCapabilities::read_only_media(),
+            img_doc,
+            "preview",
+            None,
+            cx,
+        );
+
+        let (pane_md, pane_img) = workbench.update(cx, |wb, cx| {
+            wb.set_chrome_slot(Box::new(slot), cx);
+            let pane_md = wb.focused_pane_id();
+            wb.open_item_in_pane(pane_md, md_item.clone().into_any(), true, cx)
+                .expect("open md");
+            let (pane_img, _) = wb
+                .split_focused(PaneSplitDirection::Right, false, None, window, cx)
+                .expect("split right");
+            wb.open_item_in_pane(pane_img, img_item.into_any(), true, cx)
+                .expect("open img");
+            wb.focus_pane(pane_md, window, cx).expect("focus md");
+            (pane_md, pane_img)
+        });
+        (pane_md, pane_img, md_item, menu_bar)
+    });
+
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|window, cx| {
+        // 聚焦 Markdown：Edit 菜单下的 Format 与 Find 均可用，激活 Find 精准命中 Markdown 窗格。
+        menu_bar.read_with(cx, |bar, cx| {
+            assert_eq!(bar.is_item_enabled(1, "menu.edit.find", cx), Some(true));
+            assert_eq!(bar.is_item_enabled(1, "menu.edit.format", cx), Some(true));
+        });
+        menu_bar.update(cx, |bar, cx| {
+            bar.toggle_menu(1, cx);
+            assert_eq!(bar.open_menu_index(), Some(1));
+            // index 3 为 menu.edit.find（0:Undo, 1:Redo, 2:Sep, 3:Find）
+            assert!(bar.activate_item(1, 3, window, cx));
+            assert_eq!(bar.open_menu_index(), None);
+        });
+
+        // 切换到只读 Image：Edit 菜单下 Format / Find / Save 全部动态禁用。
+        workbench.update(cx, |wb, cx| {
+            wb.focus_pane(pane_img, window, cx).expect("focus img");
+        });
+        menu_bar.read_with(cx, |bar, cx| {
+            assert_eq!(bar.is_item_enabled(0, "menu.file.save", cx), Some(false));
+            assert_eq!(bar.is_item_enabled(1, "menu.edit.find", cx), Some(false));
+            assert_eq!(bar.is_item_enabled(1, "menu.edit.format", cx), Some(false));
+            assert_eq!(
+                bar.is_item_enabled(0, "menu.file.quick_open", cx),
+                Some(true)
+            );
+        });
+        menu_bar.update(cx, |bar, cx| {
+            assert!(!bar.activate_item(1, 3, window, cx));
+        });
+
+        // 切回 Markdown 并核对标题栏与菜单栏均严格消费 WorkbenchThemeTokens。
+        workbench.update(cx, |wb, cx| {
+            wb.focus_pane(pane_md, window, cx).expect("focus md");
+        });
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let hc = ResolvedVisualPreferences {
+            reduced_motion: false,
+            reduced_transparency: false,
+            high_contrast: true,
+        };
+        let title_style = titlebar_surface_style(&theme, hc);
+        assert_eq!(
+            title_style.material.background,
+            theme.colors.workbench.app_background
+        );
+        assert_eq!(
+            title_style.material.border,
+            theme.colors.workbench.border_strong
+        );
+
+        let menu_style = menu_bar_surface_style(&theme, hc);
+        assert!(!menu_style.panel_material.is_translucent);
+        assert_eq!(
+            menu_style.panel_material.background,
+            theme.colors.workbench.elevated_surface
+        );
+        assert_eq!(
+            menu_style.panel_material.border,
+            theme.colors.workbench.border_strong
+        );
+        assert!(!menu_style.show_shadow);
+    });
+    visual_cx.run_until_parked();
+
+    assert_eq!(
+        md_item
+            .state
+            .lock()
+            .expect("md state")
+            .received_commands
+            .as_slice(),
+        &[DocumentCommand::Find]
+    );
+}
