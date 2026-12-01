@@ -53,6 +53,7 @@ pub struct ClosedTabRecord {
 pub enum WorkbenchEvent {
     FocusedPaneChanged(PaneId),
     WindowCloseCompleted,
+    WindowCloseAborted,
     Notice {
         level: NoticeLevel,
         message: SharedString,
@@ -175,6 +176,11 @@ impl Workbench {
     #[must_use]
     pub fn closed_tabs(&self) -> &[ClosedTabRecord] {
         &self.closed_tabs
+    }
+
+    /// 弹出最近关闭的一条标签历史，供 `ReopenClosedTab` 沿统一路由恢复。
+    pub fn pop_closed_tab(&mut self) -> Option<ClosedTabRecord> {
+        self.closed_tabs.pop()
     }
 
     #[must_use]

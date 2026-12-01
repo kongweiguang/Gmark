@@ -9,15 +9,15 @@ use std::path::PathBuf;
 use super::AppDirs;
 
 pub(crate) use gmark_config::{
-    WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane, WorkspaceSessionPaneId,
-    WorkspaceSessionPaneNode, WorkspaceSessionPaneTree, WorkspaceSessionPaneViewState,
-    WorkspaceSessionSelection, WorkspaceSessionSplitAxis, WorkspaceSessionTab,
-    WorkspaceSessionWindow, WorkspaceSessionWindowState, read_workspace_sessions,
-    remove_paths_from_workspace_sessions,
+    WorkspaceSession, read_workspace_sessions, remove_paths_from_workspace_sessions,
 };
-
-#[cfg(not(test))]
-pub(crate) use gmark_config::{remove_workspace_session, upsert_workspace_session};
+#[cfg(test)]
+pub(crate) use gmark_config::{
+    WorkspaceSessionDocumentRef, WorkspaceSessionPane, WorkspaceSessionPaneId,
+    WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState, WorkspaceSessionSelection,
+    WorkspaceSessionSplitAxis, WorkspaceSessionTab, WorkspaceSessionWindow,
+    WorkspaceSessionWindowState,
+};
 
 #[cfg(test)]
 use gmark_config::WorkspaceSessionStore;

@@ -1,0 +1,436 @@
+// @author kongweiguang
+
+//! 桌面组合根使用的原生端口适配器、Chrome 插槽、交互式大纲侧栏与全窗浮层渲染装配。
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use anyhow::Result;
+use gmark_application::{DocumentEncoding, DocumentProbePort, DocumentReaderPort, OpenedMarkdown};
+use gmark_document_core::{FormatRegistry, LoadingLimits, LoadingPolicy};
+use gmark_infrastructure::document_io::LocalDocumentIo;
+use gmark_paged_document::OpenProbe;
+use gmark_workbench::chrome::{
+    CommandPaletteView, MenuBarView, QuickOpenCandidate, QuickOpenView, ShellActionCallback,
+    ShellChromeAction, StandardChromeSlot, TitleBarCallbacks, TitleBarConfig, UpdatePanelView,
+    WorkbenchChromeSlot, render_status_bar,
+};
+use gmark_workbench::workspace::{
+    OutlineJumpHandler, OutlineSidebarState, OutlineToggleHandler, WorkspaceSidebarTab,
+    WorkspaceSidebarView, WorkspaceTrashPort, WorkspaceTreeKind, WorkspaceTreeNode,
+    dispatch_outline_jump, render_outline_sidebar_panel,
+};
+use gmark_workbench::{ChromeSnapshot, Workbench};
+use gpui::{
+    AnyElement, App, AppContext as _, Entity, Focusable as _, IntoElement as _, ParentElement as _,
+    Styled as _, WeakEntity, Window, anchored, deferred, div, point, px,
+};
+
+use crate::i18n::I18nManager;
+use crate::net::update_v2::CheckOrigin;
+use crate::updater::UpdateCoordinator;
+
+/// 接入原生 `trash` crate 的工作区回收站端口；由侧栏后台任务调用以保持窗口响应。
+pub(super) struct SystemTrashPort;
+
+impl WorkspaceTrashPort for SystemTrashPort {
+    fn move_to_trash(&self, path: &Path) -> Result<()> {
+        trash::delete(path).map_err(|error| {
+            anyhow::anyhow!("failed to move '{}' to trash: {error}", path.display())
+        })
+    }
+}
+
+/// 将根包带性能埋点的探测函数适配为 `OpenRouter` 的 `DocumentProbePort`。
+pub(super) struct CompositionProbePort;
+
+impl DocumentProbePort for CompositionProbePort {
+    fn probe_with_policy(&self, path: &Path, policy: LoadingPolicy) -> Result<OpenProbe> {
+        crate::document_io::probe_document_with_policy(path, policy)
+    }
+}
+
+/// 将 `gmark_infrastructure::document_io::LocalDocumentIo` 适配为 `DocumentReaderPort`。
+pub(super) struct CompositionReaderPort;
+
+impl DocumentReaderPort for CompositionReaderPort {
+    fn read_resident_from_probe(
+        &self,
+        path: &Path,
+        probe: &OpenProbe,
+        limits: LoadingLimits,
+    ) -> Result<OpenedMarkdown> {
+        let opened = LocalDocumentIo.read_resident_from_probe(path, probe, limits)?;
+        Ok(OpenedMarkdown {
+            text: opened.text,
+            encoding: match opened.encoding {
+                gmark_infrastructure::document_io::DocumentEncoding::Utf8 => DocumentEncoding::Utf8,
+                gmark_infrastructure::document_io::DocumentEncoding::Legacy(label) => {
+                    DocumentEncoding::Legacy(label)
+                }
+            },
+            text_encoding: opened.text_encoding,
+            file_identity: opened.file_identity,
+            loading_limits: opened.loading_limits,
+        })
+    }
+
+    fn check_file_readable(&self, path: &Path) -> Result<()> {
+        LocalDocumentIo.check_file_readable(path)
+    }
+}
+
+/// 包装 `StandardChromeSlot`、交互式大纲侧栏、更新浮层以及全窗 `CommandPaletteView`/`QuickOpenView`。
+pub(super) struct DesktopChromeSlot {
+    pub(super) inner: StandardChromeSlot,
+    pub(super) workbench: WeakEntity<Workbench>,
+    pub(super) workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
+    pub(super) document_sidebar_open: Arc<AtomicBool>,
+    pub(super) outline_state: Rc<RefCell<OutlineSidebarState>>,
+    pub(super) update_panel: Entity<UpdatePanelView>,
+    pub(super) command_palette: Entity<CommandPaletteView>,
+    pub(super) quick_open: Entity<QuickOpenView>,
+}
+
+impl WorkbenchChromeSlot for DesktopChromeSlot {
+    fn render_titlebar(
+        &self,
+        snapshot: &ChromeSnapshot,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.inner.render_titlebar(snapshot, window, cx)
+    }
+
+    fn render_status_bar(
+        &self,
+        snapshot: &ChromeSnapshot,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let mut callbacks = self.inner.status_bar_callbacks.clone();
+        callbacks.workspace_sidebar_open = self
+            .workspace_sidebar
+            .upgrade()
+            .is_some_and(|sidebar| sidebar.read(cx).is_open());
+        callbacks.document_sidebar_open = self.document_sidebar_open.load(Ordering::Acquire);
+
+        let status_bar =
+            render_status_bar(snapshot, &self.inner.status_bar_config, &callbacks, cx)?;
+        let show_update = self.update_panel.read(cx).state().is_visible();
+        let show_palette = self.command_palette.read(cx).is_open();
+        let show_quick_open = self.quick_open.read(cx).is_open();
+        if !show_update && !show_palette && !show_quick_open {
+            return Some(status_bar);
+        }
+
+        let viewport = window.viewport_size();
+        let mut wrapper = div().relative().w_full().child(status_bar);
+        if show_update {
+            wrapper = wrapper.child(self.update_panel.clone());
+        }
+        if show_palette {
+            wrapper = wrapper.child(render_full_window_overlay(
+                viewport,
+                self.command_palette.clone().into_any_element(),
+            ));
+        }
+        if show_quick_open {
+            wrapper = wrapper.child(render_full_window_overlay(
+                viewport,
+                self.quick_open.clone().into_any_element(),
+            ));
+        }
+        Some(wrapper.into_any_element())
+    }
+
+    fn render_document_sidebar(
+        &self,
+        snapshot: &ChromeSnapshot,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if !self.document_sidebar_open.load(Ordering::Acquire) {
+            return None;
+        }
+        let state_snapshot = {
+            let mut state = self.outline_state.borrow_mut();
+            state.is_open = true;
+            state.prune_against(&snapshot.outline);
+            state.clone()
+        };
+        let title = cx
+            .try_global::<I18nManager>()
+            .map(|i18n| i18n.strings().menu_toggle_document_sidebar.clone())
+            .unwrap_or_else(|| "Outline".to_owned());
+
+        let jump_wb = self.workbench.clone();
+        let jump_state = Rc::clone(&self.outline_state);
+        let on_jump: OutlineJumpHandler = Rc::new(move |entry, window, cx| {
+            jump_state.borrow_mut().selected_entry_id = Some(entry.id.clone());
+            let _ = jump_wb.update(cx, |wb, cx| {
+                let _ = dispatch_outline_jump(wb, &entry, window, cx);
+                cx.notify();
+            });
+        });
+
+        let toggle_wb = self.workbench.clone();
+        let toggle_state = Rc::clone(&self.outline_state);
+        let on_toggle: OutlineToggleHandler = Rc::new(move |entry_id, _window, cx| {
+            toggle_state.borrow_mut().toggle_collapsed(&entry_id);
+            let _ = toggle_wb.update(cx, |_, cx| cx.notify());
+        });
+
+        Some(render_outline_sidebar_panel(
+            &snapshot.outline,
+            &state_snapshot,
+            title,
+            on_jump,
+            Some(on_toggle),
+            cx,
+        ))
+    }
+
+    fn document_sidebar_width(&self) -> Option<f32> {
+        Some(self.outline_state.borrow().width)
+    }
+
+    fn document_sidebar_open(&self) -> Option<bool> {
+        Some(self.document_sidebar_open.load(Ordering::Acquire))
+    }
+}
+
+/// 使用 `deferred(anchored()...)` 将全窗模态/瞬态浮层脱离状态栏局部裁剪并覆盖全窗口。
+fn render_full_window_overlay(viewport: gpui::Size<gpui::Pixels>, child: AnyElement) -> AnyElement {
+    deferred(
+        anchored().position(point(px(0.0), px(0.0))).child(
+            div()
+                .relative()
+                .w(viewport.width)
+                .h(viewport.height)
+                .child(child),
+        ),
+    )
+    .with_priority(2)
+    .into_any_element()
+}
+
+/// 从当前工作区文件树采集 QuickOpen 候选文件，并补充格式标识以便展示。
+pub(super) fn collect_quick_open_candidates(
+    sidebar: &WeakEntity<WorkspaceSidebarView>,
+    formats: &FormatRegistry,
+    cx: &App,
+) -> Vec<QuickOpenCandidate> {
+    let Some(sidebar) = sidebar.upgrade() else {
+        return Vec::new();
+    };
+    let view = sidebar.read(cx);
+    let root = view.workspace_root();
+    let Some(tree) = view.file_tree() else {
+        return Vec::new();
+    };
+    let mut candidates = Vec::new();
+    collect_tree_files(tree, root.as_deref(), formats, &mut candidates);
+    candidates
+}
+
+fn collect_tree_files(
+    node: &WorkspaceTreeNode,
+    root: Option<&Path>,
+    formats: &FormatRegistry,
+    out: &mut Vec<QuickOpenCandidate>,
+) {
+    match &node.kind {
+        WorkspaceTreeKind::File(path) => {
+            let mut candidate = QuickOpenCandidate::from_path(path.clone(), root);
+            candidate.format_id = formats
+                .resolve_by_path(path)
+                .map(|descriptor| descriptor.id);
+            out.push(candidate);
+        }
+        WorkspaceTreeKind::Directory(_) => {
+            for child in &node.children {
+                collect_tree_files(child, root, formats, out);
+            }
+        }
+    }
+}
+
+/// 构造 `MenuBarView` 与 `CommandPaletteView` 共享的窗口级壳层动作回调。
+pub(super) fn build_shell_action_callback(
+    weak_wb: WeakEntity<Workbench>,
+    weak_sidebar: WeakEntity<WorkspaceSidebarView>,
+    doc_sidebar_open: Arc<AtomicBool>,
+    quick_open: WeakEntity<QuickOpenView>,
+    formats: FormatRegistry,
+) -> ShellActionCallback {
+    Arc::new(move |action, window, cx| match action {
+        ShellChromeAction::ToggleWorkspaceSidebar => {
+            let _ = weak_sidebar.update(cx, |view, cx| {
+                view.set_open(!view.is_open(), cx);
+            });
+            let _ = weak_wb.update(cx, |_, cx| cx.notify());
+        }
+        ShellChromeAction::ToggleDocumentSidebar => {
+            let prev = doc_sidebar_open.load(Ordering::Acquire);
+            doc_sidebar_open.store(!prev, Ordering::Release);
+            let _ = weak_wb.update(cx, |_, cx| cx.notify());
+        }
+        ShellChromeAction::OpenQuickOpen => {
+            let candidates = collect_quick_open_candidates(&weak_sidebar, &formats, cx);
+            let _ = quick_open.update(cx, |view, cx| {
+                let _ = view.open_with_candidates(candidates, window, cx);
+            });
+        }
+        ShellChromeAction::CheckUpdates => {
+            if cx.try_global::<UpdateCoordinator>().is_some() {
+                UpdateCoordinator::check(CheckOrigin::Manual, cx);
+            }
+        }
+        // `CommandPaletteView` 与 `MenuBarView` 在触发宿主回调前已执行窗格拆分与均衡，这里保持幂等空转避免重复分屏。
+        ShellChromeAction::SplitRight
+        | ShellChromeAction::SplitDown
+        | ShellChromeAction::BalancePanes
+        | ShellChromeAction::Custom(_) => {}
+    })
+}
+
+/// 构造嵌入标题栏的自绘菜单栏视图并绑定共享壳层动作。
+pub(super) fn build_menu_bar(
+    weak_wb: WeakEntity<Workbench>,
+    shell_action: ShellActionCallback,
+    cx: &mut App,
+) -> Entity<MenuBarView> {
+    cx.new(|cx| {
+        let mut bar = MenuBarView::new(weak_wb, cx);
+        bar.set_on_shell_action(shell_action);
+        bar
+    })
+}
+
+/// 构造桌面 Chrome 插槽所需的全部窗口级视图句柄集合。
+pub(super) struct ChromeSlotInputs {
+    pub(super) workbench: WeakEntity<Workbench>,
+    pub(super) workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
+    pub(super) menu_bar: Entity<MenuBarView>,
+    pub(super) document_sidebar_open: Arc<AtomicBool>,
+    pub(super) update_panel: Entity<UpdatePanelView>,
+    pub(super) command_palette: Entity<CommandPaletteView>,
+    pub(super) quick_open: Entity<QuickOpenView>,
+    pub(super) formats: FormatRegistry,
+}
+
+/// 构造桌面 Chrome 插槽，完整绑定标题栏、状态栏按钮、交互式大纲与全窗浮层实体。
+pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
+    let ChromeSlotInputs {
+        workbench: weak_wb,
+        workspace_sidebar: weak_sidebar,
+        menu_bar,
+        document_sidebar_open: doc_sidebar_open,
+        update_panel,
+        command_palette,
+        quick_open,
+        formats,
+    } = inputs;
+    let mut standard = StandardChromeSlot::for_workbench(weak_wb.clone())
+        .with_menu_bar(menu_bar)
+        .with_document_sidebar(true, 248.0);
+    standard.titlebar_config = TitleBarConfig {
+        enabled: true,
+        app_name: "Gmark".into(),
+        show_window_controls: cfg!(not(target_os = "macos")),
+        update_available_badge: false,
+    };
+
+    let quick_open_entity = quick_open.downgrade();
+    let quick_open_sidebar = weak_sidebar.clone();
+    let quick_open_formats = formats;
+    let palette_entity = command_palette.downgrade();
+    let title_doc_wb = weak_wb.clone();
+    let title_doc_flag = Arc::clone(&doc_sidebar_open);
+    let close_wb = weak_wb.clone();
+    standard.titlebar_callbacks = TitleBarCallbacks {
+        on_open_quick_open: Some(Rc::new(move |window, cx| {
+            let sidebar = quick_open_sidebar.clone();
+            let formats = quick_open_formats.clone();
+            let entity = quick_open_entity.clone();
+            window.defer(cx, move |window, cx| {
+                let candidates = collect_quick_open_candidates(&sidebar, &formats, cx);
+                let _ = entity.update(cx, |view, cx| {
+                    let _ = view.open_with_candidates(candidates, window, cx);
+                });
+            });
+        })),
+        on_open_command_palette: Some(Rc::new(move |window, cx| {
+            let entity = palette_entity.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    let _ = view.open(window, cx);
+                });
+            });
+        })),
+        on_toggle_document_sidebar: Some(Rc::new(move |_window, cx| {
+            let prev = title_doc_flag.load(Ordering::Acquire);
+            title_doc_flag.store(!prev, Ordering::Release);
+            let _ = title_doc_wb.update(cx, |_, cx| cx.notify());
+        })),
+        on_check_updates: Some(Rc::new(move |_window, cx| {
+            if cx.try_global::<UpdateCoordinator>().is_some() {
+                UpdateCoordinator::check(CheckOrigin::Manual, cx);
+            }
+        })),
+        on_minimize_window: Some(Rc::new(|window, _cx| window.minimize_window())),
+        on_toggle_maximize_window: Some(Rc::new(|window, _cx| window.zoom_window())),
+        on_close_window: Some(Rc::new(move |window, cx| {
+            if let Some(wb) = close_wb.upgrade() {
+                let _ = wb.update(cx, |wb, cx| wb.request_close_window(window, cx));
+            }
+        })),
+    };
+
+    let sb_ws_sidebar = weak_sidebar.clone();
+    let sb_ws_wb = weak_wb.clone();
+    standard.status_bar_callbacks.on_toggle_workspace_sidebar =
+        Some(Rc::new(move |_window, cx| {
+            let _ = sb_ws_sidebar.update(cx, |sidebar, cx| {
+                sidebar.set_open(!sidebar.is_open(), cx);
+            });
+            let _ = sb_ws_wb.update(cx, |_, cx| cx.notify());
+        }));
+
+    let sb_search_sidebar = weak_sidebar.clone();
+    let sb_search_wb = weak_wb.clone();
+    standard.status_bar_callbacks.on_open_workspace_search = Some(Rc::new(move |window, cx| {
+        let _ = sb_search_sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_open(true, cx);
+            sidebar.set_active_tab(WorkspaceSidebarTab::Search, cx);
+            let focus = sidebar.search_input().focus_handle(cx);
+            window.focus(&focus);
+        });
+        let _ = sb_search_wb.update(cx, |_, cx| cx.notify());
+    }));
+
+    let sb_doc_flag = Arc::clone(&doc_sidebar_open);
+    let sb_doc_wb = weak_wb.clone();
+    standard.status_bar_callbacks.on_toggle_document_sidebar = Some(Rc::new(move |_window, cx| {
+        let prev = sb_doc_flag.load(Ordering::Acquire);
+        sb_doc_flag.store(!prev, Ordering::Release);
+        let _ = sb_doc_wb.update(cx, |_, cx| cx.notify());
+    }));
+
+    DesktopChromeSlot {
+        inner: standard,
+        workbench: weak_wb,
+        workspace_sidebar: weak_sidebar,
+        document_sidebar_open: doc_sidebar_open,
+        outline_state: Rc::new(RefCell::new(OutlineSidebarState::default())),
+        update_panel,
+        command_palette,
+        quick_open,
+    }
+}

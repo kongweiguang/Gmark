@@ -110,6 +110,7 @@ fn folder_open_command(report_dir: &Path) -> Command {
     }
 }
 
+#[cfg(test)]
 fn install_with_dir(report_dir: PathBuf) -> anyhow::Result<()> {
     install_with_target(report_dir, None)
 }

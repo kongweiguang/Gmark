@@ -2,27 +2,47 @@
 
 //! Helper-launch plan construction and cache recovery.
 
-use std::path::PathBuf;
-
 use super::*;
 
 mod cache;
 mod lifecycle;
-mod prepare;
+#[cfg(test)]
 mod staging;
 
 pub(super) use cache::*;
 pub(super) use lifecycle::*;
-pub(super) use prepare::{cleanup_failed_prepare, write_apply_plan as prepare_apply_plan};
+#[cfg(test)]
 pub(super) use staging::*;
 
 pub(super) fn resolve_current_update_target() -> Result<CurrentUpdateTarget, String> {
     lifecycle::current_update_target()
 }
 
-/// Inherited rather than passed on the command line so an acknowledgement path
-/// alone is not a capability to write into the update cache.
-pub(super) const UPDATE_ACK_CAPABILITY_ENV: &str = "GMARK_UPDATE_ACK_CAPABILITY";
+pub(crate) fn is_real_regular_file(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_file()
+        && !metadata.file_type().is_symlink()
+        && !is_windows_reparse_point(metadata)
+}
+
+pub(crate) fn is_real_directory(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_dir()
+        && !metadata.file_type().is_symlink()
+        && !is_windows_reparse_point(metadata)
+}
+
+fn is_windows_reparse_point(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
 
 pub(super) enum WorkerEvent {
     Download(DownloadEvent),
@@ -35,14 +55,4 @@ pub(super) enum WorkerEvent {
         release: UpdateRelease,
         message: String,
     },
-}
-
-pub(super) struct PreparedInstall {
-    pub(super) plan_path: PathBuf,
-    pub(super) helper: StagedHelper,
-    /// Windows uses Inno Setup's own progress surface, so no feedback agent
-    /// is staged there; other platforms keep the existing lightweight agent.
-    pub(super) agent: Option<StagedAgent>,
-    pub(super) plan_v2: gmark_update_core::ApplyPlanV2,
-    pub(super) acknowledgement_capability: String,
 }

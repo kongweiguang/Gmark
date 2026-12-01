@@ -9,20 +9,18 @@ use anyhow::Result;
 use gmark_document_core::LoadingPolicy;
 use gmark_paged_document::OpenProbe;
 
+pub(crate) use gmark_infrastructure::document_io::DocumentEncoding;
+#[cfg(test)]
 pub(crate) use gmark_infrastructure::document_io::{
-    DocumentEncoding, DocumentOpenPolicy, OpenedDocument, OpenedMarkdown, decode_markdown_bytes,
-    document_open_policy, is_image_path, is_known_unsupported_document, is_markdown_path,
-    is_svg_path, open_document_with_policy, read_markdown_file, read_resident_text_from_probe,
+    DocumentOpenPolicy, OpenedDocument, OpenedMarkdown, decode_markdown_bytes,
+    document_open_policy, is_image_path, is_svg_path, open_document_with_policy,
+    read_resident_text_from_probe,
 };
 
 /// Opens a document using configured preferences (or defaults in root unit tests).
+#[cfg(test)]
 pub(crate) fn open_document(path: &Path) -> Result<OpenedDocument> {
-    #[cfg(test)]
     let loading = LoadingPolicy::default();
-    #[cfg(not(test))]
-    let loading = gmark_config::read_app_preferences()
-        .map(|preferences| preferences.document_loading.policy())
-        .unwrap_or_default();
     open_document_with_policy(path, loading)
 }
 

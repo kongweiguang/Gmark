@@ -310,22 +310,7 @@ pub(crate) fn install_menus_with_recent_files(cx: &mut App, recent_files: Vec<Pa
         cx.set_global(AppMenuState::default());
     }
     cx.global_mut::<AppMenuState>().recent_files = recent_files.clone();
-    #[cfg(target_os = "macos")]
-    let active_document_menu = cx.active_window().and_then(|window| {
-        let editor = window.downcast::<Editor>()?;
-        editor
-            .update(cx, |editor, _window, cx| {
-                Some((
-                    editor.build_document_menu(cx),
-                    editor.build_document_menu(cx),
-                ))
-            })
-            .ok()
-            .flatten()
-    });
-    // 原因: 仅 macOS 会插入动态文档菜单，其他平台保留同一构造顺序时变量不会被修改；移除条件: 平台菜单组装收敛为无条件的共享插入步骤。
-    #[allow(unused_mut)]
-    let mut owned = build_menus(
+    let owned = build_menus(
         cx.global::<ThemeManager>(),
         cx.global::<I18nManager>(),
         &recent_files,
@@ -333,26 +318,11 @@ pub(crate) fn install_menus_with_recent_files(cx: &mut App, recent_files: Vec<Pa
     .into_iter()
     .map(Menu::owned)
     .collect::<Vec<_>>();
-    // 原因: 仅 macOS 会插入动态文档菜单，其他平台保留同一构造顺序时变量不会被修改；移除条件: 平台菜单组装收敛为无条件的共享插入步骤。
-    #[allow(unused_mut)]
-    let mut menus = build_menus(
+    let menus = build_menus(
         cx.global::<ThemeManager>(),
         cx.global::<I18nManager>(),
         &recent_files,
     );
-    #[cfg(target_os = "macos")]
-    if let Some((owned_dynamic, dynamic)) = active_document_menu {
-        let owned_index = owned
-            .iter()
-            .position(|menu| matches!(menu.name.as_ref(), "Help" | "帮助"))
-            .unwrap_or(owned.len());
-        owned.insert(owned_index, owned_dynamic.owned());
-        let menu_index = menus
-            .iter()
-            .position(|menu| matches!(menu.name.as_ref(), "Help" | "帮助"))
-            .unwrap_or(menus.len());
-        menus.insert(menu_index, dynamic);
-    }
     cx.global_mut::<AppMenuState>().in_window_menus = owned;
     cx.set_menus(menus);
 }

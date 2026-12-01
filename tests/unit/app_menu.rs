@@ -1,15 +1,15 @@
 // @author kongweiguang
 
 use super::{applescript_string_literal, build_menus};
-use crate::components::{
-    AddLanguageConfig, CheckForUpdates, CloseTab, CloseWindow, CommandPalette, CopyAsMarkdown,
-    ExportPdf, FindInDocument, FindNext, FindPrevious, NewTab, NewWindow, NoRecentFiles,
-    OpenCrashReports, OpenFile, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile, QuickOpen,
-    QuitApplication, ReopenClosedTab, ReplaceInDocument, SaveDocument, SelectLanguage, ShowAbout,
-    ToggleWorkspace,
-};
 use crate::i18n::I18nManager;
 use crate::theme::ThemeManager;
+use crate::ui::actions::{
+    AddLanguageConfig, CheckForUpdates, CloseTab, CloseWindow, CommandPalette, CopyAsMarkdown, Cut,
+    ExportPdf, FindInDocument, FindNext, FindPrevious, NewTab, NewWindow, NextTab, NoRecentFiles,
+    OpenCrashReports, OpenFile, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile, PreviousTab,
+    QuickOpen, QuitApplication, ReopenClosedTab, ReplaceInDocument, SaveDocument, SelectLanguage,
+    ShowAbout, ToggleViewMode, ToggleWorkspace, Undo,
+};
 use gpui::{Action, MenuItem};
 use std::path::PathBuf;
 
@@ -26,14 +26,8 @@ fn fallback_menu_actions_use_semantic_local_icons() {
         super::menu_action_icon(&SaveDocument),
         Some("icon/ui/save.svg")
     );
-    assert_eq!(
-        super::menu_action_icon(&crate::components::Undo),
-        Some("icon/ui/undo.svg")
-    );
-    assert_eq!(
-        super::menu_action_icon(&crate::components::Cut),
-        Some("icon/ui/scissors.svg")
-    );
+    assert_eq!(super::menu_action_icon(&Undo), Some("icon/ui/undo.svg"));
+    assert_eq!(super::menu_action_icon(&Cut), Some("icon/ui/scissors.svg"));
     assert_eq!(
         super::menu_action_icon(&OpenPreferences),
         Some("icon/ui/sliders.svg")
@@ -47,23 +41,23 @@ fn fallback_menu_actions_use_semantic_local_icons() {
         Some("icon/ui/shield.svg")
     );
     assert_eq!(
-        super::menu_action_icon(&crate::components::QuickOpen),
+        super::menu_action_icon(&QuickOpen),
         Some("icon/ui/files.svg")
     );
     assert_eq!(
-        super::menu_action_icon(&crate::components::CommandPalette),
+        super::menu_action_icon(&CommandPalette),
         Some("icon/ui/search.svg")
     );
     assert_eq!(
-        super::menu_action_icon(&crate::components::PreviousTab),
+        super::menu_action_icon(&PreviousTab),
         Some("icon/ui/arrow-left.svg")
     );
     assert_eq!(
-        super::menu_action_icon(&crate::components::NextTab),
+        super::menu_action_icon(&NextTab),
         Some("icon/ui/arrow-right.svg")
     );
     assert_eq!(
-        super::menu_action_icon(&crate::components::ToggleViewMode),
+        super::menu_action_icon(&ToggleViewMode),
         Some("icon/ui/live.svg")
     );
 }

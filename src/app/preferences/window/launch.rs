@@ -63,10 +63,3 @@ pub(crate) fn open_preferences_window(
         .clone();
     try_open_preferences_window_with_state(cx, preferences, title)
 }
-
-pub(crate) fn localized_shortcut_command_label(
-    command: ShortcutCommand,
-    strings: &crate::i18n::I18nStrings,
-) -> String {
-    PreferencesWindow::shortcut_command_label(command, strings)
-}

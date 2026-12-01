@@ -2,11 +2,235 @@
 
 use super::*;
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::Result;
+use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
+use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
+use gmark_workbench::{
+    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
+    DocumentCommand, ExternalConflictModal, ModalDialogState, OutlineContribution, PaneItemHandle,
+    PaneItemId, PreparedSave, SaveMode, StatusBarContribution, ToolbarContribution, Workbench,
+};
+use gpui::{
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render,
+    SharedString, TestAppContext, VisualContext as _, Window, div,
+};
+
+use crate::app_menu::{
+    QuitCoordinator, QuitIntent, QuitPhase, QuitRequestOutcome, dispatch_menu_action,
+    request_quit_application, request_update_quit_application,
+};
+use crate::composition::DesktopComposition;
+use crate::i18n::I18nManager;
+use crate::theme::ThemeManager;
+use crate::ui::actions::QuitApplication;
+use crate::ui::visual_preferences::VisualPreferencesManager;
+
+struct StubPaneView {
+    focus_handle: FocusHandle,
+}
+
+impl StubPaneView {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+        }
+    }
+}
+
+impl Focusable for StubPaneView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for StubPaneView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[derive(Clone)]
+struct QuitTestPaneItem {
+    item_id: PaneItemId,
+    document_id: DocumentId,
+    title: SharedString,
+    dirty: Arc<AtomicBool>,
+    view: Entity<StubPaneView>,
+}
+
+impl QuitTestPaneItem {
+    fn new(title: &str, dirty: bool, cx: &mut App) -> Self {
+        let view = cx.new(StubPaneView::new);
+        Self {
+            item_id: PaneItemId::new(),
+            document_id: DocumentId::new(),
+            title: SharedString::from(title.to_owned()),
+            dirty: Arc::new(AtomicBool::new(dirty)),
+            view,
+        }
+    }
+}
+
+impl PaneItemHandle for QuitTestPaneItem {
+    fn item_id(&self) -> PaneItemId {
+        self.item_id
+    }
+
+    fn format_id(&self) -> FormatId {
+        FormatId::MARKDOWN
+    }
+
+    fn file_path(&self, _cx: &App) -> Option<PathBuf> {
+        None
+    }
+
+    fn shared_document_id(&self, _cx: &App) -> Option<DocumentId> {
+        Some(self.document_id)
+    }
+
+    fn title(&self, _cx: &App) -> SharedString {
+        self.title.clone()
+    }
+
+    fn is_dirty(&self, _cx: &App) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
+
+    fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
+        DocumentCapabilities::markdown()
+    }
+
+    fn dispatch_command(
+        &self,
+        _cmd: DocumentCommand,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> CommandDispatchResult {
+        CommandDispatchResult::Handled
+    }
+
+    fn can_detach(&self, _cx: &App) -> DetachGuard {
+        DetachGuard::Allowed
+    }
+
+    fn detach_state(&self, _cx: &App) -> DetachedPaneState {
+        DetachedPaneState {
+            item_id: self.item_id,
+            format_id: FormatId::MARKDOWN,
+            file_path: None,
+            shared_document_id: Some(self.document_id),
+            dirty: self.dirty.load(Ordering::Acquire),
+            view_state: WorkspaceSessionPaneViewState::default(),
+        }
+    }
+
+    fn fork_view(&self, _window: &mut Window, _cx: &mut App) -> Result<AnyPaneItem> {
+        Ok(AnyPaneItem::new(self.clone()))
+    }
+
+    fn prepare_save(
+        &self,
+        _mode: SaveMode,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<PreparedSave> {
+        Ok(PreparedSave::NotDirty)
+    }
+
+    fn execute_save(
+        &self,
+        _target_path: &Path,
+        _convert_to_utf8: bool,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<()> {
+        self.dirty.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    fn encoding(&self, _cx: &App) -> TextEncoding {
+        TextEncoding::Utf8 { bom: false }
+    }
+
+    fn has_external_conflict(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn discard_unsaved(
+        &self,
+        _expected_owned_leases: usize,
+        _cx: &mut App,
+    ) -> Result<DiscardOutcome> {
+        let was_dirty = self.dirty.swap(false, Ordering::AcqRel);
+        Ok(DiscardOutcome::Discarded {
+            document_id: Some(self.document_id),
+            discarded_dirty: was_dirty,
+        })
+    }
+
+    fn checkpoint_discarded_recovery(&self, _cx: &mut App) -> Result<()> {
+        Ok(())
+    }
+
+    fn reload_from_disk(&self, _cx: &mut App) -> Result<()> {
+        Ok(())
+    }
+
+    fn status_bar_contribution(&self, _cx: &App) -> StatusBarContribution {
+        StatusBarContribution::default()
+    }
+
+    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
+        ToolbarContribution::default()
+    }
+
+    fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
+        OutlineContribution::default()
+    }
+
+    fn accessibility_snapshot(&self, _cx: &App) -> PaneAccessibilitySnapshot {
+        PaneAccessibilitySnapshot::default()
+    }
+
+    fn dispatch_accessibility_action(
+        &self,
+        _action: PaneAccessibilityAction,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    fn serialize_view_state(&self, _cx: &App) -> WorkspaceSessionPaneViewState {
+        WorkspaceSessionPaneViewState::default()
+    }
+
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.view.read(cx).focus_handle(cx)
+    }
+
+    fn view(&self) -> AnyView {
+        self.view.clone().into()
+    }
+}
+
+fn init_workbench_quit_test_app(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "en-US");
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        DesktopComposition::init(cx);
+        QuitCoordinator::ensure(cx);
+    });
+}
+
 #[test]
 fn lifecycle_is_idempotent_and_abortable() {
-    // The GPUI global is exercised by integration tests; this pure state
-    // fixture protects the public transition contract without calling
-    // `App::quit` in a unit test.
     let mut coordinator = QuitCoordinator::default();
     assert_eq!(coordinator.phase, QuitPhase::Idle);
     coordinator.intent = Some(QuitIntent::ApplyUpdate);
@@ -21,7 +245,7 @@ fn lifecycle_is_idempotent_and_abortable() {
 #[test]
 fn shared_document_is_pending_and_handled_once() {
     let mut coordinator = QuitCoordinator::default();
-    let document_id = gmark_document_runtime::DocumentId::new();
+    let document_id = DocumentId::new();
 
     assert!(coordinator.mark_pending(document_id));
     assert!(!coordinator.mark_pending(document_id));
@@ -30,7 +254,6 @@ fn shared_document_is_pending_and_handled_once() {
 
     coordinator.intent = Some(QuitIntent::UserQuit);
     coordinator.phase = QuitPhase::AwaitingUser;
-    // GPUI scheduling moves the pending decision into handled state.
     coordinator.resolve_pending_documents();
     assert_eq!(coordinator.pending_document_count(), 0);
     assert_eq!(coordinator.handled_document_count(), 1);
@@ -40,16 +263,236 @@ fn shared_document_is_pending_and_handled_once() {
 #[test]
 fn new_quit_intent_clears_previous_document_tracking() {
     let mut coordinator = QuitCoordinator::default();
-    let document_id = gmark_document_runtime::DocumentId::new();
+    let document_id = DocumentId::new();
     coordinator.handled_documents.insert(document_id);
     coordinator.pending_documents.insert(document_id);
     coordinator.intent = Some(QuitIntent::UserQuit);
     coordinator.phase = QuitPhase::AwaitingUser;
 
-    // The process-level begin path starts a fresh deduplication scope.  The
-    // direct field reset mirrors the GPUI wrapper without creating an App.
     coordinator.handled_documents.clear();
     coordinator.pending_documents.clear();
     assert_eq!(coordinator.handled_document_count(), 0);
     assert_eq!(coordinator.pending_document_count(), 0);
+}
+
+#[gpui::test]
+async fn quit_application_allows_clean_workbench_windows_to_quit(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+
+    let (first_wb, _) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let item = AnyPaneItem::new(QuitTestPaneItem::new("first.md", false, cx));
+        wb.open_item_in_focused_pane(item, cx).unwrap();
+        wb
+    });
+    let (second_wb, _) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let item = AnyPaneItem::new(QuitTestPaneItem::new("second.md", false, cx));
+        wb.open_item_in_focused_pane(item, cx).unwrap();
+        wb
+    });
+
+    assert_eq!(cx.windows().len(), 2);
+
+    cx.update(|cx| {
+        dispatch_menu_action(&QuitApplication, cx);
+    });
+    cx.run_until_parked();
+
+    first_wb.read_with(cx, |wb, _cx| {
+        assert!(!wb.overlays().has_modal());
+    });
+    second_wb.read_with(cx, |wb, _cx| {
+        assert!(!wb.overlays().has_modal());
+    });
+    let outcome = cx.update(|cx| QuitCoordinator::last_outcome(cx));
+    assert_eq!(outcome, Some(QuitRequestOutcome::Approved));
+}
+
+#[gpui::test]
+async fn quit_application_prompts_dirty_workbench_without_quitting(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+
+    let (first_wb, first_window) = {
+        let (wb, visual) = cx.add_window_view(|_window, cx| {
+            let mut wb = Workbench::new(cx);
+            let item = AnyPaneItem::new(QuitTestPaneItem::new("clean.md", false, cx));
+            wb.open_item_in_focused_pane(item, cx).unwrap();
+            wb
+        });
+        (wb, visual.window_handle())
+    };
+
+    let (second_wb, second_window) = {
+        let (wb, visual) = cx.add_window_view(|_window, cx| {
+            let mut wb = Workbench::new(cx);
+            let item = AnyPaneItem::new(QuitTestPaneItem::new("dirty.md", true, cx));
+            wb.open_item_in_focused_pane(item, cx).unwrap();
+            wb
+        });
+        (wb, visual.window_handle())
+    };
+
+    assert_eq!(cx.windows().len(), 2);
+
+    cx.update(|cx| {
+        dispatch_menu_action(&QuitApplication, cx);
+    });
+    cx.run_until_parked();
+
+    let open_windows = cx.windows();
+    assert_eq!(open_windows.len(), 2);
+    assert!(
+        open_windows
+            .iter()
+            .any(|window| window.window_id() == first_window.window_id())
+    );
+    assert!(
+        open_windows
+            .iter()
+            .any(|window| window.window_id() == second_window.window_id())
+    );
+    first_wb.read_with(cx, |wb, _cx| {
+        assert!(!wb.overlays().has_modal());
+    });
+    second_wb.read_with(cx, |wb, _cx| {
+        assert!(matches!(
+            wb.overlays().modal(),
+            Some(ModalDialogState::UnsavedChanges(_))
+        ));
+    });
+    let phase = cx.update(|cx| QuitCoordinator::phase(cx));
+    assert_eq!(phase, QuitPhase::AwaitingUser);
+}
+
+#[gpui::test]
+async fn quit_application_deferred_from_workbench_callback_is_idempotent(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+
+    let (wb, visual) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let item = AnyPaneItem::new(QuitTestPaneItem::new("clean.md", false, cx));
+        wb.open_item_in_focused_pane(item, cx).unwrap();
+        wb
+    });
+
+    visual.update(|_window, cx| {
+        wb.update(cx, |_wb, cx| {
+            assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
+            assert_eq!(QuitCoordinator::phase(cx), QuitPhase::Scheduled);
+            assert_eq!(
+                request_quit_application(cx),
+                QuitRequestOutcome::AlreadyInProgress
+            );
+        });
+    });
+
+    cx.run_until_parked();
+
+    let outcome = cx.update(|cx| QuitCoordinator::last_outcome(cx));
+    assert_eq!(outcome, Some(QuitRequestOutcome::Approved));
+}
+
+#[gpui::test]
+async fn quit_application_update_aborts_on_unresolved_external_conflict(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+
+    let (wb, visual) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let item = AnyPaneItem::new(QuitTestPaneItem::new("conflicted.md", true, cx));
+        wb.open_item_in_focused_pane(item, cx).unwrap();
+        wb
+    });
+
+    visual.update(|_window, cx| {
+        wb.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::ExternalConflict(ExternalConflictModal {
+                    document_id: DocumentId::new(),
+                    target_path: PathBuf::from("conflicted.md"),
+                    message: SharedString::from("changed on disk"),
+                }),
+                cx,
+            );
+            assert_eq!(
+                request_update_quit_application(cx),
+                QuitRequestOutcome::Scheduled
+            );
+        });
+    });
+
+    cx.run_until_parked();
+
+    let (phase, outcome) = cx.update(|cx| {
+        (
+            QuitCoordinator::phase(cx),
+            QuitCoordinator::last_outcome(cx),
+        )
+    });
+    assert_eq!(phase, QuitPhase::Idle);
+    assert_eq!(outcome, Some(QuitRequestOutcome::Aborted));
+}
+
+#[gpui::test]
+async fn quit_application_cancelled_or_escaped_resets_coordinator_to_idle(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+
+    let handle = cx
+        .update(|cx| {
+            let composition = DesktopComposition::ensure(cx);
+            composition.open_workbench_window(
+                cx,
+                gpui::WindowOptions::default(),
+                gmark_document_core::LoadingPolicy::default(),
+                |wb, _window, cx| {
+                    let item = AnyPaneItem::new(QuitTestPaneItem::new("draft.md", true, cx));
+                    wb.open_item_in_focused_pane(item, cx).unwrap();
+                },
+            )
+        })
+        .expect("open workbench window");
+
+    // 1. 首次 Quit 弹出未保存确认，点击 Cancel（cancel_close_workflow）必须触发 WindowCloseAborted 回到 Idle。
+    cx.update(|cx| {
+        assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::phase(cx)),
+        QuitPhase::AwaitingUser
+    );
+
+    let _ = cx.update(|cx| {
+        handle.update(cx, |wb, window, cx| {
+            wb.cancel_close_workflow(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| QuitCoordinator::phase(cx)), QuitPhase::Idle);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Aborted)
+    );
+
+    // 2. 再次 Quit 必须重新进入 AwaitingUser（不再卡死），按 Escape（dismiss_escape）同样重置为 Idle。
+    cx.update(|cx| {
+        assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::phase(cx)),
+        QuitPhase::AwaitingUser
+    );
+
+    let _ = cx.update(|cx| {
+        handle.update(cx, |wb, window, cx| {
+            let _ = wb.dismiss_escape(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| QuitCoordinator::phase(cx)), QuitPhase::Idle);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Aborted)
+    );
 }

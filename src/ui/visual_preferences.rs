@@ -9,8 +9,7 @@ use gmark_config::{SystemVisualPreferences, VisualAccessibilityPreferences};
 use gpui::App;
 
 pub(crate) use gmark_ui::visual_preferences::{
-    DefaultSystemVisualPreferencesProvider, SystemVisualPreferencesProvider,
-    VisualPreferencesManager,
+    SystemVisualPreferencesProvider, VisualPreferencesManager,
 };
 
 /// Platform-backed provider reading Windows/macOS/Linux system visual accessibility settings.

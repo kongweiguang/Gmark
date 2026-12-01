@@ -37,9 +37,7 @@ impl PreferencesWindow {
         self.editor_content_width = self.saved_editor_content_width;
         self.editor_font_family = self.saved_editor_font_family.clone();
         let restored_font = self.saved_editor_font_family.clone();
-        cx.update_global::<EditorSettings, _>(|settings, _cx| {
-            settings.editor_font_family = restored_font;
-        });
+        EditorSettings::update_editor_font_family(cx, restored_font);
         cx.refresh_windows();
         cx.notify();
     }
@@ -193,27 +191,7 @@ impl PreferencesWindow {
         cx.clear_key_bindings();
         install_keybindings(cx, &preferences.keybindings);
         crate::app_menu::install_menus(cx);
-        cx.update_global::<EditorSettings, _>(|settings, _cx| {
-            settings.show_hidden_files = preferences.show_hidden_files;
-            settings.auto_save = preferences.auto_save;
-            settings.spell_check = preferences.spell_check;
-            settings.auto_pair_brackets = preferences.auto_pair_brackets;
-            settings.auto_pair_markdown = preferences.auto_pair_markdown;
-            settings.code_folding = preferences.code_folding;
-            settings.format_on_save = preferences.format_on_save;
-            settings.editor_font_family = preferences.editor_font_family.clone();
-            settings.show_tab_bar_actions = preferences.show_tab_bar_actions;
-            settings.status_bar_settings.status_bar_enabled = preferences.status_bar.enabled;
-            settings.status_bar_settings.status_bar_show_word_count =
-                preferences.status_bar.show_word_count;
-            settings.status_bar_settings.status_bar_show_cursor_position =
-                preferences.status_bar.show_cursor_position;
-            settings.status_bar_settings.status_bar_show_sidebar_toggle =
-                preferences.status_bar.show_sidebar_toggle;
-            settings.status_bar_settings.status_bar_show_mode_switch =
-                preferences.status_bar.show_mode_switch;
-            settings.status_bar_settings.custom_buttons = preferences.status_bar.custom_buttons;
-        });
+        EditorSettings::sync_from_preferences(cx, &preferences);
         crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
         if cx
             .try_global::<crate::ui::visual_preferences::VisualPreferencesManager>()

@@ -25,9 +25,9 @@ mod startup_page;
 mod status_bar_page;
 mod theme_page;
 
+pub(crate) use launch::open_preferences_window;
 #[cfg(test)]
 use launch::open_preferences_window_with_state;
-pub(crate) use launch::{localized_shortcut_command_label, open_preferences_window};
 
 #[cfg(test)]
 #[path = "../../../../tests/unit/config/preferences.rs"]

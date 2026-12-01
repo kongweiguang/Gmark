@@ -3,24 +3,24 @@
 //! 根包 `document_service` 过渡 DTO 包装，保持既有 `crate::document_io::DocumentEncoding` 兼容。
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 
-#[cfg(test)]
-use gmark_document::SourceDocument;
 use gmark_document::SourceFormatSnapshot;
-#[cfg(test)]
-use gmark_document_core::DocumentProfile;
 use gmark_document_core::{LoadingLimits, TextEncoding};
-use gmark_document_runtime::{
-    DocumentHandle, DocumentId, DocumentLease, DocumentRegistryKey, RegistryOpen,
-};
+#[cfg(test)]
+use gmark_document_runtime::DocumentHandle;
+use gmark_document_runtime::{DocumentId, DocumentLease, DocumentRegistryKey, RegistryOpen};
+#[cfg(test)]
 use gmark_paged_document::OpenProbe;
 
+use gmark_application::SharedResidentOpen as AppSharedResidentOpen;
+#[cfg(test)]
 use gmark_application::{
     SaveAsTargetReservation as AppSaveAsTargetReservation,
     SharedDocumentHostOpen as AppSharedDocumentHostOpen,
-    SharedExistingOpen as AppSharedExistingOpen, SharedResidentOpen as AppSharedResidentOpen,
-    SharedSaveAsTarget as AppSharedSaveAsTarget,
+    SharedExistingOpen as AppSharedExistingOpen, SharedSaveAsTarget as AppSharedSaveAsTarget,
 };
 
 fn to_root_encoding(
@@ -34,6 +34,7 @@ fn to_root_encoding(
     }
 }
 
+#[cfg(test)]
 fn to_app_opened(opened: crate::document_io::OpenedMarkdown) -> gmark_application::OpenedMarkdown {
     let encoding = match opened.encoding {
         crate::document_io::DocumentEncoding::Utf8 => gmark_application::DocumentEncoding::Utf8,
@@ -57,12 +58,7 @@ pub(crate) struct ResidentMarkdownSource {
 }
 
 impl ResidentMarkdownSource {
-    pub(crate) fn new(text: impl AsRef<str>, path: impl Into<PathBuf>) -> Self {
-        Self {
-            inner: gmark_application::ResidentMarkdownSource::new(text, path),
-        }
-    }
-
+    #[cfg(test)]
     pub(crate) fn from_text(
         text: impl AsRef<str>,
         path: impl Into<PathBuf>,
@@ -79,6 +75,7 @@ impl ResidentMarkdownSource {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn from_opened(path: &Path, opened: crate::document_io::OpenedMarkdown) -> Self {
         Self {
             inner: gmark_application::ResidentMarkdownSource::from_opened(
@@ -96,23 +93,6 @@ impl ResidentMarkdownSource {
         gmark_application::ResidentMarkdownSource::from_recovered(text, path, source_format)
             .map(|inner| Self { inner })
     }
-
-    #[cfg(test)]
-    pub(crate) fn with_profile(
-        source: SourceDocument,
-        profile: DocumentProfile,
-        file_identity: gmark_paged_document::FileIdentity,
-        loading_limits: LoadingLimits,
-    ) -> Self {
-        Self {
-            inner: gmark_application::ResidentMarkdownSource::with_profile(
-                source,
-                profile,
-                file_identity,
-                loading_limits,
-            ),
-        }
-    }
 }
 
 /// 过渡包装，保持根包既有 `crate::document_io::DocumentEncoding` 字段类型。
@@ -124,7 +104,6 @@ pub(crate) struct SharedResidentOpen {
     pub(crate) text_encoding: TextEncoding,
     pub(crate) loading_limits: LoadingLimits,
     pub(crate) key: DocumentRegistryKey,
-    pub(crate) file_path: PathBuf,
 }
 
 impl SharedResidentOpen {
@@ -137,10 +116,10 @@ impl SharedResidentOpen {
             text_encoding: open.text_encoding,
             loading_limits: open.loading_limits,
             key: open.key,
-            file_path: open.file_path,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn handle(&self) -> DocumentHandle {
         self.lease.handle()
     }
@@ -165,7 +144,8 @@ impl fmt::Debug for SharedResidentOpen {
     }
 }
 
-/// 过渡包装，供既有 `DocumentHost` 窗口与标签页无缝消费。
+/// 过渡包装，供测试验证 `DocumentService` 对结构化与分页宿主的共享打开语义。
+#[cfg(test)]
 pub(crate) struct SharedDocumentHostOpen {
     pub(crate) lease: DocumentLease,
     pub(crate) open: RegistryOpen,
@@ -175,9 +155,9 @@ pub(crate) struct SharedDocumentHostOpen {
     pub(crate) text_encoding: TextEncoding,
     pub(crate) loading_limits: LoadingLimits,
     pub(crate) key: DocumentRegistryKey,
-    pub(crate) file_path: PathBuf,
 }
 
+#[cfg(test)]
 impl SharedDocumentHostOpen {
     pub(super) fn from_app(open: AppSharedDocumentHostOpen) -> Self {
         Self {
@@ -189,7 +169,6 @@ impl SharedDocumentHostOpen {
             text_encoding: open.text_encoding,
             loading_limits: open.loading_limits,
             key: open.key,
-            file_path: open.file_path,
         }
     }
 
@@ -198,6 +177,7 @@ impl SharedDocumentHostOpen {
     }
 }
 
+#[cfg(test)]
 impl fmt::Debug for SharedDocumentHostOpen {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -213,20 +193,19 @@ impl fmt::Debug for SharedDocumentHostOpen {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct SharedSaveAsTarget {
     inner: AppSharedSaveAsTarget,
     pub(crate) document_id: DocumentId,
-    pub(crate) file_path: PathBuf,
 }
 
+#[cfg(test)]
 impl SharedSaveAsTarget {
     pub(super) fn from_app(target: AppSharedSaveAsTarget) -> Self {
         let document_id = target.document_id;
-        let file_path = target.file_path.clone();
         Self {
             inner: target,
             document_id,
-            file_path,
         }
     }
 
@@ -234,7 +213,6 @@ impl SharedSaveAsTarget {
         self.inner.handle()
     }
 
-    #[cfg(test)]
     pub(crate) fn lease_count(&self) -> usize {
         self.inner.lease_count()
     }
@@ -243,38 +221,38 @@ impl SharedSaveAsTarget {
         self,
     ) -> Result<SharedExistingOpen, gmark_application::DocumentServiceError> {
         match self.inner.into_existing_open()? {
-            AppSharedExistingOpen::Resident(open) => {
-                Ok(SharedExistingOpen::Resident(SharedResidentOpen::from_app(
-                    open,
-                )))
-            }
-            AppSharedExistingOpen::Host(open) => {
-                Ok(SharedExistingOpen::Host(SharedDocumentHostOpen::from_app(
-                    open,
-                )))
-            }
+            AppSharedExistingOpen::Resident(open) => Ok(SharedExistingOpen::Resident(
+                SharedResidentOpen::from_app(open),
+            )),
+            AppSharedExistingOpen::Host(open) => Ok(SharedExistingOpen::Host(
+                SharedDocumentHostOpen::from_app(open),
+            )),
         }
     }
 }
 
+#[cfg(test)]
 impl fmt::Debug for SharedSaveAsTarget {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.inner.fmt(formatter)
     }
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) enum SharedExistingOpen {
     Resident(SharedResidentOpen),
     Host(SharedDocumentHostOpen),
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) enum SaveAsTargetReservation {
     Reserved(gmark_application::DocumentSaveAsReservation),
     Occupied(SharedSaveAsTarget),
 }
 
+#[cfg(test)]
 impl SaveAsTargetReservation {
     pub(super) fn from_app(outcome: AppSaveAsTargetReservation) -> Self {
         match outcome {

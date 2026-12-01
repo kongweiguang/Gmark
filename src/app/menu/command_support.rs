@@ -1,16 +1,18 @@
 // @author kongweiguang
 
-//! Shared menu command helpers and recent-file actions.
+//! Shared menu command helpers and recent-file actions for `Entity<Workbench>`.
 
 use super::*;
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::future::{Either, select};
+use gmark_workbench::DocumentCommand;
 
-pub(crate) fn record_recent_file_from_editor(path: &Path, cx: &mut App) {
-    record_recent_file_and_refresh(path, cx);
-}
+use crate::composition::DesktopComposition;
+use crate::net::update_v2::CheckOrigin;
+use crate::updater::UpdateCoordinator;
 
 pub(super) fn show_window_prompt(
     window: Option<AnyWindowHandle>,
@@ -29,24 +31,81 @@ pub(super) fn show_window_prompt(
     }
 }
 
-pub(super) fn with_active_editor<R>(
+pub(super) fn with_active_workbench<R>(
     cx: &mut App,
-    update: impl FnOnce(&mut Editor, &mut Window, &mut Context<Editor>) -> R,
+    update: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) -> R,
 ) -> Option<R> {
-    let window = cx.active_window()?.downcast::<Editor>()?;
+    let window = cx.active_window()?.downcast::<Workbench>()?;
     window.update(cx, update).ok()
 }
 
-pub(super) fn show_info_dialog_on_active_editor(cx: &mut App, kind: InfoDialogKind) {
-    let _ = with_active_editor(cx, move |editor, _window, cx| {
-        editor.show_info_dialog(kind, cx);
+pub(super) fn toggle_workspace_sidebar_for_window(window_id: WindowId, cx: &mut App) {
+    if let Some(slots) = DesktopComposition::window_slots(window_id, cx) {
+        let _ = slots.workspace_sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_open(!sidebar.is_open(), cx);
+        });
+    }
+}
+
+pub(super) fn toggle_document_sidebar_for_window(window_id: WindowId, cx: &mut App) {
+    if let Some(slots) = DesktopComposition::window_slots(window_id, cx) {
+        let prev = slots.document_sidebar_open.load(Ordering::Acquire);
+        slots.document_sidebar_open.store(!prev, Ordering::Release);
+    }
+}
+
+pub(super) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
+    let prompt_title = cx
+        .global::<I18nManager>()
+        .strings()
+        .menu_open_folder
+        .clone();
+    let prompt = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some(prompt_title.into()),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = prompt.await
+            && let Some(folder) = paths.into_iter().next()
+        {
+            let _ = cx.update(move |cx| {
+                if let Some(slots) = DesktopComposition::window_slots(window_id, cx) {
+                    let _ = slots.workspace_sidebar.update(cx, |sidebar, cx| {
+                        sidebar.set_root(folder, cx);
+                        sidebar.set_open(true, cx);
+                    });
+                    cx.refresh_windows();
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+pub(super) fn show_about_dialog_on_active_workbench(cx: &mut App) {
+    let title = cx.global::<I18nManager>().strings().menu_about.clone();
+    let body = format!(
+        "Gmark {}\nBlock-based Markdown & multi-format desktop workbench built with GPUI.",
+        env!("CARGO_PKG_VERSION")
+    );
+    let _ = with_active_workbench(cx, move |wb, _window, cx| {
+        wb.open_modal(
+            gmark_workbench::ModalDialogState::Info(gmark_workbench::InfoModal {
+                title: title.into(),
+                body: body.into(),
+                warning: false,
+            }),
+            cx,
+        );
     });
 }
 
-pub(super) fn request_update_check_on_active_editor(cx: &mut App) {
-    let _ = with_active_editor(cx, |editor, window, cx| {
-        editor.request_check_updates(window, cx);
-    });
+pub(super) fn request_update_check_on_active_workbench(cx: &mut App) {
+    if cx.try_global::<UpdateCoordinator>().is_some() {
+        UpdateCoordinator::check(CheckOrigin::Manual, cx);
+    }
 }
 
 pub(super) fn open_crash_reports(cx: &mut App) {
@@ -118,4 +177,96 @@ pub(super) fn open_recent_file_with_error_window(
         });
     })
     .detach();
+}
+
+/// 将原生菜单动作映射为工作台文档命令，交由当前焦点 `PaneItemHandle` 处理。
+pub(super) fn action_to_document_command(action: &dyn Action) -> Option<DocumentCommand> {
+    let any = action.as_any();
+    if any.is::<SaveDocument>() {
+        Some(DocumentCommand::Save)
+    } else if any.is::<SaveDocumentAs>() {
+        Some(DocumentCommand::SaveAs)
+    } else if any.is::<ExportHtml>() {
+        Some(DocumentCommand::ExportHtml)
+    } else if any.is::<ExportImage>() {
+        Some(DocumentCommand::ExportImage)
+    } else if any.is::<ExportPdf>() {
+        Some(DocumentCommand::ExportPdf)
+    } else if any.is::<ExportSelection>() {
+        Some(DocumentCommand::ExportSelection)
+    } else if any.is::<ShowDocumentInfo>() {
+        Some(DocumentCommand::ShowDocumentInfo)
+    } else if any.is::<ShowDocumentOutline>() {
+        Some(DocumentCommand::ShowDocumentOutline)
+    } else if any.is::<ShowStructureView>() {
+        Some(DocumentCommand::ShowStructureView)
+    } else if any.is::<ShowStructuredInspector>() {
+        Some(DocumentCommand::ShowStructuredInspector)
+    } else if any.is::<FocusStructuredFilter>() {
+        Some(DocumentCommand::FocusStructuredFilter)
+    } else if any.is::<FocusStructuredColumns>() {
+        Some(DocumentCommand::FocusStructuredColumns)
+    } else if any.is::<InsertResource>() {
+        Some(DocumentCommand::InsertResource)
+    } else if any.is::<NormalizeLineEndingsLf>() {
+        Some(DocumentCommand::NormalizeLineEndings("lf".to_owned()))
+    } else if any.is::<NormalizeLineEndingsCrLf>() {
+        Some(DocumentCommand::NormalizeLineEndings("crlf".to_owned()))
+    } else if any.is::<NormalizeLineEndingsCr>() {
+        Some(DocumentCommand::NormalizeLineEndings("cr".to_owned()))
+    } else if any.is::<FormatDocument>() {
+        Some(DocumentCommand::FormatDocument)
+    } else if any.is::<FormatSelection>() {
+        Some(DocumentCommand::FormatSelection)
+    } else if any.is::<CancelFormatting>() {
+        Some(DocumentCommand::CancelFormatting)
+    } else if any.is::<CollapseFold>() {
+        Some(DocumentCommand::CollapseFold)
+    } else if any.is::<ExpandFold>() {
+        Some(DocumentCommand::ExpandFold)
+    } else if any.is::<CollapseAllFolds>() {
+        Some(DocumentCommand::CollapseAllFolds)
+    } else if any.is::<ExpandAllFolds>() {
+        Some(DocumentCommand::ExpandAllFolds)
+    } else if any.is::<ToggleViewMode>() {
+        Some(DocumentCommand::ToggleViewMode)
+    } else {
+        block_kind_custom_command(action)
+    }
+}
+
+fn block_kind_custom_command(action: &dyn Action) -> Option<DocumentCommand> {
+    let any = action.as_any();
+    let tag = if any.is::<SetHeading1>() {
+        "markdown:set_block:h1"
+    } else if any.is::<SetHeading2>() {
+        "markdown:set_block:h2"
+    } else if any.is::<SetHeading3>() {
+        "markdown:set_block:h3"
+    } else if any.is::<SetHeading4>() {
+        "markdown:set_block:h4"
+    } else if any.is::<SetHeading5>() {
+        "markdown:set_block:h5"
+    } else if any.is::<SetHeading6>() {
+        "markdown:set_block:h6"
+    } else if any.is::<SetParagraph>() {
+        "markdown:set_block:paragraph"
+    } else if any.is::<SetBulletedList>() {
+        "markdown:set_block:bulleted_list"
+    } else if any.is::<SetNumberedList>() {
+        "markdown:set_block:numbered_list"
+    } else if any.is::<SetTaskList>() {
+        "markdown:set_block:task_list"
+    } else if any.is::<SetQuote>() {
+        "markdown:set_block:quote"
+    } else if any.is::<SetCodeBlock>() {
+        "markdown:set_block:code_block"
+    } else if any.is::<ToggleFocusMode>() {
+        "markdown:toggle_focus_mode"
+    } else if any.is::<ToggleTypewriterMode>() {
+        "markdown:toggle_typewriter_mode"
+    } else {
+        return None;
+    };
+    Some(DocumentCommand::Custom(tag.to_owned()))
 }

@@ -2,6 +2,7 @@
 
 //! Guarded staging and launch verification for the helper and feedback agent.
 
+use super::{is_real_directory, is_real_regular_file};
 use sha2::{Digest as _, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -159,58 +160,6 @@ pub(crate) fn verify_staged_helper_for_launch(
     })
 }
 
-pub(crate) fn copy_verified_artifact(
-    source: &Path,
-    destination: &Path,
-    expected_length: u64,
-    expected_digest: &str,
-) -> Result<(), String> {
-    let metadata = fs::symlink_metadata(source)
-        .map_err(|error| format!("failed to inspect verified update artifact: {error}"))?;
-    if !is_real_regular_file(&metadata) {
-        return Err("verified update artifact is not a regular non-link file".to_owned());
-    }
-    let (length, digest) = copy_helper_exclusive(source, destination)?;
-    if length != expected_length {
-        let _ = fs::remove_file(destination);
-        return Err("verified update artifact changed while preparing apply attempt".to_owned());
-    }
-    let actual = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    if !actual.eq_ignore_ascii_case(expected_digest) {
-        let _ = fs::remove_file(destination);
-        return Err(
-            "verified update artifact digest changed while preparing apply attempt".to_owned(),
-        );
-    }
-    Ok(())
-}
-
-pub(crate) fn copy_regular_file(source: &Path, destination: &Path) -> Result<(), String> {
-    let metadata = fs::symlink_metadata(source)
-        .map_err(|error| format!("failed to inspect staged update manifest: {error}"))?;
-    if !is_real_regular_file(&metadata) {
-        return Err("staged update manifest is not a regular file".to_owned());
-    }
-    let mut input = File::open(source)
-        .map_err(|error| format!("failed to open staged update manifest: {error}"))?;
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)
-        .map_err(|error| format!("failed to create staged update manifest: {error}"))?;
-    match std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all()) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            drop(output);
-            let _ = fs::remove_file(destination);
-            Err(format!("failed to persist staged update manifest: {error}"))
-        }
-    }
-}
-
 fn harden_transaction_directory(transaction_dir: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(transaction_dir)
         .map_err(|error| format!("failed to inspect update transaction directory: {error}"))?;
@@ -309,32 +258,6 @@ fn harden_staged_helper(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn is_real_regular_file(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_file()
-        && !metadata.file_type().is_symlink()
-        && !is_windows_reparse_point(metadata)
-}
-
-pub(crate) fn is_real_directory(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_dir()
-        && !metadata.file_type().is_symlink()
-        && !is_windows_reparse_point(metadata)
-}
-
-fn is_windows_reparse_point(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = metadata;
-        false
-    }
-}
-
 fn hash_file_exact(file: &mut File, expected_length: u64, label: &str) -> Result<[u8; 32], String> {
     let mut hasher = Sha256::new();
     let mut total = 0_u64;
@@ -358,66 +281,4 @@ fn hash_file_exact(file: &mut File, expected_length: u64, label: &str) -> Result
         return Err(format!("{label} changed after verification"));
     }
     Ok(hasher.finalize().into())
-}
-
-pub(crate) fn installed_helper_path() -> Result<PathBuf, String> {
-    let current = std::env::current_exe()
-        .map_err(|error| format!("failed to locate current executable: {error}"))?;
-    let parent = current
-        .parent()
-        .ok_or_else(|| "current executable has no parent directory".to_owned())?;
-    let local = parent.join(if cfg!(windows) {
-        "gmark-update-helper.exe"
-    } else {
-        "gmark-update-helper"
-    });
-    if local.is_file() {
-        return Ok(local);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let bundled = parent.join("../Helpers/gmark-update-helper");
-        if bundled.is_file() {
-            return Ok(bundled);
-        }
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(app_dir) = std::env::var_os("APPDIR") {
-        let bundled = PathBuf::from(app_dir).join("usr/lib/gmark/gmark-update-helper");
-        if bundled.is_file() {
-            return Ok(bundled);
-        }
-    }
-    Err("this installation does not include gmark-update-helper".to_owned())
-}
-
-pub(crate) fn installed_agent_path() -> Result<PathBuf, String> {
-    let current = std::env::current_exe()
-        .map_err(|error| format!("failed to locate current executable: {error}"))?;
-    let parent = current
-        .parent()
-        .ok_or_else(|| "current executable has no parent directory".to_owned())?;
-    let local = parent.join(if cfg!(windows) {
-        "gmark-update-agent.exe"
-    } else {
-        "gmark-update-agent"
-    });
-    if local.is_file() {
-        return Ok(local);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let bundled = parent.join("../Helpers/gmark-update-agent");
-        if bundled.is_file() {
-            return Ok(bundled);
-        }
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(app_dir) = std::env::var_os("APPDIR") {
-        let bundled = PathBuf::from(app_dir).join("usr/lib/gmark/gmark-update-agent");
-        if bundled.is_file() {
-            return Ok(bundled);
-        }
-    }
-    Err("this installation does not include gmark-update-agent".to_owned())
 }

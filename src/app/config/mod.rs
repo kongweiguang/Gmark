@@ -4,16 +4,13 @@
 
 pub(crate) mod workspace_session;
 
+#[cfg(not(test))]
+pub(crate) use crate::preferences::read_app_preferences;
 pub(crate) use crate::preferences::{
-    AutoSavePreference, EditorSettings, ImagePasteBehavior, StartupOpenPreference,
-    apply_configured_language, first_existing_recent_markdown_file,
+    EditorSettings, StartupOpenPreference, apply_configured_language,
     import_language_config_and_select, load_or_create_app_preferences, open_preferences_window,
-    read_app_preferences,
 };
-pub(crate) use gmark_config::{
-    AppDirs, RECENT_FILES_MAX_BYTES, load_or_create_installation_id, read_recent_files,
-    record_recent_file, remove_recent_file,
-};
+pub(crate) use gmark_config::{AppDirs, read_recent_files, record_recent_file, remove_recent_file};
 
 #[cfg(test)]
 pub(crate) use gmark_config::{

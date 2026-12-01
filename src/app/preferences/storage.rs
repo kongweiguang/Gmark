@@ -2,7 +2,7 @@
 
 //! GPUI adapters around the configuration-domain preference storage.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 use gpui::App;
 
@@ -64,13 +64,6 @@ pub(crate) fn save_visual_accessibility_preferences(
     update_app_preferences(|preferences| {
         preferences.visual_accessibility = visual_accessibility;
     })
-}
-
-pub(crate) fn first_existing_recent_markdown_file() -> Option<PathBuf> {
-    gmark_config::read_recent_files()
-        .ok()?
-        .into_iter()
-        .find(|path| path.is_file())
 }
 
 pub(crate) fn apply_configured_language(cx: &mut App, language_id: &str) -> anyhow::Result<bool> {

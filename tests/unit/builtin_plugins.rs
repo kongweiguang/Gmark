@@ -1,0 +1,235 @@
+// @author kongweiguang
+
+use std::sync::atomic::Ordering;
+
+use gmark_config::{AppPreferences, VisualAccessibilityPreferences};
+use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_plugin_markdown::MarkdownEditorSettings;
+use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
+use gmark_workbench::workspace::dispatch_outline_jump;
+use gmark_workbench::{
+    CommandDispatchResult, DocumentOpenRequest, PluginFactoryRegistry, PluginFactoryRegistryError,
+};
+use gpui::{TestAppContext, WindowOptions};
+
+use crate::composition::DesktopComposition;
+use crate::config::EditorSettings;
+use crate::i18n::I18nManager;
+
+use super::{
+    BUILTIN_PLUGIN_IDS, BuiltinPluginOptions, build_builtin_factory_registry,
+    builtin_plugin_registry, validate_content_factories,
+};
+
+#[test]
+fn builtin_factory_registry_registers_and_validates_all_four_plugins() {
+    let descriptors = builtin_plugin_registry();
+    let registry = build_builtin_factory_registry(&descriptors, BuiltinPluginOptions::default())
+        .expect("all four built-in plugins must register and pass validation");
+
+    assert_eq!(registry.all().len(), BUILTIN_PLUGIN_IDS.len());
+    for plugin_id in BUILTIN_PLUGIN_IDS {
+        assert!(
+            registry
+                .all()
+                .iter()
+                .any(|factory| factory.descriptor().id == plugin_id),
+            "missing built-in plugin factory '{plugin_id}'"
+        );
+    }
+
+    for format_id in [
+        FormatId::MARKDOWN,
+        FormatId::PLAIN_TEXT,
+        FormatId::JSON,
+        FormatId::JSON_LINES,
+        FormatId::CSV,
+        FormatId::TSV,
+        FormatId::IMAGE,
+        FormatId::SVG,
+        FormatId::OPEN_FAILURE,
+    ] {
+        assert!(
+            registry.factory_for(format_id).is_some(),
+            "missing factory for format '{format_id}'"
+        );
+    }
+}
+
+#[test]
+fn validate_content_factories_rejects_missing_declared_format() {
+    let descriptors = builtin_plugin_registry();
+    let empty_registry = PluginFactoryRegistry::new();
+    let error = validate_content_factories(&descriptors, &empty_registry)
+        .expect_err("empty factory registry must fail validation");
+    assert!(matches!(
+        error,
+        PluginFactoryRegistryError::MissingFactoryForFormat { .. }
+    ));
+}
+
+#[gpui::test]
+async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_preferences(
+    cx: &mut TestAppContext,
+) {
+    let workspace_dir = tempfile::tempdir().expect("create workspace tempdir");
+    let note_path = workspace_dir.path().join("guide.md");
+    std::fs::write(&note_path, "# Overview\n\n## Architecture\n\nBody text.\n")
+        .expect("write markdown fixture");
+
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "en-US");
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        let prefs = AppPreferences {
+            auto_pair_brackets: false,
+            auto_pair_markdown: false,
+            show_table_headers: false,
+            ..AppPreferences::default()
+        };
+        EditorSettings::init_from_preferences(cx, &prefs);
+        DesktopComposition::init(cx);
+    });
+
+    // 1. 偏好设置必须实时镜像到 `gmark_plugin_markdown::MarkdownEditorSettings`。
+    cx.update(|cx| {
+        let md_settings = cx.global::<MarkdownEditorSettings>();
+        assert!(!md_settings.state.auto_pair_brackets);
+        assert!(!md_settings.state.auto_pair_markdown);
+        assert!(!md_settings.state.show_table_headers);
+    });
+
+    // 2. 经组合根打开带 Markdown 文档的真实窗口并扫描工作区目录。
+    let open_path = note_path.clone();
+    let window_handle = cx
+        .update(|cx| {
+            let composition = DesktopComposition::ensure(cx);
+            composition.open_workbench_window(
+                cx,
+                WindowOptions::default(),
+                LoadingPolicy::default(),
+                move |wb, window, cx| {
+                    let request = DocumentOpenRequest::for_path(
+                        FormatId::MARKDOWN,
+                        open_path,
+                        gmark_application::OpenEntryPoint::NewWindow,
+                    );
+                    wb.open_document(request, None, window, cx)
+                        .expect("open markdown document");
+                },
+            )
+        })
+        .expect("open workbench window");
+
+    let window_id = window_handle.window_id();
+    let slots = cx
+        .update(|cx| DesktopComposition::window_slots(window_id, cx))
+        .expect("window slots registered");
+
+    // 3. 挂载并打开真实 `CommandPaletteView`，断言命令列表基于焦点 Markdown 能力解析且非空。
+    let opened_palette = cx
+        .update(|cx| {
+            window_handle.update(cx, |_wb, window, cx| {
+                DesktopComposition::open_command_palette_for_window(window_id, window, cx)
+            })
+        })
+        .expect("update window for command palette");
+    assert!(opened_palette, "command palette should schedule open");
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let palette = slots
+            .command_palette
+            .upgrade()
+            .expect("palette entity alive");
+        assert!(palette.read(cx).is_open());
+        assert!(
+            !palette.read(cx).resolved_commands().is_empty(),
+            "command palette must resolve real commands from focused item capabilities"
+        );
+    });
+    let _ = cx.update(|cx| {
+        window_handle.update(cx, |_wb, window, cx| {
+            let palette = slots.command_palette.clone();
+            window.defer(cx, move |window, cx| {
+                if let Some(palette) = palette.upgrade() {
+                    let _ = palette.update(cx, |view, cx| {
+                        view.execute_by_id("shell.split_right", window, cx)
+                    });
+                }
+            });
+        })
+    });
+    cx.run_until_parked();
+    let pane_count = cx
+        .update(|cx| window_handle.update(cx, |wb, _window, _cx| wb.pane_tree().pane_count()))
+        .expect("read pane count after split");
+    assert_eq!(
+        pane_count, 2,
+        "command palette shell.split_right must split once (1 -> 2), never twice"
+    );
+
+    // 4. 扫描工作区文件并打开真实 `QuickOpenView`，断言采集到工作区候选文件。
+    let root_path = workspace_dir.path().to_path_buf();
+    cx.update(|cx| {
+        let sidebar = slots.workspace_sidebar.upgrade().expect("sidebar alive");
+        sidebar
+            .update(cx, |view, cx| view.scan_root_sync(root_path, cx))
+            .expect("scan workspace root");
+    });
+    let opened_quick_open = cx
+        .update(|cx| {
+            window_handle.update(cx, |_wb, window, cx| {
+                DesktopComposition::open_quick_open_for_window(window_id, window, cx)
+            })
+        })
+        .expect("update window for quick open");
+    assert!(opened_quick_open, "quick open should schedule open");
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let quick_open = slots.quick_open.upgrade().expect("quick open alive");
+        assert!(quick_open.read(cx).is_open());
+        assert_eq!(quick_open.read(cx).filtered_candidates().len(), 1);
+        assert_eq!(
+            quick_open.read(cx).filtered_candidates()[0]
+                .display_name
+                .as_ref(),
+            "guide.md"
+        );
+    });
+    let _ = cx.update(|cx| {
+        window_handle.update(cx, |wb, window, cx| {
+            let _ = wb.dismiss_escape(window, cx);
+        })
+    });
+    cx.run_until_parked();
+
+    // 5. 开启文档大纲侧栏并验证大纲条目可经 `dispatch_outline_jump` 派发至焦点 Markdown 项。
+    slots.document_sidebar_open.store(true, Ordering::Release);
+    let jump_result = cx
+        .update(|cx| {
+            window_handle.update(cx, |wb, window, cx| {
+                let outline = wb
+                    .focused_item()
+                    .expect("focused markdown item")
+                    .outline_contribution(cx);
+                assert!(
+                    outline.entries.len() >= 2,
+                    "markdown fixture should expose heading outline entries"
+                );
+                dispatch_outline_jump(wb, &outline.entries[1], window, cx)
+            })
+        })
+        .expect("dispatch outline jump");
+    assert_eq!(jump_result, CommandDispatchResult::Handled);
+
+    // 6. 验证带初值的 `open_editor_window` 与 `open_file_failure_window` 均正常挂载到 `Workbench`。
+    let non_empty = cx
+        .update(|cx| crate::app_menu::open_editor_window(cx, "# Draft\n".to_owned(), None))
+        .expect("open non-empty markdown window");
+    cx.update(|cx| {
+        let has_item = non_empty
+            .update(cx, |wb, _window, _cx| wb.focused_item().is_some())
+            .expect("inspect non-empty window");
+        assert!(has_item);
+    });
+}

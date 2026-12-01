@@ -14,26 +14,17 @@ use crate::ui::{
     },
 };
 
-/// BUG-09 根包集成回归：验证 `dialog_panel`、`dropdown_list` 与 `numeric_stepper` 已接入 `material()` 并清零旧 `c.dialog_*`。
+/// BUG-09 根包集成回归：验证 `dialog_panel`、`dropdown_list` 与 `Switch` 已接入 `material()` 并清零旧 `c.dialog_*`。
 #[test]
 fn dialog_dropdown_and_switch_respect_material_and_workbench_tokens() {
-    let layout_src = include_str!("../../src/editor/render_facade_parts/layout.rs");
-    let dialog_panel_fn = layout_src
-        .split("fn dialog_panel(")
-        .nth(1)
-        .and_then(|rest| rest.split("\npub(").next())
-        .expect("dialog_panel should exist in layout.rs");
+    let dialog_src = include_str!("../../crates/gmark-ui/src/controls/dialog.rs");
     assert!(
-        !dialog_panel_fn.contains(".border_color(c.workbench.border_subtle)"),
-        "dialog_panel must resolve border via workbench.material()"
+        !dialog_src.contains("c.dialog_"),
+        "dialog_panel must not read legacy c.dialog_* color tokens"
     );
     assert!(
-        !dialog_panel_fn.contains(".shadow_lg()"),
-        "dialog_panel must delegate shadow control to material()"
-    );
-    assert!(
-        dialog_panel_fn.contains("gmark_ui::controls::dialog::dialog_panel"),
-        "dialog_panel must delegate to gmark_ui::controls::dialog::dialog_panel"
+        dialog_src.contains("material("),
+        "dialog_panel must resolve surface and shadow via workbench.material()"
     );
 
     let controls_src = include_str!("../../src/app/preferences/window/controls.rs");
@@ -176,7 +167,8 @@ async fn startup_wires_platform_visual_preferences_provider(cx: &mut TestAppCont
         });
         assert_eq!(
             VisualPreferencesManager::resolved_in(cx),
-            preferences.resolve(crate::platform::visual_preferences::read_system_visual_preferences())
+            preferences
+                .resolve(crate::platform::visual_preferences::read_system_visual_preferences())
         );
     });
 }

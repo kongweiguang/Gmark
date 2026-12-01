@@ -34,6 +34,7 @@ const TITLEBAR_MINIMIZE_ICON: &str = "icon/titlebar/chrome-minimize.svg";
 const TITLEBAR_RESTORE_ICON: &str = "icon/titlebar/chrome-restore.svg";
 
 /// 中间省略能在紧凑 chrome 中同时保留文件名前缀和 `.md` / `.markdown` 后缀。
+#[cfg(test)]
 pub(crate) fn middle_ellipsis(text: &str, max_chars: usize) -> String {
     let chars = text.chars().collect::<Vec<_>>();
     if chars.len() <= max_chars {
