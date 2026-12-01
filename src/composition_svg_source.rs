@@ -35,9 +35,9 @@ use gpui::*;
 #[path = "composition_svg_source_view.rs"]
 mod host_view;
 
+pub(super) use self::host_view::SvgSourceHostView;
 use self::host_view::{
-    SvgHostMode, SvgSourceHostView, SwitchToPreviewCallback, build_shared_preview_entity,
-    format_svg_switch_error,
+    SvgHostMode, SwitchToPreviewCallback, build_shared_preview_entity, format_svg_switch_error,
 };
 use super::update_wiring::{build_open_failure_retry_hook, build_svg_lease_acquire_hook};
 

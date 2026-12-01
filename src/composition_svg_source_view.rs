@@ -89,9 +89,9 @@ pub(super) enum SvgHostMode {
 }
 
 /// 包裹 `SourceSurfaceView` 与可选实时 `SvgPreviewView`（共享同一 `DocumentLease`）的宿主视图。
-pub(super) struct SvgSourceHostView {
+pub(in crate::composition) struct SvgSourceHostView {
     pub(super) mode: SvgHostMode,
-    pub(super) surface: Entity<SourceSurfaceView>,
+    pub(in crate::composition) surface: Entity<SourceSurfaceView>,
     pub(super) preview: Option<Entity<SvgPreviewView>>,
     pub(super) switch_focus_handle: FocusHandle,
     pub(super) can_switch_preview: bool,

@@ -83,7 +83,12 @@ impl EditorSettings {
     /// 从已加载的权威偏好一次性初始化运行态与排版参数，避免重复读取磁盘配置并防止漏字段。
     pub fn init_from_preferences(cx: &mut App, preferences: &AppPreferences) {
         let settings = Self::from_preferences(preferences);
-        gmark_plugin_markdown::MarkdownEditorSettings::set(settings.state.clone(), cx);
+        gmark_plugin_markdown::MarkdownEditorSettings::set_with_image_paste_behavior(
+            settings.state.clone(),
+            preferences.image_paste_behavior,
+            cx,
+        );
+        gmark_plugin_source::SourceEditorSettings::set(settings.state.clone(), cx);
         gmark_workbench::GlobalEditorSettings::set(settings.state.clone(), cx);
         cx.set_global(settings);
         if cx.try_global::<ThemeManager>().is_some() {
@@ -97,7 +102,7 @@ impl EditorSettings {
         }
     }
 
-    /// 更新运行态编辑器字体族并同步镜像至 `gmark_plugin_markdown::MarkdownEditorSettings`。
+    /// 更新运行态编辑器字体族并同步镜像至各编辑器与工作台全局设置。
     pub(super) fn update_editor_font_family(cx: &mut App, font_family: String) {
         let next_state = if cx.try_global::<Self>().is_some() {
             cx.update_global::<Self, _>(|settings, _cx| {
@@ -113,11 +118,12 @@ impl EditorSettings {
             state
         };
         gmark_plugin_markdown::MarkdownEditorSettings::set(next_state.clone(), cx);
+        gmark_plugin_source::SourceEditorSettings::set(next_state.clone(), cx);
         gmark_workbench::GlobalEditorSettings::set(next_state, cx);
     }
 
     /// 用最新保存的偏好全量刷新运行态与各插件共享的全局设置镜像。
-    pub(super) fn sync_from_preferences(cx: &mut App, preferences: &AppPreferences) {
+    pub(crate) fn sync_from_preferences(cx: &mut App, preferences: &AppPreferences) {
         let next_state = EditorSettingsState::from_preferences(preferences);
         if cx.try_global::<Self>().is_some() {
             cx.update_global::<Self, _>(|settings, _cx| {
@@ -129,6 +135,11 @@ impl EditorSettings {
             });
         }
         gmark_plugin_markdown::MarkdownEditorSettings::set(next_state.clone(), cx);
+        gmark_plugin_markdown::MarkdownEditorSettings::set_image_paste_behavior(
+            preferences.image_paste_behavior,
+            cx,
+        );
+        gmark_plugin_source::SourceEditorSettings::set(next_state.clone(), cx);
         gmark_workbench::GlobalEditorSettings::set(next_state, cx);
     }
 

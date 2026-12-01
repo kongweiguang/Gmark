@@ -369,9 +369,6 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
             Some("缩放比例")
         );
 
-        let svg_toolbar = svg_handle.toolbar_contribution(cx);
-        assert!(svg_toolbar.items.is_empty());
-
         let img_status = img_handle.status_bar_contribution(cx);
         assert_eq!(img_status.mode_label.as_deref(), Some("图片"));
         assert!(
@@ -384,8 +381,6 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
         let fail_status = failure_handle.status_bar_contribution(cx);
         assert_eq!(fail_status.mode_label.as_deref(), Some("打开失败"));
         assert_eq!(fail_status.custom_segments[0].label.as_ref(), "文件不存在");
-        let fail_toolbar = failure_handle.toolbar_contribution(cx);
-        assert!(fail_toolbar.items.is_empty());
     });
 
     // Switch back to en-US and verify English strings match cleanly.
@@ -401,9 +396,6 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
             svg_status.custom_segments[0].tooltip.as_deref(),
             Some("Zoom")
         );
-
-        let svg_toolbar = svg_handle.toolbar_contribution(cx);
-        assert!(svg_toolbar.items.is_empty());
 
         let fail_status = failure_handle.status_bar_contribution(cx);
         assert_eq!(fail_status.mode_label.as_deref(), Some("Open Failed"));

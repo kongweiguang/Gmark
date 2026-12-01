@@ -274,23 +274,6 @@ pub struct StatusBarContribution {
     pub custom_segments: Vec<StatusBarSegment>,
 }
 
-/// 工具栏项贡献描述。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolbarItemContribution {
-    pub id: SharedString,
-    pub label: SharedString,
-    pub icon: Option<SharedString>,
-    pub command: DocumentCommand,
-    pub active: bool,
-    pub disabled: bool,
-}
-
-/// 当前焦点窗格向工具栏贡献的操作清单。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ToolbarContribution {
-    pub items: Vec<ToolbarItemContribution>,
-}
-
 /// 大纲条目描述。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutlineEntryContribution {

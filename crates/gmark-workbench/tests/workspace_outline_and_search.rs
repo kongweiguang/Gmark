@@ -22,8 +22,7 @@ use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, OutlineContribution,
     OutlineEntryContribution, PaneItemHandle, PaneItemId, PaneSplitDirection,
-    PluginFactoryRegistry, PreparedSave, SaveMode, StatusBarContribution, ToolbarContribution,
-    Workbench,
+    PluginFactoryRegistry, PreparedSave, SaveMode, StatusBarContribution, Workbench,
     workspace::{
         OutlineJumpTarget, OutlineSidebarState, WorkspaceAction, WorkspaceOpenRouter,
         WorkspaceScanOptions, WorkspaceSidebarSlot, WorkspaceSidebarTab, WorkspaceSidebarView,
@@ -122,9 +121,6 @@ impl PaneItemHandle for OutlinePaneItem {
     }
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         self.inner.status_bar_contribution(cx)
-    }
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.inner.toolbar_contribution(cx)
     }
     fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
         self.outline.lock().map(|o| o.clone()).unwrap_or_default()

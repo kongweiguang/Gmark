@@ -30,9 +30,7 @@ mod update_panel_model;
 use gmark_document_core::{DocumentCapabilities, FormatId};
 use gpui::{AnyElement, App, SharedString, Window};
 
-use crate::contracts::{
-    NoticeLevel, OutlineContribution, StatusBarContribution, ToolbarContribution,
-};
+use crate::contracts::{NoticeLevel, OutlineContribution, StatusBarContribution};
 use crate::overlay::TransientOverlayState;
 use crate::pane_tree::{PaneId, TabId};
 
@@ -91,7 +89,6 @@ pub struct ChromeSnapshot {
     pub dirty: bool,
     pub capabilities: DocumentCapabilities,
     pub status_bar: StatusBarContribution,
-    pub toolbar: ToolbarContribution,
     pub outline: OutlineContribution,
     /// 当前焦点文档在窗口内同时打开的视图总数（>1 时仅显示在底部状态栏）。
     pub shared_views_for_focused_document: usize,

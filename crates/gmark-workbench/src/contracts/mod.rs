@@ -25,7 +25,6 @@ pub use types::{
     DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest, NoticeLevel,
     OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
     PaneItemId, PreparedSave, SaveMode, StatusBarContribution, StatusBarSegment,
-    ToolbarContribution, ToolbarItemContribution,
 };
 
 /// 供插件向壳层异步上报 `PaneItemEvent` 的回调句柄类型。
@@ -136,11 +135,6 @@ pub trait PaneItemHandle: Send + Sync {
 
     /// 贡献底部状态栏分段信息。
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution;
-
-    /// 贡献顶部/局部工具栏动作信息（默认空贡献，待三路合并后统一移除该契约方法）。
-    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
-        ToolbarContribution::default()
-    }
 
     /// 贡献文档大纲条目。
     fn outline_contribution(&self, cx: &App) -> OutlineContribution;
@@ -323,11 +317,6 @@ impl AnyPaneItem {
     #[must_use]
     pub fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         self.0.status_bar_contribution(cx)
-    }
-
-    #[must_use]
-    pub fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.0.toolbar_contribution(cx)
     }
 
     #[must_use]

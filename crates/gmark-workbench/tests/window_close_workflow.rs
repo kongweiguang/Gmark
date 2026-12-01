@@ -267,9 +267,6 @@ impl gmark_workbench::PaneItemHandle for UnsupportedSavePaneItem {
     fn status_bar_contribution(&self, cx: &gpui::App) -> gmark_workbench::StatusBarContribution {
         self.inner.status_bar_contribution(cx)
     }
-    fn toolbar_contribution(&self, cx: &gpui::App) -> gmark_workbench::ToolbarContribution {
-        self.inner.toolbar_contribution(cx)
-    }
     fn outline_contribution(&self, cx: &gpui::App) -> gmark_workbench::OutlineContribution {
         self.inner.outline_contribution(cx)
     }

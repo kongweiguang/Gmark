@@ -20,7 +20,6 @@ use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, OutlineContribution,
     PaneItemEventSink, PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution,
-    ToolbarContribution,
 };
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
@@ -200,10 +199,6 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         self.view.read(cx).status_bar_contribution()
-    }
-
-    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
-        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

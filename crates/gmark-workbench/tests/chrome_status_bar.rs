@@ -23,7 +23,7 @@ use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, ModalDialogState, OutlineContribution, OverlayDismissOutcome, PaneItemHandle,
     PaneItemId, PaneSplitDirection, PreparedSave, SaveMode, StatusBarContribution,
-    StatusBarSegment, ToolbarContribution, TransientOverlayState, UnsavedChangesModal, Workbench,
+    StatusBarSegment, TransientOverlayState, UnsavedChangesModal, Workbench,
     chrome::{
         StandardChromeSlot, open_line_ending_picker, open_view_mode_picker,
         status_bar_surface_style, summarize_status_bar_localized,
@@ -114,10 +114,6 @@ impl PaneItemHandle for StatusOverridePaneItem {
 
     fn status_bar_contribution(&self, _cx: &App) -> StatusBarContribution {
         self.contribution.clone()
-    }
-
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.inner.toolbar_contribution(cx)
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

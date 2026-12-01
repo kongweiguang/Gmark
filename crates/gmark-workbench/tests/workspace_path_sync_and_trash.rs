@@ -21,7 +21,7 @@ use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, OutlineContribution,
     PaneItemHandle, PaneItemId, PaneSplitDirection, PluginFactoryRegistry, PreparedSave, SaveMode,
-    StatusBarContribution, ToolbarContribution, Workbench,
+    StatusBarContribution, Workbench,
     workspace::{
         DirectoryTrashPort, UnconfiguredTrashPort, WorkspaceContextMenuItem, WorkspaceCreateKind,
         WorkspaceOpenRouter, WorkspacePathOpen, WorkspaceSidebarView, normalize_workspace_path,
@@ -101,9 +101,6 @@ impl PaneItemHandle for SyncAwarePaneItem {
     }
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         self.inner.status_bar_contribution(cx)
-    }
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        self.inner.toolbar_contribution(cx)
     }
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {
         self.inner.outline_contribution(cx)

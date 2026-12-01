@@ -20,6 +20,16 @@ pub struct SourceEditorSettings(pub EditorSettingsState);
 
 impl Global for SourceEditorSettings {}
 
+impl SourceEditorSettings {
+    /// Replaces the global runtime settings snapshot and notifies all observing [`SourceSurfaceView`]s.
+    ///
+    /// Keeps the host synchronization API consistent with `MarkdownEditorSettings::set` and
+    /// `GlobalEditorSettings::set` so preferences changes broadcast live without disk reads.
+    pub fn set(state: EditorSettingsState, cx: &mut gpui::App) {
+        cx.set_global(Self(state));
+    }
+}
+
 /// Resolves initial normalized [`EditorSettingsState`] from explicit config or GPUI global.
 pub(super) fn resolve_initial_editor_settings(
     explicit: Option<EditorSettingsState>,

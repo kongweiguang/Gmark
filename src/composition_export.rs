@@ -11,12 +11,14 @@ use std::sync::{
 
 use gmark_plugin_markdown::MarkdownView;
 use gmark_plugin_source::SourceSurfaceView;
+use gmark_plugin_structured::StructuredSurfaceView;
 use gmark_workbench::{
     AnyPaneItem, CloseStepOutcome, CommandDispatchResult, DocumentCommand, ExportCommandHandler,
     NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest, Workbench,
 };
 use gpui::{App, AppContext as _, WeakEntity, Window};
 
+use super::svg_source::SvgSourceHostView;
 use crate::i18n::I18nManager;
 use crate::theme::ThemeManager;
 
@@ -154,11 +156,12 @@ impl ExportKind {
         }
     }
 
-    fn default_filename(self, stem: &str) -> String {
+    fn default_filename(self, stem: &str, plain_text: bool) -> String {
         match self {
             Self::Html => format!("{stem}.html"),
             Self::Pdf => format!("{stem}.pdf"),
             Self::Image => format!("{stem}.png"),
+            Self::Selection if plain_text => format!("{stem}.selection.txt"),
             Self::Selection => format!("{stem}.selection.html"),
         }
     }
@@ -196,32 +199,42 @@ pub(super) fn build_export_command_handler(
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or_else(|| "document".to_owned())
                 });
-            let markdown = match extract_export_payload(&item, kind == ExportKind::Selection, cx) {
-                ExportPayload::Ready(text) => text,
-                ExportPayload::EmptySelection => {
-                    let msg = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .shell
-                        .export_selection_empty
-                        .clone();
-                    let _ = workbench.update(cx, |wb, cx| {
-                        wb.show_notice(NoticeLevel::Warning, msg, cx);
-                    });
-                    return;
-                }
-                ExportPayload::Unsupported => {
-                    let strings = cx.global::<I18nManager>().strings().clone();
-                    let msg = strings
-                        .shell
-                        .command_unsupported_template
-                        .replace("{detail}", &kind.progress_label(&strings));
-                    let _ = workbench.update(cx, |wb, cx| {
-                        wb.show_notice(NoticeLevel::Warning, msg, cx);
-                    });
-                    return;
-                }
-            };
+            let (payload_text, plain_text) =
+                match extract_export_payload(&item, kind == ExportKind::Selection, cx) {
+                    ExportPayload::Markdown(text) => (text, false),
+                    ExportPayload::PlainText(text) => (text, true),
+                    ExportPayload::EmptySelection => {
+                        let msg = cx
+                            .global::<I18nManager>()
+                            .strings()
+                            .shell
+                            .export_selection_empty
+                            .clone();
+                        let wb = workbench.clone();
+                        // `on_export_request` 由 `Workbench::dispatch_document_command` 同步触发，
+                        // 必须经 `window.defer` 回写通知，避免 GPUI 实体重入更新 panic。
+                        window.defer(cx, move |_window, cx| {
+                            let _ = wb.update(cx, |wb, cx| {
+                                wb.show_notice(NoticeLevel::Warning, msg, cx);
+                            });
+                        });
+                        return;
+                    }
+                    ExportPayload::Unsupported => {
+                        let strings = cx.global::<I18nManager>().strings().clone();
+                        let msg = strings
+                            .shell
+                            .command_unsupported_template
+                            .replace("{detail}", &kind.progress_label(&strings));
+                        let wb = workbench.clone();
+                        window.defer(cx, move |_window, cx| {
+                            let _ = wb.update(cx, |wb, cx| {
+                                wb.show_notice(NoticeLevel::Warning, msg, cx);
+                            });
+                        });
+                        return;
+                    }
+                };
 
             let default_dir = source_path
                 .as_deref()
@@ -229,7 +242,7 @@ pub(super) fn build_export_command_handler(
                 .map(Path::to_path_buf)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(std::env::temp_dir);
-            let suggested = kind.default_filename(&stem);
+            let suggested = kind.default_filename(&stem, plain_text);
             let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
             let theme = cx.global::<ThemeManager>().current_arc();
             let strings = cx.global::<I18nManager>().strings().clone();
@@ -254,9 +267,14 @@ pub(super) fn build_export_command_handler(
                 let worker_base = source_path.clone();
                 let result = cx
                     .background_spawn(async move {
+                        let content = if plain_text {
+                            ExportContent::PlainText(&payload_text)
+                        } else {
+                            ExportContent::Markdown(&payload_text)
+                        };
                         run_export_task(
                             kind,
-                            &markdown,
+                            content,
                             &theme,
                             &title,
                             worker_base.as_deref(),
@@ -308,9 +326,17 @@ pub(super) fn build_export_command_handler(
     )
 }
 
+/// 传给后台导出线程的借用内容载荷：严格区分需要渲染的 Markdown 与原样落盘的 UTF-8 纯文本。
+#[derive(Clone, Copy)]
+enum ExportContent<'a> {
+    Markdown(&'a str),
+    PlainText(&'a str),
+}
+
+/// 在后台线程落盘导出载荷：非 Markdown 选区直接写入 UTF-8 纯文本，Markdown 走既定渲染/导出管道。
 fn run_export_task(
     kind: ExportKind,
-    markdown: &str,
+    content: ExportContent<'_>,
     theme: &crate::theme::Theme,
     title: &str,
     base_path: Option<&Path>,
@@ -320,6 +346,13 @@ fn run_export_task(
     if cancelled.load(Ordering::Acquire) {
         anyhow::bail!("export cancelled");
     }
+    let payload = match content {
+        ExportContent::PlainText(text) => {
+            fs::write(target_path, text.as_bytes())?;
+            return Ok(());
+        }
+        ExportContent::Markdown(markdown) => markdown,
+    };
     match kind {
         ExportKind::Html | ExportKind::Selection => {
             if kind == ExportKind::Selection
@@ -328,16 +361,16 @@ fn run_export_task(
                     .and_then(|ext| ext.to_str())
                     .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
             {
-                fs::write(target_path, markdown.as_bytes())?;
+                fs::write(target_path, payload.as_bytes())?;
             } else {
-                let html = crate::adapters::export::render_html(markdown, theme, title);
+                let html = crate::adapters::export::render_html(payload, theme, title);
                 fs::write(target_path, html.as_bytes())?;
             }
             Ok(())
         }
         ExportKind::Pdf => {
             let pdf_bytes = crate::adapters::export::render_pdf_cancellable(
-                markdown, theme, title, base_path, cancelled,
+                payload, theme, title, base_path, cancelled,
             )?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
@@ -347,7 +380,7 @@ fn run_export_task(
         }
         ExportKind::Image => {
             let png_bytes = crate::adapters::export::render_png_cancellable(
-                markdown, theme, title, base_path, cancelled,
+                payload, theme, title, base_path, cancelled,
             )?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
@@ -358,18 +391,19 @@ fn run_export_task(
     }
 }
 
-/// 导出内容提取结果，严格区分有效内容、无选区与不支持导出的文档类型。
+/// 导出内容提取结果，严格区分 Markdown 载荷、纯文本选区、无选区与不支持导出的文档类型。
 enum ExportPayload {
-    Ready(String),
+    Markdown(String),
+    PlainText(String),
     EmptySelection,
     Unsupported,
 }
 
-/// 从活动 `AnyPaneItem` 读取待导出的 Markdown 全文或当前选区文本。
+/// 从活动 `AnyPaneItem` 读取待导出的 Markdown 全文或当前选区文本（含源码/结构化/SVG 源码纯文本选区）。
 ///
 /// 约束：
-/// - `ExportSelection` 在 Markdown 无选区时返回 `EmptySelection` 而绝不静默导出全文；
-/// - 非 Markdown 文档绝不误读磁盘旧文件当 Markdown 渲染为 HTML。
+/// - `ExportSelection` 在无选区时返回 `EmptySelection` 而绝不静默导出全文；
+/// - 非 Markdown 文档的选区作为 UTF-8 纯文本原样导出，绝不误经 Markdown 渲染为 HTML。
 fn extract_export_payload(
     item: &AnyPaneItem,
     selection_only: bool,
@@ -379,26 +413,54 @@ fn extract_export_payload(
         let view = md_view.read(cx);
         if selection_only {
             return match view.selected_markdown_snapshot(cx) {
-                Some(selected) if !selected.is_empty() => ExportPayload::Ready(selected),
+                Some(selected) if !selected.is_empty() => ExportPayload::Markdown(selected),
                 _ => ExportPayload::EmptySelection,
             };
         }
-        return ExportPayload::Ready(view.markdown_source_snapshot(cx));
+        return ExportPayload::Markdown(view.markdown_source_snapshot(cx));
     }
-    if !selection_only
-        && item.format_id() == gmark_document_core::FormatId::MARKDOWN
-        && let Ok(src_view) = item.view().downcast::<SourceSurfaceView>()
-    {
+    if let Ok(src_view) = item.view().downcast::<SourceSurfaceView>() {
         let view = src_view.read(cx);
-        if let Some(snap) = view
-            .document()
-            .handle()
-            .lock()
-            .ok()
-            .and_then(|ctrl| ctrl.session().resident_snapshot())
+        if selection_only {
+            return match view.selected_text_snapshot(cx) {
+                Some(selected) if !selected.is_empty() => {
+                    if item.format_id() == gmark_document_core::FormatId::MARKDOWN {
+                        ExportPayload::Markdown(selected)
+                    } else {
+                        ExportPayload::PlainText(selected)
+                    }
+                }
+                _ => ExportPayload::EmptySelection,
+            };
+        }
+        if item.format_id() == gmark_document_core::FormatId::MARKDOWN
+            && let Some(snap) = view
+                .document()
+                .handle()
+                .lock()
+                .ok()
+                .and_then(|ctrl| ctrl.session().resident_snapshot())
         {
-            return ExportPayload::Ready(snap.text());
+            return ExportPayload::Markdown(snap.text());
+        }
+    }
+    if selection_only {
+        if let Ok(structured_view) = item.view().downcast::<StructuredSurfaceView>() {
+            return match structured_view.read(cx).selected_text_snapshot(cx) {
+                Some(selected) if !selected.is_empty() => ExportPayload::PlainText(selected),
+                _ => ExportPayload::EmptySelection,
+            };
+        }
+        if let Ok(svg_host) = item.view().downcast::<SvgSourceHostView>() {
+            return match svg_host.read(cx).surface.read(cx).selected_text_snapshot(cx) {
+                Some(selected) if !selected.is_empty() => ExportPayload::PlainText(selected),
+                _ => ExportPayload::EmptySelection,
+            };
         }
     }
     ExportPayload::Unsupported
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/composition_export.rs"]
+mod tests;

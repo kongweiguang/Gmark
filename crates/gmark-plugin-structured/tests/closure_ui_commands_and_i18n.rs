@@ -478,8 +478,6 @@ fn structured_plugin_bilingual_localization_has_zero_english_leak_in_zh_cn(
         let status = csv_handle.status_bar_contribution(cx);
         assert_eq!(status.mode_label.as_deref(), Some("表格"));
         assert_eq!(status.language_label.as_deref(), Some("CSV"));
-        let toolbar = csv_handle.toolbar_contribution(cx);
-        assert!(toolbar.items.is_empty());
 
         I18nManager::init_with_language_id(cx, "en-US");
         assert!(!i18n::is_chinese(cx));

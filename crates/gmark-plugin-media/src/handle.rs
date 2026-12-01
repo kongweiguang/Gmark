@@ -19,7 +19,7 @@ use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, OutlineContribution, PaneItemHandle, PaneItemId, PreparedSave, SaveMode,
-    StatusBarContribution, ToolbarContribution,
+    StatusBarContribution,
 };
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
@@ -359,10 +359,6 @@ impl PaneItemHandle for MediaPaneItemHandle {
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         build_status_bar_contribution(&self.kind, cx)
-    }
-
-    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
-        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

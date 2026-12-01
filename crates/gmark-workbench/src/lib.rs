@@ -26,7 +26,7 @@ pub use contracts::{
     DocumentPluginFactory, NoticeLevel, OutlineContribution, OutlineEntryContribution,
     OverlayMenuEntry, OverlayRequest, PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId,
     PluginFactoryRegistry, PluginFactoryRegistryError, PreparedSave, SaveMode,
-    StatusBarContribution, StatusBarSegment, ToolbarContribution, ToolbarItemContribution,
+    StatusBarContribution, StatusBarSegment,
 };
 pub use overlay::{
     CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DiagramZoomAction,

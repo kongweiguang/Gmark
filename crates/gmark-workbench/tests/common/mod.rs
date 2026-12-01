@@ -17,7 +17,7 @@ use gmark_ui::{
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, OutlineContribution, PaneItemHandle, PaneItemId, PreparedSave, SaveMode,
-    StatusBarContribution, ToolbarContribution,
+    StatusBarContribution,
 };
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString,
@@ -414,10 +414,6 @@ impl PaneItemHandle for MockPaneItem {
             mode_label: Some(mode),
             ..StatusBarContribution::default()
         }
-    }
-
-    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
-        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, _cx: &App) -> OutlineContribution {

@@ -254,7 +254,6 @@ impl super::Workbench {
             dirty: item.is_dirty(cx),
             capabilities: item.capabilities(cx),
             status_bar: item.status_bar_contribution(cx),
-            toolbar: crate::contracts::ToolbarContribution::default(),
             outline: item.outline_contribution(cx),
             shared_views_for_focused_document: shared_views,
             pane_count: self.pane_tree.pane_count(),

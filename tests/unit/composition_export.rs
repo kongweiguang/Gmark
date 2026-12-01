@@ -1,0 +1,241 @@
+// @author kongweiguang
+
+//! Wave B 跨 crate 终局收尾回归测试：
+//! - 偏好初始化与保存同步全量透传 `MarkdownEditorSettings`（含 `image_paste_behavior`）、
+//!   `SourceEditorSettings` 与 `GlobalEditorSettings`；
+//! - `ExportSelection` 在 `SourceSurfaceView` / `StructuredSurfaceView` 上支持纯文本选区导出与无选区提示。
+
+use gmark_application::OpenEntryPoint;
+use gmark_config::{AppPreferences, ImagePasteBehavior, VisualAccessibilityPreferences};
+use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection};
+use gmark_plugin_markdown::MarkdownEditorSettings;
+use gmark_plugin_source::{SourceEditorSettings, SourceSurfaceView};
+use gmark_plugin_structured::StructuredSurfaceView;
+use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
+use gmark_workbench::{DocumentCommand, DocumentOpenRequest, GlobalEditorSettings, NoticeLevel};
+use gpui::{TestAppContext, WindowOptions};
+
+use super::{ExportContent, ExportKind, ExportPayload, extract_export_payload, run_export_task};
+use crate::composition::DesktopComposition;
+use crate::config::EditorSettings;
+use crate::i18n::I18nManager;
+
+#[gpui::test]
+fn preferences_init_and_sync_propagate_to_markdown_source_and_workbench(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let initial = AppPreferences {
+            editor_font_family: "JetBrains Mono".to_owned(),
+            code_folding: false,
+            format_on_save: true,
+            spell_check: true,
+            show_hidden_files: true,
+            image_paste_behavior: ImagePasteBehavior::CopyToNamedAssetsFolder,
+            ..AppPreferences::default()
+        };
+        EditorSettings::init_from_preferences(cx, &initial);
+
+        assert_eq!(
+            MarkdownEditorSettings::image_paste_behavior(cx),
+            ImagePasteBehavior::CopyToNamedAssetsFolder
+        );
+        assert_eq!(
+            MarkdownEditorSettings::editor_font_family(cx).as_deref(),
+            Some("JetBrains Mono")
+        );
+        assert!(MarkdownEditorSettings::spell_check(cx));
+
+        let src_settings = &cx.global::<SourceEditorSettings>().0;
+        assert_eq!(src_settings.editor_font_family, "JetBrains Mono");
+        assert!(!src_settings.code_folding);
+        assert!(src_settings.format_on_save);
+
+        assert!(GlobalEditorSettings::current(cx).show_hidden_files);
+
+        let updated = AppPreferences {
+            editor_font_family: "Cascadia Code".to_owned(),
+            code_folding: true,
+            format_on_save: false,
+            spell_check: false,
+            show_hidden_files: false,
+            image_paste_behavior: ImagePasteBehavior::CopyToDocumentFolder,
+            ..AppPreferences::default()
+        };
+        EditorSettings::sync_from_preferences(cx, &updated);
+
+        assert_eq!(
+            MarkdownEditorSettings::image_paste_behavior(cx),
+            ImagePasteBehavior::CopyToDocumentFolder
+        );
+        assert_eq!(
+            MarkdownEditorSettings::editor_font_family(cx).as_deref(),
+            Some("Cascadia Code")
+        );
+        assert!(!MarkdownEditorSettings::spell_check(cx));
+
+        let src_updated = &cx.global::<SourceEditorSettings>().0;
+        assert_eq!(src_updated.editor_font_family, "Cascadia Code");
+        assert!(src_updated.code_folding);
+        assert!(!src_updated.format_on_save);
+        assert!(!GlobalEditorSettings::current(cx).show_hidden_files);
+    });
+}
+
+#[gpui::test]
+async fn export_selection_exports_plain_text_for_source_and_structured_views(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let txt_path = dir.path().join("notes.txt");
+    std::fs::write(&txt_path, "你好世界\nplain line\n").expect("write txt");
+    let csv_path = dir.path().join("people.csv");
+    std::fs::write(&csv_path, "name,score\nAlice,95\n").expect("write csv");
+
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        EditorSettings::init_from_preferences(cx, &AppPreferences::default());
+        DesktopComposition::init(cx);
+    });
+
+    let open_txt = txt_path.clone();
+    let open_csv = csv_path.clone();
+    let window_handle = cx
+        .update(|cx| {
+            let composition = DesktopComposition::ensure(cx);
+            composition.open_workbench_window(
+                cx,
+                WindowOptions::default(),
+                LoadingPolicy::default(),
+                move |wb, window, cx| {
+                    wb.open_document(
+                        DocumentOpenRequest::for_path(
+                            FormatId::PLAIN_TEXT,
+                            open_txt,
+                            OpenEntryPoint::NewWindow,
+                        ),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .expect("open txt");
+                    wb.open_document(
+                        DocumentOpenRequest::for_path(
+                            FormatId::CSV,
+                            open_csv,
+                            OpenEntryPoint::NewWindow,
+                        ),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .expect("open csv");
+                },
+            )
+        })
+        .expect("open workbench window");
+
+    // 1. StructuredSurfaceView (CSV): 默认选中首个数据单元格时导出纯文本选区，绝不包裹 HTML。
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, _window, cx| {
+                let item = wb.focused_item().expect("focused csv item");
+                assert!(item.view().downcast::<StructuredSurfaceView>().is_ok());
+                match extract_export_payload(&item, true, cx) {
+                    ExportPayload::PlainText(text) => assert_eq!(text, "Alice"),
+                    ExportPayload::EmptySelection => {
+                        panic!("expected default CSV cell selection")
+                    }
+                    ExportPayload::Markdown(_) | ExportPayload::Unsupported => {
+                        panic!("CSV selection must export as plain text")
+                    }
+                }
+            })
+            .expect("verify csv selection payload");
+    });
+
+    // 2. 切回 SourceSurfaceView (TXT)：无选区时返回 EmptySelection 并弹中文提示；选中后导出 UTF-8 纯文本。
+    let export_out = dir.path().join("notes.selection.txt");
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, window, cx| {
+                let pane_id = wb.focused_pane_id();
+                let txt_tab_id = wb
+                    .pane_tree()
+                    .pane(pane_id)
+                    .expect("pane")
+                    .tabs()
+                    .first()
+                    .expect("txt tab")
+                    .tab_id;
+                wb.set_active_tab(pane_id, txt_tab_id, window, cx)
+                    .expect("activate txt tab");
+
+                let item = wb.focused_item().expect("focused txt item");
+                assert!(matches!(
+                    extract_export_payload(&item, true, cx),
+                    ExportPayload::EmptySelection
+                ));
+
+                // 无选区触发 ExportSelection 应经 `window.defer` 安全发出本地化警告提示（绝不重入 panic）。
+                let _ = wb.dispatch_document_command(DocumentCommand::ExportSelection, window, cx);
+            })
+            .expect("dispatch empty selection export");
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, _window, cx| {
+                let expected = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .shell
+                    .export_selection_empty
+                    .clone();
+                assert_eq!(
+                    wb.chrome_snapshot(cx).notice,
+                    Some((NoticeLevel::Warning, expected.into()))
+                );
+
+                // 选中 “你好” 后再提取并落盘纯文本。
+                let item = wb.focused_item().expect("focused txt item");
+                let src = item
+                    .view()
+                    .downcast::<SourceSurfaceView>()
+                    .expect("source view");
+                src.update(cx, |view, _cx| {
+                    view.document()
+                        .set_selection(SourceSelection::from_range(0..("你好".len() as u64), false))
+                        .expect("select cjk text");
+                });
+                let ExportPayload::PlainText(selected) = extract_export_payload(&item, true, cx)
+                else {
+                    panic!("source selection must yield PlainText payload");
+                };
+                assert_eq!(selected, "你好");
+                assert_eq!(
+                    ExportKind::Selection.default_filename("notes", true),
+                    "notes.selection.txt"
+                );
+                let theme = cx.global::<ThemeManager>().current_arc();
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                run_export_task(
+                    ExportKind::Selection,
+                    ExportContent::PlainText(&selected),
+                    &theme,
+                    "notes",
+                    Some(&txt_path),
+                    &export_out,
+                    &cancel,
+                )
+                .expect("write plain text selection");
+            })
+            .expect("verify source selection export");
+    });
+
+    assert_eq!(
+        std::fs::read_to_string(&export_out).expect("read exported selection"),
+        "你好"
+    );
+}

@@ -334,11 +334,10 @@ fn insert_resource_prompts_for_file_path_and_dead_toolbar_is_empty(cx: &mut Test
     let external_pdf = dir.path().join("architecture-spec.pdf");
     std::fs::write(&external_pdf, b"%PDF-1.4").expect("write pdf");
 
-    // 1. 冗余 toolbar_contribution 已被清除（返回空项），ShowDocumentOutline 交由壳层。
+    // 1. ShowDocumentOutline 交由壳层处理（冗余 toolbar_contribution 契约已全仓移除）。
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
-            let item = wb.focused_item().expect("focused item");
-            assert!(item.toolbar_contribution(cx).items.is_empty());
+            let _item = wb.focused_item().expect("focused item");
             assert!(matches!(
                 wb.dispatch_document_command(DocumentCommand::ShowDocumentOutline, window, cx),
                 CommandDispatchResult::Unsupported(_)

@@ -13,7 +13,7 @@ use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, ExternalConflictModal, ModalDialogState, OutlineContribution, PaneItemHandle,
-    PaneItemId, PreparedSave, SaveMode, StatusBarContribution, ToolbarContribution, Workbench,
+    PaneItemId, PreparedSave, SaveMode, StatusBarContribution, Workbench,
 };
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render,
@@ -183,10 +183,6 @@ impl PaneItemHandle for QuitTestPaneItem {
 
     fn status_bar_contribution(&self, _cx: &App) -> StatusBarContribution {
         StatusBarContribution::default()
-    }
-
-    fn toolbar_contribution(&self, _cx: &App) -> ToolbarContribution {
-        ToolbarContribution::default()
     }
 
     fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
