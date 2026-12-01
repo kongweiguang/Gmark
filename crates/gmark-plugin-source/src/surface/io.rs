@@ -122,11 +122,8 @@ impl SourceSurfaceView {
         {
             self.unlock_encoding_convert_to_utf8(cx)?;
         }
-        let is_save_as = self
-            .file_path
-            .as_deref()
-            .is_none_or(|existing| existing != target_path)
-            || !target_path.exists();
+        self.format_before_save_if_enabled(cx);
+        let is_save_as = self.file_path.as_deref() != Some(target_path) || !target_path.exists();
         if let Some(parent) = target_path.parent()
             && !parent.as_os_str().is_empty()
         {

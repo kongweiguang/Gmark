@@ -13,7 +13,10 @@ use gpui::{Context, SharedString, Window};
 use crate::highlight::resolve_source_language;
 use crate::i18n;
 
-use super::SourceSurfaceView;
+use super::{
+    SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
+    SourceSurfaceView,
+};
 
 /// Prefix for host-supplied Save As destination path commands (`DocumentCommand::Custom`).
 pub const SAVE_AS_PATH_COMMAND_PREFIX: &str = "document:save_as_path:";
@@ -174,6 +177,22 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
+        if raw == SOURCE_CUT_COMMAND {
+            self.cut_selection(cx);
+            return CommandDispatchResult::Handled;
+        }
+        if raw == SOURCE_COPY_COMMAND {
+            self.copy_selection(cx);
+            return CommandDispatchResult::Handled;
+        }
+        if raw == SOURCE_PASTE_COMMAND {
+            self.paste_from_clipboard(cx);
+            return CommandDispatchResult::Handled;
+        }
+        if raw == SOURCE_SELECT_ALL_COMMAND {
+            self.select_all_document(cx);
+            return CommandDispatchResult::Handled;
+        }
         if raw == RELOAD_FROM_DISK_COMMAND {
             self.handle_reload_from_disk_command(window, cx);
             return CommandDispatchResult::Handled;

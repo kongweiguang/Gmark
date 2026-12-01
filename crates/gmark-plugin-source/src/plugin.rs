@@ -72,6 +72,22 @@ impl SourcePaneItemHandle {
         &self.surface
     }
 
+    /// Returns the currently selected text snapshot for `ExportSelection`, or `None` when empty.
+    #[must_use]
+    pub fn selected_text_snapshot(&self, cx: &App) -> Option<String> {
+        self.surface.read(cx).selected_text_snapshot(cx)
+    }
+
+    /// Applies updated runtime editor settings to the hosted [`SourceSurfaceView`].
+    pub fn set_editor_settings(
+        &self,
+        settings: gmark_application::EditorSettingsState,
+        cx: &mut App,
+    ) {
+        self.surface
+            .update(cx, |view, cx| view.set_editor_settings(settings, cx));
+    }
+
     /// Converts this handle into a type-erased `AnyPaneItem`.
     #[must_use]
     pub fn into_any(self) -> AnyPaneItem {

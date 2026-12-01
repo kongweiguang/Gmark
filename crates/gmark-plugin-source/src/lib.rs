@@ -31,7 +31,10 @@ pub use recovery::{
     retired_recovery_journal_path, retry_retired_recovery_artifacts, suppression_marker_path,
 };
 pub use shared_doc::{SharedSourceDocument, build_session_for_path};
-pub use surface::{SourceSurfaceConfig, SourceSurfaceEvent, SourceSurfaceView};
+pub use surface::{
+    SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
+    SourceEditorSettings, SourceSurfaceConfig, SourceSurfaceEvent, SourceSurfaceView,
+};
 pub use window::{
     BoundedLineWindow, BoundedSourceReader, MAX_RENDERED_LINE_BYTES, SOURCE_LIST_WINDOW_ROWS,
     read_bounded_line_window, text_encoding_label,

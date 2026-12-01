@@ -227,6 +227,9 @@ impl SourceSurfaceView {
 
     /// Toggles collapse state of the fold region starting at `line`.
     pub fn toggle_fold_at_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        if !self.folding_enabled {
+            return;
+        }
         let Some(id) = self.fold_projection.region_starting(line).map(|r| r.id) else {
             return;
         };
@@ -243,6 +246,9 @@ impl SourceSurfaceView {
 
     /// Explicitly collapses or expands the fold region enclosing `line`.
     pub fn set_fold_at_line(&mut self, line: usize, collapsed: bool, cx: &mut Context<Self>) {
+        if collapsed && !self.folding_enabled {
+            return;
+        }
         let Some(id) = self
             .fold_projection
             .region_at_or_enclosing(line)
@@ -263,6 +269,9 @@ impl SourceSurfaceView {
 
     /// Collapses all discovered fold regions.
     pub fn collapse_all_folds(&mut self, cx: &mut Context<Self>) {
+        if !self.folding_enabled {
+            return;
+        }
         self.fold_projection.collapse_all();
         self.pending_collapsed_folds = self.fold_projection.collapsed_ids();
         self.prune_row_lines_except_ime(cx);

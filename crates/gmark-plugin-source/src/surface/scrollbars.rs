@@ -6,7 +6,6 @@
 //! - Pixel-based horizontal scrolling across unwrapped Resident / Paged lines exceeding viewport width;
 //! - 64 KiB sliding-window byte scrolling for ultra-long single lines (`> MAX_RENDERED_LINE_BYTES`).
 
-use gmark_ui::text::source_monospace_font_family;
 use gmark_ui::theme::ThemeManager;
 use gpui::{
     AnyElement, Context, Font, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, ScrollEvent,
@@ -81,7 +80,7 @@ impl SourceSurfaceView {
             return;
         }
         let mono_font = Font {
-            family: source_monospace_font_family().into(),
+            family: self.resolved_font_family(),
             ..window.text_style().font()
         };
         let sample = window.text_system().shape_line(
