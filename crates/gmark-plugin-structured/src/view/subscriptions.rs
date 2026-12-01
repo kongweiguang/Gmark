@@ -1,0 +1,152 @@
+// @author kongweiguang
+
+//! Event subscription wiring between `SourceSurfaceView`, structured `TextInput`s, and
+//! [`StructuredSurfaceView`].
+
+use gmark_plugin_source::{SourceSurfaceEvent, SourceSurfaceView};
+use gmark_ui::text::TextInputEvent;
+use gpui::{Context, Entity, Subscription};
+
+use super::{StructuredDomain, StructuredSurfaceView};
+
+/// Wires change, submit, and cancel subscriptions for the embedded source view and subdomain inputs.
+pub(super) fn wire_subscriptions(
+    source_surface: &Entity<SourceSurfaceView>,
+    domain: &StructuredDomain,
+    cx: &mut Context<StructuredSurfaceView>,
+) -> Vec<Subscription> {
+    let mut subs =
+        vec![cx.subscribe(
+            source_surface,
+            |this, _, event: &SourceSurfaceEvent, cx| match event {
+                SourceSurfaceEvent::ContentChanged { .. }
+                | SourceSurfaceEvent::Reloaded
+                | SourceSurfaceEvent::Saved(_)
+                | SourceSurfaceEvent::EncodingChanged(_) => {
+                    this.document_epoch = this.document_epoch.wrapping_add(1);
+                    this.rebuild_projection(cx);
+                    cx.notify();
+                }
+                SourceSurfaceEvent::SelectionChanged(_) => cx.notify(),
+            },
+        )];
+
+    match domain {
+        StructuredDomain::JsonGraph(graph) => {
+            subs.push(cx.subscribe(
+                &graph.filter_input,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Changed(query) => {
+                        if let StructuredDomain::JsonGraph(g) = &mut this.domain {
+                            g.set_filter_query(query.to_string());
+                            cx.notify();
+                        }
+                    }
+                    TextInputEvent::Submitted(_) => this.json_graph_find_next(cx),
+                    TextInputEvent::Cancelled => {
+                        if let StructuredDomain::JsonGraph(g) = &mut this.domain {
+                            g.set_filter_query(String::new());
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                },
+            ));
+            subs.push(
+                cx.subscribe(
+                    &graph.edit_input,
+                    |this, _, event: &TextInputEvent, cx| match event {
+                        TextInputEvent::Submitted(_) => this.commit_json_graph_edit(cx),
+                        TextInputEvent::Cancelled => this.cancel_json_graph_edit(cx),
+                        _ => {}
+                    },
+                ),
+            );
+        }
+        StructuredDomain::Tabular(tabular) => {
+            subs.push(cx.subscribe(
+                &tabular.filter_input,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Changed(query) => {
+                        if let StructuredDomain::Tabular(t) = &mut this.domain {
+                            t.set_filter_query(query.to_string());
+                            cx.notify();
+                        }
+                    }
+                    TextInputEvent::Submitted(_) => {
+                        if let StructuredDomain::Tabular(t) = &mut this.domain {
+                            t.find_next();
+                            cx.notify();
+                        }
+                    }
+                    TextInputEvent::Cancelled => {
+                        if let StructuredDomain::Tabular(t) = &mut this.domain {
+                            t.set_filter_query(String::new());
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                },
+            ));
+            subs.push(cx.subscribe(
+                &tabular.cell_input,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Submitted(_) => {
+                        let _ = this.commit_tabular_cell_edit(cx);
+                    }
+                    TextInputEvent::Cancelled => {
+                        if let StructuredDomain::Tabular(t) = &mut this.domain {
+                            t.cancel_cell_edit();
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                },
+            ));
+        }
+        StructuredDomain::JsonLines(jsonl) => {
+            subs.push(cx.subscribe(
+                &jsonl.filter_input,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Changed(query) => {
+                        if let StructuredDomain::JsonLines(j) = &mut this.domain {
+                            j.set_filter_query(query.to_string());
+                            cx.notify();
+                        }
+                    }
+                    TextInputEvent::Submitted(_) => {
+                        if let StructuredDomain::JsonLines(j) = &mut this.domain {
+                            j.find_next();
+                            cx.notify();
+                        }
+                    }
+                    TextInputEvent::Cancelled => {
+                        if let StructuredDomain::JsonLines(j) = &mut this.domain {
+                            j.set_filter_query(String::new());
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                },
+            ));
+            subs.push(
+                cx.subscribe(
+                    &jsonl.edit_input,
+                    |this, _, event: &TextInputEvent, cx| match event {
+                        TextInputEvent::Submitted(_) => {
+                            let _ = this.commit_jsonl_record_edit(cx);
+                        }
+                        TextInputEvent::Cancelled => {
+                            if let StructuredDomain::JsonLines(j) = &mut this.domain {
+                                j.cancel_record_edit();
+                                cx.notify();
+                            }
+                        }
+                        _ => {}
+                    },
+                ),
+            );
+        }
+    }
+    subs
+}

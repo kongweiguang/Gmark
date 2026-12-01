@@ -4203,6 +4203,7 @@ dependencies = [
  "gmark-paged-document",
  "gmark-plugin-media",
  "gmark-plugin-source",
+ "gmark-plugin-structured",
  "gmark-recovery-codec",
  "gmark-source-tools",
  "gmark-ui",
@@ -4507,6 +4508,30 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "unicode-segmentation",
+ "uuid",
+]
+
+[[package]]
+name = "gmark-plugin-structured"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "csv",
+ "encoding_rs",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-json-graph",
+ "gmark-paged-document",
+ "gmark-plugin-source",
+ "gmark-ui",
+ "gmark-workbench",
+ "gpui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
  "uuid",
 ]
 

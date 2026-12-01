@@ -5,13 +5,10 @@ use gmark_json_graph::{
     JsonGraphEdge, JsonGraphEdgeKind, JsonGraphItemId, JsonGraphNode, JsonGraphProjection,
     JsonValueKind, SourceLocator,
 };
+use gmark_plugin_structured::json_graph::layout as model;
 use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
 use std::sync::Arc;
-
-#[allow(dead_code)]
-#[path = "../src/document_host/views/json_graph/model.rs"]
-mod model;
 
 fn fixture(node_count: usize, wide: bool) -> JsonGraphProjection {
     let nodes = (0..node_count)
