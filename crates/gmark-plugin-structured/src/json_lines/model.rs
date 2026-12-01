@@ -9,15 +9,20 @@ use gmark_document_core::{
     ProjectionCancellation,
 };
 use gmark_plugin_source::SharedSourceDocument;
-use gmark_ui::text::{TextInput, TextInputOptions};
+use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};
+use gmark_ui::theme::ThemeManager;
 use gpui::{
     App, AppContext as _, Entity, Focusable as _, SharedString, UniformListScrollHandle, Window,
+    prelude::*, px, svg,
 };
 
+use crate::i18n;
 use crate::projections::{
     DEFAULT_JSON_LINES_ITEM_LIMIT, JsonLinesProjectionProvider, JsonLinesProjectionSnapshot,
     JsonLinesRecordProjection,
 };
+
+const ICON_SEARCH: &str = "icon/ui/search.svg";
 
 struct NeverCancelled;
 
@@ -46,22 +51,36 @@ pub struct JsonLinesState {
 impl JsonLinesState {
     /// Initializes an empty [`JsonLinesState`] with `TextInput` filter and inline record editor.
     pub fn new(cx: &mut App) -> Self {
+        let filter_placeholder = i18n::jsonl_filter_placeholder(cx);
+        let edit_placeholder = i18n::jsonl_edit_placeholder(cx);
         let filter_input = cx.new(|cx| {
-            TextInput::new(
+            let mut input = TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Filter JSONL records…".into(),
+                    placeholder: filter_placeholder,
                     monospace: true,
                     select_all_on_focus: true,
                     ..TextInputOptions::default()
                 },
-            )
+            );
+            input.set_prefix_slot(
+                Some(TextInputSlot::Element(Arc::new(|_window, cx| {
+                    let icon_color = cx.global::<ThemeManager>().current_arc().colors.workbench.icon;
+                    svg()
+                        .path(ICON_SEARCH)
+                        .size(px(13.0))
+                        .text_color(icon_color)
+                        .into_any_element()
+                }))),
+                cx,
+            );
+            input
         });
         let edit_input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Valid single-line JSON value…".into(),
+                    placeholder: edit_placeholder,
                     monospace: true,
                     ..TextInputOptions::default()
                 },
@@ -81,6 +100,16 @@ impl JsonLinesState {
             error: None,
             generation: 0,
         }
+    }
+
+    /// Refreshes locale-sensitive placeholders when the global UI language changes.
+    pub fn sync_localized_placeholders(&self, cx: &mut App) {
+        let filter_ph = i18n::jsonl_filter_placeholder(cx);
+        let edit_ph = i18n::jsonl_edit_placeholder(cx);
+        self.filter_input
+            .update(cx, |input, cx| input.set_placeholder(filter_ph, cx));
+        self.edit_input
+            .update(cx, |input, cx| input.set_placeholder(edit_ph, cx));
     }
 
     /// Rebuilds the streaming JSONL validation snapshot from `document`.
@@ -139,6 +168,15 @@ impl JsonLinesState {
         }
     }
 
+    /// Resolves an underlying record index to its current visible row index, if not filtered out.
+    #[must_use]
+    pub fn display_row_for_record(&self, record_idx: usize) -> Option<usize> {
+        match &self.filtered_indices {
+            Some(indices) => indices.iter().position(|&idx| idx == record_idx),
+            None => (record_idx < self.records().len()).then_some(record_idx),
+        }
+    }
+
     /// Updates the search/filter query and refreshes visible matches.
     pub fn set_filter_query(&mut self, query: String) {
         self.filter_query = query;
@@ -183,7 +221,7 @@ impl JsonLinesState {
         cx: &mut App,
     ) -> bool {
         if read_only {
-            self.error = Some("Non-UTF-8 or read-only JSONL file cannot be edited.".into());
+            self.error = Some(i18n::jsonl_read_only_error(cx));
             return false;
         }
         let Some(record) = self.records().get(record_idx) else {
@@ -218,13 +256,13 @@ impl JsonLinesState {
             return false;
         };
         if read_only {
-            self.error = Some("Non-UTF-8 or read-only JSONL file cannot be edited.".into());
+            self.error = Some(i18n::jsonl_read_only_error(cx));
             self.editing_record = None;
             return false;
         }
         let replacement = self.edit_input.read(cx).text().trim().to_owned();
         if let Err(err) = serde_json::from_str::<serde_json::Value>(&replacement) {
-            self.error = Some(format!("Invalid JSON line: {err}").into());
+            self.error = Some(i18n::jsonl_invalid_line_error(cx, &err.to_string()));
             return false;
         }
         let Some(range) = self

@@ -5,12 +5,118 @@
 use gmark_json_graph::JsonGraphItemId;
 use gpui::{Context, Window};
 
+use crate::json_graph::layout::{MIN_ZOOM, READABLE_MIN_ZOOM};
 use crate::json_graph::{JsonGraphContextMenu, editing as json_editing};
 use crate::tabular::TabularCellCoord;
 
-use super::{StructuredDomain, StructuredSurfaceView};
+use super::{SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 
 impl StructuredSurfaceView {
+    /// Opens or closes the structured inspector panel.
+    pub fn set_inspector_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.inspector_open != open {
+            self.inspector_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Toggles the structured inspector panel, switching out of Source-only mode if needed.
+    pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        if self.mode == StructuredViewMode::Source {
+            self.set_view_mode(StructuredViewMode::Structure, cx);
+            self.inspector_open = true;
+        } else {
+            self.inspector_open = !self.inspector_open;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sync_localized_placeholders(&self, cx: &mut Context<Self>) {
+        match &self.domain {
+            StructuredDomain::JsonGraph(graph) => graph.sync_localized_placeholders(cx),
+            StructuredDomain::Tabular(tabular) => tabular.sync_localized_placeholders(cx),
+            StructuredDomain::JsonLines(jsonl) => jsonl.sync_localized_placeholders(cx),
+        }
+    }
+
+    pub(crate) fn prepare_camera_after_mode_switch(
+        &mut self,
+        previous: StructuredViewMode,
+        next: StructuredViewMode,
+    ) {
+        let StructuredDomain::JsonGraph(graph) = &mut self.domain else {
+            return;
+        };
+        if next == StructuredViewMode::Split {
+            let estimated_viewport = self
+                .split_bounds
+                .lock()
+                .ok()
+                .and_then(|b| *b)
+                .map(|b| {
+                    let total_w = f32::from(b.size.width);
+                    let right_w =
+                        (total_w * (1.0 - self.split_ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
+                    (right_w, f32::from(b.size.height).max(180.0))
+                })
+                .or_else(|| {
+                    graph.canvas_bounds.lock().ok().and_then(|b| *b).map(|b| {
+                        let full_w = f32::from(b.size.width);
+                        let right_w =
+                            (full_w * (1.0 - self.split_ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
+                        (right_w, f32::from(b.size.height).max(180.0))
+                    })
+                });
+            if let Ok(mut guard) = graph.canvas_bounds.lock() {
+                *guard = None;
+            }
+            if let Some((est_w, est_h)) = estimated_viewport {
+                graph.fit_to_viewport_dimensions(est_w, est_h, MIN_ZOOM, false);
+            } else {
+                graph.fit_to_viewport(MIN_ZOOM);
+            }
+            graph.request_auto_fit(MIN_ZOOM);
+        } else if next == StructuredViewMode::Structure && previous == StructuredViewMode::Split {
+            if let Ok(mut guard) = graph.canvas_bounds.lock() {
+                *guard = None;
+            }
+            graph.request_auto_fit(READABLE_MIN_ZOOM);
+        }
+    }
+
+    pub(crate) fn maybe_auto_fit_json_graph(&mut self, cx: &mut Context<Self>) {
+        let mode = self.mode;
+        if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
+            let measured = graph
+                .canvas_bounds
+                .lock()
+                .ok()
+                .and_then(|b| *b)
+                .map(|b| (f32::from(b.size.width), f32::from(b.size.height)));
+            if let Some((vw, vh)) = measured
+                && graph.should_auto_fit_for_viewport(vw, vh)
+            {
+                let min_zoom = if mode == StructuredViewMode::Split || vw < 760.0 {
+                    MIN_ZOOM
+                } else if graph.pending_auto_fit {
+                    graph.auto_fit_min_zoom
+                } else {
+                    READABLE_MIN_ZOOM
+                };
+                graph.fit_to_viewport(min_zoom);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn sync_tabular_viewport_columns(&mut self, cx: &mut Context<Self>) {
+        if let StructuredDomain::Tabular(tabular) = &mut self.domain
+            && tabular.sync_viewport_column_window()
+        {
+            cx.notify();
+        }
+    }
+
     // ---- JSON Graph interactive helpers ----
 
     /// Selects a JSON Graph node or field and dismisses any open context menu.

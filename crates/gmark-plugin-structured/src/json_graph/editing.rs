@@ -17,6 +17,7 @@ use gpui::{
     deferred, div, point, prelude::*, px, relative,
 };
 
+use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
 use super::state::JsonGraphState;
@@ -106,7 +107,7 @@ pub fn begin_edit(
 ) {
     state.context_menu = None;
     if read_only {
-        state.edit_error = Some("Non-UTF-8 or read-only document cannot be edited.".into());
+        state.edit_error = Some(i18n::json_graph_edit_read_only_error(cx));
         state.edit_issue = Some(JsonGraphEditIssue::ReadOnly);
         state.edit_target = Some(target);
         state.edit_original = None;
@@ -122,10 +123,7 @@ pub fn begin_edit(
         None
     };
     let Some(content) = content else {
-        state.edit_error = Some(
-            format!("Value exceeds inline edit limit ({byte_len} bytes); edit in Source view.")
-                .into(),
-        );
+        state.edit_error = Some(i18n::json_graph_edit_too_large_error(cx, byte_len));
         state.edit_issue = Some(JsonGraphEditIssue::TooLarge);
         state.edit_original = None;
         state.edit_target = Some(target);
@@ -162,13 +160,13 @@ pub fn commit_edit(
         return false;
     };
     if read_only {
-        state.edit_error = Some("Non-UTF-8 or read-only document cannot be edited.".into());
+        state.edit_error = Some(i18n::json_graph_edit_read_only_error(cx));
         state.edit_issue = Some(JsonGraphEditIssue::ReadOnly);
         return false;
     }
     let replacement = state.edit_input.read(cx).text().trim().to_owned();
     if target.document_epoch != document_epoch || document.revision() != target.base_revision {
-        state.edit_error = Some("Source changed since edit opened; reload value first.".into());
+        state.edit_error = Some(i18n::json_graph_edit_stale_error(cx));
         state.edit_issue = Some(JsonGraphEditIssue::Stale);
         return false;
     }
@@ -183,7 +181,7 @@ pub fn commit_edit(
         }
     });
     if !valid {
-        state.edit_error = Some("Enter a valid JSON value matching this node's type.".into());
+        state.edit_error = Some(i18n::json_graph_edit_invalid_error(cx));
         state.edit_issue = Some(JsonGraphEditIssue::Invalid);
         return false;
     }
@@ -224,7 +222,7 @@ pub fn render_edit_overlay(
     let control_mat = wb.material(SurfaceKind::Glass, prefs);
     let error = state.edit_error.clone();
     let issue = state.edit_issue;
-    let title = format!("Edit JSON Value · {}", target.label);
+    let title = i18n::json_graph_edit_title(cx, target.label.as_ref());
 
     let mut panel = div()
         .id("structured-json-edit-panel")
@@ -251,16 +249,7 @@ pub fn render_edit_overlay(
             div()
                 .flex()
                 .items_center()
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(if error.is_some() {
-                    wb.warning
-                } else {
-                    overlay_mat.border
-                })
-                .bg(wb.input_surface)
+                .w_full()
                 .child(text_input_host(&state.edit_input)),
         )
         .children(error.map(|msg| div().text_size(px(11.0)).text_color(wb.danger).child(msg)))
@@ -282,7 +271,7 @@ pub fn render_edit_overlay(
                         .hover(|s| s.bg(wb.control_hover))
                         .text_size(px(12.0))
                         .text_color(wb.text_secondary)
-                        .child("Cancel")
+                        .child(i18n::cancel_label(cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.cancel_json_graph_edit(cx);
                         })),
@@ -304,7 +293,7 @@ pub fn render_edit_overlay(
                             .hover(|s| s.bg(wb.accent_hover))
                             .text_size(px(12.0))
                             .text_color(wb.text_inverse)
-                            .child("Apply")
+                            .child(i18n::apply_label(cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.commit_json_graph_edit(cx);
                             }))

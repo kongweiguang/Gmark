@@ -8,6 +8,8 @@
 
 mod actions;
 mod commands;
+mod contributions;
+mod inspector;
 mod render;
 mod subscriptions;
 
@@ -19,6 +21,7 @@ use gmark_document_core::{DocumentBackendKind, DocumentFormat, DocumentViewId, F
 use gmark_json_graph::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use gmark_paged_document::{FileIdentity, OpenProbe, OpenStrategy, ProbeOptions};
 use gmark_plugin_source::{SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceView};
+use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{PaneItemEventSink, PaneItemId};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription,
@@ -27,6 +30,7 @@ use gpui::{
 use self::subscriptions::wire_subscriptions;
 
 use crate::json_graph::JsonGraphState;
+use crate::json_graph::layout::MIN_ZOOM;
 use crate::json_lines::JsonLinesState;
 use crate::tabular::TabularState;
 
@@ -158,6 +162,7 @@ pub struct StructuredSurfaceView {
     pub(crate) split_ratio: f32,
     pub(crate) dragging_split: bool,
     pub(crate) split_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    pub(crate) inspector_open: bool,
     pub(crate) document_epoch: u64,
     pub(crate) last_projected_revision: Option<u64>,
     pub(crate) focus_handle: FocusHandle,
@@ -269,7 +274,11 @@ impl StructuredSurfaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let domain = build_domain_for_format(format_id, cx);
-        let subscriptions = wire_subscriptions(&source_surface, &domain, cx);
+        let mut subscriptions = wire_subscriptions(&source_surface, &domain, cx);
+        subscriptions.push(cx.observe_global::<I18nManager>(|this, cx| {
+            this.sync_localized_placeholders(cx);
+            cx.notify();
+        }));
         let mut view = Self {
             item_id: config.item_id,
             format_id,
@@ -279,11 +288,17 @@ impl StructuredSurfaceView {
             split_ratio: config.split_ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO),
             dragging_split: false,
             split_bounds: Arc::new(Mutex::new(None)),
+            inspector_open: false,
             document_epoch: 1,
             last_projected_revision: None,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
+        if view.mode == StructuredViewMode::Split
+            && let StructuredDomain::JsonGraph(graph) = &mut view.domain
+        {
+            graph.request_auto_fit(MIN_ZOOM);
+        }
         view.rebuild_projection(cx);
         view
     }
@@ -317,9 +332,17 @@ impl StructuredSurfaceView {
         if self.mode == mode {
             return;
         }
+        let previous = self.mode;
         self.mode = mode;
         self.ensure_projection_current(cx);
+        self.prepare_camera_after_mode_switch(previous, mode);
         cx.notify();
+    }
+
+    /// Returns whether the structured inspector panel is currently open.
+    #[must_use]
+    pub const fn is_inspector_open(&self) -> bool {
+        self.inspector_open
     }
 
     /// Returns the current Split left-pane ratio in `[0.20, 0.80]`.

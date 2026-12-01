@@ -1,25 +1,21 @@
 // @author kongweiguang
 
-//! Command dispatch, detach guards, session persistence, outline/status-bar/toolbar/a11y
-//! contributions for [`StructuredSurfaceView`].
+//! Command dispatch, detach guards, outline/line jumping, and capability computation for
+//! [`StructuredSurfaceView`].
 
-use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::DocumentCapabilities;
-use gmark_ui::accessibility::{
-    AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,
+use gmark_workbench::workspace::{
+    OutlineJumpTarget, parse_jump_line_command, parse_outline_jump_command,
+    parse_path_deleted_command, parse_path_renamed_command,
 };
-use gmark_workbench::{
-    CommandDispatchResult, DetachGuard, DocumentCommand, OutlineContribution,
-    OutlineEntryContribution, StatusBarContribution, StatusBarSegment, ToolbarContribution,
-    ToolbarItemContribution,
-};
-use gpui::{App, Context, Focusable as _, SharedString, Window};
+use gmark_workbench::{CommandDispatchResult, DetachGuard, DocumentCommand};
+use gpui::{App, Context, Focusable as _, ScrollStrategy, SharedString, Window};
 
-use super::{
-    MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, StructuredDomain, StructuredSurfaceView, StructuredViewMode,
-};
+use crate::tabular::TabularCellCoord;
 
-const MAX_OUTLINE_ENTRIES: usize = 128;
+use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
+
+const WORKSPACE_OUTLINE_JUMP_PREFIX: &str = "workspace:outline_jump:";
 
 impl StructuredSurfaceView {
     /// Strict detach guard checking embedded `SourceSurfaceView` (`saving || reloading || ime`)
@@ -77,9 +73,28 @@ impl StructuredSurfaceView {
                 self.set_view_mode(StructuredViewMode::Structure, cx);
                 CommandDispatchResult::Handled
             }
+            DocumentCommand::ShowStructuredInspector => {
+                self.toggle_inspector(cx);
+                CommandDispatchResult::Handled
+            }
             DocumentCommand::FocusStructuredFilter => {
                 if self.mode == StructuredViewMode::Source {
                     self.set_view_mode(StructuredViewMode::Structure, cx);
+                }
+                self.focus_filter_input(window, cx);
+                CommandDispatchResult::Handled
+            }
+            DocumentCommand::FocusStructuredColumns => {
+                if self.mode == StructuredViewMode::Source {
+                    self.set_view_mode(StructuredViewMode::Structure, cx);
+                }
+                if let StructuredDomain::Tabular(tabular) = &mut self.domain {
+                    let target = tabular.selected_cell.unwrap_or(TabularCellCoord {
+                        record: Some(0),
+                        column: 0,
+                    });
+                    tabular.selected_cell = Some(target);
+                    tabular.model.ensure_column_visible(target.column);
                 }
                 self.focus_filter_input(window, cx);
                 CommandDispatchResult::Handled
@@ -114,6 +129,7 @@ impl StructuredSurfaceView {
                 cx.notify();
                 res
             }
+            DocumentCommand::Custom(ref _raw) => self.dispatch_custom_command(cmd, window, cx),
             other => {
                 let res = self.source_surface.update(cx, |source, cx| {
                     source.dispatch_document_command(other, window, cx)
@@ -122,6 +138,170 @@ impl StructuredSurfaceView {
                 res
             }
         }
+    }
+
+    fn dispatch_custom_command(
+        &mut self,
+        cmd: DocumentCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CommandDispatchResult {
+        if let Some(target) = parse_structured_outline_jump(&cmd) {
+            self.jump_to_outline_target(target, cx);
+            return CommandDispatchResult::Handled;
+        }
+        if let Some(one_based_line) = parse_jump_line_command(&cmd) {
+            self.jump_to_workspace_line(one_based_line, window, cx);
+            return CommandDispatchResult::Handled;
+        }
+        let is_workspace_or_doc_sync = parse_path_renamed_command(&cmd).is_some()
+            || parse_path_deleted_command(&cmd).is_some()
+            || matches!(
+                &cmd,
+                DocumentCommand::Custom(raw)
+                    if raw.starts_with("document:save_as_path:")
+                        || raw == "document:reload_from_disk"
+                        || raw == "document:overwrite_disk"
+                        || raw == "document:convert_encoding_utf8"
+            );
+        let res = self.source_surface.update(cx, |source, cx| {
+            source.dispatch_document_command(cmd, window, cx)
+        });
+        if is_workspace_or_doc_sync {
+            self.rebuild_projection(cx);
+            cx.notify();
+        } else {
+            self.ensure_projection_current(cx);
+        }
+        res
+    }
+
+    fn jump_to_outline_target(&mut self, target: OutlineJumpTarget, cx: &mut Context<Self>) {
+        self.source_surface.update(cx, |source, cx| {
+            source.navigate_to_line_and_column(target.source_line, 0, cx);
+        });
+        match &mut self.domain {
+            StructuredDomain::JsonGraph(graph) => {
+                let node_pos = graph
+                    .nodes()
+                    .iter()
+                    .position(|n| n.id.as_str() == target.entry_id.as_ref());
+                if let Some(node_idx) = node_pos {
+                    let id = graph.nodes()[node_idx].id.clone();
+                    graph.selected_item = Some(id);
+                    graph.reveal_node(node_idx);
+                }
+            }
+            StructuredDomain::Tabular(tabular) => {
+                if let Some(col_str) = target.entry_id.as_ref().strip_prefix("col-")
+                    && let Ok(col) = col_str.parse::<usize>()
+                    && col < tabular.model.column_count()
+                {
+                    let record = tabular
+                        .selected_cell
+                        .and_then(|c| c.record)
+                        .or_else(|| (tabular.model.total_record_count() > 0).then_some(0));
+                    tabular.selected_cell = Some(TabularCellCoord {
+                        record,
+                        column: col,
+                    });
+                    tabular.model.ensure_column_visible(col);
+                }
+            }
+            StructuredDomain::JsonLines(jsonl) => {
+                let target_idx = target
+                    .entry_id
+                    .as_ref()
+                    .strip_prefix("jsonl-")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&idx| idx < jsonl.records().len())
+                    .or_else(|| {
+                        let one_based = target.source_line.saturating_add(1);
+                        jsonl
+                            .records()
+                            .iter()
+                            .position(|r| r.line_number == one_based)
+                    });
+                if let Some(idx) = target_idx {
+                    jsonl.selected_record = Some(idx);
+                    if let Some(display_row) = jsonl.display_row_for_record(idx) {
+                        jsonl
+                            .scroll_handle
+                            .scroll_to_item(display_row, ScrollStrategy::Center);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn jump_to_workspace_line(
+        &mut self,
+        one_based_line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let zero_based = one_based_line.saturating_sub(1);
+        let _ = self.source_surface.update(cx, |source, cx| {
+            source.dispatch_document_command(
+                gmark_workbench::workspace::build_jump_line_command(one_based_line),
+                window,
+                cx,
+            )
+        });
+        let line_start_offset = self
+            .source_surface
+            .read(cx)
+            .document()
+            .line_range(zero_based as u64)
+            .map(|r| r.start);
+        match &mut self.domain {
+            StructuredDomain::JsonGraph(graph) => {
+                if let Some(offset) = line_start_offset {
+                    let hit = graph
+                        .nodes()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, n)| {
+                            n.source.range.start <= offset && offset <= n.source.range.end
+                        })
+                        .min_by_key(|(_, n)| n.source.range.end.saturating_sub(n.source.range.start))
+                        .map(|(idx, n)| (idx, n.id.clone()));
+                    if let Some((idx, id)) = hit {
+                        graph.selected_item = Some(id);
+                        graph.reveal_node(idx);
+                    }
+                }
+            }
+            StructuredDomain::Tabular(tabular) => {
+                let record_idx = one_based_line.saturating_sub(2) as u64;
+                if record_idx < tabular.model.total_record_count() {
+                    let col = tabular.selected_cell.map_or(0, |c| c.column);
+                    tabular.selected_cell = Some(TabularCellCoord {
+                        record: Some(record_idx),
+                        column: col,
+                    });
+                    tabular
+                        .scroll_handle
+                        .scroll_to_item(record_idx as usize, ScrollStrategy::Center);
+                }
+            }
+            StructuredDomain::JsonLines(jsonl) => {
+                if let Some(idx) = jsonl
+                    .records()
+                    .iter()
+                    .position(|r| r.line_number == one_based_line)
+                {
+                    jsonl.selected_record = Some(idx);
+                    if let Some(display_row) = jsonl.display_row_for_record(idx) {
+                        jsonl
+                            .scroll_handle
+                            .scroll_to_item(display_row, ScrollStrategy::Center);
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Focuses the active subdomain's filter `TextInput`.
@@ -134,228 +314,33 @@ impl StructuredSurfaceView {
         window.focus(&handle, cx);
         cx.notify();
     }
+}
 
-    /// Serializes strongly typed `WorkspaceSessionPaneViewState` including `view_mode`, `split_ratio`,
-    /// `table_layout`, and source selection/scroll state.
-    #[must_use]
-    pub fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState {
-        let mut state = self.source_surface.read(cx).serialize_view_state(cx);
-        state.view_mode = Some(self.mode.as_str().to_owned());
-        state.split_ratio = Some(self.split_ratio);
-        if let StructuredDomain::Tabular(tabular) = &self.domain {
-            state.table_layout = Some(tabular.model.serialize_layout());
-        }
-        state
+/// Parses both canonical workbench `"outline:jump:<line>:<id>"` and `"workspace:outline_jump:<payload>"`.
+fn parse_structured_outline_jump(cmd: &DocumentCommand) -> Option<OutlineJumpTarget> {
+    if let Some(target) = parse_outline_jump_command(cmd) {
+        return Some(target);
     }
-
-    /// Restores mode, split ratio, table layout, and source cursor/scroll from session state.
-    pub fn restore_view_state(
-        &mut self,
-        state: &WorkspaceSessionPaneViewState,
-        cx: &mut Context<Self>,
-    ) {
-        self.source_surface.update(cx, |source, cx| {
-            source.restore_view_state(state, cx);
+    let DocumentCommand::Custom(raw) = cmd else {
+        return None;
+    };
+    let rest = raw.strip_prefix(WORKSPACE_OUTLINE_JUMP_PREFIX)?;
+    if let Some((line_str, id_str)) = rest.split_once(':')
+        && let Ok(source_line) = line_str.parse::<usize>()
+    {
+        return Some(OutlineJumpTarget {
+            entry_id: SharedString::from(id_str.to_owned()),
+            source_line,
         });
-        if let Some(mode_str) = &state.view_mode
-            && let Some(mode) = StructuredViewMode::from_mode_str(mode_str)
-        {
-            self.mode = mode;
-        }
-        if let Some(ratio) = state.split_ratio {
-            self.split_ratio = ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-        }
-        if let Some(layout) = &state.table_layout
-            && let StructuredDomain::Tabular(tabular) = &mut self.domain
-        {
-            tabular.model.restore_layout(layout);
-        }
-        self.ensure_projection_current(cx);
-        cx.notify();
     }
-
-    /// Contributes mode, encoding, read-only status, and structured summary to the status bar.
-    #[must_use]
-    pub fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
-        let mut status = self.source_surface.read(cx).status_bar_contribution();
-        let mode_label = match self.mode {
-            StructuredViewMode::Source => "Source".to_owned(),
-            StructuredViewMode::Structure => self.domain.structure_label().to_owned(),
-            StructuredViewMode::Split => format!("Split · {}", self.domain.structure_label()),
-        };
-        status.mode_label = Some(SharedString::from(mode_label));
-        let summary_segment = match &self.domain {
-            StructuredDomain::JsonGraph(graph) => StatusBarSegment {
-                id: "structured-summary".into(),
-                label: SharedString::from(format!("{} nodes", graph.nodes().len())),
-                tooltip: Some("JSON Graph projected nodes".into()),
-            },
-            StructuredDomain::Tabular(tabular) => StatusBarSegment {
-                id: "structured-summary".into(),
-                label: SharedString::from(format!(
-                    "{}×{}",
-                    tabular.model.total_record_count(),
-                    tabular.model.column_count()
-                )),
-                tooltip: Some("Rows × Columns".into()),
-            },
-            StructuredDomain::JsonLines(jsonl) => {
-                let (valid, invalid, total) = jsonl.validation_counts();
-                StatusBarSegment {
-                    id: "structured-summary".into(),
-                    label: SharedString::from(format!("{valid}/{total} ok ({invalid} err)")),
-                    tooltip: Some("JSONL streaming validation summary".into()),
-                }
-            }
-        };
-        status.custom_segments.push(summary_segment);
-        status
+    if let Ok(source_line) = rest.parse::<usize>() {
+        return Some(OutlineJumpTarget {
+            entry_id: SharedString::from(rest.to_owned()),
+            source_line,
+        });
     }
-
-    /// Contributes declarative Source / Structure / Split toggle actions to the workbench toolbar.
-    #[must_use]
-    pub fn toolbar_contribution(&self) -> ToolbarContribution {
-        ToolbarContribution {
-            items: vec![
-                ToolbarItemContribution {
-                    id: "structured-mode-source".into(),
-                    label: "Source".into(),
-                    icon: Some("icon/ui/code.svg".into()),
-                    command: DocumentCommand::SetViewMode("source".to_owned()),
-                    active: self.mode == StructuredViewMode::Source,
-                    disabled: false,
-                },
-                ToolbarItemContribution {
-                    id: "structured-mode-structure".into(),
-                    label: SharedString::from(self.domain.structure_label()),
-                    icon: Some("icon/ui/table.svg".into()),
-                    command: DocumentCommand::SetViewMode("structure".to_owned()),
-                    active: self.mode == StructuredViewMode::Structure,
-                    disabled: false,
-                },
-                ToolbarItemContribution {
-                    id: "structured-mode-split".into(),
-                    label: "Split".into(),
-                    icon: Some("icon/ui/columns.svg".into()),
-                    command: DocumentCommand::SetViewMode("split".to_owned()),
-                    active: self.mode == StructuredViewMode::Split,
-                    disabled: false,
-                },
-            ],
-        }
-    }
-
-    /// Contributes structured outline entries (JSON top-level nodes, CSV headers, or JSONL records).
-    #[must_use]
-    pub fn outline_contribution(&self, cx: &App) -> OutlineContribution {
-        let doc = self.source_surface.read(cx).document();
-        let mut entries = Vec::new();
-        let mut active_entry_id = None;
-        match &self.domain {
-            StructuredDomain::JsonGraph(graph) => {
-                for node in graph.nodes().iter().take(MAX_OUTLINE_ENTRIES) {
-                    let source_line = doc
-                        .line_for_offset(node.source.range.start)
-                        .unwrap_or(0)
-                        .min(usize::MAX as u64) as usize;
-                    let level = (node.json_path.matches('/').count() as u8).clamp(1, 6);
-                    let id = SharedString::from(node.id.as_str().to_owned());
-                    if graph.selected_item.as_ref() == Some(&node.id) {
-                        active_entry_id = Some(id.clone());
-                    }
-                    entries.push(OutlineEntryContribution {
-                        id,
-                        title: SharedString::from(node.label.as_ref().to_owned()),
-                        level,
-                        source_line,
-                    });
-                }
-            }
-            StructuredDomain::Tabular(tabular) => {
-                for (col, header) in tabular
-                    .model
-                    .headers()
-                    .into_iter()
-                    .take(MAX_OUTLINE_ENTRIES)
-                    .enumerate()
-                {
-                    let id = SharedString::from(format!("col-{col}"));
-                    if tabular.selected_cell.is_some_and(|c| c.column == col) {
-                        active_entry_id = Some(id.clone());
-                    }
-                    entries.push(OutlineEntryContribution {
-                        id,
-                        title: SharedString::from(header),
-                        level: 1,
-                        source_line: 0,
-                    });
-                }
-            }
-            StructuredDomain::JsonLines(jsonl) => {
-                for (idx, rec) in jsonl.records().iter().take(MAX_OUTLINE_ENTRIES).enumerate() {
-                    let id = SharedString::from(format!("jsonl-{idx}"));
-                    if jsonl.selected_record == Some(idx) {
-                        active_entry_id = Some(id.clone());
-                    }
-                    entries.push(OutlineEntryContribution {
-                        id,
-                        title: SharedString::from(format!(
-                            "#{} ({}) {}",
-                            rec.line_number,
-                            rec.kind.badge(),
-                            rec.summary
-                        )),
-                        level: 1,
-                        source_line: rec.line_number.saturating_sub(1),
-                    });
-                }
-            }
-        }
-        OutlineContribution {
-            entries,
-            active_entry_id,
-        }
-    }
-
-    /// Builds a bounded accessibility snapshot reflecting the active structured mode.
-    #[must_use]
-    pub fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {
-        let mut snapshot = self.source_surface.read(cx).accessibility_snapshot(cx);
-        snapshot.mode = match self.mode {
-            StructuredViewMode::Source => AccessibilityMode::Source,
-            StructuredViewMode::Structure => AccessibilityMode::Live,
-            StructuredViewMode::Split => AccessibilityMode::Split,
-        };
-        match &self.domain {
-            StructuredDomain::JsonGraph(g) if g.parse_error.is_some() => {
-                snapshot.error = g.parse_error.as_ref().map(|e| e.to_string());
-            }
-            StructuredDomain::Tabular(t) if t.error.is_some() => {
-                snapshot.error = t.error.as_ref().map(|e| e.to_string());
-            }
-            StructuredDomain::JsonLines(j) if j.error.is_some() => {
-                snapshot.error = j.error.as_ref().map(|e| e.to_string());
-            }
-            _ => {}
-        }
-        snapshot.bounded()
-    }
-
-    /// Routes accessibility actions to either the structured filter or embedded source surface.
-    pub fn dispatch_accessibility_action(
-        &mut self,
-        action: PaneAccessibilityAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if matches!(action, PaneAccessibilityAction::ActivateFind)
-            && self.mode == StructuredViewMode::Structure
-        {
-            self.focus_filter_input(window, cx);
-            return true;
-        }
-        self.source_surface.update(cx, |source, cx| {
-            source.dispatch_accessibility_action(action, window, cx)
-        })
-    }
+    Some(OutlineJumpTarget {
+        entry_id: SharedString::from(rest.to_owned()),
+        source_line: 0,
+    })
 }

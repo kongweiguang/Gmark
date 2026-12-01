@@ -3,7 +3,8 @@
 //! Interactive state container for the JSON Graph subdomain.
 //!
 //! Uses `gmark_ui::text::TextInput` for both the filter/search box and node-value edit modal
-//! (zero `Entity<Block>`), tracks layout memoization, collapse/row-limit state, and context menus.
+//! (zero `Entity<Block>`), tracks layout memoization, collapse/row-limit state, automatic
+//! Split/viewport camera fitting, and context menus.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -13,9 +14,11 @@ use gmark_document_core::{
     ProjectionCancellation,
 };
 use gmark_json_graph::{JsonGraphItemId, JsonGraphNode, JsonGraphSnapshot};
-use gmark_ui::text::{TextInput, TextInputOptions};
-use gpui::{App, AppContext as _, Bounds, Entity, Pixels, SharedString};
+use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};
+use gmark_ui::theme::ThemeManager;
+use gpui::{App, AppContext as _, Bounds, Entity, Pixels, SharedString, prelude::*, px, svg};
 
+use crate::i18n;
 use crate::projections::{JsonFocusedRoots, JsonGraphProjectionProvider};
 
 use super::editing::{JsonGraphEditIssue, JsonGraphEditTarget};
@@ -24,6 +27,9 @@ use super::layout::{
     ROW_LIMIT_STEP, SEARCH_REVEAL_ZOOM, fit_camera, graph_layout, initial_collapsed_items,
     row_limit,
 };
+
+const ICON_SEARCH: &str = "icon/ui/search.svg";
+const AUTO_FIT_WIDTH_DELTA_THRESHOLD: f32 = 48.0;
 
 /// One filter/find match inside the currently projected JSON Graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +68,9 @@ pub struct JsonGraphState {
     pub camera_y: f32,
     pub zoom: f32,
     pub camera_fitted: bool,
+    pub pending_auto_fit: bool,
+    pub auto_fit_min_zoom: f32,
+    pub last_fitted_viewport: Option<(f32, f32)>,
     pub selected_item: Option<JsonGraphItemId>,
     pub filter_input: Entity<TextInput>,
     pub filter_query: String,
@@ -82,22 +91,36 @@ impl JsonGraphState {
     pub fn new(cx: &mut App) -> Self {
         let focused_roots: JsonFocusedRoots = Arc::new(Mutex::new(HashMap::new()));
         let provider = JsonGraphProjectionProvider::new(Arc::clone(&focused_roots));
+        let filter_placeholder = i18n::json_graph_filter_placeholder(cx);
+        let edit_placeholder = i18n::json_graph_edit_placeholder(cx);
         let filter_input = cx.new(|cx| {
-            TextInput::new(
+            let mut input = TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Filter JSON keys or values…".into(),
+                    placeholder: filter_placeholder,
                     monospace: true,
                     select_all_on_focus: true,
                     ..TextInputOptions::default()
                 },
-            )
+            );
+            input.set_prefix_slot(
+                Some(TextInputSlot::Element(Arc::new(|_window, cx| {
+                    let icon_color = cx.global::<ThemeManager>().current_arc().colors.workbench.icon;
+                    svg()
+                        .path(ICON_SEARCH)
+                        .size(px(13.0))
+                        .text_color(icon_color)
+                        .into_any_element()
+                }))),
+                cx,
+            );
+            input
         });
         let edit_input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Valid JSON value…".into(),
+                    placeholder: edit_placeholder,
                     monospace: true,
                     sanitize_newlines: false,
                     ..TextInputOptions::default()
@@ -116,6 +139,9 @@ impl JsonGraphState {
             camera_y: 0.0,
             zoom: 1.0,
             camera_fitted: false,
+            pending_auto_fit: false,
+            auto_fit_min_zoom: READABLE_MIN_ZOOM,
+            last_fitted_viewport: None,
             selected_item: None,
             filter_input,
             filter_query: String::new(),
@@ -130,6 +156,35 @@ impl JsonGraphState {
             canvas_bounds: Arc::new(Mutex::new(None)),
             generation: 0,
         }
+    }
+
+    /// Refreshes locale-sensitive placeholders when the global UI language changes.
+    pub fn sync_localized_placeholders(&self, cx: &mut App) {
+        let filter_ph = i18n::json_graph_filter_placeholder(cx);
+        let edit_ph = i18n::json_graph_edit_placeholder(cx);
+        self.filter_input
+            .update(cx, |input, cx| input.set_placeholder(filter_ph, cx));
+        self.edit_input
+            .update(cx, |input, cx| input.set_placeholder(edit_ph, cx));
+    }
+
+    /// Schedules an automatic camera re-fit (e.g. upon entering Split mode) using `min_zoom`.
+    pub fn request_auto_fit(&mut self, min_zoom: f32) {
+        self.pending_auto_fit = true;
+        self.auto_fit_min_zoom = min_zoom;
+    }
+
+    /// Returns `true` when the camera should automatically re-fit for viewport `(width, height)`.
+    #[must_use]
+    pub fn should_auto_fit_for_viewport(&self, width: f32, height: f32) -> bool {
+        if self.snapshot.is_none() || width <= 1.0 || height <= 1.0 {
+            return false;
+        }
+        if !self.camera_fitted || self.pending_auto_fit {
+            return true;
+        }
+        self.last_fitted_viewport
+            .is_none_or(|(prev_w, _)| (width - prev_w).abs() > AUTO_FIT_WIDTH_DELTA_THRESHOLD)
     }
 
     /// Rebuilds the JSON Graph projection from an immutable `DocumentSnapshot`.
@@ -197,24 +252,44 @@ impl JsonGraphState {
         Some(layout)
     }
 
-    /// Fits the camera into the current viewport bounds if available.
+    /// Fits the camera into the current measured viewport bounds (or fallback dimensions before first paint).
     pub fn fit_to_viewport(&mut self, minimum_zoom: f32) {
-        let Some(layout) = self.ensure_layout() else {
-            return;
-        };
-        let (vw, vh) = self
+        let measured = self
             .canvas_bounds
             .lock()
             .ok()
             .and_then(|bounds| *bounds)
-            .map_or((960.0, 600.0), |bounds| {
-                (f32::from(bounds.size.width), f32::from(bounds.size.height))
-            });
-        let (cx, cy, zoom) = fit_camera(&layout, vw.max(240.0), vh.max(180.0), minimum_zoom);
+            .map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)))
+            .filter(|(w, h)| *w > 1.0 && *h > 1.0);
+        let (vw, vh) = measured.unwrap_or((960.0, 600.0));
+        self.fit_to_viewport_dimensions(vw, vh, minimum_zoom, measured.is_some());
+    }
+
+    /// Fits the camera explicitly to `(viewport_width, viewport_height)`.
+    pub fn fit_to_viewport_dimensions(
+        &mut self,
+        viewport_width: f32,
+        viewport_height: f32,
+        minimum_zoom: f32,
+        measured_from_layout: bool,
+    ) {
+        let Some(layout) = self.ensure_layout() else {
+            return;
+        };
+        let (cx, cy, zoom) = fit_camera(
+            &layout,
+            viewport_width.max(240.0),
+            viewport_height.max(180.0),
+            minimum_zoom,
+        );
         self.camera_x = cx;
         self.camera_y = cy;
         self.zoom = zoom;
         self.camera_fitted = true;
+        if measured_from_layout {
+            self.last_fitted_viewport = Some((viewport_width, viewport_height));
+            self.pending_auto_fit = false;
+        }
     }
 
     /// Adjusts zoom within `[MIN_ZOOM, MAX_ZOOM]`.

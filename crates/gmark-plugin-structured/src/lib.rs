@@ -14,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod i18n;
 pub mod json_graph;
 pub mod json_lines;
 pub mod plugin;
@@ -40,7 +41,9 @@ pub use projections::{
     register_structured_projections,
 };
 pub use tabular::{
-    ColumnSort, DEFAULT_COLUMN_WINDOW, SortDirection, TabularCellCoord, TabularModel, TabularState,
+    ColumnSort, DEFAULT_COLUMN_WINDOW, SortDirection, TABULAR_CELL_WIDTH, TABULAR_ROW_HEIGHT,
+    TABULAR_ROW_NUMBER_WIDTH, TabularCellCoord, TabularModel, TabularState, tabular_grid_width,
+    tabular_visible_column_capacity,
 };
 pub use view::{
     DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, SPLIT_DIVIDER_WIDTH, StructuredDomain,
