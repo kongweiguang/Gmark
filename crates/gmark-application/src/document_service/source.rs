@@ -1,27 +1,29 @@
 // @author kongweiguang
 
-//! Resident Markdown source metadata.
+//! 常驻 Markdown 源码元数据封装。
 //!
-//! Source construction remains centralized so file, recovery, and untitled
-//! adapters keep identical profile and identity semantics after the split.
+//! 集中管理文件打开、新建未命名与崩溃恢复的 `SourceDocument` 构造，确保所有入口共享
+//! 一致的画像、编码与文件身份语义。
 
 use std::path::{Path, PathBuf};
 
 use gmark_document::{SourceDocument, SourceFormatSnapshot};
 use gmark_document_core::{DocumentProfile, LoadingLimits, LoadingPolicy, TextEncoding};
 
+use crate::ports::{DocumentEncoding, OpenedMarkdown};
+
 use super::runtime::{display_encoding, markdown_profile};
 use super::types::DocumentServiceError;
 
-/// A resident Markdown payload handed to the service by a file/recovery
-/// adapter.  The `SourceDocument` is moved into the authoritative runtime
-/// session; it is never copied into [`SharedResidentOpen`].
-pub(crate) struct ResidentMarkdownSource {
-    pub(crate) source: SourceDocument,
-    pub(crate) profile: DocumentProfile,
-    pub(crate) file_identity: gmark_paged_document::FileIdentity,
-    pub(crate) loading_limits: LoadingLimits,
-    pub(crate) source_encoding: crate::document_io::DocumentEncoding,
+/// 由读取或恢复适配器交给文档服务的常驻 Markdown 载荷。
+///
+/// `SourceDocument` 会直接移入权威运行时会话，避免向 UI 复制第二份正文。
+pub struct ResidentMarkdownSource {
+    pub source: SourceDocument,
+    pub profile: DocumentProfile,
+    pub file_identity: gmark_paged_document::FileIdentity,
+    pub loading_limits: LoadingLimits,
+    pub source_encoding: DocumentEncoding,
 }
 
 impl std::fmt::Debug for ResidentMarkdownSource {
@@ -37,10 +39,8 @@ impl std::fmt::Debug for ResidentMarkdownSource {
 }
 
 impl ResidentMarkdownSource {
-    /// Builds a source from text using the supplied logical path and default
-    /// UTF-8 resident metadata.  Tests and untitled/recovery adapters can use
-    /// this without touching the filesystem.
-    pub(crate) fn new(text: impl AsRef<str>, path: impl Into<PathBuf>) -> Self {
+    /// 以默认 UTF-8 与默认常驻上限从内存文本构造源码载荷，适用于未命名与单元测试。
+    pub fn new(text: impl AsRef<str>, path: impl Into<PathBuf>) -> Self {
         Self::from_text(
             text.as_ref(),
             path,
@@ -49,18 +49,19 @@ impl ResidentMarkdownSource {
         )
     }
 
-    pub(crate) fn from_text(
+    /// 以显式编码与冻结加载上限从文本构造源码载荷。
+    pub fn from_text(
         text: impl AsRef<str>,
         path: impl Into<PathBuf>,
         encoding: TextEncoding,
         loading_limits: LoadingLimits,
     ) -> Self {
-        let text = text.as_ref();
-        let source = SourceDocument::new(text);
+        let source = SourceDocument::new(text.as_ref());
         Self::from_source(source, path.into(), encoding, loading_limits)
     }
 
-    pub(crate) fn from_source(
+    /// 从既有 `SourceDocument` 构造常驻 Markdown 载荷并生成文件画像。
+    pub fn from_source(
         source: SourceDocument,
         path: impl Into<PathBuf>,
         encoding: TextEncoding,
@@ -85,17 +86,14 @@ impl ResidentMarkdownSource {
         }
     }
 
-    /// Converts the existing file adapter value without exposing a second
-    /// source representation to the editor.  The adapter's frozen limits and
-    /// encoding remain part of the session metadata.
-    pub(crate) fn from_opened(path: &Path, opened: crate::document_io::OpenedMarkdown) -> Self {
-        let crate::document_io::OpenedMarkdown {
+    /// 将端口解码结果转为服务载荷，保留探测器冻结的文件身份、编码和阈值。
+    pub fn from_opened(path: &Path, opened: OpenedMarkdown) -> Self {
+        let OpenedMarkdown {
             text,
             encoding,
             text_encoding,
             file_identity,
             loading_limits,
-            ..
         } = opened;
         let identity = file_identity.unwrap_or_else(|| gmark_paged_document::FileIdentity {
             path: path.to_path_buf(),
@@ -114,16 +112,13 @@ impl ResidentMarkdownSource {
         }
     }
 
-    /// Builds a recovered source with its serialized line-ending/format state
-    /// applied before the Controller is published.  Applying this snapshot on
-    /// the shared `SourceDocument` avoids an opening-time restore transaction.
-    pub(crate) fn from_recovered(
+    /// 构造崩溃恢复载荷并在发布控制器前应用换行/格式快照，避免打开阶段额外产生编辑事务。
+    pub fn from_recovered(
         text: impl AsRef<str>,
         path: Option<PathBuf>,
         source_format: SourceFormatSnapshot,
     ) -> Result<Self, DocumentServiceError> {
-        let text = text.as_ref();
-        let mut source = SourceDocument::new(text);
+        let mut source = SourceDocument::new(text.as_ref());
         if !source.restore_source_format(source_format) {
             return Err(DocumentServiceError::OpenFailed(
                 "recovery source format does not match recovered text".to_owned(),
@@ -137,7 +132,8 @@ impl ResidentMarkdownSource {
         ))
     }
 
-    pub(crate) fn with_profile(
+    /// 使用显式画像与文件身份构造源码载荷。
+    pub fn with_profile(
         source: SourceDocument,
         profile: DocumentProfile,
         file_identity: gmark_paged_document::FileIdentity,

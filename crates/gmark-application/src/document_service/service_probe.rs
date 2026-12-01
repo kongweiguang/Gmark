@@ -1,9 +1,6 @@
 // @author kongweiguang
 
-//! Probe single-flight state kept separate from registry and watcher methods.
-//!
-//! Keeping the blocking probe coordination here makes the UI-facing service
-//! implementation small while preserving one shared `DocumentService` state.
+//! 单飞探测协调与 30 秒有界等待代次隔离逻辑。
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -12,17 +9,26 @@ use std::time::{Duration, Instant};
 use gmark_document_core::LoadingPolicy;
 use gmark_paged_document::OpenProbe;
 
-use super::super::runtime::{file_key, normalize_path};
-use super::super::types::DocumentServiceError;
-use super::super::watcher::{ProbeKey, ProbeSlot, ProbeSlotState};
-use super::{DocumentService, OPEN_WAIT_DEADLINE};
+use super::runtime::{file_key, normalize_path};
+use super::service::{DocumentService, OPEN_WAIT_DEADLINE};
+use super::types::DocumentServiceError;
+use super::watcher::{ProbeKey, ProbeSlot, ProbeSlotState};
 
 impl DocumentService {
-    /// Single-flight the metadata probe/plan before a Resident body is read.
-    /// Probe IO runs only in the Opening owner and is cached while the
-    /// corresponding document lease/watcher remains alive.
-    // 原因：同一路径只能让一个后台 owner 执行 probe，其他调用方必须观察同一成功或失败结果。
-    pub(crate) fn probe_file<F, E>(
+    /// 使用注入的 `DocumentProbePort` 执行单飞探测，避免调用方重复拼接探测回调。
+    pub fn probe_file_with_port(
+        &self,
+        path: impl AsRef<Path>,
+        policy: LoadingPolicy,
+    ) -> Result<OpenProbe, DocumentServiceError> {
+        let prober = Arc::clone(&self.probe_port);
+        self.probe_file(path, policy, move |normalized, loading| {
+            prober.probe_with_policy(normalized, loading)
+        })
+    }
+
+    /// 在常驻正文读取前对同一路径和策略执行单飞探测；IO 只在 `Opening` 所有者锁外运行。
+    pub fn probe_file<F, E>(
         &self,
         path: impl AsRef<Path>,
         policy: LoadingPolicy,
@@ -35,10 +41,9 @@ impl DocumentService {
         self.probe_file_with_deadline(path, policy, OPEN_WAIT_DEADLINE, loader)
     }
 
-    /// 以有界等待复用同一路径的 probe；等待方超时会标记并移除当前代次，
-    /// 但保留 owner 的 Arc 直到它结束，从而让迟到结果不会污染下一代打开。
-    // 原因：慢盘或 UNC 路径不能让调用线程无限等待，超时后必须隔离迟到 owner 的结果。
-    pub(crate) fn probe_file_with_deadline<F, E>(
+    /// 以有界等待复用同一路径的 probe；等待方超时后将当前代次标记为 `Abandoned` 并移出表项，
+    /// 隔离迟到 owner 的结果，避免污染下一代重试。
+    pub fn probe_file_with_deadline<F, E>(
         &self,
         path: impl AsRef<Path>,
         policy: LoadingPolicy,
@@ -75,7 +80,7 @@ impl DocumentService {
 
         if inserted {
             let result = loader(&loader_path, policy)
-                .map_err(|error| DocumentServiceError::OpenFailed(error.to_string()));
+                .map_err(|error| DocumentServiceError::OpenFailed(format!("{error:#}")));
             let mut state = match slot.state.lock() {
                 Ok(state) => state,
                 Err(poisoned) => poisoned.into_inner(),
@@ -96,16 +101,7 @@ impl DocumentService {
                     *state = ProbeSlotState::Failed(message.clone());
                     slot.ready.notify_all();
                     drop(state);
-                    let mut probes = match self.probes.lock() {
-                        Ok(probes) => probes,
-                        Err(poisoned) => poisoned.into_inner(),
-                    };
-                    if probes
-                        .get(&probe_key)
-                        .is_some_and(|candidate| Arc::ptr_eq(candidate, &slot))
-                    {
-                        probes.remove(&probe_key);
-                    }
+                    self.remove_probe_slot(&probe_key, &slot);
                     Err(DocumentServiceError::OpenFailed(message))
                 }
             }
@@ -153,9 +149,7 @@ impl DocumentService {
         }
     }
 
-    /// Mark a timed-out probe generation unusable before removing its map entry;
-    /// an old owner can then finish without publishing a result into a new slot.
-    // 原因：删除 map 不能阻止仍运行的 owner 回写，先标记代次才能隔离迟到结果。
+    /// 先标记超时槽位不可复用再移除表项，隔离仍在运行的旧 owner。
     fn abandon_probe_slot(&self, probe_key: &ProbeKey, slot: &Arc<ProbeSlot>) {
         let mut state = match slot.state.lock() {
             Ok(state) => state,
@@ -169,9 +163,7 @@ impl DocumentService {
         self.remove_probe_slot(probe_key, slot);
     }
 
-    /// Remove only the exact probe generation so a late owner cannot remove a
-    /// newer request that reused the same normalized path.
-    // 原因：同路径重试必须保留新代次的单飞槽位，不能被旧 owner 清理。
+    /// 仅移除指针完全匹配的探测代次，避免旧 owner 误删同路径的新一代槽位。
     fn remove_probe_slot(&self, probe_key: &ProbeKey, slot: &Arc<ProbeSlot>) {
         let mut probes = match self.probes.lock() {
             Ok(probes) => probes,

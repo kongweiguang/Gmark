@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! Watcher event loop and external-change classification.
+//! 监视器事件循环与外部文件变更分类逻辑。
 //!
-//! Keeping classification here gives file events one shared source of truth
-//! regardless of whether the opened controller is resident or paged.
+//! 常驻与分页控制器共享同一分类路径，并通过注入的 `DocumentProbePort` 完成
+//! 外部无冲突重载探测，杜绝对基础设施具体实现的反向依赖。
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,25 +19,41 @@ use gmark_document_runtime::{
 };
 use gmark_paged_document::{LineIndex, OpenProbe};
 
-use gmark_infrastructure::file_watch::FileWatchSignal;
+use crate::ports::{DocumentProbePort, FileWatchSignal};
 
 use super::runtime::build_host_session;
 use super::watcher::{ProbeKey, ProbeSlot, WatcherControl, WatcherEntry, WatcherRegistration};
 
-/// The service sibling owns watcher threads, so the event loop is visible to
-/// that sibling while remaining private to the document-service module.
-pub(crate) async fn run_watcher(
-    control: Arc<WatcherControl>,
+/// 后台监视线程上下文，避免事件循环入口传递过多散落参数。
+pub(super) struct WatcherTaskContext {
+    pub(super) control: Arc<WatcherControl>,
+    pub(super) path: PathBuf,
+    pub(super) key: DocumentRegistryKey,
+    pub(super) handle: DocumentHandle,
+    pub(super) probe: Option<OpenProbe>,
+    pub(super) prober: Arc<dyn DocumentProbePort>,
+    pub(super) token: Arc<()>,
+    pub(super) watchers: Weak<Mutex<BTreeMap<DocumentRegistryKey, WatcherEntry>>>,
+    pub(super) probes: Weak<Mutex<BTreeMap<ProbeKey, Arc<ProbeSlot>>>>,
+}
+
+/// 后台监视器主循环；消费文件变更信号与保存状态通知，并在最后租约释放后清理状态。
+pub(super) async fn run_watcher(
+    ctx: WatcherTaskContext,
     receiver: futures::channel::mpsc::UnboundedReceiver<FileWatchSignal>,
     save_receiver: futures::channel::mpsc::UnboundedReceiver<SaveStateNotification>,
-    path: PathBuf,
-    key: DocumentRegistryKey,
-    handle: DocumentHandle,
-    probe: Option<OpenProbe>,
-    token: Arc<()>,
-    watchers: Weak<Mutex<BTreeMap<DocumentRegistryKey, WatcherEntry>>>,
-    probes: Weak<Mutex<BTreeMap<ProbeKey, Arc<ProbeSlot>>>>,
 ) {
+    let WatcherTaskContext {
+        control,
+        path,
+        key,
+        handle,
+        probe,
+        prober,
+        token,
+        watchers,
+        probes,
+    } = ctx;
     let mut receiver = receiver.fuse();
     let mut save_receiver = save_receiver.fuse();
     let mut save_closed = false;
@@ -50,25 +66,13 @@ pub(crate) async fn run_watcher(
         if save_closed {
             match receiver.next().await {
                 Some(FileWatchSignal::Changed) => {
-                    match process_external_change(&handle, &path, probe.as_ref()) {
-                        Ok(deferred) => {
-                            pending_changed = deferred;
-                            control
-                                .pending_changed
-                                .store(pending_changed, std::sync::atomic::Ordering::Release);
-                        }
-                        Err(error) => {
-                            pending_changed = false;
-                            control
-                                .pending_changed
-                                .store(false, std::sync::atomic::Ordering::Release);
-                            eprintln!(
-                                "failed to process external change for '{}': {error}",
-                                path.display()
-                            );
-                            dispatch_external_conflict(&handle, &path);
-                        }
-                    }
+                    pending_changed = handle_changed_signal(
+                        &control,
+                        &handle,
+                        &path,
+                        probe.as_ref(),
+                        prober.as_ref(),
+                    );
                 }
                 Some(FileWatchSignal::Error(detail)) => {
                     pending_changed = false;
@@ -92,26 +96,13 @@ pub(crate) async fn run_watcher(
         futures::select! {
             signal = receiver.next() => match signal {
                 Some(FileWatchSignal::Changed) => {
-                    match process_external_change(&handle, &path, probe.as_ref()) {
-                        Ok(deferred) => {
-                            pending_changed = deferred;
-                            control
-                                .pending_changed
-                                .store(pending_changed, std::sync::atomic::Ordering::Release);
-                        }
-                        Err(error) => {
-                            pending_changed = false;
-                            control.pending_changed.store(
-                                false,
-                                std::sync::atomic::Ordering::Release,
-                            );
-                            eprintln!(
-                                "failed to process external change for '{}': {error}",
-                                path.display()
-                            );
-                            dispatch_external_conflict(&handle, &path);
-                        }
-                    }
+                    pending_changed = handle_changed_signal(
+                        &control,
+                        &handle,
+                        &path,
+                        probe.as_ref(),
+                        prober.as_ref(),
+                    );
                 }
                 Some(FileWatchSignal::Error(detail)) => {
                     pending_changed = false;
@@ -131,32 +122,47 @@ pub(crate) async fn run_watcher(
             },
             notification = save_receiver.next() => match notification {
                 Some(_) if pending_changed => {
-                    match process_external_change(&handle, &path, probe.as_ref()) {
-                        Ok(deferred) => {
-                            pending_changed = deferred;
-                            control
-                                .pending_changed
-                                .store(pending_changed, std::sync::atomic::Ordering::Release);
-                        }
-                        Err(error) => {
-                            pending_changed = false;
-                            control.pending_changed.store(
-                                false,
-                                std::sync::atomic::Ordering::Release,
-                            );
-                            eprintln!(
-                                "failed to process deferred external change for '{}': {error}",
-                                path.display()
-                            );
-                            dispatch_external_conflict(&handle, &path);
-                        }
-                    }
+                    pending_changed = handle_changed_signal(
+                        &control,
+                        &handle,
+                        &path,
+                        probe.as_ref(),
+                        prober.as_ref(),
+                    );
                 }
                 Some(_) => {}
                 None => {
                     save_closed = true;
                 }
             },
+        }
+    }
+}
+
+fn handle_changed_signal(
+    control: &WatcherControl,
+    handle: &DocumentHandle,
+    path: &Path,
+    probe: Option<&OpenProbe>,
+    prober: &dyn DocumentProbePort,
+) -> bool {
+    match process_external_change(handle, path, probe, prober) {
+        Ok(deferred) => {
+            control
+                .pending_changed
+                .store(deferred, std::sync::atomic::Ordering::Release);
+            deferred
+        }
+        Err(error) => {
+            control
+                .pending_changed
+                .store(false, std::sync::atomic::Ordering::Release);
+            eprintln!(
+                "failed to process external change for '{}': {error}",
+                path.display()
+            );
+            dispatch_external_conflict(handle, path);
+            false
         }
     }
 }
@@ -186,18 +192,17 @@ fn capture_watch_snapshot(handle: &DocumentHandle) -> Result<WatchSnapshot, Stri
     })
 }
 
-/// Parent-level tests and wiring reuse the same classification path as workers
-/// to keep external-change behavior consistent across all entry points.
-pub(crate) fn process_external_change(
+/// 对外部文件变更进行统一分类：保存中延迟重判、干净 UTF-8 追加走增量接收、
+/// 脏文档广播外部冲突、干净替换通过探测端口热重载。
+pub fn process_external_change(
     handle: &DocumentHandle,
     path: &Path,
     _probe: Option<&OpenProbe>,
+    prober: &dyn DocumentProbePort,
 ) -> Result<bool, String> {
     let snapshot = capture_watch_snapshot(handle)?;
     if snapshot.save_in_flight_revision.is_some() {
-        // complete_save/fail_save will publish the final identity.  Defer
-        // this debounced signal instead of classifying an atomic-save rename
-        // as an external replacement while bytes are still in flight.
+        // 保存仍在进行时延迟分类，避免把自身原子重命名误判为外部冲突。
         return Ok(true);
     }
     let source = gmark_paged_document::FileSource::open(path).map_err(|error| error.to_string())?;
@@ -235,7 +240,8 @@ pub(crate) fn process_external_change(
         max_resident_bytes: Some(snapshot.loading_limits.max_resident_bytes),
         force_safe_source: snapshot.backend == DocumentBackendKind::Paged,
     };
-    let probe = crate::document_io::probe_document_with_policy(path, policy)
+    let probe = prober
+        .probe_with_policy(path, policy)
         .map_err(|error| error.to_string())?;
     let prepared_source =
         gmark_paged_document::FileSource::open(path).map_err(|error| error.to_string())?;
@@ -272,9 +278,8 @@ fn classify_external_change(
     }
 }
 
-/// The parent module exposes this helper to focused tests without widening the
-/// conflict dispatch contract beyond the document-service module.
-pub(crate) fn dispatch_external_conflict(handle: &DocumentHandle, path: &Path) {
+/// 采样磁盘当前文件身份并在发生漂移时向共享控制器广播 `ExternalConflict`。
+pub fn dispatch_external_conflict(handle: &DocumentHandle, path: &Path) {
     let expected = match handle.lock() {
         Ok(controller) => controller.session().file_identity.clone(),
         Err(error) => {
@@ -300,8 +305,7 @@ fn dispatch_external_conflict_identity(handle: &DocumentHandle, identity: FileId
     let _ = controller.dispatch(DocumentCommand::ExternalConflict { identity });
 }
 
-/// Sibling service cleanup needs the token-checked removal operation, while
-/// callers outside the document-service module must not depend on it.
+/// 仅当槽位内登记的 token 与当前监视线程一致时才移除表项，防止旧监视器误删新监视器。
 pub(super) fn remove_watcher(
     watchers: &Weak<Mutex<BTreeMap<DocumentRegistryKey, WatcherEntry>>>,
     key: &DocumentRegistryKey,
@@ -325,8 +329,7 @@ pub(super) fn remove_watcher(
     }
 }
 
-/// Sibling cleanup callbacks read registration state through this narrow helper
-/// so the registration tuple stays encapsulated in the watcher module.
+/// 提取监视器注册三元组，保持内部锁封装不向调用方泄漏。
 pub(super) fn watcher_registration_parts(
     registration: &WatcherRegistration,
 ) -> (DocumentRegistryKey, Arc<()>, Weak<WatcherControl>) {
@@ -337,8 +340,7 @@ pub(super) fn watcher_registration_parts(
     (state.0.clone(), Arc::clone(&state.1), state.2.clone())
 }
 
-/// Service lifecycle paths clear probe state when watcher ownership ends; keep
-/// that cache operation scoped to the document-service module.
+/// 在监视器结束或打开失败时清理对应路径键的全部单飞探测缓存。
 pub(super) fn clear_probe_entries(
     probes: &Weak<Mutex<BTreeMap<ProbeKey, Arc<ProbeSlot>>>>,
     key: &DocumentRegistryKey,

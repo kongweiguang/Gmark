@@ -1,6 +1,9 @@
 // @author kongweiguang
 
 //! Persistent app preferences and the preferences window.
+//!
+//! Pure editor settings state and normalizers are delegated to
+//! `gmark_application::settings` so lower layers never depend back on the root crate.
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -14,6 +17,17 @@ use crate::i18n::{I18nManager, LanguageCatalogEntry, language_id_for_locale_pref
 use crate::theme::{Theme, ThemeAppearance, ThemeManager, ThemePalette};
 use crate::window_chrome::{custom_titlebar_height, gmark_window_options, render_custom_titlebar};
 
+#[cfg(test)]
+use gmark_application::settings::{
+    DEFAULT_EDITOR_CONTENT_WIDTH, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
+};
+use gmark_application::settings::{
+    EDITOR_CONTENT_WIDTH_STEP, EDITOR_LINE_HEIGHT_STEP, EditorSettingsState,
+    MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT,
+    MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT,
+    StatusBarSettingsState, normalize_editor_content_width, normalize_editor_font_family,
+    normalize_editor_line_height_percent,
+};
 pub(crate) use gmark_config::{
     AppPreferences, AutoSavePreference, DocumentLoadingPreferences, ImagePasteBehavior,
     ResourceInsertBehavior, StartupOpenPreference, StatusBarButton, StatusBarPreferences,
@@ -21,49 +35,6 @@ pub(crate) use gmark_config::{
 };
 
 const DEFAULT_LANGUAGE_ID: &str = gmark_config::DEFAULT_LANGUAGE_ID;
-#[cfg(test)]
-const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
-#[cfg(test)]
-const DEFAULT_EDITOR_LINE_HEIGHT_PERCENT: u16 = 160;
-const MIN_EDITOR_FONT_SIZE: u8 = 12;
-const MAX_EDITOR_FONT_SIZE: u8 = 24;
-const MIN_EDITOR_LINE_HEIGHT_PERCENT: u16 = 120;
-const MAX_EDITOR_LINE_HEIGHT_PERCENT: u16 = 200;
-const EDITOR_LINE_HEIGHT_STEP: u16 = 5;
-#[cfg(test)]
-const DEFAULT_EDITOR_CONTENT_WIDTH: u16 = 1200;
-const MIN_EDITOR_CONTENT_WIDTH: u16 = 680;
-const MAX_EDITOR_CONTENT_WIDTH: u16 = 1600;
-const EDITOR_CONTENT_WIDTH_STEP: u16 = 40;
-const MAX_EDITOR_FONT_FAMILY_CHARS: usize = 80;
-
-fn normalize_editor_line_height_percent(value: u16) -> u16 {
-    let clamped = value.clamp(
-        MIN_EDITOR_LINE_HEIGHT_PERCENT,
-        MAX_EDITOR_LINE_HEIGHT_PERCENT,
-    );
-    ((clamped + EDITOR_LINE_HEIGHT_STEP / 2) / EDITOR_LINE_HEIGHT_STEP * EDITOR_LINE_HEIGHT_STEP)
-        .clamp(
-            MIN_EDITOR_LINE_HEIGHT_PERCENT,
-            MAX_EDITOR_LINE_HEIGHT_PERCENT,
-        )
-}
-
-fn normalize_editor_content_width(value: u16) -> u16 {
-    let clamped = value.clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH);
-    ((clamped + EDITOR_CONTENT_WIDTH_STEP / 2) / EDITOR_CONTENT_WIDTH_STEP
-        * EDITOR_CONTENT_WIDTH_STEP)
-        .clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH)
-}
-
-fn normalize_editor_font_family(value: &str) -> String {
-    value
-        .trim()
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(MAX_EDITOR_FONT_FAMILY_CHARS)
-        .collect()
-}
 const PREFERENCES_NAV_WIDTH: f32 = 200.0;
 const PREFERENCES_FORM_WIDTH: f32 = 560.0;
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
@@ -73,7 +44,7 @@ const CLOSE_ICON: &str = "icon/ui/close.svg";
 const MINUS_ICON: &str = "icon/ui/minus.svg";
 const PLUS_ICON: &str = "icon/ui/plus.svg";
 
-/// Status Bar Settings
+/// Status Bar Settings (过渡字段保留以兼容 `window/persistence.rs` 子模块，真值由 `StatusBarSettingsState` 派生)。
 #[derive(Clone)]
 struct StatusBarSettings {
     status_bar_enabled: bool,
@@ -84,9 +55,21 @@ struct StatusBarSettings {
     custom_buttons: Vec<StatusBarButton>,
 }
 
-/// Runtime-accessible editor settings mirrored from [`AppPreferences`] so the
-/// render path can read them without touching disk. Toggling persists the new
-/// value back to the preferences file.
+impl From<StatusBarSettingsState> for StatusBarSettings {
+    fn from(state: StatusBarSettingsState) -> Self {
+        Self {
+            status_bar_enabled: state.enabled,
+            status_bar_show_word_count: state.show_word_count,
+            status_bar_show_cursor_position: state.show_cursor_position,
+            status_bar_show_sidebar_toggle: state.show_sidebar_toggle,
+            status_bar_show_mode_switch: state.show_mode_switch,
+            custom_buttons: state.custom_buttons,
+        }
+    }
+}
+
+/// Runtime-accessible editor settings mirrored from [`AppPreferences`] via
+/// `gmark_application::EditorSettingsState` so the render path never touches disk.
 #[derive(Clone)]
 pub struct EditorSettings {
     show_table_headers: bool,
@@ -105,27 +88,24 @@ pub struct EditorSettings {
 impl Global for EditorSettings {}
 
 impl EditorSettings {
-    fn from_preferences(preferences: &AppPreferences) -> Self {
+    fn from_state(state: EditorSettingsState) -> Self {
         Self {
-            show_table_headers: preferences.show_table_headers,
-            show_hidden_files: preferences.show_hidden_files,
-            auto_save: preferences.auto_save,
-            spell_check: preferences.spell_check,
-            auto_pair_brackets: preferences.auto_pair_brackets,
-            auto_pair_markdown: preferences.auto_pair_markdown,
-            code_folding: preferences.code_folding,
-            format_on_save: preferences.format_on_save,
-            editor_font_family: normalize_editor_font_family(&preferences.editor_font_family),
-            show_tab_bar_actions: preferences.show_tab_bar_actions,
-            status_bar_settings: StatusBarSettings {
-                status_bar_enabled: preferences.status_bar.enabled,
-                status_bar_show_word_count: preferences.status_bar.show_word_count,
-                status_bar_show_cursor_position: preferences.status_bar.show_cursor_position,
-                status_bar_show_sidebar_toggle: preferences.status_bar.show_sidebar_toggle,
-                status_bar_show_mode_switch: preferences.status_bar.show_mode_switch,
-                custom_buttons: preferences.status_bar.custom_buttons.clone(),
-            },
+            show_table_headers: state.show_table_headers,
+            show_hidden_files: state.show_hidden_files,
+            auto_save: state.auto_save,
+            spell_check: state.spell_check,
+            auto_pair_brackets: state.auto_pair_brackets,
+            auto_pair_markdown: state.auto_pair_markdown,
+            code_folding: state.code_folding,
+            format_on_save: state.format_on_save,
+            editor_font_family: state.editor_font_family,
+            show_tab_bar_actions: state.show_tab_bar_actions,
+            status_bar_settings: StatusBarSettings::from(state.status_bar),
         }
+    }
+
+    fn from_preferences(preferences: &AppPreferences) -> Self {
+        Self::from_state(EditorSettingsState::from_preferences(preferences))
     }
 
     /// 测试入口固定从默认偏好派生，避免读取宿主磁盘上的用户配置污染测试结果。
@@ -186,6 +166,7 @@ impl EditorSettings {
         }
     }
 
+    /// 原地更新全局表格表头开关并持久化至偏好配置。
     pub fn set_show_table_headers(cx: &mut App, show_table_headers: bool) {
         // 原地更新已有全局状态，避免新增运行态设置项时在重建路径中被静默重置为默认值。
         if cx.try_global::<Self>().is_some() {
@@ -208,6 +189,7 @@ impl EditorSettings {
         }
     }
 
+    /// 读取状态栏运行态配置，未初始化全局状态时返回默认配置。
     pub fn status_bar_preferences(cx: &App) -> StatusBarPreferences {
         cx.try_global::<Self>()
             .map(|s| StatusBarPreferences {
@@ -227,14 +209,8 @@ impl EditorSettings {
         preferences: StatusBarPreferences,
     ) {
         cx.update_global::<Self, _>(|settings, _cx| {
-            settings.status_bar_settings = StatusBarSettings {
-                status_bar_enabled: preferences.enabled,
-                status_bar_show_word_count: preferences.show_word_count,
-                status_bar_show_cursor_position: preferences.show_cursor_position,
-                status_bar_show_sidebar_toggle: preferences.show_sidebar_toggle,
-                status_bar_show_mode_switch: preferences.show_mode_switch,
-                custom_buttons: preferences.custom_buttons,
-            };
+            settings.status_bar_settings =
+                StatusBarSettings::from(StatusBarSettingsState::from(&preferences));
         });
     }
 
@@ -291,6 +267,7 @@ impl EditorSettings {
         });
     }
 }
+
 mod storage;
 use storage::PreferencesNav;
 #[cfg(test)]

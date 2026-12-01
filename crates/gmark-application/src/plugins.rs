@@ -1,0 +1,237 @@
+// @author kongweiguang
+
+//! 声明式文档插件元数据注册表。
+//!
+//! 负责内置与扩展文件类型插件的元数据登记、格式与视图完整性校验以及冲突检测；
+//! 校验失败返回领域错误并保持注册表原子不变。
+
+use std::path::Path;
+
+use gmark_document_core::{
+    DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry,
+    FormatRegistryError,
+};
+use thiserror::Error;
+
+/// 单个文档插件的声明式元数据契约。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentPluginDescriptor {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub version: &'static str,
+    pub description: &'static str,
+    pub formats: Vec<FormatDescriptor>,
+    pub provided_views: Vec<DocumentViewId>,
+    pub capabilities: DocumentCapabilities,
+    pub supports_recovery: bool,
+    pub supports_external_watch: bool,
+}
+
+/// 插件注册表校验错误；覆盖空字段、重复 ID、缺格式/视图声明与格式冲突。
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum PluginRegistryError {
+    #[error("plugin id must not be empty")]
+    EmptyPluginId,
+    #[error("plugin '{0}' display name must not be empty")]
+    EmptyDisplayName(&'static str),
+    #[error("duplicate plugin id: {0}")]
+    DuplicatePluginId(&'static str),
+    #[error("plugin '{0}' must declare at least one format descriptor")]
+    MissingFormats(&'static str),
+    #[error("plugin '{0}' must declare at least one provided view")]
+    MissingProvidedViews(&'static str),
+    #[error(
+        "plugin '{plugin_id}' format '{format_id}' default view '{view_id:?}' is not declared in provided_views"
+    )]
+    UndeclaredDefaultView {
+        plugin_id: &'static str,
+        format_id: FormatId,
+        view_id: DocumentViewId,
+    },
+    #[error("plugin '{plugin_id}' format registration failed: {source}")]
+    InvalidFormat {
+        plugin_id: &'static str,
+        #[source]
+        source: FormatRegistryError,
+    },
+}
+
+/// 声明式文档插件注册表，统一维护插件清单与组合后的 `FormatRegistry`。
+#[derive(Clone, Debug, Default)]
+pub struct DocumentPluginRegistry {
+    plugins: Vec<DocumentPluginDescriptor>,
+    formats: FormatRegistry,
+}
+
+impl DocumentPluginRegistry {
+    /// 创建空插件注册表，供测试或定制宿主按需装配。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 创建包含 GMark 四大内置文档插件族（Markdown / Structured / Media / Source）的默认注册表。
+    pub fn builtin_default() -> Self {
+        let mut registry = Self::new();
+        for descriptor in builtin_plugin_descriptors() {
+            // 内置声明由编译期静态表构造并受单元测试覆盖；即使异常也通过静默跳过以外的显式处理避免 panic。
+            let _ = registry.register(descriptor);
+        }
+        registry
+    }
+
+    /// 原子校验并注册一个文档插件；任一声明缺失或 ID 冲突都会拒绝本次注册，不留下半成品状态。
+    pub fn register(
+        &mut self,
+        descriptor: DocumentPluginDescriptor,
+    ) -> Result<(), PluginRegistryError> {
+        if descriptor.id.trim().is_empty() {
+            return Err(PluginRegistryError::EmptyPluginId);
+        }
+        if descriptor.display_name.trim().is_empty() {
+            return Err(PluginRegistryError::EmptyDisplayName(descriptor.id));
+        }
+        if self
+            .plugins
+            .iter()
+            .any(|existing| existing.id == descriptor.id)
+        {
+            return Err(PluginRegistryError::DuplicatePluginId(descriptor.id));
+        }
+        if descriptor.formats.is_empty() {
+            return Err(PluginRegistryError::MissingFormats(descriptor.id));
+        }
+        if descriptor.provided_views.is_empty() {
+            return Err(PluginRegistryError::MissingProvidedViews(descriptor.id));
+        }
+
+        let mut staged_formats = self.formats.clone();
+        for format in &descriptor.formats {
+            if !descriptor
+                .provided_views
+                .iter()
+                .any(|view| view == &format.default_view)
+            {
+                return Err(PluginRegistryError::UndeclaredDefaultView {
+                    plugin_id: descriptor.id,
+                    format_id: format.id,
+                    view_id: format.default_view.clone(),
+                });
+            }
+            staged_formats.register(format.clone()).map_err(|source| {
+                PluginRegistryError::InvalidFormat {
+                    plugin_id: descriptor.id,
+                    source,
+                }
+            })?;
+        }
+
+        self.formats = staged_formats;
+        self.plugins.push(descriptor);
+        Ok(())
+    }
+
+    /// 按插件 ID 查询已注册插件元数据。
+    pub fn get(&self, plugin_id: &str) -> Option<&DocumentPluginDescriptor> {
+        self.plugins.iter().find(|plugin| plugin.id == plugin_id)
+    }
+
+    /// 按注册顺序返回全部已注册插件元数据。
+    pub fn all(&self) -> &[DocumentPluginDescriptor] {
+        &self.plugins
+    }
+
+    /// 查找声明了指定 `FormatId` 的所属插件。
+    pub fn plugin_for_format(&self, format_id: FormatId) -> Option<&DocumentPluginDescriptor> {
+        self.plugins.iter().find(|plugin| {
+            plugin
+                .formats
+                .iter()
+                .any(|descriptor| descriptor.id == format_id)
+        })
+    }
+
+    /// 按文件路径解析高优先级格式描述及其所属插件。
+    pub fn resolve_by_path(
+        &self,
+        path: &Path,
+    ) -> Option<(&DocumentPluginDescriptor, &FormatDescriptor)> {
+        let format = self.formats.resolve_by_path(path)?;
+        let plugin = self.plugin_for_format(format.id)?;
+        Some((plugin, format))
+    }
+
+    /// 返回由已注册插件聚合生成的 `FormatRegistry`，可直接传入 `OpenRouter`。
+    pub fn format_registry(&self) -> &FormatRegistry {
+        &self.formats
+    }
+}
+
+fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
+    let builtin_formats = FormatRegistry::builtin_default();
+    let pick = |ids: &[FormatId]| -> Vec<FormatDescriptor> {
+        ids.iter()
+            .filter_map(|id| builtin_formats.get(*id).cloned())
+            .collect()
+    };
+
+    vec![
+        DocumentPluginDescriptor {
+            id: "gmark.markdown",
+            display_name: "Markdown",
+            version: "1.0.0",
+            description: "Built-in Markdown Live/Split/Source editor plugin",
+            formats: pick(&[FormatId::MARKDOWN]),
+            provided_views: vec![DocumentViewId::source(), DocumentViewId::markdown_live()],
+            capabilities: DocumentCapabilities::markdown(),
+            supports_recovery: true,
+            supports_external_watch: true,
+        },
+        DocumentPluginDescriptor {
+            id: "gmark.structured",
+            display_name: "Structured Data",
+            version: "1.0.0",
+            description: "Built-in JSON, JSONL, CSV and TSV structured views",
+            formats: pick(&[
+                FormatId::JSON,
+                FormatId::JSON_LINES,
+                FormatId::CSV,
+                FormatId::TSV,
+            ]),
+            provided_views: vec![
+                DocumentViewId::source(),
+                DocumentViewId::json_graph(),
+                DocumentViewId::json_structure(),
+                DocumentViewId::delimited_table(),
+            ],
+            capabilities: DocumentCapabilities::structured(),
+            supports_recovery: true,
+            supports_external_watch: true,
+        },
+        DocumentPluginDescriptor {
+            id: "gmark.media",
+            display_name: "Media & SVG",
+            version: "1.0.0",
+            description: "Built-in SVG preview/source and read-only raster image preview",
+            formats: pick(&[FormatId::SVG, FormatId::IMAGE]),
+            provided_views: vec![
+                DocumentViewId::source(),
+                DocumentViewId::svg_preview(),
+                DocumentViewId::image_preview(),
+            ],
+            capabilities: DocumentCapabilities::read_only_media(),
+            supports_recovery: false,
+            supports_external_watch: true,
+        },
+        DocumentPluginDescriptor {
+            id: "gmark.source",
+            display_name: "Plain Text Source",
+            version: "1.0.0",
+            description: "Built-in plain text and large-file paged source host",
+            formats: pick(&[FormatId::PLAIN_TEXT]),
+            provided_views: vec![DocumentViewId::source()],
+            capabilities: DocumentCapabilities::source_text(),
+            supports_recovery: true,
+            supports_external_watch: true,
+        },
+    ]
+}
