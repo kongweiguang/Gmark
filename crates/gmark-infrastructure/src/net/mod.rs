@@ -3,7 +3,6 @@
 //! Pure-Rust HTTP transport and update download infrastructure.
 
 pub mod http;
-pub mod update;
 pub mod update_v2;
 
 pub use http::{

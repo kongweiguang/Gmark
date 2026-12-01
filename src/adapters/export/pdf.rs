@@ -4,9 +4,7 @@
 
 use std::path::Path;
 
-use crate::theme::Theme;
-
-use super::theme::export_theme;
+use crate::theme::{Theme, export_theme};
 
 #[cfg(test)]
 pub(crate) use gmark_infrastructure::export::{chromium_pdf_params, file_url_from_path};

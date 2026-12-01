@@ -16,6 +16,7 @@ use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_document_runtime::DocumentId;
 use gmark_ui::{
     accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot},
+    i18n::I18nStrings,
     theme::ThemeManager,
 };
 use gmark_workbench::{
@@ -25,7 +26,7 @@ use gmark_workbench::{
     StatusBarSegment, ToolbarContribution, TransientOverlayState, UnsavedChangesModal, Workbench,
     chrome::{
         StandardChromeSlot, open_line_ending_picker, open_view_mode_picker,
-        status_bar_surface_style, summarize_status_bar,
+        status_bar_surface_style, summarize_status_bar_localized,
     },
     pane_tab_strip_metrics,
 };
@@ -231,11 +232,12 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_left, window, cx).expect("focus left");
+            let en = I18nStrings::en_us();
             let snapshot = wb.chrome_snapshot(cx);
-            let summary = summarize_status_bar(&snapshot);
+            let summary = summarize_status_bar_localized(&snapshot, &en);
             assert_eq!(
                 summary.mode_label.as_ref().map(AsRef::as_ref),
-                Some("source")
+                Some(en.status_bar_mode_source.as_str())
             );
             assert_eq!(
                 summary.cursor_text.as_ref().map(AsRef::as_ref),
@@ -275,9 +277,13 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_right, window, cx).expect("focus right");
+            let en = I18nStrings::en_us();
             let snapshot = wb.chrome_snapshot(cx);
-            let summary = summarize_status_bar(&snapshot);
-            assert_eq!(summary.mode_label.as_ref().map(AsRef::as_ref), Some("live"));
+            let summary = summarize_status_bar_localized(&snapshot, &en);
+            assert_eq!(
+                summary.mode_label.as_ref().map(AsRef::as_ref),
+                Some(en.status_bar_mode_rendered.as_str())
+            );
             assert_eq!(
                 summary.cursor_text.as_ref().map(AsRef::as_ref),
                 Some("Ln 22, Col 3")

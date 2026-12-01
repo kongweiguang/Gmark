@@ -57,11 +57,9 @@ pub use quick_open::{
 pub use slot::StandardChromeSlot;
 pub use status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarDisplaySummary,
-    StatusBarSurfaceStyle, build_line_ending_picker_overlay,
-    build_line_ending_picker_overlay_localized, build_view_mode_picker_overlay,
+    StatusBarSurfaceStyle, build_line_ending_picker_overlay_localized,
     build_view_mode_picker_overlay_localized, open_line_ending_picker, open_view_mode_picker,
-    render_status_bar, status_bar_surface_style, summarize_status_bar,
-    summarize_status_bar_localized,
+    render_status_bar, status_bar_surface_style, summarize_status_bar_localized,
 };
 pub use titlebar::{
     TITLEBAR_BUTTON_WIDTH, TITLEBAR_ICON_SIZE, TitleBarCallback, TitleBarCallbacks, TitleBarConfig,

@@ -203,31 +203,13 @@ impl QuitCoordinator {
             .is_some_and(|coordinator| coordinator.intent.is_some())
     }
 
-    // 原因：更新服务与回归测试共享此只读诊断入口；当状态查询统一经事件接口后移除。
-    #[allow(dead_code)]
-    pub(crate) fn is_pending_apply_update(cx: &App) -> bool {
-        cx.try_global::<Self>().is_some_and(|coordinator| {
-            coordinator.intent == Some(QuitIntent::ApplyUpdate)
-                && !matches!(coordinator.phase, QuitPhase::Completed | QuitPhase::Idle)
-        })
-    }
-
-    // 原因：退出协调回归测试需要观察当前意图；当提供稳定测试快照接口后移除。
-    #[allow(dead_code)]
-    pub(crate) fn intent(cx: &App) -> Option<QuitIntent> {
-        cx.try_global::<Self>()
-            .and_then(|coordinator| coordinator.intent)
-    }
-
-    // 原因：退出协调回归测试需要观察阶段；当提供稳定测试快照接口后移除。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn phase(cx: &App) -> QuitPhase {
         cx.try_global::<Self>()
             .map_or(QuitPhase::Idle, |coordinator| coordinator.phase)
     }
 
-    // 原因：退出协调回归测试需要核对取消语义；当提供稳定测试快照接口后移除。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn last_outcome(cx: &App) -> Option<QuitRequestOutcome> {
         cx.try_global::<Self>()
             .and_then(|coordinator| coordinator.last_outcome)

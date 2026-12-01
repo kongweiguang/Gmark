@@ -359,8 +359,7 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     let mut standard = StandardChromeSlot::for_workbench(weak_wb.clone())
         .with_menu_bar(menu_bar)
         .with_command_palette(command_palette)
-        .with_quick_open(quick_open)
-        .with_document_sidebar(true, 248.0);
+        .with_quick_open(quick_open);
     standard.titlebar_config = TitleBarConfig {
         enabled: true,
         app_name: "GMark".into(),

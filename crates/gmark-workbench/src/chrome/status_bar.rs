@@ -127,53 +127,6 @@ pub struct StatusBarDisplaySummary {
     pub custom_segment_labels: Vec<SharedString>,
 }
 
-/// 将当前焦点窗格的 `ChromeSnapshot` 映射为纯数据状态栏展示摘要。
-///
-/// 仅消费焦点项贡献与共享视图计数，确保多窗格切换焦点时状态栏即时反映新焦点项，
-/// 不跨窗格缓存或广播旧模式（BUG-07 表现层闭环）。
-#[must_use]
-pub fn summarize_status_bar(snapshot: &ChromeSnapshot) -> StatusBarDisplaySummary {
-    let contrib = &snapshot.status_bar;
-    let cursor_text = match (contrib.cursor_line, contrib.cursor_column) {
-        (Some(line), Some(col)) => Some(SharedString::from(format!("Ln {line}, Col {col}"))),
-        (Some(line), None) => Some(SharedString::from(format!("Ln {line}"))),
-        _ => None,
-    };
-    let word_count_text = contrib
-        .word_count
-        .map(|total| match contrib.selection_chars {
-            Some(selected) if selected > 0 => {
-                SharedString::from(format!("{selected}/{total} chars"))
-            }
-            _ => SharedString::from(format!("{total} chars")),
-        });
-    let shared_views_label = (snapshot.shared_views_for_focused_document > 1).then(|| {
-        SharedString::from(format!(
-            "Shared · {} views",
-            snapshot.shared_views_for_focused_document
-        ))
-    });
-    let read_only = contrib.read_only || snapshot.capabilities.read_only_forced;
-
-    StatusBarDisplaySummary {
-        mode_label: contrib.mode_label.clone(),
-        mode_picker_enabled: snapshot.capabilities.supports_view_modes,
-        encoding_label: contrib.encoding_label.clone(),
-        line_ending_label: contrib.line_ending_label.clone(),
-        line_ending_picker_enabled: snapshot.capabilities.editable && !read_only,
-        cursor_text,
-        word_count_text,
-        shared_views_label,
-        read_only,
-        notice: snapshot.notice.clone(),
-        custom_segment_labels: contrib
-            .custom_segments
-            .iter()
-            .map(|seg| seg.label.clone())
-            .collect(),
-    }
-}
-
 /// 将当前焦点窗格的 `ChromeSnapshot` 按当前 `I18nStrings` 映射为本地化状态栏展示摘要。
 ///
 /// 仅消费焦点项贡献与共享视图计数，确保多窗格切换焦点时状态栏即时反映新焦点项，
@@ -246,12 +199,6 @@ pub fn summarize_status_bar_localized(
             .map(|seg| seg.label.clone())
             .collect(),
     }
-}
-
-/// 根据焦点窗格格式与能力构造模式切换 `StatusPickerOverlay` 载荷（默认英文）。
-#[must_use]
-pub fn build_view_mode_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPickerOverlay {
-    build_view_mode_picker_overlay_localized(snapshot, &I18nStrings::en_us())
 }
 
 /// 根据焦点窗格格式、能力与 `I18nStrings` 构造本地化模式切换 `StatusPickerOverlay` 载荷。
@@ -338,12 +285,6 @@ pub fn build_view_mode_picker_overlay_localized(
         category: "view_mode".into(),
         options,
     }
-}
-
-/// 根据焦点窗格可编辑能力构造行尾归一化 `StatusPickerOverlay` 载荷。
-#[must_use]
-pub fn build_line_ending_picker_overlay(snapshot: &ChromeSnapshot) -> StatusPickerOverlay {
-    build_line_ending_picker_overlay_localized(snapshot, &I18nStrings::en_us())
 }
 
 /// 根据焦点窗格可编辑能力与 `I18nStrings` 构造行尾归一化 `StatusPickerOverlay` 载荷。

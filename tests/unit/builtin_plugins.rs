@@ -364,10 +364,7 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
                         .map(AsRef::as_ref),
                     Some("Source")
                 );
-                assert!(item.toolbar_contribution(cx).items.iter().any(|btn| {
-                    btn.command
-                        == gmark_workbench::DocumentCommand::SetViewMode("preview".to_owned())
-                }));
+                assert!(item.capabilities(cx).supports_view_modes);
             })
             .expect("verify SVG source state");
     });

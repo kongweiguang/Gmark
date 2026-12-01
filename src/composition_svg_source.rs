@@ -29,15 +29,14 @@ use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentOpenRequest, NoticeLevel, OutlineContribution, PaneItemEventSink,
-    PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution, ToolbarContribution,
-    ToolbarItemContribution, Workbench,
+    PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution, Workbench,
 };
 use gpui::*;
 
 #[path = "composition_svg_source_view.rs"]
 mod host_view;
 
-use self::host_view::{PREVIEW_ICON, SvgSourceHostView, SwitchToPreviewCallback};
+use self::host_view::{SvgSourceHostView, SwitchToPreviewCallback};
 use super::update_wiring::{build_open_failure_retry_hook, build_svg_lease_acquire_hook};
 
 /// 供 `MediaHostHooks` 与 `SvgSourcePaneItemHandle` 共享的窗口级 SVG 切换上下文。
@@ -392,25 +391,6 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         self.inner.status_bar_contribution(cx)
-    }
-
-    fn toolbar_contribution(&self, cx: &App) -> ToolbarContribution {
-        let mut contribution = self.inner.toolbar_contribution(cx);
-        if !self.inner.surface().read(cx).is_paged() {
-            let label = cx
-                .try_global::<I18nManager>()
-                .map(|m| m.strings().status_bar_mode_preview.clone())
-                .unwrap_or_else(|| I18nStrings::en_us().status_bar_mode_preview);
-            contribution.items.push(ToolbarItemContribution {
-                id: "svg-switch-preview".into(),
-                label: label.into(),
-                icon: Some(PREVIEW_ICON.into()),
-                command: DocumentCommand::SetViewMode("preview".to_owned()),
-                active: false,
-                disabled: false,
-            });
-        }
-        contribution
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {
