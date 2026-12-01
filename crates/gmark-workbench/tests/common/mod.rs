@@ -81,6 +81,8 @@ pub struct MockViewState {
     pub go_to_line_open: bool,
     pub checkpoint_recovery_count: usize,
     pub render_count: usize,
+    pub swallow_key_downs: bool,
+    pub received_key_downs: Vec<String>,
 }
 
 impl Default for MockViewState {
@@ -95,6 +97,8 @@ impl Default for MockViewState {
             go_to_line_open: false,
             checkpoint_recovery_count: 0,
             render_count: 0,
+            swallow_key_downs: false,
+            received_key_downs: Vec::new(),
         }
     }
 }
@@ -131,9 +135,18 @@ impl Render for MockPaneView {
         if let Ok(mut guard) = self.state.lock() {
             guard.render_count += 1;
         }
+        let key_state = Arc::clone(&self.state);
         div()
             .track_focus(&self.focus_handle)
             .size_full()
+            .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+                if let Ok(mut guard) = key_state.lock() {
+                    guard.received_key_downs.push(event.keystroke.key.clone());
+                    if guard.swallow_key_downs {
+                        cx.stop_propagation();
+                    }
+                }
+            })
             .child(self.label.clone())
     }
 }

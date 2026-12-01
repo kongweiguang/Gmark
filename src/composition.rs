@@ -410,7 +410,6 @@ impl DesktopComposition {
             update_panel: update_panel.clone(),
             command_palette: command_palette.clone(),
             quick_open: quick_open.clone(),
-            formats: self.formats.clone(),
         });
 
         workbench.update(cx, |wb, cx| {

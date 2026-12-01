@@ -292,6 +292,28 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
     assert!(menu_bar.read_with(vcx, |b, _| b.is_expanded()));
     assert!(vcx.debug_bounds("wb-menubar-trigger-0").is_some());
 
+    // 校验展开一级菜单后遮罩从 34px 标题栏下沿开始，不吞掉同栏其它菜单触发器的直接切换。
+    let file_trigger = vcx.debug_bounds("wb-menubar-trigger-0").expect("file trigger");
+    let edit_trigger = vcx.debug_bounds("wb-menubar-trigger-1").expect("edit trigger");
+    vcx.simulate_click(file_trigger.center(), Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));
+    let backdrop = vcx.debug_bounds("wb-menubar-backdrop").expect("menubar backdrop");
+    assert!(
+        backdrop.top() >= px(WORKBENCH_TITLEBAR_HEIGHT),
+        "menubar backdrop must not occlude 34px titlebar: {backdrop:?}"
+    );
+    vcx.simulate_click(edit_trigger.center(), Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        menu_bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(1),
+        "clicking sibling top-level menu while another menu is open must switch directly"
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), None);
+
     // 校验左侧工作区清爽布局：无常驻顶栏、无刷新按钮、无过滤框，直接从顶边齐平开始。
     let ws_bounds = vcx
         .debug_bounds("wb-workspace-sidebar")
@@ -413,22 +435,25 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
     assert!(vcx.debug_bounds("wb-status-picker-item-2").is_some());
     assert!(vcx.debug_bounds("wb-status-picker-check-0").is_some());
 
+    // 即使焦点位于会吞掉按键的子编辑器视图，capture_key_down 仍应先拦截 ↑/↓/Enter/Space/Esc。
+    json_item.state.lock().expect("json state").swallow_key_downs = true;
     vcx.update(|window, cx| {
-        let wb_focus = wb.read(cx).focus_handle(cx);
-        window.focus(&wb_focus, cx);
+        let editor_focus = json_item.view_entity.read(cx).focus_handle(cx);
+        window.focus(&editor_focus, cx);
     });
     vcx.simulate_keystrokes("down");
     vcx.simulate_keystrokes("enter");
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(vcx.debug_bounds("wb-transient-status-picker").is_none());
+    let json_state = json_item.state.lock().expect("json state");
     assert_eq!(
-        json_item
-            .state
-            .lock()
-            .expect("json state")
-            .received_commands
-            .as_slice(),
+        json_state.received_commands.as_slice(),
         &[DocumentCommand::SetViewMode("source".to_owned())]
+    );
+    assert!(
+        json_state.received_key_downs.is_empty(),
+        "capture_key_down must intercept status picker keys before focused child editor sees them: {:?}",
+        json_state.received_key_downs
     );
 }

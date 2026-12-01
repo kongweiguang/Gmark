@@ -202,7 +202,7 @@ fn render_transient(
                 );
                 let mut row =
                     PopupMenuItem::new(("wb-status-picker-item", index), item.label.clone())
-                        .highlighted(is_active || selected_idx == Some(index))
+                        .highlighted(selected_idx.map_or(is_active, |sel| sel == index))
                         .disabled(item.disabled)
                         .danger(item.danger);
                 if is_active {
@@ -332,7 +332,7 @@ fn render_view_mode_picker_popover(
     let rows = picker.options.iter().enumerate().map(|(index, item)| {
         let is_active =
             is_status_picker_entry_active("view_mode", item.id.as_ref(), active_mode, None, strings);
-        let is_highlighted = is_active || selected_idx == Some(index);
+        let is_highlighted = selected_idx.map_or(is_active, |sel| sel == index);
         let icon_path = mode_picker_icon_for_item_id(item.id.as_ref());
         let row_selector = format!("wb-status-picker-item-{index}");
         let mut row = div()

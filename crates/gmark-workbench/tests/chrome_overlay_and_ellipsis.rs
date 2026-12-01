@@ -13,7 +13,7 @@ use gmark_workbench::{
     Workbench,
     chrome::{
         CommandPaletteView, MenuBarView, QuickOpenCandidate, QuickOpenView, StandardChromeSlot,
-        TitleBarConfig, default_command_palette_catalog_localized,
+        TitleBarConfig, WORKBENCH_TITLEBAR_HEIGHT, default_command_palette_catalog_localized,
     },
 };
 use gpui::{
@@ -448,8 +448,10 @@ fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_prefere
     let backdrop = vcx.debug_bounds("wb-menubar-backdrop").expect("backdrop");
     let panel = vcx.debug_bounds("wb-menubar-panel-0").expect("file panel");
     assert!(
-        backdrop.size.width >= px(1279.0) && backdrop.size.height >= px(799.0),
-        "backdrop must cover full window: {backdrop:?}"
+        backdrop.size.width >= px(1279.0)
+            && backdrop.top() >= px(WORKBENCH_TITLEBAR_HEIGHT)
+            && backdrop.bottom() >= px(799.0),
+        "backdrop must cover content area below titlebar without occluding top menus: {backdrop:?}"
     );
     assert!(
         panel.top() >= trigger.bottom()

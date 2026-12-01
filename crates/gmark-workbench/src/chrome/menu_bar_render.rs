@@ -246,38 +246,41 @@ pub(super) fn render_open_menu_dropdown(
         )
     });
 
-    // 经 `deferred(...)` + 全窗透明外部点击遮罩 + `anchored()` 渲染下拉面板，
-    // 避免被顶栏之后的 `PaneTree` / Tab 栏 / `editor_surface` 实色表面遮挡。
-    let overlay = anchored().position(point(px(0.0), px(0.0))).child(
-        div()
-            .id("wb-menubar-backdrop")
-            .debug_selector(|| "wb-menubar-backdrop".to_owned())
-            .relative()
-            .w(viewport.width)
-            .h(viewport.height)
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.close_menu(cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, _, cx| {
-                    this.close_menu(cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(
-                anchored()
-                    .position(panel_origin)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(panel),
-            )
-            .when_some(submenu_flyout, |this, flyout| this.child(flyout)),
-    );
+    // 遮罩从标题栏下沿开始覆盖内容区，避免拦截标题栏内一级菜单的点击与悬停切换。
+    let top_offset = px(d.menu_bar_height.max(super::WORKBENCH_TITLEBAR_HEIGHT));
+    let backdrop = anchored()
+        .position(point(px(0.0), top_offset))
+        .child(
+            div()
+                .id("wb-menubar-backdrop")
+                .debug_selector(|| "wb-menubar-backdrop".to_owned())
+                .w(viewport.width)
+                .h((viewport.height - top_offset).max(px(0.0)))
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        cx.stop_propagation();
+                    }),
+                ),
+        );
+    let overlay = div()
+        .child(backdrop)
+        .child(
+            anchored()
+                .position(panel_origin)
+                .snap_to_window_with_margin(px(8.0))
+                .child(panel),
+        )
+        .when_some(submenu_flyout, |this, flyout| this.child(flyout));
     Some(deferred(overlay).with_priority(55).into_any_element())
 }
 

@@ -177,7 +177,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &BalancePanes, _window, cx| {
                 this.balance_panes(cx);
             }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.handle_status_picker_key_down(event, window, cx) {
                     cx.stop_propagation();
                 }

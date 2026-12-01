@@ -343,7 +343,6 @@ pub(super) struct ChromeSlotInputs {
     pub(super) update_panel: Entity<UpdatePanelView>,
     pub(super) command_palette: Entity<CommandPaletteView>,
     pub(super) quick_open: Entity<QuickOpenView>,
-    pub(super) formats: FormatRegistry,
 }
 
 /// 构造桌面 Chrome 插槽，完整绑定标题栏、状态栏按钮、交互式大纲与全窗浮层实体。
@@ -356,9 +355,7 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         update_panel,
         command_palette,
         quick_open,
-        formats,
     } = inputs;
-    let _ = formats;
     let mut standard = StandardChromeSlot::for_workbench(weak_wb.clone())
         .with_menu_bar(menu_bar)
         .with_command_palette(command_palette)
