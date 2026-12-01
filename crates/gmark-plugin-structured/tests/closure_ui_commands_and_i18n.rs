@@ -188,6 +188,10 @@ fn jsonl_rows_span_full_width_and_status_labels_are_human_readable(cx: &mut Test
         let _ = window.draw(cx);
     });
 
+    // Redundant top mode switcher bar must NOT exist (mode switching lives exclusively in status bar).
+    assert!(visual_cx.debug_bounds("structured-mode-bar").is_none());
+    assert!(visual_cx.debug_bounds("structured-pill-source").is_none());
+
     let row0 = visual_cx
         .debug_bounds("jsonl-row-0")
         .expect("jsonl row 0 bounds");
