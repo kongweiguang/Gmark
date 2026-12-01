@@ -93,6 +93,7 @@ async fn open_failure_covers_binary_missing_permission_and_corrupted_branches_in
             }
             bail!("still inaccessible on disk")
         })),
+        on_acquire_svg_lease: None,
         on_svg_switch_to_source: None,
     };
 

@@ -10,9 +10,10 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::chrome::ChromeSnapshot;
 use crate::chrome::status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarSurfaceStyle,
-    status_bar_surface_style, summarize_status_bar,
+    status_bar_surface_style, summarize_status_bar_localized,
 };
 use crate::contracts::NoticeLevel;
+use crate::i18n::{current_i18n, localize_read_only_label};
 
 const SIDEBAR_ICON: &str = "icon/ui/panel-left.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
@@ -37,16 +38,17 @@ pub fn render_status_bar(
 
     let theme = cx.global::<ThemeManager>().current_arc();
     let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+    let strings = current_i18n(cx);
     let style = status_bar_surface_style(&theme, visual_prefs);
     let d = &theme.dimensions;
-    let summary = summarize_status_bar(snapshot);
+    let summary = summarize_status_bar_localized(snapshot, &strings);
 
     let mut left_items: Vec<AnyElement> = Vec::new();
     if config.show_sidebar_toggle {
         left_items.push(render_icon_button(
             "wb-status-sidebar-toggle",
             SIDEBAR_ICON,
-            "Toggle Workspace Sidebar",
+            SharedString::from(strings.menu_toggle_workspace.clone()),
             callbacks.workspace_sidebar_open,
             callbacks.on_toggle_workspace_sidebar.clone(),
             d.status_bar_height,
@@ -56,7 +58,7 @@ pub fn render_status_bar(
             left_items.push(render_icon_button(
                 "wb-status-workspace-search",
                 SEARCH_ICON,
-                "Search in Workspace",
+                SharedString::from(strings.workspace_tab_search.clone()),
                 false,
                 Some(on_search),
                 d.status_bar_height,
@@ -150,7 +152,7 @@ pub fn render_status_bar(
     if summary.read_only {
         right_items.push(render_static_label(
             "wb-status-readonly",
-            "Read-Only".into(),
+            localize_read_only_label(&strings),
             d.status_bar_height,
             d.status_bar_text_size,
             style.warning,
@@ -219,7 +221,12 @@ pub fn render_status_bar(
     if config.show_mode_switch
         && let Some(mode_label) = summary.mode_label
     {
-        let mode_icon = icon_for_mode_label(mode_label.as_ref());
+        let raw_mode = snapshot
+            .status_bar
+            .mode_label
+            .as_ref()
+            .map_or(mode_label.as_ref(), AsRef::as_ref);
+        let mode_icon = icon_for_mode_label(raw_mode);
         right_items.push(render_picker_button(PickerButtonSpec {
             id: "wb-status-mode-switch",
             label: mode_label,
@@ -236,7 +243,7 @@ pub fn render_status_bar(
         right_items.push(render_icon_button(
             "wb-status-document-sidebar-toggle",
             DOCUMENT_SIDEBAR_ICON,
-            "Toggle Document Sidebar",
+            SharedString::from(strings.menu_toggle_document_sidebar.clone()),
             callbacks.document_sidebar_open,
             callbacks.on_toggle_document_sidebar.clone(),
             d.status_bar_height,
@@ -314,7 +321,7 @@ fn render_static_label(
 fn render_icon_button(
     id: &'static str,
     icon_path: &'static str,
-    tooltip_label: &'static str,
+    tooltip_label: SharedString,
     active: bool,
     on_click: Option<StatusBarActionCallback>,
     height: f32,
@@ -335,7 +342,7 @@ fn render_icon_button(
         .bg(if active { style.active_bg } else { transparent })
         .cursor_pointer()
         .hover(move |this| this.bg(style.hover_bg))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip_label, cx))
+        .tooltip(move |_window, cx| ui_tooltip(tooltip_label.clone(), cx))
         .child(svg().path(icon_path).size(px(14.0)).text_color(icon_color))
         .when_some(on_click, |this, handler| {
             this.on_click(move |_, window, cx| handler(window, cx))

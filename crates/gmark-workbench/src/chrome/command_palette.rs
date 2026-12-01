@@ -23,6 +23,7 @@ use crate::chrome::command_palette_catalog::{
     default_command_palette_catalog, filter_resolved_commands, resolve_palette_commands,
 };
 use crate::contracts::CommandDispatchResult;
+use crate::i18n::current_i18n;
 use crate::overlay::{CommandPaletteOverlay, TransientOverlayState};
 use crate::pane_tree::PaneSplitDirection;
 use crate::workbench::Workbench;
@@ -85,11 +86,12 @@ impl CommandPaletteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let prompt: SharedString = current_i18n(cx).command_palette_prompt.clone().into();
         let input = cx.new(|cx| {
             TextInput::new(
                 cx,
                 TextInputOptions {
-                    placeholder: "Type a command...".into(),
+                    placeholder: prompt,
                     ..TextInputOptions::default()
                 },
             )

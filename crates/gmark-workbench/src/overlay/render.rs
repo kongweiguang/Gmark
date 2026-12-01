@@ -298,6 +298,39 @@ fn render_transient(
                 )
                 .into_any_element()
         }
+        TransientOverlayState::StatusPicker(picker) => {
+            let mut popup = PopupMenu::new("wb-transient-status-picker")
+                .debug_selector("wb-transient-status-picker");
+            for (index, item) in picker.options.iter().enumerate() {
+                let mut row =
+                    PopupMenuItem::new(("wb-status-picker-item", index), item.label.clone())
+                        .disabled(item.disabled)
+                        .danger(item.danger);
+                if let Some(shortcut) = &item.shortcut {
+                    row = row.shortcut(shortcut.clone());
+                }
+                if !item.disabled
+                    && let (Some(command), Some(handler)) =
+                        (item.command.clone(), on_command.clone())
+                {
+                    row = row.on_click(move |_, window, cx| handler(command.clone(), window, cx));
+                }
+                popup = popup.child(row);
+            }
+            div()
+                .size_full()
+                .pb(px(36.0))
+                .pr(px(12.0))
+                .flex()
+                .items_end()
+                .justify_end()
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(popup),
+                )
+                .into_any_element()
+        }
         other => {
             let selector = format!("wb-transient-{}", other.kind_name());
             div()

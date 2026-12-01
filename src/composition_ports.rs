@@ -166,7 +166,7 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         };
         let title = cx
             .try_global::<I18nManager>()
-            .map(|i18n| i18n.strings().menu_toggle_document_sidebar.clone())
+            .map(|i18n| i18n.strings().workspace_tab_outline.clone())
             .unwrap_or_else(|| "Outline".to_owned());
 
         let jump_wb = self.workbench.clone();

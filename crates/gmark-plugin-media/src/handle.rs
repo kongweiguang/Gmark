@@ -152,8 +152,11 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    fn is_dirty(&self, _cx: &App) -> bool {
-        false
+    fn is_dirty(&self, cx: &App) -> bool {
+        match &self.kind {
+            MediaPaneItemKind::Svg(view) => view.read(cx).is_dirty(),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => false,
+        }
     }
 
     fn capabilities(&self, _cx: &App) -> DocumentCapabilities {

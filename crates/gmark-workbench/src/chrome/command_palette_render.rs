@@ -12,6 +12,7 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::command_palette::CommandPaletteView;
+use crate::i18n::current_i18n;
 
 const CLOSE_ICON: &str = "icon/ui/close.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
@@ -62,15 +63,13 @@ impl Render for CommandPaletteView {
 
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+        let strings = current_i18n(cx);
         let style = command_palette_surface_style(&theme, visual_prefs);
         let d = &theme.dimensions;
         let t = &theme.typography;
         let transparent = style.overlay_material.background.opacity(0.0);
-        let empty_text = if self.input.read(cx).text().trim().is_empty() {
-            "No commands available"
-        } else {
-            "No matching commands"
-        };
+        let close_tooltip: SharedString = strings.ui_close.clone().into();
+        let empty_text = strings.command_palette_no_results.clone();
 
         div()
             .id("wb-command-palette-overlay")
@@ -121,7 +120,7 @@ impl Render for CommandPaletteView {
                                     .text_size(px(t.dialog_title_size))
                                     .font_weight(t.dialog_title_weight.to_font_weight())
                                     .text_color(style.text_primary)
-                                    .child("Command Palette"),
+                                    .child(strings.command_palette_title.clone()),
                             )
                             .child(
                                 div()
@@ -134,7 +133,9 @@ impl Render for CommandPaletteView {
                                     .rounded(px(5.0))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(style.hover_bg))
-                                    .tooltip(|_window, cx| ui_tooltip("Close", cx))
+                                    .tooltip(move |_window, cx| {
+                                        ui_tooltip(close_tooltip.clone(), cx)
+                                    })
                                     .child(
                                         svg()
                                             .path(CLOSE_ICON)

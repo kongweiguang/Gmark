@@ -19,6 +19,7 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::contracts::{
     CommandDispatchResult, DocumentCommand, OutlineContribution, OutlineEntryContribution,
 };
+use crate::i18n::current_i18n;
 use crate::workbench::Workbench;
 
 use super::tree::stable_node_hash;
@@ -197,6 +198,7 @@ pub fn render_outline_sidebar_panel(
 ) -> AnyElement {
     let theme = cx.global::<ThemeManager>().current_arc();
     let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+    let strings = current_i18n(cx);
     let wb = &theme.colors.workbench;
     let t = &theme.typography;
     let panel_material = wb.material(SurfaceKind::Navigation, visual_prefs);
@@ -231,7 +233,7 @@ pub fn render_outline_sidebar_panel(
                 div()
                     .text_size(px(t.text_size * 0.88))
                     .text_color(wb.text_tertiary)
-                    .child("No outline entries"),
+                    .child(strings.document_sidebar_empty.clone()),
             )
             .into_any_element()
     } else {

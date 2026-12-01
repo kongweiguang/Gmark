@@ -252,3 +252,75 @@ async fn svg_preview_exposes_switch_to_source_handoff_via_command_and_toolbar(
     visual.run_until_parked();
     assert_eq!(captured.lock().expect("lock captured").len(), 2);
 }
+
+#[gpui::test]
+async fn svg_status_bar_matches_floating_actual_scale_and_reports_logical_dimensions(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let svg_720x280 = br##"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="280" viewBox="0 0 720 280">
+        <rect x="0" y="0" width="720" height="280" rx="16" fill="#2563eb"/>
+    </svg>"##;
+
+    let item_id = PaneItemId::new();
+    let (view, visual) = cx.add_window_view(move |_window, cx| {
+        SvgPreviewView::from_bytes(
+            item_id,
+            Some(PathBuf::from("sample.svg")),
+            svg_720x280.as_slice(),
+            1,
+            None,
+            MediaHostHooks::default(),
+            cx,
+        )
+    });
+
+    // Narrow viewport forces fit_scale < 1.0: inner width = 500 - 48 = 452 -> 452/720 ≈ 63%.
+    visual.simulate_resize(size(px(500.0), px(400.0)));
+    visual.update(|window, cx| window.draw(cx).clear());
+
+    let handle = MediaPaneItemHandle::svg(item_id, view.clone());
+    visual.update(|_window, cx| {
+        let dimensions = view.read(cx).dimensions();
+        assert_eq!(
+            dimensions,
+            Some((720, 280)),
+            "SVG preview must expose logical SVG dimensions (720×280), not 2x raster dimensions"
+        );
+
+        let status = handle.status_bar_contribution(cx);
+        let zoom_segment = status
+            .custom_segments
+            .iter()
+            .find(|seg| seg.id.as_ref() == "media-zoom")
+            .expect("media-zoom status bar segment");
+        let dims_segment = status
+            .custom_segments
+            .iter()
+            .find(|seg| seg.id.as_ref() == "media-dimensions")
+            .expect("media-dimensions status bar segment");
+
+        assert_eq!(dims_segment.label.as_ref(), "720×280");
+        assert_ne!(
+            zoom_segment.label.as_ref(),
+            "100%",
+            "status bar zoom must reflect actual fit×manual scale rather than raw 100% zoom multiplier"
+        );
+        let expected_pct = ((500.0_f32 - 48.0) / 720.0 * 100.0).round() as i32;
+        assert_eq!(zoom_segment.label.as_ref(), format!("{expected_pct}%"));
+    });
+
+    // Adjusting manual zoom updates both actual scale and status bar percentage together.
+    view.update(visual, |v, cx| v.set_zoom(1.5, cx));
+    visual.update(|window, cx| window.draw(cx).clear());
+    visual.update(|_window, cx| {
+        let status = handle.status_bar_contribution(cx);
+        let zoom_segment = status
+            .custom_segments
+            .iter()
+            .find(|seg| seg.id.as_ref() == "media-zoom")
+            .expect("media-zoom status bar segment");
+        let expected_pct = ((500.0_f32 - 48.0) / 720.0 * 1.5 * 100.0).round() as i32;
+        assert_eq!(zoom_segment.label.as_ref(), format!("{expected_pct}%"));
+    });
+}

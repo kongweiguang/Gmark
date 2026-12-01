@@ -5,15 +5,40 @@
 use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityAction};
 use gpui::{App, Context, WeakEntity, Window};
 
-use crate::contracts::{OverlayRequest, PaneItemEvent};
+use crate::contracts::{AnyPaneItem, OverlayRequest, PaneItemEvent};
 use crate::overlay::{
     ContextMenuOverlay, CustomModal, ExportProgressModal, InfoModal, ModalDialogState,
     OverlayDismissOutcome, TransientOverlayState,
 };
+use crate::pane_tree::{PaneError, PaneId, TabId};
 
 use super::{Workbench, WorkbenchEvent};
 
 impl Workbench {
+    /// 原地替换指定窗格标签持有的视图项（如 SVG 预览 <-> 源码切换），保留 `TabId` 与共享租约连续性。
+    pub fn replace_tab_item(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        item: AnyPaneItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<AnyPaneItem, PaneError> {
+        let focus_target = item.focus_handle(cx);
+        let previous = self.pane_tree.replace_tab_item(pane_id, tab_id, item)?;
+        let is_focused_active = self.pane_tree.focused_pane() == pane_id
+            && self
+                .pane_tree
+                .pane(pane_id)
+                .and_then(|leaf| leaf.active_tab_id())
+                == Some(tab_id);
+        if is_focused_active {
+            window.focus(&focus_target);
+        }
+        cx.notify();
+        Ok(previous)
+    }
+
     /// 汇总窗口级无障碍快照：聚焦项 `PaneAccessibilitySnapshot` + 窗口模态动作列表。
     #[must_use]
     pub fn accessibility_snapshot(&self, cx: &App) -> EditorAccessibilitySnapshot {

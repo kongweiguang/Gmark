@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use gmark_ui::transparency_backdrop_canvas;
+use gmark_workbench::PaneItemEvent;
 use gpui::{prelude::FluentBuilder as _, *};
 
 use super::SvgPreviewView;
@@ -23,7 +24,7 @@ impl Render for SvgPreviewView {
         let asset = match self.resolve_cached_asset() {
             Ok(asset) => {
                 self.last_error = None;
-                self.last_dimensions = Some((asset.width, asset.height));
+                self.last_dimensions = Some((asset.logical_width, asset.logical_height));
                 self.last_has_transparency = Some(asset.has_transparency);
                 asset
             }
@@ -63,10 +64,23 @@ impl Render for SvgPreviewView {
         } else {
             f32::from(fallback_viewport.width)
         };
-        let layout = compute_stage_layout(viewport_width, asset.width, self.zoom);
+        let layout = compute_stage_layout(viewport_width, asset.logical_width, self.zoom);
         self.last_fit_scale = layout.fit_scale;
         self.last_actual_scale = layout.actual_scale;
-        let canvas_height = (asset.height as f32 * layout.actual_scale).max(1.0);
+        let status_key = (
+            self.last_dimensions,
+            (layout.actual_scale * 100.0).round() as i32,
+        );
+        if self.last_notified_status != Some(status_key) {
+            self.last_notified_status = Some(status_key);
+            if let Some(sink) = self.hooks().event_sink {
+                let item_id = self.item_id();
+                window.defer(cx, move |window, cx| {
+                    sink(PaneItemEvent::AccessibilityChanged { item_id }, window, cx);
+                });
+            }
+        }
+        let canvas_height = (asset.logical_height as f32 * layout.actual_scale).max(1.0);
 
         let c = &theme.colors;
         let stage = div()
@@ -82,7 +96,7 @@ impl Render for SvgPreviewView {
                     c.media_backdrop_light,
                     c.media_backdrop_dark,
                     c.media_backdrop_border,
-                    Some((asset.width, asset.height)),
+                    Some((asset.logical_width, asset.logical_height)),
                 ))
             })
             .child(

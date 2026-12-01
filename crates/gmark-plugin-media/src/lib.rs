@@ -22,7 +22,7 @@ pub mod zoom;
 
 pub use actions::{
     MediaHostHooks, MediaSystemActionPort, OpenFailureRetryCallback, StdSystemActionPort,
-    SvgSourceSwitchRequest, SvgSwitchToSourceCallback,
+    SvgLeaseAcquireCallback, SvgSourceSwitchRequest, SvgSwitchToSourceCallback,
 };
 pub use factory::{
     MEDIA_FORMAT_IDS, MEDIA_PLUGIN_ID, MediaPluginFactory, MediaRouteOpenResult, MediaRouteRequest,

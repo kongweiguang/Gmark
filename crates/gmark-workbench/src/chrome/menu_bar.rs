@@ -19,10 +19,13 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::command_palette_catalog::{PaletteAction, ShellChromeAction};
 use crate::contracts::CommandDispatchResult;
+use crate::i18n::current_i18n;
 use crate::pane_tree::PaneSplitDirection;
 use crate::workbench::Workbench;
 
-pub use crate::chrome::menu_bar_model::{MenuBarItem, TopLevelMenu, default_top_level_menus};
+pub use crate::chrome::menu_bar_model::{
+    MenuBarItem, TopLevelMenu, default_top_level_menus, default_top_level_menus_localized,
+};
 
 const CHECK_ICON: &str = "icon/ui/check.svg";
 
@@ -68,6 +71,7 @@ pub fn menu_bar_surface_style(
 pub struct MenuBarView {
     workbench: WeakEntity<Workbench>,
     menus: Vec<TopLevelMenu>,
+    uses_default_menus: bool,
     open_menu_index: Option<usize>,
     focus_handle: FocusHandle,
     on_shell_action: Option<MenuShellActionCallback>,
@@ -80,9 +84,12 @@ impl Focusable for MenuBarView {
 }
 
 impl MenuBarView {
-    /// 使用默认应用菜单结构创建自绘菜单栏视图。
+    /// 使用默认应用菜单结构（按当前 `I18nStrings` 本地化）创建自绘菜单栏视图。
     pub fn new(workbench: WeakEntity<Workbench>, cx: &mut Context<Self>) -> Self {
-        Self::with_menus(workbench, default_top_level_menus(), cx)
+        let strings = current_i18n(cx);
+        let mut view = Self::with_menus(workbench, default_top_level_menus_localized(&strings), cx);
+        view.uses_default_menus = true;
+        view
     }
 
     /// 使用自定义菜单列表创建自绘菜单栏视图。
@@ -94,10 +101,17 @@ impl MenuBarView {
         Self {
             workbench,
             menus,
+            uses_default_menus: false,
             open_menu_index: None,
             focus_handle: cx.focus_handle(),
             on_shell_action: None,
         }
+    }
+
+    /// 返回当前菜单结构快照（供无头测试断言本地化与能力门禁）。
+    #[must_use]
+    pub fn menus(&self) -> &[TopLevelMenu] {
+        &self.menus
     }
 
     /// 注册壳层动作回调。
@@ -228,6 +242,10 @@ impl MenuBarView {
 
 impl Render for MenuBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.uses_default_menus {
+            let strings = current_i18n(cx);
+            self.menus = default_top_level_menus_localized(&strings);
+        }
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let style = menu_bar_surface_style(&theme, visual_prefs);

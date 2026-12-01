@@ -21,7 +21,7 @@ pub(super) fn build_status_bar_contribution(
             let v = view.read(cx);
             let mut custom_segments = vec![StatusBarSegment {
                 id: "media-zoom".into(),
-                label: format!("{}%", (v.zoom() * 100.0).round() as i32).into(),
+                label: format!("{}%", (v.actual_scale() * 100.0).round() as i32).into(),
                 tooltip: Some("Zoom".into()),
             }];
             if let Some((w, h)) = v.dimensions() {
@@ -42,7 +42,7 @@ pub(super) fn build_status_bar_contribution(
             let v = view.read(cx);
             let mut custom_segments = vec![StatusBarSegment {
                 id: "media-zoom".into(),
-                label: format!("{}%", (v.zoom() * 100.0).round() as i32).into(),
+                label: format!("{}%", (v.actual_scale() * 100.0).round() as i32).into(),
                 tooltip: Some("Zoom".into()),
             }];
             if let Some((w, h)) = v.dimensions() {
@@ -124,7 +124,7 @@ pub(super) fn build_accessibility_snapshot(
     match kind {
         MediaPaneItemKind::Image(view) => {
             let v = view.read(cx);
-            let zoom_pct = (v.zoom() * 100.0).round() as i32;
+            let zoom_pct = (v.actual_scale() * 100.0).round() as i32;
             let status = match v.dimensions() {
                 Some((w, h)) => format!("Image preview · {zoom_pct}% · {w}×{h}"),
                 None => format!("Image preview · {zoom_pct}%"),
@@ -142,7 +142,7 @@ pub(super) fn build_accessibility_snapshot(
         }
         MediaPaneItemKind::Svg(view) => {
             let v = view.read(cx);
-            let zoom_pct = (v.zoom() * 100.0).round() as i32;
+            let zoom_pct = (v.actual_scale() * 100.0).round() as i32;
             let status = match v.dimensions() {
                 Some((w, h)) => format!("SVG preview · {zoom_pct}% · {w}×{h}"),
                 None => format!("SVG preview · {zoom_pct}%"),

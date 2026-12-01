@@ -64,6 +64,7 @@ pub struct SvgPreviewView {
     pub(super) last_error: Option<String>,
     pub(super) last_fit_scale: f32,
     pub(super) last_actual_scale: f32,
+    pub(super) last_notified_status: Option<(Option<(u32, u32)>, i32)>,
     source_switch_requested_count: usize,
 }
 
@@ -161,8 +162,15 @@ impl SvgPreviewView {
             last_error: None,
             last_fit_scale: 1.0,
             last_actual_scale: sanitize_zoom(restored.zoom),
+            last_notified_status: None,
             source_switch_requested_count: 0,
         }
+    }
+
+    /// Returns the stable `PaneItemId` bound to this SVG preview.
+    #[must_use]
+    pub const fn item_id(&self) -> PaneItemId {
+        self.item_id
     }
 
     /// Returns the file path associated with this SVG preview, if any.
@@ -224,7 +232,26 @@ impl SvgPreviewView {
         self.zoom
     }
 
-    /// Returns the last rasterized intrinsic pixel dimensions `(width, height)`.
+    /// Returns the effective actual scale (`fit_scale * zoom`) matching the floating zoom toolbar.
+    #[must_use]
+    pub const fn actual_scale(&self) -> f32 {
+        self.last_actual_scale
+    }
+
+    /// Returns whether the backing shared SVG document has unsaved edits.
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        match &self.backing {
+            SvgSourceBacking::SharedLease { lease, .. } => lease
+                .handle()
+                .lock()
+                .map(|controller| controller.session().dirty)
+                .unwrap_or(false),
+            SvgSourceBacking::Standalone { .. } => false,
+        }
+    }
+
+    /// Returns the last parsed SVG logical dimensions `(width, height)`.
     #[must_use]
     pub const fn dimensions(&self) -> Option<(u32, u32)> {
         self.last_dimensions
@@ -299,6 +326,7 @@ impl SvgPreviewView {
     /// Sets the independent zoom factor for this SVG preview.
     pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = sanitize_zoom(zoom);
+        self.last_actual_scale = self.last_fit_scale * self.zoom;
         cx.notify();
     }
 
@@ -310,6 +338,8 @@ impl SvgPreviewView {
         cx: &mut Context<Self>,
     ) {
         self.zoom = media_zoom_for_action(self.zoom, fit_scale, action);
+        self.last_fit_scale = fit_scale;
+        self.last_actual_scale = self.last_fit_scale * self.zoom;
         if action == MediaZoomAction::FitWidth {
             let offset = self.scroll_handle.offset();
             self.scroll_handle.set_offset(point(px(0.0), offset.y));
@@ -427,6 +457,7 @@ impl SvgPreviewView {
                 self.scroll_handle.set_offset(offset);
             }
             self.zoom = next_zoom;
+            self.last_actual_scale = self.last_fit_scale * self.zoom;
             cx.notify();
         }
         cx.stop_propagation();
@@ -440,6 +471,7 @@ impl SvgPreviewView {
     ) {
         if let Some(next_zoom) = media_zoom_for_key(self.zoom, event.keystroke.key.as_str()) {
             self.zoom = next_zoom;
+            self.last_actual_scale = self.last_fit_scale * self.zoom;
             cx.notify();
             cx.stop_propagation();
         }
