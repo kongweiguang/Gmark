@@ -25,10 +25,10 @@ use gmark_workbench::workspace::{
     WorkspaceSidebarView, WorkspaceTrashPort, WorkspaceTreeKind, WorkspaceTreeNode,
     dispatch_outline_jump, render_outline_sidebar_panel,
 };
-use gmark_workbench::{ChromeSnapshot, Workbench};
+use gmark_workbench::{ChromeSnapshot, TransientOverlayState, Workbench};
 use gpui::{
     AnyElement, App, AppContext as _, Entity, Focusable as _, IntoElement as _, ParentElement as _,
-    Styled as _, WeakEntity, Window, anchored, deferred, div, point, px,
+    Styled as _, WeakEntity, Window, div,
 };
 
 use crate::i18n::I18nManager;
@@ -85,7 +85,9 @@ impl DocumentReaderPort for CompositionReaderPort {
     }
 }
 
-/// 包装 `StandardChromeSlot`、交互式大纲侧栏、更新浮层以及全窗 `CommandPaletteView`/`QuickOpenView`。
+/// 包装 `StandardChromeSlot`、交互式大纲侧栏与更新浮层；
+/// 全窗 `CommandPaletteView`/`QuickOpenView` 由 `inner.render_transient_overlay` 单点接管，
+/// 彻底避免与 `OverlayStack` 回退层双重绘制。
 pub(super) struct DesktopChromeSlot {
     pub(super) inner: StandardChromeSlot,
     pub(super) workbench: WeakEntity<Workbench>,
@@ -93,8 +95,6 @@ pub(super) struct DesktopChromeSlot {
     pub(super) document_sidebar_open: Arc<AtomicBool>,
     pub(super) outline_state: Rc<RefCell<OutlineSidebarState>>,
     pub(super) update_panel: Entity<UpdatePanelView>,
-    pub(super) command_palette: Entity<CommandPaletteView>,
-    pub(super) quick_open: Entity<QuickOpenView>,
 }
 
 impl WorkbenchChromeSlot for DesktopChromeSlot {
@@ -110,7 +110,7 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
     fn render_status_bar(
         &self,
         snapshot: &ChromeSnapshot,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let mut callbacks = self.inner.status_bar_callbacks.clone();
@@ -123,30 +123,18 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         let status_bar =
             render_status_bar(snapshot, &self.inner.status_bar_config, &callbacks, cx)?;
         let show_update = self.update_panel.read(cx).state().is_visible();
-        let show_palette = self.command_palette.read(cx).is_open();
-        let show_quick_open = self.quick_open.read(cx).is_open();
-        if !show_update && !show_palette && !show_quick_open {
+        if !show_update {
             return Some(status_bar);
         }
 
-        let viewport = window.viewport_size();
-        let mut wrapper = div().relative().w_full().child(status_bar);
-        if show_update {
-            wrapper = wrapper.child(self.update_panel.clone());
-        }
-        if show_palette {
-            wrapper = wrapper.child(render_full_window_overlay(
-                viewport,
-                self.command_palette.clone().into_any_element(),
-            ));
-        }
-        if show_quick_open {
-            wrapper = wrapper.child(render_full_window_overlay(
-                viewport,
-                self.quick_open.clone().into_any_element(),
-            ));
-        }
-        Some(wrapper.into_any_element())
+        Some(
+            div()
+                .relative()
+                .w_full()
+                .child(status_bar)
+                .child(self.update_panel.clone())
+                .into_any_element(),
+        )
     }
 
     fn render_document_sidebar(
@@ -196,6 +184,15 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         ))
     }
 
+    fn render_transient_overlay(
+        &self,
+        transient: &TransientOverlayState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.inner.render_transient_overlay(transient, window, cx)
+    }
+
     fn document_sidebar_width(&self) -> Option<f32> {
         Some(self.outline_state.borrow().width)
     }
@@ -203,21 +200,6 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
     fn document_sidebar_open(&self) -> Option<bool> {
         Some(self.document_sidebar_open.load(Ordering::Acquire))
     }
-}
-
-/// 使用 `deferred(anchored()...)` 将全窗模态/瞬态浮层脱离状态栏局部裁剪并覆盖全窗口。
-fn render_full_window_overlay(viewport: gpui::Size<gpui::Pixels>, child: AnyElement) -> AnyElement {
-    deferred(
-        anchored().position(point(px(0.0), px(0.0))).child(
-            div()
-                .relative()
-                .w(viewport.width)
-                .h(viewport.height)
-                .child(child),
-        ),
-    )
-    .with_priority(2)
-    .into_any_element()
 }
 
 /// 从当前工作区文件树采集 QuickOpen 候选文件，并补充格式标识以便展示。
@@ -337,8 +319,14 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         quick_open,
         formats,
     } = inputs;
+    let quick_open_entity = quick_open.downgrade();
+    let quick_open_sidebar = weak_sidebar.clone();
+    let quick_open_formats = formats;
+    let palette_entity = command_palette.downgrade();
     let mut standard = StandardChromeSlot::for_workbench(weak_wb.clone())
         .with_menu_bar(menu_bar)
+        .with_command_palette(command_palette)
+        .with_quick_open(quick_open)
         .with_document_sidebar(true, 248.0);
     standard.titlebar_config = TitleBarConfig {
         enabled: true,
@@ -347,10 +335,6 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         update_available_badge: false,
     };
 
-    let quick_open_entity = quick_open.downgrade();
-    let quick_open_sidebar = weak_sidebar.clone();
-    let quick_open_formats = formats;
-    let palette_entity = command_palette.downgrade();
     let title_doc_wb = weak_wb.clone();
     let title_doc_flag = Arc::clone(&doc_sidebar_open);
     let close_wb = weak_wb.clone();
@@ -430,7 +414,5 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         document_sidebar_open: doc_sidebar_open,
         outline_state: Rc::new(RefCell::new(OutlineSidebarState::default())),
         update_panel,
-        command_palette,
-        quick_open,
     }
 }

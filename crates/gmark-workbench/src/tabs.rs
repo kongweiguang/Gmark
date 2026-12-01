@@ -7,8 +7,9 @@
 //! - 单叶子与多叶子均使用同一固定高度标签栏，绝不在 Tab 栏与正文之间增加常驻条；
 //! - 活动 Tab 表面采用 `workbench.editor_surface` 直接接到正文且绝不向正文下探；
 //! - 焦点窗格不通过改变盒尺寸的整窗格描边表达；
-//! - 标签标题显式声明 `.overflow_hidden().text_ellipsis().whitespace_nowrap()` 并给予确定宽度，
-//!   避免 GPUI 在 `MaxContent` 首轮缓存后于字母中间硬截断而丢失省略号。
+//! - 标签标题显式声明 `.overflow_hidden().text_ellipsis().line_clamp(1)`（不加 `.whitespace_nowrap()`），
+//!   规避 GPUI 0.2.2 在 `WhiteSpace::Nowrap` 下把首轮 `MaxContent` 测量结果错误复用为终值而跳过
+//!   `truncate_line` 的缺陷，保证尾部稳定产出真实 `…` 省略号且严格单行。
 
 use std::rc::Rc;
 
@@ -195,11 +196,17 @@ pub fn render_pane_tab_strip(
             })
             .child(
                 div()
+                    .id(SharedString::from(format!(
+                        "wb-tab-title-{}",
+                        tab_id.as_uuid()
+                    )))
+                    .debug_selector(move || format!("ui-tab-title-{index}"))
                     .flex_1()
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .text_ellipsis()
-                    .whitespace_nowrap()
+                    .line_clamp(1)
+                    .text_left()
                     .text_size(px(text_size))
                     .text_color(if active {
                         style.active_text

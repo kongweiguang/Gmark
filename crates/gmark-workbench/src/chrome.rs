@@ -10,6 +10,7 @@
 
 pub mod command_palette;
 pub mod command_palette_catalog;
+mod command_palette_defaults;
 mod command_palette_render;
 pub mod menu_bar;
 mod menu_bar_model;
@@ -28,6 +29,7 @@ use gpui::{AnyElement, App, SharedString, Window};
 use crate::contracts::{
     NoticeLevel, OutlineContribution, StatusBarContribution, ToolbarContribution,
 };
+use crate::overlay::TransientOverlayState;
 use crate::pane_tree::{PaneId, TabId};
 
 pub use command_palette::{
@@ -36,8 +38,8 @@ pub use command_palette::{
 };
 pub use command_palette_catalog::{
     CommandCapabilityRequirement, PaletteAction, PaletteCommandDescriptor, ResolvedPaletteCommand,
-    ShellChromeAction, default_command_palette_catalog, filter_resolved_commands,
-    fuzzy_match_score, resolve_palette_commands,
+    ShellChromeAction, default_command_palette_catalog, default_command_palette_catalog_localized,
+    filter_resolved_commands, fuzzy_match_score, resolve_palette_commands,
 };
 pub use menu_bar::{
     MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, TopLevelMenu,
@@ -109,6 +111,17 @@ pub trait WorkbenchChromeSlot {
     fn render_document_sidebar(
         &self,
         _snapshot: &ChromeSnapshot,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    /// 当插槽已挂载专用瞬态浮层视图（如 `CommandPaletteView` / `QuickOpenView`）时，
+    /// 由插槽接管该瞬态浮层的唯一渲染；返回 `Some` 时 `Workbench` 绝不再绘制回退 `OverlayStack` 面板。
+    fn render_transient_overlay(
+        &self,
+        _transient: &TransientOverlayState,
         _window: &mut Window,
         _cx: &mut App,
     ) -> Option<AnyElement> {

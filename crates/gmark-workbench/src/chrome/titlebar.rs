@@ -152,14 +152,20 @@ pub fn render_titlebar(
         .gap(px(8.0))
         .overflow_hidden()
         .tooltip(move |_window, cx| ui_tooltip(caption_tooltip.clone(), cx))
+        // GPUI 0.2.2 不可在 flex 约束下组合 `whitespace_nowrap()` + `text_ellipsis()`（会命中首轮
+        // `MaxContent` 缓存导致跳过 `truncate_line`），也不可对溢出标题叠加 `text_center()`（负偏移造成左右双裁）；
+        // 外层 `justify_center()` 在宽窗自然居中标题与徽标，窄窗由 `flex_shrink` + `line_clamp(1)` +
+        // `text_ellipsis()` + `text_left()` 严格在右侧尾部截断并产出 `…`。
         .child(
             div()
-                .flex_1()
+                .id("wb-titlebar-caption-text")
+                .debug_selector(|| "wb-titlebar-caption-text".to_owned())
+                .flex_shrink()
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .text_ellipsis()
-                .whitespace_nowrap()
-                .text_center()
+                .line_clamp(1)
+                .text_left()
                 .text_size(px(theme.dimensions.menu_text_size))
                 .font_weight(theme.typography.dialog_button_weight.to_font_weight())
                 .text_color(style.text_primary)

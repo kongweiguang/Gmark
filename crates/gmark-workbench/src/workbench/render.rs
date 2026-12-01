@@ -55,8 +55,22 @@ impl Render for Workbench {
         let pane_tree_element =
             self.render_pane_node(self.pane_tree.root(), &theme, divider_color, cx);
 
-        let overlay_callbacks = self.build_overlay_callbacks(cx);
-        let overlay_layer = render_overlay_stack(&self.overlays, overlay_callbacks, cx);
+        // 窗口级浮层单一真值：模态弹窗由 OverlayStack 统一呈现；瞬态浮层优先交由已挂载的
+        // 专用视图（CommandPaletteView / QuickOpenView）单点呈现，未接管时再回退至 OverlayStack，
+        // 彻底杜绝同一瞬态被绘制两套重影面板。
+        let overlay_layer = if self.overlays.has_modal() {
+            let overlay_callbacks = self.build_overlay_callbacks(cx);
+            render_overlay_stack(&self.overlays, overlay_callbacks, cx)
+        } else if let Some(transient) = self.overlays.transient() {
+            self.chrome_slot
+                .render_transient_overlay(transient, window, cx)
+                .or_else(|| {
+                    let overlay_callbacks = self.build_overlay_callbacks(cx);
+                    render_overlay_stack(&self.overlays, overlay_callbacks, cx)
+                })
+        } else {
+            None
+        };
 
         let root = div()
             .id("gmark-workbench-root")

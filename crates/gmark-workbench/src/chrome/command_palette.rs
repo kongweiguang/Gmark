@@ -20,7 +20,7 @@ use gpui::{
 
 use crate::chrome::command_palette_catalog::{
     PaletteAction, PaletteCommandDescriptor, ResolvedPaletteCommand, ShellChromeAction,
-    default_command_palette_catalog, filter_resolved_commands, resolve_palette_commands,
+    default_command_palette_catalog_localized, filter_resolved_commands, resolve_palette_commands,
 };
 use crate::contracts::CommandDispatchResult;
 use crate::i18n::current_i18n;
@@ -54,6 +54,7 @@ pub struct CommandPaletteView {
     pub(super) input: Entity<TextInput>,
     pub(super) focus_handle: FocusHandle,
     catalog: Vec<PaletteCommandDescriptor>,
+    uses_default_catalog: bool,
     pub(super) resolved: Vec<ResolvedPaletteCommand>,
     pub(super) filtered: Vec<usize>,
     pub(super) selected: usize,
@@ -70,13 +71,16 @@ impl Focusable for CommandPaletteView {
 }
 
 impl CommandPaletteView {
-    /// 创建绑定到指定 `Workbench` 与默认命令目录的命令面板视图。
+    /// 创建绑定到指定 `Workbench` 与本地化默认命令目录的命令面板视图。
     pub fn new(
         workbench: WeakEntity<Workbench>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::with_catalog(workbench, default_command_palette_catalog(), window, cx)
+        let catalog = default_command_palette_catalog_localized(&current_i18n(cx));
+        let mut view = Self::with_catalog(workbench, catalog, window, cx);
+        view.uses_default_catalog = true;
+        view
     }
 
     /// 使用自定义命令目录构造命令面板视图。
@@ -110,6 +114,7 @@ impl CommandPaletteView {
             input,
             focus_handle,
             catalog,
+            uses_default_catalog: false,
             resolved,
             filtered,
             selected,
@@ -171,6 +176,7 @@ impl CommandPaletteView {
         let Some((capabilities, restore_focus)) = self.read_focused_pane_context(cx) else {
             return false;
         };
+        self.sync_localized_copy(cx);
         self.resolved = resolve_palette_commands(&self.catalog, capabilities);
         self.input
             .update(cx, |input, cx| input.set_text_silent("", cx));
@@ -201,6 +207,7 @@ impl CommandPaletteView {
         let Some((capabilities, restore_focus)) = self.read_focused_pane_context(cx) else {
             return;
         };
+        self.sync_localized_copy(cx);
         let query = self.input.read(cx).text().to_owned();
         self.resolved = resolve_palette_commands(&self.catalog, capabilities);
         self.filtered = filter_resolved_commands(&self.resolved, &query);
@@ -212,6 +219,17 @@ impl CommandPaletteView {
         cx.notify();
     }
 
+    /// 按当前语言包刷新内置命令目录与搜索占位符，确保切换语言后不残留旧语种文案。
+    fn sync_localized_copy(&mut self, cx: &mut Context<Self>) {
+        let strings = current_i18n(cx);
+        if self.uses_default_catalog {
+            self.catalog = default_command_palette_catalog_localized(&strings);
+        }
+        let prompt: SharedString = strings.command_palette_prompt.clone().into();
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(prompt, cx));
+    }
+
     /// 编程式更新过滤词并立即重新过滤命令列表。
     pub fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.input
@@ -221,22 +239,21 @@ impl CommandPaletteView {
 
     /// 向上移动高亮项。
     pub fn select_prev(&mut self, cx: &mut Context<Self>) {
-        if self.filtered.is_empty() {
-            self.selected = 0;
-            return;
-        }
-        self.selected = self.selected.saturating_sub(1);
-        self.sync_overlay_snapshot(cx);
-        cx.notify();
+        self.move_selection(-1, cx);
     }
 
     /// 向下移动高亮项。
     pub fn select_next(&mut self, cx: &mut Context<Self>) {
+        self.move_selection(1, cx);
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.filtered.is_empty() {
             self.selected = 0;
             return;
         }
-        self.selected = (self.selected + 1).min(self.filtered.len().saturating_sub(1));
+        let max_idx = self.filtered.len().saturating_sub(1);
+        self.selected = self.selected.saturating_add_signed(delta).min(max_idx);
         self.sync_overlay_snapshot(cx);
         cx.notify();
     }
@@ -383,9 +400,7 @@ impl CommandPaletteView {
                 });
             }
             ShellChromeAction::BalancePanes => {
-                let _ = self.workbench.update(cx, |wb, cx| {
-                    wb.balance_panes(cx);
-                });
+                let _ = self.workbench.update(cx, |wb, cx| wb.balance_panes(cx));
             }
             ShellChromeAction::ToggleWorkspaceSidebar
             | ShellChromeAction::ToggleDocumentSidebar

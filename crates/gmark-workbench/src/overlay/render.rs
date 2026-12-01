@@ -10,12 +10,14 @@ use gmark_ui::{
         Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, Popover, PopoverSurfaceKind,
         PopupMenu, PopupMenuItem,
     },
+    i18n::I18nStrings,
     theme::{Theme, ThemeManager},
 };
 use gpui::{prelude::FluentBuilder, *};
 
 use super::{ModalDialogState, OverlayStack, TransientOverlayState};
 use crate::contracts::DocumentCommand;
+use crate::i18n::current_i18n;
 
 type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
@@ -45,7 +47,13 @@ pub fn render_overlay_stack(
         return Some(render_modal(modal, &mut callbacks, &theme));
     }
     if let Some(transient) = stack.transient() {
-        return Some(render_transient(transient, &mut callbacks, &theme));
+        let strings = current_i18n(cx);
+        return Some(render_transient(
+            transient,
+            &mut callbacks,
+            &theme,
+            &strings,
+        ));
     }
     None
 }
@@ -227,6 +235,7 @@ fn render_transient(
     transient: &TransientOverlayState,
     callbacks: &mut OverlayRenderCallbacks,
     theme: &Theme,
+    strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let dismiss = callbacks.on_dismiss_transient.take();
@@ -267,7 +276,7 @@ fn render_transient(
                         .text_size(px(theme.typography.text_size * 0.9))
                         .text_color(wb.text_secondary)
                         .child(if palette.query.is_empty() {
-                            SharedString::from("Command Palette")
+                            SharedString::from(strings.command_palette_title.clone())
                         } else {
                             palette.query.clone()
                         }),
@@ -331,6 +340,32 @@ fn render_transient(
                 )
                 .into_any_element()
         }
+        TransientOverlayState::QuickOpen(quick_open) => div()
+            .w_full()
+            .pt(px(56.0))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Popover::new("wb-transient-quick-open")
+                            .debug_selector("wb-transient-quick-open")
+                            .surface(PopoverSurfaceKind::GlassStrong)
+                            .width(480.0)
+                            .child(
+                                div()
+                                    .text_size(px(theme.typography.text_size * 0.9))
+                                    .text_color(wb.text_primary)
+                                    .child(if quick_open.query.is_empty() {
+                                        SharedString::from(strings.quick_open_title.clone())
+                                    } else {
+                                        quick_open.query.clone()
+                                    }),
+                            ),
+                    ),
+            )
+            .into_any_element(),
         other => {
             let selector = format!("wb-transient-{}", other.kind_name());
             div()
