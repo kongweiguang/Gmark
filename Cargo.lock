@@ -4201,6 +4201,7 @@ dependencies = [
  "gmark-markdown",
  "gmark-math-edit",
  "gmark-paged-document",
+ "gmark-plugin-markdown",
  "gmark-plugin-media",
  "gmark-plugin-source",
  "gmark-plugin-structured",
@@ -4460,6 +4461,41 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "winsafe",
+]
+
+[[package]]
+name = "gmark-plugin-markdown"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "cssparser",
+ "dunce",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document",
+ "gmark-document-core",
+ "gmark-infrastructure",
+ "gmark-markdown",
+ "gmark-math-edit",
+ "gmark-source-tools",
+ "gmark-ui",
+ "gpui",
+ "image",
+ "mermaid-rs-renderer",
+ "png 0.18.1",
+ "ratex-layout",
+ "ratex-parser",
+ "ratex-svg",
+ "rayon",
+ "resvg",
+ "serde",
+ "smallvec",
+ "tempfile",
+ "unicode-segmentation",
+ "unicode_categories",
+ "url",
+ "uuid",
 ]
 
 [[package]]
