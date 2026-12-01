@@ -99,6 +99,7 @@ impl Block {
                                 effective_list_item_image_width(self, viewport_width, d);
                             if let Some(mut runtime) = self.image_runtime().cloned() {
                                 let width_percent = self.current_image_width_percent();
+                                let explicit_width = self.has_explicit_image_width();
                                 runtime.width_percent = width_percent;
                                 let max_width =
                                     Length::Definite(relative(f32::from(width_percent) / 100.0));
@@ -109,6 +110,7 @@ impl Block {
                                         runtime,
                                         ImageBoxLayout {
                                             max_width,
+                                            explicit_width,
                                             max_height: px(d.image_root_max_height),
                                             placeholder_height: px(d.image_root_placeholder_height),
                                             resize_basis_width,
@@ -185,6 +187,7 @@ impl Block {
                             effective_list_item_image_width(self, viewport_width, d);
                         if let Some(mut runtime) = self.image_runtime().cloned() {
                             let width_percent = self.current_image_width_percent();
+                            let explicit_width = self.has_explicit_image_width();
                             runtime.width_percent = width_percent;
                             let max_width =
                                 Length::Definite(relative(f32::from(width_percent) / 100.0));
@@ -195,6 +198,7 @@ impl Block {
                                     runtime,
                                     ImageBoxLayout {
                                         max_width,
+                                        explicit_width,
                                         max_height: px(d.image_root_max_height),
                                         placeholder_height: px(d.image_root_placeholder_height),
                                         resize_basis_width,
@@ -353,16 +357,27 @@ impl Block {
                 .child(BlockTextElement::new(cx.entity(), is_placeholder))
                 .into_any_element(),
             BlockKind::Paragraph | BlockKind::RawMarkdown | BlockKind::Heading { .. } => {
+                // 引用块内嵌套的普通段落继续继承 `text_quote` 柔和色，保持同一引用块视觉连贯。
+                let paragraph_color =
+                    if self.kind() == BlockKind::Paragraph && self.visible_quote_depth > 0 {
+                        c.text_quote
+                    } else {
+                        c.text_default
+                    };
+                let paragraph_style = InlineTextStyle {
+                    base_color: paragraph_color,
+                    ..default_inline_style
+                };
                 focused_base
                     .text_size(px(t.text_size))
-                    .text_color(c.text_default)
+                    .text_color(paragraph_color)
                     .line_height(rems(t.text_line_height))
                     .child(self.render_text_or_mixed_inline_visuals(
                         theme,
                         focused,
                         is_placeholder,
                         None,
-                        default_inline_style,
+                        paragraph_style,
                         cx,
                     ))
                     .into_any_element()

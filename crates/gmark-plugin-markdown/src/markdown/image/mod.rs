@@ -34,6 +34,10 @@ pub struct ImageSyntax {
     pub alt: String,
     pub target: ImageTarget,
     pub width_percent: u8,
+    /// Whether the author explicitly declared `{width=N%}` in Markdown source.
+    /// Images without an explicit width render at `min(intrinsic_width, column_width)`
+    /// rather than stretching small icons to fill the entire content column.
+    pub has_explicit_width: bool,
 }
 
 /// Inline image/text segment used only by native table-cell rendering.
@@ -122,7 +126,7 @@ pub fn parse_standalone_image(markdown: &str) -> Option<ImageSyntax> {
         return None;
     }
     let markdown = markdown.trim();
-    let (markdown, width_percent) = split_standalone_image_width(markdown)?;
+    let (markdown, width_percent, has_explicit_width) = split_standalone_image_width(markdown)?;
     if markdown.is_empty() {
         return None;
     }
@@ -144,6 +148,7 @@ pub fn parse_standalone_image(markdown: &str) -> Option<ImageSyntax> {
                 alt,
                 target: ImageTarget::Direct { src, title },
                 width_percent,
+                has_explicit_width,
             })
         }
         Some(b'[') if markdown.ends_with(']') => {
@@ -158,6 +163,7 @@ pub fn parse_standalone_image(markdown: &str) -> Option<ImageSyntax> {
                 alt,
                 target: ImageTarget::Reference { label },
                 width_percent,
+                has_explicit_width,
             })
         }
         None => {
@@ -166,22 +172,23 @@ pub fn parse_standalone_image(markdown: &str) -> Option<ImageSyntax> {
                 alt,
                 target: ImageTarget::Reference { label },
                 width_percent,
+                has_explicit_width,
             })
         }
         _ => None,
     }
 }
 
-fn split_standalone_image_width(markdown: &str) -> Option<(&str, u8)> {
+fn split_standalone_image_width(markdown: &str) -> Option<(&str, u8, bool)> {
     if !markdown.ends_with('}') {
-        return Some((markdown, 100));
+        return Some((markdown, 100, false));
     }
     let open = markdown.rfind('{')?;
     let base = markdown[..open].trim_end();
     let attribute = markdown[open + 1..markdown.len() - 1].trim();
     let value = attribute.strip_prefix("width=")?.strip_suffix('%')?;
     let width = value.parse::<u8>().ok()?;
-    (10..=100).contains(&width).then_some((base, width))
+    (10..=100).contains(&width).then_some((base, width, true))
 }
 
 /// Updates only Gmark's trailing image-width attribute and preserves the image expression bytes.
@@ -193,7 +200,7 @@ pub fn rewrite_standalone_image_width(markdown: &str, width_percent: u8) -> Opti
     let leading = &markdown[..leading_len];
     let trailing = &markdown[trailing_start..];
     let core = &markdown[leading_len..trailing_start];
-    let (base, _) = split_standalone_image_width(core)?;
+    let (base, _, _) = split_standalone_image_width(core)?;
     if width_percent == 100 {
         return Some(format!("{leading}{base}{trailing}"));
     }
@@ -278,6 +285,7 @@ fn parse_inline_image_at(markdown: &str, start: usize) -> Option<(String, ImageS
                     alt,
                     target: ImageTarget::Direct { src, title },
                     width_percent: 100,
+                    has_explicit_width: false,
                 },
                 end,
             ))
@@ -298,6 +306,7 @@ fn parse_inline_image_at(markdown: &str, start: usize) -> Option<(String, ImageS
                     alt,
                     target: ImageTarget::Reference { label },
                     width_percent: 100,
+                    has_explicit_width: false,
                 },
                 end,
             ))
@@ -311,6 +320,7 @@ fn parse_inline_image_at(markdown: &str, start: usize) -> Option<(String, ImageS
                     alt,
                     target: ImageTarget::Reference { label },
                     width_percent: 100,
+                    has_explicit_width: false,
                 },
                 end,
             ))

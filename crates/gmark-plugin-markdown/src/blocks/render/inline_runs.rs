@@ -173,9 +173,10 @@ impl Block {
         style: InlineTextStyle,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let has_background = span
-            .html_style
-            .is_some_and(|style| style.background_color.is_some());
+        let has_background = span.style.highlight
+            || span
+                .html_style
+                .is_some_and(|style| style.background_color.is_some());
         let mut segments = Vec::new();
         for word in inline_word_chunks(text, span.style.code, has_background) {
             segments.push(self.render_inline_text_segment(word, span, theme, style, cx));
@@ -183,6 +184,8 @@ impl Block {
         segments
     }
 
+    /// 渲染混合行内视觉段落中的单个样式片段，确保删除线、斜体、高亮、行内代码、
+    /// 已完成任务项删除线与脚注上标跳转在混合行内路径下与 `BlockTextElement` 保持一致。
     pub(super) fn render_inline_text_segment(
         &self,
         text: &str,
@@ -202,6 +205,8 @@ impl Block {
 
         let mut color = if span.link.is_some() || span.footnote.is_some() {
             theme.colors.text_link
+        } else if span.style.code {
+            theme.colors.inline_code_text
         } else {
             base_color
         };
@@ -234,19 +239,34 @@ impl Block {
             })
             .child(SharedString::from(text.to_string()));
 
+        if span.style.italic {
+            element = element.italic();
+        }
         if script_offset != 0.0 {
             element = element.relative().top(px(script_offset));
         }
-
         if span.style.underline || span.link.is_some() || span.footnote.is_some() {
             element = element.underline();
         }
+        let is_checked_task = matches!(self.kind(), BlockKind::TaskListItem { checked: true });
+        if span.style.strikethrough || is_checked_task {
+            element = element
+                .debug_selector(|| "inline-strikethrough-run".to_owned())
+                .line_through();
+        }
         if span.style.code {
             element = element
+                .font_family(gmark_ui::text::source_layout::source_monospace_font_family())
                 .rounded(px(theme.dimensions.code_bg_radius))
                 .px(px(theme.dimensions.code_bg_pad_x))
                 .py(px(theme.dimensions.code_bg_pad_y))
                 .bg(theme.colors.code_bg);
+        } else if span.style.highlight {
+            element = element
+                .rounded(px(theme.dimensions.code_bg_radius))
+                .px(px(theme.dimensions.code_bg_pad_x))
+                .py(px(theme.dimensions.code_bg_pad_y))
+                .bg(theme.colors.highlight_bg);
         }
         if let Some(style) = span.html_style
             && let Some(background) = style.background_color
@@ -282,6 +302,32 @@ impl Block {
                 child: element.into_any_element(),
             }
             .into_any_element();
+        }
+
+        if let Some(footnote) = span.footnote.clone() {
+            let footnote_id = footnote.id;
+            return element
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_block, event: &MouseDownEvent, _window, cx| {
+                        if event.modifiers.secondary() || event.click_count >= 2 {
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |_block, event: &MouseUpEvent, _window, cx| {
+                        if event.modifiers.secondary() || event.click_count >= 2 {
+                            cx.stop_propagation();
+                            cx.emit(BlockEvent::RequestJumpToFootnoteDefinition {
+                                id: footnote_id.clone(),
+                            });
+                        }
+                    }),
+                )
+                .into_any_element();
         }
 
         element.into_any_element()

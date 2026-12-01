@@ -399,6 +399,7 @@ pub(super) struct InlineTextStyle {
 #[derive(Clone, Copy)]
 pub(super) struct ImageBoxLayout {
     pub(super) max_width: Length,
+    pub(super) explicit_width: bool,
     pub(super) max_height: Pixels,
     pub(super) placeholder_height: Pixels,
     pub(super) resize_basis_width: f32,
@@ -407,6 +408,7 @@ pub(super) struct ImageBoxLayout {
 
 pub use helpers::rendered_content_inset;
 use helpers::*;
+pub use html_media::natural_image_frame_width_px;
 pub use math::{
     MathPalettePlacement, math_caret_scroll_offset, math_palette_placement, math_palette_radius,
 };

@@ -117,6 +117,12 @@ impl MarkdownView {
                 self.bump_accessibility_revision();
                 cx.notify();
             }
+            BlockEvent::RequestJumpToFootnoteDefinition { id } => {
+                self.jump_to_footnote_definition(id, cx);
+            }
+            BlockEvent::RequestJumpToFootnoteBackref { id } => {
+                self.jump_to_footnote_backref(id, cx);
+            }
             BlockEvent::RequestOpenMermaidOverlay { .. } => {
                 self.queue_overlay_request(build_diagram_overlay_request(
                     "Mermaid Diagram",

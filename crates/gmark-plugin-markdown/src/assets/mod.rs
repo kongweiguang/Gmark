@@ -61,6 +61,9 @@ pub struct AssetValue {
     pub render_image: Option<Arc<RenderImage>>,
     /// Decoded pixel dimensions used to fit transparency backdrops to `ObjectFit::Contain`.
     pub pixel_size: Option<(u32, u32)>,
+    /// Intrinsic logical dimensions (original raster size or SVG viewBox size) used to
+    /// size unscaled Markdown images to `min(intrinsic_width, column_width)` across HiDPI scales.
+    pub intrinsic_logical_size: Option<(u32, u32)>,
     /// Whether any decoded pixel carries alpha < 255, so opaque photos skip checkerboard chrome.
     pub has_transparency: bool,
 }
@@ -80,6 +83,7 @@ impl AssetValue {
             resident_bytes,
             render_image: None,
             pixel_size: None,
+            intrinsic_logical_size: None,
             has_transparency: false,
         })
     }
@@ -131,6 +135,7 @@ impl AssetValue {
             pixel.swap(0, 2);
         }
         value.pixel_size = Some(pixel_size);
+        value.intrinsic_logical_size = Some(pixel_size);
         value.has_transparency = has_transparency;
         value.render_image = Some(Arc::new(RenderImage::new(smallvec![Frame::new(decoded)])));
         Ok(value)
@@ -142,6 +147,10 @@ impl AssetValue {
 
     pub fn pixel_size(&self) -> Option<(u32, u32)> {
         self.pixel_size
+    }
+
+    pub fn intrinsic_logical_size(&self) -> Option<(u32, u32)> {
+        self.intrinsic_logical_size.or(self.pixel_size)
     }
 
     pub fn has_transparency(&self) -> bool {

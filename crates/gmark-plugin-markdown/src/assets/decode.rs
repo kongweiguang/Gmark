@@ -64,6 +64,7 @@ pub fn decode_local_image(
             limit: MAX_IMAGE_BYTES,
         });
     }
+    let original_size = (decoded.width(), decoded.height());
     let target_width = target_pixels.0.clamp(1, MAX_IMAGE_SIDE);
     let target_height = target_pixels.1.clamp(1, MAX_IMAGE_SIDE);
     let resized = if decoded.width() > target_width || decoded.height() > target_height {
@@ -79,7 +80,9 @@ pub fn decode_local_image(
     resized
         .write_to(&mut encoded, image::ImageFormat::Png)
         .map_err(|error| AssetError::Decode(error.to_string()))?;
-    AssetValue::from_png(Arc::<[u8]>::from(encoded.into_inner()))
+    let mut value = AssetValue::from_png(Arc::<[u8]>::from(encoded.into_inner()))?;
+    value.intrinsic_logical_size = Some(original_size);
+    Ok(value)
 }
 
 /// Decode a local SVG by rasterizing it with `resvg` into a bounded PNG
@@ -153,5 +156,11 @@ pub fn decode_local_svg(path: &Path, target_pixels: (u32, u32)) -> Result<AssetV
     raster
         .write_to(&mut encoded, image::ImageFormat::Png)
         .map_err(|error| AssetError::Decode(error.to_string()))?;
-    AssetValue::from_png(Arc::<[u8]>::from(encoded.into_inner()))
+    let mut value = AssetValue::from_png(Arc::<[u8]>::from(encoded.into_inner()))?;
+    // SVG 在 HiDPI 下可能以 1.5x/2x 光栅化，自然逻辑尺寸仍取 viewBox 尺寸而非光栅像素。
+    value.intrinsic_logical_size = Some((
+        svg_width.round().max(1.0) as u32,
+        svg_height.round().max(1.0) as u32,
+    ));
+    Ok(value)
 }

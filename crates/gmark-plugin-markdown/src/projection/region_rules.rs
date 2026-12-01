@@ -46,6 +46,7 @@ pub(crate) struct ListMarker {
     pub(crate) kind: BlockKind,
     pub(crate) ordered_start: Option<usize>,
     pub(crate) indent_columns: usize,
+    pub(crate) content_indent_columns: usize,
     pub(crate) text: String,
 }
 
@@ -270,11 +271,13 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
         && matches!(marker, '-' | '*' | '+')
     {
         let after_marker = &rest[marker.len_utf8()..];
-        let _separator_len = after_marker
+        let separator_len = after_marker
             .chars()
             .next()
             .filter(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)?;
+        let content_indent_columns =
+            display_columns(&line[..indent_bytes + marker.len_utf8() + separator_len]);
         let text = after_marker
             .strip_prefix(' ')
             .or_else(|| after_marker.strip_prefix('\t'))?;
@@ -291,15 +294,18 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
             kind,
             ordered_start: None,
             indent_columns,
+            content_indent_columns,
             text,
         });
     }
 
-    let (digit_len, _marker_len, text) = parse_ordered_list_marker(rest)?;
+    let (digit_len, marker_len, text) = parse_ordered_list_marker(rest)?;
+    let content_indent_columns = display_columns(&line[..indent_bytes + digit_len + marker_len]);
     Some(ListMarker {
         kind: BlockKind::NumberedListItem,
         ordered_start: Some(rest[..digit_len].parse().ok()?),
         indent_columns,
+        content_indent_columns,
         text: text.to_string(),
     })
 }

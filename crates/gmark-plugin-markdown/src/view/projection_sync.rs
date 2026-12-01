@@ -11,11 +11,10 @@ use gpui::{App, AppContext as _, Context, Entity, SharedString};
 
 use crate::blocks::{Block, BlockKind};
 use crate::find_replace::project_matches_to_lines;
-use crate::markdown::footnote::FootnoteRegistry;
 use crate::markdown::image::parse_image_reference_definitions;
 use crate::markdown::link::parse_link_reference_definitions;
 use crate::markdown::table::TableColumnLayout;
-use crate::projection::{PreparedBlockNode, PreparedSplitProjection};
+use crate::projection::{PreparedBlockNode, PreparedSplitProjection, ProjectionRegionKind};
 use crate::tree::VisibleBlock;
 use crate::view_state::{callout_view_key, heading_view_key, table_view_key};
 
@@ -43,9 +42,25 @@ impl MarkdownView {
         let revision = Revision::from_u64(self.document.revision());
 
         let mut roots = Vec::new();
-        for slot in next_projection.nodes.iter().flatten() {
-            for node in slot.iter() {
-                roots.push(materialize_prepared_node(node, read_only, revision, cx));
+        for (region, slot) in next_projection
+            .regions
+            .iter()
+            .zip(next_projection.nodes.iter())
+        {
+            if let Some(nodes) = slot {
+                for node in nodes.iter() {
+                    roots.push(materialize_prepared_node(node, read_only, revision, cx));
+                }
+            } else if region.kind != ProjectionRegionKind::Blank
+                && let Some(region_lines) = next_projection.lines.get(region.lines.clone())
+            {
+                // 兜底保护：任何非空区域都不允许静默丢弃正文。
+                let fallback = PreparedBlockNode::leaf(crate::blocks::BlockRecord::raw_markdown(
+                    region_lines.join("\n"),
+                ));
+                roots.push(materialize_prepared_node(
+                    &fallback, read_only, revision, cx,
+                ));
             }
         }
         if roots.is_empty() {
@@ -58,7 +73,8 @@ impl MarkdownView {
         }
 
         self.tree.replace_roots(roots, cx);
-        let footnote_registry = Arc::new(FootnoteRegistry::default());
+        let footnote_registry = super::footnote_sync::build_footnote_registry(&self.tree, cx);
+        self.footnote_registry = Arc::clone(&footnote_registry);
         for visible in self.tree.visible_blocks() {
             visible.entity.update(cx, |block, cx| {
                 block.set_read_only(read_only);
@@ -71,6 +87,38 @@ impl MarkdownView {
                     cx,
                 );
             });
+            if visible.entity.read(cx).kind() == BlockKind::Table
+                && let Some(runtime) = visible.entity.read(cx).table_runtime.clone()
+            {
+                for cell in runtime.header {
+                    cell.update(cx, |block, cx| {
+                        block.set_read_only(read_only);
+                        block.set_document_revision(revision);
+                        block.set_runtime_context_with_probe(
+                            base_dir.clone(),
+                            Arc::clone(&image_defs),
+                            Arc::clone(&link_defs),
+                            Arc::clone(&footnote_registry),
+                            cx,
+                        );
+                    });
+                }
+                for row in runtime.rows {
+                    for cell in row {
+                        cell.update(cx, |block, cx| {
+                            block.set_read_only(read_only);
+                            block.set_document_revision(revision);
+                            block.set_runtime_context_with_probe(
+                                base_dir.clone(),
+                                Arc::clone(&image_defs),
+                                Arc::clone(&link_defs),
+                                Arc::clone(&footnote_registry),
+                                cx,
+                            );
+                        });
+                    }
+                }
+            }
         }
 
         if self
@@ -231,6 +279,7 @@ impl MarkdownView {
             return;
         }
         self.tree.rebuild_metadata_and_snapshot(cx);
+        self.refresh_footnote_registry(cx);
         let serialized = self.tree.markdown_text(cx);
         if let Ok(Some((revision, _))) = self.document.commit_minimal_text_change(&serialized) {
             self.last_observed_revision = revision.0;

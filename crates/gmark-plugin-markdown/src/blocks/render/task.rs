@@ -105,6 +105,7 @@ impl Block {
                         effective_list_item_image_width(self, viewport_width, d);
                     if let Some(mut runtime) = self.image_runtime().cloned() {
                         let width_percent = self.current_image_width_percent();
+                        let explicit_width = self.has_explicit_image_width();
                         runtime.width_percent = width_percent;
                         let max_width =
                             Length::Definite(relative(f32::from(width_percent) / 100.0));
@@ -115,6 +116,7 @@ impl Block {
                                 runtime,
                                 ImageBoxLayout {
                                     max_width,
+                                    explicit_width,
                                     max_height: px(d.image_root_max_height),
                                     placeholder_height: px(d.image_root_placeholder_height),
                                     resize_basis_width,
