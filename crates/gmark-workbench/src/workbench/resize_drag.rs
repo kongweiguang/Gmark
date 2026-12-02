@@ -72,12 +72,13 @@ impl Workbench {
     /// 推算 `PaneTree` 主体内容容器的近似像素宽高（供拆分线拖拽按真实跨度折算比例）。
     pub(super) fn pane_tree_container_size(&self, window: &Window, status_bar_height: f32) -> (f32, f32) {
         let viewport = window.viewport_size();
-        let ws_width = if self.workspace_slot.sidebar_open().unwrap_or(false) {
+        let layout = self.responsive_layout(window);
+        let ws_width = if layout.workspace_sidebar.is_docked() {
             self.workspace_slot.sidebar_width().unwrap_or(0.0)
         } else {
             0.0
         };
-        let doc_width = if self.chrome_slot.document_sidebar_open().unwrap_or(false) {
+        let doc_width = if layout.document_sidebar.is_docked() {
             self.chrome_slot.document_sidebar_width().unwrap_or(0.0)
         } else {
             0.0

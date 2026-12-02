@@ -40,6 +40,21 @@ fn builtins_preserve_the_complete_ui_key_set() {
             .keys()
             .collect::<Vec<_>>()
     );
+    assert!(english.groups().contains_key("settings_tab"));
+    assert_eq!(
+        english.groups()["settings_tab"].keys().collect::<Vec<_>>(),
+        chinese.groups()["settings_tab"].keys().collect::<Vec<_>>()
+    );
+    assert_eq!(english.get("settings_tab.tab_title"), Some("Settings"));
+    assert_eq!(chinese.get("settings_tab.tab_title"), Some("设置"));
+    assert_eq!(
+        english.get("settings_tab.nav_appearance"),
+        Some("Appearance & Themes")
+    );
+    assert_eq!(
+        chinese.get("settings_tab.nav_appearance"),
+        Some("外观与主题")
+    );
 
     assert_eq!(english.get("menu_file"), Some("File"));
     assert_eq!(chinese.get("menu_file"), Some("文件"));

@@ -77,6 +77,8 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) status_picker_selected: Option<usize>,
     pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
     pub(super) resize_drag: Option<super::resize_drag::WorkbenchResizeDrag>,
+    pub(super) compact_drawer_dismissed_workspace: bool,
+    pub(super) compact_drawer_dismissed_document: bool,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -91,6 +93,8 @@ impl Default for WorkbenchModalAuxState {
             status_picker_selected: None,
             tab_scroll_handles: HashMap::new(),
             resize_drag: None,
+            compact_drawer_dismissed_workspace: false,
+            compact_drawer_dismissed_document: false,
         }
     }
 }

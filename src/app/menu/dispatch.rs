@@ -382,8 +382,8 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
             prompt_open_folder_in_window(window.window_id(), cx);
         }
     } else if action.as_any().is::<OpenPreferences>() {
-        if let Err(error) = open_preferences_window(cx) {
-            eprintln!("failed to open preferences: {error}");
+        if let Err(error) = open_settings_tab(cx) {
+            eprintln!("failed to open settings tab: {error}");
         }
     } else if let Some(action) = action.as_any().downcast_ref::<OpenRecentFile>() {
         open_recent_file(cx, PathBuf::from(&action.path));

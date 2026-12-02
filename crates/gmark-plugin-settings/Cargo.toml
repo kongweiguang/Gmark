@@ -1,0 +1,31 @@
+# @author kongweiguang
+
+[package]
+name = "gmark-plugin-settings"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+gmark-application = { path = "../gmark-application" }
+gmark-config = { path = "../gmark-config" }
+gmark-document-core = { path = "../gmark-document-core" }
+gmark-document-runtime = { path = "../gmark-document-runtime" }
+gmark-i18n = { path = "../gmark-i18n" }
+gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
+gmark-ui = { path = "../gmark-ui", default-features = false }
+gpui = { workspace = true }
+gpui_kit = { workspace = true }
+
+[dev-dependencies]
+gmark-workbench = { path = "../gmark-workbench" }
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

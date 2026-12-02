@@ -39,18 +39,48 @@ impl Render for Workbench {
         let wb = &theme.colors.workbench;
         let divider_color = wb.material(SurfaceKind::Solid, visual_prefs).border;
 
+        let layout = self.sync_and_resolve_layout(window);
         let chrome_snapshot = self.chrome_snapshot(cx);
         let workspace_snapshot = self.workspace_slot_snapshot(cx);
         let titlebar = self
             .chrome_slot
             .render_titlebar(&chrome_snapshot, window, cx);
-        let workspace_sidebar = self
-            .workspace_slot
-            .render_sidebar(&workspace_snapshot, window, cx);
-        let document_sidebar = self
-            .chrome_slot
-            .render_document_sidebar(&chrome_snapshot, window, cx)
-            .map(|el| self.wrap_document_sidebar_with_resize(el, cx));
+        let workspace_sidebar = if layout.workspace_sidebar != super::SidebarPresentation::Hidden {
+            self.workspace_slot
+                .render_sidebar(&workspace_snapshot, window, cx)
+        } else {
+            None
+        };
+        let document_sidebar = if layout.document_sidebar != super::SidebarPresentation::Hidden {
+            self.chrome_slot
+                .render_document_sidebar(&chrome_snapshot, window, cx)
+                .map(|el| {
+                    if layout.document_sidebar.is_docked() {
+                        self.wrap_document_sidebar_with_resize(el, cx)
+                    } else {
+                        el
+                    }
+                })
+        } else {
+            None
+        };
+        let (docked_workspace, drawer_workspace) = if layout.workspace_sidebar.is_drawer() {
+            (None, workspace_sidebar)
+        } else {
+            (workspace_sidebar, None)
+        };
+        let (docked_document, drawer_document) = if layout.document_sidebar.is_drawer() {
+            (None, document_sidebar)
+        } else {
+            (document_sidebar, None)
+        };
+        let drawer_layers = self.render_compact_drawer_layers(
+            drawer_workspace,
+            drawer_document,
+            &theme,
+            visual_prefs,
+            cx,
+        );
         let status_bar = self
             .chrome_slot
             .render_status_bar(&chrome_snapshot, window, cx);
@@ -190,18 +220,21 @@ impl Render for Workbench {
         root.when_some(titlebar, |this, element| this.child(element))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
                     .flex()
                     .overflow_hidden()
-                    .when_some(workspace_sidebar, |this, element| this.child(element))
+                    .when_some(docked_workspace, |this, element| this.child(element))
                     .child(
                         // 必须保持 Flex 容器而非默认的 Display::Block：Taffy 0.9.0 在 Block 容器
                         // 测宽阶段会对子节点执行 `RunMode::PerformLayout`（且 `known_dimensions.width = None`），
                         // 当正文自然宽度等于视口宽度时会命中 `final_layout_entry` 缓存并跳过终轮重排，
                         // 导致带 `w_full()` 的同级 Tab 栏被冻结在首轮固有宽度（~257px）。
                         div()
+                            .id("wb-pane-tree-container")
+                            .debug_selector(|| "wb-pane-tree-container".to_owned())
                             .flex_1()
                             .min_w(px(0.0))
                             .h_full()
@@ -210,7 +243,8 @@ impl Render for Workbench {
                             .overflow_hidden()
                             .child(pane_tree_element),
                     )
-                    .when_some(document_sidebar, |this, element| this.child(element)),
+                    .when_some(docked_document, |this, element| this.child(element))
+                    .children(drawer_layers),
             )
             .when_some(status_bar, |this, element| this.child(element))
             .when_some(resize_backdrop, |this, element| this.child(element))
@@ -413,12 +447,16 @@ impl Workbench {
             .flex_col()
             .overflow_hidden()
             .bg(wb.editor_surface)
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                let _ = weak_focus.update(cx, |this, cx| {
-                    if this.focused_pane_id() != pane_id {
-                        let _ = this.focus_pane(pane_id, window, cx);
-                    }
-                });
+            // 捕获阶段切换多窗格焦点，确保即使子级 SourceLine/TextInput 调用 `cx.stop_propagation()`，
+            // 点击非焦点窗格内任意文本或控件也能 100% 切换 `focused_pane_id`。
+            .capture_any_mouse_down(move |event, window, cx| {
+                if matches!(event.button, MouseButton::Left | MouseButton::Right) {
+                    let _ = weak_focus.update(cx, |this, cx| {
+                        if this.focused_pane_id() != pane_id {
+                            let _ = this.focus_pane(pane_id, window, cx);
+                        }
+                    });
+                }
             })
             .child(render_pane_tab_strip(
                 pane_id, leaf, is_focused, callbacks, cx,

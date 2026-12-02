@@ -13,6 +13,7 @@ mod close;
 mod close_exec;
 mod events;
 mod hooks;
+pub mod layout;
 mod modal_actions;
 mod modal_diagram_drop;
 mod render;
@@ -43,6 +44,9 @@ pub use gmark_plugin_sdk::ClosedTabRecord;
 pub use hooks::{
     ExportCommandHandler, ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest,
     ViewModeFallbackHandler,
+};
+pub use layout::{
+    ResponsiveWorkbenchLayout, SidebarPresentation, WORKBENCH_COMPACT_BREAKPOINT_PX, resolve_workbench_layout,
 };
 
 /// `Workbench` 向宿主窗口或集成测试发出的高层事件。

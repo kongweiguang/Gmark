@@ -27,23 +27,15 @@ fn dialog_dropdown_and_switch_respect_material_and_workbench_tokens() {
         "dialog_panel must resolve surface and shadow via workbench.material()"
     );
 
-    let controls_src = include_str!("../../src/app/preferences/window/controls.rs");
-    let dropdown_list_fn = controls_src
-        .split("fn dropdown_list(")
-        .nth(1)
-        .and_then(|rest| rest.split("\n    pub(").next())
-        .expect("dropdown_list should exist in preferences controls.rs");
+    let settings_widgets_src =
+        include_str!("../../crates/gmark-plugin-settings/src/widgets.rs");
     assert!(
-        !dropdown_list_fn.contains(".border_color(workbench.border_subtle)"),
-        "dropdown_list must resolve border via workbench.material()"
+        settings_widgets_src.contains("material("),
+        "settings tab widgets must resolve surface and borders via workbench.material()"
     );
     assert!(
-        dropdown_list_fn.contains("gmark_ui::controls::dropdown::dropdown_list"),
-        "dropdown_list must delegate to gmark_ui::controls::dropdown::dropdown_list"
-    );
-    assert!(
-        !controls_src.contains("c.dialog_"),
-        "preferences controls.rs must not read legacy c.dialog_* color tokens"
+        !settings_widgets_src.contains("c.dialog_"),
+        "settings tab widgets must not read legacy c.dialog_* color tokens"
     );
 
     let switch_src = include_str!("../../crates/gmark-ui/src/controls/switch.rs");

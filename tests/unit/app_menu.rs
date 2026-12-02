@@ -400,9 +400,9 @@ fn help_menu_contains_cli_and_about_on_macos() {
 }
 
 /// 回归验证 `OpenPreferences` 动作（经 `Ctrl+,` / `Ctrl+Alt+S` 键位与全局 `app_menu::init` 路由）
-/// 在真实 GPUI 应用中可打开偏好设置窗口。
+/// 在真实 GPUI 应用中直接在当前工作台打开/聚焦单实例 `Settings` 标签页，不再弹出独立旧窗口。
 #[gpui::test]
-fn open_preferences_action_and_ctrl_comma_shortcut_open_preferences_window(
+fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
     cx: &mut gpui::TestAppContext,
 ) {
     use std::collections::BTreeMap;
@@ -416,30 +416,28 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_preferences_window(
         crate::ui::actions::init_with_keybindings(cx, &BTreeMap::new());
         super::init(cx);
     });
-    let (_view, vcx) = cx.add_window_view(|_, cx| gmark_workbench::Workbench::new(cx));
+    let (wb, vcx) = cx.add_window_view(|_, cx| gmark_workbench::Workbench::new(cx));
     assert_eq!(vcx.update(|_, cx| cx.windows().len()), 1);
 
-    // 1. 直接触发 OpenPreferences 动作，应弹出偏好设置窗口。
+    // 1. 直接触发 OpenPreferences 动作，应在当前工作台打开单实例设置标签页且不新建窗口。
     vcx.update(|window, cx| window.dispatch_action(Box::new(OpenPreferences), cx));
     vcx.run_until_parked();
     assert_eq!(
         vcx.update(|_, cx| cx.windows().len()),
-        2,
-        "OpenPreferences action must open preferences window"
+        1,
+        "OpenPreferences must open an in-workbench settings tab instead of a popup window"
     );
-
-    // 2. 关闭偏好设置窗口后，通过平台快捷键（Windows/Linux: ctrl-,；macOS: cmd-,）再次触发打开。
-    vcx.update(|main_win, cx| {
-        let main_id = main_win.window_handle().window_id();
-        for win in cx.windows() {
-            if win.window_id() != main_id {
-                let _ = win.update(cx, |_, window, _| window.remove_window());
-            }
-        }
+    let first_tab_id = vcx.update(|_, cx| {
+        let item = wb
+            .read(cx)
+            .focused_item()
+            .expect("settings tab should be focused");
+        assert_eq!(item.format_id(), gmark_document_core::FormatId::SETTINGS);
+        assert_eq!(item.title(cx).as_ref(), "设置");
+        item.item_id()
     });
-    vcx.run_until_parked();
-    assert_eq!(vcx.update(|_, cx| cx.windows().len()), 1);
 
+    // 2. 通过平台快捷键（Windows/Linux: ctrl-,；macOS: cmd-,）再次触发应复用同一设置标签页。
     let key = if cfg!(target_os = "macos") {
         "cmd-,"
     } else {
@@ -447,9 +445,16 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_preferences_window(
     };
     vcx.simulate_keystrokes(key);
     vcx.run_until_parked();
-    assert_eq!(
-        vcx.update(|_, cx| cx.windows().len()),
-        2,
-        "shortcut '{key}' must route to OpenPreferences and open preferences window"
-    );
+    assert_eq!(vcx.update(|_, cx| cx.windows().len()), 1);
+    vcx.update(|_, cx| {
+        let item = wb
+            .read(cx)
+            .focused_item()
+            .expect("settings tab should stay focused");
+        assert_eq!(
+            item.item_id(),
+            first_tab_id,
+            "shortcut '{key}' must focus the existing singleton settings tab"
+        );
+    });
 }
