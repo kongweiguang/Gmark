@@ -14,8 +14,12 @@ use gmark_application::settings::{
     MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT, MIN_EDITOR_CONTENT_WIDTH,
     MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT, normalize_editor_content_width,
     normalize_editor_font_family, normalize_editor_font_size, normalize_editor_line_height_percent,
+    normalize_markdown_style_id,
 };
-use gmark_config::{AppPreferences, StatusBarPreferences};
+use gmark_config::{
+    AppPreferences, AttachmentDisplayMode, DEFAULT_MARKDOWN_STYLE_ID, ImageDisplayMode,
+    MediaDisplayPreferences, ResourceInsertBehavior, StatusBarPreferences,
+};
 use gmark_document::Revision;
 
 fn snapshot(
@@ -84,6 +88,41 @@ fn settings_normalizers_clamp_step_and_strip_control_chars() {
     let state = EditorSettingsState::from_preferences(&prefs);
     assert_eq!(state.editor_font_family, "FiraCode");
     assert_eq!(state.status_bar_preferences(), prefs.status_bar);
+}
+
+#[test]
+fn editor_settings_propagate_media_display_style_id_and_resource_insert_behavior() {
+    assert_eq!(normalize_markdown_style_id("   "), DEFAULT_MARKDOWN_STYLE_ID);
+    assert_eq!(normalize_markdown_style_id("  editorial\n\t "), "editorial");
+
+    let prefs = AppPreferences {
+        image_paste_behavior: ResourceInsertBehavior::CopyToAssetsFolder,
+        markdown_style_id: " compact ".to_owned(),
+        media_display: MediaDisplayPreferences {
+            image_mode: ImageDisplayMode::Card,
+            video_audio_mode: AttachmentDisplayMode::Link,
+            file_mode: AttachmentDisplayMode::Card,
+        },
+        ..AppPreferences::default()
+    };
+    let state = EditorSettingsState::from_preferences(&prefs);
+    assert_eq!(
+        state.image_paste_behavior,
+        ResourceInsertBehavior::CopyToAssetsFolder
+    );
+    assert_eq!(state.markdown_style_id, "compact");
+    assert_eq!(state.media_display, prefs.media_display);
+
+    let blank_style_prefs = AppPreferences {
+        markdown_style_id: "\n\t  ".to_owned(),
+        ..AppPreferences::default()
+    };
+    let fallback_state = EditorSettingsState::from_preferences(&blank_style_prefs);
+    assert_eq!(fallback_state.markdown_style_id, DEFAULT_MARKDOWN_STYLE_ID);
+    assert_eq!(
+        fallback_state.media_display,
+        MediaDisplayPreferences::default()
+    );
 }
 
 #[test]

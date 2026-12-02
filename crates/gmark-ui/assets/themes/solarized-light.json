@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "solarized-light",
+  "name": "Solarized Light",
+  "author": "GMark",
+  "appearance": "light",
+  "extends": "paper-light",
+  "colors": {
+    "workbench": {
+      "app_background": "#EEE8D5",
+      "editor_surface": "#FDF6E3",
+      "solid_surface": "#F5EFDC",
+      "navigation_surface": "#EEE8D5",
+      "elevated_surface": "#FFFDF5",
+      "text_primary": "#073642",
+      "text_secondary": "#586E75",
+      "text_tertiary": "#839496",
+      "accent": "#268BD2",
+      "accent_hover": "#1E74B3",
+      "accent_pressed": "#175E92",
+      "info": "#2AA198",
+      "border_subtle": "#DDD6C1CC",
+      "border_strong": "#93A1A1"
+    },
+    "editor": {
+      "background": "#FDF6E3",
+      "source_mode_block_bg": "#F5EFDC",
+      "active_line_bg": "#EEE8D5AA",
+      "text_default": "#073642",
+      "text_link": "#268BD2",
+      "cursor": "#073642",
+      "selection": "#268BD233"
+    },
+    "markdown": {
+      "text_h1": "#073642",
+      "text_h2": "#073642",
+      "border_h1": "#DDD6C1",
+      "border_h2": "#E6DFCB",
+      "text_quote": "#586E75",
+      "border_quote": "#93A1A1"
+    },
+    "syntax": {
+      "code_bg": "#F5EFDC",
+      "code_text": "#073642",
+      "inline_code_bg": "#EEE8D5",
+      "inline_code_text": "#CB4B16",
+      "code_syntax_comment": "#93A1A1",
+      "code_syntax_keyword": "#859900",
+      "code_syntax_string": "#2AA198",
+      "code_syntax_number": "#D33682",
+      "code_syntax_type": "#B58900",
+      "code_syntax_function": "#268BD2"
+    },
+    "chrome": {
+      "status_bar_background": "#EEE8D5",
+      "chrome_background": "#EEE8D5",
+      "chrome_hover": "#E4DDC8",
+      "sidebar_background": "#F3ECD9",
+      "tab_strip_background": "#E9E2CE",
+      "tab_active_background": "#FDF6E3"
+    }
+  }
+}

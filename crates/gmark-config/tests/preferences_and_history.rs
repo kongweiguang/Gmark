@@ -8,12 +8,14 @@ use std::{
 
 use anyhow::Result;
 use gmark_config::{
-    AccessibilityOverride, AppDirs, AppPreferences, AutoSavePreference, DocumentLoadingPreferences,
-    ResourceInsertBehavior, StartupOpenPreference, StatusBarButton, StatusBarPreferences,
-    SystemVisualPreferences, ThemeAppearance, ThemePalette, VisualAccessibilityPreferences,
-    load_or_create_app_preferences_with_dirs, load_or_create_installation_id_with_dirs,
-    read_app_preferences_with_dirs, read_recent_files_with_dirs, record_recent_file_with_dirs,
-    remove_recent_file_with_dirs, save_app_preferences_with_dirs,
+    AccessibilityOverride, AppDirs, AppPreferences, AttachmentDisplayMode, AutoSavePreference,
+    DEFAULT_MARKDOWN_STYLE_ID, DocumentLoadingPreferences, ImageDisplayMode,
+    MediaDisplayPreferences, ResourceInsertBehavior, StartupOpenPreference, StatusBarButton,
+    StatusBarPreferences, SystemVisualPreferences, ThemeAppearance, ThemePalette, ThemePreferences,
+    VisualAccessibilityPreferences, load_or_create_app_preferences_with_dirs,
+    load_or_create_installation_id_with_dirs, read_app_preferences_with_dirs,
+    read_recent_files_with_dirs, record_recent_file_with_dirs, remove_recent_file_with_dirs,
+    save_app_preferences_with_dirs,
 };
 use tempfile::TempDir;
 
@@ -27,6 +29,8 @@ fn temporary_dirs() -> Result<(TempDir, AppDirs)> {
 fn config_paths_preserve_the_existing_contract() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
     assert_eq!(dirs.languages_dir(), dirs.config_root().join("languages"));
+    assert_eq!(dirs.themes_dir(), dirs.config_root().join("themes"));
+    assert_eq!(dirs.styles_dir(), dirs.config_root().join("styles"));
     assert_eq!(dirs.history_file(), dirs.state_root().join(".history"));
     assert_eq!(
         dirs.app_config_file(),
@@ -58,6 +62,8 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         default_language_id: "zh-CN".into(),
         theme_appearance: ThemeAppearance::Dark,
         theme_palette: ThemePalette::Obsidian,
+        custom_theme_id: Some("nord-dark".into()),
+        markdown_style_id: "editorial".into(),
         visual_accessibility: VisualAccessibilityPreferences {
             reduced_motion: AccessibilityOverride::Enabled,
             reduced_transparency: AccessibilityOverride::Disabled,
@@ -66,6 +72,11 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         show_table_headers: false,
         show_hidden_files: true,
         image_paste_behavior: ResourceInsertBehavior::CopyToNamedAssetsFolder,
+        media_display: MediaDisplayPreferences {
+            image_mode: ImageDisplayMode::Card,
+            video_audio_mode: AttachmentDisplayMode::Link,
+            file_mode: AttachmentDisplayMode::Card,
+        },
         auto_save: AutoSavePreference::AfterDelay,
         spell_check: false,
         auto_pair_brackets: false,
@@ -107,6 +118,80 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     assert!(toml.contains("[documents.loading]"));
     assert!(toml.contains("[accessibility]"));
     assert!(toml.contains("reduced_motion = \"enabled\""));
+    assert!(toml.contains("custom_theme_id = \"nord-dark\""));
+    assert!(toml.contains("markdown_style_id = \"editorial\""));
+    assert!(toml.contains("[media_display]"));
+    assert!(toml.contains("image_mode = \"card\""));
+    assert!(toml.contains("video_audio_mode = \"link\""));
+    assert!(toml.contains("file_mode = \"card\""));
+    Ok(())
+}
+
+#[test]
+fn media_display_and_open_theme_preferences_preserve_backward_compatibility() -> Result<()> {
+    let (_temporary, dirs) = temporary_dirs()?;
+    fs::create_dir_all(dirs.config_root())?;
+    // 旧版配置缺少 custom_theme_id、markdown_style_id 与 [media_display] 时安全回退默认值。
+    fs::write(
+        dirs.app_config_file(),
+        r#"
+[theme]
+appearance = "light"
+palette = "claude"
+"#,
+    )?;
+    let legacy = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(legacy.theme_appearance, ThemeAppearance::Light);
+    assert_eq!(legacy.theme_palette, ThemePalette::Claude);
+    assert_eq!(legacy.custom_theme_id, None);
+    assert_eq!(legacy.markdown_style_id, DEFAULT_MARKDOWN_STYLE_ID);
+    assert_eq!(legacy.effective_theme_id(), "claude");
+    assert_eq!(
+        legacy.media_display,
+        MediaDisplayPreferences {
+            image_mode: ImageDisplayMode::Inline,
+            video_audio_mode: AttachmentDisplayMode::Card,
+            file_mode: AttachmentDisplayMode::Link,
+        }
+    );
+
+    // 校验 ThemePreferences::effective_theme_id 优先使用非空 custom_theme_id。
+    let mut theme_prefs = ThemePreferences {
+        appearance: ThemeAppearance::Dark,
+        palette: ThemePalette::Fleet,
+        custom_theme_id: Some("  my-custom-theme  ".into()),
+        markdown_style_id: "compact".into(),
+    };
+    assert_eq!(theme_prefs.effective_theme_id(), "my-custom-theme");
+    theme_prefs.custom_theme_id = Some("   ".into());
+    assert_eq!(theme_prefs.effective_theme_id(), "fleet");
+
+    // 校验 [media_display] 字段非法值独立回退，不连带破坏同节合法字段。
+    fs::write(
+        dirs.app_config_file(),
+        r#"
+[theme]
+appearance = "dark"
+palette = "paper"
+custom_theme_id = "  solarized-dark  "
+markdown_style_id = "   "
+
+[media_display]
+image_mode = "link"
+video_audio_mode = "invalid_mode"
+file_mode = "card"
+"#,
+    )?;
+    let partial = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(partial.custom_theme_id.as_deref(), Some("solarized-dark"));
+    assert_eq!(partial.effective_theme_id(), "solarized-dark");
+    assert_eq!(partial.markdown_style_id, DEFAULT_MARKDOWN_STYLE_ID);
+    assert_eq!(partial.media_display.image_mode, ImageDisplayMode::Link);
+    assert_eq!(
+        partial.media_display.video_audio_mode,
+        AttachmentDisplayMode::Card
+    );
+    assert_eq!(partial.media_display.file_mode, AttachmentDisplayMode::Card);
     Ok(())
 }
 

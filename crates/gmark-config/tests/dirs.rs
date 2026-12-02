@@ -28,6 +28,8 @@ fn ui_check_root_maps_each_artifact_to_its_own_root_without_creating() -> Result
     assert_eq!(dirs.runtime_root(), root.join("runtime"));
     assert_eq!(dirs.config_toml_file(), root.join("config/config.toml"));
     assert_eq!(dirs.languages_dir(), root.join("config/languages"));
+    assert_eq!(dirs.themes_dir(), root.join("config/themes"));
+    assert_eq!(dirs.styles_dir(), root.join("config/styles"));
     assert_eq!(dirs.history_file(), root.join("state/.history"));
     assert_eq!(
         dirs.workspace_session_file(),
