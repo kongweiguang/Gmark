@@ -9,18 +9,18 @@ use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
 use pulldown_cmark::{Event, Options, Parser, html};
 
-use crate::ExportTheme;
 use crate::markup::{
     is_closing_fence, is_root_comment_start, opening_fence, rewrite_local_image_event,
     rewrite_scaled_standalone_images, rewrite_unsafe_html_blocks,
 };
 use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_mermaid_blocks};
-use crate::resources::rewrite_standalone_resource_cards;
+use crate::resources::rewrite_standalone_media_blocks;
 use crate::theme::{chromium_pdf_theme_css, theme_css};
+use crate::{ExportMediaMode, ExportOptions, ExportTheme};
 
 /// Builds a standalone browser HTML document.
 pub fn render_html(markdown: &str, theme: &ExportTheme, title: &str) -> String {
-    render_html_with_base_dir(markdown, theme, title, None)
+    render_html_with_options(markdown, theme, title, None, &ExportOptions::default())
 }
 
 /// Builds browser HTML while resolving local image paths relative to the source document.
@@ -30,7 +30,18 @@ pub fn render_html_with_base_dir(
     title: &str,
     base_dir: Option<&Path>,
 ) -> String {
-    render_html_document(markdown, theme, title, base_dir, &theme_css(theme))
+    render_html_with_options(markdown, theme, title, base_dir, &ExportOptions::default())
+}
+
+/// Builds browser HTML with explicit export presentation options for media and file links.
+pub fn render_html_with_options(
+    markdown: &str,
+    theme: &ExportTheme,
+    title: &str,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+) -> String {
+    render_html_document(markdown, theme, title, base_dir, &theme_css(theme), options)
 }
 
 /// Builds only the safe rendered body used by rich clipboard adapters.
@@ -43,7 +54,17 @@ pub fn render_html_fragment_with_base_dir(
     theme: &ExportTheme,
     base_dir: Option<&Path>,
 ) -> String {
-    render_browser_html_body(markdown, theme, base_dir)
+    render_html_fragment_with_options(markdown, theme, base_dir, &ExportOptions::default())
+}
+
+/// Builds only the safe rendered body using explicit export presentation options.
+pub fn render_html_fragment_with_options(
+    markdown: &str,
+    theme: &ExportTheme,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+) -> String {
+    render_browser_html_body(markdown, theme, base_dir, options)
 }
 
 /// Builds HTML tailored to Chromium's print-to-PDF pipeline.
@@ -53,12 +74,30 @@ pub fn render_chromium_pdf_html_with_base_dir(
     title: &str,
     base_dir: Option<&Path>,
 ) -> String {
+    render_chromium_pdf_html_with_options(
+        markdown,
+        theme,
+        title,
+        base_dir,
+        &ExportOptions::default(),
+    )
+}
+
+/// Builds Chromium print-to-PDF HTML with explicit export presentation options.
+pub fn render_chromium_pdf_html_with_options(
+    markdown: &str,
+    theme: &ExportTheme,
+    title: &str,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+) -> String {
     render_html_document(
         markdown,
         theme,
         title,
         base_dir,
         &chromium_pdf_theme_css(theme),
+        options,
     )
 }
 
@@ -75,6 +114,7 @@ fn render_html_document(
     title: &str,
     base_dir: Option<&Path>,
     css: &str,
+    options: &ExportOptions,
 ) -> String {
     let language = if contains_tibetan_text(markdown) || contains_tibetan_text(title) {
         "bo"
@@ -99,7 +139,7 @@ fn render_html_document(
     } else {
         "en"
     };
-    let body = render_browser_html_body(markdown, theme, base_dir);
+    let body = render_browser_html_body(markdown, theme, base_dir, options);
     format!(
         "<!doctype html>\n<html lang=\"{language}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main class=\"vlt-document\">\n{body}</main>\n</body>\n</html>\n",
         escape_html(title)
@@ -110,12 +150,19 @@ fn render_browser_html_body(
     markdown: &str,
     theme: &ExportTheme,
     base_dir: Option<&Path>,
+    options: &ExportOptions,
 ) -> String {
     let rewritten = rewrite_unsafe_html_blocks(markdown, base_dir, markdown_options());
-    let rewritten = rewrite_standalone_resource_cards(&rewritten, base_dir);
-    let rewritten = rewrite_scaled_standalone_images(&rewritten);
+    let rewritten = if options.media_display.image == ExportMediaMode::Inline {
+        rewrite_scaled_standalone_images(&rewritten)
+    } else {
+        rewritten
+    };
     let rewritten = rewrite_visible_comment_blocks(&rewritten);
     let rewritten = rewrite_unsafe_html_blocks(&rewritten, base_dir, markdown_options());
+    // Rewrite standalone media/file links after raw HTML sanitization so GMark-owned
+    // `<video>`/`<audio>` figures pass through intact while user-authored media tags stay blocked.
+    let rewritten = rewrite_standalone_media_blocks(&rewritten, base_dir, &options.media_display);
     let rewritten = rewrite_display_math_blocks(&rewritten, theme);
     let rewritten = rewrite_inline_math(&rewritten, theme);
     let rewritten = rewrite_mermaid_blocks(&rewritten, theme);

@@ -41,7 +41,8 @@ fn copies_without_overwriting_and_returns_relative_target() {
     )
     .expect("resource should copy");
     assert!(first.1.created);
-    assert!(first.0.contains("./assets/outside.txt"));
+    assert_eq!(first.0, "[Attachment](./assets/outside.txt)");
+    assert!(!first.0.contains("gmark:resource"));
     assert!(first.1.path.is_file());
 }
 
@@ -191,15 +192,19 @@ fn existing_target_is_never_overwritten_and_cleanup_removes_only_new_copy() {
 }
 
 #[test]
-fn images_stay_images_and_video_detection_is_case_insensitive() {
+fn images_and_media_links_emit_pure_standard_commonmark_without_proprietary_markers() {
     let root = temp_root();
     let document = root.path().join("note.md");
     let image = root.path().join("示例 image.PNG");
     let tiff = root.path().join("scan.TIFF");
     let video = root.path().join("Demo.MP4");
+    let audio = root.path().join("Voice.MP3");
+    let pdf = root.path().join("Spec (final).pdf");
     fs::write(&image, b"image").expect("image fixture should exist");
     fs::write(&tiff, b"tiff").expect("tiff fixture should exist");
     fs::write(&video, b"video").expect("video fixture should exist");
+    fs::write(&audio, b"audio").expect("audio fixture should exist");
+    fs::write(&pdf, b"pdf").expect("pdf fixture should exist");
 
     let (image_markdown, _) = resource_markdown_for_path(
         "",
@@ -210,6 +215,8 @@ fn images_stay_images_and_video_detection_is_case_insensitive() {
     )
     .expect("image insertion should succeed");
     assert_eq!(image_markdown, "![示例 image.PNG](<./示例 image.PNG>)");
+    assert!(!image_markdown.contains("{width="));
+    assert!(!image_markdown.contains("gmark:resource"));
 
     let (tiff_markdown, _) = resource_markdown_for_path(
         "",
@@ -226,11 +233,33 @@ fn images_stay_images_and_video_detection_is_case_insensitive() {
         &video,
         Some(&document),
         ResourceInsertBehavior::None,
-        None,
+        Some(ResourceKind::Video),
     )
     .expect("video insertion should succeed");
-    assert!(video_markdown.starts_with("[Demo.MP4]("));
-    assert!(video_markdown.contains("\"gmark:resource;type=video\""));
+    assert_eq!(video_markdown, "[Demo.MP4](./Demo.MP4)");
+    assert!(!video_markdown.contains("gmark:resource"));
+
+    let (audio_markdown, _) = resource_markdown_for_path(
+        "录音",
+        &audio,
+        Some(&document),
+        ResourceInsertBehavior::None,
+        None,
+    )
+    .expect("audio insertion should succeed");
+    assert_eq!(audio_markdown, "[录音](./Voice.MP3)");
+    assert!(!audio_markdown.contains("gmark:resource"));
+
+    let (pdf_markdown, _) = resource_markdown_for_path(
+        "规格书",
+        &pdf,
+        Some(&document),
+        ResourceInsertBehavior::None,
+        Some(ResourceKind::File),
+    )
+    .expect("pdf insertion should succeed");
+    assert_eq!(pdf_markdown, "[规格书](<./Spec (final).pdf>)");
+    assert!(!pdf_markdown.contains("gmark:resource"));
 }
 
 #[test]
