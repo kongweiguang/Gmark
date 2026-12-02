@@ -176,7 +176,7 @@ impl Block {
             return;
         }
         if self.is_table_cell() {
-            cx.emit(BlockEvent::RequestTableCellMoveHorizontal { delta: 1 });
+            cx.emit(BlockEvent::RequestTableTabAdvance);
             return;
         }
         if self.can_adjust_list_nesting() {
@@ -221,23 +221,57 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.math_edit_session.is_some() || self.kind() == BlockKind::MathBlock {
+        if self.math_edit_session.is_some()
+            || self.math_edit_inline_range.is_some()
+            || self.kind() == BlockKind::MathBlock
+        {
             let modifiers = event.keystroke.modifiers;
             if event.keystroke.key == "enter"
                 && (modifiers.platform || modifiers.control)
                 && !modifiers.alt
             {
-                self.finish_math_edit(cx);
+                self.exit_math_edit(window, cx);
                 cx.stop_propagation();
                 return;
             }
             if event.keystroke.key == "escape" {
-                self.finish_math_edit(cx);
+                self.exit_math_edit(window, cx);
                 cx.stop_propagation();
                 return;
             }
         }
-        if event.keystroke.key == "escape" && self.cancel_image_selection(cx) {
+        if event.keystroke.key == "escape" {
+            if crate::blocks::dismiss_all_transient_block_menus(cx) {
+                cx.refresh_windows();
+                cx.stop_propagation();
+                return;
+            }
+            if self.cancel_image_selection(cx) {
+                cx.stop_propagation();
+                return;
+            }
+        }
+        // 表格单元格内 Shift+Enter 插入软换行 `<br>`。
+        if self.is_table_cell()
+            && !self.is_read_only()
+            && event.keystroke.key == "enter"
+            && event.keystroke.modifiers.shift
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.platform
+            && !event.keystroke.modifiers.alt
+        {
+            self.replace_text_in_range(None, "<br>", window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        // 任务列表项支持 Ctrl/Cmd+Enter 快捷切换勾选状态。
+        if self.kind().is_task_list_item()
+            && !self.is_read_only()
+            && event.keystroke.key == "enter"
+            && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
+            && !event.keystroke.modifiers.alt
+        {
+            cx.emit(BlockEvent::ToggleTaskChecked);
             cx.stop_propagation();
             return;
         }

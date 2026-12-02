@@ -26,7 +26,7 @@ impl Block {
             .w_full()
             .flex()
             .flex_row()
-            .items_center()
+            .items_start()
             .gap(px(d.list_marker_gap))
             .text_size(px(typo.code_size))
             .line_height(rems(typo.text_line_height))

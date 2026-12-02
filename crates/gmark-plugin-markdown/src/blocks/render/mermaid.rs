@@ -5,9 +5,9 @@
 use super::super::MermaidViewMode;
 use super::*;
 
-const MERMAID_FRAME_RADIUS: f32 = 14.0;
-const MERMAID_HEADER_HEIGHT: f32 = 44.0;
-const MERMAID_CONTROL_HEIGHT: f32 = 28.0;
+const MERMAID_FRAME_RADIUS: f32 = 8.0;
+const MERMAID_HEADER_HEIGHT: f32 = 36.0;
+const MERMAID_CONTROL_HEIGHT: f32 = 24.0;
 const MERMAID_TITLE_BREAKPOINT: f32 = 420.0;
 const MERMAID_SOURCE_ICON: &str = "icon/ui/code.svg";
 const MERMAID_PREVIEW_ICON: &str = "icon/ui/preview.svg";
@@ -268,7 +268,7 @@ impl Block {
             .debug_selector(|| "mermaid-toolbar-actions".to_owned())
             .absolute()
             .right(px(8.0))
-            .top(px(8.0))
+            .top(px(6.0))
             .flex()
             .items_center()
             .gap(px(2.0))

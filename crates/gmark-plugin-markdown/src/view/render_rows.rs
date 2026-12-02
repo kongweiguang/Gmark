@@ -458,6 +458,28 @@ fn wrap_entity_row(entity: Entity<Block>, top_gap: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// 计算连续同组引用块的首尾边界 `(is_first, is_last)`，供 `wrap_with_quote_guides` 精确施加圆角。
+pub(super) fn compute_quote_group_edges(
+    visible_blocks: &[VisibleBlock],
+    cx: &App,
+) -> HashMap<Uuid, (bool, bool)> {
+    let anchors: Vec<(Uuid, Option<Uuid>)> = visible_blocks
+        .iter()
+        .map(|visible| {
+            let block = visible.entity.read(cx);
+            (block.record.id, block.visible_quote_group_anchor)
+        })
+        .collect();
+    let mut edges = HashMap::new();
+    for (idx, (id, anchor)) in anchors.iter().enumerate() {
+        let Some(anchor) = anchor else { continue };
+        let is_first = idx == 0 || anchors[idx - 1].1 != Some(*anchor);
+        let is_last = idx + 1 == anchors.len() || anchors[idx + 1].1 != Some(*anchor);
+        edges.insert(*id, (is_first, is_last));
+    }
+    edges
+}
+
 fn wrap_top_level_row(
     entity: Entity<Block>,
     top_gap: f32,

@@ -3,7 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use super::math_visual::render_math_editing_svg_content;
+use super::math_visual::{render_math_editing_svg_content, scaled_display_math_font_size};
 use super::*;
 use crate::blocks::MathPalettePage;
 
@@ -14,26 +14,26 @@ fn preview_key(source: &str, parameters: impl Hash) -> u64 {
     hasher.finish()
 }
 
-fn math_palette_panel_height(page: MathPalettePage, structured: bool) -> f32 {
-    if !structured {
-        return 66.0;
-    }
-    match page {
-        MathPalettePage::Symbols => 382.0,
-        MathPalettePage::Structures => 178.0,
-    }
-}
-
-pub(super) const MATH_PALETTE_WIDTH: f32 = 200.0;
-pub(super) const MATH_PALETTE_GAP: f32 = 6.0;
+pub(super) const MATH_PALETTE_WIDTH: f32 = 440.0;
+pub(super) const MATH_PALETTE_GAP: f32 = 8.0;
 pub(super) const MATH_PALETTE_VIEWPORT_INSET: f32 = 8.0;
 pub(super) const MATH_FORMULA_ANCHOR_HEIGHT: f32 = 56.0;
-pub(super) const MATH_PALETTE_CONTROL_RADIUS: f32 = 8.0;
+pub(super) const MATH_PALETTE_CONTROL_RADIUS: f32 = 6.0;
+
+fn effective_math_palette_width(viewport: Size<Pixels>) -> f32 {
+    let viewport_width = f32::from(viewport.width).max(240.0);
+    MATH_PALETTE_WIDTH.min((viewport_width - 2.0 * MATH_PALETTE_VIEWPORT_INSET).max(240.0))
+}
+
+fn math_palette_panel_height(is_inline: bool) -> f32 {
+    // 4 分类 Tab 固定 2 行符号网格，切换 Tab 高度严格恒定零跳动；行内浮层额外包含放大版 2D 舞台。
+    if is_inline { 296.0 } else { 212.0 }
+}
 
 /// Keeps the formula palette in the same floating-surface radius range as other transient
 /// editor actions while allowing a theme's larger dialog radius to remain bounded.
 pub fn math_palette_radius(dialog_radius: f32) -> f32 {
-    dialog_radius.clamp(14.0, 18.0)
+    dialog_radius.clamp(10.0, 14.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,24 +47,23 @@ pub fn math_palette_placement(
     bounds: Bounds<Pixels>,
     pointer_anchor_y: Option<Pixels>,
     viewport: Size<Pixels>,
-    page: MathPalettePage,
+    _page: MathPalettePage,
     drag_offset: Point<Pixels>,
 ) -> MathPalettePlacement {
-    math_palette_placement_for_mode(bounds, pointer_anchor_y, viewport, page, true, drag_offset)
+    math_palette_placement_for_mode(bounds, pointer_anchor_y, viewport, false, drag_offset)
 }
 
 fn math_palette_placement_for_mode(
     bounds: Bounds<Pixels>,
     pointer_anchor_y: Option<Pixels>,
     viewport: Size<Pixels>,
-    page: MathPalettePage,
-    structured: bool,
+    is_inline: bool,
     drag_offset: Point<Pixels>,
 ) -> MathPalettePlacement {
     let viewport_width = f32::from(viewport.width);
     let viewport_height = f32::from(viewport.height);
-    let panel_height = math_palette_panel_height(page, structured);
-    let stable_height = math_palette_panel_height(MathPalettePage::Symbols, structured);
+    let panel_width = effective_math_palette_width(viewport);
+    let panel_height = math_palette_panel_height(is_inline);
     let anchor_top = pointer_anchor_y
         .map(f32::from)
         .map(|anchor| anchor - MATH_FORMULA_ANCHOR_HEIGHT / 2.0)
@@ -75,13 +74,11 @@ fn math_palette_placement_for_mode(
         .unwrap_or_else(|| f32::from(bounds.bottom()));
     let available_below = viewport_height - anchor_bottom - MATH_PALETTE_GAP;
     let available_above = anchor_top - MATH_PALETTE_GAP;
-    // Use the taller symbols page for the side decision so switching to the
-    // compact structures page never makes the palette jump across the formula.
-    let above = available_below < stable_height && available_above > available_below;
+    let above = available_below < panel_height && available_above > available_below;
     let unclamped_left = f32::from(bounds.left())
-        + (f32::from(bounds.size.width) - MATH_PALETTE_WIDTH) / 2.0
+        + (f32::from(bounds.size.width) - panel_width) / 2.0
         + f32::from(drag_offset.x);
-    let max_left = (viewport_width - MATH_PALETTE_WIDTH - MATH_PALETTE_VIEWPORT_INSET)
+    let max_left = (viewport_width - panel_width - MATH_PALETTE_VIEWPORT_INSET)
         .max(MATH_PALETTE_VIEWPORT_INSET);
     let left = unclamped_left.clamp(MATH_PALETTE_VIEWPORT_INSET, max_left);
     let unclamped_top = if above {
@@ -124,11 +121,12 @@ impl Block {
     ) -> AnyElement {
         let preview = self.render_math_content(theme, cx);
         let math_focus = self.math_structure_focus_handle.clone();
+        let wb = &theme.colors.workbench;
         if let Some(session) = self.math_edit_session.as_ref() {
             let projection =
                 gmark_math_edit::MathVisualProjection::from_document(session.document());
             if let Some(caret) = projection.caret_rect(session.editor().cursor()) {
-                let font_size = display_math_font_size(theme.typography.text_size);
+                let font_size = scaled_display_math_font_size(theme);
                 let padding = (font_size * 0.35).max(4.0);
                 let viewport_width = f32::from(self.math_visual_scroll_handle.bounds().size.width);
                 let maximum = f32::from(self.math_visual_scroll_handle.max_offset().x);
@@ -151,6 +149,13 @@ impl Block {
             .debug_selector(|| "math-visual-editor-surface".to_owned())
             .w_full()
             .min_w(px(0.0))
+            .min_h(px(64.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(theme.markdown_style.blocks.math_block_radius.max(8.0)))
+            .border(px(1.5))
+            .border_color(wb.accent.opacity(0.45))
+            .bg(wb.elevated_surface.opacity(0.6))
             .overflow_x_scroll()
             .track_scroll(&scroll_handle)
             .tab_index(0)
@@ -179,9 +184,10 @@ impl Block {
             .key_context(BLOCK_EDITOR_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_exit_code_block))
+            .on_action(cx.listener(Self::on_math_dismiss))
             .relative();
         root.child(surface)
-            .child(self.render_math_palette_overlay(theme, viewport, cx))
+            .child(self.render_math_palette_overlay(theme, viewport, None, cx))
             .into_any_element()
     }
 
@@ -189,42 +195,47 @@ impl Block {
         &self,
         theme: &Theme,
         viewport: Size<Pixels>,
+        inline_stage: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let is_inline = inline_stage.is_some();
         let bounds = self
             .last_bounds
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), viewport));
-        let structured = self.math_edit_session.is_some();
+        let panel_width = effective_math_palette_width(viewport);
         let placement = math_palette_placement_for_mode(
             bounds,
             self.math_palette_anchor_y,
             viewport,
-            self.math_palette_page,
-            structured,
+            is_inline,
             point(px(0.0), px(0.0)),
         );
         let dragged_placement = math_palette_placement_for_mode(
             bounds,
             self.math_palette_anchor_y,
             viewport,
-            self.math_palette_page,
-            structured,
+            is_inline,
             self.math_palette_offset,
         );
         let base_left =
-            f32::from(bounds.left()) + (f32::from(bounds.size.width) - MATH_PALETTE_WIDTH) / 2.0;
+            f32::from(bounds.left()) + (f32::from(bounds.size.width) - panel_width) / 2.0;
         let effective_offset = point(
             px(dragged_placement.left - base_left),
             self.math_palette_offset.y,
         );
-        let toolbar = self.render_math_structure_toolbar(theme, effective_offset, cx);
-        let panel_height = math_palette_panel_height(self.math_palette_page, structured);
+        let toolbar = self.render_math_structure_toolbar(
+            theme,
+            panel_width,
+            effective_offset,
+            inline_stage,
+            cx,
+        );
+        let panel_height = math_palette_panel_height(is_inline);
         let panel = div()
             .id("math-palette-overlay")
             .absolute()
             .left_0()
-            .w(px(MATH_PALETTE_WIDTH))
-            .h(px(panel_height))
+            .w(px(panel_width))
             .occlude()
             .when(placement.above, |panel| panel.bottom(px(MATH_PALETTE_GAP)))
             .when(!placement.above, |panel| panel.top(px(MATH_PALETTE_GAP)))
@@ -232,8 +243,8 @@ impl Block {
         let hit_container = div()
             .absolute()
             .left(relative(0.5))
-            .ml(px(-MATH_PALETTE_WIDTH / 2.0))
-            .w(px(MATH_PALETTE_WIDTH))
+            .ml(px(-panel_width / 2.0))
+            .w(px(panel_width))
             .h(px(panel_height + MATH_PALETTE_GAP))
             .when(placement.above, |container| container.bottom(relative(1.0)))
             .when(!placement.above, |container| container.top(relative(1.0)))
@@ -242,6 +253,7 @@ impl Block {
     }
 
     /// Renders structured IME candidates from a disposable session so preview never mutates source.
+    /// Keeps the last successful SVG rendered during the 32ms debounce window to avoid flicker.
     pub(super) fn render_math_content(
         &mut self,
         theme: &Theme,
@@ -258,19 +270,9 @@ impl Block {
             .and_then(|preview| self.math_ime_marked_selection(preview));
         let raw = visible_session
             .map(crate::math_edit::MathEditSession::visual_preview_raw)
-            .unwrap_or_else(|| {
-                self.record
-                    .raw_fallback
-                    .as_deref()
-                    .unwrap_or_else(|| self.display_text())
-                    .to_owned()
-            });
+            .unwrap_or_else(|| self.current_math_raw());
         let text_color = c.text_default;
-        let ms_blocks = &theme.markdown_style.blocks;
-        let font_size = crate::render::latex::display_math_font_size_scaled(
-            theme.markdown_style.typography.text_size,
-            ms_blocks.math_font_scale,
-        );
+        let font_size = scaled_display_math_font_size(theme);
         let editing_geometry = visible_session.map(|session| {
             (
                 gmark_math_edit::MathVisualProjection::from_document(session.document()),
@@ -286,7 +288,7 @@ impl Block {
             self.math_preview_task = Some(cx.spawn(
                 async move |this: WeakEntity<Block>, cx: &mut AsyncApp| {
                     cx.background_executor()
-                        .timer(Duration::from_millis(100))
+                        .timer(Duration::from_millis(32))
                         .await;
                     let result = cx
                         .background_spawn(async move {
@@ -316,6 +318,7 @@ impl Block {
             ));
         }
 
+        let weak = cx.entity().downgrade();
         match (
             self.last_successful_math_render.as_ref(),
             self.math_render_error.as_ref(),
@@ -330,6 +333,7 @@ impl Block {
                         cursor,
                         selection,
                         ime_marked_selection.as_ref(),
+                        weak,
                     )
                 })
                 .unwrap_or_else(|| render_math_svg_content(rendered, theme)),

@@ -247,6 +247,117 @@ impl TableData {
             row.remove(col_index);
         }
     }
+
+    /// Duplicates a visual row (`0` is the header, `1..` are body rows) immediately below it.
+    pub fn duplicate_row(&mut self, visual_row: usize) -> bool {
+        self.normalize_shape();
+        if visual_row == 0 {
+            let copy = self.header.clone();
+            self.rows.insert(0, copy);
+            return true;
+        }
+        let Some(body_index) = visual_row.checked_sub(1) else {
+            return false;
+        };
+        let Some(copy) = self.rows.get(body_index).cloned() else {
+            return false;
+        };
+        self.rows.insert(body_index + 1, copy);
+        true
+    }
+
+    /// Duplicates a column immediately to the right while preserving its alignment.
+    pub fn duplicate_column(&mut self, column: usize) -> bool {
+        self.normalize_shape();
+        if column >= self.column_count() {
+            return false;
+        }
+        let header_copy = self.header[column].clone();
+        let alignment = self.alignments[column];
+        self.header.insert(column + 1, header_copy);
+        self.alignments.insert(column + 1, alignment);
+        for row in &mut self.rows {
+            let cell_copy = row[column].clone();
+            row.insert(column + 1, cell_copy);
+        }
+        true
+    }
+
+    /// Clears all cells in one visual row (`0` is header, `1..` are body rows).
+    pub fn clear_row(&mut self, visual_row: usize) -> bool {
+        self.normalize_shape();
+        if visual_row == 0 {
+            for cell in &mut self.header {
+                *cell = InlineTextTree::plain(String::new());
+            }
+            return true;
+        }
+        let Some(body_index) = visual_row.checked_sub(1) else {
+            return false;
+        };
+        let Some(row) = self.rows.get_mut(body_index) else {
+            return false;
+        };
+        for cell in row {
+            *cell = InlineTextTree::plain(String::new());
+        }
+        true
+    }
+
+    /// Clears all header and body cells in one column while keeping column alignment.
+    pub fn clear_column(&mut self, column: usize) -> bool {
+        self.normalize_shape();
+        if column >= self.column_count() {
+            return false;
+        }
+        self.header[column] = InlineTextTree::plain(String::new());
+        for row in &mut self.rows {
+            row[column] = InlineTextTree::plain(String::new());
+        }
+        true
+    }
+
+    /// Moves a visual row up (`delta < 0`) or down (`delta > 0`) by swapping with the adjacent row.
+    pub fn move_row(&mut self, visual_row: usize, delta: i32) -> bool {
+        self.normalize_shape();
+        if delta == 0 {
+            return false;
+        }
+        let total_rows = 1 + self.rows.len();
+        let target = visual_row as isize + delta.signum() as isize;
+        if visual_row >= total_rows || target < 0 || target as usize >= total_rows {
+            return false;
+        }
+        let target = target as usize;
+        if (visual_row == 0 && target == 1) || (visual_row == 1 && target == 0) {
+            std::mem::swap(&mut self.header, &mut self.rows[0]);
+        } else if visual_row > 0 && target > 0 {
+            self.rows.swap(visual_row - 1, target - 1);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Moves a column left (`delta < 0`) or right (`delta > 0`) by swapping with the adjacent column.
+    pub fn move_column(&mut self, column: usize, delta: i32) -> bool {
+        self.normalize_shape();
+        if delta == 0 {
+            return false;
+        }
+        let columns = self.column_count();
+        let target = column as isize + delta.signum() as isize;
+        if column >= columns || target < 0 || target as usize >= columns {
+            return false;
+        }
+        let target = target as usize;
+        self.header.swap(column, target);
+        self.alignments.swap(column, target);
+        for row in &mut self.rows {
+            row.swap(column, target);
+        }
+        true
+    }
 }
 
 fn table_cell_from_markdown_value(cell: &MarkdownTableCell) -> InlineTextTree {
@@ -297,8 +408,10 @@ impl TableRuntime {
     }
 }
 
+mod fragments;
 mod layout;
 mod parsing;
 
+pub use fragments::merge_markdown_table_fragments;
 pub use layout::TableColumnLayout;
 pub use parsing::*;

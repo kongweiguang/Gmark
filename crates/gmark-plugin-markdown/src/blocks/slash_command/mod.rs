@@ -20,15 +20,13 @@ const SLASH_MENU_GAP: f32 = 4.0;
 const SLASH_MENU_VIEWPORT_INSET: f32 = 8.0;
 // 单一块入口固定占用内容列内部的左侧预留区，因此普通块、引用和窄窗口共享同一 X 轴。
 pub(super) const BLOCK_GUTTER_TEXT_RESERVE: f32 = 20.0;
-// 飞书风格左 Gutter `+` 与 `⋮⋮`（20×20px）并排位于内容列外侧，给标题折叠箭头留下独立槽位，二者都不改变正文 X 轴。
-pub(super) const BLOCK_GUTTER_ACTION_OUTSET: f32 = 44.0;
-const BLOCK_GUTTER_HEIGHT: f32 = 20.0;
-const BLOCK_GUTTER_BUTTON_WIDTH: f32 = 20.0;
-const BLOCK_GUTTER_BUTTON_HEIGHT: f32 = 20.0;
+// 飞书实测左 Gutter：标题折叠三角 16×16 紧贴 content_left - 20px，其左侧 2px 处紧接 40×24 统一块类型胶囊。
+pub(super) const BLOCK_GUTTER_CAPSULE_WIDTH: f32 = 40.0;
+pub(super) const BLOCK_GUTTER_CAPSULE_HEIGHT: f32 = 24.0;
+pub(super) const BLOCK_GUTTER_CAPSULE_OUTSET_FROM_CONTENT: f32 = 62.0;
 const BLOCK_GRIP_ICON_SIZE: f32 = 12.0;
 const BLOCK_GRIP_DOT_SIZE: f32 = 2.0;
 const BLOCK_GRIP_DOT_GAP: f32 = 2.0;
-const BLOCK_ADD_ICON: &str = "icon/ui/plus.svg";
 
 /// 飞书风格 `/` 斜杠菜单与块操作菜单的语义分组。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,5 +256,10 @@ fn slash_menu_estimated_height(state: &SlashMenuState, theme: &Theme) -> f32 {
 fn filter_slash_commands(query: &str) -> Vec<SlashCommand> {
     filter_commands(&SLASH_COMMANDS, query)
 }
+mod block_menu;
+mod block_menu_state;
 mod render;
 mod resolver;
+
+pub use block_menu::{BlockActionMenuPlacement, compute_block_action_menu_placement};
+pub use block_menu_state::BlockActionMenuStore;

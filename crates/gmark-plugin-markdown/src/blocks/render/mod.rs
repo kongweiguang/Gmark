@@ -25,12 +25,8 @@ use crate::markdown::html::{
 #[cfg(feature = "native-html-render")]
 use crate::markdown::image::resolve_image_source;
 use crate::markdown::image::{TableCellInlineImageSegment, parse_table_cell_inline_images};
-use crate::markdown::table::{
-    TableAxisHighlight, TableAxisKind, TableAxisMarker, TableColumnLayout,
-};
-use crate::render::latex::{
-    display_math_font_size, parse_display_math_source, render_display_math_svg,
-};
+use crate::markdown::table::{TableAxisHighlight, TableAxisKind, TableColumnLayout};
+use crate::render::latex::{parse_display_math_source, render_display_math_svg};
 use crate::render::mermaid::{
     MermaidThemePalette, parse_mermaid_fence_source, render_mermaid_svg_for_display_with_palette,
 };
@@ -108,35 +104,6 @@ pub(super) fn bulleted_list_marker_slot_selector(depth: usize) -> &'static str {
         0 => "bulleted-list-marker-slot-filled",
         1 => "bulleted-list-marker-slot-hollow",
         _ => "bulleted-list-marker-slot-square",
-    }
-}
-
-pub(super) fn column_axis_gutter_visible(
-    preview_marker: Option<TableAxisMarker>,
-    selected_marker: Option<TableAxisMarker>,
-) -> bool {
-    matches!(
-        preview_marker,
-        Some(TableAxisMarker {
-            kind: TableAxisKind::Column,
-            ..
-        })
-    ) || matches!(
-        selected_marker,
-        Some(TableAxisMarker {
-            kind: TableAxisKind::Column,
-            ..
-        })
-    )
-}
-
-/// Makes a row-axis highlight color more opaque (more solid, still translucent)
-/// for the header row, keeping the theme's hue so the header handle reads as a
-/// stronger version of the body-row handles in whatever colors the theme uses.
-pub(super) fn header_axis_emphasis(color: Hsla) -> Hsla {
-    Hsla {
-        a: color.a + (1.0 - color.a) * 0.5,
-        ..color
     }
 }
 
@@ -377,10 +344,13 @@ mod math_toolbar;
 mod math_visual;
 mod media_cards;
 mod mermaid;
+pub(crate) mod quote_edges;
 mod resource;
 pub(crate) mod rich_selection;
 pub(crate) mod selectable_elements;
 mod table;
+mod table_axis_menu;
+mod table_controls;
 mod table_rows;
 mod task;
 mod view;
@@ -412,6 +382,7 @@ pub(super) struct ImageBoxLayout {
     pub(super) allow_resize: bool,
 }
 
+pub use callout::CalloutVariantPickerStore;
 pub use helpers::rendered_content_inset;
 use helpers::*;
 pub use html_media::natural_image_frame_width_px;
@@ -426,3 +397,6 @@ pub use media_cards::{
     ResolvedMediaPresentation, media_extension_badge, media_icon_path, resolve_media_presentation,
 };
 pub use rich_selection::HtmlFlowHitSegment;
+pub use table_controls::{
+    TableUiOverlayStore, clamped_table_column_pill_left, table_visible_right_edge,
+};

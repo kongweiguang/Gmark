@@ -151,6 +151,10 @@ impl Block {
                 wb.border_subtle
             })
             .bg(wb.solid_surface)
+            .hover(|this| {
+                this.border_color(wb.accent.opacity(0.45))
+                    .bg(wb.elevated_surface)
+            })
             .text_size(px(typo.text_size))
             .text_color(wb.text_primary)
             .cursor_pointer()

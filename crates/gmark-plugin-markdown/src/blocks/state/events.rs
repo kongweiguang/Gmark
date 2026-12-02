@@ -9,9 +9,32 @@ use gpui::{AnyWindowHandle, EntityId, Image, Pixels, Point};
 
 use crate::blocks::editing_command::EditingCommandId;
 use crate::blocks::slash_command::SlashCommand;
+use crate::blocks::state::CalloutVariant;
 use crate::markdown::inline::InlineTextTree;
-use crate::markdown::table::TableAxisKind;
+use crate::markdown::table::{TableAxisKind, TableColumnAlignment};
 use gmark_math_edit::MathEditCommand;
+
+/// Structured table row/column maintenance action invoked from the table `⋯` menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableAxisAction {
+    InsertBefore,
+    InsertAfter,
+    Align(TableColumnAlignment),
+    Duplicate,
+    Clear,
+    MoveBackward,
+    MoveForward,
+    DeleteAxis,
+    DeleteTable,
+}
+
+/// Block-level clipboard operation triggered from the Feishu block action menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockClipboardAction {
+    Cut,
+    Copy,
+    CopyAsMarkdown,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PastedImageSource {
     ClipboardImage(Image),
@@ -251,6 +274,8 @@ pub enum BlockEvent {
     RequestJumpToTocHeading { target: EntityId },
     /// Move focus horizontally across native table cells.
     RequestTableCellMoveHorizontal { delta: i32 },
+    /// Tab pressed in a native table cell; advances or appends a new row from the last cell.
+    RequestTableTabAdvance,
     /// Move focus vertically across native table cells.
     RequestTableCellMoveVertical { delta: i32 },
     /// Append one empty column to a native table.
@@ -271,6 +296,18 @@ pub enum BlockEvent {
         index: usize,
         position: Point<Pixels>,
     },
+    /// Execute a table row/column operation from the external `⋯` capsule popover.
+    RequestTableAxisAction {
+        kind: TableAxisKind,
+        index: usize,
+        action: TableAxisAction,
+    },
+    /// Insert a specific block type immediately below this block (from BlockActionMenu).
+    RequestInsertBlockBelow { command: EditingCommandId },
+    /// Execute a block-level clipboard action (Cut / Copy / Copy as Markdown).
+    RequestBlockMenuClipboard { action: BlockClipboardAction },
+    /// Switch the callout variant in place (Note/Tip/Important/Warning/Caution).
+    RequestChangeCalloutVariant { variant: CalloutVariant },
     /// Cursor reached the top of this block; move focus to the previous
     /// visible block, preserving the preferred horizontal position.
     RequestFocusPrev { preferred_x: Option<f32> },

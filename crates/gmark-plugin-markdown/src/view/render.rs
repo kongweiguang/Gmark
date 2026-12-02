@@ -85,6 +85,14 @@ impl MarkdownView {
             .id(("markdown-view", view_id_key))
             .debug_selector(|| format!("markdown-view-{}", self.view_mode.as_session_str()))
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_this, _: &DismissTransientUi, _, cx| {
+                if crate::blocks::dismiss_all_transient_block_menus(cx) {
+                    cx.refresh_windows();
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
             .relative()
             .size_full()
             .min_w(px(0.0))
@@ -362,6 +370,10 @@ impl MarkdownView {
             },
             cx,
         );
+        crate::blocks::render::quote_edges::QuoteGroupEdgeStore::replace_all(
+            super::render_rows::compute_quote_group_edges(&visible_blocks, cx),
+            cx,
+        );
         if let Some(target_entity) = self.pending_rendered_scroll_target.take()
             && let Some(row_index) =
                 self.resolve_rendered_row_index(target_entity, &rendered.row_index_by_entity)
@@ -417,15 +429,25 @@ impl MarkdownView {
                 }
             }))
             .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                let closed_menus = crate::blocks::dismiss_all_transient_block_menus(cx);
+                if closed_menus {
+                    cx.refresh_windows();
+                }
                 if this.cross_block_selection.is_some() {
                     this.clear_cross_block_selection(cx);
+                } else if closed_menus {
+                    cx.notify();
                 } else {
+                    cx.notify();
                     cx.propagate();
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if crate::blocks::dismiss_all_transient_block_menus(cx) {
+                        cx.refresh_windows();
+                    }
                     this.handle_rendered_pointer_down(event, window, cx);
                 }),
             )
@@ -447,6 +469,9 @@ impl MarkdownView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if crate::blocks::dismiss_all_transient_block_menus(cx) {
+                        cx.refresh_windows();
+                    }
                     cx.stop_propagation();
                     this.open_editor_context_menu(
                         f32::from(event.position.x),

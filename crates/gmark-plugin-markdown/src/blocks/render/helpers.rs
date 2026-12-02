@@ -91,12 +91,13 @@ pub(super) fn render_loading_placeholder(
         .into_any_element()
 }
 
-/// 为引用块及其子块包裹飞书式 3px 圆角左色条与柔和浅衬底；位于 Callout/脚注分组壳内时
-/// 外层已提供内容列 inset，因此不再重复累加 `rendered_content_inset`，确保引用线与正文左锚点严格对齐。
+/// 为引用块及其子块包裹飞书式 3px 圆角左色条与柔和浅衬底；连续同组引用块仅首块 `rounded_tr`、
+/// 末块 `rounded_br`，消除拼接断缝。
 pub(super) fn wrap_with_quote_guides(
     content: AnyElement,
     quote_depth: usize,
     grouped_surface: bool,
+    quote_edges: (bool, bool),
     theme: &Theme,
 ) -> AnyElement {
     if quote_depth == 0 {
@@ -114,6 +115,7 @@ pub(super) fn wrap_with_quote_guides(
     } else {
         rendered_content_inset(d)
     };
+    let (is_first, is_last) = quote_edges;
     let soft_backdrop = (!grouped_surface).then(|| {
         div()
             .debug_selector(|| "quote-backdrop".to_owned())
@@ -122,7 +124,8 @@ pub(super) fn wrap_with_quote_guides(
             .bottom_0()
             .left(px(gutter_inset))
             .right(px(gutter_inset))
-            .rounded_r(px(4.0))
+            .when(is_first, |this| this.rounded_tr(px(4.0)))
+            .when(is_last, |this| this.rounded_br(px(4.0)))
             .bg(c.workbench.control_surface.opacity(0.28))
     });
 
@@ -147,7 +150,8 @@ pub(super) fn wrap_with_quote_guides(
                 // 引用线从统一内容列左锚点开始，与普通段落严格对齐且上下贯通平整。
                 .left(px(gutter_inset + guide_offset * level as f32))
                 .w(px(guide_width))
-                .rounded(px(guide_width / 2.0))
+                .when(is_first, |this| this.rounded_t(px(guide_width / 2.0)))
+                .when(is_last, |this| this.rounded_b(px(guide_width / 2.0)))
                 .bg(bar_color)
         }))
         .into_any_element()

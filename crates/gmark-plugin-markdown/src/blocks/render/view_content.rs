@@ -45,22 +45,37 @@ impl Block {
             font_weight: FontWeight::NORMAL,
         };
         match self.kind() {
-            BlockKind::Separator => focused_base
-                .debug_selector(|| "separator-shell".to_owned())
-                .py(px(d.separator_margin_y))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .debug_selector(|| "separator-surface".to_owned())
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h(px(d.separator_thickness))
-                        .bg(c.separator_color)
-                        // GPUI 对远大于元素高度的圆角会生成越界几何；分隔线只需半高圆角。
-                        .rounded(px(d.separator_thickness / 2.0)),
-                )
-                .into_any_element(),
+            BlockKind::Separator => {
+                let hr_active = focused || self.active_visual_selection_range().is_some();
+                let wb = &c.workbench;
+                focused_base
+                    .debug_selector(|| "separator-shell".to_owned())
+                    .py(px(d.separator_margin_y))
+                    .flex()
+                    .items_center()
+                    .when(hr_active, |shell| {
+                        shell.rounded(px(4.0)).bg(wb.accent.opacity(0.10))
+                    })
+                    .child(
+                        div()
+                            .debug_selector(|| "separator-surface".to_owned())
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(if hr_active {
+                                (d.separator_thickness + 0.5).max(2.0)
+                            } else {
+                                d.separator_thickness
+                            }))
+                            .bg(if hr_active {
+                                wb.accent
+                            } else {
+                                c.separator_color
+                            })
+                            // GPUI 对远大于元素高度的圆角会生成越界几何；分隔线只需半高圆角。
+                            .rounded(px(d.separator_thickness / 2.0)),
+                    )
+                    .into_any_element()
+            }
             BlockKind::Heading {
                 level: level @ 1..=6,
             } => {
@@ -323,28 +338,85 @@ impl Block {
             BlockKind::RawMarkdown if rendered_frontmatter => {
                 self.last_layout = None;
                 self.last_bounds = None;
+                let wb = &c.workbench;
+                let block_id_uuid = self.record.id;
+                let collapsed = quote_edges::FrontmatterCollapseStore::is_collapsed(block_id_uuid, cx);
                 let (body_offset, body) =
                     super::rich_selection::frontmatter_body_byte_span(self.display_text())
                         .unwrap_or((0, yaml_frontmatter_body(self.display_text()).unwrap_or_default()));
-                let content = div()
-                    .debug_selector(|| "yaml-frontmatter-rendered-body".to_owned())
+                let prop_count = body
+                    .lines()
+                    .filter(|line| {
+                        let trimmed = line.trim();
+                        !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.contains(':')
+                    })
+                    .count();
+                let zh = crate::i18n::is_chinese(cx);
+                let header_label = if zh {
+                    format!("文档属性 · {prop_count}")
+                } else {
+                    format!("Properties · {prop_count}")
+                };
+                let chevron_icon = if collapsed {
+                    "icon/ui/chevron-right.svg"
+                } else {
+                    CHEVRON_DOWN_ICON
+                };
+                let props_header = div()
+                    .id(SharedString::from(format!(
+                        "yaml-frontmatter-header-{block_id_uuid}"
+                    )))
+                    .debug_selector(|| "yaml-frontmatter-header".to_owned())
                     .w_full()
-                    .child(super::selectable_elements::SelectablePlainTextElement::new(
-                        super::selectable_elements::SelectablePlainTextSpec {
-                            text: SharedString::from(body.to_owned()),
-                            text_offset: body_offset,
-                            color: c.text_placeholder,
-                            font_size: t.code_size,
-                            line_height_multiplier: t.text_line_height,
-                            selection: self.active_visual_selection_range(),
-                            segments_sink: std::sync::Arc::clone(&self.html_flow_segments),
-                            bounds_sink: std::sync::Arc::clone(&self.visual_fallback_bounds),
-                        },
-                    ));
+                    .h(px(26.0))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(5.0))
+                    .bg(wb.control_surface.opacity(0.45))
+                    .hover(|this| this.bg(wb.control_hover))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |_block, _e, _w, cx| {
+                        quote_edges::FrontmatterCollapseStore::toggle(block_id_uuid, cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        svg()
+                            .path(chevron_icon)
+                            .size(px(12.0))
+                            .text_color(wb.text_tertiary),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(wb.text_secondary)
+                            .child(SharedString::from(header_label)),
+                    );
+                let content = (!collapsed).then(|| {
+                    div()
+                        .debug_selector(|| "yaml-frontmatter-rendered-body".to_owned())
+                        .w_full()
+                        .pt(px(6.0))
+                        .child(super::selectable_elements::SelectablePlainTextElement::new(
+                            super::selectable_elements::SelectablePlainTextSpec {
+                                text: SharedString::from(body.to_owned()),
+                                text_offset: body_offset,
+                                color: c.text_placeholder,
+                                font_size: t.code_size,
+                                line_height_multiplier: t.text_line_height,
+                                selection: self.active_visual_selection_range(),
+                                segments_sink: std::sync::Arc::clone(&self.html_flow_segments),
+                                bounds_sink: std::sync::Arc::clone(&self.visual_fallback_bounds),
+                            },
+                        ))
+                });
                 let separator = div()
                     .debug_selector(|| "yaml-frontmatter-separator".to_owned())
                     .w_full()
-                    .mt(px(8.0))
+                    .mt(px(6.0))
                     .border_b(px(1.0))
                     .border_dashed()
                     .border_color(c.text_placeholder.opacity(0.48));
@@ -360,7 +432,8 @@ impl Block {
                     .text_size(px(t.code_size))
                     .text_color(c.text_placeholder)
                     .line_height(rems(t.text_line_height))
-                    .child(content)
+                    .child(props_header)
+                    .children(content)
                     .child(separator);
                 focused_base.child(frontmatter_surface).into_any_element()
             }

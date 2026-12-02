@@ -1,10 +1,20 @@
 // @author kongweiguang
 
-//! Paints the RaTeX image, semantic selection, and caret for the active formula.
+//! Paints the RaTeX image, semantic selection, caret, and 2D click hit-testing for the active formula.
+
+use std::sync::{Arc, Mutex};
 
 use super::*;
 
-/// Paints semantic selection, IME preedit underline, and caret over the generated formula image.
+/// Unified display-math font size shared by RaTeX rendering, caret projection, and 2D hit-testing.
+pub(super) fn scaled_display_math_font_size(theme: &Theme) -> f32 {
+    crate::render::latex::display_math_font_size_scaled(
+        theme.markdown_style.typography.text_size,
+        theme.markdown_style.blocks.math_font_scale,
+    )
+}
+
+/// Paints semantic selection, IME preedit underline, caret, and 2D click hit-testing over the formula SVG.
 pub(super) fn render_math_editing_svg_content(
     rendered: &crate::render::latex::LatexSvgRender,
     theme: &Theme,
@@ -12,8 +22,9 @@ pub(super) fn render_math_editing_svg_content(
     cursor: &gmark_math_edit::MathCursor2D,
     selection: &gmark_math_edit::MathSelection,
     ime_marked_selection: Option<&gmark_math_edit::MathSelection>,
+    target_block: WeakEntity<Block>,
 ) -> AnyElement {
-    let font_size = display_math_font_size(theme.typography.text_size);
+    let font_size = scaled_display_math_font_size(theme);
     let padding = (font_size * 0.35).max(4.0);
     let width = (projection.width() as f32 * font_size + padding * 2.0).max(24.0);
     let height =
@@ -22,6 +33,12 @@ pub(super) fn render_math_editing_svg_content(
     let marked_rect = ime_marked_selection.and_then(|marked| projection.selection_rect(marked));
     let caret_rect = projection.caret_rect(cursor);
     let wb = &theme.colors.workbench;
+
+    let stage_bounds: Arc<Mutex<Option<Bounds<Pixels>>>> = Arc::new(Mutex::new(None));
+    let probe_bounds = Arc::clone(&stage_bounds);
+    let hit_bounds = Arc::clone(&stage_bounds);
+    let hit_projection = projection.clone();
+    let hit_block = target_block;
 
     div()
         .id("math-rendered-content")
@@ -33,9 +50,48 @@ pub(super) fn render_math_editing_svg_content(
         .py(px(theme.dimensions.block_padding_y.max(6.0)))
         .child(
             div()
+                .id("math-2d-stage-box")
                 .relative()
                 .w(px(width))
                 .h(px(height))
+                .cursor(CursorStyle::IBeam)
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    cx.stop_propagation();
+                    let origin = hit_bounds
+                        .lock()
+                        .ok()
+                        .and_then(|guard| *guard)
+                        .map(|bounds| bounds.origin);
+                    let _ = hit_block.update(cx, |block, cx| {
+                        block.math_structure_focus_handle.focus(window, cx);
+                        if let Some(origin) = origin
+                            && font_size > 1.0
+                        {
+                            let em_x = ((f32::from(event.position.x - origin.x) - padding)
+                                / font_size) as f64;
+                            let em_y = ((f32::from(event.position.y - origin.y) - padding)
+                                / font_size) as f64;
+                            if let Some(cursor) = hit_projection.hit_test_cursor(em_x, em_y)
+                                && let Some(session) = block.math_edit_session.as_mut()
+                            {
+                                let _ = session.editor_mut().set_cursor(cursor);
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Ok(mut guard) = probe_bounds.lock() {
+                                *guard = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .when_some(selection_rect, |this, rect| {
                     this.child(
                         div()

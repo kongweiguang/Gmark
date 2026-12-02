@@ -4,6 +4,7 @@
 
 use gpui::prelude::FluentBuilder;
 
+use super::block_menu_state::{BlockActionMenuStore, BlockCapsuleBadge, block_capsule_badge};
 use super::resolver::{
     block_gutter_container_inset, block_gutter_represents_semantic_block, slash_menu_surface_bounds,
 };
@@ -19,8 +20,9 @@ impl Block {
         group: SharedString,
         theme: &Theme,
         strings: &I18nStrings,
+        viewport: Size<Pixels>,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         if self.is_read_only()
             || self.is_table_cell()
             // Callout/脚注虽由多个内部 Block 承担编辑，但对用户是一个语义块；
@@ -31,7 +33,7 @@ impl Block {
                 self.footnote_anchor.is_some(),
             )
         {
-            return None;
+            return Vec::new();
         }
         let c = &theme.colors;
         let palette = &c.workbench;
@@ -39,16 +41,14 @@ impl Block {
         let ms_typo = &theme.markdown_style.typography;
         let ms_blocks = &theme.markdown_style.blocks;
         let ui = crate::i18n_writing::writing_strings(cx);
-        // Callout 与脚注的实体会被编辑器级卡片再次缩进。块操作入口抵消这些外层
-        // inset，始终锚定到文档内容列左边；嵌套脚注需要同时抵消两层容器。
+        let rendered_inset = crate::blocks::render::rendered_content_inset(d);
         let container_inset = block_gutter_container_inset(
             self.callout_anchor.is_some(),
             self.footnote_anchor.is_some(),
-            crate::blocks::render::rendered_content_inset(d),
+            rendered_inset,
             (ms_blocks.callout_padding_x + 2.0) + 1.0,
             d.footnote_padding_x + 1.0,
         );
-        let add_label = SharedString::from(ui.gutter_add_block);
         let actions_label: SharedString = strings
             .slash_commands
             .get("group_block")
@@ -69,70 +69,92 @@ impl Block {
         } else {
             d.block_padding_y
         };
-        // 手柄中心对齐当前块的首个视觉行；长标题换行时仍固定在第一行，不随块高漂移。
         let gutter_top = block_padding_y
-            + (first_line_text_size * first_line_height_ratio - BLOCK_GUTTER_HEIGHT) / 2.0;
+            + (first_line_text_size * first_line_height_ratio - BLOCK_GUTTER_CAPSULE_HEIGHT) / 2.0;
+        // 统一块胶囊紧贴标题折叠三角（content_left - 20px）左侧 2px 处，严格位于左侧 gutter，不侵占正文宽度。
+        let capsule_left =
+            -container_inset + rendered_inset - BLOCK_GUTTER_CAPSULE_OUTSET_FROM_CONTENT;
+        let block_id = self.record.id;
+        let menu_open = BlockActionMenuStore::is_menu_open(block_id, cx);
+        let highlighted = BlockActionMenuStore::is_block_highlighted(block_id, cx);
         let drag_payload = BlockDragPayload {
             source: cx.entity().entity_id(),
         };
-        let add_button = div()
+        let badge_color = if menu_open || highlighted {
+            palette.accent
+        } else {
+            palette.text_secondary
+        };
+        let type_badge = match block_capsule_badge(&self.kind()) {
+            BlockCapsuleBadge::Text(label) => div()
+                .debug_selector(|| "block-context-add".to_owned())
+                .min_w(px(16.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(badge_color)
+                .child(label)
+                .into_any_element(),
+            BlockCapsuleBadge::Icon(path) => div()
+                .debug_selector(|| "block-context-add".to_owned())
+                .size(px(14.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(svg().path(path).size(px(12.0)).text_color(badge_color))
+                .into_any_element(),
+        };
+        let capsule = div()
             .id(ElementId::Name(
-                format!("block-context-add-{}", self.record.id).into(),
+                format!("block-context-actions-{block_id}").into(),
             ))
-            .debug_selector(|| "block-context-add".to_owned())
-            .w(px(BLOCK_GUTTER_BUTTON_WIDTH))
-            .h(px(BLOCK_GUTTER_BUTTON_HEIGHT))
+            .w(px(BLOCK_GUTTER_CAPSULE_WIDTH))
+            .h(px(BLOCK_GUTTER_CAPSULE_HEIGHT))
+            .px(px(4.0))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(5.0))
-            .text_color(palette.text_tertiary)
+            .gap(px(2.0))
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(if menu_open {
+                palette.accent.opacity(0.55)
+            } else {
+                palette.border_subtle.opacity(0.65)
+            })
+            .bg(if menu_open {
+                palette.accent_soft
+            } else {
+                palette.elevated_surface.opacity(0.92)
+            })
             .hover(|button| button.bg(palette.control_hover))
-            .active(|button| button.opacity(0.82))
-            .cursor_pointer()
-            .tooltip(move |_window, cx| gmark_ui::ui_tooltip(add_label.clone(), cx))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_block, _event, _window, cx| {
-                    cx.emit(BlockEvent::RequestInsertBlockBelowWithSlashMenu);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(
-                svg()
-                    .path(BLOCK_ADD_ICON)
-                    .size(px(12.0))
-                    .text_color(palette.text_secondary),
-            );
-        let actions_button = div()
-            .id(ElementId::Name(
-                format!("block-context-actions-{}", self.record.id).into(),
-            ))
-            .w(px(BLOCK_GUTTER_BUTTON_WIDTH))
-            .h(px(BLOCK_GUTTER_BUTTON_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.0))
-            .text_color(palette.text_tertiary)
-            .hover(|button| button.bg(palette.control_hover))
-            .active(|button| button.opacity(0.82))
+            .active(|button| button.opacity(0.84))
             .cursor_pointer()
             .tooltip(move |_window, cx| gmark_ui::ui_tooltip(actions_label.clone(), cx))
+            .on_hover(cx.listener(move |_block, hovered: &bool, _window, cx| {
+                if BlockActionMenuStore::set_capsule_hovered(block_id, *hovered, cx) {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|block, _event, window, cx| {
+                cx.listener(move |block, _event, window, cx| {
                     block.focus_handle.focus(window, cx);
-                    block.open_block_action_menu(cx);
+                    crate::blocks::render::TableUiOverlayStore::close_all(cx);
+                    crate::blocks::render::CalloutVariantPickerStore::close(cx);
+                    BlockActionMenuStore::toggle_menu(block_id, cx);
                     cx.stop_propagation();
+                    cx.refresh_windows();
                     cx.notify();
                 }),
             )
             .on_drag(drag_payload, |_payload, _position, _window, cx| {
                 cx.new(|_| BlockDragPreview)
             })
-            .child(block_grip_icon(palette.text_secondary))
+            .child(type_badge)
+            .child(block_grip_icon(badge_color))
             .debug_selector(move || {
                 if focused {
                     "focused-block-context-actions".to_owned()
@@ -140,26 +162,66 @@ impl Block {
                     "block-context-actions".to_owned()
                 }
             });
-        Some(
-            div()
-                .id(ElementId::Name(
-                    format!("block-context-gutter-{}", self.record.id).into(),
-                ))
-                .debug_selector(|| "block-context-gutter".to_owned())
-                .absolute()
-                .left(px(-container_inset - BLOCK_GUTTER_ACTION_OUTSET))
-                .top(px(gutter_top))
-                .h(px(BLOCK_GUTTER_HEIGHT))
-                .flex()
-                .items_center()
-                .gap(px(2.0))
-                // 飞书风格 `+` 与 `⋮⋮` 严格落在内容列左侧外 gutter，不参与正文宽度或锚点计算。
-                .opacity(if focused { 0.85 } else { 0.0 })
-                .group_hover(group, |gutter| gutter.opacity(1.0))
-                .child(add_button)
-                .child(actions_button)
-                .into_any_element(),
-        )
+
+        let viewport_w = f32::from(viewport.width).max(320.0);
+        let max_width = theme.markdown_style.layout.content_max_width.max(360.0);
+        let fallback_column_left = ((viewport_w - max_width) / 2.0).max(40.0);
+        let (block_root_left_win, block_root_top_win) = match self.last_bounds {
+            Some(bounds) => {
+                let text_inset_x = if self.callout_anchor.is_some() {
+                    20.0 + ms_blocks.callout_header_gap.max(8.0)
+                } else if self.footnote_anchor.is_some() {
+                    0.0
+                } else {
+                    rendered_inset
+                        + theme.markdown_style.layout.nested_block_indent * self.render_depth as f32
+                        + d.quote_padding_left * self.visible_quote_depth as f32
+                };
+                (
+                    f32::from(bounds.left()) - text_inset_x,
+                    f32::from(bounds.top()) - block_padding_y,
+                )
+            }
+            None => (fallback_column_left + container_inset, 100.0),
+        };
+        let placement = super::compute_block_action_menu_placement(
+            block_root_left_win,
+            block_root_top_win,
+            capsule_left,
+            gutter_top,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+        );
+        let action_menu = self.render_block_action_menu(placement, theme, strings, cx);
+
+        let gutter = div()
+            .id(ElementId::Name(
+                format!("block-context-gutter-{block_id}").into(),
+            ))
+            .debug_selector(|| "block-context-gutter".to_owned())
+            .absolute()
+            .left(px(capsule_left))
+            .top(px(gutter_top))
+            .w(px(BLOCK_GUTTER_CAPSULE_WIDTH))
+            .h(px(BLOCK_GUTTER_CAPSULE_HEIGHT))
+            .flex()
+            .items_center()
+            .opacity(if menu_open || highlighted {
+                1.0
+            } else if focused {
+                0.85
+            } else {
+                0.0
+            })
+            .group_hover(group, |gutter| gutter.opacity(1.0))
+            .child(capsule)
+            .into_any_element();
+        let mut elements = Vec::with_capacity(2);
+        elements.push(gutter);
+        if let Some(menu) = action_menu {
+            elements.push(menu);
+        }
+        elements
     }
 
     pub fn render_slash_menu(

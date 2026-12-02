@@ -149,18 +149,27 @@ pub(super) fn descriptor(
         localization_key,
         icon_path,
         shortcut: match id {
-            EditingCommandId::Paragraph => Some("Mod-Alt-0"),
-            EditingCommandId::Heading1 => Some("Mod-Alt-1"),
-            EditingCommandId::Heading2 => Some("Mod-Alt-2"),
-            EditingCommandId::Heading3 => Some("Mod-Alt-3"),
-            EditingCommandId::Heading4 => Some("Mod-Alt-4"),
-            EditingCommandId::Heading5 => Some("Mod-Alt-5"),
-            EditingCommandId::Heading6 => Some("Mod-Alt-6"),
+            EditingCommandId::Paragraph => Some("Mod-0"),
+            EditingCommandId::Heading1 => Some("Mod-1"),
+            EditingCommandId::Heading2 => Some("Mod-2"),
+            EditingCommandId::Heading3 => Some("Mod-3"),
+            EditingCommandId::Heading4 => Some("Mod-4"),
+            EditingCommandId::Heading5 => Some("Mod-5"),
+            EditingCommandId::Heading6 => Some("Mod-6"),
             EditingCommandId::Bold => Some("Mod-B"),
             EditingCommandId::Italic => Some("Mod-I"),
             EditingCommandId::Underline => Some("Mod-U"),
-            EditingCommandId::Strikethrough => Some("Mod-Shift-S"),
-            EditingCommandId::InlineCode => Some("Mod-E"),
+            EditingCommandId::Strikethrough => {
+                #[cfg(target_os = "macos")]
+                {
+                    Some("Cmd+Shift+X")
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    Some("Alt+Shift+5")
+                }
+            }
+            EditingCommandId::InlineCode => Some("Mod-Shift-`"),
             EditingCommandId::Link => Some("Mod-K"),
             _ => None,
         },

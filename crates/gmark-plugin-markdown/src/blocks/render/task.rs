@@ -155,7 +155,7 @@ impl Block {
                         div()
                             .min_w(px(0.0))
                             .flex_grow_1()
-                            .when(checked, |col| col.opacity(0.82))
+                            .when(checked, |col| col.opacity(0.76).line_through())
                             .child(self.render_text_or_mixed_inline_visuals(
                                 theme,
                                 focused,
@@ -173,7 +173,7 @@ impl Block {
                     div()
                         .min_w(px(0.0))
                         .flex_grow_1()
-                        .when(checked, |col| col.opacity(0.82))
+                        .when(checked, |col| col.opacity(0.76).line_through())
                         .child(self.render_text_or_mixed_inline_visuals(
                             theme,
                             focused,

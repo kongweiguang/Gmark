@@ -2,8 +2,8 @@
 
 use super::*;
 
-const FOLD_BUTTON_SIZE: f32 = 18.0;
-const HEADING_FOLD_GUTTER_OFFSET: f32 = 22.0;
+const FOLD_BUTTON_SIZE: f32 = 16.0;
+const HEADING_FOLD_GUTTER_OFFSET: f32 = 20.0;
 
 struct HeadingTitleRenderSpec {
     focused: bool,
@@ -184,14 +184,24 @@ impl Block {
             .map(str::trim)
             .filter(|family| !family.is_empty())
             .map(|family| SharedString::from(family.to_owned()));
-        // 保持 H1/H2 充沛段前留白，且段后距严格小于段前距形成清晰章节归属感。
+        // 顶层第一块为标题时 margin_top 归零，消除文档顶部多余空白；其余保持 H1/H2 充沛段前留白与清晰章节归属感。
+        let is_first_top_level_block = self.render_depth == 0
+            && self.structural_sibling_index == 0
+            && self.callout_depth == 0
+            && self.quote_depth == 0
+            && self.footnote_anchor.is_none();
         let top_boost = match level {
             1 => 4.0,
             2 => 2.0,
             _ => 0.0,
         };
-        let margin_top = token.margin_top + top_boost;
-        let margin_bottom = token.margin_bottom.min(margin_top * 0.55);
+        let base_margin_top = token.margin_top + top_boost;
+        let margin_top = if is_first_top_level_block {
+            0.0
+        } else {
+            base_margin_top
+        };
+        let margin_bottom = token.margin_bottom.min(base_margin_top * 0.55);
         // 底部分割线收敛在标题内容列内部，不侵占左侧 gutter。
         let bottom_divider = token.bottom_border.then(|| {
             let pad_bottom = if level == 1 { 8.0 } else { 6.0 };

@@ -116,7 +116,34 @@ impl Block {
         }
     }
 
-    pub(super) fn current_math_raw(&self) -> String {
+    /// 退出公式编辑态：块级公式（`BlockKind::MathBlock`）主动失焦避免下一帧 `sync_math_edit_focus` 重入编辑态，
+    /// 仅行内公式回焦当前正文块 `self.focus_handle`。
+    pub fn exit_math_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_math_edit(cx);
+        if self.kind() == BlockKind::MathBlock {
+            window.blur(cx);
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn on_math_dismiss(
+        &mut self,
+        _: &gmark_ui::actions::DismissTransientUi,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.math_edit_session.is_some()
+            || self.math_edit_inline_range.is_some()
+            || self.kind() == BlockKind::MathBlock
+        {
+            self.exit_math_edit(window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    pub(crate) fn current_math_raw(&self) -> String {
         if let Some(range) = self.math_edit_inline_range.as_ref() {
             return self
                 .display_text()
@@ -148,12 +175,62 @@ impl Block {
                 if session.reload_authoritative(&current, revision).is_ok() {
                     let _ = session.editor_mut().set_cursor(recent_cursor);
                 } else {
+                    // 未闭合 LaTeX（如 `\frac{`）仅临时降级 2D 会话，绝不清空 `math_edit_inline_range`，
+                    // 闭合后自动恢复 2D 编辑会话。
                     self.math_edit_session = None;
-                    self.math_edit_inline_range = None;
                 }
             }
+        } else if (self.kind() == BlockKind::MathBlock || self.math_edit_inline_range.is_some())
+            && let Ok(session) = crate::math_edit::MathEditSession::begin(&current, revision)
+        {
+            self.math_edit_session = Some(session);
         }
         self.document_revision = revision;
+    }
+
+    /// 尝试在源码修复（例如补齐闭合花括号）后自动恢复 2D 结构化会话。
+    pub fn try_recover_math_edit_session(&mut self) {
+        if self.math_edit_session.is_some() {
+            return;
+        }
+        if self.kind() != BlockKind::MathBlock && self.math_edit_inline_range.is_none() {
+            return;
+        }
+        let current = self.current_math_raw();
+        if let Ok(session) =
+            crate::math_edit::MathEditSession::begin(&current, self.document_revision)
+        {
+            self.math_edit_session = Some(session);
+        }
+    }
+
+    /// 源码态或降级态下向光标处插入 LaTeX 模板，并自动将光标落于首个 `{}` 内。
+    pub fn insert_math_source_template(
+        &mut self,
+        template: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.is_read_only() {
+            return false;
+        }
+        let (selection, _) = self.math_source_selection();
+        let caret_in_template = template
+            .find("{}")
+            .map(|idx| idx + 1)
+            .unwrap_or(template.len());
+        let ok = self.replace_math_source_text_in_range(
+            selection,
+            template,
+            Some(caret_in_template..caret_in_template),
+            false,
+            UndoCaptureKind::NonCoalescible,
+            cx,
+        );
+        if ok {
+            self.try_recover_math_edit_session();
+            cx.notify();
+        }
+        ok
     }
 
     pub fn execute_math_command_live(
@@ -178,7 +255,6 @@ impl Block {
                 Ok(edit) => edit,
                 Err(_) => {
                     self.math_edit_session = None;
-                    self.math_edit_inline_range = None;
                     cx.notify();
                     return false;
                 }
@@ -196,7 +272,6 @@ impl Block {
         });
         if inline_title.as_ref().is_some_and(|(valid, _)| !valid) {
             self.math_edit_session = None;
-            self.math_edit_inline_range = None;
             cx.notify();
             return false;
         }
@@ -213,7 +288,6 @@ impl Block {
         }
         self.sync_render_cache();
         self.math_preview_key = None;
-        self.last_successful_math_render = None;
         self.math_render_error = None;
         self.mark_changed(cx);
         true
