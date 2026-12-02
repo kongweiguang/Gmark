@@ -1,25 +1,27 @@
 // @author kongweiguang
 
-//! Backend-agnostic CSV/TSV index, sliding row/column window, filtering, sorting, and
-//! offset-tracked source transaction commits.
+//! Backend-agnostic CSV/TSV index, sliding row/column window, header toggle, and session layout.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
 use gmark_document_core::DEFAULT_DELIMITED_COLUMN_WINDOW;
-use gmark_paged_document::{
-    DelimitedFilterOptions, DelimitedIndex, DelimitedIndexOptions, SearchCancellation,
-    serialize_delimited_record,
-};
-use gmark_plugin_source::SharedSourceDocument;
+use gmark_paged_document::{DelimitedIndex, DelimitedIndexOptions, SearchCancellation};
 use serde::{Deserialize, Serialize};
+
+pub use super::query::{PreparedTabularEdit, compare_cell_values, delimited_record_terminator};
 
 /// Default visible column window width for wide CSV/TSV files.
 pub const DEFAULT_COLUMN_WINDOW: usize = DEFAULT_DELIMITED_COLUMN_WINDOW;
-const MAX_FILTER_RESULTS: usize = 50_000;
-const MAX_SORTABLE_ROWS: u64 = 20_000;
+pub(super) const MAX_FILTER_RESULTS: usize = 50_000;
+pub(super) const MAX_SORTABLE_ROWS: u64 = 20_000;
+
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
+const fn default_has_headers() -> bool {
+    true
+}
 
 /// Coordinates of one table cell (`record = None` targets the header row).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,16 +46,31 @@ pub struct ColumnSort {
 }
 
 /// Serializable layout snapshot persisted inside `WorkspaceSessionPaneViewState::table_layout`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabularLayoutSnapshot {
     pub column_window_start: usize,
     pub filter_column: Option<usize>,
     pub sort: Option<ColumnSort>,
+    #[serde(default = "default_has_headers")]
+    pub has_headers: bool,
+}
+
+impl Default for TabularLayoutSnapshot {
+    fn default() -> Self {
+        Self {
+            column_window_start: 0,
+            filter_column: None,
+            sort: None,
+            has_headers: true,
+        }
+    }
 }
 
 /// Core tabular index & edit offset tracker for CSV/TSV documents.
 pub struct TabularModel {
     pub delimiter: u8,
+    pub has_headers: bool,
+    pub bom_offset: u64,
     pub index: Option<DelimitedIndex>,
     pub column_window_start: usize,
     pub column_window_size: usize,
@@ -72,6 +89,8 @@ impl TabularModel {
     pub fn new(delimiter: u8) -> Self {
         Self {
             delimiter,
+            has_headers: true,
+            bom_offset: 0,
             index: None,
             column_window_start: 0,
             column_window_size: DEFAULT_COLUMN_WINDOW,
@@ -86,15 +105,25 @@ impl TabularModel {
     }
 
     /// Rebuilds the delimited index directly from an immutable UTF-8 byte snapshot.
+    ///
+    /// Strips a leading UTF-8 BOM while recording [`Self::bom_offset`] so subsequent edits still
+    /// write to exact document byte ranges without corrupting or duplicating the BOM.
     pub fn rebuild_from_bytes(&mut self, bytes: Arc<[u8]>) -> Result<(), String> {
+        let (index_bytes, bom_offset) = if bytes.starts_with(UTF8_BOM) {
+            (Arc::<[u8]>::from(&bytes[UTF8_BOM.len()..]), UTF8_BOM.len() as u64)
+        } else {
+            (bytes, 0)
+        };
         let options = DelimitedIndexOptions {
             delimiter: self.delimiter,
+            has_headers: self.has_headers,
             ..DelimitedIndexOptions::default()
         };
         let cancel = SearchCancellation::default();
-        let index = DelimitedIndex::build_snapshot_cancellable(bytes, options, &cancel)
+        let index = DelimitedIndex::build_snapshot_cancellable(index_bytes, options, &cancel)
             .map_err(|err| err.to_string())?;
         let col_count = index.column_count();
+        self.bom_offset = bom_offset;
         self.index = Some(index);
         self.cell_overrides.clear();
         self.source_edits.clear();
@@ -139,7 +168,7 @@ impl TabularModel {
         self.index.as_ref().map_or(0, DelimitedIndex::column_count)
     }
 
-    /// Returns total underlying data record count (excluding header).
+    /// Returns total underlying data record count (excluding header when `has_headers` is `true`).
     #[must_use]
     pub fn total_record_count(&self) -> u64 {
         self.index.as_ref().map_or(0, DelimitedIndex::record_count)
@@ -300,93 +329,19 @@ impl TabularModel {
         self.recompute_display_rows();
     }
 
-    /// Translates a baseline index byte range through accumulated inline edit deltas.
-    #[must_use]
-    pub fn current_record_range(&self, baseline: &Range<u64>) -> Range<u64> {
-        let mut shift_before = 0i128;
-        let mut shift_inside = 0i128;
-        for (edited, delta) in &self.source_edits {
-            if edited.end <= baseline.start {
-                shift_before += i128::from(*delta);
-            } else if edited == baseline {
-                shift_inside += i128::from(*delta);
-            }
-        }
-        let shift = |value: u64, delta: i128| {
-            if delta >= 0 {
-                value.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX))
-            } else {
-                value.saturating_sub(u64::try_from(-delta).unwrap_or(u64::MAX))
-            }
-        };
-        shift(baseline.start, shift_before)
-            ..shift(baseline.end, shift_before.saturating_add(shift_inside))
-    }
-
-    /// Commits a cell value edit directly into `document` as an atomic source `Transaction`.
-    pub fn commit_cell_edit(
-        &mut self,
-        document: &SharedSourceDocument,
-        target: TabularCellCoord,
-        value: String,
-    ) -> Result<bool, String> {
-        let Some(index) = self.index.as_ref() else {
-            return Err("tabular index is not ready".to_owned());
-        };
-        let record = match target.record {
-            Some(rec) => index
-                .read_records(rec, 1)
-                .map_err(|err| err.to_string())?
-                .pop(),
-            None => index.read_header().map_err(|err| err.to_string())?,
-        };
-        let Some(mut record) = record else {
-            return Err("target row is out of range".to_owned());
-        };
-        let baseline_range = record.byte_range.clone();
-        for (edited, override_val) in &self.cell_overrides {
-            if edited.record == target.record {
-                record
-                    .fields
-                    .resize(index.column_count().max(edited.column + 1), String::new());
-                record.fields[edited.column] = override_val.clone();
-            }
-        }
-        record
-            .fields
-            .resize(index.column_count().max(target.column + 1), String::new());
-        record.fields[target.column] = value.clone();
-
-        let current_range = self.current_record_range(&baseline_range);
-        let current_bytes = document
-            .read_range(current_range.clone())
-            .map_err(|err| err.to_string())?;
-        let terminator = delimited_record_terminator(&current_bytes);
-        let replacement = serialize_delimited_record(&record.fields, index.delimiter(), terminator);
-        if current_bytes == replacement.as_bytes() {
-            return Ok(false);
-        }
-        let delta = replacement.len() as i64 - current_bytes.len() as i64;
-        document
-            .replace_range(current_range, replacement)
-            .map_err(|err| err.to_string())?;
-        self.source_edits.push((baseline_range, delta));
-        self.cell_overrides.insert(target, value);
-        Ok(true)
-    }
-
-    /// Serializes tabular column-window/filter/sort layout for `WorkspaceSessionPaneViewState`.
+    /// Serializes tabular column-window/filter/sort/header layout for `WorkspaceSessionPaneViewState`.
     #[must_use]
     pub fn serialize_layout(&self) -> serde_json::Value {
         serde_json::to_value(TabularLayoutSnapshot {
             column_window_start: self.column_window_start,
             filter_column: self.filter_column,
             sort: self.sort,
+            has_headers: self.has_headers,
         })
         .unwrap_or(serde_json::Value::Null)
     }
 
-    /// Restores tabular column-window/filter/sort layout from a persisted session JSON value.
+    /// Restores tabular column-window/filter/sort/header layout from a persisted session JSON value.
     pub fn restore_layout(&mut self, value: &serde_json::Value) {
         let Ok(snapshot) = serde_json::from_value::<TabularLayoutSnapshot>(value.clone()) else {
             return;
@@ -394,98 +349,7 @@ impl TabularModel {
         self.column_window_start = snapshot.column_window_start;
         self.filter_column = snapshot.filter_column;
         self.sort = snapshot.sort;
+        self.has_headers = snapshot.has_headers;
         self.recompute_display_rows();
-    }
-
-    fn recompute_display_rows(&mut self) {
-        self.search_matches.clear();
-        let Some(index) = &self.index else {
-            self.display_rows = None;
-            return;
-        };
-        let query = self.filter_query.trim();
-        let mut rows: Option<Vec<u64>> = None;
-
-        if !query.is_empty() {
-            let options = DelimitedFilterOptions {
-                column: self.filter_column,
-                case_sensitive: false,
-                result_limit: MAX_FILTER_RESULTS,
-            };
-            let cancel = SearchCancellation::default();
-            if let Ok(matched) = index.filter_record_indices(query, options, &cancel) {
-                let lowered = query.to_ascii_lowercase();
-                for &rec in matched.iter().take(512) {
-                    if let Ok(mut records) = index.read_records(rec, 1)
-                        && let Some(row) = records.pop()
-                    {
-                        for (col, cell) in row.fields.iter().enumerate() {
-                            if self.filter_column.is_some_and(|fc| fc != col) {
-                                continue;
-                            }
-                            if cell.to_ascii_lowercase().contains(&lowered) {
-                                self.search_matches.push(TabularCellCoord {
-                                    record: Some(rec),
-                                    column: col,
-                                });
-                            }
-                        }
-                    }
-                }
-                rows = Some(matched);
-            }
-        }
-
-        if let Some(sort) = self.sort
-            && index.record_count() <= MAX_SORTABLE_ROWS
-        {
-            let mut candidate_rows = rows.unwrap_or_else(|| (0..index.record_count()).collect());
-            let mut keyed: Vec<(u64, String)> = candidate_rows
-                .iter()
-                .map(|&rec| {
-                    let val = self
-                        .cell_value(TabularCellCoord {
-                            record: Some(rec),
-                            column: sort.column,
-                        })
-                        .unwrap_or_default();
-                    (rec, val)
-                })
-                .collect();
-            keyed.sort_by(|(_, a), (_, b)| {
-                let ord = compare_cell_values(a, b);
-                match sort.direction {
-                    SortDirection::Ascending => ord,
-                    SortDirection::Descending => ord.reverse(),
-                }
-            });
-            candidate_rows = keyed.into_iter().map(|(rec, _)| rec).collect();
-            rows = Some(candidate_rows);
-        }
-
-        self.display_rows = rows;
-    }
-}
-
-fn compare_cell_values(left: &str, right: &str) -> Ordering {
-    if let (Ok(a), Ok(b)) = (left.trim().parse::<f64>(), right.trim().parse::<f64>())
-        && let Some(ord) = a.partial_cmp(&b)
-    {
-        return ord;
-    }
-    left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase())
-}
-
-/// Preserves the original trailing line ending of a CSV/TSV record slice.
-#[must_use]
-pub fn delimited_record_terminator(bytes: &[u8]) -> &'static str {
-    if bytes.ends_with(b"\r\n") {
-        "\r\n"
-    } else if bytes.ends_with(b"\n") {
-        "\n"
-    } else if bytes.ends_with(b"\r") {
-        "\r"
-    } else {
-        ""
     }
 }

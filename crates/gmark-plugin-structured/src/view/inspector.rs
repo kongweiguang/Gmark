@@ -202,7 +202,7 @@ impl StructuredSurfaceView {
                     .text_color(wb.text_primary)
                     .child(i18n::inspector_locate_source(cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.mode.is_full_structured() {
+                        if this.mode == StructuredViewMode::Live {
                             this.set_view_mode(StructuredViewMode::Split, cx);
                         }
                         this.source_surface.update(cx, |src, cx| {
@@ -242,19 +242,41 @@ impl StructuredSurfaceView {
         let Some(tabular) = self.tabular_state() else {
             return empty_inspector_hint(colors, cx);
         };
-        let coord = tabular.selected_cell.unwrap_or(TabularCellCoord {
-            record: Some(0),
-            column: 0,
-        });
+        let col_count = tabular.model.column_count();
+        let row_count = tabular.model.total_record_count();
+        if col_count == 0 || (row_count == 0 && !tabular.model.has_headers) {
+            return empty_inspector_hint(colors, cx);
+        }
+        let default_record = if row_count > 0 { Some(0) } else { None };
+        let coord = tabular
+            .selected_cell
+            .filter(|c| {
+                c.column < col_count
+                    && match c.record {
+                        None => tabular.model.has_headers,
+                        Some(r) => r < row_count,
+                    }
+            })
+            .unwrap_or(TabularCellCoord {
+                record: default_record,
+                column: 0,
+            });
         let headers = tabular.model.headers();
-        let col_name = headers
-            .get(coord.column)
-            .cloned()
-            .unwrap_or_else(|| i18n::tabular_column_fallback(cx, coord.column + 1));
+        let col_name = if !tabular.model.has_headers {
+            i18n::tabular_column_fallback(cx, coord.column + 1)
+        } else {
+            headers
+                .get(coord.column)
+                .filter(|s| !s.trim().is_empty())
+                .cloned()
+                .unwrap_or_else(|| i18n::tabular_column_fallback(cx, coord.column + 1))
+        };
         let row_label = coord
             .record
             .map_or_else(|| "#".to_owned(), |r| (r + 1).to_string());
         let value = tabular.model.cell_value(coord).unwrap_or_default();
+        let line_zero_based = self.tabular_source_line_for_record(coord.record, cx);
+        let wb = &colors.workbench;
 
         div()
             .flex()
@@ -275,6 +297,28 @@ impl StructuredSurfaceView {
                 SharedString::from(value),
                 colors,
             ))
+            .child(
+                div()
+                    .id("inspector-tabular-locate")
+                    .mt(px(4.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .bg(wb.control_surface)
+                    .hover(|s| s.bg(wb.control_hover))
+                    .text_size(px(11.0))
+                    .text_color(wb.text_primary)
+                    .child(i18n::inspector_locate_source(cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.mode == StructuredViewMode::Live {
+                            this.set_view_mode(StructuredViewMode::Split, cx);
+                        }
+                        this.source_surface.update(cx, |src, cx| {
+                            src.navigate_to_line_and_column(line_zero_based, 0, cx);
+                        });
+                    })),
+            )
             .into_any_element()
     }
 
@@ -348,7 +392,7 @@ impl StructuredSurfaceView {
                     .text_color(wb.text_primary)
                     .child(i18n::inspector_locate_source(cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.mode.is_full_structured() {
+                        if this.mode == StructuredViewMode::Live {
                             this.set_view_mode(StructuredViewMode::Split, cx);
                         }
                         this.source_surface.update(cx, |src, cx| {

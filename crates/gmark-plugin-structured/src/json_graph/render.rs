@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gmark_config::ResolvedVisualPreferences;
-use gmark_ui::theme::{SurfaceKind, ThemeColors};
+use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
-    AnyElement, Bounds, Context, Div, MouseButton, PathBuilder, Pixels, Stateful, Styled,
-    WeakEntity, Window, canvas, div, point, prelude::*, px,
+    AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
+    Pixels, ScrollEvent, SharedString, Stateful, Styled, WeakEntity, Window, canvas, div, point,
+    prelude::*, px,
 };
 
 use crate::i18n;
@@ -25,15 +26,30 @@ use super::state::JsonGraphState;
 
 const NARROW_VIEWPORT_FIT_THRESHOLD: f32 = 760.0;
 
+/// Theme, typography, and visual preference bundle passed into [`render_json_graph_panel`].
+pub struct JsonGraphRenderStyle<'a> {
+    pub read_only: bool,
+    pub colors: &'a ThemeColors,
+    pub typography: &'a ThemeTypography,
+    pub font_family: SharedString,
+    pub prefs: ResolvedVisualPreferences,
+}
+
 /// Renders the full-bleed JSON Graph canvas with floating search/zoom controls, context menu, and edit modal.
 pub fn render_json_graph_panel(
     state: &mut JsonGraphState,
-    read_only: bool,
-    colors: &ThemeColors,
-    prefs: ResolvedVisualPreferences,
+    style: JsonGraphRenderStyle<'_>,
     window: &Window,
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Stateful<Div> {
+    let JsonGraphRenderStyle {
+        read_only,
+        colors,
+        typography,
+        font_family,
+        prefs,
+    } = style;
+    state.set_typography(typography.text_size, typography.text_line_height);
     let palette = JsonGraphPalette::from_theme(colors, prefs);
     let wb = &colors.workbench;
     let menu_mat = wb.material(SurfaceKind::GlassStrong, prefs);
@@ -67,7 +83,9 @@ pub fn render_json_graph_panel(
     }
 
     let layout = state.ensure_layout();
-    let parse_error = state.parse_error.clone();
+    let parse_error = state.parse_error_detail.as_ref().map(|(offset, msg)| {
+        i18n::json_graph_parse_error(cx, *offset, msg.as_ref())
+    }).or_else(|| state.parse_error.clone());
     let floating = render_json_graph_floating_controls(state, colors, prefs, cx);
     let (viewport_w, viewport_h) = measured.unwrap_or((960.0, 600.0));
 
@@ -104,8 +122,8 @@ pub fn render_json_graph_panel(
             snapshot.projection(),
             &layout,
             palette,
-            viewport_w,
-            viewport_h,
+            font_family,
+            (viewport_w, viewport_h),
             cx,
         );
         div()
@@ -115,13 +133,31 @@ pub fn render_json_graph_panel(
             .size_full()
             .overflow_hidden()
             .bg(palette.canvas_bg)
+            .cursor_grab()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus_handle, cx);
                     this.dismiss_json_context_menu(cx);
+                    this.json_graph_begin_pan_drag(event.position, cx);
                 }),
             )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.json_graph_update_pan_drag(event.position, event.pressed_button, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.json_graph_end_pan_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.json_graph_end_pan_drag(cx)),
+            )
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                if this.json_graph_handle_scroll_wheel(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .child(edges_el)
             .children(cards)
             .into_any_element()
@@ -141,9 +177,15 @@ pub fn render_json_graph_panel(
 
     let context_menu = state.context_menu.clone().map(|menu| {
         let collapsed = state.collapsed.contains(menu.item_id.as_str());
+        let can_collapse = state
+            .nodes()
+            .iter()
+            .find(|node| node.id == menu.item_id)
+            .is_some_and(|node| node.child_count > 0);
         render_context_menu(
             &menu,
             collapsed,
+            can_collapse,
             read_only,
             ContextMenuStyle {
                 colors,

@@ -11,14 +11,16 @@ use std::sync::Arc;
 use gmark_document_core::FormatId;
 use gmark_json_graph::JsonValueKind;
 use gmark_plugin_source::SharedSourceDocument;
-use gmark_plugin_structured::tabular::TabularModel;
+use gmark_plugin_structured::tabular::{TabularModel, truncate_bounded_delimited_bytes};
 use gmark_plugin_structured::{
-    StructuredSurfaceConfig, StructuredSurfaceView, StructuredViewMode, i18n,
+    StructuredSurfaceConfig, StructuredSurfaceView, StructuredViewMode, TabularCellCoord, i18n,
 };
 use gmark_ui::i18n::I18nManager;
-use gmark_workbench::CommandDispatchResult;
 use gmark_workbench::workspace::build_jump_line_command;
-use gpui::{TestAppContext, px, size};
+use gmark_workbench::{CommandDispatchResult, DocumentCommand};
+use gpui::{
+    Focusable as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size,
+};
 use tempfile::TempDir;
 
 use common::init_test_app;
@@ -169,5 +171,173 @@ fn json_inspector_value_kind_labels_are_fully_localized(cx: &mut TestAppContext)
             i18n::json_value_kind_label(cx, JsonValueKind::Null).as_ref(),
             "Null"
         );
+    });
+}
+
+#[test]
+fn truncate_bounded_delimited_bytes_respects_lf_cr_and_utf8_char_boundaries() {
+    // 1. Prefers trailing LF boundary.
+    let mut lf_buf = b"a,b\n1,2\npartial".to_vec();
+    truncate_bounded_delimited_bytes(&mut lf_buf);
+    assert_eq!(lf_buf, b"a,b\n1,2\n");
+
+    // 2. Falls back to CR boundary for CR-only files.
+    let mut cr_buf = b"a,b\r1,2\rpartial".to_vec();
+    truncate_bounded_delimited_bytes(&mut cr_buf);
+    assert_eq!(cr_buf, b"a,b\r1,2\r");
+
+    // 3. No newline: trims split 3-byte CJK character after a 4-byte emoji cleanly.
+    let mut utf8_buf = "😀中".as_bytes().to_vec();
+    utf8_buf.pop(); // leave 2 of 3 bytes of '中'
+    truncate_bounded_delimited_bytes(&mut utf8_buf);
+    assert_eq!(std::str::from_utf8(&utf8_buf).expect("valid utf8"), "😀");
+
+    // 4. Complete UTF-8 with no newline stays intact.
+    let mut intact = "abc😀中文".as_bytes().to_vec();
+    truncate_bounded_delimited_bytes(&mut intact);
+    assert_eq!(std::str::from_utf8(&intact).expect("valid utf8"), "abc😀中文");
+}
+
+#[gpui::test]
+async fn clicking_active_edit_preserves_draft_and_mode_switch_clears_pending_focus(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    // 1. Tabular cell & header edit drafts survive clicks on the active cell/header.
+    let (doc, probe) = SharedSourceDocument::new_untitled(FormatId::CSV, "name,score\nAlice,90\n")
+        .expect("csv doc");
+    let (csv_view, csv_visual) = cx.add_window_view(|_window, cx| {
+        StructuredSurfaceView::new_from_shared(
+            doc,
+            probe,
+            FormatId::CSV,
+            None,
+            StructuredSurfaceConfig::default(),
+            cx,
+        )
+    });
+    csv_visual.update(|window, cx| {
+        csv_view.update(cx, |v, cx| {
+            let cell = TabularCellCoord {
+                record: Some(0),
+                column: 0,
+            };
+            assert!(v.begin_tabular_cell_edit(cell, Some(window), cx));
+            v.tabular_state()
+                .unwrap()
+                .cell_input
+                .update(cx, |input, cx| input.set_text_silent("DraftCell", cx));
+            // Clicking the cell currently being edited must NOT wipe the uncommitted draft.
+            v.tabular_select_or_edit_cell(cell, window, cx);
+            assert_eq!(
+                v.tabular_state().unwrap().cell_input.read(cx).text(),
+                "DraftCell"
+            );
+
+            // Editing header: clicking the active header must NOT toggle sort or wipe draft.
+            let hdr = TabularCellCoord {
+                record: None,
+                column: 0,
+            };
+            assert!(v.begin_tabular_cell_edit(hdr, Some(window), cx));
+            v.tabular_state()
+                .unwrap()
+                .cell_input
+                .update(cx, |input, cx| input.set_text_silent("DraftHeader", cx));
+            v.tabular_handle_header_click(0, 1, window, cx);
+            assert_eq!(
+                v.tabular_state().unwrap().cell_input.read(cx).text(),
+                "DraftHeader"
+            );
+            assert!(v.tabular_state().unwrap().model.sort.is_none());
+
+            // External rebuild clears stale inline edit state.
+            let doc_clone = v.source_surface().read(cx).document().clone();
+            v.rebuild_projection(cx);
+            assert_eq!(v.tabular_state().unwrap().editing_cell, None);
+            let _ = doc_clone;
+
+            // Switching Live -> Source after a commit clears pending_focus so Source keeps focus.
+            assert!(v.begin_tabular_cell_edit(cell, Some(window), cx));
+            assert!(!v.commit_tabular_cell_edit(cx)); // queues Surface focus restore
+            assert_eq!(
+                v.dispatch_document_command(
+                    DocumentCommand::SetViewMode("source".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+        let _ = window.draw(cx);
+        let source_focused = csv_view
+            .read(cx)
+            .source_surface()
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        assert!(
+            source_focused,
+            "switching to Source must not have focus stolen by stale pending_focus on next render"
+        );
+    });
+
+    // 2. JSONL row click while editing preserves uncommitted draft.
+    let (jdoc, jprobe) =
+        SharedSourceDocument::new_untitled(FormatId::JSON_LINES, "{\"id\":1}\n{\"id\":2}\n")
+            .expect("jsonl doc");
+    let (jsonl_view, jsonl_visual) = cx.add_window_view(|_window, cx| {
+        StructuredSurfaceView::new_from_shared(
+            jdoc,
+            jprobe,
+            FormatId::JSON_LINES,
+            None,
+            StructuredSurfaceConfig::default(),
+            cx,
+        )
+    });
+    jsonl_visual.update(|window, cx| {
+        jsonl_view.update(cx, |v, cx| {
+            assert!(v.begin_jsonl_record_edit(0, Some(window), cx));
+            v.json_lines_state()
+                .unwrap()
+                .edit_input
+                .update(cx, |input, cx| input.set_text_silent("{\"id\":99}", cx));
+            v.jsonl_select_or_edit_record(0, window, cx);
+            assert_eq!(
+                v.json_lines_state().unwrap().edit_input.read(cx).text(),
+                "{\"id\":99}"
+            );
+        });
+    });
+
+    // 3. Ctrl + pure horizontal scroll (dy == 0) must not zoom out JSON Graph.
+    let (gdoc, gprobe) =
+        SharedSourceDocument::new_untitled(FormatId::JSON, "{\"a\":1}").expect("json doc");
+    let (graph_view, graph_visual) = cx.add_window_view(|_window, cx| {
+        StructuredSurfaceView::new_from_shared(
+            gdoc,
+            gprobe,
+            FormatId::JSON,
+            None,
+            StructuredSurfaceConfig::default(),
+            cx,
+        )
+    });
+    graph_visual.update(|_window, cx| {
+        graph_view.update(cx, |v, cx| {
+            let zoom_before = v.json_graph_state().unwrap().zoom;
+            let horiz_ctrl_wheel = ScrollEvent {
+                position: point(px(200.0), px(200.0)),
+                delta: ScrollDelta::Pixels(point(px(30.0), px(0.0))),
+                modifiers: Modifiers {
+                    control: true,
+                    ..Modifiers::default()
+                },
+                ..ScrollEvent::default()
+            };
+            assert!(!v.json_graph_handle_scroll_wheel(&horiz_ctrl_wheel, cx));
+            assert_eq!(v.json_graph_state().unwrap().zoom, zoom_before);
+        });
     });
 }

@@ -1,15 +1,18 @@
 // @author kongweiguang
 
-//! Subdomain interactive action helpers for [`StructuredSurfaceView`] (JSON Graph, Tabular, JSONL).
+//! Shared and JSON Graph interactive action helpers for [`StructuredSurfaceView`].
 
 use gmark_json_graph::JsonGraphItemId;
-use gpui::{Context, Window};
+use gmark_ui::theme::ThemeManager;
+use gpui::{Context, MouseButton, Pixels, Point, ScrollEvent, Window, px};
 
 use crate::json_graph::layout::{MAX_ZOOM, MIN_ZOOM, READABLE_MIN_ZOOM};
 use crate::json_graph::{JsonGraphContextMenu, editing as json_editing};
-use crate::tabular::{SortDirection, TabularCellCoord};
 
-use super::{SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
+use super::{
+    PendingFocusTarget, SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView,
+    StructuredViewMode,
+};
 
 impl StructuredSurfaceView {
     /// Opens or closes the structured inspector panel.
@@ -54,15 +57,13 @@ impl StructuredSurfaceView {
                 .bounds()
                 .map(|b| {
                     let total_w = f32::from(b.size.width);
-                    let right_w =
-                        (total_w * (1.0 - ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
+                    let right_w = (total_w * (1.0 - ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
                     (right_w, f32::from(b.size.height).max(180.0))
                 })
                 .or_else(|| {
                     graph.canvas_bounds.lock().ok().and_then(|b| *b).map(|b| {
                         let full_w = f32::from(b.size.width);
-                        let right_w =
-                            (full_w * (1.0 - ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
+                        let right_w = (full_w * (1.0 - ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
                         (right_w, f32::from(b.size.height).max(180.0))
                     })
                 });
@@ -109,8 +110,11 @@ impl StructuredSurfaceView {
     }
 
     pub(crate) fn sync_tabular_viewport_columns(&mut self, cx: &mut Context<Self>) {
+        let text_size = cx
+            .try_global::<ThemeManager>()
+            .map_or(16.0, |tm| tm.current_arc().typography.text_size);
         if let StructuredDomain::Tabular(tabular) = &mut self.domain
-            && tabular.sync_viewport_column_window()
+            && tabular.sync_viewport_column_window_for_font(text_size)
         {
             cx.notify();
         }
@@ -196,6 +200,93 @@ impl StructuredSurfaceView {
         }
     }
 
+    /// Starts a left-mouse drag pan gesture on the JSON Graph canvas.
+    pub fn json_graph_begin_pan_drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
+            graph.pan_drag_origin = Some((
+                f32::from(position.x),
+                f32::from(position.y),
+                graph.camera_x,
+                graph.camera_y,
+            ));
+            cx.notify();
+        }
+    }
+
+    /// Updates camera offset during an active left-mouse drag pan on the JSON Graph canvas.
+    pub fn json_graph_update_pan_drag(
+        &mut self,
+        position: Point<Pixels>,
+        pressed_button: Option<MouseButton>,
+        cx: &mut Context<Self>,
+    ) {
+        if let StructuredDomain::JsonGraph(graph) = &mut self.domain
+            && let Some((sx, sy, cam_x, cam_y)) = graph.pan_drag_origin
+        {
+            if pressed_button != Some(MouseButton::Left) {
+                graph.pan_drag_origin = None;
+                return;
+            }
+            graph.camera_x = cam_x + (f32::from(position.x) - sx);
+            graph.camera_y = cam_y + (f32::from(position.y) - sy);
+            graph.camera_fitted = true;
+            graph.pending_auto_fit = false;
+            cx.notify();
+        }
+    }
+
+    /// Ends an active JSON Graph canvas drag pan gesture.
+    pub fn json_graph_end_pan_drag(&mut self, cx: &mut Context<Self>) {
+        if let StructuredDomain::JsonGraph(graph) = &mut self.domain
+            && graph.pan_drag_origin.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
+    /// Handles scroll-wheel panning and `Ctrl`/`Cmd`+wheel cursor-anchored zoom on the JSON Graph canvas.
+    pub fn json_graph_handle_scroll_wheel(
+        &mut self,
+        event: &ScrollEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let StructuredDomain::JsonGraph(graph) = &mut self.domain else {
+            return false;
+        };
+        let delta = event.delta.pixel_delta(px(28.0));
+        let dx = f32::from(delta.x);
+        let dy = f32::from(delta.y);
+        if dx.abs() < 0.01 && dy.abs() < 0.01 {
+            return false;
+        }
+        if event.modifiers.control || event.modifiers.platform {
+            if dy.abs() < 0.01 {
+                return false;
+            }
+            let (origin_x, origin_y) = graph
+                .canvas_bounds
+                .lock()
+                .ok()
+                .and_then(|b| *b)
+                .map_or((0.0, 0.0), |b| (f32::from(b.origin.x), f32::from(b.origin.y)));
+            let anchor_x = f32::from(event.position.x) - origin_x;
+            let anchor_y = f32::from(event.position.y) - origin_y;
+            let zoom_delta = if dy > 0.0 { 0.1 } else { -0.1 };
+            graph.zoom_around_point(zoom_delta, anchor_x, anchor_y);
+        } else if event.modifiers.shift && dx.abs() < 0.01 {
+            graph.camera_x += dy;
+            graph.camera_fitted = true;
+            graph.pending_auto_fit = false;
+        } else {
+            graph.camera_x += dx;
+            graph.camera_y += dy;
+            graph.camera_fitted = true;
+            graph.pending_auto_fit = false;
+        }
+        cx.notify();
+        true
+    }
+
     /// Opens the right-click context menu anchored at `(x, y)` for `item_id`.
     pub fn open_json_context_menu(
         &mut self,
@@ -255,7 +346,8 @@ impl StructuredSurfaceView {
         false
     }
 
-    /// Commits the active JSON Graph edit via a revision-checked source `Transaction`.
+    /// Commits the active JSON Graph edit through `SourceSurfaceView::replace_document_range`
+    /// so crash-recovery journaling, `ContentChanged`, and `DirtyChanged` stay strictly unified.
     pub fn commit_json_graph_edit(&mut self, cx: &mut Context<Self>) {
         if self.mode.is_read_only_projection() {
             return;
@@ -265,222 +357,39 @@ impl StructuredSurfaceView {
             (src.document().clone(), src.is_read_only())
         };
         let epoch = self.document_epoch;
-        let committed = match &mut self.domain {
+        let prepared = match &mut self.domain {
             StructuredDomain::JsonGraph(graph) => {
-                json_editing::commit_edit(graph, &doc, epoch, read_only, cx)
+                json_editing::prepare_commit(graph, &doc, epoch, read_only, cx)
             }
-            _ => false,
+            _ => return,
         };
-        if committed {
-            self.pending_focus_restore = true;
-            self.sync_after_structured_mutation(cx);
-        } else {
-            cx.notify();
+        match prepared {
+            json_editing::PreparedJsonGraphOutcome::Apply(edit) => {
+                let applied = self.source_surface.update(cx, |source, cx| {
+                    source.replace_document_range(edit.range, &edit.replacement, cx)
+                });
+                if applied {
+                    if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
+                        json_editing::cancel_edit(graph);
+                    }
+                    self.pending_focus = Some(PendingFocusTarget::Surface);
+                    self.rebuild_projection(cx);
+                }
+            }
+            json_editing::PreparedJsonGraphOutcome::Unchanged => {
+                self.pending_focus = Some(PendingFocusTarget::Surface);
+            }
+            json_editing::PreparedJsonGraphOutcome::Rejected => {}
         }
+        cx.notify();
     }
 
     /// Cancels the active JSON Graph edit modal.
     pub fn cancel_json_graph_edit(&mut self, cx: &mut Context<Self>) {
         if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
             json_editing::cancel_edit(graph);
-            self.pending_focus_restore = true;
+            self.pending_focus = Some(PendingFocusTarget::Surface);
             cx.notify();
         }
-    }
-
-    // ---- Tabular interactive helpers ----
-
-    /// Advances or rewinds the horizontal column sliding window in CSV/TSV tables.
-    pub fn tabular_shift_columns(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-            tabular.model.shift_column_window(forward);
-            cx.notify();
-        }
-    }
-
-    /// Cycles column sort order (`None -> Ascending -> Descending -> None`).
-    pub fn tabular_toggle_sort(&mut self, column: usize, cx: &mut Context<Self>) {
-        if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-            tabular.model.toggle_sort(column);
-            cx.notify();
-        }
-    }
-
-    /// Explicitly sets a column's sort direction (used by right-click context menu).
-    pub fn tabular_set_sort(
-        &mut self,
-        column: usize,
-        direction: SortDirection,
-        cx: &mut Context<Self>,
-    ) {
-        if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-            tabular.model.set_sort(column, direction);
-            cx.notify();
-        }
-    }
-
-    /// Handles single-click sort and double-click inline rename on CSV/TSV column headers.
-    ///
-    /// Restores the pre-first-click sort state on `click_count >= 2` so double-clicking a header
-    /// to edit its name never leaves the table unexpectedly re-sorted.
-    pub fn tabular_handle_header_click(
-        &mut self,
-        column: usize,
-        click_count: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if click_count >= 2 && !self.is_read_only_effective(cx) {
-            if let StructuredDomain::Tabular(tabular) = &mut self.domain
-                && let Some((prev_col, prev_sort)) = tabular.last_header_click_prev_sort.take()
-                && prev_col == column
-            {
-                tabular.model.restore_sort(prev_sort);
-            }
-            let _ = self.begin_tabular_cell_edit(
-                TabularCellCoord {
-                    record: None,
-                    column,
-                },
-                Some(window),
-                cx,
-            );
-        } else if click_count == 1
-            && let StructuredDomain::Tabular(tabular) = &mut self.domain
-        {
-            tabular.last_header_click_prev_sort = Some((column, tabular.model.sort));
-            tabular.model.toggle_sort(column);
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
-        }
-    }
-
-    /// Selects a cell, or starts inline editing if it was already selected (disabled in `Preview`).
-    pub fn tabular_select_or_edit_cell(
-        &mut self,
-        coord: TabularCellCoord,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let already_selected = matches!(
-            &self.domain,
-            StructuredDomain::Tabular(t) if t.selected_cell == Some(coord)
-        );
-        if already_selected && !self.mode.is_read_only_projection() {
-            let _ = self.begin_tabular_cell_edit(coord, Some(window), cx);
-        } else if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-            tabular.selected_cell = Some(coord);
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
-        }
-    }
-
-    /// Opens inline `TextInput` editing for a CSV/TSV cell (blocked in read-only `Preview`).
-    pub fn begin_tabular_cell_edit(
-        &mut self,
-        coord: TabularCellCoord,
-        window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.mode.is_read_only_projection() {
-            return false;
-        }
-        let read_only = self.source_surface.read(cx).is_read_only();
-        if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-            let ok = tabular.begin_cell_edit(coord, read_only, window, cx);
-            cx.notify();
-            return ok;
-        }
-        false
-    }
-
-    /// Commits the active CSV/TSV inline cell edit to the shared source document.
-    pub fn commit_tabular_cell_edit(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.mode.is_read_only_projection() {
-            return false;
-        }
-        let (doc, read_only) = {
-            let src = self.source_surface.read(cx);
-            (src.document().clone(), src.is_read_only())
-        };
-        let committed = match &mut self.domain {
-            StructuredDomain::Tabular(tabular) => tabular.commit_cell_edit(&doc, read_only, cx),
-            _ => false,
-        };
-        if committed {
-            self.pending_focus_restore = true;
-            self.source_surface.update(cx, |source, cx| {
-                source.sync_from_shared_document(cx);
-            });
-            self.last_projected_revision = Some(doc.revision());
-        }
-        cx.notify();
-        committed
-    }
-
-    // ---- JSON Lines interactive helpers ----
-
-    /// Selects a JSONL record, or starts inline editing if already selected (disabled in `Preview`).
-    pub fn jsonl_select_or_edit_record(
-        &mut self,
-        record_idx: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let already_selected = matches!(
-            &self.domain,
-            StructuredDomain::JsonLines(j) if j.selected_record == Some(record_idx)
-        );
-        if already_selected && !self.mode.is_read_only_projection() {
-            let _ = self.begin_jsonl_record_edit(record_idx, Some(window), cx);
-        } else if let StructuredDomain::JsonLines(jsonl) = &mut self.domain {
-            jsonl.selected_record = Some(record_idx);
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
-        }
-    }
-
-    /// Opens inline `TextInput` editing for one JSONL line (blocked in read-only `Preview`).
-    pub fn begin_jsonl_record_edit(
-        &mut self,
-        record_idx: usize,
-        window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.mode.is_read_only_projection() {
-            return false;
-        }
-        let (doc, read_only) = {
-            let src = self.source_surface.read(cx);
-            (src.document().clone(), src.is_read_only())
-        };
-        if let StructuredDomain::JsonLines(jsonl) = &mut self.domain {
-            let ok = jsonl.begin_record_edit(record_idx, &doc, read_only, window, cx);
-            cx.notify();
-            return ok;
-        }
-        false
-    }
-
-    /// Commits the active JSONL record edit via source `Transaction`.
-    pub fn commit_jsonl_record_edit(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.mode.is_read_only_projection() {
-            return false;
-        }
-        let (doc, read_only) = {
-            let src = self.source_surface.read(cx);
-            (src.document().clone(), src.is_read_only())
-        };
-        let committed = match &mut self.domain {
-            StructuredDomain::JsonLines(jsonl) => jsonl.commit_record_edit(&doc, read_only, cx),
-            _ => false,
-        };
-        if committed {
-            self.pending_focus_restore = true;
-            self.sync_after_structured_mutation(cx);
-        } else {
-            cx.notify();
-        }
-        committed
     }
 }

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use gmark_document_core::{
     DerivedProjectionProvider as _, DerivedProjectionRequest, DocumentSnapshot,
-    ProjectionCancellation,
+    ProjectionCancellation, ProjectionError,
 };
 use gmark_json_graph::{JsonGraphItemId, JsonGraphNode, JsonGraphSnapshot};
 use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};
@@ -21,11 +21,12 @@ use gpui::{App, AppContext as _, Bounds, Entity, Pixels, SharedString, prelude::
 use crate::i18n;
 use crate::projections::{JsonFocusedRoots, JsonGraphProjectionProvider};
 
+use super::camera::{collect_graph_matches, is_empty_json_document};
 use super::editing::{JsonGraphEditIssue, JsonGraphEditTarget};
 use super::layout::{
-    GraphLayout, GraphLayoutCache, GraphLayoutKey, MAX_ZOOM, MIN_ZOOM, READABLE_MIN_ZOOM,
-    ROW_LIMIT_STEP, SEARCH_REVEAL_ZOOM, fit_camera, graph_layout, initial_collapsed_items,
-    row_limit,
+    CardTypographyMetrics, GraphLayout, GraphLayoutCache, GraphLayoutKey, MAX_ZOOM, MIN_ZOOM,
+    READABLE_MIN_ZOOM, ROW_LIMIT_STEP, SEARCH_REVEAL_ZOOM, fit_camera, graph_layout_with_metrics,
+    initial_collapsed_items, row_limit, zoom_camera_around_point,
 };
 
 const ICON_SEARCH: &str = "icon/ui/search.svg";
@@ -61,12 +62,15 @@ pub struct JsonGraphState {
     pub focused_roots: JsonFocusedRoots,
     pub snapshot: Option<Arc<JsonGraphSnapshot>>,
     pub parse_error: Option<SharedString>,
+    pub parse_error_detail: Option<(u64, SharedString)>,
     pub layout_cache: Option<GraphLayoutCache>,
+    pub typography: CardTypographyMetrics,
     pub collapsed: HashSet<Arc<str>>,
     pub row_limits: HashMap<JsonGraphItemId, usize>,
     pub camera_x: f32,
     pub camera_y: f32,
     pub zoom: f32,
+    pub pan_drag_origin: Option<(f32, f32, f32, f32)>,
     pub camera_fitted: bool,
     pub pending_auto_fit: bool,
     pub auto_fit_min_zoom: f32,
@@ -132,12 +136,15 @@ impl JsonGraphState {
             focused_roots,
             snapshot: None,
             parse_error: None,
+            parse_error_detail: None,
             layout_cache: None,
+            typography: CardTypographyMetrics::default(),
             collapsed: HashSet::new(),
             row_limits: HashMap::new(),
             camera_x: 0.0,
             camera_y: 0.0,
             zoom: 1.0,
+            pan_drag_origin: None,
             camera_fitted: false,
             pending_auto_fit: false,
             auto_fit_min_zoom: READABLE_MIN_ZOOM,
@@ -188,6 +195,9 @@ impl JsonGraphState {
     }
 
     /// Rebuilds the JSON Graph projection from an immutable `DocumentSnapshot`.
+    ///
+    /// Empty or whitespace/BOM-only JSON documents clear the projection cleanly without setting a
+    /// red syntax error so the canvas displays the graceful empty-document state.
     pub fn rebuild_from_snapshot(
         &mut self,
         document: &dyn DocumentSnapshot,
@@ -195,6 +205,16 @@ impl JsonGraphState {
         item_limit: usize,
     ) {
         self.generation = self.generation.wrapping_add(1);
+        if is_empty_json_document(document) {
+            self.snapshot = None;
+            self.parse_error = None;
+            self.parse_error_detail = None;
+            self.layout_cache = None;
+            self.matches.clear();
+            self.selected_item = None;
+            self.active_match = 0;
+            return;
+        }
         let request = DerivedProjectionRequest {
             document_epoch,
             revision: document.revision().0,
@@ -215,23 +235,40 @@ impl JsonGraphState {
                     }
                     self.snapshot = Some(typed_arc);
                     self.parse_error = None;
+                    self.parse_error_detail = None;
                     self.layout_cache = None;
                     self.recompute_matches();
                 }
             }
             Err(error) => {
+                self.parse_error_detail = match &error {
+                    ProjectionError::InvalidJson { offset, message } => {
+                        Some((*offset, SharedString::from(message.clone())))
+                    }
+                    _ => None,
+                };
                 self.parse_error = Some(error.to_string().into());
             }
+        }
+    }
+
+    /// Updates card typography metrics from active theme typography, invalidating layout cache if changed.
+    pub fn set_typography(&mut self, text_size: f32, line_height: f32) {
+        let next = CardTypographyMetrics::from_typography(text_size, line_height);
+        if self.typography.cache_key() != next.cache_key() {
+            self.typography = next;
+            self.layout_cache = None;
         }
     }
 
     /// Returns (or recomputes and caches) the laid-out [`GraphLayout`] for the current snapshot.
     pub fn ensure_layout(&mut self) -> Option<Arc<GraphLayout>> {
         let snapshot = self.snapshot.as_ref()?;
-        let key = GraphLayoutKey::new(
+        let key = GraphLayoutKey::with_metrics(
             snapshot.document_epoch,
             snapshot.revision,
             snapshot.generation,
+            self.typography,
             &self.collapsed,
             &self.row_limits,
         );
@@ -240,10 +277,11 @@ impl JsonGraphState {
         {
             return Some(Arc::clone(&cache.layout));
         }
-        let layout = Arc::new(graph_layout(
+        let layout = Arc::new(graph_layout_with_metrics(
             snapshot.projection(),
             &self.collapsed,
             &self.row_limits,
+            self.typography,
         ));
         self.layout_cache = Some(GraphLayoutCache {
             key,
@@ -295,6 +333,27 @@ impl JsonGraphState {
     /// Adjusts zoom within `[MIN_ZOOM, MAX_ZOOM]`.
     pub fn set_zoom(&mut self, zoom: f32) {
         self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+    }
+
+    /// Adjusts zoom around a viewport-local point `(anchor_x, anchor_y)` for mouse-wheel zoom.
+    pub fn zoom_around_point(&mut self, delta: f32, anchor_x: f32, anchor_y: f32) {
+        let next_zoom = (self.zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+        if (next_zoom - self.zoom).abs() < f32::EPSILON {
+            return;
+        }
+        let (cx, cy, z) = zoom_camera_around_point(
+            self.camera_x,
+            self.camera_y,
+            self.zoom,
+            next_zoom,
+            anchor_x,
+            anchor_y,
+        );
+        self.camera_x = cx;
+        self.camera_y = cy;
+        self.zoom = z;
+        self.camera_fitted = true;
+        self.pending_auto_fit = false;
     }
 
     /// Toggles collapsed state for a graph node ID.
@@ -400,39 +459,12 @@ impl JsonGraphState {
     }
 
     fn recompute_matches(&mut self) {
-        self.matches.clear();
         self.active_match = 0;
-        let query = self.filter_query.trim().to_ascii_lowercase();
-        if query.is_empty() {
-            return;
-        }
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
-        for (node_index, node) in snapshot.projection().nodes.iter().enumerate() {
-            if node.label.to_ascii_lowercase().contains(&query)
-                || node.json_path.to_ascii_lowercase().contains(&query)
-            {
-                self.matches.push(JsonGraphMatch {
-                    item_id: node.id.clone(),
-                    node_index,
-                    label: SharedString::from(node.label.as_ref().to_owned()),
-                });
-            }
-            for field in node.fields.iter() {
-                if field.label.to_ascii_lowercase().contains(&query)
-                    || field.display_value.to_ascii_lowercase().contains(&query)
-                {
-                    self.matches.push(JsonGraphMatch {
-                        item_id: field.id.clone(),
-                        node_index,
-                        label: SharedString::from(format!(
-                            "{}: {}",
-                            field.label, field.display_value
-                        )),
-                    });
-                }
-            }
-        }
+        self.matches = self
+            .snapshot
+            .as_ref()
+            .map_or_else(Vec::new, |snap| {
+                collect_graph_matches(snap.projection(), &self.filter_query)
+            });
     }
 }

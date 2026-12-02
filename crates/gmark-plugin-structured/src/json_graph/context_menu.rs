@@ -30,6 +30,7 @@ pub struct ContextMenuStyle<'a> {
 pub fn render_context_menu(
     menu: &JsonGraphContextMenu,
     collapsed: bool,
+    can_collapse: bool,
     read_only: bool,
     style: ContextMenuStyle<'_>,
     window: &Window,
@@ -77,23 +78,23 @@ pub fn render_context_menu(
         );
     }
 
-    panel = panel
-        .child(
-            div()
-                .id("json-menu-copy")
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(5.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(wb.control_hover))
-                .text_size(px(12.0))
-                .text_color(wb.text_primary)
-                .child(i18n::json_graph_menu_copy(cx))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.copy_json_graph_item(&copy_id, cx);
-                })),
-        )
-        .child(
+    panel = panel.child(
+        div()
+            .id("json-menu-copy")
+            .px(px(8.0))
+            .py(px(5.0))
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(wb.control_hover))
+            .text_size(px(12.0))
+            .text_color(wb.text_primary)
+            .child(i18n::json_graph_menu_copy(cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.copy_json_graph_item(&copy_id, cx);
+            })),
+    );
+    if can_collapse {
+        panel = panel.child(
             div()
                 .id("json-menu-collapse")
                 .px(px(8.0))
@@ -109,6 +110,7 @@ pub fn render_context_menu(
                     this.dismiss_json_context_menu(cx);
                 })),
         );
+    }
     if !prefs.high_contrast {
         panel = panel.shadow_lg();
     }

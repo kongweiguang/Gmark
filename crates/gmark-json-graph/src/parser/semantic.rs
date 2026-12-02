@@ -37,6 +37,7 @@ impl<'a> GraphParser<'a> {
     }
 
     pub(super) fn parse(mut self) -> Result<JsonGraphProjection, JsonGraphError> {
+        self.cursor.skip_utf8_bom()?;
         let first = self.next_token()?;
         let mut frames = Vec::new();
         let mut root_complete = false;

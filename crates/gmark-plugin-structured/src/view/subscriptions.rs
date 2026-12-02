@@ -2,14 +2,17 @@
 
 //! Event subscription wiring between `SourceSurfaceView`, structured `TextInput`s, and
 //! [`StructuredSurfaceView`].
+//!
+//! Handles filter Escape clearing + focus return, inline editor focus-loss auto-commit, and
+//! `Tab` / `Shift+Tab` cell/record stepping without keyboard focus deadlocks.
 
 use gmark_plugin_source::{SourceSurfaceEvent, SourceSurfaceView};
-use gmark_ui::text::TextInputEvent;
+use gmark_ui::text::{TextInputEvent, TextInputHostAction};
 use gpui::{Context, Entity, Subscription};
 
-use super::{StructuredDomain, StructuredSurfaceView};
+use super::{PendingFocusTarget, StructuredDomain, StructuredSurfaceView};
 
-/// Wires change, submit, and cancel subscriptions for the embedded source view and subdomain inputs.
+/// Wires change, submit, cancel, focus-loss, and tab-stepping subscriptions for subdomain inputs.
 pub(super) fn wire_subscriptions(
     source_surface: &Entity<SourceSurfaceView>,
     domain: &StructuredDomain,
@@ -19,8 +22,16 @@ pub(super) fn wire_subscriptions(
         cx.subscribe(
             source_surface,
             |this, _, event: &SourceSurfaceEvent, cx| match event {
-                SourceSurfaceEvent::ContentChanged { .. }
-                | SourceSurfaceEvent::Reloaded
+                SourceSurfaceEvent::ContentChanged { revision, .. } => {
+                    this.document_epoch = this.document_epoch.wrapping_add(1);
+                    if this.last_projected_revision != Some(*revision) {
+                        this.rebuild_projection(cx);
+                    } else {
+                        this.notify_dirty_if_changed(cx);
+                    }
+                    cx.notify();
+                }
+                SourceSurfaceEvent::Reloaded
                 | SourceSurfaceEvent::Saved(_)
                 | SourceSurfaceEvent::EncodingChanged(_) => {
                     this.document_epoch = this.document_epoch.wrapping_add(1);
@@ -43,7 +54,7 @@ pub(super) fn wire_subscriptions(
         StructuredDomain::JsonGraph(graph) => {
             subs.push(cx.subscribe(
                 &graph.filter_input,
-                |this, _, event: &TextInputEvent, cx| match event {
+                |this, input, event: &TextInputEvent, cx| match event {
                     TextInputEvent::Changed(query) => {
                         if let StructuredDomain::JsonGraph(g) = &mut this.domain {
                             g.set_filter_query(query.to_string());
@@ -52,10 +63,14 @@ pub(super) fn wire_subscriptions(
                     }
                     TextInputEvent::Submitted(_) => this.json_graph_find_next(cx),
                     TextInputEvent::Cancelled => {
+                        input.update(cx, |text_input, cx| {
+                            text_input.set_text_silent(String::new(), cx);
+                        });
                         if let StructuredDomain::JsonGraph(g) = &mut this.domain {
                             g.set_filter_query(String::new());
-                            cx.notify();
                         }
+                        this.pending_focus = Some(PendingFocusTarget::Surface);
+                        cx.notify();
                     }
                     _ => {}
                 },
@@ -74,7 +89,7 @@ pub(super) fn wire_subscriptions(
         StructuredDomain::Tabular(tabular) => {
             subs.push(cx.subscribe(
                 &tabular.filter_input,
-                |this, _, event: &TextInputEvent, cx| match event {
+                |this, input, event: &TextInputEvent, cx| match event {
                     TextInputEvent::Changed(query) => {
                         if let StructuredDomain::Tabular(t) = &mut this.domain {
                             t.set_filter_query(query.to_string());
@@ -88,10 +103,14 @@ pub(super) fn wire_subscriptions(
                         }
                     }
                     TextInputEvent::Cancelled => {
+                        input.update(cx, |text_input, cx| {
+                            text_input.set_text_silent(String::new(), cx);
+                        });
                         if let StructuredDomain::Tabular(t) = &mut this.domain {
                             t.set_filter_query(String::new());
-                            cx.notify();
                         }
+                        this.pending_focus = Some(PendingFocusTarget::Surface);
+                        cx.notify();
                     }
                     _ => {}
                 },
@@ -105,9 +124,18 @@ pub(super) fn wire_subscriptions(
                     TextInputEvent::Cancelled => {
                         if let StructuredDomain::Tabular(t) = &mut this.domain {
                             t.cancel_cell_edit();
-                            this.pending_focus_restore = true;
+                            this.pending_focus = Some(PendingFocusTarget::Surface);
                             cx.notify();
                         }
+                    }
+                    TextInputEvent::FocusLost => {
+                        this.commit_or_cancel_tabular_edit_on_blur(cx);
+                    }
+                    TextInputEvent::HostAction(TextInputHostAction::Tab) => {
+                        this.tabular_step_edit_cell(true, cx);
+                    }
+                    TextInputEvent::HostAction(TextInputHostAction::BackTab) => {
+                        this.tabular_step_edit_cell(false, cx);
                     }
                     _ => {}
                 },
@@ -116,7 +144,7 @@ pub(super) fn wire_subscriptions(
         StructuredDomain::JsonLines(jsonl) => {
             subs.push(cx.subscribe(
                 &jsonl.filter_input,
-                |this, _, event: &TextInputEvent, cx| match event {
+                |this, input, event: &TextInputEvent, cx| match event {
                     TextInputEvent::Changed(query) => {
                         if let StructuredDomain::JsonLines(j) = &mut this.domain {
                             j.set_filter_query(query.to_string());
@@ -130,10 +158,14 @@ pub(super) fn wire_subscriptions(
                         }
                     }
                     TextInputEvent::Cancelled => {
+                        input.update(cx, |text_input, cx| {
+                            text_input.set_text_silent(String::new(), cx);
+                        });
                         if let StructuredDomain::JsonLines(j) = &mut this.domain {
                             j.set_filter_query(String::new());
-                            cx.notify();
                         }
+                        this.pending_focus = Some(PendingFocusTarget::Surface);
+                        cx.notify();
                     }
                     _ => {}
                 },
@@ -148,9 +180,18 @@ pub(super) fn wire_subscriptions(
                         TextInputEvent::Cancelled => {
                             if let StructuredDomain::JsonLines(j) = &mut this.domain {
                                 j.cancel_record_edit();
-                                this.pending_focus_restore = true;
+                                this.pending_focus = Some(PendingFocusTarget::Surface);
                                 cx.notify();
                             }
+                        }
+                        TextInputEvent::FocusLost => {
+                            this.commit_or_cancel_jsonl_edit_on_blur(cx);
+                        }
+                        TextInputEvent::HostAction(TextInputHostAction::Tab) => {
+                            this.jsonl_step_edit_record(true, cx);
+                        }
+                        TextInputEvent::HostAction(TextInputHostAction::BackTab) => {
+                            this.jsonl_step_edit_record(false, cx);
                         }
                         _ => {}
                     },

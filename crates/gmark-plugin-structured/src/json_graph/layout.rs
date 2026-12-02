@@ -10,11 +10,15 @@ use std::sync::Arc;
 
 use gmark_json_graph::{JsonGraphItemId, JsonGraphProjection};
 
-pub use super::camera::{edge_intersects_viewport, fit_camera, node_intersects_viewport};
+pub use super::camera::{
+    edge_intersects_viewport, fit_camera, node_intersects_viewport, zoom_camera_around_point,
+};
 pub use super::geometry::{
     CARD_HEADER_HEIGHT, CARD_MAX_WIDTH, CARD_MIN_WIDTH, CARD_ROW_HEIGHT, CardGeometryPlan,
-    CardRowKind, DEFAULT_ROW_LIMIT, ROW_LIMIT_STEP, card_header_center_y, card_height_for_rows,
-    card_row_center_y, card_row_plan, row_limit, visible_row_count,
+    CardRowKind, CardTypographyMetrics, DEFAULT_ROW_LIMIT, ROW_LIMIT_STEP, card_header_center_y,
+    card_header_center_y_with_metrics, card_height_for_rows, card_height_for_rows_with_metrics,
+    card_row_center_y, card_row_center_y_with_metrics, card_row_plan, card_row_plan_with_metrics,
+    row_limit, visible_row_count,
 };
 
 use super::geometry::outgoing_edge_indices;
@@ -61,6 +65,7 @@ pub struct GraphLayout {
     pub edges: Vec<PositionedGraphEdge>,
     pub width: f32,
     pub height: f32,
+    pub metrics: CardTypographyMetrics,
     pub parent_by_node: Vec<Option<usize>>,
     pub children_by_node: Vec<Vec<usize>>,
     pub visible_order: Vec<usize>,
@@ -78,12 +83,13 @@ impl GraphLayout {
     }
 }
 
-/// Memoization key capturing all inputs that affect [`graph_layout`].
+/// Memoization key capturing all inputs that affect [`graph_layout_with_metrics`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphLayoutKey {
     document_epoch: u64,
     revision: u64,
     generation: u64,
+    metrics_key: (u32, u32, u32),
     collapsed: Vec<String>,
     row_limits: Vec<(String, usize)>,
 }
@@ -95,6 +101,26 @@ impl GraphLayoutKey {
         document_epoch: u64,
         revision: u64,
         generation: u64,
+        collapsed: &HashSet<Arc<str>>,
+        row_limits: &HashMap<JsonGraphItemId, usize>,
+    ) -> Self {
+        Self::with_metrics(
+            document_epoch,
+            revision,
+            generation,
+            CardTypographyMetrics::default(),
+            collapsed,
+            row_limits,
+        )
+    }
+
+    /// Constructs a canonical layout cache key including active typography metrics.
+    #[must_use]
+    pub fn with_metrics(
+        document_epoch: u64,
+        revision: u64,
+        generation: u64,
+        metrics: CardTypographyMetrics,
         collapsed: &HashSet<Arc<str>>,
         row_limits: &HashMap<JsonGraphItemId, usize>,
     ) -> Self {
@@ -112,6 +138,7 @@ impl GraphLayoutKey {
             document_epoch,
             revision,
             generation,
+            metrics_key: metrics.cache_key(),
             collapsed,
             row_limits,
         }
@@ -190,19 +217,34 @@ pub fn initial_collapsed_items(
     collapsed
 }
 
-/// Computes left-to-right hierarchical node and edge coordinates for a [`JsonGraphProjection`].
-///
-/// Builds each node's [`CardGeometryPlan`] once and derives card sizes, visible child topology,
-/// outgoing edge `from_y` anchors, and stored [`GraphLayout::card_rows_by_node`] from that single
-/// plan so layout geometry and GPUI card rendering remain strictly synchronized.
+/// Computes left-to-right hierarchical node and edge coordinates using default metrics.
 #[must_use]
 pub fn graph_layout(
     graph: &JsonGraphProjection,
     collapsed: &HashSet<Arc<str>>,
     row_limits: &HashMap<JsonGraphItemId, usize>,
 ) -> GraphLayout {
+    graph_layout_with_metrics(
+        graph,
+        collapsed,
+        row_limits,
+        CardTypographyMetrics::default(),
+    )
+}
+
+/// Computes left-to-right hierarchical node and edge coordinates under explicit [`CardTypographyMetrics`].
+#[must_use]
+pub fn graph_layout_with_metrics(
+    graph: &JsonGraphProjection,
+    collapsed: &HashSet<Arc<str>>,
+    row_limits: &HashMap<JsonGraphItemId, usize>,
+    metrics: CardTypographyMetrics,
+) -> GraphLayout {
     if graph.nodes.is_empty() {
-        return GraphLayout::default();
+        return GraphLayout {
+            metrics,
+            ..GraphLayout::default()
+        };
     }
     let index_by_id = graph
         .nodes
@@ -230,7 +272,8 @@ pub fn graph_layout(
     let mut row_by_edge = HashMap::new();
 
     for (node_index, node_children) in children.iter_mut().enumerate() {
-        let plan = card_row_plan(graph, node_index, &outgoing[node_index], row_limits);
+        let plan =
+            card_row_plan_with_metrics(graph, node_index, &outgoing[node_index], row_limits, metrics);
         for (row_index, row) in plan.rows.iter().copied().enumerate() {
             let CardRowKind::ChildEdge(edge_index) = row else {
                 continue;
@@ -359,9 +402,9 @@ pub fn graph_layout(
             from_index,
             to_index,
             from_x: from.x + from.width,
-            from_y: card_row_center_y(from.y, row_index),
+            from_y: card_row_center_y_with_metrics(from.y, row_index, metrics),
             to_x: to.x,
-            to_y: card_header_center_y(to.y),
+            to_y: card_header_center_y_with_metrics(to.y, metrics),
         });
     }
     let width = nodes
@@ -380,6 +423,7 @@ pub fn graph_layout(
         edges,
         width,
         height,
+        metrics,
         parent_by_node: parent,
         children_by_node: children,
         visible_order,

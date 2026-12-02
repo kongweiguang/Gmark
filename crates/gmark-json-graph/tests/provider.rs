@@ -305,3 +305,42 @@ fn rejects_unpaired_unicode_surrogates() {
     );
     assert!(matches!(result, Err(JsonGraphError::InvalidJson { .. })));
 }
+
+#[test]
+fn skips_leading_utf8_bom_and_keeps_exact_source_ranges() {
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    let body = br#"{"title":"BOM ok","count":42}"#;
+    bytes.extend_from_slice(body);
+    let snapshot = JsonGraphProvider
+        .build(
+            &MemoryDocument::new(12, bytes.clone()),
+            &request(12, 32),
+            &TestCancellation::default(),
+        )
+        .expect("BOM JSON must parse cleanly");
+    let graph = snapshot.projection();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.nodes[0].source.range, 3..bytes.len() as u64);
+    assert_eq!(graph.nodes[0].fields[0].display_value.as_ref(), "BOM ok");
+    assert_eq!(graph.nodes[0].fields[1].display_value.as_ref(), "42");
+}
+
+#[test]
+fn handles_long_string_truncated_exactly_at_escaped_quote() {
+    // DISPLAY_TEXT_BYTES = 160, max_raw_bytes = 640 (including opening `"`).
+    // Place `\"` so `"` lands at raw index 639 (raw.len() == 640), followed by more chars.
+    let prefix = "a".repeat(637);
+    let source = format!(r#"{{"long":"{prefix}\"trailing_text"}}"#).into_bytes();
+    let snapshot = JsonGraphProvider
+        .build(
+            &MemoryDocument::new(13, source),
+            &request(13, 16),
+            &TestCancellation::default(),
+        )
+        .expect("long string truncated on escaped quote must not fail");
+    let display = snapshot.projection().nodes[0].fields[0]
+        .display_value
+        .as_ref();
+    assert!(display.starts_with("aaaa"));
+    assert!(display.ends_with('…'));
+}

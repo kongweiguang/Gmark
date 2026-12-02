@@ -2,9 +2,10 @@
 
 //! Real JSON Lines (`FormatId::JSON_LINES`) `DerivedProjectionProvider` and snapshot.
 //!
-//! Streams records line-by-line from an immutable `DocumentSnapshot`, validating each non-empty
-//! line with `serde_json` and retaining structured summaries, top-level keys, validation errors,
-//! and exact per-record `SourceLocator` byte ranges.
+//! Streams records line-by-line from an immutable `DocumentSnapshot`, skipping leading UTF-8 BOM
+//! and blank lines, validating each non-empty line with `serde_json`, and retaining bounded raw
+//! search text (`search_text`), structured summaries, top-level keys, validation errors, and
+//! exact per-record `SourceLocator` byte ranges.
 
 use std::any::Any;
 use std::sync::Arc;
@@ -20,7 +21,9 @@ use super::{read_bounded_bytes, truncate_preview, validate_projection_request};
 /// Default bounded number of JSONL records materialized in a single projection snapshot.
 pub const DEFAULT_JSON_LINES_ITEM_LIMIT: usize = 2_000;
 const MAX_SUMMARY_BYTES: usize = 160;
+const MAX_SEARCH_TEXT_BYTES: usize = 4_096;
 const MAX_TOP_KEYS: usize = 8;
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 
 /// High-level JSON value classification for a single JSONL record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +61,8 @@ pub struct JsonLinesRecordProjection {
     pub source: SourceLocator,
     pub kind: JsonLinesValueKind,
     pub summary: Arc<str>,
+    /// Bounded raw record text used for complete full-record filtering (never truncated at 4 keys).
+    pub search_text: Arc<str>,
     pub top_keys: Arc<[Arc<str>]>,
     pub validation_error: Option<Arc<str>>,
 }
@@ -164,7 +169,12 @@ impl DerivedProjectionProvider for JsonLinesProjectionProvider {
         let mut invalid_records = 0u64;
         let mut truncated = bytes_truncated;
 
-        let mut cursor = 0usize;
+        // Skip leading UTF-8 BOM so line 1 parses cleanly and edits preserve the file's BOM.
+        let mut cursor = if bytes.starts_with(UTF8_BOM) {
+            UTF8_BOM.len()
+        } else {
+            0usize
+        };
         let mut line_index = 0usize;
         while cursor < bytes.len() {
             if line_index.is_multiple_of(512) && cancellation.is_cancelled() {
@@ -181,8 +191,10 @@ impl DerivedProjectionProvider for JsonLinesProjectionProvider {
                 .strip_suffix(b"\r")
                 .unwrap_or_else(|| raw_slice.strip_suffix(b"\n").unwrap_or(raw_slice));
 
-            let is_trailing_empty = content.is_empty() && next_nl == bytes.len();
-            if !is_trailing_empty {
+            // Blank/whitespace-only lines (middle or trailing) are valid separators in JSONL
+            // and must not be flagged as invalid JSON errors.
+            let is_blank = content.iter().all(u8::is_ascii_whitespace);
+            if !is_blank {
                 let record_index = total_records;
                 total_records += 1;
                 let byte_start = range.start.saturating_add(cursor as u64);
@@ -228,16 +240,18 @@ pub(crate) fn parse_jsonl_line(
     content: &[u8],
 ) -> JsonLinesRecordProjection {
     let text = String::from_utf8_lossy(content);
-    let trimmed = text.trim();
+    let trimmed = text.strip_prefix('\u{feff}').unwrap_or(&text).trim();
+    let search_text: Arc<str> = Arc::from(bounded_raw_slice(trimmed, MAX_SEARCH_TEXT_BYTES));
     if trimmed.is_empty() {
         return JsonLinesRecordProjection {
             record_index,
             line_number,
             source,
             kind: JsonLinesValueKind::Invalid,
-            summary: Arc::from("<empty line>"),
+            summary: Arc::from(""),
+            search_text,
             top_keys: Arc::from([]),
-            validation_error: Some(Arc::from("empty JSONL record")),
+            validation_error: Some(Arc::from("JSON")),
         };
     }
     match serde_json::from_str::<serde_json::Value>(trimmed) {
@@ -249,6 +263,7 @@ pub(crate) fn parse_jsonl_line(
                 source,
                 kind,
                 summary: Arc::from(summary),
+                search_text,
                 top_keys: top_keys.into(),
                 validation_error: None,
             }
@@ -259,10 +274,22 @@ pub(crate) fn parse_jsonl_line(
             source,
             kind: JsonLinesValueKind::Invalid,
             summary: Arc::from(truncate_preview(trimmed, MAX_SUMMARY_BYTES)),
+            search_text,
             top_keys: Arc::from([]),
             validation_error: Some(Arc::from(error.to_string())),
         },
     }
+}
+
+fn bounded_raw_slice(input: &str, max_bytes: usize) -> &str {
+    if input.len() <= max_bytes {
+        return input;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
 }
 
 fn summarize_json_value(
@@ -279,22 +306,13 @@ fn summarize_json_value(
             let preview = if map.is_empty() {
                 "{}".to_owned()
             } else {
-                let pairs: Vec<String> = map
-                    .iter()
-                    .take(4)
-                    .map(|(k, v)| format!("{k}: {}", compact_scalar(v)))
-                    .collect();
-                let suffix = if map.len() > 4 { ", …" } else { "" };
-                format!("{{ {}{suffix} }}", pairs.join(", "))
+                // Keep original source key ordering and intact numeric tokens via bounded raw slice.
+                truncate_preview(raw, MAX_SUMMARY_BYTES)
             };
-            (
-                JsonLinesValueKind::Object,
-                keys,
-                truncate_preview(&preview, MAX_SUMMARY_BYTES),
-            )
+            (JsonLinesValueKind::Object, keys, preview)
         }
         serde_json::Value::Array(items) => {
-            let preview = format!("[{} items] {}", items.len(), raw);
+            let preview = format!("({}) {}", items.len(), raw);
             (
                 JsonLinesValueKind::Array,
                 Vec::new(),
@@ -306,19 +324,12 @@ fn summarize_json_value(
             Vec::new(),
             truncate_preview(&format!("\"{s}\""), MAX_SUMMARY_BYTES),
         ),
-        serde_json::Value::Number(n) => (JsonLinesValueKind::Number, Vec::new(), n.to_string()),
+        serde_json::Value::Number(_) => (
+            JsonLinesValueKind::Number,
+            Vec::new(),
+            truncate_preview(raw, MAX_SUMMARY_BYTES),
+        ),
         serde_json::Value::Bool(b) => (JsonLinesValueKind::Boolean, Vec::new(), b.to_string()),
         serde_json::Value::Null => (JsonLinesValueKind::Null, Vec::new(), "null".to_owned()),
-    }
-}
-
-fn compact_scalar(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::Null => "null".to_owned(),
-        serde_json::Value::Bool(b) => b.to_string(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => format!("\"{}\"", truncate_preview(s, 28)),
-        serde_json::Value::Array(items) => format!("[{}]", items.len()),
-        serde_json::Value::Object(map) => format!("{{{}}}", map.len()),
     }
 }

@@ -11,7 +11,7 @@ use gmark_ui::theme::{SurfaceKind, ThemeColors};
 use gmark_ui::ui_tooltip;
 use gpui::{
     AnyElement, Context, SharedString, Styled, div, prelude::FluentBuilder as _, prelude::*, px,
-    relative, svg,
+    svg,
 };
 
 use crate::i18n;
@@ -145,16 +145,26 @@ pub(super) fn render_json_graph_floating_controls(
         .absolute()
         .top(px(10.0))
         .left(px(10.0))
+        .right(px(10.0))
         .h(px(32.0))
         .flex()
         .items_center()
         .gap(px(5.0))
-        .occlude()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(search_box)
-        .children(match_count)
-        .children(search_prev)
-        .children(search_next)
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .occlude()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(search_box)
+                .children(match_count)
+                .children(search_prev)
+                .children(search_next),
+        )
         .into_any_element();
 
     let zoom_out = icon_button(
@@ -210,13 +220,9 @@ pub(super) fn render_json_graph_floating_controls(
     )
     .on_click(cx.listener(|this, _, _, cx| this.json_graph_fit(MIN_ZOOM, cx)));
 
-    let zoom_toolbar = div()
+    let zoom_pill = div()
         .id("json-graph-zoom-toolbar")
         .debug_selector(|| "json-graph-zoom-toolbar".to_owned())
-        .absolute()
-        .bottom(px(12.0))
-        .left(relative(0.5))
-        .ml(px(-77.0))
         .h(px(36.0))
         .px(px(4.0))
         .flex()
@@ -232,7 +238,16 @@ pub(super) fn render_json_graph_floating_controls(
         .child(zoom_out)
         .child(actual_size)
         .child(zoom_in)
-        .child(fit)
+        .child(fit);
+
+    let zoom_toolbar = div()
+        .absolute()
+        .bottom(px(12.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .flex()
+        .justify_center()
+        .child(zoom_pill)
         .into_any_element();
 
     JsonGraphFloatingControls {

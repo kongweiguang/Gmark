@@ -1,12 +1,18 @@
 // @author kongweiguang
 
 //! GPUI virtualized renderer for JSON Lines structure & streaming validation view.
+//!
+//! Dynamically scales row height and typography (`10–40px` / `100–300%`) so inline `TextInput`
+//! editing never clips vertically, provides empty states and hover feedback, and clips narrow
+//! toolbars cleanly.
 
 use gmark_config::ResolvedVisualPreferences;
+use gmark_plugin_source::source_row_height_px;
 use gmark_ui::text::text_input_host;
-use gmark_ui::theme::{SurfaceKind, ThemeColors};
+use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
-    Context, Div, MouseButton, MouseDownEvent, Stateful, Styled, div, prelude::*, px, uniform_list,
+    Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Styled, div, prelude::*, px,
+    uniform_list,
 };
 
 use crate::i18n;
@@ -15,29 +21,57 @@ use crate::view::StructuredSurfaceView;
 
 use super::model::JsonLinesState;
 
-const ROW_HEIGHT: f32 = 30.0;
+const INLINE_INPUT_MIN_ROW_HEIGHT: f32 = 34.0;
+
+/// Computes JSONL virtual-list row height from active theme typography (`10–40px` / `100–300%`).
+#[must_use]
+pub fn jsonl_row_height_px(text_size: f32, line_height_ratio: f32) -> f32 {
+    let safe_size = if text_size.is_finite() {
+        text_size.clamp(10.0, 40.0)
+    } else {
+        16.0
+    };
+    let safe_ratio = if line_height_ratio.is_finite() {
+        line_height_ratio.clamp(1.0, 3.0)
+    } else {
+        1.5
+    };
+    (source_row_height_px(safe_size, safe_ratio) + 6.0).max(INLINE_INPUT_MIN_ROW_HEIGHT)
+}
 
 /// Renders the virtualized JSONL record list with streaming validation summary and filter bar.
 pub fn render_json_lines_panel(
     state: &JsonLinesState,
     colors: &ThemeColors,
+    typography: &ThemeTypography,
+    font_family: SharedString,
     prefs: ResolvedVisualPreferences,
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Stateful<Div> {
+    let text_size = typography.text_size.clamp(10.0, 40.0);
+    let row_height = jsonl_row_height_px(text_size, typography.text_line_height);
+    let row_font_size = (text_size * 0.82).clamp(10.0, 40.0);
+    let meta_font_size = (text_size * 0.72).clamp(10.0, 26.0);
+    let badge_h = (meta_font_size + 9.0).clamp(20.0, row_height - 8.0);
+    let line_col_w = (44.0 * (text_size / 16.0).max(1.0)).round();
+    let badge_w = (38.0 * (text_size / 16.0).max(1.0)).round();
+
     let wb = &colors.workbench;
     let content_mat = wb.material(SurfaceKind::Solid, prefs);
     let (valid, invalid, total) = state.validation_counts();
     let visible = state.visible_count();
+    let has_filter = !state.filter_query.trim().is_empty();
     let summary = i18n::jsonl_validation_summary(cx, total, valid, invalid);
     let error = state.error.clone();
 
     let toolbar = div()
         .id("structured-jsonl-toolbar")
-        .h(px(36.0))
+        .h(px(38.0))
         .px(px(10.0))
         .flex()
         .items_center()
         .gap(px(8.0))
+        .overflow_hidden()
         .border_b_1()
         .border_color(content_mat.border)
         .bg(content_mat.background)
@@ -45,7 +79,7 @@ pub fn render_json_lines_panel(
             div()
                 .flex()
                 .flex_1()
-                .min_w(px(120.0))
+                .min_w(px(100.0))
                 .max_w(px(300.0))
                 .items_center()
                 .child(text_input_host(&state.filter_input)),
@@ -53,6 +87,8 @@ pub fn render_json_lines_panel(
         .child(
             div()
                 .ml_auto()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .whitespace_nowrap()
                 .text_size(px(11.0))
                 .text_color(if invalid > 0 {
@@ -64,135 +100,156 @@ pub fn render_json_lines_panel(
         );
 
     let list_colors = colors.clone();
-    let list = uniform_list(
-        "structured-jsonl-rows",
-        visible,
-        cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
-            let Some(jsonl) = view.json_lines_state() else {
-                return Vec::new();
-            };
-            let wb = &list_colors.workbench;
-            range
-                .filter_map(|display_row| {
-                    let record_idx = jsonl.record_index_at_display(display_row)?;
-                    let record = jsonl.records().get(record_idx)?;
-                    let is_selected = jsonl.selected_record == Some(record_idx);
-                    let is_editing = jsonl.editing_record == Some(record_idx);
-                    let row_bg = match jsonl.record_match_highlight(record_idx) {
-                        Some(true) => list_colors.find_match_active_bg,
-                        Some(false) => list_colors.find_match_bg,
-                        None if is_selected => wb.selection,
-                        None => list_colors.table_cell_bg,
-                    };
-                    let badge_color = match record.kind {
-                        JsonLinesValueKind::Invalid => wb.danger,
-                        JsonLinesValueKind::Object | JsonLinesValueKind::Array => {
-                            list_colors.code_syntax_type
-                        }
-                        JsonLinesValueKind::String => list_colors.code_syntax_string,
-                        JsonLinesValueKind::Number => list_colors.code_syntax_number,
-                        JsonLinesValueKind::Boolean => list_colors.code_syntax_keyword,
-                        JsonLinesValueKind::Null => wb.text_tertiary,
-                    };
-                    let body = if is_editing {
-                        text_input_host(&jsonl.edit_input).into_any_element()
-                    } else if let Some(err) = &record.validation_error {
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .items_center()
-                            .gap(px(8.0))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(wb.danger)
-                                    .child(i18n::jsonl_row_error(cx, err)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .overflow_hidden()
-                                    .text_color(wb.text_tertiary)
-                                    .child(record.summary.as_ref().to_owned()),
-                            )
-                            .into_any_element()
-                    } else {
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_color(list_colors.text_default)
-                            .child(record.summary.as_ref().to_owned())
-                            .into_any_element()
-                    };
+    let list_font_family = font_family;
+    let body_el = if visible == 0 {
+        div()
+            .id("structured-jsonl-empty")
+            .debug_selector(|| "structured-jsonl-empty".to_owned())
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.0))
+            .text_size(px(12.5))
+            .text_color(wb.text_tertiary)
+            .child(i18n::jsonl_empty_state(cx, has_filter))
+            .into_any_element()
+    } else {
+        uniform_list(
+            "structured-jsonl-rows",
+            visible,
+            cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
+                let Some(jsonl) = view.json_lines_state() else {
+                    return Vec::new();
+                };
+                let wb = &list_colors.workbench;
+                range
+                    .filter_map(|display_row| {
+                        let record_idx = jsonl.record_index_at_display(display_row)?;
+                        let record = jsonl.records().get(record_idx)?;
+                        let is_selected = jsonl.selected_record == Some(record_idx);
+                        let is_editing = jsonl.editing_record == Some(record_idx);
+                        let row_bg = match jsonl.record_match_highlight(record_idx) {
+                            Some(true) => list_colors.find_match_active_bg,
+                            Some(false) => list_colors.find_match_bg,
+                            None if is_selected => wb.selection,
+                            None => list_colors.table_cell_bg,
+                        };
+                        let badge_color = match record.kind {
+                            JsonLinesValueKind::Invalid => wb.danger,
+                            JsonLinesValueKind::Object | JsonLinesValueKind::Array => {
+                                list_colors.code_syntax_type
+                            }
+                            JsonLinesValueKind::String => list_colors.code_syntax_string,
+                            JsonLinesValueKind::Number => list_colors.code_syntax_number,
+                            JsonLinesValueKind::Boolean => list_colors.code_syntax_keyword,
+                            JsonLinesValueKind::Null => wb.text_tertiary,
+                        };
+                        let body = if is_editing {
+                            text_input_host(&jsonl.edit_input).into_any_element()
+                        } else if let Some(err) = &record.validation_error {
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .items_center()
+                                .gap(px(8.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(wb.danger)
+                                        .child(i18n::jsonl_row_error(cx, err)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .text_color(wb.text_tertiary)
+                                        .child(record.summary.as_ref().to_owned()),
+                                )
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_color(list_colors.text_default)
+                                .child(record.summary.as_ref().to_owned())
+                                .into_any_element()
+                        };
 
-                    Some(
-                        div()
-                            .id(("jsonl-row", display_row))
-                            .debug_selector(move || format!("jsonl-row-{display_row}"))
-                            .w_full()
-                            .h(px(ROW_HEIGHT))
-                            .px(px(10.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .border_b_1()
-                            .border_color(list_colors.table_border)
-                            .bg(row_bg)
-                            .text_size(px(12.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.jsonl_select_or_edit_record(record_idx, window, cx);
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_jsonl_context_menu(
-                                        record_idx,
-                                        event.position,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .w(px(44.0))
-                                    .flex_shrink_0()
-                                    .text_size(px(11.0))
-                                    .text_color(wb.text_tertiary)
-                                    .child(format!("L{}", record.line_number)),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("jsonl-badge-{display_row}"))
-                                    .w(px(36.0))
-                                    .h(px(20.0))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .px(px(4.0))
-                                    .rounded(px(4.0))
-                                    .bg(wb.control_surface)
-                                    .text_size(px(10.5))
-                                    .text_color(badge_color)
-                                    .child(record.kind.badge()),
-                            )
-                            .child(body),
-                    )
-                })
-                .collect()
-        }),
-    )
-    .track_scroll(&state.scroll_handle)
-    .size_full();
+                        Some(
+                            div()
+                                .id(("jsonl-row", display_row))
+                                .debug_selector(move || format!("jsonl-row-{display_row}"))
+                                .w_full()
+                                .h(px(row_height))
+                                .px(px(10.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .border_b_1()
+                                .border_color(list_colors.table_border)
+                                .bg(row_bg)
+                                .when(!is_selected && !is_editing, |el| {
+                                    el.hover(|s| s.bg(wb.control_hover))
+                                })
+                                .font_family(list_font_family.clone())
+                                .text_size(px(row_font_size))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.jsonl_select_or_edit_record(record_idx, window, cx);
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_jsonl_context_menu(
+                                            record_idx,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(line_col_w))
+                                        .flex_shrink_0()
+                                        .text_size(px(meta_font_size))
+                                        .text_color(wb.text_tertiary)
+                                        .child(format!("L{}", record.line_number)),
+                                )
+                                .child(
+                                    div()
+                                        .debug_selector(move || format!("jsonl-badge-{display_row}"))
+                                        .w(px(badge_w))
+                                        .h(px(badge_h))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .px(px(4.0))
+                                        .rounded(px(4.0))
+                                        .bg(wb.control_surface)
+                                        .text_size(px((meta_font_size * 0.95).clamp(10.0, 22.0)))
+                                        .text_color(badge_color)
+                                        .child(record.kind.badge()),
+                                )
+                                .child(body),
+                        )
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&state.scroll_handle)
+        .size_full()
+        .into_any_element()
+    };
 
     div()
         .id("structured-jsonl-panel")
@@ -210,5 +267,5 @@ pub fn render_json_lines_panel(
                 .text_color(wb.danger)
                 .child(msg)
         }))
-        .child(div().flex_1().min_h(px(0.0)).w_full().child(list))
+        .child(div().flex_1().min_h(px(0.0)).w_full().child(body_el))
 }

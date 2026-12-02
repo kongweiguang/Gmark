@@ -1,7 +1,9 @@
 // @author kongweiguang
 
-//! Interactive JSONL validation, filtering, and record editing state backed by `TextInput`.
+//! Interactive JSONL validation, full-line filtering, optimistic-locked single-line record editing,
+//! and scroll-to-match state backed by `TextInput`.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use gmark_document_core::{
@@ -12,8 +14,8 @@ use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};
 use gmark_ui::theme::ThemeManager;
 use gpui::{
-    App, AppContext as _, Entity, Focusable as _, SharedString, UniformListScrollHandle, Window,
-    prelude::*, px, svg,
+    App, AppContext as _, Entity, Focusable as _, ScrollStrategy, SharedString,
+    UniformListScrollHandle, Window, prelude::*, px, svg,
 };
 
 use crate::i18n;
@@ -32,6 +34,31 @@ impl ProjectionCancellation for NeverCancelled {
     }
 }
 
+/// Optimistic concurrency session captured when opening a JSONL record for inline editing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsonLinesEditSession {
+    pub record_index: usize,
+    pub document_epoch: u64,
+    pub base_revision: u64,
+    pub range: Range<u64>,
+    pub original: String,
+}
+
+/// Outcome of validating an active JSONL record edit before source writeback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreparedJsonLinesOutcome {
+    Apply(PreparedJsonLinesEdit),
+    Unchanged,
+    Rejected,
+}
+
+/// Pre-validated single-line JSONL edit ready for `SourceSurfaceView::replace_document_range`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedJsonLinesEdit {
+    pub range: Range<u64>,
+    pub replacement: String,
+}
+
 /// Interactive state container owned by `StructuredSurfaceView` for JSON Lines documents.
 pub struct JsonLinesState {
     pub provider: JsonLinesProjectionProvider,
@@ -43,6 +70,7 @@ pub struct JsonLinesState {
     pub filtered_indices: Option<Vec<usize>>,
     pub selected_record: Option<usize>,
     pub editing_record: Option<usize>,
+    pub edit_session: Option<JsonLinesEditSession>,
     pub active_match: usize,
     pub error: Option<SharedString>,
     pub generation: u64,
@@ -82,6 +110,7 @@ impl JsonLinesState {
                 TextInputOptions {
                     placeholder: edit_placeholder,
                     monospace: true,
+                    sanitize_newlines: false,
                     ..TextInputOptions::default()
                 },
             )
@@ -96,6 +125,7 @@ impl JsonLinesState {
             filtered_indices: None,
             selected_record: Some(0),
             editing_record: None,
+            edit_session: None,
             active_match: 0,
             error: None,
             generation: 0,
@@ -128,6 +158,14 @@ impl JsonLinesState {
                     self.snapshot = Some(Arc::new(typed.clone()));
                     self.error = None;
                     self.recompute_filter();
+                    let count = self.records().len();
+                    if count == 0 {
+                        self.selected_record = None;
+                    } else if let Some(sel) = self.selected_record
+                        && sel >= count
+                    {
+                        self.selected_record = Some(count - 1);
+                    }
                 }
             }
             Err(err) => {
@@ -177,13 +215,17 @@ impl JsonLinesState {
         }
     }
 
-    /// Updates the search/filter query and refreshes visible matches.
+    /// Updates the search/filter query, refreshes visible matches, and scrolls to the first hit.
     pub fn set_filter_query(&mut self, query: String) {
         self.filter_query = query;
         self.recompute_filter();
+        if self.filtered_indices.as_ref().is_some_and(|v| !v.is_empty()) {
+            self.scroll_handle
+                .scroll_to_item(self.active_match, ScrollStrategy::Center);
+        }
     }
 
-    /// Advances active match highlight to the next filtered record.
+    /// Advances active match highlight to the next filtered record and scrolls it into view.
     pub fn find_next(&mut self) {
         let Some(indices) = &self.filtered_indices else {
             return;
@@ -193,9 +235,11 @@ impl JsonLinesState {
         }
         self.active_match = (self.active_match + 1) % indices.len();
         self.selected_record = indices.get(self.active_match).copied();
+        self.scroll_handle
+            .scroll_to_item(self.active_match, ScrollStrategy::Center);
     }
 
-    /// Moves active match highlight to the previous filtered record.
+    /// Moves active match highlight to the previous filtered record and scrolls it into view.
     pub fn find_previous(&mut self) {
         let Some(indices) = &self.filtered_indices else {
             return;
@@ -209,13 +253,16 @@ impl JsonLinesState {
             self.active_match - 1
         };
         self.selected_record = indices.get(self.active_match).copied();
+        self.scroll_handle
+            .scroll_to_item(self.active_match, ScrollStrategy::Center);
     }
 
-    /// Starts inline single-line editing for `record_idx` if writable.
+    /// Starts inline single-line editing for `record_idx` if writable, capturing optimistic-lock metadata.
     pub fn begin_record_edit(
         &mut self,
         record_idx: usize,
         document: &SharedSourceDocument,
+        document_epoch: u64,
         read_only: bool,
         window: Option<&mut Window>,
         cx: &mut App,
@@ -227,13 +274,21 @@ impl JsonLinesState {
         let Some(record) = self.records().get(record_idx) else {
             return false;
         };
+        let range = record.source.range.clone();
         let raw = document
-            .read_range(record.source.range.clone())
+            .read_range(range.clone())
             .ok()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             .unwrap_or_default();
         self.selected_record = Some(record_idx);
         self.editing_record = Some(record_idx);
+        self.edit_session = Some(JsonLinesEditSession {
+            record_index: record_idx,
+            document_epoch,
+            base_revision: document.revision(),
+            range,
+            original: raw.clone(),
+        });
         self.error = None;
         self.edit_input.update(cx, |input, cx| {
             input.set_text_silent(raw, cx);
@@ -245,38 +300,85 @@ impl JsonLinesState {
         true
     }
 
-    /// Validates and commits the edited JSONL line through `SharedSourceDocument::replace_range`.
-    pub fn commit_record_edit(
+    /// Validates optimistic lock, JSON syntax, and single-line invariant before writing.
+    ///
+    /// Returns [`PreparedJsonLinesOutcome::Unchanged`] when the edited value is unchanged.
+    pub fn prepare_record_edit(
         &mut self,
         document: &SharedSourceDocument,
+        document_epoch: u64,
         read_only: bool,
         cx: &App,
-    ) -> bool {
+    ) -> PreparedJsonLinesOutcome {
         let Some(record_idx) = self.editing_record else {
-            return false;
+            return PreparedJsonLinesOutcome::Unchanged;
         };
         if read_only {
             self.error = Some(i18n::jsonl_read_only_error(cx));
-            self.editing_record = None;
-            return false;
+            self.cancel_record_edit();
+            return PreparedJsonLinesOutcome::Rejected;
         }
-        let replacement = self.edit_input.read(cx).text().trim().to_owned();
-        if let Err(err) = serde_json::from_str::<serde_json::Value>(&replacement) {
+        let session = self.edit_session.clone().or_else(|| {
+            self.records().get(record_idx).map(|rec| JsonLinesEditSession {
+                record_index: record_idx,
+                document_epoch,
+                base_revision: document.revision(),
+                range: rec.source.range.clone(),
+                original: String::new(),
+            })
+        });
+        let Some(session) = session else {
+            self.cancel_record_edit();
+            return PreparedJsonLinesOutcome::Unchanged;
+        };
+        if session.document_epoch != document_epoch || document.revision() != session.base_revision {
+            self.error = Some(i18n::jsonl_edit_stale_error(cx));
+            return PreparedJsonLinesOutcome::Rejected;
+        }
+        let raw_input = self.edit_input.read(cx).text().trim().to_owned();
+        if let Err(err) = serde_json::from_str::<serde_json::Value>(&raw_input) {
             self.error = Some(i18n::jsonl_invalid_line_error(cx, &err.to_string()));
-            return false;
+            return PreparedJsonLinesOutcome::Rejected;
         }
-        let Some(range) = self
-            .records()
-            .get(record_idx)
-            .map(|r| r.source.range.clone())
+        let compacted = compact_valid_json_to_single_line(&raw_input);
+        if compacted.contains('\n') || compacted.contains('\r') {
+            self.error = Some(i18n::jsonl_multiline_error(cx));
+            return PreparedJsonLinesOutcome::Rejected;
+        }
+        if compacted == session.original.trim() {
+            self.cancel_record_edit();
+            self.error = None;
+            return PreparedJsonLinesOutcome::Unchanged;
+        }
+        PreparedJsonLinesOutcome::Apply(PreparedJsonLinesEdit {
+            range: session.range,
+            replacement: compacted,
+        })
+    }
+
+    /// Clears active edit state after `SourceSurfaceView::replace_document_range` succeeds.
+    pub fn finish_committed_edit(&mut self) {
+        self.editing_record = None;
+        self.edit_session = None;
+        self.error = None;
+    }
+
+    /// Validates and commits the edited JSONL line directly through `SharedSourceDocument::replace_range`.
+    pub fn commit_record_edit(
+        &mut self,
+        document: &SharedSourceDocument,
+        document_epoch: u64,
+        read_only: bool,
+        cx: &App,
+    ) -> bool {
+        let PreparedJsonLinesOutcome::Apply(prepared) =
+            self.prepare_record_edit(document, document_epoch, read_only, cx)
         else {
-            self.editing_record = None;
             return false;
         };
-        match document.replace_range(range, replacement) {
+        match document.replace_range(prepared.range, prepared.replacement) {
             Ok(_) => {
-                self.editing_record = None;
-                self.error = None;
+                self.finish_committed_edit();
                 true
             }
             Err(err) => {
@@ -289,6 +391,7 @@ impl JsonLinesState {
     /// Cancels active inline JSONL record editing.
     pub fn cancel_record_edit(&mut self) {
         self.editing_record = None;
+        self.edit_session = None;
     }
 
     /// Returns whether `record_idx` matches the active filter query (`Some(is_active)`).
@@ -309,7 +412,7 @@ impl JsonLinesState {
     }
 
     fn recompute_filter(&mut self) {
-        let query = self.filter_query.trim().to_ascii_lowercase();
+        let query = self.filter_query.trim().to_lowercase();
         self.active_match = 0;
         if query.is_empty() {
             self.filtered_indices = None;
@@ -320,19 +423,53 @@ impl JsonLinesState {
             .iter()
             .enumerate()
             .filter_map(|(idx, rec)| {
-                let hits_summary = rec.summary.to_ascii_lowercase().contains(&query);
-                let hits_key = rec
-                    .top_keys
-                    .iter()
-                    .any(|k| k.to_ascii_lowercase().contains(&query));
-                let hits_err = rec
-                    .validation_error
-                    .as_ref()
-                    .is_some_and(|e| e.to_ascii_lowercase().contains(&query));
-                (hits_summary || hits_key || hits_err).then_some(idx)
+                let hits_raw = rec.search_text.to_lowercase().contains(&query);
+                let hits_summary = !hits_raw && rec.summary.to_lowercase().contains(&query);
+                let hits_key = !hits_raw
+                    && !hits_summary
+                    && rec.top_keys.iter().any(|k| k.to_lowercase().contains(&query));
+                let hits_err = !hits_raw
+                    && !hits_summary
+                    && !hits_key
+                    && rec
+                        .validation_error
+                        .as_ref()
+                        .is_some_and(|e| e.to_lowercase().contains(&query));
+                (hits_raw || hits_summary || hits_key || hits_err).then_some(idx)
             })
             .collect();
         self.selected_record = matched.first().copied();
         self.filtered_indices = Some(matched);
     }
+}
+
+/// Losslessly compacts a validated JSON snippet into a single line while preserving exact key order
+/// and arbitrary-precision numeric literals (never round-tripping through `f64`).
+fn compact_valid_json_to_single_line(valid_json: &str) -> String {
+    if !valid_json.contains('\n') && !valid_json.contains('\r') {
+        return valid_json.to_owned();
+    }
+    let mut out = String::with_capacity(valid_json.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in valid_json.chars() {
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+        } else if !ch.is_ascii_whitespace() {
+            out.push(ch);
+        }
+    }
+    out
 }

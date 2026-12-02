@@ -145,10 +145,68 @@ pub fn begin_edit(
     }
 }
 
+/// Pre-validated JSON Graph edit ready to be written through `SourceSurfaceView::replace_document_range`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedJsonGraphEdit {
+    pub range: Range<u64>,
+    pub replacement: String,
+}
+
+/// Outcome of validating an active JSON Graph edit before source writeback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreparedJsonGraphOutcome {
+    Apply(PreparedJsonGraphEdit),
+    Unchanged,
+    Rejected,
+}
+
+/// Validates and prepares the active JSON Graph edit without mutating `document` yet.
+///
+/// Allows replacing any JSON node or field with any valid JSON value (`null <-> {}/[]`,
+/// scalar <-> container, etc.), and skips writeback cleanly when the trimmed value is unchanged.
+pub fn prepare_commit(
+    state: &mut JsonGraphState,
+    document: &SharedSourceDocument,
+    document_epoch: u64,
+    read_only: bool,
+    cx: &App,
+) -> PreparedJsonGraphOutcome {
+    let Some(target) = state.edit_target.clone() else {
+        return PreparedJsonGraphOutcome::Unchanged;
+    };
+    if read_only {
+        state.edit_error = Some(i18n::json_graph_edit_read_only_error(cx));
+        state.edit_issue = Some(JsonGraphEditIssue::ReadOnly);
+        return PreparedJsonGraphOutcome::Rejected;
+    }
+    let replacement = state.edit_input.read(cx).text().trim().to_owned();
+    if target.document_epoch != document_epoch || document.revision() != target.base_revision {
+        state.edit_error = Some(i18n::json_graph_edit_stale_error(cx));
+        state.edit_issue = Some(JsonGraphEditIssue::Stale);
+        return PreparedJsonGraphOutcome::Rejected;
+    }
+    if serde_json::from_str::<serde_json::Value>(&replacement).is_err() {
+        state.edit_error = Some(i18n::json_graph_edit_invalid_error(cx));
+        state.edit_issue = Some(JsonGraphEditIssue::Invalid);
+        return PreparedJsonGraphOutcome::Rejected;
+    }
+    if state
+        .edit_original
+        .as_deref()
+        .is_some_and(|original| original.trim() == replacement)
+    {
+        cancel_edit(state);
+        return PreparedJsonGraphOutcome::Unchanged;
+    }
+    PreparedJsonGraphOutcome::Apply(PreparedJsonGraphEdit {
+        range: target.range,
+        replacement,
+    })
+}
+
 /// Validates and commits the active JSON Graph edit directly through a source `Transaction`.
 ///
-/// Returns `Ok(true)` when a revision-advancing edit was applied, `Ok(false)` when validation or
-/// concurrency guards rejected the edit (error recorded on `state`).
+/// Returns `true` when a revision-advancing edit was applied, `false` when unchanged or rejected.
 pub fn commit_edit(
     state: &mut JsonGraphState,
     document: &SharedSourceDocument,
@@ -156,36 +214,12 @@ pub fn commit_edit(
     read_only: bool,
     cx: &App,
 ) -> bool {
-    let Some(target) = state.edit_target.clone() else {
+    let PreparedJsonGraphOutcome::Apply(prepared) =
+        prepare_commit(state, document, document_epoch, read_only, cx)
+    else {
         return false;
     };
-    if read_only {
-        state.edit_error = Some(i18n::json_graph_edit_read_only_error(cx));
-        state.edit_issue = Some(JsonGraphEditIssue::ReadOnly);
-        return false;
-    }
-    let replacement = state.edit_input.read(cx).text().trim().to_owned();
-    if target.document_epoch != document_epoch || document.revision() != target.base_revision {
-        state.edit_error = Some(i18n::json_graph_edit_stale_error(cx));
-        state.edit_issue = Some(JsonGraphEditIssue::Stale);
-        return false;
-    }
-    let valid = serde_json::from_str::<serde_json::Value>(&replacement).is_ok_and(|value| {
-        match target.kind {
-            JsonValueKind::Object => value.is_object(),
-            JsonValueKind::Array => value.is_array(),
-            JsonValueKind::String
-            | JsonValueKind::Number
-            | JsonValueKind::Boolean
-            | JsonValueKind::Null => !value.is_object() && !value.is_array(),
-        }
-    });
-    if !valid {
-        state.edit_error = Some(i18n::json_graph_edit_invalid_error(cx));
-        state.edit_issue = Some(JsonGraphEditIssue::Invalid);
-        return false;
-    }
-    match document.replace_range(target.range, replacement) {
+    match document.replace_range(prepared.range, prepared.replacement) {
         Ok(_) => {
             cancel_edit(state);
             true
