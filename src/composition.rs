@@ -55,7 +55,9 @@ use ports::{
     collect_quick_open_candidates,
 };
 use update_wiring::{
-    build_open_failure_retry_hook, build_svg_lease_acquire_hook, build_update_panel,
+    build_external_folder_drop_handler, build_open_failure_retry_hook,
+    build_svg_lease_acquire_hook, build_update_panel, current_live_loading_policy,
+    update_live_loading_policy,
 };
 
 /// 每个桌面窗口在组合根侧保留的轻量插槽控制柄，供菜单命令与端到端测试访问侧栏与浮层视图。
@@ -179,19 +181,23 @@ impl DesktopComposition {
         })
     }
 
+    pub(crate) fn update_live_loading_policy(policy: LoadingPolicy) {
+        update_live_loading_policy(policy);
+    }
+
+    pub(crate) fn live_loading_policy(cx: &App) -> LoadingPolicy {
+        current_live_loading_policy(cx)
+    }
+
     /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、共享文档服务、防重入事件通道、SVG 租约复用与失败重试）。
     pub(crate) fn media_hooks_for(
         &self,
         workbench: WeakEntity<Workbench>,
         loading_policy: LoadingPolicy,
     ) -> MediaHostHooks {
-        let on_open_failure_retry = build_open_failure_retry_hook(
-            workbench.clone(),
-            Arc::clone(&self.open_router),
-            loading_policy,
-        );
-        let on_acquire_svg_lease =
-            build_svg_lease_acquire_hook(Arc::clone(&self.open_router), loading_policy);
+        let on_open_failure_retry =
+            build_open_failure_retry_hook(workbench.clone(), Arc::clone(&self.open_router));
+        let on_acquire_svg_lease = build_svg_lease_acquire_hook(Arc::clone(&self.open_router));
         MediaHostHooks {
             system_actions: Arc::new(StdSystemActionPort),
             document_service: Some(self.document_service.inner().clone()),
@@ -318,21 +324,20 @@ impl DesktopComposition {
                 let md_provider = build_workspace_markdown_provider(Arc::clone(&window_md_snapshot));
                 let workbench = cx.new(|cx| {
                     let weak_wb = cx.entity().downgrade();
+                    let effective_policy = if loading_policy.force_safe_source {
+                        loading_policy
+                    } else {
+                        Self::live_loading_policy(cx)
+                    };
                     let factories = composition
-                        .build_window_factories(weak_wb, loading_policy, Some(md_provider))
+                        .build_window_factories(weak_wb, effective_policy, Some(md_provider))
                         .unwrap_or_else(|error| {
                             eprintln!("failed to initialize builtin plugins: {error:#}");
                             Arc::new(PluginFactoryRegistry::new())
                         });
                     build(factories, window, cx)
                 });
-                composition.wire_window_shell(
-                    &workbench,
-                    window_md_snapshot,
-                    loading_policy,
-                    window,
-                    cx,
-                );
+                composition.wire_window_shell(&workbench, window_md_snapshot, window, cx);
                 accessibility_wiring::install_accessibility_bridge(&workbench, window, cx);
                 workbench
             })
@@ -345,7 +350,6 @@ impl DesktopComposition {
         &self,
         workbench: &Entity<Workbench>,
         window_md_snapshot: WorkspaceMarkdownSnapshot,
-        loading_policy: LoadingPolicy,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -363,21 +367,15 @@ impl DesktopComposition {
             view.set_on_open_folder(Arc::new(move |_window, cx| {
                 crate::app_menu::prompt_open_folder_in_window(window_id, cx);
             }));
-            view.set_action_sink(Workbench::workspace_action_sink(
+            view.set_action_sink(Workbench::workspace_action_sink_with_policy_provider(
                 weak_wb.clone(),
                 self.open_router(),
-                loading_policy,
+                Arc::new(Self::live_loading_policy),
             ));
             view
         });
         let workspace_slot = WorkspaceSidebarSlot::new(workspace_sidebar.clone(), cx);
-        let quick_open = build_quick_open_view(
-            weak_wb.clone(),
-            self.open_router(),
-            loading_policy,
-            window,
-            cx,
-        );
+        let quick_open = build_quick_open_view(weak_wb.clone(), self.open_router(), window, cx);
 
         let shell_action = build_shell_action_callback(
             weak_wb.clone(),
@@ -412,9 +410,12 @@ impl DesktopComposition {
             wb.set_on_save_as_request(build_save_as_prompt_handler(weak_wb.clone()));
             wb.set_on_export_request(build_export_command_handler(weak_wb.clone()));
             wb.set_on_external_drop(build_external_drop_handler(
-                weak_wb,
+                weak_wb.clone(),
                 self.open_router(),
-                loading_policy,
+            ));
+            wb.set_on_external_folder_drop(build_external_folder_drop_handler(
+                weak_wb,
+                workspace_sidebar.downgrade(),
             ));
         });
 

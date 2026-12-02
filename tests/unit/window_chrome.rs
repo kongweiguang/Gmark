@@ -37,3 +37,10 @@ fn restored_window_keeps_valid_position_and_size() {
     let saved = Bounds::new(point(px(240.0), px(120.0)), size(px(1180.0), px(780.0)));
     assert_eq!(clamp_window_to_display(saved, display), saved);
 }
+
+#[test]
+fn window_options_enforce_minimum_size_to_preserve_titlebar_controls() {
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1080.0), px(720.0)));
+    let options = gmark_window_options_for_target_os("windows", "GMark".into(), bounds);
+    assert_eq!(options.window_min_size, Some(size(px(640.0), px(420.0))));
+}

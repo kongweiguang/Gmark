@@ -44,7 +44,7 @@ pub use pane_tree::{
     RATIO_KEYBOARD_DELTA, RATIO_KEYBOARD_SHIFT_DELTA, SessionChromeMetadata, SplitAxis, TabId,
     collect_pane_rects, restore_pane_tree_session, serialize_pane_tree_session,
 };
-pub use settings::GlobalEditorSettings;
+pub use settings::{GlobalEditorSettings, GlobalLoadingPolicy};
 pub use tabs::{
     PaneTabContextMenuAction, PaneTabDropAction, PaneTabStripCallbacks, PaneTabStripMetrics,
     WORKBENCH_TAB_STRIP_HEIGHT, pane_tab_strip_metrics, render_pane_tab_strip,
@@ -52,8 +52,8 @@ pub use tabs::{
 pub use tabs_drag::TabDragPayload;
 pub use workbench::{
     CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, ExportCommandHandler,
-    ExternalDropHandler, ResponsiveWorkbenchLayout, SaveAsPromptHandler, SaveAsPromptRequest,
-    SidebarPresentation, ViewModeFallbackHandler, WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench,
-    WorkbenchEvent, resolve_workbench_layout,
+    ExternalDropHandler, ExternalFolderDropHandler, ResponsiveWorkbenchLayout, SaveAsPromptHandler,
+    SaveAsPromptRequest, SidebarPresentation, ViewModeFallbackHandler,
+    WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench, WorkbenchEvent, resolve_workbench_layout,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

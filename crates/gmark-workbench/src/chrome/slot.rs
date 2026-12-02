@@ -22,6 +22,7 @@ use crate::chrome::{
     },
     status_bar_overflow::{dispatch_status_bar_action_id, open_status_overflow_picker},
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
+    update_panel::UpdatePanelView,
 };
 use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
@@ -37,6 +38,7 @@ pub struct StandardChromeSlot {
     pub menu_bar: Option<Entity<MenuBarView>>,
     pub command_palette: Option<Entity<CommandPaletteView>>,
     pub quick_open: Option<Entity<QuickOpenView>>,
+    pub update_panel: Option<Entity<UpdatePanelView>>,
     pub status_bar_config: StatusBarConfig,
     pub status_bar_callbacks: StatusBarCallbacks,
     pub document_sidebar_open: bool,
@@ -52,6 +54,7 @@ impl Default for StandardChromeSlot {
             menu_bar: None,
             command_palette: None,
             quick_open: None,
+            update_panel: None,
             status_bar_config: StatusBarConfig::default(),
             status_bar_callbacks: StatusBarCallbacks::default(),
             document_sidebar_open: false,
@@ -137,6 +140,12 @@ impl StandardChromeSlot {
     /// 绑定窗口级唯一 QuickOpen 视图，使其接管 `TransientOverlayState::QuickOpen` 的单点呈现。
     pub fn with_quick_open(mut self, quick_open: Entity<QuickOpenView>) -> Self {
         self.quick_open = Some(quick_open);
+        self
+    }
+
+    /// 绑定窗口级更新提示浮层，使其支持窗口级 `Escape` 键立即关闭。
+    pub fn with_update_panel(mut self, update_panel: Entity<UpdatePanelView>) -> Self {
+        self.update_panel = Some(update_panel);
         self
     }
 
@@ -268,6 +277,12 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
 
     fn document_sidebar_open(&self) -> Option<bool> {
         Some(self.document_sidebar_open)
+    }
+
+    fn dismiss_update_panel(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.update_panel
+            .as_ref()
+            .is_some_and(|panel| panel.update(cx, |view, cx| view.dismiss_from_escape(window, cx)))
     }
 }
 

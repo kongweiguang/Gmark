@@ -36,7 +36,35 @@ pub struct ImagePreviewAsset {
     pub width: u32,
     pub height: u32,
     pub has_transparency: bool,
+    pub format_label: Option<&'static str>,
     pub content: ImagePreviewContent,
+}
+
+/// Maps a decoded [`ImageFormat`] to its canonical uppercase display label (`PNG`/`JPEG`/`WEBP`/`GIF`/`BMP`).
+#[must_use]
+pub const fn image_format_label(format: ImageFormat) -> Option<&'static str> {
+    match format {
+        ImageFormat::Png => Some("PNG"),
+        ImageFormat::Jpeg => Some("JPEG"),
+        ImageFormat::WebP => Some("WEBP"),
+        ImageFormat::Gif => Some("GIF"),
+        ImageFormat::Bmp => Some("BMP"),
+        _ => None,
+    }
+}
+
+/// Infers a fallback uppercase raster format label from `path` extension before async decode completes.
+#[must_use]
+pub fn image_format_label_from_path(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?;
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => Some("PNG"),
+        "jpg" | "jpeg" => Some("JPEG"),
+        "webp" => Some("WEBP"),
+        "gif" => Some("GIF"),
+        "bmp" => Some("BMP"),
+        _ => None,
+    }
 }
 
 impl ImagePreviewAsset {
@@ -184,6 +212,7 @@ pub fn load_image_preview_asset(path: &Path) -> Result<ImagePreviewAsset> {
         width,
         height,
         has_transparency,
+        format_label: format.and_then(image_format_label),
         content: ImagePreviewContent::Tiled(rows.into()),
     })
 }

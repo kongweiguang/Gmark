@@ -60,49 +60,45 @@ pub fn format_language_label(format_id: &FormatId) -> &'static str {
     }
 }
 
-/// Localized label for Source presentation mode.
+/// Localized canonical label for Live presentation mode (`实时编辑` / `Live`).
 #[must_use]
-pub fn mode_source(cx: &App) -> SharedString {
-    SharedString::from(current_strings(cx).status_bar_mode_source.clone())
+pub fn mode_live(cx: &App) -> SharedString {
+    pick(cx, "实时编辑", "Live")
 }
 
-/// Localized label for Split presentation mode.
+/// Localized canonical label for Source presentation mode (`源码` / `Source`).
+#[must_use]
+pub fn mode_source(cx: &App) -> SharedString {
+    pick(cx, "源码", "Source")
+}
+
+/// Localized canonical label for Split presentation mode (`分屏` / `Split`).
 #[must_use]
 pub fn mode_split(cx: &App) -> SharedString {
     pick(cx, "分屏", "Split")
 }
 
-/// Localized label for read-only Preview presentation mode.
+/// Localized canonical label for read-only Preview presentation mode (`预览` / `Preview`).
 #[must_use]
 pub fn mode_preview(cx: &App) -> SharedString {
-    SharedString::from(current_strings(cx).status_bar_mode_preview.clone())
-}
-
-/// Localized label for the format-specific Live mode (`Table` / `JSONL` / `JSON Graph`).
-#[must_use]
-pub fn domain_structure_label(cx: &App, domain: &StructuredDomain) -> SharedString {
-    match domain {
-        StructuredDomain::JsonGraph(_) => pick(cx, "JSON 图谱", "JSON Graph"),
-        StructuredDomain::Tabular(_) => pick(cx, "表格", "Table"),
-        StructuredDomain::JsonLines(_) => SharedString::from("JSONL"),
-    }
+    pick(cx, "预览", "Preview")
 }
 
 /// Localized status-bar mode label for `StructuredSurfaceView`.
+///
+/// Always emits the canonical four-mode names (`实时编辑` / `源码` / `分屏` / `预览` or
+/// `Live` / `Source` / `Split` / `Preview`) regardless of whether the backing domain is
+/// JSON Graph, Tabular, or JSONL so format-specific renderer names never leak as view modes.
 #[must_use]
 pub fn status_bar_mode_label(
     cx: &App,
     mode: StructuredViewMode,
-    domain: &StructuredDomain,
+    _domain: &StructuredDomain,
 ) -> SharedString {
     match mode {
+        StructuredViewMode::Live => mode_live(cx),
         StructuredViewMode::Source => mode_source(cx),
-        StructuredViewMode::Live => domain_structure_label(cx, domain),
-        StructuredViewMode::Split => SharedString::from(format!(
-            "{} · {}",
-            mode_split(cx),
-            domain_structure_label(cx, domain)
-        )),
+        StructuredViewMode::Split => mode_split(cx),
         StructuredViewMode::Preview => mode_preview(cx),
     }
 }

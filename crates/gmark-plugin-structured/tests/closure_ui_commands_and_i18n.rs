@@ -476,7 +476,7 @@ fn structured_plugin_bilingual_localization_has_zero_english_leak_in_zh_cn(
             )
             .expect("open csv");
         let status = csv_handle.status_bar_contribution(cx);
-        assert_eq!(status.mode_label.as_deref(), Some("表格"));
+        assert_eq!(status.mode_label.as_deref(), Some("实时编辑"));
         assert_eq!(status.language_label.as_deref(), Some("CSV"));
 
         I18nManager::init_with_language_id(cx, "en-US");
@@ -486,7 +486,7 @@ fn structured_plugin_bilingual_localization_has_zero_english_leak_in_zh_cn(
         assert_eq!(i18n::json_graph_fit(cx).as_ref(), "Fit");
         assert_eq!(
             csv_handle.status_bar_contribution(cx).mode_label.as_deref(),
-            Some("Table")
+            Some("Live")
         );
     });
 }

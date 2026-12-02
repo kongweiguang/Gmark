@@ -76,8 +76,9 @@ pub use titlebar::{
     titlebar_drag_strategy_for_target_os, titlebar_maximize_icon, titlebar_surface_style,
 };
 pub use update_panel::{
-    UpdateActionCallback, UpdatePanelAction, UpdatePanelState, UpdatePanelSurfaceStyle,
-    UpdatePanelView, update_panel_surface_style,
+    UPDATE_PANEL_AUTO_DISMISS_DELAY, UpdateActionCallback, UpdateAutoDismissCallback,
+    UpdatePanelAction, UpdatePanelState, UpdatePanelSurfaceStyle, UpdatePanelView,
+    update_panel_surface_style,
 };
 
 /// 每一帧从当前焦点窗格汇聚出的只读 Chrome 视图模型。
@@ -166,6 +167,11 @@ pub trait WorkbenchChromeSlot {
 
     /// 返回是否在窗格标签栏右侧显示可选的快捷工具按钮（默认关闭，仅保留 `+` 与拆分窗格）。
     fn show_tab_bar_actions(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// 响应窗口级 `Escape` 键关闭当前可见的更新浮层；未打开或未挂载更新浮层时返回 `false`。
+    fn dismiss_update_panel(&self, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
 }

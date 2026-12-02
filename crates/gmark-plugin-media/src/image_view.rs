@@ -21,6 +21,7 @@ use crate::actions::MediaHostHooks;
 use crate::i18n::current_strings;
 use crate::image_decode::{
     ImagePreviewAssetLoader, ImagePreviewTileLoader, ImagePreviewTileSource,
+    image_format_label_from_path,
 };
 use crate::image_toolbar::{
     ZoomToolbarProps, render_viewport_bounds_probe, render_zoom_toolbar,
@@ -47,6 +48,7 @@ pub struct ImagePreviewView {
     tracked_tile_ids: Vec<u64>,
     last_dimensions: Option<(u32, u32)>,
     last_has_transparency: Option<bool>,
+    last_format_label: Option<&'static str>,
     last_error: Option<String>,
     deleted_from_disk: bool,
     last_fit_scale: f32,
@@ -82,6 +84,7 @@ impl ImagePreviewView {
             MediaViewState::from_session_view_state(MediaViewKind::ImagePreview, initial_state);
         let pending_scroll_restore = (restored.scroll_x != 0.0 || restored.scroll_y != 0.0)
             .then_some(point(px(restored.scroll_x), px(restored.scroll_y)));
+        let format_label = image_format_label_from_path(&path);
         Self {
             item_id,
             path,
@@ -94,6 +97,7 @@ impl ImagePreviewView {
             tracked_tile_ids: Vec::new(),
             last_dimensions: None,
             last_has_transparency: None,
+            last_format_label: format_label,
             last_error: None,
             deleted_from_disk: false,
             last_fit_scale: 1.0,
@@ -153,6 +157,12 @@ impl ImagePreviewView {
     #[must_use]
     pub const fn has_transparency(&self) -> Option<bool> {
         self.last_has_transparency
+    }
+
+    /// Returns the detected uppercase raster image format label (`PNG`/`JPEG`/`WEBP`/`GIF`/`BMP`).
+    #[must_use]
+    pub const fn format_label(&self) -> Option<&'static str> {
+        self.last_format_label
     }
 
     /// Returns the last decode error recorded during rendering, if any.
@@ -343,6 +353,9 @@ impl Render for ImagePreviewView {
         self.last_error = None;
         self.last_dimensions = Some((asset.width, asset.height));
         self.last_has_transparency = Some(asset.has_transparency);
+        if asset.format_label.is_some() {
+            self.last_format_label = asset.format_label;
+        }
         self.tracked_tile_ids = asset.tile_source_ids();
 
         let probed_viewport = self
@@ -462,10 +475,15 @@ impl Render for ImagePreviewView {
                                     .id("image-preview-viewport")
                                     .debug_selector(|| "image-preview-viewport".to_owned())
                                     .w_full()
-                                    .min_h_full()
+                                    .min_h(px(viewport_height.max(1.0)))
                                     .p(px(MEDIA_PREVIEW_PADDING))
                                     .flex()
-                                    .items_start()
+                                    .when(layout.center_canvas_vertically, |this| {
+                                        this.items_center()
+                                    })
+                                    .when(!layout.center_canvas_vertically, |this| {
+                                        this.items_start()
+                                    })
                                     .when(layout.center_canvas, |this| this.justify_center())
                                     .child(canvas),
                             ),

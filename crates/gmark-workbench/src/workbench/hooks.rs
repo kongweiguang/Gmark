@@ -52,6 +52,10 @@ pub type ExportCommandHandler =
 pub type ExternalDropHandler =
     Arc<dyn Fn(Vec<PathBuf>, bool, PaneId, &mut Window, &mut App) + Send + Sync>;
 
+/// 宿主外部文件夹拖放打开回调（作为工作区文件夹挂载或新窗打开，绝不进入普通文件替换弹窗）。
+pub type ExternalFolderDropHandler =
+    Arc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App) + Send + Sync>;
+
 /// 宿主视图模式回退切换回调（当插件视图本身不支持目标模式如 SVG `preview -> split` 时由组合根接管）。
 pub type ViewModeFallbackHandler =
     Arc<dyn Fn(AnyPaneItem, &str, &mut Window, &mut App) -> bool + Send + Sync>;
@@ -62,6 +66,7 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) on_save_as_request: Option<SaveAsPromptHandler>,
     pub(super) on_export_request: Option<ExportCommandHandler>,
     pub(super) on_external_drop: Option<ExternalDropHandler>,
+    pub(super) on_external_folder_drop: Option<ExternalFolderDropHandler>,
     pub(super) on_shell_action: Option<ShellActionCallback>,
     pub(super) on_view_mode_fallback: Option<ViewModeFallbackHandler>,
 }
@@ -142,11 +147,7 @@ pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str)
     if trimmed.is_empty() {
         return format!("Untitled.{default_ext}");
     }
-    if PathBuf::from(trimmed).extension().is_some() {
-        trimmed.to_owned()
-    } else {
-        format!("{trimmed}.{default_ext}")
-    }
+    if PathBuf::from(trimmed).extension().is_some() { trimmed.to_owned() } else { format!("{trimmed}.{default_ext}") }
 }
 
 impl super::Workbench {
@@ -163,6 +164,11 @@ impl super::Workbench {
     /// 注册桌面宿主外部拖放打开回调。
     pub fn set_on_external_drop(&mut self, handler: ExternalDropHandler) {
         self.host_hooks.on_external_drop = Some(handler);
+    }
+
+    /// 注册桌面宿主外部文件夹拖放打开回调。
+    pub fn set_on_external_folder_drop(&mut self, handler: ExternalFolderDropHandler) {
+        self.host_hooks.on_external_folder_drop = Some(handler);
     }
 
     /// 注册窗口级壳层动作回调（供 `ShowDocumentOutline` 与自定义状态栏按钮统一派发壳层动作）。

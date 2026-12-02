@@ -23,7 +23,7 @@ pub(crate) use folder::{
     folder_window_title, resolve_folder_initial_files,
 };
 pub(crate) use folder::{open_folder_in_new_window, open_input_paths_in_windows};
-pub(super) use open::default_loading_policy;
+pub(crate) use open::default_loading_policy;
 pub(crate) use open::{
     PreparedPagedRecovery, PreparedRecoveredDocument, open_editor_window, open_file_in_new_window,
     open_file_in_safe_source_window, open_prepared_paged_recovery_window,

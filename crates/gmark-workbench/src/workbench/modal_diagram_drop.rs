@@ -162,7 +162,7 @@ impl Workbench {
         );
     }
 
-    /// 响应窗口级外部文件拖放：Markdown 窗格拖入图片优先转交插件插入，其余走 OpenRouter 或 `DropReplaceModal`。
+    /// 响应窗口级外部拖放：文件夹直接按工作区打开，Markdown 窗格拖入图片优先转交插件插入，其余走 OpenRouter 或 `DropReplaceModal`。
     pub fn handle_external_drop(
         &mut self,
         paths: Vec<PathBuf>,
@@ -177,12 +177,17 @@ impl Workbench {
             return;
         }
         let focused_pane = self.focused_pane_id();
+        let mut dropped_dirs = Vec::new();
         let mut remaining_files = Vec::new();
         let focused_is_editable_md = self.focused_item().is_some_and(|item| {
             item.format_id() == FormatId::MARKDOWN && item.capabilities(cx).editable
         });
 
         for path in valid_paths {
+            if path.is_dir() {
+                dropped_dirs.push(path);
+                continue;
+            }
             if focused_is_editable_md && is_image_path(&path) {
                 let result = self.dispatch_document_command(
                     DocumentCommand::Custom(format!(
@@ -197,6 +202,11 @@ impl Workbench {
                 }
             }
             remaining_files.push(path);
+        }
+        if !dropped_dirs.is_empty()
+            && let Some(folder_handler) = self.host_hooks.on_external_folder_drop.clone()
+        {
+            folder_handler(dropped_dirs, window, cx);
         }
         if remaining_files.is_empty() {
             return;

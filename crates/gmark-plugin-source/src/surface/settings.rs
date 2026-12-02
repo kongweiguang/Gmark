@@ -67,10 +67,13 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) {
         settings.editor_font_family = normalize_editor_font_family(&settings.editor_font_family);
+        if !self.allow_folding {
+            settings.code_folding = false;
+        }
         let font_changed = self.editor_settings.editor_font_family != settings.editor_font_family;
         let folding_was_enabled = self.folding_enabled;
         self.editor_settings = settings;
-        self.folding_enabled = self.editor_settings.code_folding;
+        self.folding_enabled = self.allow_folding && self.editor_settings.code_folding;
 
         if font_changed {
             self.h_width_cache_key = None;

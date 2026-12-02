@@ -435,6 +435,17 @@ impl DocumentPluginFactory for SourcePluginFactory {
         _window: &mut Window,
         cx: &mut App,
     ) -> Result<AnyPaneItem> {
+        // `OpenRouteOutcome::Paged` 与安全源码入口统一携带 `"paged-source"` 视图标识走分页回退路径，
+        // 确保即使工厂构造期快照的驻留阈值不同也能稳定以 Paged 后端打开大文件。
+        if open
+            .initial_view
+            .as_ref()
+            .is_some_and(|view| view.as_str() == "paged-source")
+        {
+            return self
+                .create_paged_fallback_item(open, cx)
+                .map(SourcePaneItemHandle::into_any);
+        }
         self.create_source_handle(open, cx)
             .map(SourcePaneItemHandle::into_any)
     }

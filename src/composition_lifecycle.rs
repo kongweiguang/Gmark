@@ -15,7 +15,6 @@ use gmark_application::{
 use gmark_config::{
     WorkspaceSession, WorkspaceSessionWindow, WorkspaceSessionWindowState, upsert_workspace_session,
 };
-use gmark_document_core::LoadingPolicy;
 use gmark_plugin_markdown::WorkspaceMarkdownProvider;
 use gmark_workbench::chrome::UpdatePanelView;
 use gmark_workbench::workspace::{WorkspacePathOpen, WorkspaceSidebarView};
@@ -69,11 +68,10 @@ pub(super) fn sync_workspace_markdown_snapshot(
     }
 }
 
-/// 构造外部文件拖放打开回调，统一走 `OpenRouter`（支持替换当前标签或新标签打开）。
+/// 构造外部文件拖放打开回调，动态读取最新 `LoadingPolicy` 并统一走 `OpenRouter`。
 pub(super) fn build_external_drop_handler(
     workbench: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
-    loading_policy: LoadingPolicy,
 ) -> ExternalDropHandler {
     Arc::new(
         move |paths: Vec<PathBuf>,
@@ -84,7 +82,9 @@ pub(super) fn build_external_drop_handler(
             let wb = workbench.clone();
             let router = Arc::clone(&open_router);
             window.defer(cx, move |window, cx| {
+                let loading_policy = super::DesktopComposition::live_loading_policy(cx);
                 let mut opened_paths = Vec::new();
+                let mut dropped_dirs = Vec::new();
                 let _ = wb.update(cx, |this, cx| {
                     let previous_active = if replace_current {
                         this.pane_tree()
@@ -95,6 +95,10 @@ pub(super) fn build_external_drop_handler(
                     };
                     let mut opened_any = false;
                     for path in paths {
+                        if path.is_dir() {
+                            dropped_dirs.push(path);
+                            continue;
+                        }
                         match this.open_path_via_router(
                             WorkspacePathOpen::new(
                                 path.clone(),
@@ -111,20 +115,9 @@ pub(super) fn build_external_drop_handler(
                                 opened_paths.push(path);
                             }
                             Err(error) => {
-                                eprintln!(
-                                    "failed to open dropped file '{}': {error:#}",
-                                    path.display()
-                                );
-                                let title = cx
-                                    .global::<I18nManager>()
-                                    .strings()
-                                    .open_failed_title
-                                    .clone();
-                                this.show_notice(
-                                    NoticeLevel::Error,
-                                    format!("{title}: {error}"),
-                                    cx,
-                                );
+                                eprintln!("failed to open dropped file '{}': {error:#}", path.display());
+                                let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
+                                this.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
                             }
                         }
                     }
@@ -132,6 +125,9 @@ pub(super) fn build_external_drop_handler(
                         let _ = this.request_close_tab(pane_id, prev_tab, window, cx);
                     }
                 });
+                for dir in dropped_dirs {
+                    let _ = crate::app_menu::open_folder_in_new_window(cx, &dir);
+                }
                 for path in opened_paths {
                     crate::app_menu::record_recent_file_and_refresh(&path, cx);
                 }
@@ -470,11 +466,21 @@ pub(super) fn dispatch_custom_shell_action(
     }
 }
 
+/// 菜单切浅色/深色时同步更新运行态 `ThemeManager` 并持久化至 `AppPreferences`，避免与设置页失步。
 fn apply_theme_appearance(appearance: ThemeAppearance, window: &Window, cx: &mut App) {
-    let changed = cx.update_global::<ThemeManager, _>(|manager, _| {
+    let (changed, palette) = cx.update_global::<ThemeManager, _>(|manager, _| {
         let palette = manager.selected_palette();
-        manager.set_theme_preference(appearance, palette, window.appearance())
+        let changed = manager.set_theme_preference(appearance, palette, window.appearance());
+        (changed, palette)
     });
+    if let Ok(mut prefs) = crate::preferences::read_app_preferences() {
+        prefs.theme_appearance = appearance;
+        prefs.theme_palette = palette;
+        prefs.custom_theme_id = None;
+        if let Err(error) = crate::preferences::save_app_preferences(&prefs) {
+            eprintln!("failed to persist menu theme appearance: {error:#}");
+        }
+    }
     if changed {
         crate::theme::sync_current_gpui_kit_theme(cx);
         crate::app_menu::install_menus(cx);

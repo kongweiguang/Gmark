@@ -154,11 +154,7 @@ fn build_json_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
         items: vec![
             doc_item(
                 "menu.format.structure",
-                if chinese {
-                    "结构视图"
-                } else {
-                    "Structure View"
-                },
+                if chinese { "实时编辑" } else { "Live" },
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::ShowStructureView,
             ),
@@ -192,11 +188,7 @@ fn build_jsonl_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
         items: vec![
             doc_item(
                 "menu.format.records",
-                if chinese {
-                    "记录视图"
-                } else {
-                    "Records View"
-                },
+                if chinese { "实时编辑" } else { "Live" },
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::ShowStructureView,
             ),
@@ -235,7 +227,7 @@ fn build_delimited_menu(
         items: vec![
             doc_item(
                 "menu.format.table",
-                if chinese { "表格视图" } else { "Table View" },
+                if chinese { "实时编辑" } else { "Live" },
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::ShowStructureView,
             ),

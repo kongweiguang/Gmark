@@ -233,6 +233,11 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
     fn show_tab_bar_actions(&self, cx: &App) -> bool {
         EditorSettings::show_tab_bar_actions(cx)
     }
+
+    fn dismiss_update_panel(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.update_panel
+            .update(cx, |view, cx| view.dismiss_from_escape(window, cx))
+    }
 }
 
 /// 从当前工作区文件树采集 QuickOpen 候选文件，并补充格式标识以便展示。
@@ -340,11 +345,10 @@ pub(super) fn build_shell_action_callback(
     })
 }
 
-/// 构造窗口级唯一 `QuickOpenView` 并绑定防重入文件打开回调。
+/// 构造窗口级唯一 `QuickOpenView` 并绑定防重入文件打开回调（每次打开动态读取最新 `LoadingPolicy`）。
 pub(super) fn build_quick_open_view(
     weak_wb: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
-    loading_policy: LoadingPolicy,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<QuickOpenView> {
@@ -354,6 +358,7 @@ pub(super) fn build_quick_open_view(
             let wb = weak_wb.clone();
             let router = Arc::clone(&open_router);
             window.defer(cx, move |window, cx| {
+                let loading_policy = super::DesktopComposition::live_loading_policy(cx);
                 let _ = wb.update(cx, |this, cx| {
                     if let Err(error) = this.open_path_via_router(
                         WorkspacePathOpen::new(path.clone(), None, entry_point, loading_policy),

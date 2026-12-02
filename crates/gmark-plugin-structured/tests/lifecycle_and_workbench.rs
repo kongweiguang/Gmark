@@ -194,7 +194,7 @@ fn detach_guard_fork_view_independent_modes_and_workbench_integration(cx: &mut T
                 .mode_label
                 .as_ref()
                 .map(|s| s.as_ref()),
-            Some("Split · JSON Graph")
+            Some("Split")
         );
         let _ = pane_right;
     });

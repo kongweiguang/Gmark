@@ -6,9 +6,34 @@
 //! 无反向依赖地读取最新编辑器偏好（如 `editor_font_family`、`code_folding`、`format_on_save`）。
 
 use gmark_application::EditorSettingsState;
-use gmark_document_core::OpenPolicyResolver;
+use gmark_document_core::{LoadingPolicy, OpenPolicyResolver};
 use gmark_plugin_sdk::DocumentOpenRequest;
 use gpui::{App, Global};
+
+/// 运行期全局大文件分级加载策略快照，供已打开窗口的 4 条打开路径即时响应阈值变更。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlobalLoadingPolicy(pub LoadingPolicy);
+
+impl Global for GlobalLoadingPolicy {}
+
+impl GlobalLoadingPolicy {
+    /// 刷新全局大文件加载策略快照。
+    pub fn set(policy: LoadingPolicy, cx: &mut App) {
+        cx.set_global(Self(policy));
+    }
+
+    /// 若运行期已显式注册加载策略则返回当前快照，否则返回 `None`。
+    #[must_use]
+    pub fn try_current(cx: &App) -> Option<LoadingPolicy> {
+        cx.try_global::<Self>().map(|policy| policy.0)
+    }
+
+    /// 读取当前全局加载策略快照；未初始化时回退默认阈值策略。
+    #[must_use]
+    pub fn current(cx: &App) -> LoadingPolicy {
+        Self::try_current(cx).unwrap_or_default()
+    }
+}
 
 /// 跨插件共享的 GPUI 全局编辑器设置快照。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

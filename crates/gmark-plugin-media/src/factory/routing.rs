@@ -212,17 +212,24 @@ fn fallback_delegated_request(
             entry_point,
             item_id,
         },
-        OpenRouteOutcome::StructuredOrSource(route) | OpenRouteOutcome::Paged(route) => {
-            DocumentOpenRequest {
-                format_id: route.format_id,
-                path: Some(route.open.file_path),
-                recovery_id: None,
-                initial_view: Some(route.plan.initial_view),
-                view_state,
-                entry_point,
-                item_id,
-            }
-        }
+        OpenRouteOutcome::StructuredOrSource(route) => DocumentOpenRequest {
+            format_id: route.format_id,
+            path: Some(route.open.file_path),
+            recovery_id: None,
+            initial_view: Some(route.plan.initial_view),
+            view_state,
+            entry_point,
+            item_id,
+        },
+        OpenRouteOutcome::Paged(route) => DocumentOpenRequest {
+            format_id: FormatId::PLAIN_TEXT,
+            path: Some(route.open.file_path),
+            recovery_id: None,
+            initial_view: Some(DocumentViewId::new("paged-source")),
+            view_state,
+            entry_point,
+            item_id,
+        },
         OpenRouteOutcome::Image(route) => DocumentOpenRequest {
             format_id: FormatId::IMAGE,
             path: Some(route.path),

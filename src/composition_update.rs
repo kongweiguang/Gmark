@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_document_core::LoadingPolicy;
@@ -12,13 +12,73 @@ use gmark_plugin_media::{OpenFailureRetryCallback, SvgLeaseAcquireCallback};
 use gmark_workbench::chrome::{
     TitleBarCallbacks, UpdatePanelAction, UpdatePanelState, UpdatePanelView,
 };
-use gmark_workbench::workspace::WorkspacePathOpen;
-use gmark_workbench::{NoticeLevel, Workbench};
+use gmark_workbench::workspace::{WorkspacePathOpen, WorkspaceSidebarTab, WorkspaceSidebarView};
+use gmark_workbench::{ExternalFolderDropHandler, GlobalLoadingPolicy, NoticeLevel, Workbench};
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
 use crate::i18n::I18nManager;
 use crate::net::update_v2::{CheckOrigin, SystemTrust};
 use crate::updater::{UpdateCoordinator, UpdateState};
+
+static LIVE_LOADING_POLICY: OnceLock<RwLock<Option<LoadingPolicy>>> = OnceLock::new();
+
+/// 刷新进程内共享的最新大文件分级加载策略，供已打开窗口的各打开路径即时生效。
+pub(super) fn update_live_loading_policy(policy: LoadingPolicy) {
+    let lock = LIVE_LOADING_POLICY.get_or_init(|| RwLock::new(None));
+    if let Ok(mut guard) = lock.write() {
+        *guard = Some(policy);
+    }
+}
+
+/// 读取当前运行态最新 `LoadingPolicy`（优先 GPUI `GlobalLoadingPolicy`，其次偏好缓存，最后默认策略）。
+pub(super) fn current_live_loading_policy(cx: &App) -> LoadingPolicy {
+    if let Some(policy) = GlobalLoadingPolicy::try_current(cx) {
+        return policy;
+    }
+    cached_live_loading_policy_or_default()
+}
+
+/// 在无 GPUI `App` 上下文的回调中读取最新缓存的 `LoadingPolicy`。
+pub(super) fn cached_live_loading_policy_or_default() -> LoadingPolicy {
+    LIVE_LOADING_POLICY
+        .get()
+        .and_then(|lock| lock.read().ok().and_then(|guard| *guard))
+        .unwrap_or_else(crate::app_menu::default_loading_policy)
+}
+
+/// 构造外部文件夹拖放回调：首个目录直接挂载到当前窗口工作区并展开左侧文件树，其余目录在新窗打开。
+pub(super) fn build_external_folder_drop_handler(
+    workbench: WeakEntity<Workbench>,
+    workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
+) -> ExternalFolderDropHandler {
+    Arc::new(move |dirs: Vec<PathBuf>, window: &mut Window, cx: &mut App| {
+        let wb = workbench.clone();
+        let sidebar = workspace_sidebar.clone();
+        window.defer(cx, move |_window, cx| {
+            let mut iter = dirs.into_iter().filter(|dir| dir.is_dir());
+            if let Some(primary) = iter.next() {
+                if let Some(view) = sidebar.upgrade() {
+                    view.update(cx, |v, cx| {
+                        v.set_root(primary.clone(), cx);
+                        v.set_open(true, cx);
+                        v.set_active_tab(WorkspaceSidebarTab::Files, cx);
+                    });
+                    let _ = wb.update(cx, |wb, cx| {
+                        wb.clear_compact_drawer_dismissal(cx);
+                        cx.notify();
+                    });
+                } else if let Err(error) = crate::app_menu::open_folder_in_new_window(cx, &primary) {
+                    eprintln!("failed to open dropped folder '{}': {error:#}", primary.display());
+                }
+            }
+            for extra in iter {
+                if let Err(error) = crate::app_menu::open_folder_in_new_window(cx, &extra) {
+                    eprintln!("failed to open dropped folder '{}': {error:#}", extra.display());
+                }
+            }
+        });
+    })
+}
 
 /// 构造窗口级 `UpdatePanelView` 并将其动作回派给全局 `UpdateCoordinator`。
 pub(super) fn build_update_panel(cx: &mut App) -> Entity<UpdatePanelView> {
@@ -28,10 +88,15 @@ pub(super) fn build_update_panel(cx: &mut App) -> Entity<UpdatePanelView> {
         .unwrap_or(UpdatePanelState::Hidden);
     cx.new(|cx| {
         let mut view = UpdatePanelView::new(cx);
-        view.set_state(initial, cx);
         view.set_on_action(Arc::new(|action, _window, cx| {
             dispatch_update_panel_action(action, cx);
         }));
+        view.set_on_auto_dismiss(Arc::new(|cx| {
+            if cx.try_global::<UpdateCoordinator>().is_some() {
+                UpdateCoordinator::dismiss(cx);
+            }
+        }));
+        view.set_state(initial, cx);
         view
     })
 }
@@ -168,17 +233,17 @@ fn dispatch_update_panel_action(action: UpdatePanelAction, cx: &mut App) {
     }
 }
 
-/// 构造 `OpenFailureView` 重试回调，经 `OpenRouter` 重新路由并避免持锁重入。
+/// 构造 `OpenFailureView` 重试回调，经 `OpenRouter` 动态按最新 `LoadingPolicy` 重新路由。
 pub(super) fn build_open_failure_retry_hook(
     workbench: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
-    loading_policy: LoadingPolicy,
 ) -> OpenFailureRetryCallback {
     Arc::new(
         move |_item_id, path: PathBuf, window: &mut Window, cx: &mut App| {
             let wb = workbench.clone();
             let router = Arc::clone(&open_router);
             window.defer(cx, move |window, cx| {
+                let loading_policy = current_live_loading_policy(cx);
                 let _ = wb.update(cx, |this, cx| {
                     if let Err(error) = this.open_path_via_router(
                         WorkspacePathOpen::new(
@@ -246,12 +311,12 @@ pub(super) fn build_titlebar_callbacks(
     }
 }
 
-/// 构造 SVG 共享租约获取回调，使 `MediaPluginFactory::create_item` 也复用唯一 `OpenRouter` 租约。
+/// 构造 SVG 共享租约获取回调，使 `MediaPluginFactory::create_item` 动态读取最新 `LoadingPolicy`。
 pub(super) fn build_svg_lease_acquire_hook(
     open_router: Arc<OpenRouter>,
-    loading_policy: LoadingPolicy,
 ) -> SvgLeaseAcquireCallback {
     Arc::new(move |path: &Path| {
+        let loading_policy = cached_live_loading_policy_or_default();
         match open_router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy) {
             OpenRouteOutcome::Svg(route) => Some((route.open.lease, route.open.document_id)),
             _ => None,

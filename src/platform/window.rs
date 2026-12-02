@@ -55,6 +55,7 @@ pub(crate) fn gmark_window_options_with_bounds_for_target_os(
     WindowOptions {
         app_id: Some(GMARK_APP_ID.to_string()),
         window_bounds: Some(bounds),
+        window_min_size: Some(size(px(640.0), px(420.0))),
         titlebar: Some(titlebar_options_for_target_os(target_os, title)),
         window_background: WindowBackgroundAppearance::Opaque,
         window_decorations: window_decorations_for_target_os(target_os),

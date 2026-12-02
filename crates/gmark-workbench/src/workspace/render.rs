@@ -30,6 +30,7 @@ use super::view::{WorkspaceOperationKind, WorkspaceSidebarTab, WorkspaceSidebarV
 
 const FOLDER_ICON: &str = "icon/workspace/folder.svg";
 const MARKDOWN_ICON: &str = "icon/workspace/markdown.svg";
+const IMAGE_ICON: &str = "icon/ui/image.svg";
 const FILE_ICON: &str = "icon/ui/file.svg";
 const FILES_TAB_ICON: &str = "icon/ui/files.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
@@ -311,10 +312,14 @@ impl WorkspaceSidebarView {
 
         let (icon_path, icon_color) = if is_dir {
             (FOLDER_ICON, wb.text_secondary)
-        } else if is_markdown_extension(&row_path) {
-            (MARKDOWN_ICON, wb.accent)
         } else {
-            (FILE_ICON, wb.text_secondary)
+            let icon = workspace_file_icon_for_path(&row_path);
+            let color = if icon == MARKDOWN_ICON {
+                wb.accent
+            } else {
+                wb.text_secondary
+            };
+            (icon, color)
         };
 
         let chevron = if is_dir && row.has_children {
@@ -408,8 +413,31 @@ impl WorkspaceSidebarView {
     }
 }
 
+/// 按文件扩展名返回工作区文件树图标路径，保证 `.svg` 与位图文件统一使用 `icon/ui/image.svg` 与标签栏一致。
+#[must_use]
+pub fn workspace_file_icon_for_path(path: &Path) -> &'static str {
+    if is_markdown_extension(path) {
+        MARKDOWN_ICON
+    } else if is_image_or_svg_extension(path) {
+        IMAGE_ICON
+    } else {
+        FILE_ICON
+    }
+}
+
 fn is_markdown_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
+}
+
+fn is_image_or_svg_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+            )
+        })
 }

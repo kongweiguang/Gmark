@@ -21,14 +21,11 @@ use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 const MAX_OUTLINE_ENTRIES: usize = 128;
 
 impl StructuredSurfaceView {
-    /// Returns the 4 localized mode options (`Live`, `Source`, `Split`, `Preview`) for this structured document.
+    /// Returns the 4 canonical localized mode options (`Live`, `Source`, `Split`, `Preview`).
     #[must_use]
     pub fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
         vec![
-            DocumentModeOption::new(
-                DocumentMode::Live,
-                i18n::domain_structure_label(cx, &self.domain).to_string(),
-            ),
+            DocumentModeOption::new(DocumentMode::Live, i18n::mode_live(cx).to_string()),
             DocumentModeOption::new(DocumentMode::Source, i18n::mode_source(cx).to_string()),
             DocumentModeOption::new(DocumentMode::Split, i18n::mode_split(cx).to_string()),
             DocumentModeOption::new(DocumentMode::Preview, i18n::mode_preview(cx).to_string()),

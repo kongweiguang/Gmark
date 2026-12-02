@@ -225,10 +225,20 @@ pub fn summarize_status_bar_localized(
         }
     });
     let read_only = contrib.read_only || snapshot.capabilities.read_only_forced;
-    let mode_label = contrib
-        .mode_label
-        .as_ref()
-        .map(|raw| localize_mode_label(raw.as_ref(), strings));
+    let mode_picker_enabled = supports_canonical_mode_picker(snapshot);
+    let mode_label = if mode_picker_enabled
+        && let Some(active_mode) = snapshot.active_mode
+    {
+        Some(SharedString::from(canonical_mode_picker_label(
+            active_mode,
+            strings,
+        )))
+    } else {
+        contrib
+            .mode_label
+            .as_ref()
+            .map(|raw| localize_mode_label(raw.as_ref(), strings))
+    };
     let mode_tooltip = (!snapshot.mode_picker_open)
         .then(|| mode_label.clone())
         .flatten();
@@ -236,7 +246,7 @@ pub fn summarize_status_bar_localized(
     StatusBarDisplaySummary {
         mode_label,
         mode_tooltip,
-        mode_picker_enabled: supports_canonical_mode_picker(snapshot),
+        mode_picker_enabled,
         encoding_label: contrib.encoding_label.clone(),
         line_ending_label: contrib.line_ending_label.clone(),
         line_ending_picker_enabled: snapshot.capabilities.editable && !read_only,

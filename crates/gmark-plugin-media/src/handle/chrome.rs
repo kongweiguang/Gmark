@@ -38,6 +38,7 @@ pub(super) fn build_status_bar_contribution(
             }
             StatusBarContribution {
                 mode_label: Some(strings.image_mode_label()),
+                language_label: v.format_label().map(SharedString::from),
                 read_only: true,
                 custom_segments,
                 ..StatusBarContribution::default()

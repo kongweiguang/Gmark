@@ -42,8 +42,8 @@ use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
 pub use gmark_plugin_sdk::ClosedTabRecord;
 pub use hooks::{
-    ExportCommandHandler, ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest,
-    ViewModeFallbackHandler,
+    ExportCommandHandler, ExternalDropHandler, ExternalFolderDropHandler, SaveAsPromptHandler,
+    SaveAsPromptRequest, ViewModeFallbackHandler,
 };
 pub use layout::{
     ResponsiveWorkbenchLayout, SidebarPresentation, WORKBENCH_COMPACT_BREAKPOINT_PX, resolve_workbench_layout,
