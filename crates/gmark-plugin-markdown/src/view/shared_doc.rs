@@ -28,6 +28,8 @@ use gmark_paged_document::{
     FileSource, OpenProbe, OpenStrategy, ProbeOptions, prepare_utf8_source, probe_file,
 };
 
+use super::shared_doc_ops::TypingCoalesceState;
+
 pub use super::shared_doc_ops::{
     build_markdown_session_for_path, events_include_body_change, events_include_external_conflict,
     markdown_encoding_label, markdown_format_id,
@@ -142,6 +144,7 @@ pub struct SharedMarkdownDocument {
     pub(super) owns_view_registration: bool,
     pub(super) registered: Arc<AtomicBool>,
     pub(super) recovery: Arc<MarkdownRecoveryCheckpointState>,
+    pub(super) typing_state: Arc<Mutex<TypingCoalesceState>>,
 }
 
 impl Clone for SharedMarkdownDocument {
@@ -154,6 +157,7 @@ impl Clone for SharedMarkdownDocument {
             owns_view_registration: false,
             registered: Arc::clone(&self.registered),
             recovery: Arc::clone(&self.recovery),
+            typing_state: Arc::clone(&self.typing_state),
         }
     }
 }
@@ -179,6 +183,7 @@ impl SharedMarkdownDocument {
             owns_view_registration: true,
             registered: Arc::new(AtomicBool::new(true)),
             recovery,
+            typing_state: Arc::new(Mutex::new(TypingCoalesceState::default())),
         })
     }
 
@@ -457,6 +462,7 @@ impl Drop for SharedMarkdownDocument {
     fn drop(&mut self) {
         let lease = self.lease.take();
         if self.owns_view_registration {
+            self.clear_typing_group();
             if let Ok(mut controller) = self.handle.lock() {
                 controller.close_view(self.view_id);
             }

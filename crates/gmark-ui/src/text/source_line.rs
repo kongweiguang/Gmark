@@ -60,6 +60,7 @@ pub struct SourceLine {
     pub(super) drag_anchor: Option<usize>,
     pub(super) multi_click_drag: Option<MultiClickDragState>,
     pub(super) blur_subscription: Option<(FocusHandle, Subscription)>,
+    pub(super) last_edit_from_ime: bool,
 }
 
 impl EventEmitter<SourceLineEvent> for SourceLine {}
@@ -113,7 +114,14 @@ impl SourceLine {
             drag_anchor: None,
             multi_click_drag: None,
             blur_subscription: None,
+            last_edit_from_ime: false,
         }
+    }
+
+    /// Returns whether the most recent [`SourceLineEvent::Edited`] originated from an IME commit.
+    #[must_use]
+    pub const fn last_edit_from_ime(&self) -> bool {
+        self.last_edit_from_ime
     }
 
     /// Returns the committed line text (excluding unconfirmed IME preedit).
@@ -242,30 +250,7 @@ impl SourceLine {
         emit_change: bool,
         cx: &mut Context<Self>,
     ) {
-        let range = clamp_ime_range(self.text.as_ref(), range);
-        let mut updated = self.text.as_ref().to_owned();
-        updated.replace_range(range.clone(), text);
-        let next_selection = new_selection
-            .map(|sel| clamp_ime_range(&updated, sel))
-            .unwrap_or_else(|| {
-                let caret = range.start.saturating_add(text.len());
-                caret..caret
-            });
-        self.text = updated.clone().into();
-        self.selected_range = next_selection.clone();
-        self.selection_reversed = false;
-        self.projected_selection = None;
-        self.projected_selection_reversed = false;
-        self.decoration_cache.clear();
-        self.update_preferred_visual_x_from_layout();
-        if emit_change {
-            cx.emit(SourceLineEvent::Edited {
-                text: updated,
-                selection: next_selection,
-                reversed: self.selection_reversed,
-            });
-        }
-        cx.notify();
+        self.replace_text_in_visible_range_with_origin(range, text, new_selection, emit_change, false, cx);
     }
 
     /// Returns the host-projected cross-line selection overlay on this row, if set.

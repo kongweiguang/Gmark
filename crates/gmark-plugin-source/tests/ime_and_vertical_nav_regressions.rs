@@ -9,7 +9,7 @@ use gmark_document_core::FormatId;
 use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
 use gmark_ui::actions::{FocusNext, FocusPrev, MoveLeft};
 use gmark_workbench::{CommandDispatchResult, DocumentCommand};
-use gpui::{AppContext as _, CompositionEnd, EntityInputHandler, Focusable as _, TestAppContext};
+use gpui::{CompositionEnd, EntityInputHandler, TestAppContext};
 
 #[gpui::test]
 async fn source_surface_coalesces_continuous_typing_and_breaks_on_newline(cx: &mut TestAppContext) {
@@ -154,31 +154,66 @@ async fn source_surface_guards_undo_during_active_ime_composition(cx: &mut TestA
     });
     visual.run_until_parked();
 
-    view.update_in(visual, |surface, window, cx| {
-        window.activate_window();
-        assert!(surface.replace_document_range(4..4, "_edited", cx));
-        surface.focus_line_at(0, 11, window, cx);
-        assert!(!surface.has_active_ime_composition(cx));
-
-        let line_entity = cx.new(|cx| gmark_ui::text::SourceLine::new("base_edited".to_owned(), cx));
-        line_entity.update(cx, |src, cx| {
-            src.focus_handle(cx).focus(window, cx);
-            src.composition_started(window, cx);
-            src.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
-            assert!(src.has_ime_composition());
-            src.composition_ended(CompositionEnd::Cancelled, window, cx);
-        });
-        assert_eq!(
-            surface.dispatch_document_command(DocumentCommand::Undo, window, cx),
-            CommandDispatchResult::Handled
-        );
-    });
-    visual.run_until_parked();
-    view.read_with(visual, |surface, _| {
+    let read_doc = |surface: &SourceSurfaceView| -> String {
         let bytes = surface
             .document()
             .read_range(0..surface.document().len())
             .unwrap_or_default();
-        assert_eq!(String::from_utf8(bytes).unwrap_or_default(), "base");
+        String::from_utf8(bytes).unwrap_or_default()
+    };
+
+    view.update_in(visual, |surface, window, cx| {
+        window.activate_window();
+        assert!(surface.replace_document_range_typing(4..4, "!", cx));
+        surface.focus_line_at(0, 5, window, cx);
+        let Some(mounted) = surface.mounted_line(0) else {
+            panic!("row 0 must be mounted after focus_line_at");
+        };
+
+        // Start native IME composition on the actual mounted row.
+        mounted.update(cx, |src, cx| {
+            src.composition_started(window, cx);
+            src.replace_and_mark_text_in_range(None, "zhong", None, window, cx);
+            assert!(src.has_ime_composition());
+        });
+        assert!(surface.has_active_ime_composition(cx));
+
+        // While IME composition is active, both Undo and Redo must be guarded without mutating text.
+        assert_eq!(
+            surface.dispatch_document_command(DocumentCommand::Undo, window, cx),
+            CommandDispatchResult::Handled
+        );
+        assert_eq!(read_doc(surface), "base!");
+        assert_eq!(
+            surface.dispatch_document_command(DocumentCommand::Redo, window, cx),
+            CommandDispatchResult::Handled
+        );
+        assert_eq!(read_doc(surface), "base!");
+
+        // Commit a single Chinese character via IME; it must break out of the preceding typing group.
+        mounted.update(cx, |src, cx| {
+            src.replace_text_in_range(None, "中", window, cx);
+            src.composition_ended(CompositionEnd::Committed, window, cx);
+        });
+    });
+    visual.run_until_parked();
+
+    view.update_in(visual, |surface, window, cx| {
+        assert!(!surface.has_active_ime_composition(cx));
+        assert_eq!(read_doc(surface), "base!中");
+
+        // First Undo reverts ONLY the IME commit, not the preceding ASCII typing group.
+        assert_eq!(
+            surface.dispatch_document_command(DocumentCommand::Undo, window, cx),
+            CommandDispatchResult::Handled
+        );
+        assert_eq!(read_doc(surface), "base!");
+
+        // Second Undo reverts the preceding typing group back to "base".
+        assert_eq!(
+            surface.dispatch_document_command(DocumentCommand::Undo, window, cx),
+            CommandDispatchResult::Handled
+        );
+        assert_eq!(read_doc(surface), "base");
     });
 }

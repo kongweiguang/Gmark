@@ -344,7 +344,16 @@ impl SourceSurfaceView {
                     .start
                     .saturating_add(local_range.start as u64)
                     ..content_range.start.saturating_add(local_range.end as u64);
-                if self.replace_document_range_typing(doc_range, inserted, cx) {
+                let from_ime = self
+                    .row_lines
+                    .get(&line)
+                    .is_some_and(|entity| entity.read(cx).last_edit_from_ime());
+                let committed = if from_ime {
+                    self.replace_document_range(doc_range, inserted, cx)
+                } else {
+                    self.replace_document_range_typing(doc_range, inserted, cx)
+                };
+                if committed {
                     let caret = content_range
                         .start
                         .saturating_add(selection.end as u64)
@@ -379,8 +388,11 @@ impl SourceSurfaceView {
                 }
                 cx.notify();
             }
-            SourceLineEvent::ImeCompositionEnded { .. }
-            | SourceLineEvent::ImeCompositionFinishFailed => {
+            SourceLineEvent::ImeCompositionEnded { .. } => {
+                self.typing_group = None;
+                cx.notify();
+            }
+            SourceLineEvent::ImeCompositionFinishFailed => {
                 cx.notify();
             }
         }

@@ -2,11 +2,10 @@
 
 //! `SharedMarkdownDocument` 的写入事务、撤销/重做、保存队列、重载与会话构造辅助函数。
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -18,12 +17,14 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{
     ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
-    DocumentSaveSnapshot, DocumentSession, DocumentStore, DocumentViewInstanceId, FileIdentity,
-    ResidentDocument, SaveFailureCode, TransactionId,
+    DocumentSaveSnapshot, DocumentSession, DocumentStore, FileIdentity, ResidentDocument,
+    SaveFailureCode, TransactionId,
 };
 use gmark_paged_document::{
     ExternalChange, FileSource, OpenProbe, PagedDocumentError, prepare_utf8_source,
 };
+
+use crate::blocks::UndoCaptureKind;
 
 use super::shared_doc::SharedMarkdownDocument;
 
@@ -36,23 +37,40 @@ struct TypingGroupState {
     last_caret: u64,
 }
 
-fn typing_groups() -> &'static Mutex<HashMap<DocumentViewInstanceId, TypingGroupState>> {
-    static GROUPS: OnceLock<Mutex<HashMap<DocumentViewInstanceId, TypingGroupState>>> =
-        OnceLock::new();
-    GROUPS.get_or_init(|| Mutex::new(HashMap::new()))
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TypingCoalesceState {
+    active: Option<TypingGroupState>,
+    pending_capture_kind: Option<UndoCaptureKind>,
 }
 
-fn is_single_line_insertion(range: &Range<u64>, replacement: &str) -> bool {
+fn is_single_char_typing_insertion(range: &Range<u64>, replacement: &str) -> bool {
     range.is_empty()
         && !replacement.is_empty()
         && !replacement.contains('\n')
         && !replacement.contains('\r')
+        && replacement.chars().count() == 1
 }
 
 impl SharedMarkdownDocument {
-    fn clear_typing_group(&self) {
-        if let Ok(mut map) = typing_groups().lock() {
-            map.remove(&self.view_id);
+    /// 记录即将提交的块级编辑撤销边界类型（供 `BlockEvent::PrepareUndo` 接线）；
+    /// `NonCoalescible` 与 `ImeCompositionCommit` 立即断开当前打字合并组。
+    pub fn record_undo_capture_kind(&self, kind: UndoCaptureKind) {
+        if let Ok(mut state) = self.typing_state.lock() {
+            state.pending_capture_kind = Some(kind);
+            if matches!(
+                kind,
+                UndoCaptureKind::NonCoalescible | UndoCaptureKind::ImeCompositionCommit
+            ) {
+                state.active = None;
+            }
+        }
+    }
+
+    /// 显式清空本视图实例的连续打字合并状态与挂起边界标记。
+    pub fn clear_typing_group(&self) {
+        if let Ok(mut state) = self.typing_state.lock() {
+            state.active = None;
+            state.pending_capture_kind = None;
         }
     }
 
@@ -71,11 +89,11 @@ impl SharedMarkdownDocument {
         if !self.registered.load(Ordering::Acquire) {
             return Ok(());
         }
-        if let Ok(mut map) = typing_groups().lock()
-            && let Some(state) = map.get(&self.view_id)
-            && selection != SourceSelection::collapsed(state.last_caret, SourceAffinity::After)
+        if let Ok(mut state) = self.typing_state.lock()
+            && let Some(active) = state.active
+            && selection != SourceSelection::collapsed(active.last_caret, SourceAffinity::After)
         {
-            map.remove(&self.view_id);
+            state.active = None;
         }
         let mut controller = self
             .handle
@@ -94,8 +112,8 @@ impl SharedMarkdownDocument {
         self.replace_range_inner(range, replacement, false)
     }
 
-    /// 连续单行文本输入在 600ms 窗口内复用同一 `TypingGroupId` 走 `ApplyTypingTransaction` 合并撤销粒度；
-    /// 非连续、换行、删除或结构修改自动断组走普通事务。
+    /// 连续单字符文本输入在 600ms 窗口内复用同一 `TypingGroupId` 走 `ApplyTypingTransaction` 合并撤销粒度；
+    /// 多字粘贴、IME 提交、自动配对、`NonCoalescible`、非连续、换行或删除自动断组走普通事务。
     pub fn replace_range_coalesced(
         &self,
         range: Range<u64>,
@@ -115,8 +133,18 @@ impl SharedMarkdownDocument {
         let after = SourceSelection::collapsed(caret, SourceAffinity::After);
         let transaction_id = self.next_transaction_id()?;
         let base_revision = DocumentRevision(self.revision());
-        let single_line_insert =
-            coalesce_typing && is_single_line_insertion(&range, replacement.as_ref());
+        let pending_kind = self
+            .typing_state
+            .lock()
+            .ok()
+            .and_then(|mut state| state.pending_capture_kind.take());
+        let allow_by_kind = !matches!(
+            pending_kind,
+            Some(UndoCaptureKind::NonCoalescible | UndoCaptureKind::ImeCompositionCommit)
+        );
+        let single_char_insert = coalesce_typing
+            && allow_by_kind
+            && is_single_char_typing_insertion(&range, replacement.as_ref());
         let expected_before = if range.is_empty() {
             SourceSelection::collapsed(range.start, SourceAffinity::After)
         } else {
@@ -124,18 +152,19 @@ impl SharedMarkdownDocument {
         };
         let current_selection = self.selection();
 
-        if single_line_insert {
+        if single_char_insert {
             let now = Instant::now();
-            let (group_id, reusing_group) = typing_groups()
+            let (group_id, reusing_group) = self
+                .typing_state
                 .lock()
                 .ok()
-                .and_then(|map| {
-                    map.get(&self.view_id).and_then(|state| {
-                        (state.last_caret == range.start
-                            && now.saturating_duration_since(state.last_edit_at)
+                .and_then(|state| {
+                    state.active.and_then(|active| {
+                        (active.last_caret == range.start
+                            && now.saturating_duration_since(active.last_edit_at)
                                 <= TYPING_COALESCE_WINDOW
                             && current_selection == expected_before)
-                            .then_some((state.group_id, true))
+                            .then_some((active.group_id, true))
                     })
                 })
                 .unwrap_or_else(|| (TypingGroupId::new(), false));
@@ -161,15 +190,12 @@ impl SharedMarkdownDocument {
                 })
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             drop(controller);
-            if let Ok(mut map) = typing_groups().lock() {
-                map.insert(
-                    self.view_id,
-                    TypingGroupState {
-                        group_id,
-                        last_edit_at: now,
-                        last_caret: caret,
-                    },
-                );
+            if let Ok(mut state) = self.typing_state.lock() {
+                state.active = Some(TypingGroupState {
+                    group_id,
+                    last_edit_at: now,
+                    last_caret: caret,
+                });
             }
             return Ok((DocumentRevision(self.revision()), after));
         }

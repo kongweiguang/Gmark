@@ -216,6 +216,8 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         self.end_ime_composition(end, cx);
+        let focused = self.focus_handle.is_focused(window);
+        self.sync_inline_projection_for_focus(focused);
         let block = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             let _ = block.update(cx, |block, cx| {

@@ -273,6 +273,54 @@ impl WindowsWindowInner {
         }
     }
 
+    /// Queues asynchronous IMM completion via `WM_GPUI_FINISH_IME_COMPOSITION` so neither
+    /// editor updates nor `WM_ACTIVATE(WA_INACTIVE)` reenter GPUI's `App` borrow synchronously.
+    pub(crate) fn queue_finish_ime_composition(&self) -> Result<bool> {
+        let (current_generation, owner_present, request) = {
+            let mut ime = self.state.ime_composition.borrow_mut();
+            let generation = ime.generation();
+            let owner_present = ime.owner.is_some();
+            let request = ime.queue_finish_request();
+            (generation, owner_present, request)
+        };
+        let Some((generation, should_post)) = request else {
+            trace_ime(format_args!(
+                "event=finish_request generation={current_generation} owner_present={owner_present} accepted=false outcome=no_active_session"
+            ));
+            return Ok(false);
+        };
+        if !should_post {
+            trace_ime(format_args!(
+                "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=already_pending"
+            ));
+            return Ok(true);
+        }
+
+        let post_result = unsafe {
+            PostMessageW(
+                Some(self.hwnd),
+                WM_GPUI_FINISH_IME_COMPOSITION,
+                WPARAM(generation),
+                LPARAM::default(),
+            )
+        }
+        .context("unable to queue the Windows IME finish request");
+        if let Err(error) = post_result {
+            self.state
+                .ime_composition
+                .borrow_mut()
+                .reject_finish_request(generation);
+            trace_ime(format_args!(
+                "event=finish_request generation={generation} owner_present={owner_present} accepted=false outcome=post_failed"
+            ));
+            return Err(error);
+        }
+        trace_ime(format_args!(
+            "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=queued"
+        ));
+        Ok(true)
+    }
+
     fn new(context: &mut WindowCreateContext, hwnd: HWND, cs: &CREATESTRUCTW) -> Result<Rc<Self>> {
         let state = WindowsWindowState::new(
             hwnd,
@@ -718,9 +766,6 @@ impl PlatformWindow for WindowsWindow {
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         self.state.input_handler.set(Some(input_handler));
-        if !self.state.ime_enabled.get() {
-            self.0.set_ime_enabled(self.0.hwnd, true);
-        }
     }
 
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {
@@ -740,49 +785,7 @@ impl PlatformWindow for WindowsWindow {
     /// Keeps IMM completion asynchronous to avoid reentry into the active editor update.
     /// Opt-in trace output contains session and acceptance metadata only.
     fn finish_ime_composition(&self) -> Result<bool> {
-        let (current_generation, owner_present, request) = {
-            let mut ime = self.state.ime_composition.borrow_mut();
-            let generation = ime.generation();
-            let owner_present = ime.owner.is_some();
-            let request = ime.queue_finish_request();
-            (generation, owner_present, request)
-        };
-        let Some((generation, should_post)) = request else {
-            trace_ime(format_args!(
-                "event=finish_request generation={current_generation} owner_present={owner_present} accepted=false outcome=no_active_session"
-            ));
-            return Ok(false);
-        };
-        if !should_post {
-            trace_ime(format_args!(
-                "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=already_pending"
-            ));
-            return Ok(true);
-        }
-
-        let post_result = unsafe {
-            PostMessageW(
-                Some(self.0.hwnd),
-                WM_GPUI_FINISH_IME_COMPOSITION,
-                WPARAM(generation),
-                LPARAM::default(),
-            )
-        }
-        .context("unable to queue the Windows IME finish request");
-        if let Err(error) = post_result {
-            self.state
-                .ime_composition
-                .borrow_mut()
-                .reject_finish_request(generation);
-            trace_ime(format_args!(
-                "event=finish_request generation={generation} owner_present={owner_present} accepted=false outcome=post_failed"
-            ));
-            return Err(error);
-        }
-        trace_ime(format_args!(
-            "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=queued"
-        ));
-        Ok(true)
+        self.0.queue_finish_ime_composition()
     }
 
     fn prompt(

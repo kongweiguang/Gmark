@@ -26,19 +26,20 @@ impl SourceSurfaceView {
         self.focus_line_at(caret.line, caret.byte_col, window, cx);
     }
 
-    /// Commits a minimal single-line typing edit via `ApplyTypingTransaction` (600ms coalescing),
-    /// falling back to an ordinary transaction when the edit is non-contiguous, multi-line, or deletes text.
+    /// Commits a minimal single-character typing edit via `ApplyTypingTransaction` (600ms coalescing),
+    /// falling back to an ordinary transaction for multi-char pastes, IME commits, newlines, or deletions.
     pub fn replace_document_range_typing(
         &mut self,
         range: Range<u64>,
         replacement: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let is_single_line_insert = range.is_empty()
+        let is_single_char_insert = range.is_empty()
             && !replacement.is_empty()
             && !replacement.contains('\n')
-            && !replacement.contains('\r');
-        if !is_single_line_insert {
+            && !replacement.contains('\r')
+            && replacement.chars().count() == 1;
+        if !is_single_char_insert {
             return self.replace_document_range(range, replacement, cx);
         }
         if self.explicit_read_only || self.encoding_read_only_locked {

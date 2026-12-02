@@ -10,6 +10,7 @@ use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
     Block, BlockKind, BlockRecord, InlineTextTree, MarkdownEditorSettings, MarkdownOpenOptions,
     MarkdownPluginFactory, MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
+    UndoCaptureKind,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -127,13 +128,18 @@ async fn inline_projection_blur_during_ime_does_not_drop_chinese_commit(cx: &mut
                 "transient blur during IME composition must preserve inline projection"
             );
 
-            // Commit Chinese result and end composition.
+            // Commit Chinese result and end composition while unfocused (simulating virtualized off-screen block).
+            window.blur(cx);
             blk.replace_text_in_range(None, "测试", window, cx);
             blk.composition_ended(CompositionEnd::Committed, window, cx);
             assert!(
                 blk.display_text().contains("测试"),
                 "IME Chinese commit inside bold span must never be silently dropped; got: {}",
                 blk.display_text()
+            );
+            assert!(
+                !blk.has_active_inline_projection(),
+                "inline projection must clear immediately when composition ends while unfocused"
             );
         });
     });
@@ -239,6 +245,38 @@ async fn live_undo_coalesces_typing_restores_block_focus_and_guards_ime(cx: &mut
             assert_eq!(
                 restored.read(cx).cursor_offset(),
                 "Second paragraph!ab".len()
+            );
+
+            // 5. IME commit / multi-char paste must break out of the preceding typing group.
+            md.document()
+                .record_undo_capture_kind(UndoCaptureKind::ImeCompositionCommit);
+            assert!(
+                md.document()
+                    .commit_minimal_text_change("First paragraph\n\nSecond paragraph!ab中")
+                    .is_ok()
+            );
+            assert!(
+                md.document()
+                    .commit_minimal_text_change("First paragraph\n\nSecond paragraph!ab中pasted")
+                    .is_ok()
+            );
+            assert_eq!(
+                md.dispatch_document_command(DocumentCommand::Undo, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                md.document().text(),
+                "First paragraph\n\nSecond paragraph!ab中",
+                "multi-char paste must undo independently"
+            );
+            assert_eq!(
+                md.dispatch_document_command(DocumentCommand::Undo, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                md.document().text(),
+                "First paragraph\n\nSecond paragraph!ab",
+                "single-char IME commit must undo independently from preceding ASCII typing"
             );
         });
     });

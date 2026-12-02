@@ -1160,12 +1160,8 @@ impl WindowsWindowInner {
         if !activated {
             this.state.cursor_visible.store(true, Ordering::Relaxed);
             let ime_active = this.state.ime_composition.borrow().is_active();
-            if ime_active && let Some(ctx) = ImeContext::get(self.hwnd) {
-                unsafe {
-                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, CPS_COMPLETE, 0)
-                        .ok()
-                        .log_err();
-                }
+            if ime_active {
+                this.queue_finish_ime_composition().log_err();
             }
         }
 
