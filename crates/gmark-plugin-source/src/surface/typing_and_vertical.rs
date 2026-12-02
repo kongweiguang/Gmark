@@ -387,13 +387,11 @@ impl SourceSurfaceView {
         self.preferred_visual_x = None;
         self.last_observed_revision = self.document.revision();
         self.fold_snapshot_revision = None;
-        if transaction.edits.len() == 1 {
-            self.enqueue_recovery_action(
-                RecoveryAction::Transaction(transaction),
-                Some(selection_after),
-                cx,
-            );
-        }
+        self.enqueue_recovery_action(
+            RecoveryAction::Transaction(transaction),
+            Some(selection_after),
+            cx,
+        );
         self.after_local_mutation(selection_after, cx);
         true
     }

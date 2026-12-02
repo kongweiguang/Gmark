@@ -43,6 +43,16 @@ pub(super) enum EditRecord {
         selection: Option<SelectionRecord>,
         view_mode: String,
     },
+    BatchReplaceItem {
+        transaction: u64,
+        edit_index: u32,
+        edit_count: u32,
+        start: u64,
+        end: u64,
+        text: String,
+        selection: Option<SelectionRecord>,
+        view_mode: String,
+    },
     Undo {
         selection: Option<SelectionRecord>,
         view_mode: String,
@@ -77,6 +87,14 @@ pub(super) struct PendingReplace {
     pub(super) chunk_count: u32,
     pub(super) chunks: Vec<String>,
     pub(super) typing_group: Option<TypingGroupId>,
+    pub(super) selection: Option<PagedRecoverySelection>,
+    pub(super) view_mode: String,
+}
+
+pub(super) struct PendingBatchReplace {
+    pub(super) transaction: u64,
+    pub(super) edit_count: u32,
+    pub(super) edits: Vec<(Range<u64>, std::sync::Arc<str>)>,
     pub(super) selection: Option<PagedRecoverySelection>,
     pub(super) view_mode: String,
 }

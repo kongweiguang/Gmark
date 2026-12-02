@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use gmark_recovery_codec::RecordKind;
 
 use super::frame::{FrameRead, read_frame, verify_base};
-use super::records::{BaseRecord, EditRecord, PendingReplace};
+use super::records::{BaseRecord, EditRecord, PendingBatchReplace, PendingReplace};
 use super::{
-    MAX_RECOVERY_CHUNKS_PER_REPLACE, PagedRecoveryBase, PagedRecoveryCommand, PagedRecoveryJournal,
-    PagedRecoveryReadStatus, PagedRecoverySelection, RecoveredPagedDocument,
+    MAX_RECOVERY_BATCH_EDITS, MAX_RECOVERY_CHUNKS_PER_REPLACE, PagedRecoveryBase,
+    PagedRecoveryCommand, PagedRecoveryJournal, PagedRecoveryReadStatus, PagedRecoverySelection,
+    RecoveredPagedDocument,
 };
 use crate::{FileSource, LineIndex, PagedDocumentError, PieceDocument, prepare_utf8_source};
 
@@ -39,6 +40,9 @@ pub fn replay_paged_recovery(
                 )?,
                 None => document.replace_text_chunks(range, chunks.iter().map(String::as_str))?,
             },
+            PagedRecoveryCommand::ReplaceBatch { edits } => {
+                document.replace_text_batch(&edits)?;
+            }
             PagedRecoveryCommand::Undo => {
                 if !document.undo() {
                     return Err(PagedDocumentError::Recovery(
@@ -188,6 +192,7 @@ fn read_journal(path: &Path) -> Result<JournalRead, PagedDocumentError> {
     let mut base = None;
     let mut commands = Vec::new();
     let mut pending: Option<PendingReplace> = None;
+    let mut pending_batch: Option<PendingBatchReplace> = None;
     let mut selection = None;
     let mut view_mode = "source".to_owned();
     let mut status = PagedRecoveryReadStatus::Complete;
@@ -203,7 +208,11 @@ fn read_journal(path: &Path) -> Result<JournalRead, PagedDocumentError> {
         };
         match kind {
             RecordKind::Base => {
-                if base.is_some() || !commands.is_empty() || pending.is_some() {
+                if base.is_some()
+                    || !commands.is_empty()
+                    || pending.is_some()
+                    || pending_batch.is_some()
+                {
                     return Err(PagedDocumentError::Recovery(
                         "recovery journal contains an out-of-order base".to_owned(),
                     ));
@@ -235,6 +244,7 @@ fn read_journal(path: &Path) -> Result<JournalRead, PagedDocumentError> {
                 if !consume_edit(
                     record,
                     &mut pending,
+                    &mut pending_batch,
                     &mut commands,
                     &mut selection,
                     &mut view_mode,
@@ -246,7 +256,7 @@ fn read_journal(path: &Path) -> Result<JournalRead, PagedDocumentError> {
             }
         }
     }
-    if pending.is_some() {
+    if pending.is_some() || pending_batch.is_some() {
         status = PagedRecoveryReadStatus::TruncatedTail;
     }
     let base = base.ok_or_else(|| {
@@ -265,6 +275,7 @@ fn read_journal(path: &Path) -> Result<JournalRead, PagedDocumentError> {
 fn consume_edit(
     record: EditRecord,
     pending: &mut Option<PendingReplace>,
+    pending_batch: &mut Option<PendingBatchReplace>,
     commands: &mut Vec<PagedRecoveryCommand>,
     selection: &mut Option<PagedRecoverySelection>,
     view_mode: &mut String,
@@ -283,6 +294,9 @@ fn consume_edit(
             view_mode: next_view_mode,
         } => {
             *max_transaction = (*max_transaction).max(transaction);
+            if pending_batch.is_some() {
+                return Ok(false);
+            }
             if chunk_count > MAX_RECOVERY_CHUNKS_PER_REPLACE {
                 return Err(PagedDocumentError::Recovery(
                     "recovery replacement exceeds the chunk limit".to_owned(),
@@ -325,10 +339,9 @@ fn consume_edit(
                 return Ok(false);
             }
             current.chunks.push(text);
-            if current.chunks.len() == current.chunk_count as usize {
-                let completed = pending
-                    .take()
-                    .expect("checked pending recovery transaction");
+            if current.chunks.len() == current.chunk_count as usize
+                && let Some(completed) = pending.take()
+            {
                 *selection = completed.selection;
                 *view_mode = completed.view_mode;
                 commands.push(PagedRecoveryCommand::Replace {
@@ -339,11 +352,72 @@ fn consume_edit(
             }
             Ok(true)
         }
+        EditRecord::BatchReplaceItem {
+            transaction,
+            edit_index,
+            edit_count,
+            start,
+            end,
+            text,
+            selection: next_selection,
+            view_mode: next_view_mode,
+        } => {
+            *max_transaction = (*max_transaction).max(transaction);
+            if pending.is_some() {
+                return Ok(false);
+            }
+            if edit_count > MAX_RECOVERY_BATCH_EDITS {
+                return Err(PagedDocumentError::Recovery(
+                    "recovery batch exceeds the edit limit".to_owned(),
+                ));
+            }
+            if start > end || edit_count == 0 || edit_index >= edit_count {
+                return Ok(false);
+            }
+            if edit_index == 0 {
+                if pending_batch.is_some() {
+                    return Ok(false);
+                }
+                let mut edits = Vec::new();
+                edits.try_reserve_exact(edit_count as usize).map_err(|_| {
+                    PagedDocumentError::Recovery(
+                        "recovery batch edit allocation failed".to_owned(),
+                    )
+                })?;
+                *pending_batch = Some(PendingBatchReplace {
+                    transaction,
+                    edit_count,
+                    edits,
+                    selection: next_selection.map(Into::into),
+                    view_mode: next_view_mode,
+                });
+            }
+            let Some(current) = pending_batch.as_mut() else {
+                return Ok(false);
+            };
+            if current.transaction != transaction
+                || current.edit_count != edit_count
+                || edit_index as usize != current.edits.len()
+            {
+                return Ok(false);
+            }
+            current.edits.push((start..end, std::sync::Arc::from(text)));
+            if current.edits.len() == current.edit_count as usize
+                && let Some(completed) = pending_batch.take()
+            {
+                *selection = completed.selection;
+                *view_mode = completed.view_mode;
+                commands.push(PagedRecoveryCommand::ReplaceBatch {
+                    edits: completed.edits,
+                });
+            }
+            Ok(true)
+        }
         EditRecord::Undo {
             selection: next_selection,
             view_mode: next_view_mode,
         } => {
-            if pending.is_some() {
+            if pending.is_some() || pending_batch.is_some() {
                 return Ok(false);
             }
             *selection = next_selection.map(Into::into);
@@ -355,7 +429,7 @@ fn consume_edit(
             selection: next_selection,
             view_mode: next_view_mode,
         } => {
-            if pending.is_some() {
+            if pending.is_some() || pending_batch.is_some() {
                 return Ok(false);
             }
             *selection = next_selection.map(Into::into);

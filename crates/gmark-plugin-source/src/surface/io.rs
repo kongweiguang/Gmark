@@ -223,20 +223,42 @@ impl SourceSurfaceView {
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.invalidate_row_cache();
 
-        if self.recovery_dir.is_some()
-            && let Err(error) = self.document.recovery_state().checkpoint_and_flush(
+        if let Some(recovery_dir) = self.recovery_dir.clone() {
+            // Paged `checkpoint` 会删除旧 `.large-journal`，首次保存后必须按新落盘基线重建替换日志。
+            let replacement = (self.is_paged()
+                && self.document.recovery_state().journal_path().is_some())
+            .then(|| self.create_replacement_recovery_journal(&recovery_dir, target_path, &snapshot, "save", cx))
+            .flatten();
+            if let Err(error) = self.document.recovery_state().checkpoint_and_flush(
                 snapshot.revision,
                 snapshot,
-                None,
+                replacement,
                 Some(Duration::from_millis(250)),
-            )
-        {
-            eprintln!("gmark-plugin-source: failed to checkpoint recovery after save: {error}");
-            self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
+            ) {
+                eprintln!("gmark-plugin-source: failed to checkpoint recovery after save: {error}");
+                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
+            }
         }
         cx.emit(SourceSurfaceEvent::Saved(target_path.to_path_buf()));
         cx.notify();
         Ok(())
+    }
+
+    /// 创建基于最新磁盘基线的替换恢复日志，供保存/重载 checkpoint 后无缝衔接后续崩溃恢复。
+    fn create_replacement_recovery_journal(
+        &mut self,
+        recovery_dir: &Path,
+        target_path: &Path,
+        snapshot: &gmark_document_runtime::DocumentSaveSnapshot,
+        reason: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<SourceRecoveryJournal> {
+        SourceRecoveryJournal::create_from_snapshot(recovery_dir, Some(target_path), snapshot)
+            .map_err(|error| {
+                eprintln!("gmark-plugin-source: failed to recreate recovery journal on {reason}: {error}");
+                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error.to_string()));
+            })
+            .ok()
     }
 
     /// Reverts the temporary pre-save format edit when snapshot acquisition or disk I/O fails.
@@ -422,26 +444,11 @@ impl SourceSurfaceView {
         self.prune_row_lines_except_ime(cx);
         let _ = self.ensure_row_line(0, cx);
 
-        if let Some(recovery_dir) = self.recovery_dir.as_deref()
+        if let Some(recovery_dir) = self.recovery_dir.clone()
             && let Ok(snapshot) = self.document.save_snapshot()
         {
-            let replacement = match SourceRecoveryJournal::create_from_snapshot(
-                recovery_dir,
-                Some(&path),
-                &snapshot,
-            ) {
-                Ok(journal) => Some(journal),
-                Err(error) => {
-                    eprintln!(
-                        "gmark-plugin-source: failed to create replacement recovery journal on reload: {error}"
-                    );
-                    self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(
-                        cx,
-                        &error.to_string(),
-                    ));
-                    None
-                }
-            };
+            let replacement =
+                self.create_replacement_recovery_journal(&recovery_dir, &path, &snapshot, "reload", cx);
             if let Err(error) =
                 self.document
                     .recovery_state()

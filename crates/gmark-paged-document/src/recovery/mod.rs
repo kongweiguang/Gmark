@@ -21,6 +21,7 @@ pub use replay::{
 
 pub(super) const RECOVERY_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const MAX_RECOVERY_CHUNKS_PER_REPLACE: u32 = 4_096;
+pub(super) const MAX_RECOVERY_BATCH_EDITS: u32 = 1_000_000;
 pub(super) const SAMPLE_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +48,9 @@ pub enum PagedRecoveryCommand {
         range: Range<u64>,
         chunks: Vec<String>,
         typing_group: Option<TypingGroupId>,
+    },
+    ReplaceBatch {
+        edits: Vec<(Range<u64>, std::sync::Arc<str>)>,
     },
     Undo,
     Redo,

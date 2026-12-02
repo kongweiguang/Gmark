@@ -11,7 +11,10 @@ use super::frame::{
     append_frames, atomic_write, encode_json_record, monotonic_timestamp, sampled_hash, utf8_chunks,
 };
 use super::records::{BaseRecord, EditRecord, RecoveryEncoding};
-use super::{MAX_RECOVERY_CHUNKS_PER_REPLACE, PagedRecoveryJournal, PagedRecoverySelection};
+use super::{
+    MAX_RECOVERY_BATCH_EDITS, MAX_RECOVERY_CHUNKS_PER_REPLACE, PagedRecoveryJournal,
+    PagedRecoverySelection, RECOVERY_CHUNK_BYTES,
+};
 use crate::{FileSource, PagedDocumentError};
 
 static NEXT_JOURNAL_ID: AtomicU64 = AtomicU64::new(1);
@@ -123,6 +126,55 @@ impl PagedRecoveryJournal {
         append_frames(&self.path, &frames)
     }
 
+    /// 将同一事务下的多段不相交编辑打包为共享 `transaction` ID 的原子批次帧，
+    /// 使崩溃重放后既保持原始字节坐标 100% 一致，又维持单步 Undo 语义。
+    pub fn record_replace_batch(
+        &mut self,
+        edits: &[gmark_document_core::SourceEdit],
+        selection: Option<PagedRecoverySelection>,
+        view_mode: &str,
+    ) -> Result<(), PagedDocumentError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let edit_count = u32::try_from(edits.len())
+            .map_err(|_| PagedDocumentError::Recovery("too many recovery batch edits".to_owned()))?;
+        if edit_count > MAX_RECOVERY_BATCH_EDITS {
+            return Err(PagedDocumentError::Recovery(
+                "recovery batch exceeds the edit limit".to_owned(),
+            ));
+        }
+        let transaction = self.next_transaction;
+        self.next_transaction = self.next_transaction.wrapping_add(1).max(1);
+        let mut frames = Vec::with_capacity(edits.len());
+        for (edit_index, edit) in edits.iter().enumerate() {
+            if edit.range.start > edit.range.end {
+                return Err(PagedDocumentError::InvalidRange {
+                    start: edit.range.start,
+                    end: edit.range.end,
+                    len: edit.range.end,
+                });
+            }
+            if edit.replacement.len() > RECOVERY_CHUNK_BYTES {
+                return Err(PagedDocumentError::Recovery(
+                    "recovery batch edit replacement exceeds chunk size".to_owned(),
+                ));
+            }
+            let record = EditRecord::BatchReplaceItem {
+                transaction,
+                edit_index: edit_index as u32,
+                edit_count,
+                start: edit.range.start,
+                end: edit.range.end,
+                text: edit.replacement.to_string(),
+                selection: selection.map(Into::into),
+                view_mode: view_mode.to_owned(),
+            };
+            frames.push(encode_json_record(RecordKind::Edit, &record)?);
+        }
+        append_frames(&self.path, &frames)
+    }
+
     pub fn record_undo(
         &self,
         selection: Option<PagedRecoverySelection>,
@@ -187,10 +239,13 @@ impl gmark_document_core::RecoveryBackend for PagedRecoveryJournal {
                 });
             }
         };
-        if transaction.edits.len() != 1 {
-            return Err(gmark_document_core::PersistenceError::Recovery(
-                "Paged recovery requires one source edit per transaction".into(),
-            ));
+        if transaction.edits.is_empty() {
+            return Ok(());
+        }
+        if transaction.edits.len() > 1 {
+            return self
+                .record_replace_batch(&transaction.edits, record.selection, view)
+                .map_err(|error| gmark_document_core::PersistenceError::Recovery(error.to_string()));
         }
         let edit = &transaction.edits[0];
         match typing_group {
