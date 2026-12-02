@@ -11,21 +11,21 @@
     "heading_line_height": 1.24,
     "code_size": 13.5,
     "h1": {
-      "size": 26.0,
+      "size": 22.0,
       "weight": "bold",
       "margin_top": 14.0,
       "margin_bottom": 6.0,
-      "bottom_border": true
+      "bottom_border": false
     },
     "h2": {
-      "size": 21.0,
+      "size": 19.0,
       "weight": "bold",
       "margin_top": 12.0,
       "margin_bottom": 6.0,
-      "bottom_border": true
+      "bottom_border": false
     },
     "h3": {
-      "size": 17.5,
+      "size": 17.0,
       "weight": "semibold",
       "margin_top": 10.0,
       "margin_bottom": 4.0,
