@@ -7,14 +7,15 @@ use std::{path::Path, sync::Arc};
 use gmark_config::DEFAULT_MARKDOWN_STYLE_ID;
 
 use super::{
-    ThemeAppearance, ThemeManager, ThemePalette, ThemePreference, appearance_suffix, build_theme,
-    parse_builtin_concrete_id, resolved_theme_id,
+    ThemeAppearance, ThemeManager, ThemePalette, ThemePreference, build_theme,
+    parse_builtin_concrete_id, resolve_theme_appearance, resolved_theme_id,
 };
 use crate::theme::{
-    MarkdownStylePack, MarkdownStyleSummary, PackError, PackLoadDiagnostic, Theme, ThemePack,
-    ThemePackColors, ThemeSummary,
+    MarkdownStylePack, MarkdownStyleSummary, PackError, PackLoadDiagnostic, Theme, ThemeFamily,
+    ThemePack, ThemePackAppearance, ThemePackColors, ThemeSummary,
     pack_io::{remove_alternate_pack_file, write_pack_file},
 };
+use gpui::WindowAppearance;
 
 impl ThemeManager {
     /// 返回当前生效的 Markdown 样式包 ID。
@@ -33,6 +34,25 @@ impl ThemeManager {
     #[must_use]
     pub fn available_themes(&self) -> Vec<ThemeSummary> {
         self.theme_registry.summaries()
+    }
+
+    /// 列出按调色板家族合并后的主题列表（固定顺序：5 原生族 → 内置包族 → 用户族）。
+    #[must_use]
+    pub fn available_theme_families(&self) -> Vec<ThemeFamily> {
+        self.theme_registry.families()
+    }
+
+    /// 纯查询：按给定主题请求 ID、明暗模式与平台极性预解析最终生效的具体主题 ID（无副作用）。
+    #[must_use]
+    pub fn preview_resolved_theme_id(
+        &self,
+        id: &str,
+        appearance: ThemeAppearance,
+        platform: WindowAppearance,
+    ) -> Option<String> {
+        self.resolve_requested_theme_id_for_platform(id.trim(), appearance, platform)
+            .ok()
+            .map(|(resolved, _, _)| resolved)
     }
 
     /// 列出全部可用 Markdown 样式预设（内置 3 套 + 用户目录样式包）。
@@ -194,8 +214,17 @@ impl ThemeManager {
         id: &str,
         appearance: ThemeAppearance,
     ) -> Result<(String, Option<String>, ThemePreference), PackError> {
+        self.resolve_requested_theme_id_for_platform(id, appearance, self.last_platform_appearance)
+    }
+
+    fn resolve_requested_theme_id_for_platform(
+        &self,
+        id: &str,
+        appearance: ThemeAppearance,
+        platform: WindowAppearance,
+    ) -> Result<(String, Option<String>, ThemePreference), PackError> {
         if let Some(palette) = ThemePalette::parse(id) {
-            let concrete = resolved_theme_id(appearance, palette, self.last_platform_appearance);
+            let concrete = resolved_theme_id(appearance, palette, platform);
             return Ok((
                 concrete.to_owned(),
                 None,
@@ -216,14 +245,16 @@ impl ThemeManager {
                 ThemePreference::new(appearance, self.selected_preference.palette),
             ));
         }
-        let suffixed = format!(
-            "{id}-{}",
-            appearance_suffix(appearance, self.last_platform_appearance)
-        );
-        if self.theme_registry.contains(&suffixed) {
+        let target_polarity = match resolve_theme_appearance(appearance, platform) {
+            ThemeAppearance::Light => ThemePackAppearance::Light,
+            ThemeAppearance::Dark | ThemeAppearance::System => ThemePackAppearance::Dark,
+        };
+        if let Some(family) = self.theme_registry.family(id)
+            && let Some(variant) = family.resolve_variant(target_polarity)
+        {
             return Ok((
-                suffixed,
-                Some(id.to_owned()),
+                variant.id.clone(),
+                Some(family.id),
                 ThemePreference::new(appearance, self.selected_preference.palette),
             ));
         }

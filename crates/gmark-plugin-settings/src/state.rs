@@ -19,8 +19,9 @@ use gmark_application::settings::{
 use gmark_config::AppPreferences;
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gmark_ui::{
+    actions::ShortcutPlatform,
     text::{TextInput, TextInputEvent, TextInputOptions},
-    theme::{ThemeManager, ThemePackRegistry, ThemeSummary},
+    theme::{ThemeFamily, ThemeManager, ThemePackRegistry, ThemeSummary},
 };
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, SharedString, Subscription,
@@ -43,6 +44,7 @@ pub struct SettingsView {
     pub(crate) preferences: AppPreferences,
     pub(crate) hooks: SettingsHostHooks,
     pub(crate) active_section: SettingsSection,
+    pub(crate) shortcut_platform: ShortcutPlatform,
     pub(crate) search_input: Entity<TextInput>,
     pub(crate) search_query: String,
     pub(crate) font_family_input: Entity<TextInput>,
@@ -184,6 +186,7 @@ impl SettingsView {
             preferences: initial_preferences,
             hooks,
             active_section: SettingsSection::General,
+            shortcut_platform: ShortcutPlatform::current(),
             search_input,
             search_query: String::new(),
             font_family_input,
@@ -202,57 +205,36 @@ impl SettingsView {
         }
     }
 
-    #[must_use]
-    pub const fn item_id(&self) -> PaneItemId {
-        self.item_id
-    }
-
-    #[must_use]
-    pub fn preferences(&self) -> &AppPreferences {
-        &self.preferences
-    }
-
-    #[must_use]
-    pub const fn active_section(&self) -> SettingsSection {
-        self.active_section
-    }
-
-    #[must_use]
-    pub fn search_query(&self) -> &str {
-        &self.search_query
-    }
-
-    #[must_use]
-    pub fn edit_generation(&self) -> u64 {
-        self.autosave.edit_generation()
-    }
-
-    #[must_use]
-    pub fn saved_generation(&self) -> u64 {
-        self.autosave.saved_generation()
-    }
-
-    #[must_use]
-    pub fn save_error(&self) -> Option<&str> {
-        self.save_error.as_deref()
-    }
-
-    #[must_use]
-    pub const fn is_reset_confirmation_pending(&self) -> bool {
-        self.confirm_reset_pending
-    }
-
+    #[must_use] pub const fn item_id(&self) -> PaneItemId { self.item_id }
+    #[must_use] pub fn preferences(&self) -> &AppPreferences { &self.preferences }
+    #[must_use] pub const fn active_section(&self) -> SettingsSection { self.active_section }
+    #[must_use] pub fn search_query(&self) -> &str { &self.search_query }
+    #[must_use] pub fn edit_generation(&self) -> u64 { self.autosave.edit_generation() }
+    #[must_use] pub fn saved_generation(&self) -> u64 { self.autosave.saved_generation() }
+    #[must_use] pub fn save_error(&self) -> Option<&str> { self.save_error.as_deref() }
+    #[must_use] pub const fn is_reset_confirmation_pending(&self) -> bool { self.confirm_reset_pending }
     /// 返回自视图创建以来触发磁盘主题色板同步的次数（供性能回归测试验证非主题变更零扫盘）。
-    #[must_use]
-    pub const fn swatch_disk_sync_count(&self) -> usize {
-        self.swatch_disk_sync_count
-    }
+    #[must_use] pub const fn swatch_disk_sync_count(&self) -> usize { self.swatch_disk_sync_count }
 
     /// 切换左侧激活分区并取消未确认的重置提示。
     pub fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active_section = section;
         self.confirm_reset_pending = false;
         cx.notify();
+    }
+
+    /// 返回当前快捷键速查表预览的目标平台（默认为本机平台）。
+    #[must_use]
+    pub const fn shortcut_platform(&self) -> ShortcutPlatform {
+        self.shortcut_platform
+    }
+
+    /// 切换快捷键速查表的目标平台展示并即时刷新界面与搜索匹配。
+    pub fn set_shortcut_platform(&mut self, platform: ShortcutPlatform, cx: &mut Context<Self>) {
+        if self.shortcut_platform != platform {
+            self.shortcut_platform = platform;
+            cx.notify();
+        }
     }
 
     /// 聚焦顶部实时搜索输入框（响应 `Ctrl+F` 或外部快捷定位）。
@@ -305,6 +287,7 @@ impl SettingsView {
             &themes,
             &self.hooks.plugins,
             &self.preferences.keybindings,
+            self.shortcut_platform,
             &i18n,
         )
     }
@@ -315,6 +298,14 @@ impl SettingsView {
         cx.try_global::<ThemeManager>()
             .map(ThemeManager::available_themes)
             .unwrap_or_else(|| self.swatch_registry.summaries())
+    }
+
+    /// 获取按调色板家族合并后的可用主题列表（5 原生族 → 内置包族 → 用户族）。
+    #[must_use]
+    pub fn available_theme_families(&self, cx: &App) -> Vec<ThemeFamily> {
+        cx.try_global::<ThemeManager>()
+            .map(ThemeManager::available_theme_families)
+            .unwrap_or_else(|| self.swatch_registry.families())
     }
 
     /// 唯一偏好变更入口：立即同步运行态，递增 `edit_generation`，启动防抖单飞 CAS 自动落盘。

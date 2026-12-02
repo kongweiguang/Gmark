@@ -9,13 +9,13 @@ use gmark_config::{AccessibilityOverride, ThemeAppearance};
 use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
     controls::{Button, ButtonSize, ButtonVariant},
-    theme::{Theme, ThemeManager, workbench::ResolvedVisualPreferences},
+    theme::{Theme, ThemeManager, ThemePackAppearance, workbench::ResolvedVisualPreferences},
 };
 use gpui::*;
 
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
-use crate::sections::theme_card::render_theme_swatch_card;
+use crate::sections::theme_card::{ThemeCardRenderCtx, render_theme_swatch_card};
 use crate::state::SettingsView;
 use crate::ui::{
     SegmentedOption, segmented_selector, settings_block, settings_row, settings_section_heading,
@@ -249,12 +249,27 @@ pub(crate) fn render(
         blocks.push(diag_box.into_any_element());
     }
 
-    // 3. 2 列主题色板网格（直接挂在分组标题下，零卡片套卡片）
+    // 3. 2 列主题家族色板网格（按家族合并渲染，色板随生效明暗极性自动切换）
     let active_theme_id = cx
         .try_global::<ThemeManager>()
         .map(|m| m.current_theme_id().to_owned())
         .unwrap_or_else(|| view.preferences.effective_theme_id());
-    let themes = view.available_themes(cx);
+    let resolved_appearance = cx
+        .try_global::<ThemeManager>()
+        .map(ThemeManager::resolved_appearance)
+        .unwrap_or_else(|| match view.preferences.theme_appearance {
+            ThemeAppearance::Light => ThemePackAppearance::Light,
+            ThemeAppearance::Dark => ThemePackAppearance::Dark,
+            ThemeAppearance::System => match cx.window_appearance() {
+                WindowAppearance::Light | WindowAppearance::VibrantLight => {
+                    ThemePackAppearance::Light
+                }
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => {
+                    ThemePackAppearance::Dark
+                }
+            },
+        });
+    let families = view.available_theme_families(cx);
     let gallery_matches = matches_query(
         query,
         &[
@@ -263,16 +278,20 @@ pub(crate) fn render(
             "theme palette import export reload 主题 色板 导入 导出 重新加载",
         ],
     );
-    let filtered_themes: Vec<_> = if query.is_empty() || gallery_matches {
-        themes
+    let filtered_families: Vec<_> = if query.is_empty() || gallery_matches {
+        families
     } else {
-        themes
+        families
             .into_iter()
-            .filter(|t| matches_query(query, &[&t.id, &t.name]))
+            .filter(|fam| {
+                let light_id = fam.light.as_ref().map_or("", |s| s.id.as_str());
+                let dark_id = fam.dark.as_ref().map_or("", |s| s.id.as_str());
+                matches_query(query, &[&fam.id, &fam.name, light_id, dark_id])
+            })
             .collect()
     };
 
-    if !filtered_themes.is_empty() || gallery_matches {
+    if !filtered_families.is_empty() || gallery_matches {
         let mut grid = div()
             .id("settings-theme-grid")
             .debug_selector(|| "settings-theme-grid".to_owned())
@@ -281,15 +300,18 @@ pub(crate) fn render(
             .grid_cols(2)
             .gap(px(10.0));
 
-        for summary in filtered_themes {
-            let is_active = summary.id == active_theme_id;
+        for family in filtered_families {
+            let is_active = family.contains_theme_id(&active_theme_id);
             grid = grid.child(render_theme_swatch_card(
                 view,
-                summary,
-                is_active,
-                theme,
-                visual_prefs,
-                i18n,
+                family,
+                ThemeCardRenderCtx {
+                    resolved_appearance,
+                    is_active,
+                    theme,
+                    visual_prefs,
+                    i18n,
+                },
                 cx,
             ));
         }

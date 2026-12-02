@@ -3,7 +3,10 @@
 use super::*;
 use std::{path::PathBuf, sync::Arc};
 
-use gmark_config::{AppDirs, DEFAULT_MARKDOWN_STYLE_ID, read_app_preferences};
+use gmark_config::{
+    AppDirs, DEFAULT_MARKDOWN_STYLE_ID, normalize_editor_content_width,
+    normalize_editor_font_size, normalize_editor_line_height_percent, read_app_preferences,
+};
 use gpui::{App, Global, WindowAppearance};
 
 #[path = "catalog_packs.rs"]
@@ -34,13 +37,6 @@ fn resolve_theme_appearance(
             WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeAppearance::Dark,
         },
         fixed => fixed,
-    }
-}
-
-fn appearance_suffix(appearance: ThemeAppearance, platform: WindowAppearance) -> &'static str {
-    match resolve_theme_appearance(appearance, platform) {
-        ThemeAppearance::Light => "light",
-        ThemeAppearance::Dark | ThemeAppearance::System => "dark",
     }
 }
 
@@ -156,6 +152,7 @@ pub struct ThemeManager {
     last_platform_appearance: WindowAppearance,
     editor_typography_override: Option<(u8, u16)>,
     editor_content_width_override: Option<u16>,
+    editor_content_width_unlimited_override: Option<bool>,
     themes_dir: Option<PathBuf>,
     styles_dir: Option<PathBuf>,
     theme_registry: ThemePackRegistry,
@@ -175,6 +172,7 @@ impl Default for ThemeManager {
             last_platform_appearance: WindowAppearance::Dark,
             editor_typography_override: None,
             editor_content_width_override: None,
+            editor_content_width_unlimited_override: None,
             themes_dir: None,
             styles_dir: None,
             theme_registry: ThemePackRegistry::with_builtins(),
@@ -272,6 +270,18 @@ impl ThemeManager {
         self.selected_preference.palette
     }
 
+    /// 返回当前生效的明暗极性（将 `System` 解析为具体 `Light` 或 `Dark`）。
+    #[must_use]
+    pub fn resolved_appearance(&self) -> ThemePackAppearance {
+        match resolve_theme_appearance(
+            self.selected_preference.appearance,
+            self.last_platform_appearance,
+        ) {
+            ThemeAppearance::Light => ThemePackAppearance::Light,
+            ThemeAppearance::Dark | ThemeAppearance::System => ThemePackAppearance::Dark,
+        }
+    }
+
     pub fn set_editor_typography(&mut self, font_size: u8, line_height_percent: u16) {
         self.editor_typography_override = Some((font_size, line_height_percent));
         let mut theme = (*self.current).clone();
@@ -280,11 +290,19 @@ impl ThemeManager {
     }
 
     pub fn set_editor_content_width(&mut self, content_width: u16) {
-        self.editor_content_width_override = Some(content_width);
+        let normalized = normalize_editor_content_width(content_width);
+        self.editor_content_width_override = Some(normalized);
         let mut theme = (*self.current).clone();
-        let width = f32::from(content_width.clamp(680, 1600));
+        let width = f32::from(normalized);
         theme.dimensions.centered_max_width = width;
         theme.markdown_style.layout.content_max_width = width;
+        self.current = Arc::new(theme);
+    }
+
+    pub fn set_editor_content_width_unlimited(&mut self, unlimited: bool) {
+        self.editor_content_width_unlimited_override = Some(unlimited);
+        let mut theme = (*self.current).clone();
+        theme.dimensions.content_width_unlimited = unlimited;
         self.current = Arc::new(theme);
     }
 
@@ -353,16 +371,19 @@ impl ThemeManager {
             apply_typography_override(theme, font_size, line_height_percent);
         }
         if let Some(content_width) = self.editor_content_width_override {
-            let width = f32::from(content_width.clamp(680, 1600));
+            let width = f32::from(normalize_editor_content_width(content_width));
             theme.dimensions.centered_max_width = width;
             theme.markdown_style.layout.content_max_width = width;
+        }
+        if let Some(unlimited) = self.editor_content_width_unlimited_override {
+            theme.dimensions.content_width_unlimited = unlimited;
         }
     }
 }
 
 fn apply_typography_override(theme: &mut Theme, font_size: u8, line_height_percent: u16) {
-    let font_size = f32::from(font_size.clamp(12, 24));
-    let line_height = f32::from(line_height_percent.clamp(120, 200)) / 100.0;
+    let font_size = f32::from(normalize_editor_font_size(font_size));
+    let line_height = f32::from(normalize_editor_line_height_percent(line_height_percent)) / 100.0;
     let scale = font_size / theme.typography.text_size.max(1.0);
     theme.typography.text_size = font_size;
     theme.typography.text_line_height = line_height;

@@ -24,6 +24,7 @@ pub use super::pack_colors::{
     ChromeColorsPatch, EditorColorsPatch, MarkdownColorsPatch, MediaColorsPatch,
     SyntaxColorsPatch, WorkbenchColorsPatch,
 };
+pub use super::pack_families::ThemeFamily;
 pub use super::pack_io::{MAX_PACK_BYTES, PackError as ThemePackError, PackFormat as ThemePackFormat};
 
 const BUILTIN_THEME_NORD_DARK_JSON: &str = include_str!("../../assets/themes/nord-dark.json");
@@ -73,6 +74,8 @@ pub struct ThemePack {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
     pub appearance: ThemePackAppearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +99,7 @@ impl ThemePack {
             schema_version: PACK_SCHEMA_VERSION,
             id: id.into(),
             name: name.into(),
+            family: None,
             author,
             appearance: ThemePackAppearance::from_theme(theme),
             extends: None,
@@ -141,6 +145,9 @@ impl ThemePack {
             });
         }
         validate_pack_id(&self.id)?;
+        if let Some(ref family) = self.family {
+            validate_pack_id(family)?;
+        }
         if let Some(ref extends) = self.extends {
             validate_pack_id(extends)?;
         }
@@ -212,66 +219,16 @@ impl ThemePackRegistry {
 
     fn insert_builtin_entries(&mut self) {
         let natives: [BuiltinNativeSpec; 10] = [
-            (
-                "paper-dark",
-                "Paper Dark",
-                ThemePackAppearance::Dark,
-                Theme::paper_dark,
-            ),
-            (
-                "paper-light",
-                "Paper Light",
-                ThemePackAppearance::Light,
-                Theme::paper_light,
-            ),
-            (
-                "xcode-dark",
-                "Xcode Dark",
-                ThemePackAppearance::Dark,
-                Theme::xcode_dark,
-            ),
-            (
-                "xcode-light",
-                "Xcode Light",
-                ThemePackAppearance::Light,
-                Theme::xcode_light,
-            ),
-            (
-                "fleet-dark",
-                "Fleet Dark",
-                ThemePackAppearance::Dark,
-                Theme::fleet_dark,
-            ),
-            (
-                "fleet-light",
-                "Fleet Light",
-                ThemePackAppearance::Light,
-                Theme::fleet_light,
-            ),
-            (
-                "obsidian-dark",
-                "Obsidian Dark",
-                ThemePackAppearance::Dark,
-                Theme::obsidian_dark,
-            ),
-            (
-                "obsidian-light",
-                "Obsidian Light",
-                ThemePackAppearance::Light,
-                Theme::obsidian_light,
-            ),
-            (
-                "claude-dark",
-                "Claude Dark",
-                ThemePackAppearance::Dark,
-                Theme::claude_dark,
-            ),
-            (
-                "claude-light",
-                "Claude Light",
-                ThemePackAppearance::Light,
-                Theme::claude_light,
-            ),
+            ("paper-dark", "Paper Dark", ThemePackAppearance::Dark, Theme::paper_dark),
+            ("paper-light", "Paper Light", ThemePackAppearance::Light, Theme::paper_light),
+            ("xcode-dark", "Xcode Dark", ThemePackAppearance::Dark, Theme::xcode_dark),
+            ("xcode-light", "Xcode Light", ThemePackAppearance::Light, Theme::xcode_light),
+            ("fleet-dark", "Fleet Dark", ThemePackAppearance::Dark, Theme::fleet_dark),
+            ("fleet-light", "Fleet Light", ThemePackAppearance::Light, Theme::fleet_light),
+            ("obsidian-dark", "Obsidian Dark", ThemePackAppearance::Dark, Theme::obsidian_dark),
+            ("obsidian-light", "Obsidian Light", ThemePackAppearance::Light, Theme::obsidian_light),
+            ("claude-dark", "Claude Dark", ThemePackAppearance::Dark, Theme::claude_dark),
+            ("claude-light", "Claude Light", ThemePackAppearance::Light, Theme::claude_light),
         ];
         for (id, name, appearance, builder) in natives {
             self.entries.insert(
@@ -467,6 +424,27 @@ impl ThemePackRegistry {
             .values()
             .map(|entry| entry.summary.clone())
             .collect()
+    }
+
+    /// 返回按固定顺序聚合后的主题家族清单（5 原生族 → 内置包族 → 用户族）。
+    #[must_use]
+    pub fn families(&self) -> Vec<ThemeFamily> {
+        super::pack_families::group_theme_families(self.entries.values().map(|entry| {
+            let explicit_family = match &entry.source {
+                ThemeSource::BuiltinNative(_) => None,
+                ThemeSource::Pack(pack) => pack.family.as_deref(),
+            };
+            (&entry.summary, explicit_family)
+        }))
+    }
+
+    /// 按家族 ID（或任一属于该家族的具体变体 ID）查找对应 `ThemeFamily`。
+    #[must_use]
+    pub fn family(&self, id: &str) -> Option<ThemeFamily> {
+        let normalized = id.trim();
+        self.families()
+            .into_iter()
+            .find(|family| family.contains_theme_id(normalized))
     }
 
     /// 按 ID 查询摘要信息。

@@ -12,7 +12,7 @@ use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
     i18n::I18nManager,
     theme::{
-        MarkdownStyleSummary, ThemeManager, ThemePackAppearance, ThemeSummary,
+        MarkdownStyleSummary, ThemeFamily, ThemeManager, ThemePackAppearance, ThemeSummary,
         sync_current_gpui_kit_theme,
     },
 };
@@ -57,6 +57,23 @@ pub(crate) fn capture_theme_catalog_signature(cx: &App) -> ThemeCatalogSignature
 }
 
 impl SettingsView {
+    /// 选择主题家族：原生 5 族写入 `theme_palette` 并清空 `custom_theme_id`，包/用户族写入家族 ID；
+    /// 绝不改写 `prefs.theme_appearance`，确保明暗模式独立生效。
+    pub fn select_theme_family(&mut self, family: &ThemeFamily, cx: &mut Context<Self>) {
+        let family_id = family.id.clone();
+        self.mutate_preferences(
+            |prefs| {
+                if let Some(palette) = ThemePalette::parse(&family_id) {
+                    prefs.theme_palette = palette;
+                    prefs.custom_theme_id = None;
+                } else {
+                    prefs.custom_theme_id = Some(family_id);
+                }
+            },
+            cx,
+        );
+    }
+
     /// 选择任意主题（内置调色板或外置主题包 ID）并立即刷新全窗与自动落盘。
     pub fn select_theme_id(&mut self, summary: &ThemeSummary, cx: &mut Context<Self>) {
         let id = summary.id.clone();
