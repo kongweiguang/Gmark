@@ -219,10 +219,11 @@ impl SourceSurfaceView {
         self.update_pointer_drag_at_position(event.position, window, cx);
     }
 
-    /// Ends both horizontal scrollbar drag and text pointer drag on `mouse_up` / `mouse_up_out`.
+    /// Ends scrollbar drags and text pointer drag on `mouse_up` / `mouse_up_out`.
     pub(super) fn end_all_pointer_drags(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.dragging_h_scrollbar {
-            self.dragging_h_scrollbar = false;
+        if self.scrollbars.dragging_h || self.scrollbars.dragging_v {
+            self.scrollbars.dragging_h = false;
+            self.scrollbars.dragging_v = false;
             cx.notify();
         }
         self.finish_pointer_drag(cx);

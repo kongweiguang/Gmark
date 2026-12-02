@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use gmark_ui::{
-    controls::{Popover, PopoverSurfaceKind, PopupMenu, PopupMenuItem},
+    controls::{Popover, PopoverSurfaceKind, PopupMenu, PopupMenuItem, ui_tooltip},
     i18n::I18nStrings,
     text::TextInput,
     theme::{SurfaceKind, Theme, ThemeManager},
@@ -17,15 +17,12 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use super::render_modals::render_modal;
+use super::status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
 use super::{OverlayStack, TransientOverlayState};
 use crate::contracts::DocumentCommand;
 use crate::i18n::current_i18n;
 
 const CHECK_ICON: &str = "icon/ui/check.svg";
-const MODE_LIVE_ICON: &str = "icon/ui/live.svg";
-const MODE_SOURCE_ICON: &str = "icon/ui/source.svg";
-const MODE_SPLIT_ICON: &str = "icon/ui/split.svg";
-const MODE_PREVIEW_ICON: &str = "icon/ui/preview.svg";
 
 type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
@@ -303,17 +300,6 @@ fn render_transient(
         .into_any_element()
 }
 
-/// 返回视图模式选择器候选项对应的 15px 矢量图标路径。
-#[must_use]
-pub fn mode_picker_icon_for_item_id(item_id: &str) -> &'static str {
-    match item_id {
-        "mode-source" => MODE_SOURCE_ICON,
-        "mode-split" => MODE_SPLIT_ICON,
-        "mode-preview" => MODE_PREVIEW_ICON,
-        _ => MODE_LIVE_ICON,
-    }
-}
-
 fn render_view_mode_picker_popover(
     picker: &super::StatusPickerOverlay,
     active_mode: Option<&str>,
@@ -347,6 +333,7 @@ fn render_view_mode_picker_popover(
         } else {
             wb.text_primary
         };
+        let disabled_tooltip = disabled.then(|| picker.tooltip_for(index).cloned()).flatten();
         let row_selector = format!("wb-status-picker-item-{index}");
         let mut row = div()
             .id(("wb-status-picker-item", index))
@@ -365,6 +352,9 @@ fn render_view_mode_picker_popover(
             })
             .when(!disabled, |this| {
                 this.cursor_pointer().hover(move |s| s.bg(wb.control_hover))
+            })
+            .when_some(disabled_tooltip, |this, tip| {
+                this.tooltip(move |_window, cx| ui_tooltip(tip.clone(), cx))
             })
             .child(svg().path(icon_path).size(px(15.0)).text_color(icon_color))
             .child(
@@ -420,78 +410,4 @@ fn render_view_mode_picker_popover(
         .justify_end()
         .child(popover)
         .into_any_element()
-}
-
-/// 判断底部状态栏弹出选择器的候选项是否对应当前激活视图模式或换行符（兼容中英文本地化模式文案）。
-pub fn is_status_picker_entry_active(
-    category: &str,
-    item_id: &str,
-    active_mode: Option<&str>,
-    active_line_ending: Option<&str>,
-    strings: &I18nStrings,
-) -> bool {
-    match category {
-        "view_mode" => {
-            let Some(mode) = active_mode else {
-                return false;
-            };
-            let trimmed = mode.trim();
-            let lower = trimmed.to_ascii_lowercase();
-            let matches_i18n = |s: &str| trimmed.eq_ignore_ascii_case(s.trim());
-            match item_id {
-                "mode-live" => {
-                    matches!(
-                        lower.as_str(),
-                        "live" | "rendered" | "table" | "json graph" | "jsonl" | "structure"
-                    ) || matches!(
-                        trimmed,
-                        "实时"
-                            | "实时编辑"
-                            | "实时预览"
-                            | "表格"
-                            | "JSON 图谱"
-                            | "json 图谱"
-                            | "结构化"
-                    ) || matches_i18n(&strings.status_bar_mode_rendered)
-                        || matches_i18n(&strings.view_mode_rendered)
-                }
-                "mode-source" => {
-                    matches!(lower.as_str(), "source" | "paged source")
-                        || matches!(trimmed, "源码" | "分页源码")
-                        || matches_i18n(&strings.status_bar_mode_source)
-                        || matches_i18n(&strings.view_mode_source)
-                }
-                "mode-split" => {
-                    matches!(lower.as_str(), "split" | "source & preview")
-                        || matches!(trimmed, "分屏" | "源码与预览")
-                        || matches_i18n(&strings.status_bar_mode_split)
-                }
-                "mode-preview" => {
-                    matches!(lower.as_str(), "preview" | "svg preview" | "image")
-                        || matches!(trimmed, "预览" | "SVG 预览" | "svg 预览" | "图片")
-                        || matches_i18n(&strings.status_bar_mode_preview)
-                }
-                "mode-structure" => {
-                    matches!(
-                        lower.as_str(),
-                        "table" | "json graph" | "jsonl" | "structure"
-                    ) || matches!(trimmed, "表格" | "JSON 图谱" | "json 图谱" | "结构化")
-                }
-                _ => false,
-            }
-        }
-        "line_ending" => {
-            let Some(eol) = active_line_ending else {
-                return false;
-            };
-            let lower = eol.trim().to_ascii_lowercase();
-            match item_id {
-                "line-ending-lf" => lower == "lf",
-                "line-ending-crlf" => lower == "crlf",
-                "line-ending-cr" => lower == "cr",
-                _ => false,
-            }
-        }
-        _ => false,
-    }
 }

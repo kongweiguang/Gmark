@@ -48,9 +48,10 @@ pub(crate) fn localize_mode_label(raw: &str, strings: &I18nStrings) -> SharedStr
         | "表格"
         | "结构视图"
         | "结构化" => SharedString::from(if zh { "实时编辑" } else { "Live" }),
-        "source" | "paged source" | "源码" | "分页源码" => {
-            SharedString::from(if zh { "源码" } else { "Source" })
+        "paged source" | "分页源码" => {
+            SharedString::from(if zh { "分页源码" } else { "Paged Source" })
         }
+        "source" | "源码" => SharedString::from(if zh { "源码" } else { "Source" }),
         "split" | "source & preview" | "分屏" | "源码与预览" => {
             SharedString::from(if zh { "分屏" } else { "Split" })
         }

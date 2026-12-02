@@ -321,6 +321,7 @@ const IMAGE_EXTS: &[Cow<'static, str>] = &[
     Cow::Borrowed("gif"),
     Cow::Borrowed("webp"),
     Cow::Borrowed("bmp"),
+    Cow::Borrowed("ico"),
 ];
 const TXT_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("txt")];
 
@@ -402,7 +403,11 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
             default_view: DocumentViewId::svg_preview(),
-            allowed_views: vec![ViewDescriptor::source(), ViewDescriptor::svg_preview()],
+            allowed_views: vec![
+                ViewDescriptor::source(),
+                ViewDescriptor::svg_preview(),
+                ViewDescriptor::split(),
+            ],
             default_capabilities: DocumentCapabilities {
                 supports_view_modes: true,
                 ..DocumentCapabilities::source_text()

@@ -5,6 +5,7 @@
 mod backend;
 mod delimited;
 mod encoding;
+mod encoding_codec;
 mod index;
 mod json;
 mod markdown_table;

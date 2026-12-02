@@ -9,12 +9,11 @@ use gmark_document_core::TextEncoding;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputOptions};
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 
-use crate::chrome::ChromeSnapshot;
 use crate::contracts::{CommandDispatchResult, DocumentCommand, NoticeLevel};
 use crate::i18n::current_i18n;
 use crate::overlay::{
     CustomModal, EncodingConversionModal, ExternalConflictModal, ModalDialogState,
-    OverlayRenderCallbacks, ResourceTitleModal, TableFragmentMergeModal, TableInsertModal,
+    ResourceTitleModal, TableFragmentMergeModal, TableInsertModal,
 };
 
 use super::Workbench;
@@ -250,12 +249,16 @@ impl Workbench {
             );
             return;
         }
+        let target_path = self.modal_encoding_target_path();
         self.close_modal_and_cleanup(window, cx);
-        let _ = self.dispatch_document_command(
+        let dispatched = self.dispatch_document_command(
             DocumentCommand::Custom("document:convert_encoding_utf8".to_owned()),
             window,
             cx,
         );
+        if !matches!(dispatched, CommandDispatchResult::Ignored) {
+            self.save_item_in_place(target_path, true, window, cx);
+        }
     }
 
     /// 非 UTF-8 编码转换弹窗：「保留原编码」。
@@ -268,7 +271,54 @@ impl Workbench {
             );
             return;
         }
+        let target_path = self.modal_encoding_target_path();
         self.close_modal_and_cleanup(window, cx);
+        let _ = self.dispatch_document_command(
+            DocumentCommand::Custom("document:keep_original_encoding".to_owned()),
+            window,
+            cx,
+        );
+        self.save_item_in_place(target_path, false, window, cx);
+    }
+
+    fn modal_encoding_target_path(&self) -> Option<PathBuf> {
+        match self.overlays.modal() {
+            Some(ModalDialogState::EncodingConversion(data))
+                if !data.target_path.as_os_str().is_empty() =>
+            {
+                Some(data.target_path.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// 非关闭流程确认编码弹窗后执行原地落盘；若文档尚未命名则转交 Save As。
+    fn save_item_in_place(
+        &mut self,
+        target_path: Option<PathBuf>,
+        convert_to_utf8: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = self.focused_item() else {
+            return;
+        };
+        let Some(path) = target_path.or_else(|| item.file_path(cx)) else {
+            let _ = self.dispatch_document_command(DocumentCommand::SaveAs, window, cx);
+            return;
+        };
+        match item.execute_save(&path, convert_to_utf8, window, cx) {
+            Ok(()) => {
+                let template = current_i18n(cx).shell.save_as_completed_template.clone();
+                let notice = template.replace("{path}", &path.display().to_string());
+                self.push_notice(NoticeLevel::Info, SharedString::from(notice), cx);
+                cx.notify();
+            }
+            Err(error) => {
+                self.push_notice(NoticeLevel::Error, SharedString::from(error.to_string()), cx);
+                cx.notify();
+            }
+        }
     }
 
     /// 拖放替换确认弹窗：「替换当前标签」或「在新标签打开」。
@@ -368,88 +418,6 @@ impl Workbench {
         self.modal_aux.clear();
         let _ = self.overlays.close_modal(window, cx);
         cx.notify();
-    }
-
-    pub(super) fn build_overlay_callbacks(
-        &self,
-        snapshot: &ChromeSnapshot,
-        cx: &Context<Self>,
-    ) -> OverlayRenderCallbacks {
-        let weak = cx.entity().downgrade();
-        let make = |f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| {
-            let entity = weak.clone();
-            Some(Box::new(move |window: &mut Window, cx: &mut App| {
-                let _ = entity.update(cx, |this, cx| f(this, window, cx));
-            }) as Box<dyn Fn(&mut Window, &mut App) + 'static>)
-        };
-
-        let weak_dismiss_transient = weak.clone();
-        let weak_command = weak.clone();
-        let weak_table_adj = weak.clone();
-        let weak_drop_replace = weak.clone();
-        let weak_drop_new = weak.clone();
-        let weak_zoom = weak.clone();
-
-        OverlayRenderCallbacks {
-            on_unsaved_save: make(|this, window, cx| {
-                let _ = this.confirm_close_save(window, cx);
-            }),
-            on_unsaved_discard: make(|this, window, cx| {
-                let _ = this.confirm_close_discard(window, cx);
-            }),
-            on_dismiss_modal: make(Workbench::cancel_close_workflow),
-            on_dismiss_transient: Some(Box::new(move |window, cx| {
-                let _ = weak_dismiss_transient.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window, cx);
-                    cx.notify();
-                });
-            })),
-            on_execute_command: Some(Box::new(move |command, window, cx| {
-                let _ = weak_command.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window, cx);
-                    let _ = this.dispatch_document_command(command, window, cx);
-                });
-            })),
-            on_external_conflict_reload: make(Workbench::handle_external_conflict_reload),
-            on_external_conflict_overwrite: make(Workbench::handle_external_conflict_overwrite),
-            on_external_conflict_save_as: make(Workbench::handle_external_conflict_save_as),
-            on_encoding_convert_utf8: make(Workbench::handle_encoding_convert_utf8),
-            on_encoding_keep_original: make(Workbench::handle_encoding_keep_original),
-            on_drop_replace_tab: Some(Box::new(move |window, cx| {
-                let _ = weak_drop_replace.update(cx, |this, cx| {
-                    this.handle_drop_replace_choice(true, window, cx);
-                });
-            })),
-            on_drop_open_new_tab: Some(Box::new(move |window, cx| {
-                let _ = weak_drop_new.update(cx, |this, cx| {
-                    this.handle_drop_replace_choice(false, window, cx);
-                });
-            })),
-            on_table_insert_adjust: Some(Box::new(move |dr, dc, _window, cx| {
-                let _ = weak_table_adj.update(cx, |this, cx| {
-                    this.adjust_table_insert_dimensions(dr, dc, cx);
-                });
-            })),
-            on_table_insert_confirm: make(Workbench::confirm_table_insert),
-            on_table_fragment_merge_confirm: make(Workbench::confirm_table_fragment_merge),
-            on_resource_title_confirm: make(Workbench::confirm_resource_title),
-            resource_title_input: self.modal_aux.resource_title_input.clone(),
-            diagram_zoom: self.modal_aux.diagram_zoom,
-            diagram_svg_path: self.modal_aux.diagram_svg_path.clone(),
-            on_diagram_zoom: Some(Box::new(move |action, _window, cx| {
-                let _ = weak_zoom.update(cx, |this, cx| {
-                    this.adjust_diagram_zoom(action, cx);
-                });
-            })),
-            on_diagram_save_svg: make(Workbench::save_diagram_svg),
-            on_export_cancel: make(Workbench::cancel_active_export),
-            active_status_mode: snapshot
-                .active_mode
-                .map(|mode| SharedString::from(mode.as_str()))
-                .or_else(|| snapshot.status_bar.mode_label.clone()),
-            active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
-            status_picker_selected: self.modal_aux.status_picker_selected,
-        }
     }
 }
 

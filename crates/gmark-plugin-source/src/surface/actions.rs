@@ -288,6 +288,11 @@ impl SourceSurfaceView {
             let _ = self.document.set_selection(sel);
         }
         self.scroll_to_real_line(clamped_line, ScrollStrategy::Center);
+        self.ensure_horizontal_column_visible(
+            clamped_line,
+            self.source_window_start.saturating_add(clamped_local as u64),
+            cx,
+        );
         if let Some(entity) = self.ensure_row_line(clamped_line, cx) {
             self.suppress_line_edit_sync = true;
             entity.update(cx, |source_line, cx| {
@@ -384,6 +389,12 @@ impl SourceSurfaceView {
                     let end = row_win.content_range.start.saturating_add(range.end as u64);
                     let sel = SourceSelection::from_range(start..end, *reversed);
                     let _ = self.document.set_selection(sel);
+                    let head_local = if *reversed { range.start } else { range.end };
+                    self.ensure_horizontal_column_visible(
+                        line,
+                        self.source_window_start.saturating_add(head_local as u64),
+                        cx,
+                    );
                     cx.emit(SourceSurfaceEvent::SelectionChanged(sel));
                 }
                 cx.notify();

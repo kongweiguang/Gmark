@@ -70,6 +70,44 @@ fn language_aliases_and_extensions_keep_legacy_compatibility() {
 }
 
 #[test]
+fn detects_common_build_shell_and_config_filenames() {
+    for path in [
+        "Makefile",
+        "GNUmakefile",
+        "Justfile",
+        "justfile",
+        "CMakeLists.txt",
+        ".env",
+        ".env.local",
+        ".env.production",
+        ".gitignore",
+        ".dockerignore",
+        ".bashrc",
+        ".zshrc",
+        ".bash_profile",
+        ".zprofile",
+        ".profile",
+        ".zshenv",
+        "rules.mk",
+        "project.cmake",
+    ] {
+        assert_eq!(
+            detect_language(Path::new(path)),
+            SourceLanguage::Bash,
+            "expected Bash-like highlighting for {path}"
+        );
+    }
+
+    for path in [".editorconfig", "app.ini", "nginx.conf", "setup.cfg"] {
+        assert_eq!(
+            detect_language(Path::new(path)),
+            SourceLanguage::Toml,
+            "expected Toml-like highlighting for {path}"
+        );
+    }
+}
+
+#[test]
 fn byte_ranges_validate_unicode_boundaries_without_panicking() {
     let source = "A界B";
     let range = ByteRange::from_source_offsets(source, 1, 4);

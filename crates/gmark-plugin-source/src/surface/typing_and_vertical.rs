@@ -8,14 +8,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gmark_document_core::{
-    DocumentRevision, SourceAffinity, SourceEdit, SourceSelection, Transaction, TypingGroupId,
+    DocumentRevision, RecoveryAction, SourceAffinity, SourceEdit, SourceSelection, Transaction,
+    TypingGroupId,
 };
+use gmark_ui::text::{LineOperation, plan_line_operation};
 use gmark_ui::text_editing::clamp_grapheme_boundary;
 use gpui::{Context, Pixels, Window, px};
 
 use crate::i18n;
 
-use super::SourceSurfaceView;
+use super::selection::SourceTextRange;
+use super::{SourceSurfaceEvent, SourceSurfaceView};
 
 const TYPING_COALESCE_WINDOW: Duration = Duration::from_millis(600);
 
@@ -229,6 +232,170 @@ impl SourceSurfaceView {
             }
         }
         clamp_grapheme_boundary(text, best_offset, false)
+    }
+
+    /// Computes dynamic PageUp/PageDown line step from actual viewport height and row height.
+    #[must_use]
+    pub(super) fn viewport_page_step(&self) -> usize {
+        let viewport_h = f32::from(self.scroll_handle.0.borrow().base_handle.bounds().size.height);
+        if viewport_h > 1.0 && self.source_row_height.is_finite() && self.source_row_height > 0.0 {
+            (viewport_h / self.source_row_height).floor().max(1.0) as usize
+        } else {
+            24
+        }
+    }
+
+    /// Applies a single- or multi-line [`LineOperation`] (`Tab`/`Shift+Tab`/Duplicate/Delete/Move)
+    /// as one atomic undoable transaction while preserving wrapped multi-line selections.
+    pub fn apply_line_operation_on_row(
+        &mut self,
+        line: usize,
+        op: LineOperation,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_read_only() {
+            return;
+        }
+        let doc_sel = self.document.selection();
+        let doc_range = doc_sel.range();
+        let reversed = doc_sel.reversed();
+        let line_count = self.line_count().max(1);
+        let max_line = line_count.saturating_sub(1);
+
+        let (sel_first_line, sel_last_line) = if let Some(cross) = self.cross_line_selection {
+            let (start, end) = cross.ordered();
+            (start.line.min(max_line), end.line.min(max_line))
+        } else if !doc_range.is_empty() {
+            let s = self
+                .document
+                .line_for_offset(doc_range.start.min(self.document.len()))
+                .unwrap_or(line as u64) as usize;
+            let e = self
+                .document
+                .line_for_offset(doc_range.end.min(self.document.len()))
+                .unwrap_or(s as u64) as usize;
+            (s.min(max_line), e.min(max_line))
+        } else {
+            let clamped = line.min(max_line);
+            (clamped, clamped)
+        };
+
+        let block_first = match op {
+            LineOperation::MoveUp => sel_first_line.saturating_sub(1),
+            _ => sel_first_line,
+        };
+        let block_last = match op {
+            LineOperation::MoveDown => sel_last_line.saturating_add(1).min(max_line),
+            _ => sel_last_line,
+        };
+        let (Some(first_range), Some(last_range)) = (
+            self.document.line_range(block_first as u64),
+            self.document.line_range(block_last as u64),
+        ) else {
+            return;
+        };
+        let block_start = first_range.start;
+        let block_end = last_range.end;
+        if block_end.saturating_sub(block_start) > 16 * 1024 * 1024 {
+            return;
+        }
+        let Ok(bytes) = self.document.read_range(block_start..block_end) else {
+            return;
+        };
+        let Ok(slice) = String::from_utf8(bytes) else {
+            return;
+        };
+        let local_sel = if !doc_range.is_empty()
+            && doc_range.start >= block_start
+            && doc_range.end <= block_end
+        {
+            (doc_range.start - block_start) as usize..(doc_range.end - block_start) as usize
+        } else {
+            let head = doc_sel
+                .head
+                .byte_offset
+                .clamp(block_start, block_end)
+                .saturating_sub(block_start) as usize;
+            head..head
+        };
+
+        let Some(edit) = plan_line_operation(&slice, local_sel, reversed, op) else {
+            return;
+        };
+        let doc_edit_start = block_start.saturating_add(edit.range.start as u64);
+        let doc_edit_end = block_start.saturating_add(edit.range.end as u64);
+        if !self.replace_document_range(doc_edit_start..doc_edit_end, &edit.replacement, cx) {
+            return;
+        }
+
+        let new_start = block_start
+            .saturating_add(edit.selection.start as u64)
+            .min(self.document.len());
+        let new_end = block_start
+            .saturating_add(edit.selection.end as u64)
+            .min(self.document.len());
+        let wrapped = SourceSelection::from_range(new_start..new_end, edit.reversed);
+        let _ = self.document.set_selection(wrapped);
+        let anchor_pt = self.point_for_doc_offset(wrapped.anchor.byte_offset);
+        let focus_pt = self.point_for_doc_offset(wrapped.head.byte_offset);
+        self.active_line = focus_pt.line;
+        self.selection_anchor_line = Some(anchor_pt.line);
+        let text_range = SourceTextRange::new(anchor_pt, focus_pt);
+        self.selected_lines = Some(text_range.line_span());
+        self.cross_line_selection = (anchor_pt.line != focus_pt.line).then_some(text_range);
+        if let Some(entity) = self.row_lines.get(&focus_pt.line).cloned() {
+            self.suppress_line_edit_sync = true;
+            entity.update(cx, |source_line, cx| {
+                source_line.move_to_with_preferred_x(focus_pt.byte_col, None, cx);
+            });
+            self.suppress_line_edit_sync = false;
+        }
+        self.sync_projected_selections(cx);
+        cx.emit(SourceSurfaceEvent::SelectionChanged(wrapped));
+        cx.notify();
+    }
+
+    /// Applies multiple non-overlapping ascending `SourceEdit`s in a single atomic transaction
+    /// (1 Undo step + 1 re-search), used by `replace_all` on huge Paged spans.
+    pub(super) fn apply_multi_edit_transaction(
+        &mut self,
+        edits: Vec<SourceEdit>,
+        selection_after: SourceSelection,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.explicit_read_only || self.encoding_read_only_locked || self.reloading || edits.is_empty()
+        {
+            return false;
+        }
+        let base_revision = self.document.revision();
+        let selection_before = self.document.selection();
+        let Ok(transaction_id) = self.document.next_transaction_id() else {
+            return false;
+        };
+        let transaction = Transaction::new(DocumentRevision(base_revision), edits);
+        if let Err(error) = self.document.apply_transaction(
+            transaction_id,
+            transaction.clone(),
+            selection_before,
+            selection_after,
+        ) {
+            self.error = Some(error.to_string().into());
+            cx.notify();
+            return false;
+        }
+        self.typing_group = None;
+        self.preferred_visual_x = None;
+        self.last_observed_revision = self.document.revision();
+        self.fold_snapshot_revision = None;
+        if transaction.edits.len() == 1 {
+            self.enqueue_recovery_action(
+                RecoveryAction::Transaction(transaction),
+                Some(selection_after),
+                cx,
+            );
+        }
+        self.after_local_mutation(selection_after, cx);
+        true
     }
 }
 

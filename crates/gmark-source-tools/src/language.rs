@@ -38,16 +38,22 @@ pub enum SourceLanguage {
 }
 
 impl SourceLanguage {
-    /// 从文件名和扩展名识别语言，沿用旧 Source 视图的扩展名兼容表。
+    /// 从文件名和扩展名识别语言，沿用旧 Source 视图的扩展名兼容表并补齐常见无扩展名与配置文件。
     pub fn for_path(path: &Path) -> Self {
-        let file_name = path.file_name().and_then(|name| name.to_str());
-        if file_name.is_some_and(|name| name.eq_ignore_ascii_case("Cargo.lock")) {
-            return Self::Toml;
-        }
-        if file_name.is_some_and(|name| {
-            name.eq_ignore_ascii_case("Dockerfile") || name.eq_ignore_ascii_case("Containerfile")
-        }) {
-            return Self::Containerfile;
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            let lower = name.to_ascii_lowercase();
+            match lower.as_str() {
+                "cargo.lock" | ".editorconfig" => return Self::Toml,
+                "dockerfile" | "containerfile" => return Self::Containerfile,
+                "makefile" | "gnumakefile" | "justfile" | "cmakelists.txt" | ".env"
+                | ".gitignore" | ".dockerignore" | ".bashrc" | ".zshrc" | ".bash_profile"
+                | ".zprofile" | ".profile" | ".zshenv" => return Self::Bash,
+                _ => {
+                    if lower.starts_with(".env.") {
+                        return Self::Bash;
+                    }
+                }
+            }
         }
 
         let extension = path.extension().and_then(|value| value.to_str());
@@ -66,7 +72,7 @@ impl SourceLanguage {
             "json" | "jsonc" | "geojson" => Self::Json,
             "jsonl" | "ndjson" => Self::JsonLines,
             "md" | "markdown" => Self::Markdown,
-            "bash" | "sh" | "zsh" => Self::Bash,
+            "bash" | "sh" | "zsh" | "env" | "mk" | "cmake" => Self::Bash,
             "c" | "h" => Self::C,
             "cc" | "cpp" | "cxx" | "hpp" | "hxx" => Self::Cpp,
             "cs" => Self::CSharp,
@@ -78,7 +84,7 @@ impl SourceLanguage {
             "py" | "pyw" => Self::Python,
             "rb" => Self::Ruby,
             "yaml" | "yml" => Self::Yaml,
-            "toml" => Self::Toml,
+            "toml" | "ini" | "conf" | "cfg" => Self::Toml,
             "sql" | "ddl" | "dml" | "psql" => Self::Sql,
             "lua" => Self::Lua,
             "swift" => Self::Swift,

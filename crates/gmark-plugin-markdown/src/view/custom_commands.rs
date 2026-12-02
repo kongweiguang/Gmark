@@ -21,6 +21,7 @@ use crate::link_completion::parse_link_complete_command;
 use crate::markdown::table::TableColumnAlignment;
 use crate::view_state::{MarkdownTabIdentity, SharedMarkdownViewState};
 
+use super::io::MarkdownSaveMode;
 use super::MarkdownView;
 
 const TABLE_INSERT_MODAL_PREFIX: &str = "markdown:table_insert:";
@@ -219,23 +220,33 @@ impl MarkdownView {
                 );
                 return Some(CommandDispatchResult::Ignored);
             };
-            self.has_external_conflict = false;
-            return Some(match self.execute_save(&target, false, cx) {
-                Ok(()) => {
-                    self.emit_dirty_changed(window, cx);
-                    self.emit_notice_deferred(
-                        NoticeLevel::Info,
-                        format!("{}{}", ui.save_success_prefix, target.display()),
-                        window,
-                        cx,
-                    );
-                    CommandDispatchResult::Handled
-                }
-                Err(error) => {
-                    self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
-                    CommandDispatchResult::Ignored
-                }
-            });
+            return Some(
+                match self.execute_save_with_mode(
+                    &target,
+                    false,
+                    MarkdownSaveMode::ForceOverwrite,
+                    cx,
+                ) {
+                    Ok(()) => {
+                        self.emit_dirty_changed(window, cx);
+                        self.emit_notice_deferred(
+                            NoticeLevel::Info,
+                            format!("{}{}", ui.save_success_prefix, target.display()),
+                            window,
+                            cx,
+                        );
+                        CommandDispatchResult::Handled
+                    }
+                    Err(error) => {
+                        self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
+                        CommandDispatchResult::Ignored
+                    }
+                },
+            );
+        }
+        if custom == "document:keep_original_encoding" {
+            self.unlock_encoding_keep_original(cx);
+            return Some(CommandDispatchResult::Handled);
         }
         if custom == "document:convert_encoding_utf8" || custom == "markdown:convert_utf8" {
             return Some(match self.unlock_encoding_convert_to_utf8(cx) {
@@ -261,7 +272,8 @@ impl MarkdownView {
                 return Some(CommandDispatchResult::Ignored);
             }
             let target = PathBuf::from(trimmed);
-            return Some(match self.execute_save(&target, false, cx) {
+            return Some(
+                match self.execute_save_with_mode(&target, false, MarkdownSaveMode::SaveAs, cx) {
                 Ok(()) => {
                     self.emit_dirty_changed(window, cx);
                     let title = self.localized_title(cx);

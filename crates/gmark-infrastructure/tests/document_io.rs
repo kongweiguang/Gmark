@@ -59,6 +59,7 @@ fn supported_raster_images_use_the_image_viewer_without_text_probing() {
         "preview.gif",
         "preview.webp",
         "preview.bmp",
+        "favicon.ico",
     ] {
         let path = dir.path().join(name);
         std::fs::write(&path, b"image bytes are decoded lazily by GPUI").unwrap();
@@ -194,4 +195,38 @@ fn loading_policy_can_force_safe_source_without_changing_global_preferences() {
         panic!("safe mode must force Paged Source");
     };
     assert!(probe.force_safe_source);
+}
+
+#[test]
+fn resident_decode_rejects_mid_file_nul_and_preserves_actual_encoding_beyond_probe_window() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. >128 KiB file with ASCII head/tail and a NUL byte in the middle (>64 KiB):
+    // probe_file only inspects head/tail 64 KiB, so Resident full decode must reject it.
+    let nul_path = dir.path().join("mid_nul.md");
+    let mut nul_bytes = vec![b'a'; 140 * 1024];
+    nul_bytes[70 * 1024] = 0;
+    std::fs::write(&nul_path, &nul_bytes).unwrap();
+    assert!(decode_markdown_bytes(&nul_bytes).is_err());
+    assert!(open_default(&nul_path).is_err());
+
+    // 2. >128 KiB file with pure ASCII in the first 64 KiB (so probe guesses UTF-8)
+    // and valid legacy non-UTF-8 bytes (Windows-1252 "café") past 64 KiB:
+    // read_resident_text_from_probe must preserve the real decoded legacy TextEncoding.
+    let legacy_path = dir.path().join("late_legacy.md");
+    let mut legacy_bytes = vec![b'a'; 70 * 1024];
+    legacy_bytes.extend_from_slice(&[b'\n', b'c', b'a', b'f', 0xe9, b'\n']);
+    std::fs::write(&legacy_path, &legacy_bytes).unwrap();
+    let OpenedDocument::Resident(opened) = open_default(&legacy_path).unwrap() else {
+        panic!("expected resident markdown open");
+    };
+    assert!(
+        !opened.encoding.is_utf8(),
+        "real decoded encoding must be Legacy"
+    );
+    assert!(
+        !matches!(opened.text_encoding, TextEncoding::Utf8 { .. }),
+        "text_encoding must not be overwritten with 64 KiB UTF-8 probe guess: {:?}",
+        opened.text_encoding
+    );
 }

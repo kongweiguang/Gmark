@@ -82,6 +82,7 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
         ("gif", FormatId::IMAGE),
         ("webp", FormatId::IMAGE),
         ("bmp", FormatId::IMAGE),
+        ("ico", FormatId::IMAGE),
         ("txt", FormatId::PLAIN_TEXT),
     ] {
         let resolved = registry
@@ -113,7 +114,11 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
     assert_eq!(svg.default_view, DocumentViewId::svg_preview());
     assert_eq!(
         svg.allowed_views,
-        vec![ViewDescriptor::source(), ViewDescriptor::svg_preview()]
+        vec![
+            ViewDescriptor::source(),
+            ViewDescriptor::svg_preview(),
+            ViewDescriptor::split(),
+        ]
     );
     assert!(svg.default_capabilities.supports_view_modes);
     assert!(svg.default_capabilities.editable);

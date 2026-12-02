@@ -11,6 +11,7 @@
 mod render;
 mod render_modals;
 mod render_modals_content;
+mod status_picker_match;
 
 use std::path::PathBuf;
 
@@ -22,10 +23,8 @@ use gpui::{FocusHandle, SharedString, Window};
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
-pub use render::{
-    DiagramZoomAction, OverlayRenderCallbacks, is_status_picker_entry_active,
-    mode_picker_icon_for_item_id, render_overlay_stack,
-};
+pub use render::{DiagramZoomAction, OverlayRenderCallbacks, render_overlay_stack};
+pub use status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
 
 /// 未保存修改确认模态载荷。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,9 +224,17 @@ pub struct QuickOpenOverlay {
 pub struct StatusPickerOverlay {
     pub category: SharedString,
     pub options: Vec<OverlayMenuEntry>,
+    /// 与 `options` 等长或为空的可选禁用原因提示（hover tooltip）。
+    pub option_tooltips: Vec<Option<SharedString>>,
 }
 
 impl StatusPickerOverlay {
+    /// 返回下标 `index` 选项的禁用原因提示文案（若存在）。
+    #[must_use]
+    pub fn tooltip_for(&self, index: usize) -> Option<&SharedString> {
+        self.option_tooltips.get(index).and_then(Option::as_ref)
+    }
+
     /// 沿指定方向（`+1` 向下、`-1` 向上）循环查找下一个非禁用选项下标；全禁用时返回 `None`。
     #[must_use]
     pub fn step_enabled_index(&self, current: Option<usize>, delta: isize) -> Option<usize> {

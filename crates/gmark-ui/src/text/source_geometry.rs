@@ -315,9 +315,13 @@ pub(crate) fn horizontal_pan_bounds(
     if params.soft_wrap {
         return (bounds, px(0.0));
     }
+    let mask = window.content_mask().bounds;
+    if bounds.left() < mask.left() - px(0.5) || bounds.right() > mask.right() + px(0.5) {
+        return (bounds, px(0.0));
+    }
     let right = bounds
         .right()
-        .min(window.content_mask().bounds.right())
+        .min(mask.right())
         .min(window.viewport_size().width);
     let width = (right - bounds.left()).max(px(1.0));
     let margin = px(8.0).min(width / 4.0);

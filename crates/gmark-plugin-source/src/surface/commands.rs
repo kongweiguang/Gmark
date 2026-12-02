@@ -13,6 +13,7 @@ use gpui::{Context, SharedString, Window};
 use crate::highlight::resolve_source_language;
 use crate::i18n;
 
+use super::io::SourceSaveMode;
 use super::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
     SourceSurfaceView,
@@ -26,6 +27,8 @@ pub const RELOAD_FROM_DISK_COMMAND: &str = "document:reload_from_disk";
 pub const OVERWRITE_DISK_COMMAND: &str = "document:overwrite_disk";
 /// Custom command requesting UTF-8 encoding conversion to lift read-only protection.
 pub const CONVERT_ENCODING_UTF8_COMMAND: &str = "document:convert_encoding_utf8";
+/// Custom command lifting encoding read-only protection while preserving original encoding.
+pub const KEEP_ORIGINAL_ENCODING_COMMAND: &str = "document:keep_original_encoding";
 
 impl SourceSurfaceView {
     pub(super) fn queue_pane_event(&mut self, event: PaneItemEvent) {
@@ -227,6 +230,10 @@ impl SourceSurfaceView {
             self.handle_convert_encoding_utf8_command(window, cx);
             return CommandDispatchResult::Handled;
         }
+        if raw == KEEP_ORIGINAL_ENCODING_COMMAND {
+            self.unlock_encoding_keep_original(cx);
+            return CommandDispatchResult::Handled;
+        }
         if let Some(target_str) = raw.strip_prefix(SAVE_AS_PATH_COMMAND_PREFIX) {
             self.handle_save_as_path_command(target_str, window, cx);
             return CommandDispatchResult::Handled;
@@ -285,7 +292,7 @@ impl SourceSurfaceView {
             );
             return;
         };
-        match self.execute_save(&target_path, false, cx) {
+        match self.execute_save_with_mode(&target_path, false, SourceSaveMode::ForceOverwrite, cx) {
             Ok(()) => {
                 self.emit_pane_event(
                     PaneItemEvent::DirtyChanged {
@@ -356,7 +363,7 @@ impl SourceSurfaceView {
             return;
         }
         let target_path = PathBuf::from(trimmed);
-        match self.execute_save(&target_path, false, cx) {
+        match self.execute_save_with_mode(&target_path, false, SourceSaveMode::SaveAs, cx) {
             Ok(()) => {
                 self.emit_pane_event(
                     PaneItemEvent::DirtyChanged {
@@ -394,7 +401,11 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) {
         self.file_path = Some(new_path.clone());
-        self.source_language = resolve_source_language(Some(&new_path), self.format_id.as_str());
+        let next_language = resolve_source_language(Some(&new_path), self.format_id.as_str());
+        if next_language != self.source_language {
+            self.source_language = next_language;
+            self.fold_snapshot_revision = None;
+        }
         self.highlight.invalidate();
         self.emit_pane_event(
             PaneItemEvent::TitleChanged {

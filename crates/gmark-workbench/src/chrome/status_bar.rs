@@ -225,8 +225,15 @@ pub fn summarize_status_bar_localized(
         }
     });
     let read_only = contrib.read_only || snapshot.capabilities.read_only_forced;
+    let is_paged_source = is_paged_source_snapshot(snapshot);
     let mode_picker_enabled = supports_canonical_mode_picker(snapshot);
-    let mode_label = if mode_picker_enabled
+    let mode_label = if is_paged_source {
+        Some(SharedString::from(if chinese {
+            "分页源码"
+        } else {
+            "Paged Source"
+        }))
+    } else if mode_picker_enabled
         && let Some(active_mode) = snapshot.active_mode
     {
         Some(SharedString::from(canonical_mode_picker_label(
@@ -249,7 +256,7 @@ pub fn summarize_status_bar_localized(
         mode_picker_enabled,
         encoding_label: contrib.encoding_label.clone(),
         line_ending_label: contrib.line_ending_label.clone(),
-        line_ending_picker_enabled: snapshot.capabilities.editable && !read_only,
+        line_ending_picker_enabled: !is_paged_source && snapshot.capabilities.editable && !read_only,
         cursor_text,
         word_count_text,
         shared_views_label,
@@ -261,6 +268,14 @@ pub fn summarize_status_bar_localized(
             .map(|seg| seg.label.clone())
             .collect(),
     }
+}
+
+/// 判断当前快照是否处于超大文件分页源码降级模式（不可切换派生视图与行尾格式）。
+fn is_paged_source_snapshot(snapshot: &ChromeSnapshot) -> bool {
+    snapshot.status_bar.mode_label.as_deref().is_some_and(|raw| {
+        let trimmed = raw.trim();
+        trimmed.eq_ignore_ascii_case("paged source") || trimmed == "分页源码"
+    })
 }
 
 /// 判断当前焦点项是否为真实文档且支持展示右下角统一四模式选择器（排除 Settings/OpenFailure 等工具页）。
@@ -304,29 +319,65 @@ pub fn build_view_mode_picker_overlay_localized(
         DocumentMode::Split,
         DocumentMode::Preview,
     ];
-    let options = if !supports_canonical_mode_picker(snapshot) {
-        Vec::new()
-    } else {
-        CANONICAL_MODES
-            .into_iter()
-            .map(|mode| {
-                let supported = snapshot.available_modes.iter().any(|opt| opt.mode == mode);
-                OverlayMenuEntry {
-                    id: mode.picker_item_id().into(),
-                    label: canonical_mode_picker_label(mode, strings).into(),
-                    shortcut: None,
-                    disabled: !supported,
-                    danger: false,
-                    command: supported
-                        .then(|| DocumentCommand::SetViewMode(mode.as_str().to_owned())),
-                }
-            })
-            .collect()
-    };
+    let mut options = Vec::new();
+    let mut option_tooltips = Vec::new();
+    if supports_canonical_mode_picker(snapshot) {
+        let is_paged = is_paged_source_snapshot(snapshot);
+        for mode in CANONICAL_MODES {
+            let supported = snapshot.available_modes.iter().any(|opt| opt.mode == mode);
+            options.push(OverlayMenuEntry {
+                id: mode.picker_item_id().into(),
+                label: canonical_mode_picker_label(mode, strings).into(),
+                shortcut: None,
+                disabled: !supported,
+                danger: false,
+                command: supported
+                    .then(|| DocumentCommand::SetViewMode(mode.as_str().to_owned())),
+            });
+            option_tooltips.push(
+                (!supported).then(|| disabled_mode_reason(snapshot, mode, is_paged, strings)),
+            );
+        }
+    }
 
     StatusPickerOverlay {
         category: "view_mode".into(),
         options,
+        option_tooltips,
+    }
+}
+
+/// 生成四模式选择器禁用项的本地化原因说明，避免置灰项无任何解释。
+fn disabled_mode_reason(
+    snapshot: &ChromeSnapshot,
+    mode: DocumentMode,
+    is_paged: bool,
+    strings: &I18nStrings,
+) -> SharedString {
+    let zh = is_chinese_strings(strings);
+    if is_paged {
+        return SharedString::from(if zh {
+            "大文件分页源码模式仅支持源码视图"
+        } else {
+            "Large-file Paged mode supports Source view only"
+        });
+    }
+    match snapshot.format_id.as_ref().map(FormatId::as_str) {
+        Some("svg") if mode == DocumentMode::Live => SharedString::from(if zh {
+            "SVG 不支持实时编辑，请使用源码、分屏或预览"
+        } else {
+            "SVG does not support Live mode; use Source, Split, or Preview"
+        }),
+        Some("image") => SharedString::from(if zh {
+            "图片仅支持只读预览模式"
+        } else {
+            "Images support read-only Preview mode only"
+        }),
+        _ => SharedString::from(if zh {
+            "当前文件格式不支持该视图模式"
+        } else {
+            "This view mode is unavailable for the current file format"
+        }),
     }
 }
 
@@ -337,7 +388,8 @@ pub fn build_line_ending_picker_overlay_localized(
     strings: &I18nStrings,
 ) -> StatusPickerOverlay {
     let read_only = snapshot.status_bar.read_only || snapshot.capabilities.read_only_forced;
-    let disabled = !snapshot.capabilities.editable || read_only;
+    let is_paged = is_paged_source_snapshot(snapshot);
+    let disabled = is_paged || !snapshot.capabilities.editable || read_only;
     let options = vec![
         OverlayMenuEntry {
             id: "line-ending-lf".into(),
@@ -368,6 +420,7 @@ pub fn build_line_ending_picker_overlay_localized(
     StatusPickerOverlay {
         category: "line_ending".into(),
         options,
+        option_tooltips: Vec::new(),
     }
 }
 
@@ -414,7 +467,7 @@ pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workben
 pub fn open_line_ending_picker(workbench: &mut Workbench, cx: &mut Context<Workbench>) -> bool {
     let snapshot = workbench.chrome_snapshot(cx);
     let read_only = snapshot.status_bar.read_only || snapshot.capabilities.read_only_forced;
-    if !snapshot.capabilities.editable || read_only {
+    if is_paged_source_snapshot(&snapshot) || !snapshot.capabilities.editable || read_only {
         return false;
     }
     let strings = current_i18n(cx);

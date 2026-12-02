@@ -12,7 +12,9 @@ mod editing;
 mod io;
 mod panels;
 mod pointer_drag;
+mod recovery_ops;
 mod render;
+mod scroll_metrics;
 mod scrollbars;
 mod search;
 mod selection;
@@ -113,10 +115,9 @@ pub struct SourceSurfaceView {
     pub(super) source_window_start: u64,
     pub(super) horizontal_scroll_px: f32,
     pub(super) max_content_width_px: f32,
-    h_width_cache_key: Option<scrollbars::HorizontalWidthCacheKey>,
+    h_width_cache_key: Option<scroll_metrics::HorizontalWidthCacheKey>,
     pub(super) h_width_recompute_count: u64,
-    pub(super) dragging_h_scrollbar: bool,
-    pub(super) h_scrollbar_track: Option<(f32, f32, f32, f32)>,
+    scrollbars: scroll_metrics::ScrollbarState,
     pub(super) source_row_height: f32,
     pub(super) document_epoch: u64,
     pub(super) last_observed_revision: u64,
@@ -330,8 +331,7 @@ impl SourceSurfaceView {
             max_content_width_px: 0.0,
             h_width_cache_key: None,
             h_width_recompute_count: 0,
-            dragging_h_scrollbar: false,
-            h_scrollbar_track: None,
+            scrollbars: scroll_metrics::ScrollbarState::default(),
             source_row_height: FALLBACK_SOURCE_ROW_HEIGHT,
             document_epoch: 1,
             last_observed_revision: initial_revision,

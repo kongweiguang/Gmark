@@ -7,8 +7,9 @@
 //! `find_match_active_bg` without overlapping blue selection quads.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document_core::{SourceAffinity, SourceEdit, SourceSelection};
 use gmark_paged_document::{SearchCancellation, SearchMatch};
 use gpui::{AppContext as _, Context, Focusable as _, ScrollStrategy, Window};
 
@@ -31,10 +32,10 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// Opens the Find & Replace bar and focuses the search input inside this pane only.
+    /// Opens the Find & Replace bar (replace row stays hidden in read-only mode).
     pub fn open_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_visible = true;
-        self.replace_visible = true;
+        self.replace_visible = !self.is_read_only();
         self.go_to_visible = false;
         self.go_to_error = None;
         let handle = self.search_input.read(cx).focus_handle(cx);
@@ -174,13 +175,22 @@ impl SourceSurfaceView {
 
     fn install_search_results(&mut self, matches: Vec<SearchMatch>, cx: &mut Context<Self>) {
         self.search_results = matches;
-        self.search_selected = 0;
         self.search_running = false;
-        if let Some(first) = self.search_results.first().cloned() {
-            self.select_search_match(&first, cx);
-        } else {
+        if self.search_results.is_empty() {
+            self.search_selected = 0;
             self.clear_search_highlights(cx);
             cx.notify();
+            return;
+        }
+        let anchor = self.document.selection().range().start;
+        let next_idx = self
+            .search_results
+            .iter()
+            .position(|hit| hit.range.start >= anchor)
+            .unwrap_or(0);
+        self.search_selected = next_idx;
+        if let Some(hit) = self.search_results.get(next_idx).cloned() {
+            self.select_search_match(&hit, cx);
         }
     }
 
@@ -224,20 +234,65 @@ impl SourceSurfaceView {
         self.replace_document_range(hit.range, &replacement, cx)
     }
 
-    /// Replaces all current search matches from back to front so offsets stay valid.
+    /// Replaces all current search matches in ONE atomic document transaction (1 Undo + 1 re-search).
     pub fn replace_all(&mut self, cx: &mut Context<Self>) -> usize {
         if self.is_read_only() || self.search_results.is_empty() {
             return 0;
         }
         let replacement = self.replace_input.read(cx).text().to_owned();
-        let matches: Vec<SearchMatch> = self.search_results.clone();
-        let mut replaced = 0_usize;
-        for hit in matches.into_iter().rev() {
-            if self.replace_document_range(hit.range, &replacement, cx) {
-                replaced += 1;
+        let mut sorted: Vec<SearchMatch> = self.search_results.clone();
+        sorted.sort_by_key(|hit| hit.range.start);
+        let mut matches: Vec<SearchMatch> = Vec::with_capacity(sorted.len());
+        for hit in sorted {
+            if matches
+                .last()
+                .is_none_or(|prev| hit.range.start >= prev.range.end)
+            {
+                matches.push(hit);
             }
         }
-        replaced
+        let (Some(first), Some(last)) = (matches.first(), matches.last()) else {
+            return 0;
+        };
+        let count = matches.len();
+        let span_start = first.range.start;
+        let span_end = last.range.end;
+        const MAX_SINGLE_SLICE_BYTES: u64 = 32 * 1024 * 1024;
+        if span_end.saturating_sub(span_start) <= MAX_SINGLE_SLICE_BYTES
+            && let Ok(bytes) = self.document.read_range(span_start..span_end)
+            && let Ok(original) = std::str::from_utf8(&bytes)
+        {
+            let mut rebuilt = String::with_capacity(original.len());
+            let mut cursor = 0usize;
+            for hit in &matches {
+                let rel_start = (hit.range.start - span_start) as usize;
+                let rel_end = (hit.range.end - span_start) as usize;
+                if let Some(gap) = original.get(cursor..rel_start) {
+                    rebuilt.push_str(gap);
+                }
+                rebuilt.push_str(&replacement);
+                cursor = rel_end;
+            }
+            if let Some(tail) = original.get(cursor..) {
+                rebuilt.push_str(tail);
+            }
+            return if self.replace_document_range(span_start..span_end, &rebuilt, cx) {
+                count
+            } else {
+                0
+            };
+        }
+        let rep_arc: Arc<str> = Arc::from(replacement);
+        let edits: Vec<SourceEdit> = matches
+            .iter()
+            .map(|hit| SourceEdit::new(hit.range.clone(), Arc::clone(&rep_arc)))
+            .collect();
+        let selection_after = SourceSelection::collapsed(span_start, SourceAffinity::After);
+        if self.apply_multi_edit_transaction(edits, selection_after, cx) {
+            count
+        } else {
+            0
+        }
     }
 
     /// Parses and executes a Go-To-Line (`"42"`, `"42:8"`) or Go-To-Byte (`":1024"`, byte mode) query.
@@ -330,6 +385,10 @@ impl SourceSurfaceView {
         let _ = self.document.set_selection(selection);
         self.scroll_to_real_line(target_line, ScrollStrategy::Center);
         let _ = self.ensure_row_line(target_line, cx);
+        if let Some(line_range) = self.document.line_range(target_line as u64) {
+            let rel_col = clamped.saturating_sub(line_range.start);
+            self.ensure_horizontal_column_visible(target_line, rel_col, cx);
+        }
         self.sync_projected_selections(cx);
         cx.emit(SourceSurfaceEvent::SelectionChanged(selection));
         cx.notify();
@@ -348,6 +407,10 @@ impl SourceSurfaceView {
         self.selection_anchor_line = Some(target_line);
         self.selected_lines = Some(target_line..target_line.saturating_add(1));
         self.scroll_to_real_line(target_line, ScrollStrategy::Center);
+        if let Some(line_range) = self.document.line_range(target_line as u64) {
+            let rel_col = hit.range.start.saturating_sub(line_range.start);
+            self.ensure_horizontal_column_visible(target_line, rel_col, cx);
+        }
         let _ = self.ensure_row_line(target_line, cx);
         self.apply_search_highlights_to_mounted_lines(cx);
         self.sync_projected_selections(cx);

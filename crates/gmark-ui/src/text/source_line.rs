@@ -203,7 +203,11 @@ impl SourceLine {
             (None, None) => true,
             _ => false,
         };
-        let same_context = self.syntax_context.is_none() && context.is_none();
+        let same_context = match (&self.syntax_context, &context) {
+            (Some(a), Some(b)) => a.same_identity(b),
+            (None, None) => true,
+            _ => false,
+        };
         if self.syntax_language == language && same_context && same_spans {
             return;
         }

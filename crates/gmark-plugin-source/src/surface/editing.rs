@@ -16,9 +16,12 @@ use crate::highlight::{compute_highlight_batch, highlight_language_key};
 use crate::i18n;
 use crate::shared_doc::{events_include_body_change, events_include_external_conflict};
 use crate::window::{
-    BoundedLineWindow, MAX_SOURCE_CACHED_ROWS, read_bounded_line_window,
+    BoundedLineWindow, MAX_SOURCE_CACHED_ROWS, SOURCE_LIST_WINDOW_ROWS, read_bounded_line_window,
     source_list_origin_for_target,
 };
+
+const HIGHLIGHT_CONTEXT_PADDING_LINES: usize = 48;
+const SOURCE_WINDOW_REBALANCE_MARGIN: usize = 5_000;
 
 use super::SourceSurfaceView;
 
@@ -233,6 +236,50 @@ impl SourceSurfaceView {
         self.scroll_handle.scroll_to_item(local_idx, strategy);
     }
 
+    /// Slides `source_list_origin` and compensates `scroll_offset_y` when wheel scrolling approaches
+    /// either edge of the 50,000-row GPUI `uniform_list` window, preventing large files from stalling.
+    pub(super) fn rebalance_source_list_window(
+        &mut self,
+        visible_total: usize,
+        row_height: f32,
+    ) -> bool {
+        if visible_total <= SOURCE_LIST_WINDOW_ROWS || !row_height.is_finite() || row_height <= 0.0 {
+            return false;
+        }
+        let max_origin = visible_total.saturating_sub(SOURCE_LIST_WINDOW_ROWS);
+        let scroll = self.scroll_handle.0.borrow().base_handle.clone();
+        let bounds = scroll.bounds();
+        let viewport_h = f32::from(bounds.size.height);
+        if viewport_h <= 1.0 {
+            return false;
+        }
+        let visible_rows = (viewport_h / row_height).ceil().max(1.0) as usize;
+        let offset = scroll.offset();
+        let local_top = (-f32::from(offset.y) / row_height).max(0.0).floor() as usize;
+        let near_bottom = self.source_list_origin < max_origin
+            && local_top
+                .saturating_add(visible_rows)
+                .saturating_add(SOURCE_WINDOW_REBALANCE_MARGIN)
+                >= SOURCE_LIST_WINDOW_ROWS;
+        let near_top = self.source_list_origin > 0 && local_top < SOURCE_WINDOW_REBALANCE_MARGIN;
+        if !near_bottom && !near_top {
+            return false;
+        }
+        let global_top = self
+            .source_list_origin
+            .saturating_add(local_top)
+            .min(visible_total.saturating_sub(1));
+        let next_origin = source_list_origin_for_target(visible_total, global_top);
+        if next_origin == self.source_list_origin {
+            return false;
+        }
+        let delta_rows = next_origin as isize - self.source_list_origin as isize;
+        self.source_list_origin = next_origin;
+        let compensated_y = (f32::from(offset.y) + delta_rows as f32 * row_height).min(0.0);
+        scroll.set_offset(gpui::point(offset.x, gpui::px(compensated_y)));
+        true
+    }
+
     /// Projects the shared document's active selection onto all currently mounted `SourceLine` rows.
     ///
     /// Covers multi-line slices (`start_col..line_len`, full `0..line_len` middle rows, `0..end_col`)
@@ -333,8 +380,14 @@ impl SourceSurfaceView {
         if self.highlight.is_pending_for(revision, &visible) {
             return;
         }
-        let mut rows = Vec::with_capacity(visible.len());
-        for line in visible.clone() {
+        let total_lines = self.line_count();
+        let context_start = visible.start.saturating_sub(HIGHLIGHT_CONTEXT_PADDING_LINES);
+        let context_end = visible
+            .end
+            .saturating_add(HIGHLIGHT_CONTEXT_PADDING_LINES)
+            .min(total_lines);
+        let mut rows = Vec::with_capacity(context_end.saturating_sub(context_start));
+        for line in context_start..context_end {
             if let Some(row_win) = self.ensure_row_window(line) {
                 rows.push((line, row_win.text.to_string()));
             }
