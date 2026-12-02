@@ -279,7 +279,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 计算当前搜索词在全部 8 个分区中的命中数量映射。
+    /// 计算当前搜索词在全部 10 个分区中的命中数量映射。
     #[must_use]
     pub fn matching_sections(&self, cx: &App) -> BTreeMap<SettingsSection, usize> {
         let themes = self.available_themes(cx);

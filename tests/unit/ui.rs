@@ -27,16 +27,25 @@ fn dialog_and_switch_respect_material_and_workbench_tokens() {
         "dialog_panel must resolve surface and shadow via workbench.material()"
     );
 
-    let settings_widgets_src =
-        include_str!("../../crates/gmark-plugin-settings/src/widgets.rs");
-    assert!(
-        settings_widgets_src.contains("material("),
-        "settings tab widgets must resolve surface and borders via workbench.material()"
-    );
-    assert!(
-        !settings_widgets_src.contains("c.dialog_"),
-        "settings tab widgets must not read legacy c.dialog_* color tokens"
-    );
+    for (name, src) in [
+        (
+            "settings ui",
+            include_str!("../../crates/gmark-plugin-settings/src/ui.rs"),
+        ),
+        (
+            "settings ui_controls",
+            include_str!("../../crates/gmark-plugin-settings/src/ui_controls.rs"),
+        ),
+    ] {
+        assert!(
+            src.contains("material("),
+            "{name} must resolve surface and borders via workbench.material()"
+        );
+        assert!(
+            !src.contains("c.dialog_"),
+            "{name} must not read legacy c.dialog_* color tokens"
+        );
+    }
 
     let switch_src = include_str!("../../crates/gmark-ui/src/controls/switch.rs");
     assert!(
