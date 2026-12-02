@@ -138,8 +138,28 @@ impl Block {
         }
 
         if matches!(self.kind(), BlockKind::Callout(_)) {
+            if self.selected_range.is_empty() && self.is_empty() && self.children.is_empty() {
+                self.convert_to_paragraph(cx);
+                return;
+            }
             cx.emit(BlockEvent::RequestEnterCalloutBody);
             return;
+        }
+
+        // 空 Callout 正文末空行或嵌套 Quote 末空行按 Enter 优雅退出容器，落入外部普通段落。
+        if self.kind() == BlockKind::Paragraph
+            && self.selected_range.is_empty()
+            && self.is_empty()
+            && self.structural_sibling_index + 1 >= self.structural_sibling_count
+        {
+            if self.callout_depth > 0 {
+                cx.emit(BlockEvent::RequestCalloutBreak);
+                return;
+            }
+            if self.quote_depth > 0 {
+                cx.emit(BlockEvent::RequestQuoteBreak);
+                return;
+            }
         }
 
         // In a code block, Enter inserts a newline into the block content

@@ -268,6 +268,8 @@ impl Block {
 
         self.begin_text_pointer_selection_at_clean_offset(event, clean_offset, window, cx);
         if !was_focused {
+            self.focus_handle.focus(window, cx);
+            window.refresh();
             cx.emit(BlockEvent::RequestFocus);
         }
     }

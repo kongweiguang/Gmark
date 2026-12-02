@@ -16,7 +16,7 @@ impl Block {
                 return;
             }
             cx.emit(BlockEvent::RequestFocusPrev {
-                preferred_x: Some(f32::from(preferred_x)),
+                preferred_x: Some(f32::from(self.preferred_visual_x())),
             });
         }
     }
@@ -40,7 +40,7 @@ impl Block {
                 return;
             }
             cx.emit(BlockEvent::RequestFocusNext {
-                preferred_x: Some(f32::from(preferred_x)),
+                preferred_x: Some(f32::from(self.preferred_visual_x())),
             });
         }
     }

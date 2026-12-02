@@ -269,9 +269,8 @@ impl Block {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         if key == "escape" {
-            if self.math_edit_session.is_some() {
-                self.math_structure_focus_handle.focus(window, cx);
-            }
+            self.finish_math_edit(cx);
+            self.focus_handle.focus(window, cx);
             cx.stop_propagation();
             cx.notify();
             return;

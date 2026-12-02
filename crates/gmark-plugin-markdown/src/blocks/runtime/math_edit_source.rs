@@ -160,6 +160,18 @@ impl Block {
         self.math_source_marked_range = mark_inserted_text
             .then_some(range.start..range.start.saturating_add(sanitized.len()))
             .filter(|range| !range.is_empty());
+        // 若源码已修复闭合，自动恢复 2D 结构化会话；若暂未闭合则仅临时置空 2D 会话而不关闭面板。
+        let updated_raw = self.current_math_raw();
+        if let Some(session) = self.math_edit_session.as_mut() {
+            if session
+                .reload_authoritative(&updated_raw, self.document_revision)
+                .is_err()
+            {
+                self.math_edit_session = None;
+            }
+        } else {
+            self.try_recover_math_edit_session();
+        }
         true
     }
 

@@ -181,16 +181,26 @@ impl Block {
             )
     }
 
-    fn current_slash_query(&self) -> Option<(std::ops::Range<usize>, &str)> {
+    fn current_slash_query(&self) -> Option<(std::ops::Range<usize>, String)> {
         if !self.supports_slash_commands()
             || self.editor_selection_range.is_some()
             || !self.selected_range.is_empty()
-            || self.marked_range.is_some()
         {
             return None;
         }
-        let text = self.display_text();
-        let cursor = self.selected_range.end;
+        let composing = self.has_ime_composition();
+        if !composing && self.marked_range.is_some() {
+            return None;
+        }
+        let text_with_ime = self.display_text_with_ime();
+        let text = text_with_ime.as_ref();
+        let cursor = if composing {
+            self.ime_render_selection(&crate::blocks::BlockImeCompositionOwner::BlockText)
+                .map(|(range, _)| range.end.min(text.len()))
+                .unwrap_or(text.len())
+        } else {
+            self.selected_range.end.min(text.len())
+        };
         let before_cursor = text.get(..cursor)?;
         let slash = before_cursor.rfind('/')?;
         if slash > 0
@@ -205,7 +215,13 @@ impl Block {
         if query.len() > MAX_SLASH_QUERY_BYTES || query.contains(['\n', '\r']) {
             return None;
         }
-        Some((slash..cursor, query))
+        let trigger_end = if composing {
+            self.selected_range.end.min(self.display_text().len())
+        } else {
+            cursor
+        };
+        let trigger_start = slash.min(trigger_end);
+        Some((trigger_start..trigger_end, query.to_owned()))
     }
 
     pub fn refresh_slash_menu(&mut self, cx: &App) {
@@ -232,10 +248,7 @@ impl Block {
             }
             self.slash_menu = None;
         }
-        let Some((trigger_range, query)) = self
-            .current_slash_query()
-            .map(|(range, query)| (range, query.to_owned()))
-        else {
+        let Some((trigger_range, query)) = self.current_slash_query() else {
             self.slash_menu = None;
             self.slash_menu_dismissed_query = None;
             return;
@@ -351,6 +364,7 @@ impl Block {
 
     pub fn handle_slash_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         self.refresh_slash_menu(cx);
+        let composing = self.has_ime_composition();
         let context = self.editing_command_context();
         let Some(state) = self.slash_menu.as_mut() else {
             return false;
@@ -383,6 +397,10 @@ impl Block {
                 true
             }
             "enter" | "tab" => {
+                // IME 组合期屏蔽 Enter 提交，避免抢占候选上屏确认。
+                if event.keystroke.key == "enter" && composing {
+                    return false;
+                }
                 let command = state
                     .filtered
                     .get(state.selected)
@@ -412,6 +430,9 @@ impl Block {
     /// GPUI may dispatch Enter as the `Newline` action before the raw key-down
     /// listener. Keep Slash selection on the same command path in both cases.
     pub fn commit_slash_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.has_ime_composition() {
+            return false;
+        }
         self.refresh_slash_menu(cx);
         let context = self.editing_command_context();
         let Some((command, trigger_range)) = self.slash_menu.as_ref().and_then(|state| {

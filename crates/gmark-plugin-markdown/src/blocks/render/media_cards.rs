@@ -178,6 +178,10 @@ impl Block {
                 wb.border_subtle
             })
             .bg(wb.solid_surface)
+            .hover(|this| {
+                this.border_color(wb.accent.opacity(0.45))
+                    .bg(wb.elevated_surface)
+            })
             .text_size(px(typo.text_size))
             .text_color(wb.text_primary)
             .tooltip(move |_window, cx| gmark_ui::ui_tooltip(tooltip_text.clone(), cx))

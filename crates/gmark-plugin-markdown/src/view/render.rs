@@ -362,6 +362,10 @@ impl MarkdownView {
             },
             cx,
         );
+        crate::blocks::render::quote_edges::QuoteGroupEdgeStore::replace_all(
+            super::render_rows::compute_quote_group_edges(&visible_blocks, cx),
+            cx,
+        );
         if let Some(target_entity) = self.pending_rendered_scroll_target.take()
             && let Some(row_index) =
                 self.resolve_rendered_row_index(target_entity, &rendered.row_index_by_entity)
@@ -417,15 +421,18 @@ impl MarkdownView {
                 }
             }))
             .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                crate::blocks::slash_command::BlockActionMenuStore::close_menu(cx);
                 if this.cross_block_selection.is_some() {
                     this.clear_cross_block_selection(cx);
                 } else {
+                    cx.notify();
                     cx.propagate();
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    crate::blocks::slash_command::BlockActionMenuStore::close_menu(cx);
                     this.handle_rendered_pointer_down(event, window, cx);
                 }),
             )

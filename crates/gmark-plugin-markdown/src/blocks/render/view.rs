@@ -142,19 +142,24 @@ impl Render for Block {
                 )
                 .w_full()
                 .h_full()
+                .relative()
                 .min_h(px(ms_blocks.table_cell_min_height))
                 .px(px(ms_blocks.table_cell_padding_x.max(12.0)))
                 .py(px(ms_blocks.table_cell_padding_y.max(8.0)))
-                // 飞书表格精致 1px 淡内网线：避免单元格全描边叠成 2px 粗线，仅聚焦格绘制清晰柔和焦点轮廓。
+                // 保持恒定 border_r(1px) + border_b(1px) 避免聚焦时文本 1px 跳动；聚焦环由格内绝对定位叠加层绘制。
+                .border_r(px(ms_blocks.table_border_width))
+                .border_b(px(ms_blocks.table_border_width))
+                .border_color(grid_border_color)
+                .when(!focused, |cell| cell.hover(move |this| this.bg(hover_bg)))
                 .when(focused, |cell| {
-                    cell.border(px(1.0))
-                        .border_color(wb.focus_ring.opacity(0.85))
-                })
-                .when(!focused, |cell| {
-                    cell.border_r(px(ms_blocks.table_border_width))
-                        .border_b(px(ms_blocks.table_border_width))
-                        .border_color(grid_border_color)
-                        .hover(move |this| this.bg(hover_bg))
+                    cell.child(
+                        div()
+                            .debug_selector(|| "table-cell-focus-ring".to_owned())
+                            .absolute()
+                            .inset_0()
+                            .border(px(1.5))
+                            .border_color(wb.focus_ring),
+                    )
                 })
                 .bg(bg)
                 .text_size(px(ms_typo.text_size))
@@ -229,12 +234,9 @@ impl Render for Block {
         }
         // Frontmatter 在 Live/Preview 投影里虽沿用 RawMarkdown 的保真编辑能力，
         // 但失焦时仍需走专用元数据视觉；Source/Split 左栏是单一 Paragraph，不受影响。
+        // 保留失焦混合行内块的 last_layout/last_bounds，确保首击 IME 候选框坐标不回退到 (0,0)。
         let rendered_frontmatter = self.record.is_yaml_frontmatter();
         let rendered_comment = self.kind() == BlockKind::Comment;
-        if !focused && self.has_mixed_inline_visuals() {
-            self.last_layout = None;
-            self.last_bounds = None;
-        }
 
         // Source-mode rendering: raw text with no formatting.
         if self.is_source_raw_mode()
@@ -407,8 +409,14 @@ impl Render for Block {
         } else {
             content
         };
-        let content =
-            wrap_with_quote_guides(content, visible_quote_guides(self), grouped_surface, &theme);
+        let quote_edges = quote_edges::QuoteGroupEdgeStore::edges_for(self.record.id, cx);
+        let content = wrap_with_quote_guides(
+            content,
+            visible_quote_guides(self),
+            grouped_surface,
+            quote_edges,
+            &theme,
+        );
         let viewport = window.viewport_size();
         let selection_toolbar = contextual_editing_focused
             .then(|| self.render_selection_toolbar(&theme, viewport, cx))
@@ -417,8 +425,24 @@ impl Render for Block {
             .then(|| self.render_slash_menu(&theme, &strings, viewport, cx))
             .flatten();
         let block_group: SharedString = format!("block-context-{}", self.record.id).into();
-        let block_gutter =
-            self.render_block_gutter(focused, block_group.clone(), &theme, &strings, cx);
+        let block_gutter = self.render_block_gutter(
+            focused,
+            block_group.clone(),
+            &theme,
+            &strings,
+            viewport,
+            cx,
+        );
+        let block_highlight_overlay =
+            crate::blocks::slash_command::BlockActionMenuStore::render_block_highlight_overlay(
+                self.record.id,
+                self.is_read_only(),
+                grouped_surface,
+                depth_padding,
+                content_inset,
+                &theme,
+                cx,
+            );
         let drop_target = cx.entity().downgrade();
         let drop_border = wb.accent;
         let drop_placement = self.block_drop_placement;
@@ -460,6 +484,7 @@ impl Render for Block {
                         });
                     });
                 })
+                .children(block_highlight_overlay)
                 .child(content)
                 .children(block_gutter)
                 .children(selection_toolbar)

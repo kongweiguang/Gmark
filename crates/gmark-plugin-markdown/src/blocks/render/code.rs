@@ -1,9 +1,39 @@
 // @author kongweiguang
 
+use std::collections::HashSet;
+
+use gmark_ui::theme::workbench::SurfaceKind;
+use gmark_ui::visual_preferences::VisualPreferencesManager;
+use uuid::Uuid;
+
 use super::*;
 
+#[derive(Default)]
+struct CodeBlockWrapStore {
+    unwrapped_blocks: HashSet<Uuid>,
+}
+
+impl Global for CodeBlockWrapStore {}
+
+impl CodeBlockWrapStore {
+    fn is_wrapped(block_id: Uuid, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_none_or(|store| !store.unwrapped_blocks.contains(&block_id))
+    }
+
+    fn toggle(block_id: Uuid, cx: &mut App) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let store = cx.global_mut::<Self>();
+        if !store.unwrapped_blocks.remove(&block_id) {
+            store.unwrapped_blocks.insert(block_id);
+        }
+    }
+}
+
 impl Block {
-    /// 渲染代码语言选择、复制反馈与代码正文。
+    /// 渲染代码语言选择、自动换行开关、复制反馈与代码正文。
     pub(super) fn render_code_block_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -19,6 +49,13 @@ impl Block {
         let ms = &theme.markdown_style;
         let typo = &ms.typography;
         let blocks = &ms.blocks;
+        let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+        let menu_material = wb.material(SurfaceKind::Elevated, visual_prefs);
+        let language_focused =
+            !self.is_read_only() && self.code_language_focus_handle.is_focused(window);
+        let block_id = self.record.id;
+        let wrapped = CodeBlockWrapStore::is_wrapped(block_id, cx);
+        let zh = crate::i18n::is_chinese(cx);
         let code_font: SharedString = typo
             .code_font_family
             .as_deref()
@@ -78,9 +115,9 @@ impl Block {
                     .overflow_y_scroll()
                     .p(px(4.0))
                     .occlude()
-                    .bg(wb.elevated_surface)
+                    .bg(menu_material.background)
                     .border(px(d.dialog_border_width))
-                    .border_color(wb.border_subtle)
+                    .border_color(menu_material.border)
                     .rounded(px(8.0))
                     .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -104,8 +141,17 @@ impl Block {
             .items_center()
             .rounded(px(6.0))
             .border(px(1.0))
-            .border_color(c.code_language_input_border.opacity(0.8))
-            .bg(c.code_language_input_bg)
+            // 失焦态呈无框轻胶囊，聚焦或打开菜单时呈现清晰边框。
+            .border_color(if language_focused || self.code_language_menu_open {
+                c.code_language_input_border.opacity(0.9)
+            } else {
+                hsla(0.0, 0.0, 0.0, 0.0)
+            })
+            .bg(if language_focused || self.code_language_menu_open {
+                c.code_language_input_bg
+            } else {
+                wb.control_surface.opacity(0.45)
+            })
             .hover(|this| this.bg(wb.control_hover))
             .focus(|this| this.border_color(wb.focus_ring))
             .key_context(BLOCK_EDITOR_CONTEXT)
@@ -245,8 +291,46 @@ impl Block {
             .when(self.code_copy_feedback, |button| {
                 button.child(SharedString::from(strings.code_copied.clone()))
             });
-        // 飞书文档式紧凑代码块顶栏：左语言胶囊、右一键复制按钮，浅色底与 1px 细边分割代码正文。
-        let _ = window;
+        let wrap_tooltip: SharedString = if zh {
+            if wrapped { "关闭自动换行" } else { "开启自动换行" }
+        } else if wrapped {
+            "Disable Word Wrap"
+        } else {
+            "Enable Word Wrap"
+        }
+        .into();
+        let wrap_color = if wrapped { wb.accent } else { wb.text_secondary };
+        let wrap_button = div()
+            .id(SharedString::from(format!("code-block-wrap-{block_id}")))
+            .debug_selector(|| "code-block-wrap-toggle".to_owned())
+            .h(px(24.0))
+            .px(px(6.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(3.0))
+            .rounded(px(6.0))
+            .bg(if wrapped {
+                wb.accent_soft
+            } else {
+                hsla(0.0, 0.0, 0.0, 0.0)
+            })
+            .hover(|this| this.bg(wb.control_hover))
+            .cursor_pointer()
+            .tooltip(move |_window, cx| gmark_ui::ui_tooltip(wrap_tooltip.clone(), cx))
+            .text_size(px((typo.code_size - 2.5).max(10.5)))
+            .text_color(wrap_color)
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(cx.listener(move |_block, _event, _window, cx| {
+                CodeBlockWrapStore::toggle(block_id, cx);
+                cx.notify();
+            }))
+            .child(if zh { "换行" } else { "Wrap" });
+
+        // 飞书文档式紧凑代码块顶栏：左语言轻胶囊、右自动换行切换 + 一键复制按钮。
         let toolbar = div()
             .id("code-block-toolbar")
             .debug_selector(|| "code-block-toolbar".to_owned())
@@ -263,8 +347,24 @@ impl Block {
             .border_b(px(1.0))
             .border_color(wb.border_subtle.opacity(0.75))
             .child(language_control)
-            .child(copy_button);
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(wrap_button)
+                    .child(copy_button),
+            );
         // 交互 shell 负责左侧“+”预留；可见 surface 必须从正文内容边界开始。
+        let code_body = div()
+            .id(SharedString::from(format!("code-block-body-{block_id}")))
+            .min_w(px(0.0))
+            .w_full()
+            .px(px(blocks.code_block_padding_x))
+            .py(px(blocks.code_block_padding_y))
+            .font_family(code_font)
+            .when(!wrapped, |body| body.overflow_x_scroll().whitespace_nowrap())
+            .child(BlockTextElement::new(cx.entity(), is_placeholder));
         let code_surface = div()
             .debug_selector(|| "code-block-surface".to_owned())
             .w_full()
@@ -279,15 +379,7 @@ impl Block {
             .text_color(c.code_text)
             .line_height(relative(blocks.code_block_line_height))
             .child(toolbar)
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .w_full()
-                    .px(px(blocks.code_block_padding_x))
-                    .py(px(blocks.code_block_padding_y))
-                    .font_family(code_font)
-                    .child(BlockTextElement::new(cx.entity(), is_placeholder)),
-            );
+            .child(code_body);
         focused_base.child(code_surface).into_any_element()
     }
 }

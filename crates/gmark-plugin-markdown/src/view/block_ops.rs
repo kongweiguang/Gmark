@@ -53,14 +53,17 @@ impl MarkdownView {
         };
         let target = visible[target_index].entity.clone();
         let target_id = target.entity_id();
-        let px_x = preferred_x.map(px);
         target.update(cx, |blk, cx| {
+            let local_px_x = preferred_x.map(|abs_x| {
+                let origin_x = blk.last_bounds.map(|b| f32::from(b.left())).unwrap_or(0.0);
+                px((abs_x - origin_x).max(0.0))
+            });
             let offset = if jump_to_start {
                 0
             } else {
-                blk.entry_offset_for_vertical_focus(!forward, px_x)
+                blk.entry_offset_for_vertical_focus(!forward, local_px_x)
             };
-            blk.move_to_with_preferred_x(offset, px_x, cx);
+            blk.move_to_with_preferred_x(offset, local_px_x, cx);
         });
         self.focus_block_on_next_frame(target_id, cx);
     }
@@ -90,11 +93,37 @@ impl MarkdownView {
             return;
         };
         let prev_kind = prev_entity.read(cx).kind();
+        // 段首 Backspace 遇分隔线：直接删除分隔线块并保持当前块焦点。
+        if prev_kind == BlockKind::Separator {
+            let _ = self.tree.remove_block_by_id_raw(prev_entity.entity_id(), cx);
+            self.tree.rebuild_metadata_and_snapshot(cx);
+            self.resubscribe_blocks(cx);
+            self.focus_block_on_next_frame(entity_id, cx);
+            self.commit_tree_to_shared_document(cx);
+            return;
+        }
+        // 段首 Backspace 遇表格：将光标移至表格最后一个单元格末尾，不破坏表格结构。
+        if prev_kind == BlockKind::Table {
+            let last_cell = prev_entity.read(cx).table_runtime.as_ref().and_then(|rt| {
+                rt.rows
+                    .last()
+                    .and_then(|row| row.last())
+                    .or_else(|| rt.header.last())
+                    .cloned()
+            });
+            if let Some(cell) = last_cell {
+                let cell_id = cell.entity_id();
+                cell.update(cx, |blk, cx| {
+                    let end = blk.visible_len();
+                    blk.move_to_with_preferred_x(end, None, cx);
+                });
+                self.focus_block_on_next_frame(cell_id, cx);
+            }
+            return;
+        }
         if matches!(
             prev_kind,
-            BlockKind::Table
-                | BlockKind::Separator
-                | BlockKind::MathBlock
+            BlockKind::MathBlock
                 | BlockKind::MermaidBlock
                 | BlockKind::HtmlBlock
                 | BlockKind::Comment
@@ -368,57 +397,83 @@ impl MarkdownView {
             return;
         };
         let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
-            (
-                anchor_idx,
-                selection.anchor_offset,
-                head_idx,
-                selection.head_offset,
-            )
+            (anchor_idx, selection.anchor_offset, head_idx, selection.head_offset)
         } else {
-            (
-                head_idx,
-                selection.head_offset,
-                anchor_idx,
-                selection.anchor_offset,
-            )
+            (head_idx, selection.head_offset, anchor_idx, selection.anchor_offset)
         };
         let start_block = visible[start_idx].entity.clone();
         let end_block = visible[end_idx].entity.clone();
-        let start_text = start_block.read(cx).display_text().to_owned();
-        let end_text = end_block.read(cx).display_text().to_owned();
-        let prefix = safe_prefix(&start_text, start_off);
-        let suffix = safe_suffix(&end_text, end_off);
-        let merged = format!("{prefix}{text}{suffix}");
-        let caret = prefix.len().saturating_add(text.len());
-
-        start_block.update(cx, |blk, cx| {
-            blk.record.set_title(InlineTextTree::from_markdown(&merged));
-            blk.sync_render_cache();
-            blk.move_to_with_preferred_x(caret, None, cx);
-        });
-
-        // 从后向前移除被跨块选区完全覆盖的后续块，避免索引失效。
+        let (prefix_tree, _) = {
+            let blk = start_block.read(cx);
+            blk.record.title.split_at(blk.current_to_clean_offset(start_off))
+        };
+        let (_, suffix_tree) = {
+            let blk = end_block.read(cx);
+            blk.record.title.split_at(blk.current_to_clean_offset(end_off))
+        };
         for item in visible[start_idx + 1..=end_idx].iter().rev() {
-            let id = item.entity.entity_id();
-            let _ = self.tree.remove_block_by_id_raw(id, cx);
+            let _ = self.tree.remove_block_by_id_raw(item.entity.entity_id(), cx);
         }
-        let start_id = start_block.entity_id();
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let focus_target_id = if normalized.contains('\n') {
+            let mut parts = normalized.split('\n');
+            let mut first_tree = prefix_tree;
+            if let Some(first_part) = parts.next().filter(|s| !s.is_empty()) {
+                first_tree.append_tree(InlineTextTree::plain(first_part.to_owned()));
+            }
+            start_block.update(cx, |blk, cx| {
+                blk.record.set_title(first_tree);
+                blk.sync_render_cache();
+                cx.notify();
+            });
+            let rest: Vec<&str> = parts.collect();
+            let mut inserted = Vec::with_capacity(rest.len());
+            let mut last_caret = 0usize;
+            for (idx, line) in rest.iter().enumerate() {
+                let mut tree = InlineTextTree::plain((*line).to_owned());
+                if idx + 1 == rest.len() {
+                    last_caret = tree.visible_text().len();
+                    tree.append_tree(suffix_tree.clone());
+                }
+                inserted.push(cx.new(|cx| Block::with_record(cx, BlockRecord::new(BlockKind::Paragraph, tree))));
+            }
+            let last_block = inserted.last().cloned();
+            if let Some(loc) = self.tree.find_block_location(start_block.entity_id()) {
+                self.tree.insert_blocks_at_raw(loc.parent, loc.index + 1, inserted, cx);
+            }
+            if let Some(last) = last_block {
+                last.update(cx, |blk, cx| blk.move_to_with_preferred_x(last_caret, None, cx));
+                last.entity_id()
+            } else {
+                start_block.entity_id()
+            }
+        } else {
+            let mut merged_tree = prefix_tree;
+            if !normalized.is_empty() {
+                merged_tree.append_tree(InlineTextTree::plain(normalized));
+            }
+            let caret = merged_tree.visible_text().len();
+            merged_tree.append_tree(suffix_tree);
+            start_block.update(cx, |blk, cx| {
+                blk.record.set_title(merged_tree);
+                blk.sync_render_cache();
+                blk.move_to_with_preferred_x(caret, None, cx);
+            });
+            start_block.entity_id()
+        };
+
         self.tree.rebuild_metadata_and_snapshot(cx);
         self.resubscribe_blocks(cx);
-        self.focus_block_on_next_frame(start_id, cx);
+        self.focus_block_on_next_frame(focus_target_id, cx);
         self.commit_tree_to_shared_document(cx);
     }
 
     fn is_ancestor_of(&self, candidate_ancestor: EntityId, mut node: EntityId) -> bool {
-        while let Some(loc) = self.tree.find_block_location(node) {
-            let Some(parent) = loc.parent else {
-                return false;
-            };
-            let parent_id = parent.entity_id();
-            if parent_id == candidate_ancestor {
+        while let Some(parent) = self.tree.find_block_location(node).and_then(|loc| loc.parent) {
+            if parent.entity_id() == candidate_ancestor {
                 return true;
             }
-            node = parent_id;
+            node = parent.entity_id();
         }
         false
     }
@@ -431,35 +486,14 @@ impl MarkdownView {
     ) -> Option<EntityId> {
         let mut matched = None;
         loop {
-            if let Some(entity) = self.tree.block_entity_by_id(node)
-                && predicate(entity.read(cx).kind())
-            {
+            if self.tree.block_entity_by_id(node).is_some_and(|e| predicate(e.read(cx).kind())) {
                 matched = Some(node);
             }
-            let Some(loc) = self.tree.find_block_location(node) else {
-                break;
-            };
-            let Some(parent) = loc.parent else {
+            let Some(parent) = self.tree.find_block_location(node).and_then(|loc| loc.parent) else {
                 break;
             };
             node = parent.entity_id();
         }
         matched
     }
-}
-
-fn safe_prefix(text: &str, byte_offset: usize) -> &str {
-    let mut end = byte_offset.min(text.len());
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
-fn safe_suffix(text: &str, byte_offset: usize) -> &str {
-    let mut start = byte_offset.min(text.len());
-    while start < text.len() && !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
 }

@@ -351,7 +351,12 @@ fn localization_strings_have_zero_cross_language_leaks() {
     let col_labels: Vec<&str> = col_items.iter().map(|i| i.label.as_ref()).collect();
     assert!(col_labels.contains(&"左侧插入列"));
     assert!(col_labels.contains(&"右侧插入列"));
-    assert_eq!(col_items.len(), 8);
+    assert!(col_labels.contains(&"复制当前列"));
+    assert!(col_labels.contains(&"清空当前列"));
+    assert!(col_labels.contains(&"左移列"));
+    assert!(col_labels.contains(&"右移列"));
+    assert!(col_labels.contains(&"删除整张表格"));
+    assert_eq!(col_items.len(), 13);
 }
 
 /// 切换 `Source` ↔ `Split` 时 `width_probe` 刷新视口宽度并触发重绘，且非法正则报错在中文下无英文泄漏。

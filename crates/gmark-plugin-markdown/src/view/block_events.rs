@@ -231,16 +231,21 @@ impl MarkdownView {
             }
             BlockEvent::RequestDelete => {
                 if !self.is_rendered_read_only() && self.tree.root_count() > 1 {
-                    let prev_focus = self
+                    let prev_entity = self
                         .tree
                         .visible_index_for_entity_id(entity_id)
                         .and_then(|idx| idx.checked_sub(1))
                         .and_then(|prev| self.tree.visible_blocks().get(prev))
-                        .map(|visible| visible.entity.entity_id());
+                        .map(|visible| visible.entity.clone());
                     let _ = self.tree.remove_block_by_id_raw(entity_id, cx);
                     self.tree.rebuild_metadata_and_snapshot(cx);
                     self.resubscribe_blocks(cx);
-                    if let Some(target_id) = prev_focus {
+                    if let Some(prev) = prev_entity {
+                        let target_id = prev.entity_id();
+                        prev.update(cx, |blk, cx| {
+                            let end = blk.visible_len();
+                            blk.move_to_with_preferred_x(end, None, cx);
+                        });
                         self.focus_block_on_next_frame(target_id, cx);
                     }
                     self.commit_tree_to_shared_document(cx);
@@ -276,6 +281,9 @@ impl MarkdownView {
             BlockEvent::RequestTableCellMoveHorizontal { delta } => {
                 self.move_table_cell_horizontal(entity_id, *delta, cx);
             }
+            BlockEvent::RequestTableTabAdvance => {
+                self.tab_advance_table_cell(entity_id, cx);
+            }
             BlockEvent::RequestTableCellMoveVertical { delta } => {
                 self.move_table_cell_vertical(entity_id, *delta, cx);
             }
@@ -283,7 +291,7 @@ impl MarkdownView {
                 self.append_table_column(&block, cx);
             }
             BlockEvent::RequestAppendTableRow => {
-                self.append_table_row(&block, cx);
+                self.append_table_row_and_focus(&block, cx);
             }
             BlockEvent::RequestTableAxisPreview {
                 kind,
@@ -298,9 +306,20 @@ impl MarkdownView {
                 position,
             } => {
                 self.select_table_axis(entity_id, *kind, *index, cx);
+                let current_alignment = (*kind == TableAxisKind::Column)
+                    .then(|| {
+                        block
+                            .read(cx)
+                            .record
+                            .table
+                            .as_ref()
+                            .and_then(|table| table.alignments.get(*index).copied())
+                    })
+                    .flatten();
                 let request = build_table_axis_context_menu_request(
                     *kind,
                     *index,
+                    current_alignment,
                     f32::from(position.x),
                     f32::from(position.y),
                     self.is_editing_blocked(),
@@ -308,6 +327,22 @@ impl MarkdownView {
                 );
                 self.queue_overlay_request(request);
                 cx.notify();
+            }
+            BlockEvent::RequestTableAxisAction {
+                kind,
+                index,
+                action,
+            } => {
+                let _ = self.execute_table_axis_action(entity_id, *kind, *index, *action, cx);
+            }
+            BlockEvent::RequestInsertBlockBelow { command } => {
+                self.insert_block_below_with_command(entity_id, *command, cx);
+            }
+            BlockEvent::RequestBlockMenuClipboard { action } => {
+                self.execute_block_clipboard_action(entity_id, &block, *action, cx);
+            }
+            BlockEvent::RequestChangeCalloutVariant { variant } => {
+                self.change_callout_variant(&block, *variant, cx);
             }
             BlockEvent::RequestFocusPrev { preferred_x } => {
                 self.focus_adjacent_block(entity_id, false, *preferred_x, false, cx);
@@ -374,6 +409,7 @@ impl MarkdownView {
         let request = build_table_axis_context_menu_request(
             kind,
             index,
+            None,
             anchor_x,
             anchor_y,
             self.is_editing_blocked(),

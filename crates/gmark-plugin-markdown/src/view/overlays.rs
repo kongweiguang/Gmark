@@ -13,7 +13,7 @@ use gmark_plugin_sdk::{
 use gpui::{App, Context, SharedString, Window};
 
 use crate::i18n::{MarkdownUiStrings, markdown_strings};
-use crate::markdown::table::TableAxisKind;
+use crate::markdown::table::{TableAxisKind, TableColumnAlignment};
 
 use super::MarkdownView;
 use super::mode::overlay_kind;
@@ -68,14 +68,23 @@ impl MarkdownView {
             });
             if let Some(blk) = target_block {
                 let handle = blk.read(cx).focus_handle.clone();
-                window.focus(&handle, cx);
-                if self.pending_open_slash_menu_block == Some(target_id) {
+                let open_slash = self.pending_open_slash_menu_block == Some(target_id);
+                if open_slash {
                     self.pending_open_slash_menu_block = None;
+                }
+                window.focus(&handle, cx);
+                if open_slash {
                     blk.update(cx, |block, cx| {
                         block.open_insert_command_menu(cx);
                         cx.notify();
                     });
                 }
+                window.defer(cx, move |window, cx| {
+                    if !handle.is_focused(window) {
+                        window.focus(&handle, cx);
+                    }
+                    window.refresh();
+                });
             }
         }
         if !self.pending_ime_interactions.is_empty() {
@@ -364,7 +373,7 @@ pub(super) fn build_encoding_conversion_overlay_request(
     }
 }
 
-/// 构造完整的本地化表格行/列轴上下文菜单载荷（含行列增删、对齐、插入表格与合并碎片）。
+/// 构造完整的本地化表格行/列轴上下文菜单载荷（含插入、对齐勾选态、复制、清空、移动、删除行/列与删除整表）。
 #[must_use]
 pub fn build_table_axis_context_menu_request_with_strings(
     kind: TableAxisKind,
@@ -374,90 +383,75 @@ pub fn build_table_axis_context_menu_request_with_strings(
     editing_blocked: bool,
     ui: &MarkdownUiStrings,
 ) -> OverlayRequest {
+    build_table_axis_context_menu_request_with_alignment(
+        kind,
+        index,
+        None,
+        anchor_x,
+        anchor_y,
+        editing_blocked,
+        ui,
+    )
+}
+
+/// 构造带当前列对齐勾选态的表格行/列轴上下文菜单载荷。
+#[must_use]
+pub(super) fn build_table_axis_context_menu_request_with_alignment(
+    kind: TableAxisKind,
+    index: usize,
+    current_alignment: Option<TableColumnAlignment>,
+    anchor_x: f32,
+    anchor_y: f32,
+    editing_blocked: bool,
+    ui: &MarkdownUiStrings,
+) -> OverlayRequest {
     let label = ui.format_table_axis_title(kind == TableAxisKind::Row, index + 1);
-    let entry = |id: &'static str, label: String, danger: bool, command: String| OverlayMenuEntry {
+    let zh = ui.table_insert_row_above.contains('行');
+    let entry = |id: &'static str, text: String, danger: bool, command: String| OverlayMenuEntry {
         id: SharedString::from(id),
-        label: SharedString::from(label),
+        label: SharedString::from(text),
         shortcut: None,
         disabled: editing_blocked,
         danger,
         command: Some(DocumentCommand::Custom(command)),
     };
-
+    let align_label = |base: &str, active: bool| -> String {
+        if active {
+            format!("✓ {base}")
+        } else {
+            base.to_owned()
+        }
+    };
     let mut items = match kind {
         TableAxisKind::Row => vec![
-            entry(
-                "table-row-insert-above",
-                ui.table_insert_row_above.to_owned(),
-                false,
-                format!("markdown:table_row:insert_above:{index}"),
-            ),
-            entry(
-                "table-row-insert-below",
-                ui.table_insert_row_below.to_owned(),
-                false,
-                format!("markdown:table_row:insert_below:{index}"),
-            ),
-            entry(
-                "table-row-delete",
-                ui.table_delete_row.clone(),
-                true,
-                format!("markdown:table_row:delete:{index}"),
-            ),
+            entry("table-row-insert-above", ui.table_insert_row_above.to_owned(), false, format!("markdown:table_row:insert_above:{index}")),
+            entry("table-row-insert-below", ui.table_insert_row_below.to_owned(), false, format!("markdown:table_row:insert_below:{index}")),
+            entry("table-row-duplicate", (if zh { "复制当前行" } else { "Duplicate Row" }).to_owned(), false, format!("markdown:set_block:table_row_duplicate:{index}")),
+            entry("table-row-clear", (if zh { "清空当前行" } else { "Clear Row" }).to_owned(), false, format!("markdown:set_block:table_row_clear:{index}")),
+            entry("table-row-move-up", (if zh { "上移行" } else { "Move Row Up" }).to_owned(), false, format!("markdown:set_block:table_row_move_up:{index}")),
+            entry("table-row-move-down", (if zh { "下移行" } else { "Move Row Down" }).to_owned(), false, format!("markdown:set_block:table_row_move_down:{index}")),
+            entry("table-row-delete", ui.table_delete_row.clone(), true, format!("markdown:table_row:delete:{index}")),
+            entry("table-delete-whole", (if zh { "删除整张表格" } else { "Delete Table" }).to_owned(), true, "markdown:set_block:table_delete_whole".to_owned()),
         ],
-        TableAxisKind::Column => vec![
-            entry(
-                "table-col-insert-left",
-                ui.table_insert_col_left.to_owned(),
-                false,
-                format!("markdown:table_col:insert_left:{index}"),
-            ),
-            entry(
-                "table-col-insert-right",
-                ui.table_insert_col_right.to_owned(),
-                false,
-                format!("markdown:table_col:insert_right:{index}"),
-            ),
-            entry(
-                "table-col-delete",
-                ui.table_delete_col.clone(),
-                true,
-                format!("markdown:table_col:delete:{index}"),
-            ),
-            entry(
-                "table-col-align-left",
-                ui.table_align_left.clone(),
-                false,
-                format!("markdown:table_col:align_left:{index}"),
-            ),
-            entry(
-                "table-col-align-center",
-                ui.table_align_center.clone(),
-                false,
-                format!("markdown:table_col:align_center:{index}"),
-            ),
-            entry(
-                "table-col-align-right",
-                ui.table_align_right.clone(),
-                false,
-                format!("markdown:table_col:align_right:{index}"),
-            ),
-        ],
+        TableAxisKind::Column => {
+            let align = current_alignment.unwrap_or(TableColumnAlignment::Default);
+            vec![
+                entry("table-col-insert-left", ui.table_insert_col_left.to_owned(), false, format!("markdown:table_col:insert_left:{index}")),
+                entry("table-col-insert-right", ui.table_insert_col_right.to_owned(), false, format!("markdown:table_col:insert_right:{index}")),
+                entry("table-col-align-left", align_label(&ui.table_align_left, matches!(align, TableColumnAlignment::Left | TableColumnAlignment::Default)), false, format!("markdown:table_col:align_left:{index}")),
+                entry("table-col-align-center", align_label(&ui.table_align_center, align == TableColumnAlignment::Center), false, format!("markdown:table_col:align_center:{index}")),
+                entry("table-col-align-right", align_label(&ui.table_align_right, align == TableColumnAlignment::Right), false, format!("markdown:table_col:align_right:{index}")),
+                entry("table-col-duplicate", (if zh { "复制当前列" } else { "Duplicate Column" }).to_owned(), false, format!("markdown:set_block:table_col_duplicate:{index}")),
+                entry("table-col-clear", (if zh { "清空当前列" } else { "Clear Column" }).to_owned(), false, format!("markdown:set_block:table_col_clear:{index}")),
+                entry("table-col-move-left", (if zh { "左移列" } else { "Move Column Left" }).to_owned(), false, format!("markdown:set_block:table_col_move_left:{index}")),
+                entry("table-col-move-right", (if zh { "右移列" } else { "Move Column Right" }).to_owned(), false, format!("markdown:set_block:table_col_move_right:{index}")),
+                entry("table-col-delete", ui.table_delete_col.clone(), true, format!("markdown:table_col:delete:{index}")),
+                entry("table-delete-whole", (if zh { "删除整张表格" } else { "Delete Table" }).to_owned(), true, "markdown:set_block:table_delete_whole".to_owned()),
+            ]
+        }
     };
-
-    items.push(entry(
-        "table-insert-dialog",
-        ui.table_insert_menu.to_owned(),
-        false,
-        "markdown:table_insert:3x3".to_owned(),
-    ));
-    items.push(entry(
-        "table-merge-fragments",
-        ui.table_merge_menu.to_owned(),
-        false,
-        "markdown:table_merge".to_owned(),
-    ));
-
+    items.push(entry("table-insert-dialog", ui.table_insert_menu.to_owned(), false, "markdown:table_insert:3x3".to_owned()));
+    items.push(entry("table-merge-fragments", ui.table_merge_menu.to_owned(), false, "markdown:table_merge".to_owned()));
     OverlayRequest::OpenContextMenu {
         title: Some(label),
         anchor_x,
@@ -471,15 +465,17 @@ pub fn build_table_axis_context_menu_request_with_strings(
 pub(super) fn build_table_axis_context_menu_request(
     kind: TableAxisKind,
     index: usize,
+    current_alignment: Option<TableColumnAlignment>,
     anchor_x: f32,
     anchor_y: f32,
     editing_blocked: bool,
     cx: &App,
 ) -> OverlayRequest {
     let ui = markdown_strings(cx);
-    build_table_axis_context_menu_request_with_strings(
+    build_table_axis_context_menu_request_with_alignment(
         kind,
         index,
+        current_alignment,
         anchor_x,
         anchor_y,
         editing_blocked,

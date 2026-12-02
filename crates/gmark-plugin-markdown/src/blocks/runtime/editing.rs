@@ -304,9 +304,11 @@ impl Block {
             .unwrap_or(px(0.0))
     }
 
-    /// Exposes the active visual-column anchor so Editor can preserve it when focus crosses blocks.
+    /// Exposes the active visual-column anchor in window-absolute X coordinates
+    /// so Editor preserves exact horizontal alignment when focus crosses blocks of different indents.
     pub fn preferred_visual_x(&self) -> Pixels {
-        self.vertical_anchor_x()
+        let origin_x = self.last_bounds.map(|bounds| bounds.left()).unwrap_or(px(0.0));
+        origin_x + self.vertical_anchor_x()
     }
 
     /// Resolves Home/End against the current wrapped row and keeps CRLF's carriage return out of the text edge.
@@ -462,12 +464,7 @@ impl Block {
 
     /// Moves one visual line while retaining the horizontal target across short rows.
     /// A false result leaves state untouched so Editor can transfer focus at block edges.
-    pub fn move_cursor_vertically(
-        &mut self,
-        direction: i32,
-        preferred_x: Pixels,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn move_cursor_vertically(&mut self, direction: i32, preferred_x: Pixels, cx: &mut Context<Self>) -> bool {
         let Some(target) = self.vertical_cursor_target(direction, preferred_x) else {
             return false;
         };
@@ -476,18 +473,11 @@ impl Block {
     }
 
     /// Extends selection by one visual line while keeping its source anchor stable.
-    /// Applying only the final range avoids exposing a temporary collapse to Editor subscribers.
-    pub fn select_cursor_vertically(
-        &mut self,
-        direction: i32,
-        preferred_x: Pixels,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn select_cursor_vertically(&mut self, direction: i32, preferred_x: Pixels, cx: &mut Context<Self>) -> bool {
         let (anchor, _) = self.selection_anchor_focus();
         let Some(focus) = self.vertical_cursor_target(direction, preferred_x) else {
             return false;
         };
-
         self.set_selection_from_anchor_focus(anchor, focus);
         self.vertical_motion_x = Some(preferred_x);
         self.cursor_blink_epoch = Instant::now();

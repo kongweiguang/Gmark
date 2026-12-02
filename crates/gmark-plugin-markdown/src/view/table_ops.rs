@@ -8,11 +8,12 @@ use gmark_infrastructure::resource_io::resource_markdown_for_path;
 use gmark_plugin_sdk::NoticeLevel;
 use gpui::{Context, Entity, EntityId};
 
-use crate::blocks::{Block, BlockKind};
+use crate::blocks::{Block, BlockKind, TableAxisAction};
 use crate::markdown::table::{
-    TableCellPosition, TableColumnAlignment, TableData, collect_root_table_candidate_region,
-    parse_table_fragment_rows, parse_table_region, serialize_table_markdown_lines,
+    TableAxisKind, TableCellPosition, TableColumnAlignment, TableData,
 };
+
+pub use crate::markdown::table::merge_markdown_table_fragments;
 
 use super::MarkdownView;
 
@@ -62,7 +63,55 @@ impl MarkdownView {
         }
     }
 
-    /// 表格单元格垂直导航（上/下方向键在同列单元格之间切换）。
+    /// Tab 步进表格单元格：若已在末行末列则自动新增一行并聚焦 `(new_row, 0)`。
+    pub(super) fn tab_advance_table_cell(&mut self, cell_id: EntityId, cx: &mut Context<Self>) {
+        let Some(binding) = self.table_cells.get(&cell_id).cloned() else {
+            return;
+        };
+        let Some(runtime) = binding.table_block.read(cx).table_runtime.clone() else {
+            return;
+        };
+        let cols = runtime.header.len();
+        let total_rows = 1 + runtime.rows.len();
+        if cols == 0 || total_rows == 0 {
+            return;
+        }
+        let at_last_cell =
+            binding.position.row + 1 == total_rows && binding.position.column + 1 == cols;
+        if at_last_cell {
+            self.append_table_row_and_focus(&binding.table_block, cx);
+        } else {
+            self.move_table_cell_horizontal(cell_id, 1, cx);
+        }
+    }
+
+    /// 追加一行空表体并自动将光标聚焦到新行首格 `(new_row, 0)`。
+    pub(super) fn append_table_row_and_focus(
+        &mut self,
+        table_block: &Entity<Block>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        self.append_table_row(table_block, cx);
+        let Some(runtime) = table_block.read(cx).table_runtime.clone() else {
+            return;
+        };
+        let new_row = runtime.rows.len();
+        if let Some(first_cell) = runtime.cell(TableCellPosition {
+            row: new_row,
+            column: 0,
+        }) {
+            let target_id = first_cell.entity_id();
+            first_cell.update(cx, |blk, cx| {
+                blk.move_to_with_preferred_x(0, None, cx);
+            });
+            self.focus_block_on_next_frame(target_id, cx);
+        }
+    }
+
+    /// 表格单元格垂直导航：首行按 Up 自然跳出至上一块，末行按 Down 自然跳出至下一块。
     pub(super) fn move_table_cell_vertical(
         &mut self,
         cell_id: EntityId,
@@ -80,7 +129,12 @@ impl MarkdownView {
         };
         let total_rows = 1 + runtime.rows.len();
         let next_row = binding.position.row as isize + delta as isize;
-        if next_row < 0 || next_row as usize >= total_rows {
+        if next_row < 0 {
+            self.focus_adjacent_block(binding.table_block.entity_id(), false, None, false, cx);
+            return;
+        }
+        if next_row as usize >= total_rows {
+            self.focus_adjacent_block(binding.table_block.entity_id(), true, None, false, cx);
             return;
         }
         let next_pos = TableCellPosition {
@@ -134,33 +188,18 @@ impl MarkdownView {
 
     /// 删除指定视觉行：表头行通过提升首表体行移除；仅剩表头行时保持结构合法不损坏表格。
     pub fn delete_table_row(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
-        if self.is_rendered_read_only() {
-            return false;
-        }
-        let Some(table_block) = self.target_table_block(cx) else {
-            return false;
-        };
-        self.sync_table_record_from_runtime(&table_block, cx);
-        let Some(mut table) = table_block.read(cx).record.table.clone() else {
-            return false;
-        };
-        let changed = if visual_row == 0 {
-            table.remove_header_row()
-        } else if let Some(body_idx) = visual_row.checked_sub(1)
-            && body_idx < table.rows.len()
-        {
-            table.remove_body_row(body_idx);
-            true
-        } else {
-            false
-        };
-        if !changed {
-            return false;
-        }
-        self.table_axis_selection = None;
-        self.table_axis_preview = None;
-        self.apply_table_structure_mutation(&table_block, table, cx);
-        true
+        self.mutate_target_table(cx, |table| {
+            if visual_row == 0 {
+                table.remove_header_row()
+            } else if let Some(body_idx) = visual_row.checked_sub(1)
+                && body_idx < table.rows.len()
+            {
+                table.remove_body_row(body_idx);
+                true
+            } else {
+                false
+            }
+        })
     }
 
     /// 在指定列左侧插入空列（继承相邻列对齐）。
@@ -213,6 +252,108 @@ impl MarkdownView {
             table.set_column_alignment(column, alignment);
             true
         })
+    }
+
+    /// 复制指定视觉行。
+    pub fn duplicate_table_row(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
+        self.mutate_target_table(cx, |table| table.duplicate_row(visual_row))
+    }
+
+    /// 清空指定视觉行所有单元格。
+    pub fn clear_table_row(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
+        self.mutate_target_table(cx, |table| table.clear_row(visual_row))
+    }
+
+    /// 上下移动指定视觉行（`delta < 0` 上移，`delta > 0` 下移）。
+    pub fn move_table_row(&mut self, visual_row: usize, delta: i32, cx: &mut Context<Self>) -> bool {
+        self.mutate_target_table(cx, |table| table.move_row(visual_row, delta))
+    }
+
+    /// 复制指定列。
+    pub fn duplicate_table_column(&mut self, column: usize, cx: &mut Context<Self>) -> bool {
+        self.mutate_target_table(cx, |table| table.duplicate_column(column))
+    }
+
+    /// 清空指定列所有单元格。
+    pub fn clear_table_column(&mut self, column: usize, cx: &mut Context<Self>) -> bool {
+        self.mutate_target_table(cx, |table| table.clear_column(column))
+    }
+
+    /// 左右移动指定列（`delta < 0` 左移，`delta > 0` 右移）。
+    pub fn move_table_column(&mut self, column: usize, delta: i32, cx: &mut Context<Self>) -> bool {
+        self.mutate_target_table(cx, |table| table.move_column(column, delta))
+    }
+
+    /// 删除目标整张表格块（若为文档唯一块则降级为空段落）。
+    pub fn delete_target_table(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_rendered_read_only() {
+            return false;
+        }
+        let Some(table_block) = self.target_table_block(cx) else {
+            return false;
+        };
+        let table_id = table_block.entity_id();
+        self.table_axis_selection = None;
+        self.table_axis_preview = None;
+        if self.tree.root_count() > 1 {
+            let prev_focus = self
+                .tree
+                .visible_index_for_entity_id(table_id)
+                .and_then(|idx| idx.checked_sub(1))
+                .and_then(|prev| self.tree.visible_blocks().get(prev))
+                .map(|visible| visible.entity.entity_id());
+            let _ = self.tree.remove_block_by_id_raw(table_id, cx);
+            self.tree.rebuild_metadata_and_snapshot(cx);
+            self.rebuild_table_runtimes(cx);
+            self.resubscribe_blocks(cx);
+            if let Some(target) = prev_focus {
+                self.focus_block_on_next_frame(target, cx);
+            }
+            self.commit_tree_to_shared_document(cx);
+        } else {
+            table_block.update(cx, |blk, cx| {
+                blk.clear_table_runtime();
+                blk.record.table = None;
+                blk.record.set_title(crate::markdown::inline::InlineTextTree::plain(""));
+                blk.convert_to_paragraph(cx);
+            });
+            self.rebuild_table_runtimes(cx);
+            self.commit_tree_to_shared_document(cx);
+        }
+        true
+    }
+
+    /// 响应外挂 `⋯` 菜单的完整表格轴操作。
+    pub(super) fn execute_table_axis_action(
+        &mut self,
+        table_id: EntityId,
+        kind: TableAxisKind,
+        index: usize,
+        action: TableAxisAction,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.select_table_axis(table_id, kind, index, cx);
+        use TableAxisAction as A;
+        use TableAxisKind as K;
+        match (kind, action) {
+            (K::Row, A::InsertBefore) => self.insert_table_row_above(index, cx),
+            (K::Row, A::InsertAfter) => self.insert_table_row_below(index, cx),
+            (K::Row, A::Duplicate) => self.duplicate_table_row(index, cx),
+            (K::Row, A::Clear) => self.clear_table_row(index, cx),
+            (K::Row, A::MoveBackward) => self.move_table_row(index, -1, cx),
+            (K::Row, A::MoveForward) => self.move_table_row(index, 1, cx),
+            (K::Row, A::DeleteAxis) => self.delete_table_row(index, cx),
+            (K::Column, A::InsertBefore) => self.insert_table_column_left(index, cx),
+            (K::Column, A::InsertAfter) => self.insert_table_column_right(index, cx),
+            (K::Column, A::Align(align)) => self.align_table_column(index, align, cx),
+            (K::Column, A::Duplicate) => self.duplicate_table_column(index, cx),
+            (K::Column, A::Clear) => self.clear_table_column(index, cx),
+            (K::Column, A::MoveBackward) => self.move_table_column(index, -1, cx),
+            (K::Column, A::MoveForward) => self.move_table_column(index, 1, cx),
+            (K::Column, A::DeleteAxis) => self.delete_table_column(index, cx),
+            (_, A::DeleteTable) => self.delete_target_table(cx),
+            (K::Row, A::Align(_)) => false,
+        }
     }
 
     fn mutate_target_table(
@@ -339,82 +480,4 @@ fn append_markdown_snippet(current: &str, snippet: &str) -> String {
     } else {
         format!("{current}\n\n{snippet}\n")
     }
-}
-
-/// 扫描源码中由空行打断的相邻管道表格碎片并将其合并为一个连续 GFM 表格。
-#[must_use]
-pub fn merge_markdown_table_fragments(source: &str) -> Option<String> {
-    let lines: Vec<String> = source.lines().map(ToOwned::to_owned).collect();
-    if lines.is_empty() {
-        return None;
-    }
-    let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
-    let mut idx = 0usize;
-    let mut merged_any = false;
-
-    while idx < lines.len() {
-        let region_end = collect_root_table_candidate_region(&lines, idx);
-        if region_end > idx
-            && let Some(mut table) = parse_table_region(&lines[idx..region_end])
-        {
-            let mut end = region_end;
-            let mut probe = end;
-            let mut table_merged = false;
-            while probe < lines.len() {
-                while probe < lines.len() && lines[probe].trim().is_empty() {
-                    probe += 1;
-                }
-                if probe >= lines.len() {
-                    break;
-                }
-                let next_end = collect_root_table_candidate_region(&lines, probe);
-                if next_end > probe
-                    && let Some(next_table) = parse_table_region(&lines[probe..next_end])
-                {
-                    table.rows.push(next_table.header);
-                    table.rows.extend(next_table.rows);
-                    end = next_end;
-                    probe = end;
-                    table_merged = true;
-                    merged_any = true;
-                    continue;
-                }
-                let frag_start = probe;
-                while probe < lines.len()
-                    && (lines[probe].trim().starts_with('|') || lines[probe].trim().ends_with('|'))
-                {
-                    probe += 1;
-                }
-                if probe > frag_start
-                    && let Some(rows) =
-                        parse_table_fragment_rows(&lines[frag_start..probe], table.column_count())
-                {
-                    table.rows.extend(rows);
-                    end = probe;
-                    table_merged = true;
-                    merged_any = true;
-                    continue;
-                }
-                break;
-            }
-            if table_merged {
-                out_lines.extend(serialize_table_markdown_lines(&table));
-            } else {
-                out_lines.extend_from_slice(&lines[idx..end]);
-            }
-            idx = end;
-            continue;
-        }
-        out_lines.push(lines[idx].clone());
-        idx += 1;
-    }
-
-    if !merged_any {
-        return None;
-    }
-    let mut result = out_lines.join("\n");
-    if source.ends_with('\n') {
-        result.push('\n');
-    }
-    Some(result)
 }

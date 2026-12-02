@@ -12,7 +12,13 @@
 //! GPL-3.0-or-later.  This module is a clean-room adaptation to Gmark's
 //! `MathNode`/`MathSlot` model and does not depend on the referenced source.
 
-use super::{MathAst, MathCursor2D, MathDocument, MathNode, MathPath, MathSelection, MathSlot};
+#[path = "geometry_layout.rs"]
+mod geometry_layout;
+
+use self::geometry_layout::{
+    char_boundaries, collect_geometry, layout_metrics, nearest_char_boundary, render_latex,
+};
+use super::{MathAst, MathCursor2D, MathDocument, MathPath, MathSelection, MathSlot};
 
 /// A rectangle in em units.  The origin is the top-left of the laid-out
 /// formula and y grows downwards.
@@ -236,6 +242,40 @@ impl MathVisualGeometry {
         })
     }
 
+    /// Hit-test in em coordinates and resolve directly to a [`MathCursor2D`].
+    /// Falls back to the nearest editable slot when clicking near padding/margins.
+    #[must_use]
+    pub fn hit_test_cursor(&self, x: f64, y: f64) -> Option<MathCursor2D> {
+        if let Some(hit) = self.hit_test(x, y) {
+            return Some(hit.cursor());
+        }
+        let candidate = self.slots.iter().min_by(|left, right| {
+            let left_dist = rect_distance_sq(left.rect, x, y);
+            let right_dist = rect_distance_sq(right.rect, x, y);
+            left_dist
+                .partial_cmp(&right_dist)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    (left.rect.w * left.rect.h)
+                        .partial_cmp(&(right.rect.w * right.rect.h))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        })?;
+        let boundaries = self
+            .slot_boundaries
+            .iter()
+            .find(|(slot, _)| slot == &candidate.slot)
+            .map_or_else(|| vec![0], |(_, boundaries)| boundaries.clone());
+        let len = boundaries.last().copied().unwrap_or(0);
+        let offset = if len == 0 || candidate.rect.w <= f64::EPSILON {
+            0
+        } else {
+            let fraction = ((x - candidate.rect.x) / candidate.rect.w).clamp(0.0, 1.0);
+            nearest_char_boundary(&boundaries, (fraction * len as f64).round() as usize)
+        };
+        Some(MathCursor2D::new(candidate.slot.clone(), offset))
+    }
+
     #[must_use]
     pub fn caret(&self, cursor: &MathCursor2D) -> Option<MathRect> {
         self.caret_rect(cursor)
@@ -396,6 +436,12 @@ impl MathVisualProjection {
         self.geometry.hit_test(x, y)
     }
 
+    /// Hit-test in em coordinates and return the resolved 2D cursor.
+    #[must_use]
+    pub fn hit_test_cursor(&self, x: f64, y: f64) -> Option<MathCursor2D> {
+        self.geometry.hit_test_cursor(x, y)
+    }
+
     #[must_use]
     pub fn caret(&self, cursor: &MathCursor2D) -> Option<MathRect> {
         self.caret_rect(cursor)
@@ -412,208 +458,20 @@ impl MathVisualProjection {
     }
 }
 
-fn layout_metrics(source: &str) -> (f64, f64, f64) {
-    let parsed = ratex_parser::parse(source).or_else(|_| ratex_parser::parse(r"\square"));
-    let Ok(nodes) = parsed else {
-        return (source.chars().count() as f64 * 0.5, 0.8, 0.2);
+fn rect_distance_sq(rect: MathRect, x: f64, y: f64) -> f64 {
+    let dx = if x < rect.x {
+        rect.x - x
+    } else if x > rect.right() {
+        x - rect.right()
+    } else {
+        0.0
     };
-    let root = ratex_layout::layout(&nodes, &ratex_layout::LayoutOptions::default());
-    (root.width, root.height, root.depth)
-}
-
-fn render_latex(node: &MathNode) -> String {
-    match node {
-        MathNode::Sequence(children) if children.is_empty() => r"\square".to_owned(),
-        MathNode::Sequence(children) => children.iter().map(render_latex).collect(),
-        MathNode::Text(text) | MathNode::Opaque(text) => text.clone(),
-        MathNode::Command { name } => format!("\\{name}"),
-        MathNode::Group(content) => format!("{{{}}}", render_latex(content)),
-        MathNode::Fraction {
-            numerator,
-            denominator,
-        } => format!(
-            r"\frac{{{}}}{{{}}}",
-            render_latex(numerator),
-            render_latex(denominator)
-        ),
-        MathNode::SquareRoot { index, radicand } => {
-            let index = index
-                .as_deref()
-                .map(render_latex)
-                .map(|value| format!("[{value}]"))
-                .unwrap_or_default();
-            format!(r"\sqrt{index}{{{}}}", render_latex(radicand))
-        }
-        MathNode::Delimited { pair, body } => pair.wrap_body(&render_latex(body)),
-        MathNode::Superscript(value) => format!("^{{{}}}", render_latex(value)),
-        MathNode::Subscript(value) => format!("_{{{}}}", render_latex(value)),
-        MathNode::TextMode(content) => format!(r"\text{{{}}}", render_latex(content)),
-        MathNode::Symbol { name } | MathNode::BigOperator { name } => format!("\\{name}"),
-        MathNode::Accent { name, value } => format!(r"\{name}{{{}}}", render_latex(value)),
-        MathNode::Environment { raw, .. } => render_environment(raw),
-    }
-}
-
-fn render_environment(raw: &str) -> String {
-    let Some(grid) = super::environment_grid(raw) else {
-        return raw.to_owned();
+    let dy = if y < rect.y {
+        rect.y - y
+    } else if y > rect.bottom() {
+        y - rect.bottom()
+    } else {
+        0.0
     };
-    let mut rendered = raw.to_owned();
-    for cell in grid.cells.iter().rev() {
-        let Some(value) = raw.get(cell.start..cell.end) else {
-            continue;
-        };
-        if value.trim().is_empty() {
-            rendered.replace_range(cell.start..cell.end, r"\square");
-        }
-    }
-    rendered
-}
-
-fn collect_geometry(
-    ast: &MathAst,
-    node: &MathNode,
-    path: &MathPath,
-    rect: MathRect,
-    slots: &mut Vec<MathSlotGeometry>,
-    slot_boundaries: &mut Vec<(MathSlot, Vec<usize>)>,
-    structural_rects: &mut Vec<(MathPath, MathRect)>,
-) {
-    structural_rects.push((path.clone(), rect));
-    let slot = MathSlot::node(path.clone());
-    if matches!(node, MathNode::Sequence(_)) {
-        slots.push(MathSlotGeometry {
-            slot: slot.clone(),
-            rect,
-        });
-        slot_boundaries.push((slot.clone(), char_boundaries(&node.to_latex())));
-    }
-    match node {
-        MathNode::Sequence(children) => {
-            if children.is_empty() {
-                return;
-            }
-            let mut x = rect.x;
-            for (index, child) in children.iter().enumerate() {
-                let child_width = layout_metrics(&render_latex(child)).0.max(0.12);
-                let child_rect = MathRect::new(x, rect.y, child_width, rect.h.max(0.25));
-                collect_geometry(
-                    ast,
-                    child,
-                    &path.child(index),
-                    child_rect,
-                    slots,
-                    slot_boundaries,
-                    structural_rects,
-                );
-                x += child_width;
-            }
-        }
-        MathNode::Environment { .. } => {
-            let environment_slots = ast.environment_slots(path);
-            let max_column = environment_slots
-                .iter()
-                .filter_map(MathSlot::column)
-                .max()
-                .unwrap_or(0)
-                + 1;
-            let max_row = environment_slots
-                .iter()
-                .filter_map(MathSlot::row)
-                .max()
-                .unwrap_or(0)
-                + 1;
-            for cell in environment_slots {
-                let column = cell.column().unwrap_or(0);
-                let row = cell.row().unwrap_or(0);
-                let cell_rect = MathRect::new(
-                    rect.x + rect.w * column as f64 / max_column as f64,
-                    rect.y + rect.h * row as f64 / max_row as f64,
-                    rect.w / max_column as f64,
-                    rect.h / max_row as f64,
-                );
-                slots.push(MathSlotGeometry {
-                    slot: cell.clone(),
-                    rect: cell_rect,
-                });
-                slot_boundaries.push((cell.clone(), ast_cell_boundaries(ast, &cell)));
-            }
-        }
-        _ => {
-            for (index, child) in node.children().into_iter().enumerate() {
-                let child_path = path.child(index);
-                let child_rect = child_rect(node, index, rect);
-                collect_geometry(
-                    ast,
-                    child,
-                    &child_path,
-                    child_rect,
-                    slots,
-                    slot_boundaries,
-                    structural_rects,
-                );
-            }
-        }
-    }
-}
-
-fn child_rect(node: &MathNode, index: usize, rect: MathRect) -> MathRect {
-    match node {
-        MathNode::Fraction { .. } => {
-            let half = rect.h * 0.48;
-            MathRect::new(
-                rect.x + rect.w * 0.12,
-                rect.y + if index == 0 { 0.0 } else { half },
-                rect.w * 0.76,
-                half,
-            )
-        }
-        MathNode::SquareRoot { index: Some(_), .. } if index == 0 => {
-            MathRect::new(rect.x, rect.y, rect.w * 0.35, rect.h * 0.45)
-        }
-        MathNode::SquareRoot { index: Some(_), .. } => MathRect::new(
-            rect.x + rect.w * 0.25,
-            rect.y + rect.h * 0.2,
-            rect.w * 0.7,
-            rect.h * 0.8,
-        ),
-        MathNode::SquareRoot { index: None, .. } => {
-            MathRect::new(rect.x + rect.w * 0.2, rect.y, rect.w * 0.8, rect.h)
-        }
-        MathNode::Delimited { .. } => {
-            MathRect::new(rect.x + rect.w * 0.12, rect.y, rect.w * 0.76, rect.h)
-        }
-        MathNode::Superscript(_) => {
-            MathRect::new(rect.x + rect.w * 0.2, rect.y, rect.w * 0.8, rect.h * 0.55)
-        }
-        MathNode::Subscript(_) => MathRect::new(
-            rect.x + rect.w * 0.2,
-            rect.y + rect.h * 0.45,
-            rect.w * 0.8,
-            rect.h * 0.55,
-        ),
-        _ => rect,
-    }
-}
-
-fn ast_cell_boundaries(ast: &MathAst, slot: &MathSlot) -> Vec<usize> {
-    super::slot_source(&MathDocument::parse(ast.to_latex()), slot)
-        .map_or_else(|_| vec![0], |source| char_boundaries(&source))
-}
-
-fn char_boundaries(source: &str) -> Vec<usize> {
-    let mut boundaries = source
-        .char_indices()
-        .map(|(offset, _)| offset)
-        .collect::<Vec<_>>();
-    boundaries.push(source.len());
-    boundaries
-}
-
-fn nearest_char_boundary(boundaries: &[usize], desired: usize) -> usize {
-    boundaries
-        .iter()
-        .min_by_key(|boundary| boundary.abs_diff(desired))
-        .copied()
-        .unwrap_or(0)
+    dx * dx + dy * dy
 }

@@ -8,10 +8,11 @@ use gmark_plugin_sdk::OverlayRequest;
 use gpui::{AppContext as _, Context, Entity, EntityId, SharedString};
 
 use crate::blocks::{
-    Block, BlockDropPlacement, BlockKind, CalloutVariant, CodeFenceOpening, EditingCommandId,
-    InlineFormat,
+    Block, BlockClipboardAction, BlockDropPlacement, BlockKind, BlockRecord, CalloutVariant,
+    CodeFenceOpening, EditingCommandId, InlineFormat,
 };
 use crate::markdown::inline::InlineTextTree;
+use crate::markdown::table::TableData;
 
 use super::MarkdownView;
 
@@ -226,12 +227,16 @@ impl MarkdownView {
         }
     }
 
-    /// 响应 `markdown:set_block:<tag>` 原生菜单命令，转换当前活动块（缺省首块）的语义类型。
+    /// 响应 `markdown:set_block:<tag>` 原生菜单与扩展表格轴命令。
     pub(super) fn set_active_block_kind_by_tag(&mut self, tag: &str, cx: &mut Context<Self>) -> bool {
         if self.is_rendered_read_only() {
             return false;
         }
-        let command = match tag.trim().to_ascii_lowercase().as_str() {
+        let normalized = tag.trim().to_ascii_lowercase();
+        if let Some(handled) = self.try_dispatch_table_axis_tag(&normalized, cx) {
+            return handled;
+        }
+        let command = match normalized.as_str() {
             "h1" => EditingCommandId::Heading1,
             "h2" => EditingCommandId::Heading2,
             "h3" => EditingCommandId::Heading3,
@@ -258,8 +263,130 @@ impl MarkdownView {
         true
     }
 
+    fn try_dispatch_table_axis_tag(&mut self, tag: &str, cx: &mut Context<Self>) -> Option<bool> {
+        if tag == "table_delete_whole" {
+            return Some(self.delete_target_table(cx));
+        }
+        let parse_idx = |prefix: &str| tag.strip_prefix(prefix)?.parse::<usize>().ok();
+        if let Some(idx) = parse_idx("table_row_duplicate:") {
+            return Some(self.duplicate_table_row(idx, cx));
+        }
+        if let Some(idx) = parse_idx("table_row_clear:") {
+            return Some(self.clear_table_row(idx, cx));
+        }
+        if let Some(idx) = parse_idx("table_row_move_up:") {
+            return Some(self.move_table_row(idx, -1, cx));
+        }
+        if let Some(idx) = parse_idx("table_row_move_down:") {
+            return Some(self.move_table_row(idx, 1, cx));
+        }
+        if let Some(idx) = parse_idx("table_col_duplicate:") {
+            return Some(self.duplicate_table_column(idx, cx));
+        }
+        if let Some(idx) = parse_idx("table_col_clear:") {
+            return Some(self.clear_table_column(idx, cx));
+        }
+        if let Some(idx) = parse_idx("table_col_move_left:") {
+            return Some(self.move_table_column(idx, -1, cx));
+        }
+        if let Some(idx) = parse_idx("table_col_move_right:") {
+            return Some(self.move_table_column(idx, 1, cx));
+        }
+        None
+    }
+
     fn apply_inline(&mut self, block: &Entity<Block>, format: InlineFormat, cx: &mut Context<Self>) {
         block.update(cx, |blk, cx| blk.toggle_inline_format(format, cx));
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 在当前块下方插入指定类型的块并自动聚焦（供飞书块菜单「在下方添加」二级面板调用）。
+    pub(super) fn insert_block_below_with_command(
+        &mut self,
+        entity_id: EntityId,
+        command: EditingCommandId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        let Some(location) = self.tree.find_block_location(entity_id) else {
+            return;
+        };
+        if command == EditingCommandId::Table {
+            let mut record = BlockRecord::new(BlockKind::Table, InlineTextTree::plain(""));
+            record.table = Some(TableData::new_empty(2, 3));
+            let table_block = cx.new(|cx| Block::with_record(cx, record));
+            self.tree.insert_blocks_at(
+                location.parent,
+                location.index + 1,
+                vec![table_block.clone()],
+                cx,
+            );
+            self.rebuild_table_runtimes(cx);
+            self.resubscribe_blocks(cx);
+            if let Some(first_cell) = table_block
+                .read(cx)
+                .table_runtime
+                .as_ref()
+                .and_then(|rt| rt.header.first())
+                .cloned()
+            {
+                self.focus_block_on_next_frame(first_cell.entity_id(), cx);
+            }
+            self.commit_tree_to_shared_document(cx);
+            return;
+        }
+        let new_block = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("")));
+        let new_id = new_block.entity_id();
+        self.tree.insert_blocks_at(
+            location.parent,
+            location.index + 1,
+            vec![new_block.clone()],
+            cx,
+        );
+        self.resubscribe_blocks(cx);
+        self.execute_editing_command(new_id, &new_block, command, cx);
+        self.focus_block_on_next_frame(new_id, cx);
+    }
+
+    /// 执行块菜单中的剪切 / 复制 / 复制为 Markdown 动作。
+    pub(super) fn execute_block_clipboard_action(
+        &mut self,
+        entity_id: EntityId,
+        block: &Entity<Block>,
+        action: BlockClipboardAction,
+        cx: &mut Context<Self>,
+    ) {
+        let content = match action {
+            BlockClipboardAction::Copy => block.read(cx).selectable_display_text().to_owned(),
+            BlockClipboardAction::CopyAsMarkdown | BlockClipboardAction::Cut => {
+                crate::tree::DocumentTree::markdown_text_for_roots(std::slice::from_ref(block), cx)
+            }
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(content));
+        if action == BlockClipboardAction::Cut && !self.is_rendered_read_only() {
+            self.execute_editing_command(entity_id, block, EditingCommandId::DeleteBlock, cx);
+        }
+    }
+
+    /// 原地切换 Callout 变体（Note / Tip / Important / Warning / Caution）并刷新整组外观。
+    pub(super) fn change_callout_variant(
+        &mut self,
+        block: &Entity<Block>,
+        variant: CalloutVariant,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_rendered_read_only() {
+            return;
+        }
+        block.update(cx, |blk, cx| {
+            blk.record.kind = BlockKind::Callout(variant);
+            blk.callout_variant = Some(variant);
+            blk.sync_render_cache();
+            cx.notify();
+        });
+        self.tree.rebuild_metadata_and_snapshot(cx);
         self.commit_tree_to_shared_document(cx);
     }
 
