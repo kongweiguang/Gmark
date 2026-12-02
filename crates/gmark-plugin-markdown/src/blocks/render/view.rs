@@ -446,7 +446,7 @@ impl Render for Block {
         let drop_target = cx.entity().downgrade();
         let drop_border = wb.accent;
         let drop_placement = self.block_drop_placement;
-        if selection_toolbar.is_some() || slash_menu.is_some() || block_gutter.is_some() {
+        if selection_toolbar.is_some() || slash_menu.is_some() || !block_gutter.is_empty() {
             div()
                 .group(block_group)
                 .relative()

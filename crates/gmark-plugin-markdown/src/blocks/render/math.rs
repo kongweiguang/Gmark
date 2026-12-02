@@ -184,6 +184,7 @@ impl Block {
             .key_context(BLOCK_EDITOR_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_exit_code_block))
+            .on_action(cx.listener(Self::on_math_dismiss))
             .relative();
         root.child(surface)
             .child(self.render_math_palette_overlay(theme, viewport, None, cx))

@@ -22,7 +22,7 @@ impl Block {
         strings: &I18nStrings,
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         if self.is_read_only()
             || self.is_table_cell()
             // Callout/脚注虽由多个内部 Block 承担编辑，但对用户是一个语义块；
@@ -33,7 +33,7 @@ impl Block {
                 self.footnote_anchor.is_some(),
             )
         {
-            return None;
+            return Vec::new();
         }
         let c = &theme.colors;
         let palette = &c.workbench;
@@ -142,8 +142,11 @@ impl Block {
                 MouseButton::Left,
                 cx.listener(move |block, _event, window, cx| {
                     block.focus_handle.focus(window, cx);
+                    crate::blocks::render::TableUiOverlayStore::close_all(cx);
+                    crate::blocks::render::CalloutVariantPickerStore::close(cx);
                     BlockActionMenuStore::toggle_menu(block_id, cx);
                     cx.stop_propagation();
+                    cx.refresh_windows();
                     cx.notify();
                 }),
             )
@@ -160,34 +163,65 @@ impl Block {
                 }
             });
 
-        let action_menu =
-            self.render_block_action_menu(capsule_left, gutter_top, theme, strings, viewport, cx);
-
-        Some(
-            div()
-                .id(ElementId::Name(
-                    format!("block-context-gutter-{block_id}").into(),
-                ))
-                .debug_selector(|| "block-context-gutter".to_owned())
-                .absolute()
-                .left(px(capsule_left))
-                .top(px(gutter_top))
-                .w(px(BLOCK_GUTTER_CAPSULE_WIDTH))
-                .h(px(BLOCK_GUTTER_CAPSULE_HEIGHT))
-                .flex()
-                .items_center()
-                .opacity(if menu_open || highlighted {
-                    1.0
-                } else if focused {
-                    0.85
-                } else {
+        let viewport_w = f32::from(viewport.width).max(320.0);
+        let max_width = theme.markdown_style.layout.content_max_width.max(360.0);
+        let fallback_column_left = ((viewport_w - max_width) / 2.0).max(40.0);
+        let (block_root_left_win, block_root_top_win) = match self.last_bounds {
+            Some(bounds) => {
+                let text_inset_x = if self.callout_anchor.is_some() {
+                    20.0 + ms_blocks.callout_header_gap.max(8.0)
+                } else if self.footnote_anchor.is_some() {
                     0.0
-                })
-                .group_hover(group, |gutter| gutter.opacity(1.0))
-                .child(capsule)
-                .children(action_menu)
-                .into_any_element(),
-        )
+                } else {
+                    rendered_inset
+                        + theme.markdown_style.layout.nested_block_indent * self.render_depth as f32
+                        + d.quote_padding_left * self.visible_quote_depth as f32
+                };
+                (
+                    f32::from(bounds.left()) - text_inset_x,
+                    f32::from(bounds.top()) - block_padding_y,
+                )
+            }
+            None => (fallback_column_left + container_inset, 100.0),
+        };
+        let placement = super::compute_block_action_menu_placement(
+            block_root_left_win,
+            block_root_top_win,
+            capsule_left,
+            gutter_top,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+        );
+        let action_menu = self.render_block_action_menu(placement, theme, strings, cx);
+
+        let gutter = div()
+            .id(ElementId::Name(
+                format!("block-context-gutter-{block_id}").into(),
+            ))
+            .debug_selector(|| "block-context-gutter".to_owned())
+            .absolute()
+            .left(px(capsule_left))
+            .top(px(gutter_top))
+            .w(px(BLOCK_GUTTER_CAPSULE_WIDTH))
+            .h(px(BLOCK_GUTTER_CAPSULE_HEIGHT))
+            .flex()
+            .items_center()
+            .opacity(if menu_open || highlighted {
+                1.0
+            } else if focused {
+                0.85
+            } else {
+                0.0
+            })
+            .group_hover(group, |gutter| gutter.opacity(1.0))
+            .child(capsule)
+            .into_any_element();
+        let mut elements = Vec::with_capacity(2);
+        elements.push(gutter);
+        if let Some(menu) = action_menu {
+            elements.push(menu);
+        }
+        elements
     }
 
     pub fn render_slash_menu(

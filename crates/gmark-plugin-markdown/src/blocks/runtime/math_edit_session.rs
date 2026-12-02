@@ -116,6 +116,33 @@ impl Block {
         }
     }
 
+    /// 退出公式编辑态：块级公式（`BlockKind::MathBlock`）主动失焦避免下一帧 `sync_math_edit_focus` 重入编辑态，
+    /// 仅行内公式回焦当前正文块 `self.focus_handle`。
+    pub fn exit_math_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_math_edit(cx);
+        if self.kind() == BlockKind::MathBlock {
+            window.blur(cx);
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn on_math_dismiss(
+        &mut self,
+        _: &gmark_ui::actions::DismissTransientUi,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.math_edit_session.is_some()
+            || self.math_edit_inline_range.is_some()
+            || self.kind() == BlockKind::MathBlock
+        {
+            self.exit_math_edit(window, cx);
+            cx.stop_propagation();
+        }
+    }
+
     pub(crate) fn current_math_raw(&self) -> String {
         if let Some(range) = self.math_edit_inline_range.as_ref() {
             return self

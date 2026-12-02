@@ -145,7 +145,7 @@ impl Block {
             .border_color(if language_focused || self.code_language_menu_open {
                 c.code_language_input_border.opacity(0.9)
             } else {
-                hsla(0.0, 0.0, 0.0, 0.0)
+                gpui::transparent_black()
             })
             .bg(if language_focused || self.code_language_menu_open {
                 c.code_language_input_bg
@@ -311,11 +311,7 @@ impl Block {
             .justify_center()
             .gap(px(3.0))
             .rounded(px(6.0))
-            .bg(if wrapped {
-                wb.accent_soft
-            } else {
-                hsla(0.0, 0.0, 0.0, 0.0)
-            })
+            .when(wrapped, |this| this.bg(wb.accent_soft))
             .hover(|this| this.bg(wb.control_hover))
             .cursor_pointer()
             .tooltip(move |_window, cx| gmark_ui::ui_tooltip(wrap_tooltip.clone(), cx))

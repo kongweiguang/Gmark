@@ -382,6 +382,7 @@ pub(super) struct ImageBoxLayout {
     pub(super) allow_resize: bool,
 }
 
+pub use callout::CalloutVariantPickerStore;
 pub use helpers::rendered_content_inset;
 use helpers::*;
 pub use html_media::natural_image_frame_width_px;
@@ -396,3 +397,6 @@ pub use media_cards::{
     ResolvedMediaPresentation, media_extension_badge, media_icon_path, resolve_media_presentation,
 };
 pub use rich_selection::HtmlFlowHitSegment;
+pub use table_controls::{
+    TableUiOverlayStore, clamped_table_column_pill_left, table_visible_right_edge,
+};

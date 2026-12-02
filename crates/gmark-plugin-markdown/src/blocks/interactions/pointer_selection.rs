@@ -169,6 +169,9 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::blocks::dismiss_all_transient_block_menus(cx) {
+            cx.refresh_windows();
+        }
         // 原生表格容器包裹着独立的单元格编辑器；容器不得重复处理从单元格冒泡的点击，
         // 否则会在单元格请求聚焦后立即把焦点抢回表格块。
         if self.kind() == BlockKind::Table && self.table_runtime.is_some() {
@@ -281,6 +284,9 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::blocks::dismiss_all_transient_block_menus(cx) {
+            cx.refresh_windows();
+        }
         if self.kind() == BlockKind::Table && self.table_runtime.is_some() {
             self.is_selecting = false;
             self.pointer_selection = None;

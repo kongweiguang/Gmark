@@ -230,19 +230,26 @@ impl Block {
                 && (modifiers.platform || modifiers.control)
                 && !modifiers.alt
             {
-                self.finish_math_edit(cx);
+                self.exit_math_edit(window, cx);
                 cx.stop_propagation();
                 return;
             }
             if event.keystroke.key == "escape" {
-                self.finish_math_edit(cx);
+                self.exit_math_edit(window, cx);
                 cx.stop_propagation();
                 return;
             }
         }
-        if event.keystroke.key == "escape" && self.cancel_image_selection(cx) {
-            cx.stop_propagation();
-            return;
+        if event.keystroke.key == "escape" {
+            if crate::blocks::dismiss_all_transient_block_menus(cx) {
+                cx.refresh_windows();
+                cx.stop_propagation();
+                return;
+            }
+            if self.cancel_image_selection(cx) {
+                cx.stop_propagation();
+                return;
+            }
         }
         // 表格单元格内 Shift+Enter 插入软换行 `<br>`。
         if self.is_table_cell()

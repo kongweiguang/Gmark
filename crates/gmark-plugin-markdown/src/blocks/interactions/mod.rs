@@ -153,6 +153,11 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::blocks::dismiss_all_transient_block_menus(cx) {
+            cx.refresh_windows();
+            cx.stop_propagation();
+            return;
+        }
         self.dispatch_host_action(BlockHostAction::DismissTransientUi, window, cx);
     }
 

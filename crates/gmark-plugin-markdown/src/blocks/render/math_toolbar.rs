@@ -258,8 +258,7 @@ impl Block {
                             .on_click(move |_event, window, cx| {
                                 cx.stop_propagation();
                                 let _ = done_block.update(cx, |block, cx| {
-                                    block.finish_math_edit(cx);
-                                    block.focus_handle.focus(window, cx);
+                                    block.exit_math_edit(window, cx);
                                 });
                             })
                             .child(done_label),
@@ -281,8 +280,7 @@ impl Block {
                             .on_click(move |_event, window, cx| {
                                 cx.stop_propagation();
                                 let _ = close_block.update(cx, |block, cx| {
-                                    block.finish_math_edit(cx);
-                                    block.focus_handle.focus(window, cx);
+                                    block.exit_math_edit(window, cx);
                                 });
                             })
                             .child(

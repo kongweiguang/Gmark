@@ -261,4 +261,5 @@ mod block_menu_state;
 mod render;
 mod resolver;
 
-pub(crate) use block_menu_state::BlockActionMenuStore;
+pub use block_menu::{BlockActionMenuPlacement, compute_block_action_menu_placement};
+pub use block_menu_state::BlockActionMenuStore;

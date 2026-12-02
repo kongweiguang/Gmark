@@ -10,19 +10,23 @@ use super::*;
 use crate::blocks::CalloutVariant;
 
 #[derive(Default)]
-struct CalloutVariantPickerStore {
+pub struct CalloutVariantPickerStore {
     open_block: Option<Uuid>,
 }
 
 impl Global for CalloutVariantPickerStore {}
 
 impl CalloutVariantPickerStore {
-    fn is_open(block_id: Uuid, cx: &App) -> bool {
+    pub fn is_open(block_id: Uuid, cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|store| store.open_block == Some(block_id))
     }
 
-    fn toggle(block_id: Uuid, cx: &mut App) {
+    pub fn open_block(cx: &App) -> Option<Uuid> {
+        cx.try_global::<Self>().and_then(|store| store.open_block)
+    }
+
+    pub fn toggle(block_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
@@ -34,10 +38,14 @@ impl CalloutVariantPickerStore {
         }
     }
 
-    fn close(cx: &mut App) {
-        if cx.try_global::<Self>().is_some() {
+    pub fn close(cx: &mut App) -> bool {
+        let was_open = cx
+            .try_global::<Self>()
+            .is_some_and(|store| store.open_block.is_some());
+        if was_open {
             cx.global_mut::<Self>().open_block = None;
         }
+        was_open
     }
 }
 
@@ -170,11 +178,7 @@ impl Block {
                             .items_center()
                             .justify_between()
                             .rounded(px(5.0))
-                            .bg(if active {
-                                wb.control_hover
-                            } else {
-                                hsla(0.0, 0.0, 0.0, 0.0)
-                            })
+                            .when(active, |this| this.bg(wb.control_hover))
                             .hover(|this| this.bg(wb.control_hover))
                             .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
@@ -242,7 +246,10 @@ impl Block {
                     .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |_block, _e, _w, cx| {
                         cx.stop_propagation();
+                        crate::blocks::slash_command::BlockActionMenuStore::close_menu(cx);
+                        super::TableUiOverlayStore::close_all(cx);
                         CalloutVariantPickerStore::toggle(block_id, cx);
+                        cx.refresh_windows();
                         cx.notify();
                     }))
             })

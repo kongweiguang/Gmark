@@ -19,6 +19,66 @@ const BLOCK_MENU_WIDTH: f32 = 232.0;
 const BLOCK_MENU_ESTIMATED_HEIGHT: f32 = 340.0;
 const BLOCK_MENU_VIEWPORT_INSET: f32 = 8.0;
 
+/// 独立 `BlockActionMenu` 相对 `Block` 根 `.relative()` 的定位结果（与 `block-context-gutter` 同级，无双重偏移）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockActionMenuPlacement {
+    pub open_right: bool,
+    pub open_above: bool,
+    pub menu_left: f32,
+    pub menu_top: f32,
+    pub submenu_flip_left: bool,
+    pub submenu_left: f32,
+}
+
+/// 按 `Block` 根窗口坐标、`capsule_left`/`capsule_top` 与视口尺寸计算主菜单与二级插入面板定位。
+pub fn compute_block_action_menu_placement(
+    block_root_left_win: f32,
+    block_root_top_win: f32,
+    capsule_left: f32,
+    capsule_top: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> BlockActionMenuPlacement {
+    let viewport_w = viewport_w.max(320.0);
+    let viewport_h = viewport_h.max(240.0);
+    let capsule_left_win = block_root_left_win + capsule_left;
+    let open_right = capsule_left_win - BLOCK_MENU_WIDTH - 6.0 < BLOCK_MENU_VIEWPORT_INSET;
+    let raw_menu_left = if open_right {
+        capsule_left + 44.0
+    } else {
+        capsule_left - BLOCK_MENU_WIDTH - 6.0
+    };
+    let min_menu_left = BLOCK_MENU_VIEWPORT_INSET - block_root_left_win;
+    let max_menu_left =
+        (viewport_w - BLOCK_MENU_WIDTH - BLOCK_MENU_VIEWPORT_INSET - block_root_left_win)
+            .max(min_menu_left);
+    let menu_left = raw_menu_left.clamp(min_menu_left, max_menu_left);
+    let open_above =
+        block_root_top_win + capsule_top + BLOCK_MENU_ESTIMATED_HEIGHT > viewport_h - 12.0;
+    let menu_top = if open_above {
+        (capsule_top - BLOCK_MENU_ESTIMATED_HEIGHT + super::BLOCK_GUTTER_CAPSULE_HEIGHT)
+            .max(-block_root_top_win + BLOCK_MENU_VIEWPORT_INSET)
+    } else {
+        capsule_top
+    };
+    let menu_left_win = block_root_left_win + menu_left;
+    let submenu_flip_left = menu_left_win + BLOCK_MENU_WIDTH + INSERT_SUBMENU_WIDTH
+        > viewport_w - BLOCK_MENU_VIEWPORT_INSET;
+    let submenu_left = if submenu_flip_left {
+        -INSERT_SUBMENU_WIDTH - 4.0
+    } else {
+        BLOCK_MENU_WIDTH - 2.0
+    };
+    BlockActionMenuPlacement {
+        open_right,
+        open_above,
+        menu_left,
+        menu_top,
+        submenu_flip_left,
+        submenu_left,
+    }
+}
+
 const ICON_SCISSORS: &str = "icon/ui/scissors.svg";
 const ICON_COPY: &str = "icon/ui/copy.svg";
 const ICON_CLIPBOARD: &str = "icon/ui/clipboard.svg";
@@ -30,14 +90,12 @@ const ICON_PLUS: &str = "icon/ui/plus.svg";
 const ICON_CHEVRON_RIGHT: &str = "icon/ui/chevron-right.svg";
 
 impl Block {
-    /// 渲染独立 `BlockActionMenu`（232px 宽，锚定胶囊左侧并自动翻转）。
+    /// 渲染独立 `BlockActionMenu`（232px 宽，挂于 `Block` 根 `.relative()` 下与胶囊同级，锚定胶囊左右自动翻转）。
     pub fn render_block_action_menu(
         &self,
-        capsule_left: f32,
-        capsule_top: f32,
+        placement: BlockActionMenuPlacement,
         theme: &Theme,
         strings: &I18nStrings,
-        viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let block_id = self.record.id;
@@ -54,25 +112,8 @@ impl Block {
         let context = self.editing_command_context();
         let kind = self.kind();
         let block = cx.entity().downgrade();
-
-        let viewport_w = f32::from(viewport.width).max(320.0);
-        let viewport_h = f32::from(viewport.height).max(240.0);
-        let block_left_win = self.last_bounds.map(|b| f32::from(b.left())).unwrap_or(280.0);
-        let block_top_win = self.last_bounds.map(|b| f32::from(b.top())).unwrap_or(100.0);
-        let open_right =
-            block_left_win + capsule_left - BLOCK_MENU_WIDTH - 6.0 < BLOCK_MENU_VIEWPORT_INSET;
-        let menu_left = if open_right {
-            capsule_left + 44.0
-        } else {
-            capsule_left - BLOCK_MENU_WIDTH - 6.0
-        };
-        let open_above =
-            block_top_win + capsule_top + BLOCK_MENU_ESTIMATED_HEIGHT > viewport_h - 12.0;
-        let menu_top = if open_above {
-            (capsule_top - BLOCK_MENU_ESTIMATED_HEIGHT + 24.0).max(-block_top_win + 8.0)
-        } else {
-            capsule_top
-        };
+        let menu_left = placement.menu_left;
+        let menu_top = placement.menu_top;
 
         let grid_rows: [[(&'static str, EditingCommandId); 6]; 2] = [
             [
@@ -235,17 +276,10 @@ impl Block {
         let move_up_disabled = !EditingCommandId::MoveBlockUp.is_available(context);
         let move_down_disabled = !EditingCommandId::MoveBlockDown.is_available(context);
         let submenu_open = BlockActionMenuStore::is_insert_submenu_open(cx);
-        let submenu_flip_left = block_left_win + menu_left + BLOCK_MENU_WIDTH + INSERT_SUBMENU_WIDTH
-            > viewport_w - 8.0;
-        let submenu_left = if submenu_flip_left {
-            -INSERT_SUBMENU_WIDTH - 4.0
-        } else {
-            BLOCK_MENU_WIDTH - 2.0
-        };
         let insert_submenu = submenu_open.then(|| {
             render_insert_below_submenu(
                 block_id,
-                submenu_left,
+                placement.submenu_left,
                 zh,
                 theme,
                 material.background,
@@ -267,11 +301,7 @@ impl Block {
             .items_center()
             .justify_between()
             .rounded(px(5.0))
-            .bg(if submenu_open {
-                wb.control_hover
-            } else {
-                hsla(0.0, 0.0, 0.0, 0.0)
-            })
+            .when(submenu_open, |this| this.bg(wb.control_hover))
             .hover(|this| this.bg(wb.control_hover))
             .cursor_pointer()
             .on_hover(move |hovered, _w, cx| {

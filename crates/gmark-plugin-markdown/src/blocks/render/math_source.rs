@@ -70,6 +70,7 @@ impl Block {
             .on_action(cx.listener(Self::on_math_source_cut))
             .on_action(cx.listener(Self::on_math_source_paste))
             .on_action(cx.listener(Self::on_exit_code_block))
+            .on_action(cx.listener(Self::on_math_dismiss))
             .child(
                 div()
                     .debug_selector(|| "math-source-delimiter-badge".to_owned())
@@ -167,6 +168,7 @@ impl Block {
             .key_context(BLOCK_EDITOR_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_exit_code_block))
+            .on_action(cx.listener(Self::on_math_dismiss))
             .child(
                 div()
                     .id("inline-math-visual-editor")

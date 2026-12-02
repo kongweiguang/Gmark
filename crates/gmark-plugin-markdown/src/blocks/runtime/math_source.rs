@@ -269,10 +269,8 @@ impl Block {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         if key == "escape" {
-            self.finish_math_edit(cx);
-            self.focus_handle.focus(window, cx);
+            self.exit_math_edit(window, cx);
             cx.stop_propagation();
-            cx.notify();
             return;
         }
         if key == "enter" && (modifiers.platform || modifiers.control) && !modifiers.alt {

@@ -22,7 +22,7 @@ pub(super) struct TableUiEntry {
 }
 
 #[derive(Default)]
-pub(super) struct TableUiOverlayStore {
+pub struct TableUiOverlayStore {
     entries: HashMap<Uuid, TableUiEntry>,
 }
 
@@ -34,6 +34,17 @@ impl TableUiOverlayStore {
             .and_then(|store| store.entries.get(&table_id))
             .cloned()
             .unwrap_or_default()
+    }
+
+    pub fn open_menu_for(table_id: Uuid, cx: &App) -> Option<(TableAxisKind, usize)> {
+        cx.try_global::<Self>()
+            .and_then(|store| store.entries.get(&table_id))
+            .and_then(|entry| entry.open_menu)
+    }
+
+    pub fn has_open_menu(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|store| store.entries.values().any(|entry| entry.open_menu.is_some()))
     }
 
     pub(super) fn set_hovered_cell(
@@ -87,7 +98,7 @@ impl TableUiOverlayStore {
         changed
     }
 
-    pub(super) fn toggle_menu(
+    pub fn toggle_menu(
         table_id: Uuid,
         kind: TableAxisKind,
         index: usize,
@@ -96,21 +107,52 @@ impl TableUiOverlayStore {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
-        let entry = cx.global_mut::<Self>().entries.entry(table_id).or_default();
-        if entry.open_menu == Some((kind, index)) {
+        let store = cx.global_mut::<Self>();
+        let already_open = store
+            .entries
+            .get(&table_id)
+            .is_some_and(|entry| entry.open_menu == Some((kind, index)));
+        for entry in store.entries.values_mut() {
             entry.open_menu = None;
-        } else {
-            entry.open_menu = Some((kind, index));
+        }
+        if !already_open {
+            store.entries.entry(table_id).or_default().open_menu = Some((kind, index));
         }
     }
 
-    pub(super) fn close_menu(table_id: Uuid, cx: &mut App) {
+    pub fn close_menu(table_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_some()
             && let Some(entry) = cx.global_mut::<Self>().entries.get_mut(&table_id)
         {
             entry.open_menu = None;
         }
     }
+
+    pub fn close_all(cx: &mut App) -> bool {
+        if !Self::has_open_menu(cx) {
+            return false;
+        }
+        for entry in cx.global_mut::<Self>().entries.values_mut() {
+            entry.open_menu = None;
+        }
+        true
+    }
+}
+
+/// 宽表横向滚动时外挂 `+` 条与列胶囊的可见右边界，绝不超出视口容器 `host_width`。
+pub fn table_visible_right_edge(table_width: f32, host_width: f32) -> f32 {
+    table_width.min(host_width).max(0.0)
+}
+
+/// 将列 `⋯` 胶囊 X 坐标约束在 `[0.0, (visible_right_edge - pill_width).max(0.0)]` 内。
+pub fn clamped_table_column_pill_left(
+    col_left: f32,
+    col_width: f32,
+    pill_width: f32,
+    visible_right_edge: f32,
+) -> f32 {
+    let max_left = (visible_right_edge - pill_width).max(0.0);
+    (col_left + (col_width - pill_width) / 2.0).clamp(0.0, max_left)
 }
 
 pub(super) struct TableExternalControlsArgs<'a> {
@@ -153,7 +195,7 @@ pub(super) fn render_table_external_controls(
         .or_else(|| active_cell.map(|(row, _)| row));
 
     let mut controls = Vec::with_capacity(6);
-    let visible_right_edge = table_width.min(host_width.max(table_width));
+    let visible_right_edge = table_visible_right_edge(table_width, host_width);
 
     if let Some(col) = active_col
         && col < column_widths.len()
@@ -161,7 +203,8 @@ pub(super) fn render_table_external_controls(
         let col_left: f32 = column_widths.iter().take(col).sum();
         let pill_w = 26.0f32;
         let pill_h = 13.0f32;
-        let pill_left = (col_left + (column_widths[col] - pill_w) / 2.0).max(0.0);
+        let pill_left =
+            clamped_table_column_pill_left(col_left, column_widths[col], pill_w, visible_right_edge);
         let is_open = open_menu == Some((TableAxisKind::Column, col));
         let hover_block = weak_table.clone();
         let click_block = weak_table.clone();
@@ -205,7 +248,10 @@ pub(super) fn render_table_external_controls(
                 })
                 .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
                     cx.stop_propagation();
+                    crate::blocks::slash_command::BlockActionMenuStore::close_menu(cx);
+                    super::CalloutVariantPickerStore::close(cx);
                     TableUiOverlayStore::toggle_menu(table_id, TableAxisKind::Column, col, cx);
+                    cx.refresh_windows();
                     let _ = click_block.update(cx, |_block, cx| cx.notify());
                 })
                 .on_mouse_down(MouseButton::Right, move |event, _w, cx| {
@@ -233,6 +279,7 @@ pub(super) fn render_table_external_controls(
                 .get(col)
                 .copied()
                 .unwrap_or(TableColumnAlignment::Default);
+            let popover_left = pill_left.min((visible_right_edge - 184.0).max(0.0));
             controls.push(render_axis_popover(
                 AxisPopoverArgs {
                     table_id,
@@ -240,7 +287,7 @@ pub(super) fn render_table_external_controls(
                     index: col,
                     total_count: column_widths.len(),
                     current_alignment: Some(align),
-                    left: pill_left,
+                    left: popover_left,
                     top: pill_h + 4.0,
                     weak_table: weak_table.clone(),
                     theme,
@@ -304,7 +351,10 @@ pub(super) fn render_table_external_controls(
                 })
                 .on_mouse_down(MouseButton::Left, move |_e, _w, cx| {
                     cx.stop_propagation();
+                    crate::blocks::slash_command::BlockActionMenuStore::close_menu(cx);
+                    super::CalloutVariantPickerStore::close(cx);
                     TableUiOverlayStore::toggle_menu(table_id, TableAxisKind::Row, row, cx);
+                    cx.refresh_windows();
                     let _ = click_block.update(cx, |_block, cx| cx.notify());
                 })
                 .on_mouse_down(MouseButton::Right, move |event, _w, cx| {

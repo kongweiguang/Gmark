@@ -14,7 +14,7 @@ pub(super) const INSERT_SUBMENU_WIDTH: f32 = 188.0;
 
 /// 块胶囊悬停态与独立 `BlockActionMenu` 展开态的全局瞬态存储。
 #[derive(Default)]
-pub(crate) struct BlockActionMenuStore {
+pub struct BlockActionMenuStore {
     hovered_capsules: HashSet<Uuid>,
     open_block: Option<Uuid>,
     insert_submenu_open: bool,
@@ -23,18 +23,22 @@ pub(crate) struct BlockActionMenuStore {
 impl Global for BlockActionMenuStore {}
 
 impl BlockActionMenuStore {
-    pub(crate) fn is_block_highlighted(block_id: Uuid, cx: &App) -> bool {
+    pub fn is_block_highlighted(block_id: Uuid, cx: &App) -> bool {
         cx.try_global::<Self>().is_some_and(|store| {
             store.open_block == Some(block_id) || store.hovered_capsules.contains(&block_id)
         })
     }
 
-    pub(crate) fn is_menu_open(block_id: Uuid, cx: &App) -> bool {
+    pub fn is_menu_open(block_id: Uuid, cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|store| store.open_block == Some(block_id))
     }
 
-    pub(crate) fn set_capsule_hovered(block_id: Uuid, hovered: bool, cx: &mut App) -> bool {
+    pub fn open_block(cx: &App) -> Option<Uuid> {
+        cx.try_global::<Self>().and_then(|store| store.open_block)
+    }
+
+    pub fn set_capsule_hovered(block_id: Uuid, hovered: bool, cx: &mut App) -> bool {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
@@ -46,7 +50,7 @@ impl BlockActionMenuStore {
         }
     }
 
-    pub(crate) fn toggle_menu(block_id: Uuid, cx: &mut App) {
+    pub fn toggle_menu(block_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
@@ -60,12 +64,16 @@ impl BlockActionMenuStore {
         }
     }
 
-    pub(crate) fn close_menu(cx: &mut App) {
-        if cx.try_global::<Self>().is_some() {
+    pub fn close_menu(cx: &mut App) -> bool {
+        let was_open = cx
+            .try_global::<Self>()
+            .is_some_and(|store| store.open_block.is_some() || store.insert_submenu_open);
+        if was_open {
             let store = cx.global_mut::<Self>();
             store.open_block = None;
             store.insert_submenu_open = false;
         }
+        was_open
     }
 
     pub(crate) fn set_insert_submenu(open: bool, cx: &mut App) {

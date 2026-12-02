@@ -25,11 +25,20 @@ pub use element::{BlockTextElement, CodeLanguageInputElement, source_line_number
 pub use input::{BlockImeComposition, BlockImeCompositionOwner};
 pub use pointer_selection::{PointerSelectionGranularity, PointerSelectionSession};
 pub use render::{
-    MixedInlineFindHighlight, MixedInlineTextPiece, ResolvedMediaPresentation,
+    CalloutVariantPickerStore, MixedInlineFindHighlight, MixedInlineTextPiece,
+    ResolvedMediaPresentation, TableUiOverlayStore, clamped_table_column_pill_left,
     inline_range_find_highlight, media_extension_badge, media_icon_path,
     natural_image_frame_width_px, rendered_content_inset, resolve_media_presentation,
-    split_inline_text_for_find_matches,
+    split_inline_text_for_find_matches, table_visible_right_edge,
 };
 pub use runtime::*;
 pub use slash_command::*;
 pub use state::*;
+
+/// 统一关闭块操作菜单、表格行/列 `⋯` 菜单与 Callout 变体选择器；若任一菜单已打开则返回 `true`。
+pub fn dismiss_all_transient_block_menus(cx: &mut gpui::App) -> bool {
+    let closed_block = slash_command::BlockActionMenuStore::close_menu(cx);
+    let closed_table = render::TableUiOverlayStore::close_all(cx);
+    let closed_callout = render::CalloutVariantPickerStore::close(cx);
+    closed_block || closed_table || closed_callout
+}
