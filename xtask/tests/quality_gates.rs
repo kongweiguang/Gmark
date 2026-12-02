@@ -376,22 +376,19 @@ fn module_boundaries_ignore_comments_and_strings_but_reject_real_reverse_edges()
         ("src/ui.rs", "ui"),
         ("src/platform.rs", "platform"),
         ("src/adapters.rs", "adapters"),
-        ("src/document_host.rs", "document_host"),
-        ("src/components/mod.rs", "components"),
         ("src/net.rs", "net"),
     ];
-    let lib =
-        "mod ui;\nmod platform;\nmod adapters;\nmod document_host;\nmod components;\nmod net;\n";
+    let lib = "mod ui;\nmod platform;\nmod adapters;\nmod net;\n";
 
     let accepted = Fixture::with_files(&[("src/lib.rs", lib)]);
     for (path, _) in layers {
-        accepted.write_authored(path, "// crate::editor\nconst L: &str = \"crate::app\";\n");
+        accepted.write_authored(path, "// crate::app\nconst L: &str = \"crate::app\";\n");
     }
     accepted.run("architecture").unwrap();
 
     let rejected = Fixture::with_files(&[("src/lib.rs", lib)]);
     for (path, layer) in layers {
-        rejected.write_authored(path, "use crate::{editor::Editor, app::Application};\n");
+        rejected.write_authored(path, "use crate::app::Application;\n");
         rejected.expect_err("architecture", &[&format!("layer '{layer}'")]);
     }
 }

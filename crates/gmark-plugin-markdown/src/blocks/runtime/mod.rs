@@ -19,10 +19,7 @@ pub use image::{ImageResizeSession, ImageRuntime};
 mod mermaid;
 mod projection;
 mod resource;
-mod source_layout;
 mod table;
-
-pub use source_layout::{SourceLayoutCacheKey, SourceLayoutIdentity, SourceLayoutMeasurement};
 
 use self::projection::{
     ExpandedInlineProjection, ExpandedInlineSegmentKind, ExpandedLinkRun,
@@ -34,22 +31,15 @@ use super::{
     BlockEvent, BlockHostAction, BlockKind, BlockRecord, CalloutVariant, CodeFenceOpening,
     EditingCommandId, FootnoteRegistry, SlashMenuState, UndoCaptureKind,
 };
-use super::{
-    CodeHighlightResult, SourceSyntaxContext, highlight_code_block,
-    highlight_code_block_cancellable, project_highlight_result,
-};
+use super::{CodeHighlightResult, highlight_code_block};
 use super::{
     ImageReferenceDefinitions, ImageResolvedSource, ImageSyntax, LinkReferenceDefinitions,
     parse_standalone_image, resolve_image_source, rewrite_standalone_image_width,
 };
-#[cfg(test)]
-use crate::markdown::footnote::InlineFootnoteHit;
 use crate::markdown::inline::{
     InlineFragment, InlineInsertionAttributes, InlineRenderCache, InlineSpan, InlineTextTree,
     StyleFlag,
 };
-#[cfg(test)]
-use crate::markdown::inline::{InlineLinkHit, InlineStyle};
 use crate::markdown::table::{
     TableAxisHighlight, TableAxisMarker, TableCellPosition, TableColumnAlignment,
     TableColumnLayout, TableRuntime,
@@ -166,8 +156,6 @@ pub struct Block {
     pub record: BlockRecord,
     pub render_cache: InlineRenderCache,
     code_highlight: Option<CodeHighlightResult>,
-    source_syntax_language: Option<SharedString>,
-    source_syntax_context: Option<SourceSyntaxContext>,
     pub last_successful_math_render: Option<crate::render::latex::LatexSvgRender>,
     pub last_successful_mermaid_render: Option<crate::render::mermaid::MermaidSvgRender>,
     pub math_render_error: Option<String>,
@@ -215,35 +203,14 @@ pub struct Block {
     pub ime_reject_until_end: bool,
     /// 平台已收到预编辑后，即使结果文本先到，也要等终态再允许宿主卸载输入目标。
     pub ime_awaiting_end: bool,
-    /// Editor-owned blocks defer pointer focus changes through the editor IME queue.
-    pub ime_interactions_managed: bool,
-    /// Records a managed mouse-down until its deferred intent is replayed or released.
-    pub ime_pointer_selection_pending: bool,
     /// Retains one IME rebase map until every queued input command has replayed.
     pub ime_input_command_pending: usize,
     /// Independent input owners replay commands locally after Changed reaches their host.
     pub ime_unmanaged_input_commands: std::collections::VecDeque<super::state::BlockImeInteraction>,
-    /// Tracks editor-surface drags whose endpoint may still reference this composition owner.
-    pub ime_surface_selection_pending: bool,
     /// One terminal maps queued BlockText pointer offsets from their baseline into committed text.
     pub ime_interaction_rebase: Option<ime_interaction::BlockImeInteractionRebase>,
-    /// Source keeps Host command focus while this mounted row owns native text input.
-    pub source_host_input_focus_handle: Option<FocusHandle>,
     pub spelling_diagnostics: Arc<[gmark_application::SpellingDiagnostic]>,
     pub last_layout: Option<Arc<Vec<WrappedLine>>>,
-    pub source_layout_identity: Option<SourceLayoutIdentity>,
-    pub source_layout_cache_key: Option<SourceLayoutCacheKey>,
-    pub source_layout_cache_size: Option<Size<Pixels>>,
-    pub source_layout_measurements: Vec<SourceLayoutMeasurement>,
-    pub source_syntax_generation: u64,
-    pub source_highlight_pending: bool,
-    pub source_highlight_running: bool,
-    pub source_highlight_task: Option<Task<()>>,
-    source_highlight_cancel: Option<source_layout::HighlightCancellation>,
-    /// 行窗口仍可能宽于屏幕；只平移排版，不改源码锚点或已读取范围。
-    pub source_horizontal_offset: Pixels,
-    pub source_layout_cache_hits: u64,
-    pub source_layout_cache_misses: u64,
     pub last_bounds: Option<Bounds<Pixels>>,
     /// 块内浮层所属的真实滚动视口，坐标包含当前窗格的原点。
     pub selection_toolbar_viewport: Option<Bounds<Pixels>>,
@@ -295,21 +262,13 @@ pub struct Block {
     /// instead of re-allocating per frame. Refreshed in `sync_render_cache`,
     /// `rebuild_inline_projection`, and `clear_inline_projection`.
     cached_display_text: SharedString,
-    input_placeholder: Option<SharedString>,
     host_action_handler: Option<HostActionHandler>,
-    host_submit_enabled: bool,
     collapsed_caret_affinity: CollapsedCaretAffinity,
     /// When true, block-level shortcuts and inline formatting are
     /// suppressed; the block stores raw text for source-mode editing.
     pub edit_mode: EditMode,
     /// 只读投影禁止输入、选择和结构编辑，但仍允许链接与脚注导航。
     read_only: bool,
-    show_source_line_numbers: bool,
-    /// 大文件 viewport 的活动行由宿主统一提供行高、行号槽与选择背景；Block 只负责
-    /// 普通 Source 输入与光标，不能在聚焦时再引入第二套 padding/min-height/chrome。
-    compact_source_host: bool,
-    /// 紧凑宿主可覆盖源码输入字号，使内联编辑器与宿主文本在聚焦前后保持同一尺寸。
-    host_text_size: Option<f32>,
     pub table_runtime: Option<TableRuntime>,
     pub table_cell_position: Option<TableCellPosition>,
     pub table_cell_alignment: Option<TableColumnAlignment>,

@@ -392,14 +392,6 @@ impl InlineRenderCache {
             .find(|span| span.range.start <= offset && offset < span.range.end)
             .and_then(|span| span.footnote.as_ref())
     }
-
-    #[cfg(test)]
-    pub fn inline_math_at(&self, offset: usize) -> Option<&InlineMath> {
-        self.spans
-            .iter()
-            .find(|span| span.range.start <= offset && offset < span.range.end)
-            .and_then(|span| span.math.as_ref())
-    }
 }
 
 /// A sequence of [`InlineFragment`]s representing inline-formatted text.

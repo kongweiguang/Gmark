@@ -156,11 +156,7 @@ impl Block {
             EditingSelectionContext::WithinBlock
         };
         EditingContext {
-            view_mode: if self.show_source_line_numbers() || self.compact_source_host() {
-                EditingViewMode::Source
-            } else {
-                EditingViewMode::Rendered
-            },
+            view_mode: EditingViewMode::Rendered,
             block,
             selection,
             read_only: self.is_read_only(),

@@ -59,7 +59,6 @@ impl Render for Block {
         self.sync_inline_projection_for_focus(
             contextual_editing_focused && !showing_rendered_image,
         );
-        self.schedule_source_highlight(cx);
 
         if input_active && self.cursor_blink_task.is_none() {
             self.start_cursor_blink(cx);
@@ -71,11 +70,8 @@ impl Render for Block {
         }
 
         let block_id = ElementId::Name(format!("block-{}", self.record.id).into());
-        // 显式输入框占位文案在失焦时也必须可见；普通文档空段落仍只在聚焦时显示提示。
-        let input_placeholder = self.input_placeholder();
-        let is_placeholder = self.display_text().is_empty()
-            && self.marked_range.is_none()
-            && (focused || input_placeholder.is_some());
+        let is_placeholder =
+            self.display_text().is_empty() && self.marked_range.is_none() && focused;
 
         let theme = cx.global::<ThemeManager>().current_arc();
         let strings = cx.global::<I18nManager>().strings_arc();
@@ -207,7 +203,7 @@ impl Render for Block {
                     &theme,
                     focused,
                     is_placeholder,
-                    self.input_placeholder().map(|text| (text, None)),
+                    None,
                     InlineTextStyle {
                         base_color: c.text_default,
                         font_size: ms_typo.text_size,
@@ -247,13 +243,6 @@ impl Render for Block {
             } else if (!window_active || !focused) && self.cursor_blink_task.is_some() {
                 self.cursor_blink_task = None;
             }
-            let compact_source_host = self.compact_source_host();
-            let source_text_size = self.host_text_size().unwrap_or(ms_typo.text_size);
-            let source_padding = if compact_source_host {
-                0.0
-            } else {
-                d.block_padding_x
-            };
             let source_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx)
                 .unwrap_or_else(|| {
                     ms_typo
@@ -271,15 +260,12 @@ impl Render for Block {
                     block_id.clone(),
                     true,
                     CursorStyle::IBeam,
-                    (source_padding, source_padding),
+                    (d.block_padding_x, d.block_padding_x),
                     d,
                     cx,
                 )
-                .when(compact_source_host, |base| {
-                    base.min_h(px(0.0)).py(px(0.0)).rounded(px(0.0))
-                })
                 .font_family(source_font)
-                .text_size(px(source_text_size))
+                .text_size(px(ms_typo.text_size))
                 .text_color(c.text_default)
                 .line_height(rems(ms_typo.text_line_height));
 
@@ -289,15 +275,7 @@ impl Render for Block {
                 source_base
             };
 
-            let text = match input_placeholder {
-                Some(placeholder) => BlockTextElement::with_placeholder(
-                    cx.entity(),
-                    is_placeholder,
-                    placeholder,
-                    Some(c.text_placeholder),
-                ),
-                None => BlockTextElement::new(cx.entity(), is_placeholder),
-            };
+            let text = BlockTextElement::new(cx.entity(), is_placeholder);
             let source_editor = source_base.child(text);
             if focused && self.kind() == BlockKind::MathBlock {
                 return self.render_math_visual_editor(&theme, window.viewport_size(), cx);

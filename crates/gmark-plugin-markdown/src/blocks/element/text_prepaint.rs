@@ -37,7 +37,7 @@ pub(super) fn prepaint_block_text(
     let focused = input.text_input_focus_handle().is_focused(window);
     let read_only = input.is_read_only();
     let show_inline_code_backgrounds = !input.is_source_raw_mode();
-    let show_source_line_numbers = input.show_source_line_numbers() || input.kind().is_code_block();
+    let show_source_line_numbers = input.kind().is_code_block();
     let style = window.text_style();
     let font_size = style.font_size.to_pixels(window.rem_size());
 
@@ -49,8 +49,6 @@ pub(super) fn prepaint_block_text(
         px(0.0)
     };
     let text_bounds = source_text_bounds(bounds, source_line_number_gutter_width);
-    let (text_bounds, source_horizontal_offset) =
-        source_text_viewport_bounds(input, &lines, text_bounds, cursor, line_height, window);
     let clip = window.content_mask().bounds;
     let viewport_bottom = window.viewport_size().height;
     let visible_lines = visible_hard_lines(
@@ -61,11 +59,7 @@ pub(super) fn prepaint_block_text(
         clip.bottom().min(viewport_bottom),
     );
     let source_line_numbers = if show_source_line_numbers {
-        let run_color = if input.kind().is_code_block() {
-            theme.colors.code_syntax_comment
-        } else {
-            wb.text_tertiary
-        };
+        let run_color = theme.colors.code_syntax_comment;
         visible_lines
             .iter()
             .filter(|line| line.number_visible)
@@ -109,22 +103,9 @@ pub(super) fn prepaint_block_text(
     let cursor_width = theme.dimensions.cursor_width;
     let selection_color = wb.selection;
     let text_align = input.text_align();
-    let resident_source = input.is_source_raw_mode() && input.show_source_line_numbers();
-    let source_paint_only_syntax =
-        resident_source && shared_source_paint_syntax(display_text.len());
     let caret_bounds = (!read_only && (focused || editor_selection_range.is_some()))
         .then(|| {
-            if resident_source {
-                visible_cursor_bounds(
-                    &lines,
-                    &visible_lines,
-                    text_bounds,
-                    line_height,
-                    cursor,
-                    text_align,
-                    px(cursor_width),
-                )
-            } else if !is_placeholder && (selected_range.is_empty() || input.is_source_raw_mode()) {
+            if !is_placeholder && (selected_range.is_empty() || input.is_source_raw_mode()) {
                 cursor_bounds_for_offset(
                     &lines,
                     text_bounds,
@@ -178,26 +159,14 @@ pub(super) fn prepaint_block_text(
         } else if selection_matches_active_find {
             (vec![], None)
         } else {
-            let segments = if resident_source {
-                visible_selection_bounds(
-                    &lines,
-                    &visible_lines,
-                    text_bounds,
-                    line_height,
-                    selected_range,
-                    text_align,
-                    clip.top().max(px(0.0))..clip.bottom().min(viewport_bottom),
-                )
-            } else {
-                range_segment_bounds(
-                    &lines,
-                    text_bounds,
-                    line_height,
-                    display_text.as_ref(),
-                    selected_range,
-                    text_align,
-                )
-            };
+            let segments = range_segment_bounds(
+                &lines,
+                text_bounds,
+                line_height,
+                display_text.as_ref(),
+                selected_range,
+                text_align,
+            );
             let quads = segments
                 .into_iter()
                 .map(|bounds| fill(bounds, selection_color))
@@ -209,36 +178,13 @@ pub(super) fn prepaint_block_text(
     };
 
     // Compute find-match quads (ordinary matches + higher-emphasis active match).
-    // 大文档常驻源码按当前可见硬行二分裁剪，确保万级命中下每帧仍保持亚毫秒级绘制。
     let mut find_match_quads = Vec::new();
     if !input.find_match_ranges.is_empty() && !is_placeholder && !lines.is_empty() {
         let match_bg = theme.colors.find_match_bg;
         let active_bg = theme.colors.find_match_active_bg;
         let mut active_border = active_bg;
         active_border.a = (active_border.a * 1.9).clamp(0.65, 0.92);
-        let viewport_y = clip.top().max(px(0.0))..clip.bottom().min(viewport_bottom);
-        let (visible_byte_start, visible_byte_end) = if resident_source {
-            let start = visible_lines.first().map_or(0, |row| row.byte_start);
-            let end = visible_lines
-                .last()
-                .and_then(|row| {
-                    lines
-                        .get(row.index)
-                        .map(|line| row.byte_start + line.text.len())
-                })
-                .unwrap_or(0);
-            (start, end)
-        } else {
-            (0, display_text.len())
-        };
-        let start_index = if resident_source && !input.has_ime_composition() {
-            input
-                .find_match_ranges
-                .partition_point(|(range, _)| range.end <= visible_byte_start)
-        } else {
-            0
-        };
-        for (range, is_active) in &input.find_match_ranges[start_index..] {
+        for (range, is_active) in &input.find_match_ranges {
             if range.is_empty() {
                 continue;
             }
@@ -247,35 +193,14 @@ pub(super) fn prepaint_block_text(
             if visible_range.is_empty() {
                 continue;
             }
-            if resident_source && visible_range.start >= visible_byte_end {
-                if !input.has_ime_composition() {
-                    break;
-                }
-                continue;
-            }
-            if resident_source && visible_range.end <= visible_byte_start {
-                continue;
-            }
-            let segments = if resident_source {
-                visible_selection_bounds(
-                    &lines,
-                    &visible_lines,
-                    text_bounds,
-                    line_height,
-                    visible_range,
-                    text_align,
-                    viewport_y.clone(),
-                )
-            } else {
-                range_segment_bounds(
-                    &lines,
-                    text_bounds,
-                    line_height,
-                    display_text.as_ref(),
-                    visible_range,
-                    text_align,
-                )
-            };
+            let segments = range_segment_bounds(
+                &lines,
+                text_bounds,
+                line_height,
+                display_text.as_ref(),
+                visible_range,
+                text_align,
+            );
             for segment in segments {
                 if *is_active {
                     find_match_quads.push(PaintQuad {
@@ -365,15 +290,6 @@ pub(super) fn prepaint_block_text(
     PrepaintState {
         lines,
         text_bounds,
-        source_horizontal_offset,
-        source_layout_cache_key: request_layout.source_layout_cache_key.borrow().clone(),
-        source_layout_cache_size: *request_layout.source_layout_cache_size.borrow(),
-        source_layout_measurements: std::mem::take(
-            &mut *request_layout.source_layout_measurements.borrow_mut(),
-        ),
-        source_layout_cache_hit: request_layout.source_layout_cache_hit.get(),
-        source_paint_only_syntax,
-        source_text_color: style.color,
         source_line_numbers,
         visible_lines,
         source_gutter_separator,

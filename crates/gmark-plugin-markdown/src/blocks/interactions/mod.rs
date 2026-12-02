@@ -82,14 +82,6 @@ impl Block {
         self.dispatch_host_action(BlockHostAction::Save, window, cx);
     }
 
-    pub fn on_host_submit(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
-        self.dispatch_host_action(
-            BlockHostAction::Submit(self.shared_display_text()),
-            window,
-            cx,
-        );
-    }
-
     pub fn on_host_undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         self.dispatch_host_action(BlockHostAction::Undo, window, cx);
     }

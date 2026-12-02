@@ -14,9 +14,9 @@ use crate::ui::{
     },
 };
 
-/// BUG-09 根包集成回归：验证 `dialog_panel`、`dropdown_list` 与 `Switch` 已接入 `material()` 并清零旧 `c.dialog_*`。
+/// BUG-09 根包集成回归：验证 `dialog_panel` 与 `Switch` 已接入 `material()` 并清零旧 `c.dialog_*`。
 #[test]
-fn dialog_dropdown_and_switch_respect_material_and_workbench_tokens() {
+fn dialog_and_switch_respect_material_and_workbench_tokens() {
     let dialog_src = include_str!("../../crates/gmark-ui/src/controls/dialog.rs");
     assert!(
         !dialog_src.contains("c.dialog_"),
@@ -46,7 +46,7 @@ fn dialog_dropdown_and_switch_respect_material_and_workbench_tokens() {
 }
 
 #[gpui::test]
-async fn dialog_and_dropdown_helpers_respect_runtime_high_contrast(cx: &mut TestAppContext) {
+async fn dialog_helper_respects_runtime_high_contrast(cx: &mut TestAppContext) {
     let theme = Theme::paper_dark();
     let wb = &theme.colors.workbench;
 
@@ -61,19 +61,6 @@ async fn dialog_and_dropdown_helpers_respect_runtime_high_contrast(cx: &mut Test
         assert_eq!(normal_dialog.style().border_color, Some(wb.border_subtle));
         assert!(
             normal_dialog
-                .style()
-                .box_shadow
-                .as_ref()
-                .is_some_and(|shadows| !shadows.is_empty())
-        );
-
-        let mut normal_list = gmark_ui::controls::dropdown::dropdown_list(
-            &theme,
-            VisualPreferencesManager::thread_current(),
-        );
-        assert_eq!(normal_list.style().border_color, Some(wb.border_subtle));
-        assert!(
-            normal_list
                 .style()
                 .box_shadow
                 .as_ref()
@@ -106,24 +93,6 @@ async fn dialog_and_dropdown_helpers_respect_runtime_high_contrast(cx: &mut Test
                 .as_ref()
                 .is_none_or(|shadows| shadows.is_empty()),
             "dialog_panel must suppress shadow when high_contrast is active"
-        );
-
-        let mut hc_list = gmark_ui::controls::dropdown::dropdown_list(
-            &theme,
-            VisualPreferencesManager::thread_current(),
-        );
-        assert_eq!(
-            hc_list.style().background,
-            Some(Fill::from(wb.elevated_surface))
-        );
-        assert_eq!(hc_list.style().border_color, Some(wb.border_strong));
-        assert!(
-            hc_list
-                .style()
-                .box_shadow
-                .as_ref()
-                .is_none_or(|shadows| shadows.is_empty()),
-            "dropdown_list must suppress shadow when high_contrast is active"
         );
     });
 }

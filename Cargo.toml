@@ -85,7 +85,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10.9"
 smallvec = "=1.15.2"
-sysinfo = "=0.31.4"
 tempfile = "=3.27.0"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
@@ -162,8 +161,6 @@ default = [
     "native-html-render",
 ]
 code-highlight-core = [
-    "dep:tree-sitter",
-    "dep:tree-sitter-highlight",
     "gmark-export/code-highlight-core",
     "gmark-infrastructure/code-highlight-core",
     "gmark-plugin-markdown/code-highlight-core",
@@ -174,8 +171,6 @@ code-highlight-core = [
     "gmark-ui/code-highlight-core",
 ]
 html-native = [
-    "dep:tree-sitter",
-    "dep:tree-sitter-html",
     "gmark-export/html-native",
     "gmark-infrastructure/html-native",
     "gmark-markdown/html-native",
@@ -193,22 +188,6 @@ code-highlight-official = [
     "gmark-plugin-structured/code-highlight-official",
     "gmark-source-tools/code-highlight-official",
     "gmark-ui/code-highlight-official",
-    "dep:tree-sitter-rust",
-    "dep:tree-sitter-javascript",
-    "dep:tree-sitter-typescript",
-    "dep:tree-sitter-json",
-    "dep:tree-sitter-md",
-    "dep:tree-sitter-bash",
-    "dep:tree-sitter-c",
-    "dep:tree-sitter-cpp",
-    "dep:tree-sitter-c-sharp",
-    "dep:tree-sitter-css",
-    "dep:tree-sitter-go",
-    "dep:tree-sitter-html",
-    "dep:tree-sitter-java",
-    "dep:tree-sitter-php",
-    "dep:tree-sitter-python",
-    "dep:tree-sitter-ruby",
 ]
 code-highlight-config = [
     "code-highlight-core",
@@ -220,8 +199,6 @@ code-highlight-config = [
     "gmark-plugin-structured/code-highlight-config",
     "gmark-source-tools/code-highlight-config",
     "gmark-ui/code-highlight-config",
-    "dep:tree-sitter-yaml",
-    "dep:tree-sitter-toml",
 ]
 code-highlight-extra = [
     "code-highlight-core",
@@ -237,7 +214,6 @@ code-highlight-extra = [
 
 [dependencies]
 anyhow.workspace = true
-csv.workspace = true
 tempfile.workspace = true
 gmark-application = { path = "crates/gmark-application" }
 gmark-document = { path = "crates/gmark-document" }
@@ -245,91 +221,44 @@ gmark-document-core = { path = "crates/gmark-document-core" }
 gmark-document-runtime = { path = "crates/gmark-document-runtime" }
 gmark-config = { path = "crates/gmark-config" }
 gmark-export = { path = "crates/gmark-export", default-features = false }
-gmark-i18n = { path = "crates/gmark-i18n" }
 gmark-infrastructure = { path = "crates/gmark-infrastructure", default-features = false }
-gmark-json-graph = { path = "crates/gmark-json-graph" }
 gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
-gmark-math-edit = { path = "crates/gmark-math-edit" }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-markdown = { path = "crates/gmark-plugin-markdown", default-features = false }
 gmark-plugin-media = { path = "crates/gmark-plugin-media", default-features = false }
-gmark-plugin-sdk = { path = "crates/gmark-plugin-sdk" }
 gmark-plugin-settings = { path = "crates/gmark-plugin-settings" }
 gmark-plugin-source = { path = "crates/gmark-plugin-source", default-features = false }
 gmark-plugin-structured = { path = "crates/gmark-plugin-structured", default-features = false }
-gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
 gmark-ui = { path = "crates/gmark-ui", default-features = false }
 gmark-update-core = { path = "crates/gmark-update-core" }
 gmark-workbench = { path = "crates/gmark-workbench" }
-base64.workspace = true
 uuid.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 accesskit = "=0.24.1"
 raw-window-handle = "=0.6.2"
 unicode-segmentation.workspace = true
-unicode_categories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-schemars.workspace = true
 futures.workspace = true
 semver.workspace = true
 toml.workspace = true
 trash = "5.2.6"
-chromiumoxide.workspace = true
-tokio.workspace = true
 url.workspace = true
 velopack = { version = "=1.2.0", features = ["public-utils"] }
-pulldown-cmark.workspace = true
-cssparser.workspace = true
-ammonia.workspace = true
-arboard.workspace = true
 crc32fast.workspace = true
 directories.workspace = true
-dunce.workspace = true
 ed25519-dalek.workspace = true
-ratex-layout.workspace = true
-ratex-parser.workspace = true
-ratex-svg.workspace = true
-mermaid-rs-renderer.workspace = true
 notify-debouncer-full.workspace = true
-harper-core.workspace = true
 reqwest.workspace = true
-rayon.workspace = true
 regex.workspace = true
-ignore = "0.4"
 image.workspace = true
 png.workspace = true
-resvg.workspace = true
-smallvec.workspace = true
 flate2 = "1"
 tar = "0.4"
-sysinfo.workspace = true
-encoding_rs.workspace = true
-chardetng.workspace = true
 sys-locale = "0.3"
-tree-sitter = { workspace = true, optional = true }
-tree-sitter-highlight = { workspace = true, optional = true }
-tree-sitter-rust = { workspace = true, optional = true }
-tree-sitter-javascript = { workspace = true, optional = true }
-tree-sitter-typescript = { workspace = true, optional = true }
-tree-sitter-json = { workspace = true, optional = true }
-tree-sitter-md = { workspace = true, optional = true }
-tree-sitter-bash = { workspace = true, optional = true }
-tree-sitter-c = { workspace = true, optional = true }
-tree-sitter-cpp = { workspace = true, optional = true }
-tree-sitter-c-sharp = { workspace = true, optional = true }
-tree-sitter-css = { workspace = true, optional = true }
-tree-sitter-go = { workspace = true, optional = true }
-tree-sitter-html = { workspace = true, optional = true }
-tree-sitter-java = { workspace = true, optional = true }
-tree-sitter-php = { workspace = true, optional = true }
-tree-sitter-python = { workspace = true, optional = true }
-tree-sitter-ruby = { workspace = true, optional = true }
-tree-sitter-yaml = { workspace = true, optional = true }
-tree-sitter-toml = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 uds_windows = "=1.2.1"
@@ -344,7 +273,12 @@ accesskit_macos = "=0.26.3"
 accesskit_unix = { version = "=0.22.1", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
+base64.workspace = true
+chromiumoxide.workspace = true
+gmark-json-graph = { path = "crates/gmark-json-graph" }
 gpui = { workspace = true, features = ["test-support"] }
+pulldown-cmark.workspace = true
+resvg.workspace = true
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support", "html_reports"] }
 
 # Cargo auto-discovers each *.rs file in benches/ as its own bench binary.

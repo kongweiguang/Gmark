@@ -123,11 +123,6 @@ pub fn table_row_column_count(line: &str) -> Option<usize> {
         .filter(|count| *count >= 2)
 }
 
-/// True when `line` could be a table row, including a pipeless GFM row.
-pub fn is_table_row_candidate(line: &str) -> bool {
-    table_row_column_count(line).is_some()
-}
-
 /// Collects a contiguous table-candidate region in the current container
 /// scope.
 pub fn collect_table_candidate_region(lines: &[String], start: usize) -> usize {
@@ -196,20 +191,6 @@ pub fn collect_root_table_candidate_region(lines: &[String], start: usize) -> us
 /// Parses a root-level pipe table region into native table data.
 pub fn parse_root_table_region(lines: &[String]) -> Option<TableData> {
     parse_table_region(lines)
-}
-
-/// Parses a single table body row, normalized to `columns` cells (padded when
-/// short, truncated when long). Returns `None` when the line is not a table
-/// row at all.
-pub fn parse_table_body_row(line: &str, columns: usize) -> Option<Vec<InlineTextTree>> {
-    let mut cells = split_table_cells(line)?;
-    cells.resize(columns, String::new());
-    Some(
-        cells
-            .into_iter()
-            .map(|cell| InlineTextTree::from_markdown(&cell))
-            .collect(),
-    )
 }
 
 /// Parses incomplete GFM table body rows for an explicit merge affordance.

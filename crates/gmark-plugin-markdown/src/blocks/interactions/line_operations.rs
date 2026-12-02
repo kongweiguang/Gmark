@@ -10,15 +10,6 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.compact_source_host() {
-            if self.has_host_action_handler() {
-                self.dispatch_host_action(BlockHostAction::LineOperation(operation), window, cx);
-            } else {
-                cx.stop_propagation();
-            }
-            return true;
-        }
-
         if self.code_language_focus_handle.is_focused(window) {
             cx.stop_propagation();
             return true;

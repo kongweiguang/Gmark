@@ -202,14 +202,7 @@ impl Block {
             return;
         }
 
-        // 独立的 SourceRaw Block 也用于大文件行编辑、查找和跳转输入框；它没有
-        // Editor 级跨块选择订阅，Ctrl+A 必须留在本地文本内，否则会选中整份大文件。
-        if self.compact_source_host()
-            && self.selected_range == (0..self.visible_len())
-            && !self.display_text().is_empty()
-        {
-            cx.emit(BlockEvent::RequestRenderedSelectAll);
-        } else if self.show_source_line_numbers() || self.is_source_raw_mode() {
+        if self.is_source_raw_mode() {
             self.select_all_text(cx);
         } else {
             cx.emit(BlockEvent::RequestRenderedSelectAll);

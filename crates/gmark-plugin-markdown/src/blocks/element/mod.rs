@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,113 +8,13 @@ use std::sync::Arc;
 use gpui::*;
 use smallvec::SmallVec;
 
-use super::{
-    Block, BlockImeCompositionOwner, SourceLayoutCacheKey, SourceLayoutMeasurement,
-    code_highlight_color,
-};
+use super::{Block, BlockImeCompositionOwner, code_highlight_color};
 use crate::markdown::html::HtmlCssColor;
 use gmark_ui::theme::{ThemeColors, ThemeManager};
 
 const SOURCE_LINE_NUMBER_MIN_DIGITS: usize = 2;
 const SOURCE_LINE_NUMBER_GAP: f32 = 12.0;
 const SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO: f32 = 0.62;
-
-/// 仅构造当前可见硬行的绘制片段，避免高亮更新导致全文重新排版。
-pub(super) fn source_line_decorations(
-    line_range: Range<usize>,
-    spans: &[(Range<usize>, Hsla)],
-    base: Hsla,
-    marked_range: Option<&Range<usize>>,
-    underline_thickness: Pixels,
-) -> SmallVec<[DecorationRun; 8]> {
-    let mut runs = SmallVec::<[DecorationRun; 8]>::new();
-    let mut start = line_range.start;
-    let mut push = |range: Range<usize>, color| {
-        let mut boundaries = [range.start, range.end, range.end, range.end];
-        if let Some(marked) = marked_range {
-            boundaries[1] = marked.start.clamp(range.start, range.end);
-            boundaries[2] = marked.end.clamp(range.start, range.end);
-            boundaries.sort_unstable();
-        }
-        for pair in boundaries.windows(2).filter(|pair| pair[0] < pair[1]) {
-            let is_marked =
-                marked_range.is_some_and(|marked| pair[0] < marked.end && marked.start < pair[1]);
-            runs.push(DecorationRun {
-                len: (pair[1] - pair[0]) as u32,
-                color,
-                background_color: None,
-                underline: is_marked.then_some(UnderlineStyle {
-                    color: Some(color),
-                    thickness: underline_thickness,
-                    wavy: false,
-                }),
-                strikethrough: None,
-            });
-        }
-    };
-    for (span, color) in spans {
-        let span_start = start.max(span.start);
-        let span_end = line_range.end.min(span.end);
-        if span_end > span_start {
-            push(start..span_start, base);
-            push(span_start..span_end, *color);
-            start = span_end;
-        }
-    }
-    push(start..line_range.end, base);
-    runs
-}
-
-/// 单行源码语法着色与 IME 候选下划线装饰参数。
-pub(super) struct SourceLineDecorationStyle<'a> {
-    pub(super) base: Hsla,
-    pub(super) colors: &'a ThemeColors,
-    pub(super) marked_range: Option<&'a Range<usize>>,
-    pub(super) underline_thickness: Pixels,
-}
-
-/// 语法颜色与候选下划线仅覆盖可见硬行；候选替换后的偏移沿用输入法的源码映射。
-pub(super) fn decorate_source_line(
-    line: &WrappedLine,
-    byte_start: usize,
-    highlight: &super::CodeHighlightResult,
-    input: &Block,
-    style: &SourceLineDecorationStyle<'_>,
-) -> Option<WrappedLine> {
-    let base = style.base;
-    let colors = style.colors;
-    let marked_range = style.marked_range;
-    let underline_thickness = style.underline_thickness;
-    let end = byte_start + line.text.len();
-    let first = highlight.spans.partition_point(|span| {
-        input
-            .ime_visible_range(&BlockImeCompositionOwner::BlockText, span.range.clone())
-            .end
-            <= byte_start
-    });
-    let mut spans = SmallVec::<[(Range<usize>, Hsla); 8]>::new();
-    for span in &highlight.spans[first..] {
-        let range =
-            input.ime_visible_range(&BlockImeCompositionOwner::BlockText, span.range.clone());
-        if range.start >= end {
-            break;
-        }
-        if range.end > byte_start && !range.is_empty() {
-            spans.push((range, code_highlight_color(colors, span.class)));
-        }
-    }
-    if spans.is_empty() {
-        return None;
-    }
-    let runs = source_line_decorations(
-        byte_start..end,
-        &spans,
-        base,
-        marked_range,
-        underline_thickness,
-    );
-    Some(line.with_decoration_runs(runs))
-}
 
 pub(super) fn source_line_count(text: &str) -> usize {
     text.split('\n').count().max(1)
@@ -150,7 +50,6 @@ pub(super) fn source_text_bounds(bounds: Bounds<Pixels>, gutter_width: Pixels) -
 pub(super) struct VisibleHardLine {
     index: usize,
     top: Pixels,
-    byte_start: usize,
     number_visible: bool,
 }
 
@@ -167,7 +66,6 @@ pub(super) fn visible_hard_lines(
         return visible;
     }
     let mut relative_top = px(0.0);
-    let mut byte_start = 0;
     for (index, line) in lines.iter().enumerate() {
         let top = origin + relative_top;
         let next_relative_top = relative_top + wrapped_line_height(line, line_height);
@@ -179,12 +77,10 @@ pub(super) fn visible_hard_lines(
             visible.push(VisibleHardLine {
                 index,
                 top,
-                byte_start,
                 number_visible: top + line_height > clip_top,
             });
         }
         relative_top = next_relative_top;
-        byte_start += line.text.len() + 1;
     }
     visible
 }
@@ -331,9 +227,5 @@ pub use geometry::{
     cursor_bounds_for_offset, footnote_at_position, link_at_position, position_for_offset,
     range_bounds, range_segment_bounds,
 };
-use geometry::{visible_cursor_bounds, visible_selection_bounds};
 pub use text::BlockTextElement;
-pub(crate) use text::{
-    BlockTextRequestLayoutState, PrepaintState, measured_text_size, reshape_plain_source,
-    shared_source_paint_syntax, source_text_viewport_bounds,
-};
+pub(crate) use text::{BlockTextRequestLayoutState, PrepaintState, measured_text_size};

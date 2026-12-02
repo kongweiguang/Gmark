@@ -89,21 +89,21 @@ struct ThemeColorsDe {
     selection: Hsla,
     find_match_bg: Option<Hsla>,
     find_match_active_bg: Option<Hsla>,
-    dialog_backdrop: Hsla,
-    dialog_surface: Hsla,
-    dialog_border: Hsla,
-    dialog_title: Hsla,
-    dialog_body: Hsla,
-    dialog_muted: Hsla,
-    dialog_primary_button_bg: Hsla,
-    dialog_primary_button_hover: Hsla,
-    dialog_primary_button_text: Hsla,
-    dialog_secondary_button_bg: Hsla,
-    dialog_secondary_button_hover: Hsla,
-    dialog_secondary_button_text: Hsla,
-    dialog_danger_button_bg: Hsla,
-    dialog_danger_button_hover: Hsla,
-    dialog_danger_button_text: Hsla,
+    dialog_backdrop: Option<Hsla>,
+    dialog_surface: Option<Hsla>,
+    dialog_border: Option<Hsla>,
+    dialog_title: Option<Hsla>,
+    dialog_body: Option<Hsla>,
+    dialog_muted: Option<Hsla>,
+    dialog_primary_button_bg: Option<Hsla>,
+    dialog_primary_button_hover: Option<Hsla>,
+    dialog_primary_button_text: Option<Hsla>,
+    dialog_secondary_button_bg: Option<Hsla>,
+    dialog_secondary_button_hover: Option<Hsla>,
+    dialog_secondary_button_text: Option<Hsla>,
+    dialog_danger_button_bg: Option<Hsla>,
+    dialog_danger_button_hover: Option<Hsla>,
+    dialog_danger_button_text: Option<Hsla>,
     status_bar_background: Option<Hsla>,
     status_bar_text: Option<Hsla>,
     status_bar_text_dim: Option<Hsla>,
@@ -121,11 +121,45 @@ impl<'de> Deserialize<'de> for ThemeColors {
         D: Deserializer<'de>,
     {
         let raw = ThemeColorsDe::deserialize(deserializer)?;
+        let is_dark_editor = raw.editor_background.l < 0.5;
+        let legacy_surface = raw.dialog_surface.unwrap_or(raw.editor_background);
+        let legacy_backdrop = raw.dialog_backdrop.unwrap_or_else(|| {
+            if is_dark_editor {
+                Hsla::from(rgba(0x000000b8))
+            } else {
+                Hsla::from(rgba(0x1d1d1f66))
+            }
+        });
+        let legacy_border = raw.dialog_border.unwrap_or(raw.border_h1);
+        let legacy_title = raw.dialog_title.unwrap_or(raw.text_default);
+        let legacy_body = raw.dialog_body.unwrap_or(raw.text_default);
+        let legacy_muted = raw.dialog_muted.unwrap_or(raw.text_placeholder);
+        let legacy_accent = raw
+            .dialog_primary_button_bg
+            .or(raw.text_link)
+            .unwrap_or(raw.cursor);
+        let legacy_accent_hover = raw.dialog_primary_button_hover.unwrap_or(legacy_accent);
+        let legacy_inverse = raw
+            .dialog_primary_button_text
+            .unwrap_or_else(|| Hsla::from(rgba(0xffffffff)));
+        let legacy_control_surface = raw
+            .dialog_secondary_button_bg
+            .or(raw.source_mode_block_bg)
+            .unwrap_or(legacy_surface);
+        let legacy_control_hover = raw
+            .dialog_secondary_button_hover
+            .unwrap_or(legacy_control_surface);
+        let _legacy_secondary_text = raw.dialog_secondary_button_text;
+        let legacy_danger = raw
+            .dialog_danger_button_bg
+            .or(raw.callout_caution_border)
+            .unwrap_or_else(|| Hsla::from(rgba(0xdc2626ff)));
+        let _legacy_danger_hover = raw.dialog_danger_button_hover;
+        let _legacy_danger_text = raw.dialog_danger_button_text;
+
         // 新 chrome token 对旧主题保持可选；缺省时从既有 surface 派生，避免主题升级后出现黑块。
-        let chrome_background = raw.chrome_background.unwrap_or(raw.dialog_surface);
-        let chrome_hover = raw
-            .chrome_hover
-            .unwrap_or(raw.dialog_secondary_button_hover);
+        let chrome_background = raw.chrome_background.unwrap_or(legacy_surface);
+        let chrome_hover = raw.chrome_hover.unwrap_or(legacy_control_hover);
         let sidebar_background = raw.sidebar_background.unwrap_or(chrome_background);
         let tab_strip_background = raw.tab_strip_background.unwrap_or(chrome_background);
         let tab_active_background = raw.tab_active_background.unwrap_or(raw.editor_background);
@@ -134,45 +168,38 @@ impl<'de> Deserialize<'de> for ThemeColors {
             editor_surface: raw.editor_background,
             solid_surface: raw.editor_background,
             navigation_surface: sidebar_background,
-            elevated_surface: raw.dialog_surface,
-            glass_surface: raw.dialog_surface,
-            glass_strong_surface: raw.dialog_surface,
-            overlay_scrim: raw.dialog_backdrop,
-            text_primary: raw.dialog_title,
-            text_secondary: raw.dialog_body,
-            text_tertiary: raw.dialog_muted,
-            text_inverse: raw.dialog_primary_button_text,
-            icon: raw.dialog_body,
-            accent: raw.dialog_primary_button_bg,
-            accent_hover: raw.dialog_primary_button_hover,
-            accent_pressed: raw.dialog_primary_button_hover,
+            elevated_surface: legacy_surface,
+            glass_surface: legacy_surface,
+            glass_strong_surface: legacy_surface,
+            overlay_scrim: legacy_backdrop,
+            text_primary: legacy_title,
+            text_secondary: legacy_body,
+            text_tertiary: legacy_muted,
+            text_inverse: legacy_inverse,
+            icon: legacy_body,
+            accent: legacy_accent,
+            accent_hover: legacy_accent_hover,
+            accent_pressed: legacy_accent_hover,
             accent_soft: raw.selection,
-            focus_ring: raw.text_link.unwrap_or(raw.dialog_primary_button_bg),
+            focus_ring: raw.text_link.unwrap_or(legacy_accent),
             selection: raw.selection,
             caret: raw.cursor,
-            control_surface: raw.dialog_secondary_button_bg,
-            control_hover: raw.dialog_secondary_button_hover,
-            control_pressed: raw.dialog_secondary_button_hover,
+            control_surface: legacy_control_surface,
+            control_hover: legacy_control_hover,
+            control_pressed: legacy_control_hover,
             input_surface: raw.editor_background,
-            border_subtle: raw.dialog_border,
-            border_strong: raw.dialog_border,
-            danger: raw.dialog_danger_button_bg,
-            warning: raw
-                .callout_warning_border
-                .unwrap_or(raw.dialog_danger_button_bg),
-            success: raw
-                .callout_tip_border
-                .unwrap_or(raw.dialog_primary_button_bg),
-            info: raw
-                .callout_note_border
-                .unwrap_or(raw.dialog_primary_button_bg),
-            shadow: raw.dialog_backdrop,
+            border_subtle: legacy_border,
+            border_strong: legacy_border,
+            danger: legacy_danger,
+            warning: raw.callout_warning_border.unwrap_or(legacy_danger),
+            success: raw.callout_tip_border.unwrap_or(legacy_accent),
+            info: raw.callout_note_border.unwrap_or(legacy_accent),
+            shadow: legacy_backdrop,
         });
         let source_mode_block_bg = raw
             .source_mode_block_bg
             .or(raw.block_focused_bg)
             .unwrap_or_else(|| Hsla::from(rgba(0x313131ff)));
-        let is_dark_editor = raw.editor_background.l < 0.5;
         let code_bg = raw.code_bg.unwrap_or_else(|| Hsla::from(rgba(0x111827ff)));
         Ok(Self {
             workbench,
@@ -396,21 +423,6 @@ impl<'de> Deserialize<'de> for ThemeColors {
                     Hsla::from(rgba(0xf9731666))
                 }
             }),
-            dialog_backdrop: raw.dialog_backdrop,
-            dialog_surface: raw.dialog_surface,
-            dialog_border: raw.dialog_border,
-            dialog_title: raw.dialog_title,
-            dialog_body: raw.dialog_body,
-            dialog_muted: raw.dialog_muted,
-            dialog_primary_button_bg: raw.dialog_primary_button_bg,
-            dialog_primary_button_hover: raw.dialog_primary_button_hover,
-            dialog_primary_button_text: raw.dialog_primary_button_text,
-            dialog_secondary_button_bg: raw.dialog_secondary_button_bg,
-            dialog_secondary_button_hover: raw.dialog_secondary_button_hover,
-            dialog_secondary_button_text: raw.dialog_secondary_button_text,
-            dialog_danger_button_bg: raw.dialog_danger_button_bg,
-            dialog_danger_button_hover: raw.dialog_danger_button_hover,
-            dialog_danger_button_text: raw.dialog_danger_button_text,
             status_bar_background: raw
                 .status_bar_background
                 .unwrap_or_else(|| Hsla::from(rgba(0x1c1c1fff))),

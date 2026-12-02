@@ -6,14 +6,6 @@ use super::*;
 
 impl Block {
     pub fn on_newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
-        if self.host_submit_enabled() {
-            self.dispatch_host_action(
-                BlockHostAction::Submit(self.shared_display_text()),
-                window,
-                cx,
-            );
-            return;
-        }
         if self.handle_contextual_editing_action("enter", window, cx) {
             return;
         }

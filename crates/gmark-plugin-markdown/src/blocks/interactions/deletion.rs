@@ -161,7 +161,7 @@ impl Block {
             return;
         }
         if self.uses_raw_text_editing() || self.kind().is_code_block() {
-            if self.selected_range.is_empty() && !self.compact_source_host() {
+            if self.selected_range.is_empty() {
                 self.replace_text_in_range(None, "    ", window, cx);
             } else {
                 self.apply_raw_line_operation(
@@ -230,17 +230,6 @@ impl Block {
                 cx.stop_propagation();
                 return;
             }
-        }
-        if self.host_submit_enabled()
-            && event.keystroke.key == "enter"
-            && event.keystroke.modifiers == Modifiers::none()
-        {
-            self.dispatch_host_action(
-                BlockHostAction::Submit(self.shared_display_text()),
-                window,
-                cx,
-            );
-            return;
         }
         if event.keystroke.key == "escape" && self.cancel_image_selection(cx) {
             cx.stop_propagation();

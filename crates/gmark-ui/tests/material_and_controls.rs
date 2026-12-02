@@ -10,10 +10,9 @@ use gmark_config::{
 };
 use gmark_ui::{
     controls::{
-        Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, Dropdown, DropdownItem, Popover,
-        PopoverSurfaceKind, PopupMenu, PopupMenuItem, PopupMenuSeparator, Switch, TabItem, Tabs,
-        button_style, dialog_panel, dialog_surface_style, dropdown_list, dropdown_list_style,
-        dropdown_trigger_style, popover_surface_style, popup_menu_surface_style,
+        Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, Popover, PopoverSurfaceKind,
+        PopupMenu, PopupMenuItem, PopupMenuSeparator, Switch, button_style, dialog_panel,
+        dialog_surface_style, popover_surface_style, popup_menu_surface_style,
         should_render_inactive_tab_separator, switch_style, tab_strip_style,
         terminal_inactive_tab_separator, terminal_tab_shoulder_cutout, tooltip_surface_style,
         ui_tooltip,
@@ -85,43 +84,7 @@ fn dialog_dropdown_and_switch_respect_material_and_workbench_tokens() {
         0.0
     );
 
-    // 2. dropdown_list under normal vs high_contrast
-    let mut normal_dropdown = dropdown_list(&theme, normal);
-    assert_eq!(normal_dropdown.style().border_color, Some(wb.border_subtle));
-    assert!(
-        normal_dropdown
-            .style()
-            .box_shadow
-            .as_ref()
-            .is_some_and(|s| !s.is_empty())
-    );
-
-    let mut hc_dropdown = dropdown_list(&theme, high_contrast);
-    assert_eq!(
-        hc_dropdown.style().background,
-        Some(Fill::from(expected_elevated_hc.background))
-    );
-    assert_eq!(hc_dropdown.style().border_color, Some(wb.border_strong));
-    assert!(
-        hc_dropdown
-            .style()
-            .box_shadow
-            .as_ref()
-            .is_none_or(|shadows| shadows.is_empty()),
-        "high_contrast dropdown_list must suppress drop shadow"
-    );
-    assert_eq!(
-        dropdown_trigger_style(&theme, high_contrast)
-            .material
-            .border,
-        wb.border_strong
-    );
-    assert_eq!(
-        dropdown_list_style(&theme, high_contrast).material.shadow.a,
-        0.0
-    );
-
-    // 3. Switch uses workbench tokens exclusively (never legacy c.dialog_*) and respects high_contrast.
+    // 2. Switch uses workbench tokens exclusively (never legacy c.dialog_*) and respects high_contrast.
     let switch_unchecked_hc = switch_style(&theme, false, false, high_contrast);
     assert_eq!(switch_unchecked_hc.thumb, wb.text_inverse);
     assert_eq!(switch_unchecked_hc.track_border, wb.border_strong);
@@ -213,13 +176,6 @@ impl Render for ControlsShowcaseView {
             .flex()
             .flex_col()
             .child(
-                Tabs::new("showcase-tabs", 1)
-                    .item(TabItem::new("tab-0", "README.md"))
-                    .item(TabItem::new("tab-1", "DESIGN.md").dirty(true))
-                    .item(TabItem::new("tab-2", "CHANGELOG.md"))
-                    .item(TabItem::new("tab-3", "LICENSE")),
-            )
-            .child(
                 Dialog::new("showcase-dialog")
                     .without_backdrop()
                     .child(DialogHeader::new("Confirm"))
@@ -232,12 +188,6 @@ impl Render for ControlsShowcaseView {
                                     .variant(ButtonVariant::Primary),
                             ),
                     ),
-            )
-            .child(
-                Dropdown::new("showcase-dropdown", "Paper")
-                    .open(true)
-                    .item(DropdownItem::new("opt-paper", "Paper").selected(true))
-                    .item(DropdownItem::new("opt-xcode", "Xcode").highlighted(true)),
             )
             .child(
                 PopupMenu::new("showcase-menu")

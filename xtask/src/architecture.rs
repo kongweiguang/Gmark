@@ -36,15 +36,8 @@ const DOMAIN_CRATES: &[&str] = &[
 ];
 const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] = &["gmark-markdown", "gmark-source-tools"];
 
-const RESTRICTED_ROOT_MODULES: &[&str] = &[
-    "components",
-    "net",
-    "ui",
-    "platform",
-    "adapters",
-    "document_host",
-];
-const RESTRICTED_MODULE_FORBIDDEN_TARGETS: &[&str] = &["editor", "app"];
+const RESTRICTED_ROOT_MODULES: &[&str] = &["net", "ui", "platform", "adapters"];
+const RESTRICTED_MODULE_FORBIDDEN_TARGETS: &[&str] = &["app"];
 const FORBIDDEN_ROOT_PLUGIN_VIEW_DOWNCASTS: &[&str] = &[
     "MarkdownView",
     "SourceSurfaceView",

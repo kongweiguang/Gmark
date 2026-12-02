@@ -23,8 +23,6 @@ impl Block {
     ) -> Option<AnyElement> {
         if self.is_read_only()
             || self.is_table_cell()
-            || self.show_source_line_numbers()
-            || self.compact_source_host()
             // Callout/脚注虽由多个内部 Block 承担编辑，但对用户是一个语义块；
             // 只有容器头部拥有操作入口，正文子块不得重复暴露。
             || !block_gutter_represents_semantic_block(
