@@ -365,3 +365,122 @@ async fn oversized_svg_over_16_mib_degrades_via_open_router_to_paged_source_dele
         assert_eq!(paged.plan.initial_view, DocumentViewId::source());
     });
 }
+
+#[gpui::test]
+async fn cross_lane_ico_routing_and_svg_preview_split_commands_and_status_hints(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ico_path = dir.path().join("app.ico");
+    let svg_path = dir.path().join("diagram.svg");
+    let ico_img = image::ImageBuffer::from_pixel(16, 16, image::Rgba([0x25u8, 0x63, 0xeb, 0xff]));
+    ico_img
+        .save_with_format(&ico_path, image::ImageFormat::Ico)
+        .expect("write valid ico");
+    std::fs::write(&svg_path, common::transparent_svg_bytes()).expect("write svg");
+
+    let router = common::build_test_open_router(None);
+    let factory = MediaPluginFactory::new();
+    let (workbench, visual) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual.simulate_resize(size(px(1024.0), px(720.0)));
+
+    // 1. `.ico` through OpenRouter -> MediaPluginFactory -> ImagePreviewView + 4-mode status hints
+    let ico_outcome = router.prepare_open_for(
+        OpenEntryPoint::WorkspaceTree,
+        &ico_path,
+        LoadingPolicy::default(),
+    );
+    assert!(matches!(ico_outcome, OpenRouteOutcome::Image(_)));
+    let ico_handle = visual.update(|_window, cx| {
+        match factory.open_from_route(ico_outcome, None, None, cx) {
+            MediaRouteOpenResult::Opened(handle) => handle,
+            MediaRouteOpenResult::Delegated(_) => panic!(".ico must open in ImagePreviewView"),
+        }
+    });
+    assert!(ico_handle.image_view().is_some());
+
+    let svg_outcome = router.prepare_open_for(
+        OpenEntryPoint::WorkspaceTree,
+        &svg_path,
+        LoadingPolicy::default(),
+    );
+    let svg_handle = visual.update(|_window, cx| {
+        match factory.open_from_route(svg_outcome, None, None, cx) {
+            MediaRouteOpenResult::Opened(handle) => handle,
+            MediaRouteOpenResult::Delegated(_) => panic!("small .svg must open in SvgDocumentView"),
+        }
+    });
+    assert!(svg_handle.svg_document_view().is_some());
+
+    let strings = gmark_ui::i18n::I18nStrings::zh_cn();
+    workbench.update(visual, |wb, cx| {
+        let pane = wb.focused_pane_id();
+        wb.open_item_in_pane(pane, ico_handle.into_any_item(), true, cx)
+            .expect("open ico item");
+        let ico_snap = wb.chrome_snapshot(cx);
+        assert_eq!(ico_snap.format_id, Some(FormatId::IMAGE));
+        assert_eq!(ico_snap.status_bar.language_label.as_deref(), Some("ICO"));
+        let ico_picker =
+            gmark_workbench::chrome::build_view_mode_picker_overlay_localized(&ico_snap, &strings);
+        assert_eq!(ico_picker.options.len(), 4);
+        assert!(ico_picker.options[0].disabled && ico_picker.options[1].disabled);
+        assert!(ico_picker.options[2].disabled && !ico_picker.options[3].disabled);
+        assert!(ico_picker.option_tooltips[0].is_some());
+
+        wb.open_item_in_pane(pane, svg_handle.into_any_item(), true, cx)
+            .expect("open svg item");
+        let svg_preview_snap = wb.chrome_snapshot(cx);
+        let svg_picker = gmark_workbench::chrome::build_view_mode_picker_overlay_localized(
+            &svg_preview_snap,
+            &strings,
+        );
+        assert_eq!(svg_picker.options.len(), 4);
+        assert!(svg_picker.options[0].disabled);
+        assert!(
+            svg_picker.option_tooltips[0]
+                .as_deref()
+                .is_some_and(|tip| tip.contains("SVG"))
+        );
+        assert!(!svg_picker.options[1].disabled);
+        assert!(!svg_picker.options[2].disabled);
+        assert!(!svg_picker.options[3].disabled);
+    });
+
+    // 2. Preview-mode conflict/encoding commands pass through to SourceSurfaceView, and Split hints work
+    visual.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            for raw in [
+                "document:keep_original_encoding",
+                "document:convert_encoding_utf8",
+                "document:overwrite_disk",
+            ] {
+                let res = wb.dispatch_document_command(
+                    DocumentCommand::Custom(raw.to_owned()),
+                    window,
+                    cx,
+                );
+                assert!(
+                    matches!(res, gmark_workbench::CommandDispatchResult::Handled),
+                    "SvgDocumentView Preview mode must forward '{raw}' to SourceSurfaceView, got {res:?}"
+                );
+            }
+            let split_res = wb.dispatch_document_command(
+                DocumentCommand::SetViewMode("split".to_owned()),
+                window,
+                cx,
+            );
+            assert!(matches!(
+                split_res,
+                gmark_workbench::CommandDispatchResult::Handled
+            ));
+            let split_snap = wb.chrome_snapshot(cx);
+            let split_picker = gmark_workbench::chrome::build_view_mode_picker_overlay_localized(
+                &split_snap,
+                &strings,
+            );
+            assert!(split_picker.options[0].disabled && split_picker.option_tooltips[0].is_some());
+            assert!(!split_picker.options[2].disabled);
+        });
+    });
+}

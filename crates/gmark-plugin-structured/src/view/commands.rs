@@ -187,6 +187,7 @@ impl StructuredSurfaceView {
                         || raw == "document:reload_from_disk"
                         || raw == "document:overwrite_disk"
                         || raw == "document:convert_encoding_utf8"
+                        || raw == "document:keep_original_encoding"
             );
         let res = self.source_surface.update(cx, |source, cx| {
             source.dispatch_document_command(cmd, window, cx)

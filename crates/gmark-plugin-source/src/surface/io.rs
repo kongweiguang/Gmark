@@ -155,25 +155,24 @@ impl SourceSurfaceView {
             && !parent.as_os_str().is_empty()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
-            if formatted_before_save {
-                let _ = self.document.undo();
-                self.last_observed_revision = self.document.revision();
-                self.invalidate_row_cache();
-            }
+            self.rollback_format_before_save(formatted_before_save);
             return Err(error.into());
         }
 
         self.saving = true;
-        let snapshot = match self.document.request_save_snapshot()? {
-            Some(snap) => snap,
-            None => {
+        let snapshot = match self.document.request_save_snapshot() {
+            Ok(Some(snap)) => snap,
+            Ok(None) => {
                 self.saving = false;
-                if formatted_before_save {
-                    let _ = self.document.undo();
-                    self.last_observed_revision = self.document.revision();
-                    self.invalidate_row_cache();
-                }
+                self.rollback_format_before_save(formatted_before_save);
                 bail!("a save operation is already in flight");
+            }
+            Err(error) => {
+                self.saving = false;
+                self.rollback_format_before_save(formatted_before_save);
+                self.error = Some(error.to_string().into());
+                cx.notify();
+                return Err(error);
             }
         };
         let cancel = SearchCancellation::default();
@@ -190,11 +189,7 @@ impl SourceSurfaceView {
                     .document
                     .fail_save(snapshot.revision, SaveFailureCode::Other);
                 self.saving = false;
-                if formatted_before_save {
-                    let _ = self.document.undo();
-                    self.last_observed_revision = self.document.revision();
-                    self.invalidate_row_cache();
-                }
+                self.rollback_format_before_save(formatted_before_save);
                 self.error = Some(error.to_string().into());
                 cx.notify();
                 return Err(anyhow::anyhow!(error.to_string()));
@@ -242,6 +237,15 @@ impl SourceSurfaceView {
         cx.emit(SourceSurfaceEvent::Saved(target_path.to_path_buf()));
         cx.notify();
         Ok(())
+    }
+
+    /// Reverts the temporary pre-save format edit when snapshot acquisition or disk I/O fails.
+    fn rollback_format_before_save(&mut self, formatted_before_save: bool) {
+        if formatted_before_save {
+            let _ = self.document.undo();
+            self.last_observed_revision = self.document.revision();
+            self.invalidate_row_cache();
+        }
     }
 
     pub(super) fn handle_save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {

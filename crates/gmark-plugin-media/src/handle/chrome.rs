@@ -103,7 +103,8 @@ pub(super) fn build_status_bar_contribution(
                         language_label: Some("SVG".into()),
                         encoding_label: source_contrib.encoding_label,
                         line_ending_label: source_contrib.line_ending_label,
-                        read_only: doc.source_view().read(cx).shared_document_id().is_none(),
+                        read_only: source_contrib.read_only
+                            || doc.source_view().read(cx).shared_document_id().is_none(),
                         custom_segments,
                         ..StatusBarContribution::default()
                     }

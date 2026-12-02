@@ -139,7 +139,10 @@ impl SvgDocumentView {
             DocumentCommand::Custom(ref name)
                 if matches!(
                     name.as_str(),
-                    "document:reload_from_disk" | "document:overwrite_disk"
+                    "document:reload_from_disk"
+                        | "document:overwrite_disk"
+                        | "document:convert_encoding_utf8"
+                        | "document:keep_original_encoding"
                 ) =>
             {
                 let res = self
@@ -148,6 +151,7 @@ impl SvgDocumentView {
                 self.last_observed_revision = Some(self.source.read(cx).document().revision());
                 self.preview
                     .update(cx, |prev, cx| prev.invalidate_raster_cache(cx));
+                cx.notify();
                 res
             }
             other => {
