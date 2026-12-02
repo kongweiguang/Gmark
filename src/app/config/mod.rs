@@ -8,7 +8,7 @@ pub(crate) mod workspace_session;
 pub(crate) use crate::preferences::read_app_preferences;
 pub(crate) use crate::preferences::{
     EditorSettings, StartupOpenPreference, apply_configured_language,
-    import_language_config_and_select, load_or_create_app_preferences, open_preferences_window,
+    import_language_config_and_select, load_or_create_app_preferences, open_settings_tab,
 };
 pub(crate) use gmark_config::{AppDirs, read_recent_files, record_recent_file, remove_recent_file};
 

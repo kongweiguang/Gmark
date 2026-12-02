@@ -13,7 +13,7 @@ use gmark_workbench::Workbench;
 use gpui::*;
 
 use crate::config::{
-    apply_configured_language, import_language_config_and_select, open_preferences_window,
+    apply_configured_language, import_language_config_and_select, open_settings_tab,
 };
 use crate::i18n::I18nManager;
 use crate::theme::ThemeManager;
@@ -159,6 +159,7 @@ use command_support::{
     show_window_prompt, toggle_document_sidebar_for_window, toggle_workspace_sidebar_for_window,
     with_active_workbench,
 };
+pub(crate) use file_prompts::prompt_and_import_language_config_public;
 use file_prompts::{
     prompt_and_import_language_config, prompt_and_open_files, prompt_and_open_safe_source,
 };

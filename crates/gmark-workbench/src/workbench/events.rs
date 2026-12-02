@@ -127,6 +127,12 @@ impl Workbench {
                 }
             }
         }
+        if outcome == OverlayDismissOutcome::NoneOpen
+            && self.responsive_layout(window).drawer_scrim_visible
+            && self.dismiss_compact_drawers(cx)
+        {
+            return OverlayDismissOutcome::DismissedTransient;
+        }
         if outcome != OverlayDismissOutcome::NoneOpen {
             cx.notify();
         }

@@ -2,21 +2,15 @@
 
 use super::{
     AppPreferences, AutoSavePreference, DocumentLoadingPreferences, EditorSettings,
-    PreferencesAccessibilityControl,
-    ImagePasteBehavior, PreferencesDropdown, PreferencesNav, PreferencesNumericInput,
-    PreferencesStepperControl, PreferencesSwitch, ResourceInsertBehavior,
-    StartupOpenPreference, StatusBarButton, StatusBarPreferences,
-    load_or_create_app_preferences_with_dirs_and_locales, open_preferences_window_with_state,
-    parse_numeric_input, read_app_preferences_with_dirs, save_app_preferences_with_dirs,
-    save_preferences_from_window_with_dirs,
+    ImagePasteBehavior, ResourceInsertBehavior, StartupOpenPreference, StatusBarPreferences,
+    apply_preferences_live, build_settings_host_hooks, install_theme_pack_watcher_for_dirs,
+    load_or_create_app_preferences_with_dirs_and_locales, open_settings_tab_in_workbench,
+    read_app_preferences_with_dirs, save_app_preferences_with_dirs, start_pack_dirs_watch,
 };
 use crate::config::AppDirs;
 use crate::i18n::I18nManager;
 use crate::theme::{ThemeAppearance, ThemeManager, ThemePalette};
-use gpui::{
-    Focusable, KeyDownEvent, Keystroke, Modifiers, Styled, TestAppContext, VisualTestContext, px,
-    size,
-};
+use gpui::{BorrowAppContext as _, TestAppContext};
 use std::collections::BTreeMap;
 
 fn init_preferences_test_app(cx: &mut TestAppContext) {

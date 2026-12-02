@@ -287,12 +287,18 @@ pub(super) fn build_shell_action_callback(
             let _ = weak_sidebar.update(cx, |view, cx| {
                 view.set_open(!view.is_open(), cx);
             });
-            let _ = weak_wb.update(cx, |_, cx| cx.notify());
+            let _ = weak_wb.update(cx, |wb, cx| {
+                wb.clear_compact_drawer_dismissal(cx);
+                cx.notify();
+            });
         }
         ShellChromeAction::ToggleDocumentSidebar => {
             let prev = doc_sidebar_open.load(Ordering::Acquire);
             doc_sidebar_open.store(!prev, Ordering::Release);
-            let _ = weak_wb.update(cx, |_, cx| cx.notify());
+            let _ = weak_wb.update(cx, |wb, cx| {
+                wb.clear_compact_drawer_dismissal(cx);
+                cx.notify();
+            });
         }
         ShellChromeAction::OpenQuickOpen => {
             let candidates = collect_quick_open_candidates(&weak_sidebar, &formats, cx);
@@ -301,9 +307,16 @@ pub(super) fn build_shell_action_callback(
             });
         }
         ShellChromeAction::OpenPreferences => {
-            if let Err(error) = crate::preferences::open_preferences_window(cx) {
-                eprintln!("failed to open preferences: {error}");
-            }
+            let wb = weak_wb.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = wb.update(cx, |this, cx| {
+                    if let Err(error) =
+                        crate::preferences::open_settings_tab_in_workbench(this, window, cx)
+                    {
+                        eprintln!("failed to open settings tab: {error}");
+                    }
+                });
+            });
         }
         ShellChromeAction::CheckUpdates => {
             if cx.try_global::<UpdateCoordinator>().is_some() {

@@ -2,8 +2,6 @@
 
 //! GPUI adapters around the configuration-domain preference storage.
 
-use std::collections::BTreeMap;
-
 use gpui::App;
 
 use super::*;
@@ -43,24 +41,19 @@ where
 }
 
 pub(crate) fn save_app_preferences(preferences: &AppPreferences) -> anyhow::Result<()> {
-    gmark_config::save_app_preferences(preferences)
+    let mut normalized = preferences.clone();
+    normalized.keybindings = normalize_shortcut_config(&normalized.keybindings);
+    gmark_config::save_app_preferences(&normalized)
 }
 
+#[cfg(test)]
 pub(crate) fn save_app_preferences_with_dirs(
     preferences: &AppPreferences,
     dirs: &AppDirs,
 ) -> anyhow::Result<()> {
-    gmark_config::save_app_preferences_with_dirs(preferences, dirs)
-}
-
-/// Persists only the visual accessibility section while preserving every
-/// existing preference field.
-pub(crate) fn save_visual_accessibility_preferences(
-    visual_accessibility: VisualAccessibilityPreferences,
-) -> anyhow::Result<AppPreferences> {
-    update_app_preferences(|preferences| {
-        preferences.visual_accessibility = visual_accessibility;
-    })
+    let mut normalized = preferences.clone();
+    normalized.keybindings = normalize_shortcut_config(&normalized.keybindings);
+    gmark_config::save_app_preferences_with_dirs(&normalized, dirs)
 }
 
 pub(crate) fn apply_configured_language(cx: &mut App, language_id: &str) -> anyhow::Result<bool> {
@@ -92,113 +85,6 @@ pub(crate) fn import_language_config_and_select(
     Ok(imported_id)
 }
 
-// 原因: PreferencesWindow 需要逐字段承接既有 UI 草稿和持久化兼容字段，暂时不能改变调用形状；移除条件: 窗口保存改为传递专用的 preferences-save 参数对象。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn save_preferences_from_window(
-    startup_open: StartupOpenPreference,
-    auto_check_updates: bool,
-    show_hidden_files: bool,
-    auto_save: AutoSavePreference,
-    spell_check: bool,
-    auto_pair_brackets: bool,
-    auto_pair_markdown: bool,
-    code_folding: bool,
-    format_on_save: bool,
-    editor_font_size: u8,
-    editor_line_height_percent: u16,
-    editor_content_width: u16,
-    editor_font_family: &str,
-    show_tab_bar_actions: bool,
-    theme_appearance: ThemeAppearance,
-    theme_palette: ThemePalette,
-    default_language_id: &str,
-    image_paste_behavior: ImagePasteBehavior,
-    keybindings: BTreeMap<String, Vec<String>>,
-    document_loading: &DocumentLoadingPreferences,
-    status_bar: &StatusBarPreferences,
-) -> anyhow::Result<AppPreferences> {
-    let dirs = AppDirs::from_system()?;
-    save_preferences_from_window_with_dirs(
-        startup_open,
-        auto_check_updates,
-        show_hidden_files,
-        auto_save,
-        spell_check,
-        auto_pair_brackets,
-        auto_pair_markdown,
-        code_folding,
-        format_on_save,
-        editor_font_size,
-        editor_line_height_percent,
-        editor_content_width,
-        editor_font_family,
-        show_tab_bar_actions,
-        theme_appearance,
-        theme_palette,
-        default_language_id,
-        image_paste_behavior,
-        keybindings,
-        document_loading,
-        status_bar,
-        &dirs,
-    )
-}
-
-// 原因: 显式目录 adapter 必须镜像旧窗口参数列表，保证测试和 TOML 兼容写入共享同一字段映射；移除条件: 两个保存路径都改为接受共享的 preferences-save 参数对象。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn save_preferences_from_window_with_dirs(
-    startup_open: StartupOpenPreference,
-    auto_check_updates: bool,
-    show_hidden_files: bool,
-    auto_save: AutoSavePreference,
-    spell_check: bool,
-    auto_pair_brackets: bool,
-    auto_pair_markdown: bool,
-    code_folding: bool,
-    format_on_save: bool,
-    editor_font_size: u8,
-    editor_line_height_percent: u16,
-    editor_content_width: u16,
-    editor_font_family: &str,
-    show_tab_bar_actions: bool,
-    theme_appearance: ThemeAppearance,
-    theme_palette: ThemePalette,
-    default_language_id: &str,
-    image_paste_behavior: ImagePasteBehavior,
-    keybindings: BTreeMap<String, Vec<String>>,
-    document_loading: &DocumentLoadingPreferences,
-    status_bar: &StatusBarPreferences,
-    dirs: &AppDirs,
-) -> anyhow::Result<AppPreferences> {
-    let mut preferences =
-        load_or_create_app_preferences_with_dirs_and_locales(dirs, sys_locale::get_locales())?;
-    preferences.startup_open = startup_open;
-    preferences.auto_check_updates = auto_check_updates;
-    preferences.show_hidden_files = show_hidden_files;
-    preferences.auto_save = auto_save;
-    preferences.spell_check = spell_check;
-    preferences.auto_pair_brackets = auto_pair_brackets;
-    preferences.auto_pair_markdown = auto_pair_markdown;
-    preferences.code_folding = code_folding;
-    preferences.format_on_save = format_on_save;
-    preferences.editor_font_size =
-        editor_font_size.clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE);
-    preferences.editor_line_height_percent =
-        normalize_editor_line_height_percent(editor_line_height_percent);
-    preferences.editor_content_width = normalize_editor_content_width(editor_content_width);
-    preferences.editor_font_family = normalize_editor_font_family(editor_font_family);
-    preferences.show_tab_bar_actions = show_tab_bar_actions;
-    preferences.theme_appearance = theme_appearance;
-    preferences.theme_palette = theme_palette;
-    preferences.default_language_id = default_language_id.into();
-    preferences.image_paste_behavior = image_paste_behavior;
-    preferences.keybindings = normalize_shortcut_config(&keybindings);
-    preferences.document_loading = document_loading.clone();
-    preferences.status_bar = status_bar.clone();
-    save_app_preferences_with_dirs(&preferences, dirs)?;
-    Ok(preferences)
-}
-
 fn normalize_loaded_preferences(mut preferences: AppPreferences) -> AppPreferences {
     preferences.keybindings = normalize_shortcut_config(&preferences.keybindings);
     preferences
@@ -211,14 +97,4 @@ fn update_app_preferences(
     update(&mut preferences);
     save_app_preferences(&preferences)?;
     Ok(preferences)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PreferencesNav {
-    File,
-    Editor,
-    Theme,
-    Image,
-    Shortcuts,
-    StatusBar,
 }

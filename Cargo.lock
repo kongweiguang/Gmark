@@ -4156,6 +4156,7 @@ dependencies = [
  "gmark-plugin-markdown",
  "gmark-plugin-media",
  "gmark-plugin-sdk",
+ "gmark-plugin-settings",
  "gmark-plugin-source",
  "gmark-plugin-structured",
  "gmark-recovery-codec",
@@ -4501,6 +4502,24 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.19",
  "uuid",
+]
+
+[[package]]
+name = "gmark-plugin-settings"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-i18n",
+ "gmark-plugin-sdk",
+ "gmark-ui",
+ "gmark-workbench",
+ "gpui-kit",
+ "gpui-pre",
+ "tempfile",
 ]
 
 [[package]]

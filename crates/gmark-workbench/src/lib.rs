@@ -52,7 +52,8 @@ pub use tabs::{
 pub use tabs_drag::TabDragPayload;
 pub use workbench::{
     CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, ExportCommandHandler,
-    ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest, ViewModeFallbackHandler,
-    Workbench, WorkbenchEvent,
+    ExternalDropHandler, ResponsiveWorkbenchLayout, SaveAsPromptHandler, SaveAsPromptRequest,
+    SidebarPresentation, ViewModeFallbackHandler, WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench,
+    WorkbenchEvent, resolve_workbench_layout,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

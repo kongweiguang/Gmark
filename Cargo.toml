@@ -28,6 +28,7 @@ members = [
     "crates/gmark-plugin-markdown",
     "crates/gmark-plugin-media",
     "crates/gmark-plugin-sdk",
+    "crates/gmark-plugin-settings",
     "crates/gmark-plugin-source",
     "crates/gmark-plugin-structured",
     "crates/gmark-recovery-codec",
@@ -253,6 +254,7 @@ gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-markdown = { path = "crates/gmark-plugin-markdown", default-features = false }
 gmark-plugin-media = { path = "crates/gmark-plugin-media", default-features = false }
 gmark-plugin-sdk = { path = "crates/gmark-plugin-sdk" }
+gmark-plugin-settings = { path = "crates/gmark-plugin-settings" }
 gmark-plugin-source = { path = "crates/gmark-plugin-source", default-features = false }
 gmark-plugin-structured = { path = "crates/gmark-plugin-structured", default-features = false }
 gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }

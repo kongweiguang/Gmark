@@ -1,0 +1,192 @@
+// @author kongweiguang
+
+//! 设置页与桌面宿主之间的解耦回调契约与插件元数据快照。
+//!
+//! 插件自身不触碰平台文件对话框、全局菜单重建或主包状态，而是全部通过 [`SettingsHostHooks`]
+//! 注入；无头测试可直接替换内存回调，确保防抖自动保存、主题导入导出与偏好同步 100% 可测。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use gmark_application::DocumentPluginRegistry;
+use gmark_config::AppPreferences;
+use gmark_plugin_sdk::PaneItemEventSink;
+use gmark_ui::{
+    i18n::I18nManager,
+    theme::{ThemeManager, sync_current_gpui_kit_theme},
+    visual_preferences::VisualPreferencesManager,
+};
+use gpui::{App, BorrowAppContext as _, SharedString, Window};
+
+use crate::state::DEFAULT_AUTOSAVE_DEBOUNCE;
+
+/// 立即将最新偏好应用到内存运行态（主题、语言、编辑器设置、视觉无障碍等）的回调。
+pub type ApplyPreferencesCallback = Arc<dyn Fn(&AppPreferences, &mut App) + Send + Sync>;
+
+/// 将偏好快照原子持久化到磁盘的后台落盘回调。
+pub type PersistPreferencesCallback = Arc<dyn Fn(AppPreferences) -> Result<()> + Send + Sync>;
+
+/// 触发宿主窗口级交互动作（如打开文件选择器、检查更新）的回调。
+pub type WindowHostCallback = Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>;
+
+/// 触发可返回错误的宿主动作（如打开系统目录）的回调。
+pub type FallibleWindowHostCallback = Arc<dyn Fn(&mut Window, &mut App) -> Result<()> + Send + Sync>;
+
+/// 触发重新加载主题/样式包的回调。
+pub type ReloadPacksCallback = Arc<dyn Fn(&mut App) -> Result<bool> + Send + Sync>;
+
+/// 设置页「插件」分区展示的只读内置插件元数据条目。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsPluginMetadata {
+    pub id: SharedString,
+    pub display_name: SharedString,
+    pub version: SharedString,
+    pub description: SharedString,
+    pub formats: Vec<SharedString>,
+}
+
+impl SettingsPluginMetadata {
+    /// 从运行期 `DocumentPluginRegistry` 提取真实已注册内置插件目录，零硬编码假数据。
+    #[must_use]
+    pub fn from_registry(registry: &DocumentPluginRegistry) -> Vec<Self> {
+        registry
+            .all()
+            .iter()
+            .map(|plugin| Self {
+                id: SharedString::from(plugin.id.clone().into_owned()),
+                display_name: SharedString::from(plugin.display_name.clone().into_owned()),
+                version: SharedString::from(plugin.version.clone().into_owned()),
+                description: SharedString::from(plugin.description.clone().into_owned()),
+                formats: plugin
+                    .formats
+                    .iter()
+                    .map(|format| SharedString::from(format.label.clone().into_owned()))
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+/// 注入给 [`crate::SettingsView`] 的宿主能力钩子与只读元数据。
+#[derive(Clone)]
+pub struct SettingsHostHooks {
+    /// 每次控件变更后立即同步运行态全局对象的回调。
+    pub apply_preferences: ApplyPreferencesCallback,
+    /// 防抖单飞 CAS 落盘回调（在后台线程执行）。
+    pub persist_preferences: PersistPreferencesCallback,
+    /// 防抖延迟时长（生产默认 250ms，测试可覆写缩短）。
+    pub autosave_debounce: Duration,
+    /// 可选用户主题目录路径，供主题色板预览读取自定义主题颜色。
+    pub themes_dir: Option<PathBuf>,
+    /// 导入 JSON/TOML 主题包动作。
+    pub import_theme: Option<WindowHostCallback>,
+    /// 导出当前主题为 JSON 动作。
+    pub export_theme: Option<WindowHostCallback>,
+    /// 在系统文件管理器中打开主题目录动作。
+    pub open_themes_dir: Option<FallibleWindowHostCallback>,
+    /// 立即重新扫描用户主题与样式包目录。
+    pub reload_packs: Option<ReloadPacksCallback>,
+    /// 导入 JSON/TOML Markdown 样式包动作。
+    pub import_style: Option<WindowHostCallback>,
+    /// 导出当前 Markdown 样式为 JSON 动作。
+    pub export_style: Option<WindowHostCallback>,
+    /// 在系统文件管理器中打开样式目录动作。
+    pub open_styles_dir: Option<FallibleWindowHostCallback>,
+    /// 导入自定义语言包动作。
+    pub import_language: Option<WindowHostCallback>,
+    /// 触发手动检查更新动作。
+    pub check_updates: Option<WindowHostCallback>,
+    /// 在系统文件管理器中打开崩溃日志目录动作。
+    pub open_crash_reports: Option<FallibleWindowHostCallback>,
+    /// 宿主展示的应用版本号（如 `0.2.13`）。
+    pub app_version: SharedString,
+    /// 由宿主注入的已注册插件元数据列表。
+    pub plugins: Vec<SettingsPluginMetadata>,
+    /// 供 `SettingsPaneItemHandle` 向工作台发送标题变更或提示事件的防重入通道。
+    pub event_sink: Option<PaneItemEventSink>,
+}
+
+impl Default for SettingsHostHooks {
+    /// 默认钩子同步 `I18nManager` / `ThemeManager` / `VisualPreferencesManager` 并走 `gmark_config` 落盘。
+    fn default() -> Self {
+        Self {
+            apply_preferences: Arc::new(default_apply_preferences),
+            persist_preferences: Arc::new(|prefs| gmark_config::save_app_preferences(&prefs)),
+            autosave_debounce: DEFAULT_AUTOSAVE_DEBOUNCE,
+            themes_dir: gmark_config::AppDirs::from_system()
+                .ok()
+                .map(|dirs| dirs.themes_dir()),
+            import_theme: None,
+            export_theme: None,
+            open_themes_dir: None,
+            reload_packs: Some(Arc::new(default_reload_packs)),
+            import_style: None,
+            export_style: None,
+            open_styles_dir: None,
+            import_language: None,
+            check_updates: None,
+            open_crash_reports: None,
+            app_version: SharedString::from(env!("CARGO_PKG_VERSION")),
+            plugins: Vec::new(),
+            event_sink: None,
+        }
+    }
+}
+
+/// 在仅加载 `gmark-ui` 的最小环境中即时应用语言、主题、样式、排版与无障碍偏好。
+pub fn default_apply_preferences(preferences: &AppPreferences, cx: &mut App) {
+    if cx.try_global::<I18nManager>().is_some() {
+        cx.update_global::<I18nManager, _>(|manager, _cx| {
+            let _ = manager.set_language_by_id(&preferences.default_language_id);
+        });
+    }
+    if cx.try_global::<VisualPreferencesManager>().is_some() {
+        cx.update_global::<VisualPreferencesManager, _>(|manager, _cx| {
+            let _ = manager.set_preferences(preferences.visual_accessibility);
+        });
+    }
+    if cx.try_global::<ThemeManager>().is_some() {
+        let platform_appearance = cx.window_appearance();
+        cx.update_global::<ThemeManager, _>(|manager, _cx| {
+            if let Some(custom_id) = preferences.custom_theme_id.as_deref() {
+                if manager
+                    .set_theme_by_id(custom_id, preferences.theme_appearance)
+                    .is_err()
+                {
+                    manager.set_theme_preference(
+                        preferences.theme_appearance,
+                        preferences.theme_palette,
+                        platform_appearance,
+                    );
+                }
+            } else {
+                manager.set_theme_preference(
+                    preferences.theme_appearance,
+                    preferences.theme_palette,
+                    platform_appearance,
+                );
+            }
+            let _ = manager.set_markdown_style_by_id(&preferences.markdown_style_id);
+            manager.set_editor_typography(
+                preferences.editor_font_size,
+                preferences.editor_line_height_percent,
+            );
+            manager.set_editor_content_width(preferences.editor_content_width);
+        });
+        sync_current_gpui_kit_theme(cx);
+    }
+    cx.refresh_windows();
+}
+
+/// 默认重新加载用户主题与样式包目录并同步 `gpui-kit` 主题。
+pub fn default_reload_packs(cx: &mut App) -> Result<bool> {
+    if cx.try_global::<ThemeManager>().is_none() {
+        return Ok(false);
+    }
+    let changed = cx.update_global::<ThemeManager, _>(|manager, _cx| manager.reload_user_packs());
+    sync_current_gpui_kit_theme(cx);
+    cx.refresh_windows();
+    Ok(changed)
+}

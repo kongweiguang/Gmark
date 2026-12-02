@@ -1,0 +1,252 @@
+// @author kongweiguang
+
+//! 工作台响应式三列布局预算（参考 Zed / Kerminal `<900px` 抽屉降级模型）。
+//!
+//! 关键不变量：
+//! - 视口宽度 `< 900px` 时，展开的左侧工作区文件树与右侧文档大纲自动降级为覆盖抽屉
+//!   （`SidebarPresentation::Drawer`），不挤占主编辑区宽度；
+//! - 收起抽屉只修改工作台瞬态标志，绝不篡改用户持久化的侧栏停靠偏好；
+//! - 视口拉宽回 `>= 900px` 时自动恢复停靠态（`SidebarPresentation::Docked`）。
+
+/// 工作台进入紧凑抽屉降级模式的视口宽度断点（px）。
+pub const WORKBENCH_COMPACT_BREAKPOINT_PX: f32 = 900.0;
+
+/// 单个侧栏在当前帧中的最终呈现方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarPresentation {
+    /// 不渲染。
+    Hidden,
+    /// 在主水平 flex 行中常规停靠占位。
+    Docked,
+    /// 紧凑视口下以半透明遮罩覆盖抽屉悬浮呈现，不挤占正文宽度。
+    Drawer,
+}
+
+impl SidebarPresentation {
+    /// 返回是否处于常规停靠占位态。
+    #[must_use]
+    pub const fn is_docked(self) -> bool {
+        matches!(self, Self::Docked)
+    }
+
+    /// 返回是否处于悬浮抽屉态。
+    #[must_use]
+    pub const fn is_drawer(self) -> bool {
+        matches!(self, Self::Drawer)
+    }
+}
+
+/// 一帧工作台布局的纯计算结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResponsiveWorkbenchLayout {
+    pub is_compact: bool,
+    pub workspace_sidebar: SidebarPresentation,
+    pub document_sidebar: SidebarPresentation,
+    pub drawer_scrim_visible: bool,
+}
+
+/// 根据当前视口宽度与用户停靠偏好纯计算左右侧栏的停靠/抽屉/隐藏呈现状态。
+///
+/// 绝不修改调用方传入的持久化偏好：紧凑态临时收起标志仅在 `viewport_width < 900px` 时生效，
+/// 一旦视口恢复至 `>= 900px` 则自动忽略临时收起标志并还原停靠态。
+#[must_use]
+pub fn resolve_workbench_layout(
+    viewport_width: f32,
+    sidebar_open: bool,
+    outline_open: bool,
+    compact_dismissed_workspace: bool,
+    compact_dismissed_outline: bool,
+) -> ResponsiveWorkbenchLayout {
+    let is_compact = viewport_width.is_finite() && viewport_width < WORKBENCH_COMPACT_BREAKPOINT_PX;
+    if !is_compact {
+        return ResponsiveWorkbenchLayout {
+            is_compact: false,
+            workspace_sidebar: if sidebar_open {
+                SidebarPresentation::Docked
+            } else {
+                SidebarPresentation::Hidden
+            },
+            document_sidebar: if outline_open {
+                SidebarPresentation::Docked
+            } else {
+                SidebarPresentation::Hidden
+            },
+            drawer_scrim_visible: false,
+        };
+    }
+
+    let workspace_sidebar = if sidebar_open && !compact_dismissed_workspace {
+        SidebarPresentation::Drawer
+    } else {
+        SidebarPresentation::Hidden
+    };
+    let document_sidebar = if outline_open && !compact_dismissed_outline {
+        SidebarPresentation::Drawer
+    } else {
+        SidebarPresentation::Hidden
+    };
+    let drawer_scrim_visible = workspace_sidebar.is_drawer() || document_sidebar.is_drawer();
+
+    ResponsiveWorkbenchLayout {
+        is_compact: true,
+        workspace_sidebar,
+        document_sidebar,
+        drawer_scrim_visible,
+    }
+}
+
+impl super::Workbench {
+    /// 计算当前窗口视口下的工作台响应式布局结果（不修改任何持久化侧栏偏好）。
+    #[must_use]
+    pub fn responsive_layout(&self, window: &gpui::Window) -> ResponsiveWorkbenchLayout {
+        let width = f32::from(window.viewport_size().width);
+        let ws_open = self.workspace_slot.sidebar_open().unwrap_or(false);
+        let doc_open = self.chrome_slot.document_sidebar_open().unwrap_or(false);
+        resolve_workbench_layout(
+            width,
+            ws_open,
+            doc_open,
+            self.modal_aux.compact_drawer_dismissed_workspace,
+            self.modal_aux.compact_drawer_dismissed_document,
+        )
+    }
+
+    /// 渲染帧首同步瞬态抽屉收起状态：视口拉宽至 `>= 900px` 或侧栏显式关闭后自动清空临时收起标志。
+    pub(super) fn sync_and_resolve_layout(
+        &mut self,
+        window: &gpui::Window,
+    ) -> ResponsiveWorkbenchLayout {
+        let width = f32::from(window.viewport_size().width);
+        let ws_open = self.workspace_slot.sidebar_open().unwrap_or(false);
+        let doc_open = self.chrome_slot.document_sidebar_open().unwrap_or(false);
+        if !width.is_finite() || width >= WORKBENCH_COMPACT_BREAKPOINT_PX {
+            self.modal_aux.compact_drawer_dismissed_workspace = false;
+            self.modal_aux.compact_drawer_dismissed_document = false;
+        } else {
+            if !ws_open {
+                self.modal_aux.compact_drawer_dismissed_workspace = false;
+            }
+            if !doc_open {
+                self.modal_aux.compact_drawer_dismissed_document = false;
+            }
+        }
+        resolve_workbench_layout(
+            width,
+            ws_open,
+            doc_open,
+            self.modal_aux.compact_drawer_dismissed_workspace,
+            self.modal_aux.compact_drawer_dismissed_document,
+        )
+    }
+
+    /// 紧凑模式下临时收起覆盖抽屉，绝不修改底层持久化停靠偏好；有抽屉被收起时返回 `true`。
+    pub fn dismiss_compact_drawers(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let ws_open = self.workspace_slot.sidebar_open().unwrap_or(false);
+        let doc_open = self.chrome_slot.document_sidebar_open().unwrap_or(false);
+        let mut changed = false;
+        if ws_open && !self.modal_aux.compact_drawer_dismissed_workspace {
+            self.modal_aux.compact_drawer_dismissed_workspace = true;
+            changed = true;
+        }
+        if doc_open && !self.modal_aux.compact_drawer_dismissed_document {
+            self.modal_aux.compact_drawer_dismissed_document = true;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+        changed
+    }
+
+    /// 当用户在紧凑模式下主动触发侧栏切换时清除临时抽屉收起标志，使抽屉可立即再次展开。
+    pub fn clear_compact_drawer_dismissal(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.modal_aux.compact_drawer_dismissed_workspace
+            || self.modal_aux.compact_drawer_dismissed_document
+        {
+            self.modal_aux.compact_drawer_dismissed_workspace = false;
+            self.modal_aux.compact_drawer_dismissed_document = false;
+            cx.notify();
+        }
+    }
+
+    /// 渲染 `<900px` 紧凑视口下的半透明遮罩与左右悬浮覆盖抽屉层。
+    pub(super) fn render_compact_drawer_layers(
+        &self,
+        drawer_workspace: Option<gpui::AnyElement>,
+        drawer_document: Option<gpui::AnyElement>,
+        theme: &gmark_ui::theme::Theme,
+        visual_prefs: gmark_ui::theme::workbench::ResolvedVisualPreferences,
+        cx: &gpui::Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        use gpui::{
+            InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _,
+            Styled as _, div,
+        };
+
+        if drawer_workspace.is_none() && drawer_document.is_none() {
+            return Vec::new();
+        }
+        let wb = &theme.colors.workbench;
+        let elevated = wb.material(gmark_ui::theme::SurfaceKind::Elevated, visual_prefs);
+        let mut layers = Vec::with_capacity(3);
+        layers.push(
+            div()
+                .id("wb-compact-drawer-scrim")
+                .debug_selector(|| "wb-compact-drawer-scrim".to_owned())
+                .absolute()
+                .inset_0()
+                .bg(wb.overlay_scrim)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _window, cx| {
+                        let _ = this.dismiss_compact_drawers(cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .into_any_element(),
+        );
+        if let Some(element) = drawer_workspace {
+            layers.push(
+                div()
+                    .id("wb-compact-workspace-drawer")
+                    .debug_selector(|| "wb-compact-workspace-drawer".to_owned())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .h_full()
+                    .bg(elevated.background)
+                    .border_r_1()
+                    .border_color(elevated.border)
+                    .shadow_lg()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(element)
+                    .into_any_element(),
+            );
+        }
+        if let Some(element) = drawer_document {
+            layers.push(
+                div()
+                    .id("wb-compact-document-drawer")
+                    .debug_selector(|| "wb-compact-document-drawer".to_owned())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .h_full()
+                    .bg(elevated.background)
+                    .border_l_1()
+                    .border_color(elevated.border)
+                    .shadow_lg()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(element)
+                    .into_any_element(),
+            );
+        }
+        layers
+    }
+}

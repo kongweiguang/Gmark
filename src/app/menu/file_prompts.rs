@@ -107,6 +107,10 @@ pub(super) fn prompt_and_open_files_with_error_window(
     .detach();
 }
 
+pub(crate) fn prompt_and_import_language_config_public(cx: &mut App) {
+    prompt_and_import_language_config(cx);
+}
+
 pub(super) fn prompt_and_import_language_config(cx: &mut App) {
     let error_window = cx.active_window();
     prompt_and_import_language_config_with_error_window(cx, error_window);

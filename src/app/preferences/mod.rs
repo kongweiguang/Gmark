@@ -1,51 +1,26 @@
 // @author kongweiguang
 
-//! Persistent app preferences and the preferences window.
+//! Persistent app preferences, live runtime synchronization, settings tab wiring,
+//! and hot-reload watching for user theme/style packs.
 //!
 //! Pure editor settings state and normalizers are delegated to
 //! `gmark_application::settings` so lower layers never depend back on the root crate.
 
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::i18n::{I18nManager, LanguageCatalogEntry, language_id_for_locale_preferences};
-use crate::theme::{Theme, ThemeAppearance, ThemeManager, ThemePalette};
-use crate::window_chrome::{custom_titlebar_height, gmark_window_options, render_custom_titlebar};
+use crate::i18n::{I18nManager, language_id_for_locale_preferences};
+use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
+use gmark_application::settings::EditorSettingsState;
 use gmark_ui::{
-    actions::{
-        ShortcutCategory, ShortcutCommand, ShortcutDefinition, format_shortcut_for_display,
-        install_keybindings, normalize_shortcut_config, normalize_shortcut_keys,
-        resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions,
-    },
-    controls::switch::Switch,
-    text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions, text_input_host},
-    theme::workbench::{ResolvedVisualPreferences, SurfaceKind},
+    actions::{install_keybindings, normalize_shortcut_config},
     visual_preferences::VisualPreferencesManager,
 };
 
-use gmark_application::settings::{
-    EDITOR_CONTENT_WIDTH_STEP, EDITOR_LINE_HEIGHT_STEP, EditorSettingsState,
-    MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT,
-    MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT,
-    normalize_editor_content_width, normalize_editor_font_family,
-    normalize_editor_line_height_percent,
-};
 #[cfg(test)]
-pub(crate) use gmark_config::ResourceInsertBehavior;
 pub(crate) use gmark_config::{
-    AppPreferences, AutoSavePreference, DocumentLoadingPreferences, ImagePasteBehavior,
-    StartupOpenPreference, StatusBarButton, StatusBarPreferences, VisualAccessibilityPreferences,
+    DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior, StatusBarPreferences,
 };
-
-const DEFAULT_LANGUAGE_ID: &str = gmark_config::DEFAULT_LANGUAGE_ID;
-const PREFERENCES_NAV_WIDTH: f32 = 200.0;
-const PREFERENCES_FORM_WIDTH: f32 = 560.0;
-const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
-const CHECK_ICON: &str = "icon/ui/check.svg";
-const SEARCH_ICON: &str = "icon/ui/search.svg";
-const CLOSE_ICON: &str = "icon/ui/close.svg";
-const MINUS_ICON: &str = "icon/ui/minus.svg";
-const PLUS_ICON: &str = "icon/ui/plus.svg";
+pub(crate) use gmark_config::{AppPreferences, AutoSavePreference, StartupOpenPreference};
 
 /// Runtime-accessible editor settings mirrored from [`AppPreferences`] via
 /// `gmark_application::EditorSettingsState` so the render path never touches disk.
@@ -105,28 +80,8 @@ impl EditorSettings {
                 );
                 theme_manager.set_editor_content_width(preferences.editor_content_width);
             });
-            crate::theme::sync_current_gpui_kit_theme(cx);
+            sync_current_gpui_kit_theme(cx);
         }
-    }
-
-    /// 更新运行态编辑器字体族并同步镜像至各编辑器与工作台全局设置。
-    pub(super) fn update_editor_font_family(cx: &mut App, font_family: String) {
-        let next_state = if cx.try_global::<Self>().is_some() {
-            cx.update_global::<Self, _>(|settings, _cx| {
-                settings.state.editor_font_family = font_family;
-                settings.state.clone()
-            })
-        } else {
-            let mut state = EditorSettingsState::from_preferences(&AppPreferences::default());
-            state.editor_font_family = font_family;
-            cx.set_global(Self {
-                state: state.clone(),
-            });
-            state
-        };
-        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state.clone(), cx);
-        gmark_plugin_source::SourceEditorSettings::set(next_state.clone(), cx);
-        gmark_workbench::GlobalEditorSettings::set(next_state, cx);
     }
 
     /// 用最新保存的偏好全量刷新运行态与各插件共享的全局设置镜像。
@@ -191,23 +146,87 @@ impl EditorSettings {
             .map(|settings| settings.state.media_display)
             .unwrap_or_default()
     }
-
-    #[cfg(test)]
-    pub(crate) fn editor_font_family(cx: &App) -> String {
-        cx.try_global::<Self>()
-            .map(|settings| settings.state.editor_font_family.clone())
-            .unwrap_or_default()
-    }
 }
 
+/// 立即将最新偏好应用到全部运行态全局服务（语言、视觉无障碍、主题/样式、编辑器设置、隐藏文件与快捷键）并刷新全部窗口。
+pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App) {
+    let mut language_changed = false;
+    if cx.try_global::<I18nManager>().is_some() {
+        language_changed = cx.update_global::<I18nManager, _>(|manager, _cx| {
+            manager.set_language_by_id(&preferences.default_language_id)
+        });
+    }
+    if cx.try_global::<VisualPreferencesManager>().is_some() {
+        cx.update_global::<VisualPreferencesManager, _>(|manager, _cx| {
+            let _ = manager.set_preferences(preferences.visual_accessibility);
+        });
+    }
+    if cx.try_global::<ThemeManager>().is_some() {
+        let platform_appearance = cx.window_appearance();
+        cx.update_global::<ThemeManager, _>(|manager, _cx| {
+            if let Some(custom_id) = preferences.custom_theme_id.as_deref() {
+                if manager
+                    .set_theme_by_id(custom_id, preferences.theme_appearance)
+                    .is_err()
+                {
+                    manager.set_theme_preference(
+                        preferences.theme_appearance,
+                        preferences.theme_palette,
+                        platform_appearance,
+                    );
+                }
+            } else {
+                manager.set_theme_preference(
+                    preferences.theme_appearance,
+                    preferences.theme_palette,
+                    platform_appearance,
+                );
+            }
+            let _ = manager.set_markdown_style_by_id(&preferences.markdown_style_id);
+            manager.set_editor_typography(
+                preferences.editor_font_size,
+                preferences.editor_line_height_percent,
+            );
+            manager.set_editor_content_width(preferences.editor_content_width);
+        });
+        sync_current_gpui_kit_theme(cx);
+    }
+
+    EditorSettings::sync_from_preferences(cx, preferences);
+    if cx.try_global::<crate::updater::UpdateCoordinator>().is_some() {
+        crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
+    }
+    crate::composition::DesktopComposition::sync_show_hidden_files_to_all_windows(
+        preferences.show_hidden_files,
+        cx,
+    );
+    install_keybindings(cx, &preferences.keybindings);
+    if language_changed {
+        crate::app_menu::install_menus(cx);
+    }
+    cx.refresh_windows();
+}
+
+mod pack_watch;
+mod settings_tab;
 mod storage;
-use storage::PreferencesNav;
+
+pub(crate) use pack_watch::install_theme_pack_watcher;
 #[cfg(test)]
-use storage::*;
+pub(crate) use pack_watch::{install_theme_pack_watcher_for_dirs, start_pack_dirs_watch};
+#[cfg(test)]
+pub(crate) use settings_tab::build_settings_host_hooks;
+pub(crate) use settings_tab::{open_settings_tab, open_settings_tab_in_workbench};
+#[cfg(test)]
+use storage::{
+    load_or_create_app_preferences_with_dirs_and_locales, read_app_preferences_with_dirs,
+    save_app_preferences_with_dirs,
+};
 pub(crate) use storage::{
     apply_configured_language, import_language_config_and_select, load_or_create_app_preferences,
-    read_app_preferences, save_preferences_from_window,
+    read_app_preferences, save_app_preferences,
 };
 
-mod window;
-pub(crate) use window::open_preferences_window;
+#[cfg(test)]
+#[path = "../../../tests/unit/config/preferences.rs"]
+mod tests;

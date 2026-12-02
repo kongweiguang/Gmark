@@ -152,6 +152,10 @@ impl DesktopComposition {
         &self.document_service
     }
 
+    pub(crate) fn plugins(&self) -> &DocumentPluginRegistry {
+        &self.plugins
+    }
+
     pub(crate) fn formats(&self) -> &FormatRegistry {
         &self.formats
     }
