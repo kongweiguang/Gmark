@@ -260,6 +260,9 @@ impl StructuredSurfaceView {
             return false;
         }
         if event.modifiers.control || event.modifiers.platform {
+            if dy.abs() < 0.01 {
+                return false;
+            }
             let (origin_x, origin_y) = graph
                 .canvas_bounds
                 .lock()

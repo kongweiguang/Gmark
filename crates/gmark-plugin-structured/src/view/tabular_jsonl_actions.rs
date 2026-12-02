@@ -74,7 +74,13 @@ impl StructuredSurfaceView {
         };
         if matches!(
             &self.domain,
-            StructuredDomain::Tabular(t) if t.editing_cell.is_some() && t.editing_cell != Some(target_coord)
+            StructuredDomain::Tabular(t) if t.editing_cell == Some(target_coord)
+        ) {
+            return;
+        }
+        if matches!(
+            &self.domain,
+            StructuredDomain::Tabular(t) if t.editing_cell.is_some()
         ) {
             self.commit_or_cancel_tabular_edit_on_blur(cx);
         }
@@ -109,7 +115,13 @@ impl StructuredSurfaceView {
     ) {
         if matches!(
             &self.domain,
-            StructuredDomain::Tabular(t) if t.editing_cell.is_some() && t.editing_cell != Some(coord)
+            StructuredDomain::Tabular(t) if t.editing_cell == Some(coord)
+        ) {
+            return;
+        }
+        if matches!(
+            &self.domain,
+            StructuredDomain::Tabular(t) if t.editing_cell.is_some()
         ) {
             self.commit_or_cancel_tabular_edit_on_blur(cx);
         }
@@ -172,6 +184,9 @@ impl StructuredSurfaceView {
             return;
         };
         let _ = self.commit_tabular_cell_edit_inner(false, cx);
+        if matches!(&self.domain, StructuredDomain::Tabular(t) if t.editing_cell.is_some()) {
+            return;
+        }
         let read_only = self.is_read_only_effective(cx);
         let next_coord = match &self.domain {
             StructuredDomain::Tabular(t) => t.adjacent_cell(current, forward),
@@ -252,8 +267,13 @@ impl StructuredSurfaceView {
     ) {
         if matches!(
             &self.domain,
-            StructuredDomain::JsonLines(j)
-                if j.editing_record.is_some() && j.editing_record != Some(record_idx)
+            StructuredDomain::JsonLines(j) if j.editing_record == Some(record_idx)
+        ) {
+            return;
+        }
+        if matches!(
+            &self.domain,
+            StructuredDomain::JsonLines(j) if j.editing_record.is_some()
         ) {
             self.commit_or_cancel_jsonl_edit_on_blur(cx);
         }

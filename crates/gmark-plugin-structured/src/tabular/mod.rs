@@ -20,4 +20,4 @@ pub use model::{
     ColumnSort, DEFAULT_COLUMN_WINDOW, PreparedTabularEdit, SortDirection, TabularCellCoord,
     TabularModel, compare_cell_values, delimited_record_terminator,
 };
-pub use state::TabularState;
+pub use state::{PreparedTabularOutcome, TabularState, truncate_bounded_delimited_bytes};

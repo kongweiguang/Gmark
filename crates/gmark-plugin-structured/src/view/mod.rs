@@ -321,6 +321,9 @@ impl StructuredSurfaceView {
         } else {
             self.finish_or_cancel_any_active_edit(cx);
         }
+        // Drop any stale deferred focus transfer from the previous mode so it cannot steal
+        // focus away from the newly active surface on the next render pass.
+        self.pending_focus = None;
         self.mode = mode;
         self.ensure_projection_current(cx);
         self.prepare_camera_after_mode_switch(previous, mode);

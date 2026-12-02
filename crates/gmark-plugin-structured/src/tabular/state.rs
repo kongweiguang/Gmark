@@ -156,11 +156,13 @@ impl TabularState {
             }
             cursor = next;
         }
-        if self.truncated
-            && let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n')
-        {
-            bytes.truncate(last_nl + 1);
+        if self.truncated {
+            truncate_bounded_delimited_bytes(&mut bytes);
         }
+
+        // Clear any open inline edit draft because the underlying index is being replaced.
+        self.editing_cell = None;
+        self.editing_original = None;
 
         let arc: Arc<[u8]> = bytes.into();
         match self.model.rebuild_from_bytes(arc) {
@@ -439,5 +441,29 @@ impl TabularState {
     pub fn has_active_ime_composition(&self, cx: &App) -> bool {
         self.filter_input.read(cx).has_ime_composition()
             || self.cell_input.read(cx).has_ime_composition()
+    }
+}
+
+/// Aligns a truncated delimited-table prefix buffer to a safe record or UTF-8 character boundary.
+///
+/// Prefers the last `\n`, falls back to the last `\r` for CR-only files, and otherwise trims any
+/// trailing incomplete UTF-8 multi-byte sequence so subsequent edits never slice inside a code point.
+pub fn truncate_bounded_delimited_bytes(bytes: &mut Vec<u8>) {
+    if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+        bytes.truncate(last_nl + 1);
+        return;
+    }
+    if let Some(last_cr) = bytes.iter().rposition(|&b| b == b'\r') {
+        bytes.truncate(last_cr + 1);
+        return;
+    }
+    let mut start = bytes.len().saturating_sub(4);
+    while start < bytes.len() && (bytes[start] & 0b1100_0000) == 0b1000_0000 {
+        start += 1;
+    }
+    if let Err(err) = std::str::from_utf8(&bytes[start..])
+        && err.error_len().is_none()
+    {
+        bytes.truncate(start + err.valid_up_to());
     }
 }
