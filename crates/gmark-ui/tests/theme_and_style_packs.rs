@@ -385,3 +385,109 @@ fn theme_manager_import_export_open_ids_and_hot_reload() -> Result<()> {
     assert_eq!(manager.custom_theme_id(), None);
     Ok(())
 }
+
+#[test]
+fn style_pack_and_theme_pack_reject_non_finite_or_out_of_range_floats() {
+    let nan_style = "\
+schema_version = 1
+id = \"bad-nan\"
+name = \"Bad NaN\"
+
+[typography]
+text_size = nan
+";
+    assert!(matches!(
+        MarkdownStylePack::from_toml_str(nan_style),
+        Err(PackError::Parse { .. })
+    ));
+
+    let inf_style = "\
+schema_version = 1
+id = \"bad-inf\"
+name = \"Bad Inf\"
+
+[layout]
+content_max_width = inf
+";
+    assert!(matches!(
+        MarkdownStylePack::from_toml_str(inf_style),
+        Err(PackError::Parse { .. })
+    ));
+
+    let negative_padding = "\
+schema_version = 1
+id = \"bad-neg\"
+name = \"Bad Negative\"
+
+[blocks]
+callout_radius = -4.0
+";
+    assert!(matches!(
+        MarkdownStylePack::from_toml_str(negative_padding),
+        Err(PackError::Parse { .. })
+    ));
+
+    let embedded_nan_theme = "\
+schema_version = 1
+id = \"bad-theme-style\"
+name = \"Bad Theme Style\"
+appearance = \"dark\"
+
+[markdown_style.typography.h1]
+size = inf
+";
+    assert!(matches!(
+        ThemePack::from_toml_str(embedded_nan_theme),
+        Err(PackError::Parse { .. })
+    ));
+}
+
+#[test]
+fn importing_same_id_in_new_format_removes_stale_sibling_extension_file() -> Result<()> {
+    let temp = TempDir::new()?;
+    let themes_dir = temp.path().join("themes");
+    let styles_dir = temp.path().join("styles");
+    let staging_dir = temp.path().join("staging");
+    fs::create_dir_all(&staging_dir)?;
+
+    let mut manager =
+        ThemeManager::with_pack_dirs(Some(themes_dir.clone()), Some(styles_dir.clone()));
+
+    let theme_toml = staging_dir.join("dual-theme.toml");
+    fs::write(
+        &theme_toml,
+        "schema_version = 1\nid = \"dual-theme\"\nname = \"Old TOML Theme\"\nappearance = \"dark\"\nextends = \"paper-dark\"\n",
+    )?;
+    manager.import_theme_file(&theme_toml, &themes_dir)?;
+    assert!(themes_dir.join("dual-theme.toml").is_file());
+
+    // 再导入同 id 的 .json，旧 .toml 必须被清理，避免字典序回载覆盖新主题
+    let theme_json = staging_dir.join("dual-theme.json");
+    fs::write(
+        &theme_json,
+        r#"{"schema_version":1,"id":"dual-theme","name":"New JSON Theme","appearance":"dark","extends":"paper-dark"}"#,
+    )?;
+    let imported = manager.import_theme_file(&theme_json, &themes_dir)?;
+    assert_eq!(imported.name, "New JSON Theme");
+    assert!(themes_dir.join("dual-theme.json").is_file());
+    assert!(!themes_dir.join("dual-theme.toml").exists());
+
+    let style_toml = staging_dir.join("dual-style.toml");
+    fs::write(
+        &style_toml,
+        "schema_version = 1\nid = \"dual-style\"\nname = \"Old TOML Style\"\nextends = \"default\"\n",
+    )?;
+    manager.import_style_file(&style_toml, &styles_dir)?;
+    assert!(styles_dir.join("dual-style.toml").is_file());
+
+    let style_json = staging_dir.join("dual-style.json");
+    fs::write(
+        &style_json,
+        r#"{"schema_version":1,"id":"dual-style","name":"New JSON Style","extends":"default"}"#,
+    )?;
+    let imported_style = manager.import_style_file(&style_json, &styles_dir)?;
+    assert_eq!(imported_style.name, "New JSON Style");
+    assert!(styles_dir.join("dual-style.json").is_file());
+    assert!(!styles_dir.join("dual-style.toml").exists());
+    Ok(())
+}

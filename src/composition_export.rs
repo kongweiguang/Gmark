@@ -242,6 +242,9 @@ pub(super) fn build_export_command_handler(
             let suggested = kind.default_filename(&stem, plain_text);
             let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
             let theme = cx.global::<ThemeManager>().current_arc();
+            let export_options = crate::adapters::export::export_options_from_media_display(
+                crate::config::EditorSettings::media_display(cx),
+            );
             let strings = cx.global::<I18nManager>().strings().clone();
             let progress_label = kind.progress_label(&strings);
             let wb = workbench.clone();
@@ -262,6 +265,7 @@ pub(super) fn build_export_command_handler(
                 let worker_cancel = Arc::clone(&cancel_flag);
                 let worker_path = target_path.clone();
                 let worker_base = source_path.clone();
+                let worker_options = export_options.clone();
                 let result = cx
                     .background_spawn(async move {
                         let content = if plain_text {
@@ -276,6 +280,7 @@ pub(super) fn build_export_command_handler(
                             &title,
                             worker_base.as_deref(),
                             &worker_path,
+                            &worker_options,
                             &worker_cancel,
                         )
                     })
@@ -331,6 +336,8 @@ enum ExportContent<'a> {
 }
 
 /// 在后台线程落盘导出载荷：非 Markdown 选区直接写入 UTF-8 纯文本，Markdown 走既定渲染/导出管道。
+// 原因: 导出后台任务需要同时接收载荷、主题、路径、媒体展示选项与取消标志；移除条件: 引入统一的 ExportTaskRequest 结构体。
+#[allow(clippy::too_many_arguments)]
 fn run_export_task(
     kind: ExportKind,
     content: ExportContent<'_>,
@@ -338,6 +345,7 @@ fn run_export_task(
     title: &str,
     base_path: Option<&Path>,
     target_path: &Path,
+    options: &crate::adapters::export::ExportOptions,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<()> {
     if cancelled.load(Ordering::Acquire) {
@@ -360,7 +368,16 @@ fn run_export_task(
             {
                 fs::write(target_path, payload.as_bytes())?;
             } else {
-                let html = crate::adapters::export::render_html(payload, theme, title);
+                let base_dir = base_path.and_then(|path| {
+                    if path.is_dir() {
+                        Some(path)
+                    } else {
+                        path.parent()
+                    }
+                });
+                let html = crate::adapters::export::render_html_with_options(
+                    payload, theme, title, base_dir, options,
+                );
                 fs::write(target_path, html.as_bytes())?;
             }
             Ok(())

@@ -144,6 +144,9 @@ impl ThemePack {
         if let Some(ref extends) = self.extends {
             validate_pack_id(extends)?;
         }
+        if let Some(ref style_patch) = self.markdown_style {
+            style_patch.validate()?;
+        }
         Ok(())
     }
 

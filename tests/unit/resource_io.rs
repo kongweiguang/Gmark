@@ -223,8 +223,8 @@ fn images_stay_images_and_video_detection_is_case_insensitive() {
         None,
     )
     .expect("video insertion should succeed");
-    assert!(video_markdown.starts_with("[Demo.MP4]("));
-    assert!(video_markdown.contains("\"gmark:resource;type=video\""));
+    assert_eq!(video_markdown, "[Demo.MP4](./Demo.MP4)");
+    assert!(!video_markdown.contains("gmark:resource"));
 }
 
 #[test]

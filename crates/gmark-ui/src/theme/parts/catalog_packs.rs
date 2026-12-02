@@ -12,7 +12,8 @@ use super::{
 };
 use crate::theme::{
     MarkdownStylePack, MarkdownStyleSummary, PackError, PackLoadDiagnostic, Theme, ThemePack,
-    ThemePackColors, ThemeSummary, pack_io::write_pack_file,
+    ThemePackColors, ThemeSummary,
+    pack_io::{remove_alternate_pack_file, write_pack_file},
 };
 
 impl ThemeManager {
@@ -101,6 +102,8 @@ impl ThemeManager {
         let mut preview = self.theme_registry.clone();
         let summary = preview.register_user_pack(pack.clone())?;
         write_pack_file(dest_dir, &pack.id, format, &raw_text)?;
+        // 写入新格式成功后再清理同 id 异扩展名旧文件，防止旧 .toml 按字典序覆盖新导入 .json。
+        remove_alternate_pack_file(dest_dir, &pack.id, format)?;
         self.themes_dir = Some(dest_dir.to_path_buf());
         let _ = self.reload_user_packs();
         Ok(self.theme_registry.summary(&summary.id).unwrap_or(summary))
@@ -127,6 +130,7 @@ impl ThemeManager {
         let mut preview = self.style_registry.clone();
         let summary = preview.register_user_pack(pack.clone())?;
         write_pack_file(dest_dir, &pack.id, format, &raw_text)?;
+        remove_alternate_pack_file(dest_dir, &pack.id, format)?;
         self.styles_dir = Some(dest_dir.to_path_buf());
         let _ = self.reload_user_packs();
         Ok(self.style_registry.summary(&summary.id).unwrap_or(summary))

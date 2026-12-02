@@ -47,6 +47,15 @@ impl PackFormat {
             Self::Toml => "toml",
         }
     }
+
+    /// 返回另一种受支持格式，用于导入同 `id` 异扩展名文件后清理陈旧副本。
+    #[must_use]
+    pub const fn alternate(self) -> Self {
+        match self {
+            Self::Json => Self::Toml,
+            Self::Toml => Self::Json,
+        }
+    }
 }
 
 /// 扫描用户包目录时记录的非致命诊断条目。
@@ -286,4 +295,22 @@ pub fn write_pack_file(dest_dir: &Path, id: &str, format: PackFormat, text: &str
         });
     }
     Ok(target)
+}
+
+/// 清理目标目录中同 `id` 但扩展名不同的旧包文件，防止字典序扫描时旧 `.toml` 覆盖新导入 `.json`。
+pub fn remove_alternate_pack_file(
+    dest_dir: &Path,
+    id: &str,
+    keep_format: PackFormat,
+) -> Result<(), PackError> {
+    validate_pack_id(id)?;
+    let stale = dest_dir.join(format!("{id}.{}", keep_format.alternate().extension()));
+    match fs::remove_file(&stale) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(PackError::Io {
+            path: stale,
+            message: error.to_string(),
+        }),
+    }
 }

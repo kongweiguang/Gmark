@@ -6,7 +6,10 @@
 //! - `ExportSelection` 在 `SourceSurfaceView` / `StructuredSurfaceView` 上支持纯文本选区导出与无选区提示。
 
 use gmark_application::OpenEntryPoint;
-use gmark_config::{AppPreferences, ImagePasteBehavior, VisualAccessibilityPreferences};
+use gmark_config::{
+    AppPreferences, AttachmentDisplayMode, ImageDisplayMode, ImagePasteBehavior,
+    MediaDisplayPreferences, VisualAccessibilityPreferences,
+};
 use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection};
 use gmark_plugin_markdown::MarkdownEditorSettings;
 use gmark_plugin_source::{SourceEditorSettings, SourceSurfaceView};
@@ -16,6 +19,7 @@ use gmark_workbench::{DocumentCommand, DocumentOpenRequest, GlobalEditorSettings
 use gpui::{TestAppContext, WindowOptions};
 
 use super::{ExportContent, ExportKind, ExportPayload, extract_export_payload, run_export_task};
+use crate::adapters::export::{ExportOptions, export_options_from_media_display};
 use crate::composition::DesktopComposition;
 use crate::config::EditorSettings;
 use crate::i18n::I18nManager;
@@ -227,6 +231,7 @@ async fn export_selection_exports_plain_text_for_source_and_structured_views(
                     "notes",
                     Some(&txt_path),
                     &export_out,
+                    &ExportOptions::default(),
                     &cancel,
                 )
                 .expect("write plain text selection");
@@ -345,4 +350,67 @@ async fn export_payload_routes_markdown_svg_and_image_via_pane_item_contract(
             })
             .expect("verify export payload routing");
     });
+}
+
+#[gpui::test]
+fn preferences_init_applies_custom_theme_style_and_html_export_media_display(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let doc_path = dir.path().join("demo.md");
+    std::fs::write(dir.path().join("spec.pdf"), b"%PDF-1.4\n").expect("write spec.pdf");
+    let html_out = dir.path().join("demo.html");
+    let markdown = "![Cover](./cover.png)\n\n[Spec](./spec.pdf)\n\n[Demo](./demo.mp4)\n";
+
+    cx.update(|cx| {
+        ThemeManager::init_with_preference(
+            cx,
+            gmark_config::ThemeAppearance::Dark,
+            gmark_config::ThemePalette::Paper,
+        );
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        let prefs = AppPreferences {
+            custom_theme_id: Some("nord-dark".to_owned()),
+            markdown_style_id: "editorial".to_owned(),
+            media_display: MediaDisplayPreferences {
+                image_mode: ImageDisplayMode::Link,
+                video_audio_mode: AttachmentDisplayMode::Link,
+                file_mode: AttachmentDisplayMode::Card,
+            },
+            ..AppPreferences::default()
+        };
+        EditorSettings::init_from_preferences(cx, &prefs);
+
+        let tm = cx.global::<ThemeManager>();
+        assert_eq!(tm.current_theme_id(), "nord-dark");
+        assert_eq!(tm.current_markdown_style_id(), "editorial");
+
+        let export_options = export_options_from_media_display(EditorSettings::media_display(cx));
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        run_export_task(
+            ExportKind::Html,
+            ExportContent::Markdown(markdown),
+            &tm.current_arc(),
+            "Demo",
+            Some(&doc_path),
+            &html_out,
+            &export_options,
+            &cancel,
+        )
+        .expect("export html with media display prefs");
+    });
+
+    let html = std::fs::read_to_string(&html_out).expect("read exported html");
+    assert!(
+        !html.contains("<img"),
+        "image_mode=Link must not emit inline <img>: {html}"
+    );
+    assert!(
+        html.contains("gmark-resource-card") && html.contains("<small>spec.pdf</small>"),
+        "file_mode=Card must render file link as resource card: {html}"
+    );
+    assert!(
+        html.contains("<a href=\"./demo.mp4\"") && !html.contains("<video"),
+        "video_audio_mode=Link must emit hyperlink instead of video card: {html}"
+    );
 }

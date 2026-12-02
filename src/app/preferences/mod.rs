@@ -93,12 +93,19 @@ impl EditorSettings {
         cx.set_global(settings);
         if cx.try_global::<ThemeManager>().is_some() {
             cx.update_global::<ThemeManager, _>(|theme_manager, _cx| {
+                if let Some(custom_id) = preferences.custom_theme_id.as_deref() {
+                    let _ = theme_manager.set_theme_by_id(custom_id, preferences.theme_appearance);
+                }
+                if theme_manager.current_markdown_style_id() != preferences.markdown_style_id {
+                    let _ = theme_manager.set_markdown_style_by_id(&preferences.markdown_style_id);
+                }
                 theme_manager.set_editor_typography(
                     preferences.editor_font_size,
                     preferences.editor_line_height_percent,
                 );
                 theme_manager.set_editor_content_width(preferences.editor_content_width);
             });
+            crate::theme::sync_current_gpui_kit_theme(cx);
         }
     }
 
@@ -175,6 +182,14 @@ impl EditorSettings {
         cx.try_global::<Self>()
             .map(|settings| settings.state.show_tab_bar_actions)
             .unwrap_or(false)
+    }
+
+    /// 返回运行态媒体与附件展示偏好快照，供 HTML 导出与渲染共享。
+    #[must_use]
+    pub(crate) fn media_display(cx: &App) -> gmark_config::MediaDisplayPreferences {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.media_display)
+            .unwrap_or_default()
     }
 
     #[cfg(test)]

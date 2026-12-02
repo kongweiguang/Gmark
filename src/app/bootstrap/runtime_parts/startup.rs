@@ -425,6 +425,11 @@ pub(crate) fn run_app() {
             preferences.theme_appearance,
             preferences.theme_palette,
         );
+        if let Ok(dirs) = config::AppDirs::from_system() {
+            cx.update_global::<ThemeManager, _>(|theme_manager, _cx| {
+                theme_manager.set_pack_dirs(Some(dirs.themes_dir()), Some(dirs.styles_dir()));
+            });
+        }
         // 进程级只读渲染状态（折叠/列宽与有界资产预算）来自 `gmark-plugin-markdown`。
         cx.set_global(gmark_plugin_markdown::SharedMarkdownViewState::default());
         cx.set_global(gmark_plugin_markdown::SharedRenderAssetManager::default());

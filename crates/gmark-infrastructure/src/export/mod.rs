@@ -32,10 +32,11 @@ impl ExportFormat {
 }
 
 pub use html::{
-    PreparedHtmlResources, contains_tibetan_text, copy_export_asset_cancellable,
-    count_local_resource_cards, prepare_html_resources, prepare_html_resources_with_progress,
+    ExportMediaDisplay, ExportMediaMode, ExportOptions, PreparedHtmlResources,
+    contains_tibetan_text, copy_export_asset_cancellable, count_local_resource_cards,
+    prepare_html_resources, prepare_html_resources_with_progress,
     render_chromium_pdf_html_with_base_dir, render_clipboard_fragment_with_base_dir, render_html,
-    render_html_with_base_dir,
+    render_html_with_base_dir, render_html_with_options,
 };
 pub use image::{png_screenshot_params, render_png, render_png_cancellable};
 pub use pdf::{chromium_pdf_params, file_url_from_path, render_pdf, render_pdf_cancellable};

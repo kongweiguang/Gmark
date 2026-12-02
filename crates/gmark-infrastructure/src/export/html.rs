@@ -5,8 +5,9 @@
 use std::path::Path;
 
 pub use gmark_export::{
-    ExportTheme, PreparedHtmlResources, contains_tibetan_text, copy_export_asset_cancellable,
-    count_local_resource_cards, prepare_html_resources, prepare_html_resources_with_progress,
+    ExportMediaDisplay, ExportMediaMode, ExportOptions, ExportTheme, PreparedHtmlResources,
+    contains_tibetan_text, copy_export_asset_cancellable, count_local_resource_cards,
+    prepare_html_resources, prepare_html_resources_with_progress,
 };
 
 /// Renders a standalone themed HTML document without resolving relative assets.
@@ -22,6 +23,17 @@ pub fn render_html_with_base_dir(
     base_dir: Option<&Path>,
 ) -> String {
     gmark_export::render_html_with_base_dir(markdown, theme, title, base_dir)
+}
+
+/// Renders a standalone themed HTML document using explicit media display export options.
+pub fn render_html_with_options(
+    markdown: &str,
+    theme: &ExportTheme,
+    title: &str,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+) -> String {
+    gmark_export::render_html_with_options(markdown, theme, title, base_dir, options)
 }
 
 /// Renders a safe HTML body fragment for rich clipboard transfer.

@@ -8,12 +8,50 @@ use super::{
     HeadingStyleToken, MarkdownBlockTokens, MarkdownLayoutTokens, MarkdownStyleTokens,
     MarkdownTypographyTokens,
 };
-use crate::theme::FontWeightDef;
+use crate::theme::{FontWeightDef, pack_io::PackError};
 
 macro_rules! copy_some_fields {
     ($src:expr, $dst:expr, [$($field:ident),+ $(,)?]) => {
         $(if let Some(v) = $src.$field { $dst.$field = v; })+
     };
+}
+
+macro_rules! validate_positive_fields {
+    ($self:expr, $prefix:expr, [$($field:ident),+ $(,)?]) => {
+        $(validate_positive_f32(concat!($prefix, stringify!($field)), $self.$field)?;)+
+    };
+}
+
+macro_rules! validate_non_negative_fields {
+    ($self:expr, $prefix:expr, [$($field:ident),+ $(,)?]) => {
+        $(validate_non_negative_f32(concat!($prefix, stringify!($field)), $self.$field)?;)+
+    };
+}
+
+/// 校验必须严格大于 0 且有限的排版/尺寸浮点参数，拦截 TOML `nan` / `inf` / 负值流入布局。
+fn validate_positive_f32(field: &str, value: Option<f32>) -> Result<(), PackError> {
+    if let Some(v) = value
+        && (!v.is_finite() || v <= 0.0)
+    {
+        return Err(PackError::Parse {
+            message: format!("style field '{field}' must be a finite positive number (got {v})"),
+        });
+    }
+    Ok(())
+}
+
+/// 校验必须非负且有限的间距/圆角/描边浮点参数，允许显式 0 边距或直角，拦截 `nan` / `inf` / 负值。
+fn validate_non_negative_f32(field: &str, value: Option<f32>) -> Result<(), PackError> {
+    if let Some(v) = value
+        && (!v.is_finite() || v < 0.0)
+    {
+        return Err(PackError::Parse {
+            message: format!(
+                "style field '{field}' must be a finite non-negative number (got {v})"
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// 单级标题的可选覆写补丁。
@@ -48,6 +86,13 @@ impl HeadingStylePatch {
         if let Some(ref v) = self.weight {
             target.weight = v.clone();
         }
+    }
+
+    fn validate(&self, prefix: &str) -> Result<(), PackError> {
+        validate_positive_f32(&format!("{prefix}.size"), self.size)?;
+        validate_non_negative_f32(&format!("{prefix}.margin_top"), self.margin_top)?;
+        validate_non_negative_f32(&format!("{prefix}.margin_bottom"), self.margin_bottom)?;
+        Ok(())
     }
 }
 
@@ -167,6 +212,35 @@ impl MarkdownTypographyPatch {
             target.callout_title_weight = v.clone();
         }
     }
+
+    /// 校验排版补丁中的所有浮点字号、行高与标题间距均为有限合法值。
+    pub(super) fn validate(&self) -> Result<(), PackError> {
+        validate_positive_fields!(
+            self,
+            "typography.",
+            [
+                text_size,
+                text_line_height,
+                heading_line_height,
+                code_size,
+                script_scale,
+            ]
+        );
+        validate_non_negative_fields!(self, "typography.", [script_offset]);
+        for (label, patch) in [
+            ("typography.h1", &self.h1),
+            ("typography.h2", &self.h2),
+            ("typography.h3", &self.h3),
+            ("typography.h4", &self.h4),
+            ("typography.h5", &self.h5),
+            ("typography.h6", &self.h6),
+        ] {
+            if let Some(p) = patch {
+                p.validate(label)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// 布局令牌的可选覆写补丁。
@@ -204,6 +278,17 @@ impl MarkdownLayoutPatch {
                 nested_block_indent,
             ]
         );
+    }
+
+    /// 校验布局补丁中的正文最大宽度与间距参数均为有限合法值。
+    pub(super) fn validate(&self) -> Result<(), PackError> {
+        validate_positive_fields!(self, "layout.", [content_max_width]);
+        validate_non_negative_fields!(
+            self,
+            "layout.",
+            [editor_padding, block_gap, nested_block_indent]
+        );
+        Ok(())
     }
 }
 
@@ -347,6 +432,33 @@ impl MarkdownBlockPatch {
             ]
         );
     }
+
+    /// 校验块级补丁中的所有尺寸、倍率、内边距与圆角参数均为有限合法值。
+    pub(super) fn validate(&self) -> Result<(), PackError> {
+        validate_positive_fields!(
+            self,
+            "blocks.",
+            [
+                code_block_line_height, table_cell_min_height, math_font_scale,
+                image_root_max_height, image_cell_max_height,
+            ]
+        );
+        validate_non_negative_fields!(
+            self,
+            "blocks.",
+            [
+                quote_border_width, quote_padding_left, quote_padding_y,
+                callout_padding_x, callout_padding_y, callout_body_gap, callout_radius,
+                callout_border_width, callout_header_gap, callout_header_margin_bottom,
+                code_block_padding_x, code_block_padding_y, code_block_radius,
+                inline_code_pad_x, inline_code_pad_y, inline_code_radius,
+                table_cell_padding_x, table_cell_padding_y, table_radius, table_border_width,
+                math_inline_pad_x, math_block_padding_y, math_block_radius,
+                image_radius, image_caption_gap,
+            ]
+        );
+        Ok(())
+    }
 }
 
 /// 可内嵌于 `ThemePack` 或独立于 `MarkdownStylePack` 的局部样式补丁。
@@ -374,5 +486,13 @@ impl MarkdownStylePatch {
         self.typography.apply_to(&mut target.typography);
         self.layout.apply_to(&mut target.layout);
         self.blocks.apply_to(&mut target.blocks);
+    }
+
+    /// 校验整个样式补丁的数值合法性（拦截 `NaN`、`±Inf` 与非法负值/零值）。
+    pub fn validate(&self) -> Result<(), PackError> {
+        self.typography.validate()?;
+        self.layout.validate()?;
+        self.blocks.validate()?;
+        Ok(())
     }
 }

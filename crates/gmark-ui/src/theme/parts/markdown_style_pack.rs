@@ -96,7 +96,7 @@ impl MarkdownStylePack {
         })
     }
 
-    /// 校验版本号与包 ID 合法性。
+    /// 校验版本号、包 ID 与所有浮点样式参数的合法性。
     pub fn validate(&self) -> Result<(), PackError> {
         if self.schema_version != PACK_SCHEMA_VERSION {
             return Err(PackError::UnsupportedSchemaVersion {
@@ -107,6 +107,9 @@ impl MarkdownStylePack {
         if let Some(ref extends) = self.extends {
             validate_pack_id(extends)?;
         }
+        self.typography.validate()?;
+        self.layout.validate()?;
+        self.blocks.validate()?;
         Ok(())
     }
 
