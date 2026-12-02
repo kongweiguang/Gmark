@@ -6,9 +6,11 @@
 
 mod dirs;
 mod installation_id;
+mod media_and_theme;
 mod persistence;
 mod preferences;
 mod preferences_storage;
+mod preferences_toml;
 mod recent_files;
 mod workspace_codec;
 mod workspace_session;
@@ -16,6 +18,10 @@ mod workspace_session;
 pub use dirs::AppDirs;
 pub use installation_id::{
     load_or_create_installation_id, load_or_create_installation_id_with_dirs,
+};
+pub use media_and_theme::{
+    AttachmentDisplayMode, DEFAULT_MARKDOWN_STYLE_ID, ImageDisplayMode, MediaDisplayPreferences,
+    ThemePreferences, parse_toml_str,
 };
 pub use preferences::{
     AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,

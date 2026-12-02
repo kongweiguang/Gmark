@@ -5,7 +5,10 @@
 //! 从根包 `src/app/preferences/mod.rs` 下沉至应用层，使后续 L3/L4 壳层和插件
 //! 无需反向依赖根包即可消费一致的排版边界、字体规整规则与运行态偏好快照。
 
-use gmark_config::{AppPreferences, AutoSavePreference, StatusBarButton, StatusBarPreferences};
+use gmark_config::{
+    AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, ImagePasteBehavior,
+    MediaDisplayPreferences, StatusBarButton, StatusBarPreferences,
+};
 
 pub const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
 pub const MIN_EDITOR_FONT_SIZE: u8 = 12;
@@ -57,6 +60,21 @@ pub fn normalize_editor_font_family(value: &str) -> String {
         .filter(|ch| !ch.is_control())
         .take(MAX_EDITOR_FONT_FAMILY_CHARS)
         .collect()
+}
+
+/// 清理 Markdown 样式包标识输入，空值安全回退到内置 `"default"` 预设。
+pub fn normalize_markdown_style_id(value: &str) -> String {
+    let cleaned: String = value
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        DEFAULT_MARKDOWN_STYLE_ID.to_owned()
+    } else {
+        cleaned
+    }
 }
 
 /// 状态栏运行态设置快照。
@@ -118,6 +136,9 @@ pub struct EditorSettingsState {
     pub format_on_save: bool,
     pub editor_font_family: String,
     pub show_tab_bar_actions: bool,
+    pub image_paste_behavior: ImagePasteBehavior,
+    pub media_display: MediaDisplayPreferences,
+    pub markdown_style_id: String,
     pub status_bar: StatusBarSettingsState,
 }
 
@@ -141,6 +162,9 @@ impl EditorSettingsState {
             format_on_save: preferences.format_on_save,
             editor_font_family: normalize_editor_font_family(&preferences.editor_font_family),
             show_tab_bar_actions: preferences.show_tab_bar_actions,
+            image_paste_behavior: preferences.image_paste_behavior,
+            media_display: preferences.media_display,
+            markdown_style_id: normalize_markdown_style_id(&preferences.markdown_style_id),
             status_bar: StatusBarSettingsState::from(&preferences.status_bar),
         }
     }

@@ -265,6 +265,7 @@ impl Theme {
             placeholders: Placeholders {
                 empty_editing: String::new(),
             },
+            markdown_style: MarkdownStyleTokens::default(),
         }
     }
 
@@ -386,6 +387,7 @@ impl Theme {
             dimensions: base.dimensions,
             typography: base.typography,
             placeholders: base.placeholders,
+            markdown_style: base.markdown_style,
         }
     }
 }

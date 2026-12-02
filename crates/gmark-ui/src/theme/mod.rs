@@ -10,7 +10,7 @@ use gpui::{FontWeight, Hsla, rgba};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Serializable font weight that maps to GPUI's [`FontWeight`] constants.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FontWeightDef {
     /// Thin font weight.
@@ -270,6 +270,27 @@ pub use workbench::{MaterialStyle, SurfaceKind, WorkbenchThemeTokens};
 #[path = "parts/dimensions.rs"]
 mod dimensions;
 pub use dimensions::{Placeholders, ThemeDimensions, ThemeTypography};
+
+pub mod color_value;
+pub use color_value::{ColorParseError, ColorValue};
+
+#[path = "parts/pack_io.rs"]
+mod pack_io;
+pub use pack_io::{MAX_PACK_BYTES, PACK_SCHEMA_VERSION, PackError, PackFormat, PackLoadDiagnostic};
+
+pub mod markdown_style;
+pub use markdown_style::{
+    HeadingStylePatch, HeadingStyleToken, MarkdownBlockPatch, MarkdownBlockTokens,
+    MarkdownLayoutPatch, MarkdownLayoutTokens, MarkdownStylePack, MarkdownStylePatch,
+    MarkdownStyleRegistry, MarkdownStyleSummary, MarkdownStyleTokens, MarkdownTypographyPatch,
+    MarkdownTypographyTokens,
+};
+
+#[path = "parts/pack_colors.rs"]
+mod pack_colors;
+pub mod pack;
+pub use pack::{ThemePack, ThemePackAppearance, ThemePackRegistry, ThemeSummary};
+pub use pack_colors::ThemePackColors;
 
 #[path = "parts/model.rs"]
 mod model;

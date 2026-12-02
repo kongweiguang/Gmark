@@ -263,4 +263,6 @@ pub struct Theme {
     pub dimensions: ThemeDimensions,
     pub typography: ThemeTypography,
     pub placeholders: Placeholders,
+    #[serde(default)]
+    pub markdown_style: MarkdownStyleTokens,
 }

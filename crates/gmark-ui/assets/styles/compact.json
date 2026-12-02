@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "id": "compact",
+  "name": "Compact",
+  "author": "GMark",
+  "description": "High-density technical documentation layout inspired by Zed and Feishu for wide screens and tables.",
+  "extends": "default",
+  "typography": {
+    "text_size": 14.5,
+    "text_line_height": 1.48,
+    "heading_line_height": 1.24,
+    "code_size": 13.5,
+    "h1": {
+      "size": 26.0,
+      "weight": "bold",
+      "margin_top": 14.0,
+      "margin_bottom": 6.0,
+      "bottom_border": true
+    },
+    "h2": {
+      "size": 21.0,
+      "weight": "bold",
+      "margin_top": 12.0,
+      "margin_bottom": 6.0,
+      "bottom_border": true
+    },
+    "h3": {
+      "size": 17.5,
+      "weight": "semibold",
+      "margin_top": 10.0,
+      "margin_bottom": 4.0,
+      "bottom_border": false
+    },
+    "h4": {
+      "size": 15.5,
+      "weight": "semibold",
+      "margin_top": 8.0,
+      "margin_bottom": 3.0,
+      "bottom_border": false
+    },
+    "h5": {
+      "size": 14.5,
+      "weight": "semibold",
+      "margin_top": 6.0,
+      "margin_bottom": 2.0,
+      "bottom_border": false
+    },
+    "h6": {
+      "size": 13.0,
+      "weight": "semibold",
+      "margin_top": 6.0,
+      "margin_bottom": 2.0,
+      "bottom_border": false
+    }
+  },
+  "layout": {
+    "content_max_width": 1360.0,
+    "editor_padding": 16.0,
+    "block_gap": 4.0,
+    "nested_block_indent": 16.0
+  },
+  "blocks": {
+    "quote_border_width": 2.5,
+    "quote_padding_left": 10.0,
+    "quote_padding_y": 2.0,
+    "callout_padding_x": 10.0,
+    "callout_padding_y": 7.0,
+    "callout_body_gap": 5.0,
+    "callout_radius": 6.0,
+    "callout_border_width": 3.0,
+    "callout_header_gap": 5.0,
+    "callout_header_margin_bottom": 4.0,
+    "code_block_padding_x": 10.0,
+    "code_block_padding_y": 6.0,
+    "code_block_radius": 6.0,
+    "code_block_line_height": 1.42,
+    "inline_code_pad_x": 2.5,
+    "inline_code_pad_y": 0.5,
+    "inline_code_radius": 3.0,
+    "table_cell_padding_x": 8.0,
+    "table_cell_padding_y": 5.0,
+    "table_cell_min_height": 32.0,
+    "table_radius": 4.0,
+    "math_block_padding_y": 8.0,
+    "image_radius": 8.0,
+    "image_root_max_height": 360.0,
+    "image_cell_max_height": 140.0,
+    "image_caption_gap": 5.0
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "editorial",
+  "name": "Editorial",
+  "author": "GMark",
+  "description": "Generous magazine-inspired column width, airy line height, and unhurried long-form reading rhythm.",
+  "extends": "default",
+  "typography": {
+    "text_size": 17.5,
+    "text_line_height": 1.78,
+    "heading_line_height": 1.25,
+    "code_size": 15.0,
+    "h1": {
+      "size": 36.0,
+      "weight": "bold",
+      "margin_top": 28.0,
+      "margin_bottom": 14.0,
+      "bottom_border": true
+    },
+    "h2": {
+      "size": 27.0,
+      "weight": "bold",
+      "margin_top": 22.0,
+      "margin_bottom": 10.0,
+      "bottom_border": true
+    },
+    "h3": {
+      "size": 22.0,
+      "weight": "semibold",
+      "margin_top": 18.0,
+      "margin_bottom": 8.0,
+      "bottom_border": false
+    },
+    "h4": {
+      "size": 19.0,
+      "weight": "semibold",
+      "margin_top": 14.0,
+      "margin_bottom": 6.0,
+      "bottom_border": false
+    }
+  },
+  "layout": {
+    "content_max_width": 820.0,
+    "editor_padding": 36.0,
+    "block_gap": 10.0,
+    "nested_block_indent": 24.0
+  },
+  "blocks": {
+    "quote_border_width": 3.0,
+    "quote_padding_left": 16.0,
+    "quote_padding_y": 6.0,
+    "callout_padding_x": 18.0,
+    "callout_padding_y": 14.0,
+    "callout_body_gap": 10.0,
+    "callout_radius": 12.0,
+    "code_block_padding_x": 16.0,
+    "code_block_padding_y": 12.0,
+    "code_block_radius": 10.0,
+    "code_block_line_height": 1.58,
+    "table_cell_padding_x": 12.0,
+    "table_cell_padding_y": 10.0,
+    "table_cell_min_height": 46.0,
+    "math_block_padding_y": 16.0,
+    "image_radius": 14.0,
+    "image_root_max_height": 480.0,
+    "image_caption_gap": 10.0
+  }
+}

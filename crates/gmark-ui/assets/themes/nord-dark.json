@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "nord-dark",
+  "name": "Nord Dark",
+  "author": "GMark",
+  "appearance": "dark",
+  "extends": "paper-dark",
+  "colors": {
+    "workbench": {
+      "app_background": "#242933",
+      "editor_surface": "#2E3440",
+      "solid_surface": "#272C36",
+      "navigation_surface": "#272C36",
+      "elevated_surface": "#3B4252",
+      "text_primary": "#ECEFF4",
+      "text_secondary": "#D8DEE9",
+      "text_tertiary": "#8892A6",
+      "accent": "#5E81AC",
+      "accent_hover": "#81A1C1",
+      "accent_pressed": "#4C6C92",
+      "info": "#88C0D0",
+      "border_subtle": "#434C5EB3",
+      "border_strong": "#616E88"
+    },
+    "editor": {
+      "background": "#2E3440",
+      "source_mode_block_bg": "#272C36",
+      "active_line_bg": "#3B425288",
+      "text_default": "#ECEFF4",
+      "text_link": "#88C0D0",
+      "cursor": "#ECEFF4",
+      "selection": "#5E81AC55"
+    },
+    "markdown": {
+      "text_h1": "#ECEFF4",
+      "text_h2": "#E5E9F0",
+      "border_h1": "#434C5E",
+      "border_h2": "#3B4252",
+      "text_quote": "#D8DEE9",
+      "border_quote": "#81A1C1"
+    },
+    "syntax": {
+      "code_bg": "#272C36",
+      "code_text": "#ECEFF4",
+      "inline_code_bg": "#3B4252",
+      "inline_code_text": "#88C0D0",
+      "code_syntax_comment": "#616E88",
+      "code_syntax_keyword": "#81A1C1",
+      "code_syntax_string": "#A3BE8C",
+      "code_syntax_number": "#B48EAD",
+      "code_syntax_type": "#8FBCBB",
+      "code_syntax_function": "#88C0D0",
+      "code_syntax_constant": "#EBCB8B"
+    },
+    "chrome": {
+      "status_bar_background": "#242933",
+      "chrome_background": "#242933",
+      "chrome_hover": "#3B4252",
+      "sidebar_background": "#272C36",
+      "tab_strip_background": "#212630",
+      "tab_active_background": "#2E3440"
+    }
+  }
+}
