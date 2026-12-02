@@ -180,7 +180,7 @@ pub(super) fn normalize_path(path: &Path) -> Result<PathBuf, DocumentServiceErro
 }
 
 #[cfg(target_os = "windows")]
-fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
+pub(super) fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
     let Some(raw) = path.to_str() else {
         return path;
     };
@@ -198,7 +198,7 @@ fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
+pub(super) fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
     path
 }
 

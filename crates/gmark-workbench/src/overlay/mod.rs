@@ -227,6 +227,40 @@ pub struct StatusPickerOverlay {
     pub options: Vec<OverlayMenuEntry>,
 }
 
+impl StatusPickerOverlay {
+    /// 沿指定方向（`+1` 向下、`-1` 向上）循环查找下一个非禁用选项下标；全禁用时返回 `None`。
+    #[must_use]
+    pub fn step_enabled_index(&self, current: Option<usize>, delta: isize) -> Option<usize> {
+        let len = self.options.len();
+        if len == 0 {
+            return None;
+        }
+        let start = current.map(|idx| idx % len);
+        for offset in 1..=len {
+            let candidate = match start {
+                Some(base) => {
+                    if delta >= 0 {
+                        (base + offset) % len
+                    } else {
+                        (base + len - (offset % len)) % len
+                    }
+                }
+                None => {
+                    if delta >= 0 {
+                        offset - 1
+                    } else {
+                        len - offset
+                    }
+                }
+            };
+            if self.options.get(candidate).is_some_and(|e| !e.disabled) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+}
+
 /// 新建标签类型菜单浮层状态。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTabMenuOverlay {

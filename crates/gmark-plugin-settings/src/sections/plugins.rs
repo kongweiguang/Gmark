@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 7. 插件（Plugins）分区：只读展示宿主已注册的真实内置插件目录（零硬编码假数据）。
+//! 9. 插件（Plugins）分区：单层扁平分组只读展示宿主已注册的真实内置插件目录（零硬编码假数据）。
 
 use gmark_ui::theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences};
 use gpui::*;
@@ -8,7 +8,7 @@ use gpui::*;
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
-use crate::widgets::setting_group;
+use crate::ui::settings_block;
 
 /// 渲染「插件」只读目录分区。
 pub(crate) fn render(
@@ -20,17 +20,9 @@ pub(crate) fn render(
 ) -> Vec<AnyElement> {
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
-    let mut elements = Vec::new();
-
-    elements.push(
-        div()
-            .text_xs()
-            .text_color(wb.text_secondary)
-            .child(i18n.text("plugins_desc"))
-            .into_any_element(),
-    );
-
+    let mut blocks = Vec::new();
     let mut rows = Vec::new();
+
     for plugin in &view.hooks.plugins {
         let formats_joined = plugin
             .formats
@@ -71,6 +63,7 @@ pub(crate) fn render(
             div()
                 .id(SharedString::from(format!("settings-plugin-{}", plugin.id)))
                 .w_full()
+                .min_w(px(0.0))
                 .px(px(14.0))
                 .py(px(12.0))
                 .flex()
@@ -84,9 +77,18 @@ pub(crate) fn render(
                         .gap(px(8.0))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(0.0))
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
+                                .child(
+                                    svg()
+                                        .path("icon/ui/files.svg")
+                                        .size(px(14.0))
+                                        .flex_shrink_0()
+                                        .text_color(wb.icon),
+                                )
                                 .child(
                                     div()
                                         .text_sm()
@@ -103,6 +105,7 @@ pub(crate) fn render(
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .px(px(7.0))
                                 .py(px(2.0))
                                 .rounded(px(99.0))
@@ -149,13 +152,14 @@ pub(crate) fn render(
     }
 
     if !rows.is_empty() {
-        elements.push(setting_group(
+        blocks.push(settings_block(
             i18n.text("group_builtin_plugins"),
+            None,
             rows,
             theme,
             visual_prefs,
         ));
     }
 
-    elements
+    blocks
 }

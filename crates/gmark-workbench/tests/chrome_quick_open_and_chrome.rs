@@ -466,7 +466,19 @@ fn zh_cn_chrome_localizes_menus_status_bar_and_uses_noun_title_for_outline(
 
         let picker =
             gmark_workbench::chrome::build_view_mode_picker_overlay_localized(&snapshot, &strings);
-        let picker_labels: Vec<&str> = picker.options.iter().map(|o| o.label.as_ref()).collect();
-        assert_eq!(picker_labels, vec!["源码", "分屏", "预览"]);
+        let picker_entries: Vec<(&str, bool)> = picker
+            .options
+            .iter()
+            .map(|o| (o.label.as_ref(), o.disabled))
+            .collect();
+        assert_eq!(
+            picker_entries,
+            vec![
+                ("实时编辑", true),
+                ("源码", false),
+                ("分屏", false),
+                ("预览", false),
+            ]
+        );
     });
 }

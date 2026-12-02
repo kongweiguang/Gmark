@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 6. 快捷键（Shortcuts）分区：只读核心快捷键分组速查表，随顶部搜索实时过滤。
+//! 8. 快捷键（Shortcuts）分区：只读核心快捷键分组速查表，随顶部搜索实时过滤。
 
 use gmark_ui::{
     actions::{
@@ -13,7 +13,7 @@ use gpui::*;
 use crate::i18n::{SettingsI18n, shortcut_category_label, shortcut_command_label};
 use crate::model::matches_query;
 use crate::state::SettingsView;
-use crate::widgets::setting_group;
+use crate::ui::settings_block;
 
 const CATEGORIES: [ShortcutCategory; 6] = [
     ShortcutCategory::File,
@@ -36,15 +36,7 @@ pub(crate) fn render(
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let ui = i18n.ui();
     let unbound_label = i18n.text("shortcuts_unbound");
-    let mut groups = Vec::new();
-
-    groups.push(
-        div()
-            .text_xs()
-            .text_color(wb.text_secondary)
-            .child(i18n.text("shortcuts_desc"))
-            .into_any_element(),
-    );
+    let mut blocks = Vec::new();
 
     for category in CATEGORIES {
         let cat_label = shortcut_category_label(category, ui);
@@ -95,8 +87,9 @@ pub(crate) fn render(
             rows.push(
                 div()
                     .w_full()
+                    .min_w(px(0.0))
                     .px(px(14.0))
-                    .py(px(8.0))
+                    .py(px(9.0))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -107,6 +100,7 @@ pub(crate) fn render(
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
+                            .gap(px(1.0))
                             .child(
                                 div()
                                     .text_sm()
@@ -120,15 +114,15 @@ pub(crate) fn render(
                                     .child(def.id),
                             ),
                     )
-                    .child(key_pills)
+                    .child(div().flex_shrink_0().child(key_pills))
                     .into_any_element(),
             );
         }
 
         if !rows.is_empty() {
-            groups.push(setting_group(cat_label, rows, theme, visual_prefs));
+            blocks.push(settings_block(cat_label, None, rows, theme, visual_prefs));
         }
     }
 
-    groups
+    blocks
 }

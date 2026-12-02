@@ -408,28 +408,27 @@ impl super::Workbench {
         }
         match event.keystroke.key.as_str() {
             "up" => {
-                let current = self.modal_aux.status_picker_selected.unwrap_or(0);
-                self.modal_aux.status_picker_selected = Some((current + count - 1) % count);
+                self.modal_aux.status_picker_selected =
+                    picker.step_enabled_index(self.modal_aux.status_picker_selected, -1);
                 cx.notify();
                 true
             }
             "down" => {
-                let current = self.modal_aux.status_picker_selected.unwrap_or(0);
-                self.modal_aux.status_picker_selected = Some((current + 1) % count);
+                self.modal_aux.status_picker_selected =
+                    picker.step_enabled_index(self.modal_aux.status_picker_selected, 1);
                 cx.notify();
                 true
             }
             "enter" | "space" => {
-                let idx = self
+                let chosen = self
                     .modal_aux
                     .status_picker_selected
-                    .unwrap_or(0)
-                    .min(count - 1);
-                let chosen = picker.options.get(idx).cloned();
+                    .and_then(|idx| picker.options.get(idx))
+                    .filter(|entry| !entry.disabled)
+                    .cloned();
                 self.modal_aux.status_picker_selected = None;
                 let _ = self.overlays.close_transient(window, cx);
                 if let Some(entry) = chosen
-                    && !entry.disabled
                     && let Some(cmd) = entry.command
                 {
                     let _ = self.dispatch_document_command(cmd, window, cx);

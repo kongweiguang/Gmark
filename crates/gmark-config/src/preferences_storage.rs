@@ -6,6 +6,7 @@ use anyhow::{Context as _, Result};
 
 use crate::{
     AppDirs,
+    default_modes::FormatDefaultModes,
     media_and_theme::{
         AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences,
         normalize_markdown_style_id, normalize_optional_pack_id,
@@ -233,6 +234,29 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
                 .and_then(toml::Value::as_integer)
                 .and_then(|number| u64::try_from(number).ok()),
         },
+        default_view_modes: default_view_modes_from_toml(value),
+    }
+}
+
+/// 读取 `[default_view_modes]` 节，缺失或非法字段各自独立安全回退以兼容历史配置文件。
+fn default_view_modes_from_toml(value: &toml::Value) -> FormatDefaultModes {
+    let defaults = FormatDefaultModes::default();
+    FormatDefaultModes {
+        markdown: string_value(value, "default_view_modes", "markdown")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.markdown),
+        json: string_value(value, "default_view_modes", "json")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.json),
+        jsonl: string_value(value, "default_view_modes", "jsonl")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.jsonl),
+        csv_tsv: string_value(value, "default_view_modes", "csv_tsv")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.csv_tsv),
+        svg: string_value(value, "default_view_modes", "svg")
+            .map(|raw| FormatDefaultModes::normalize_svg_mode(raw).to_owned())
+            .unwrap_or(defaults.svg),
     }
 }
 

@@ -1,6 +1,8 @@
 // @author kongweiguang
 
 //! 主题色板预览卡片渲染辅助，独立拆分以保持 `appearance.rs` 精简清晰。
+//!
+//! 卡片直接平铺于 2 列等宽网格（`w_full()`），避免被外层边框容器二次包裹造成卡片套卡片。
 
 use gmark_ui::theme::{
     SurfaceKind, Theme, ThemePackAppearance, ThemeSummary, workbench::ResolvedVisualPreferences,
@@ -10,7 +12,7 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
 
-/// 渲染单个可视化主题色板卡片（含迷你侧栏+正文预览、当前选中勾选与明暗/来源标识）。
+/// 渲染单个可视化主题色板卡片（含迷你双栏预览、当前选中勾选与明暗/来源标识）。
 pub(crate) fn render_theme_swatch_card(
     view: &SettingsView,
     summary: ThemeSummary,
@@ -39,7 +41,8 @@ pub(crate) fn render_theme_swatch_card(
     div()
         .id(SharedString::from(card_id))
         .debug_selector(move || selector.clone())
-        .w(px(164.0))
+        .w_full()
+        .min_w(px(0.0))
         .p(px(10.0))
         .rounded(px(8.0))
         .border_1()
@@ -47,7 +50,7 @@ pub(crate) fn render_theme_swatch_card(
         .bg(if is_active {
             wb.accent_soft
         } else {
-            wb.editor_surface
+            solid.background
         })
         .flex()
         .flex_col()
@@ -66,7 +69,7 @@ pub(crate) fn render_theme_swatch_card(
         .child(
             div()
                 .w_full()
-                .h(px(40.0))
+                .h(px(44.0))
                 .rounded(px(5.0))
                 .border_1()
                 .border_color(swatch.border)
@@ -75,7 +78,7 @@ pub(crate) fn render_theme_swatch_card(
                 .overflow_hidden()
                 .child(
                     div()
-                        .w(px(34.0))
+                        .w(px(48.0))
                         .h_full()
                         .bg(swatch.surface)
                         .border_r_1()
@@ -87,7 +90,7 @@ pub(crate) fn render_theme_swatch_card(
                         .child(div().w_full().h(px(4.0)).rounded(px(2.0)).bg(swatch.accent))
                         .child(
                             div()
-                                .w(px(16.0))
+                                .w(px(22.0))
                                 .h(px(3.0))
                                 .rounded(px(2.0))
                                 .bg(swatch.text.opacity(0.4)),
@@ -97,21 +100,21 @@ pub(crate) fn render_theme_swatch_card(
                     div()
                         .flex_1()
                         .h_full()
-                        .p(px(7.0))
+                        .p(px(8.0))
                         .flex()
                         .flex_col()
                         .justify_center()
-                        .gap(px(4.0))
+                        .gap(px(5.0))
                         .child(
                             div()
-                                .w(px(56.0))
+                                .w(px(88.0))
                                 .h(px(4.0))
                                 .rounded(px(2.0))
                                 .bg(swatch.text.opacity(0.85)),
                         )
                         .child(
                             div()
-                                .w(px(40.0))
+                                .w(px(60.0))
                                 .h(px(3.0))
                                 .rounded(px(2.0))
                                 .bg(swatch.accent.opacity(0.85)),
@@ -123,7 +126,7 @@ pub(crate) fn render_theme_swatch_card(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .child(
                     div()
                         .flex_1()
@@ -134,21 +137,28 @@ pub(crate) fn render_theme_swatch_card(
                         .truncate()
                         .child(summary.name),
                 )
-                .when(is_active, |this| {
-                    this.child(
-                        svg()
-                            .path("icon/ui/check.svg")
-                            .size(px(12.0))
-                            .flex_shrink_0()
-                            .text_color(wb.accent),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(wb.text_tertiary)
-                .child(format!("{badge_polarity} · {badge_origin}")),
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(wb.text_tertiary)
+                                .child(format!("{badge_polarity} · {badge_origin}")),
+                        )
+                        .when(is_active, |this| {
+                            this.child(
+                                svg()
+                                    .path("icon/ui/check.svg")
+                                    .size(px(12.0))
+                                    .flex_shrink_0()
+                                    .text_color(wb.accent),
+                            )
+                        }),
+                ),
         )
         .into_any_element()
 }

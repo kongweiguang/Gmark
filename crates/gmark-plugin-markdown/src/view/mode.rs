@@ -62,15 +62,10 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 从核心 `DocumentViewId` 推导初始 Markdown 视图模式。
+    /// 从核心 `DocumentViewId` 推导初始 Markdown 视图模式（兼容 `markdown-split` / `markdown-preview` 等规范 ID）。
     #[must_use]
     pub fn from_document_view_id(view_id: &DocumentViewId) -> Self {
-        match view_id.as_str() {
-            "source" => Self::Source,
-            "preview" => Self::Preview,
-            "split" => Self::Split,
-            _ => Self::Live,
-        }
+        Self::from_mode_str(view_id.as_str()).unwrap_or(Self::Live)
     }
 
     /// 序列化为 `WorkspaceSession` v10 `normalize_view_state` 认可的规范字符串。

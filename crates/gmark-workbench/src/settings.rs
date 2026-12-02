@@ -6,6 +6,8 @@
 //! 无反向依赖地读取最新编辑器偏好（如 `editor_font_family`、`code_folding`、`format_on_save`）。
 
 use gmark_application::EditorSettingsState;
+use gmark_document_core::OpenPolicyResolver;
+use gmark_plugin_sdk::DocumentOpenRequest;
 use gpui::{App, Global};
 
 /// 跨插件共享的 GPUI 全局编辑器设置快照。
@@ -32,5 +34,23 @@ impl GlobalEditorSettings {
         cx.try_global::<Self>()
             .map(|settings| settings.0.clone())
             .unwrap_or_default()
+    }
+
+    /// 当打开请求未携带会话恢复 `view_mode` 或显式 `initial_view` 时，按用户默认模式偏好补全 `initial_view`。
+    pub fn apply_default_view_to_request(request: &mut DocumentOpenRequest, cx: &App) {
+        let has_explicit_session_mode = request
+            .view_state
+            .as_ref()
+            .and_then(|state| state.view_mode.as_deref())
+            .is_some();
+        if request.initial_view.is_some() || has_explicit_session_mode {
+            return;
+        }
+        let settings = Self::current(cx);
+        let default_mode = settings
+            .default_view_modes
+            .default_mode_for_format(request.format_id.as_str());
+        request.initial_view =
+            OpenPolicyResolver.view_id_for_default_mode(&request.format_id, default_mode);
     }
 }

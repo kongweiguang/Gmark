@@ -65,6 +65,11 @@ impl EditorSettings {
         );
         gmark_plugin_source::SourceEditorSettings::set(settings.state.clone(), cx);
         gmark_workbench::GlobalEditorSettings::set(settings.state.clone(), cx);
+        if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
+            composition
+                .open_router()
+                .set_default_view_modes(settings.state.default_view_modes.clone());
+        }
         cx.set_global(settings);
         if cx.try_global::<ThemeManager>().is_some() {
             cx.update_global::<ThemeManager, _>(|theme_manager, _cx| {
@@ -102,7 +107,12 @@ impl EditorSettings {
             cx,
         );
         gmark_plugin_source::SourceEditorSettings::set(next_state.clone(), cx);
-        gmark_workbench::GlobalEditorSettings::set(next_state, cx);
+        gmark_workbench::GlobalEditorSettings::set(next_state.clone(), cx);
+        if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
+            composition
+                .open_router()
+                .set_default_view_modes(next_state.default_view_modes);
+        }
     }
 
     /// 返回运行态是否在工作区文件树展示隐藏文件。
@@ -144,6 +154,14 @@ impl EditorSettings {
     pub(crate) fn media_display(cx: &App) -> gmark_config::MediaDisplayPreferences {
         cx.try_global::<Self>()
             .map(|settings| settings.state.media_display)
+            .unwrap_or_default()
+    }
+
+    /// 返回运行态各文档格式默认打开模式偏好快照。
+    #[must_use]
+    pub(crate) fn default_view_modes(cx: &App) -> gmark_config::FormatDefaultModes {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.default_view_modes.clone())
             .unwrap_or_default()
     }
 }

@@ -217,6 +217,6 @@ impl PaneItemHandle for SettingsPaneItemHandle {
     }
 
     fn icon_path(&self, _cx: &App) -> Option<SharedString> {
-        Some(SharedString::from("icon/ui/sliders.svg"))
+        Some(SharedString::from("icon/ui/settings.svg"))
     }
 }

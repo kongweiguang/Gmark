@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod default_modes;
 mod dirs;
 mod installation_id;
 mod media_and_theme;
@@ -15,6 +16,7 @@ mod recent_files;
 mod workspace_codec;
 mod workspace_session;
 
+pub use default_modes::{DEFAULT_FOUR_MODE_OPEN, DEFAULT_SVG_OPEN, FormatDefaultModes};
 pub use dirs::AppDirs;
 pub use installation_id::{
     load_or_create_installation_id, load_or_create_installation_id_with_dirs,

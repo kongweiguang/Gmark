@@ -1,0 +1,247 @@
+// @author kongweiguang
+
+//! 设置页 10 分区静态搜索索引表（独立拆分以保持 `model.rs` 精简在 500 行内）。
+//!
+//! 覆盖基础与外观、文档与格式（含默认打开模式、Markdown、JSON/JSONL/CSV·TSV、SVG/图片/文本/大文件）
+//! 与系统与扩展全部条目的中英文关键词。
+
+use crate::model::SettingsSection;
+
+/// 单条静态设置项搜索索引描述符。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SearchIndexSpec {
+    pub(crate) section: SettingsSection,
+    pub(crate) item_id: &'static str,
+    pub(crate) label_key: &'static str,
+    pub(crate) desc_key: &'static str,
+    pub(crate) keywords: &'static str,
+}
+
+/// 静态设置项搜索词典（动态主题名、快捷键与插件目录在 `model::collect_matching_sections` 中实时拼接）。
+pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
+    // 1. General
+    SearchIndexSpec {
+        section: SettingsSection::General,
+        item_id: "general.language",
+        label_key: "label_language",
+        desc_key: "desc_language",
+        keywords: "language locale i18n english chinese 语言 中文 英文 语言包",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::General,
+        item_id: "general.startup",
+        label_key: "label_startup_open",
+        desc_key: "desc_startup_open",
+        keywords: "startup session launch open 启动 会话 打开",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::General,
+        item_id: "general.auto_save",
+        label_key: "label_auto_save",
+        desc_key: "desc_auto_save",
+        keywords: "autosave auto save delay interval 自动保存 间隔 防抖",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::General,
+        item_id: "general.auto_check_updates",
+        label_key: "label_auto_check_updates",
+        desc_key: "desc_auto_check_updates",
+        keywords: "update check automatic 更新 自动检查",
+    },
+    // 2. Appearance & Themes
+    SearchIndexSpec {
+        section: SettingsSection::Appearance,
+        item_id: "appearance.color_mode",
+        label_key: "label_color_mode",
+        desc_key: "desc_color_mode",
+        keywords: "appearance light dark system mode 明暗 浅色 深色 跟随系统",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Appearance,
+        item_id: "appearance.themes",
+        label_key: "group_theme_gallery",
+        desc_key: "group_theme_actions",
+        keywords: "theme palette swatch color nord solarized paper xcode fleet obsidian claude import export reload 主题 色板 导入 导出 重新加载",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Appearance,
+        item_id: "appearance.accessibility",
+        label_key: "group_accessibility",
+        desc_key: "desc_high_contrast",
+        keywords: "accessibility motion transparency contrast 无障碍 动效 透明 高对比度",
+    },
+    // 3. Workbench & Status Bar
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.status_bar",
+        label_key: "group_status_bar",
+        desc_key: "desc_status_bar_enabled",
+        keywords: "status bar word count cursor sidebar outline mode switch 状态栏 字数 光标 侧栏 大纲 模式",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.chrome",
+        label_key: "group_workspace_chrome",
+        desc_key: "desc_show_hidden_files",
+        keywords: "hidden files workspace tab bar actions 隐藏文件 工作区 标签栏",
+    },
+    // 4. Editor & Default Modes
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.default_modes_overview",
+        label_key: "group_default_modes_overview",
+        desc_key: "page_desc_editor",
+        keywords: "default view mode open live source split preview markdown json jsonl csv tsv svg 默认打开模式 视图模式 实时编辑 源码 分屏 预览",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.font_family",
+        label_key: "label_font_family",
+        desc_key: "desc_font_family",
+        keywords: "font family typeface monospace 字体 字体族",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.font_size",
+        label_key: "label_font_size",
+        desc_key: "desc_font_size",
+        keywords: "font size text px 字号 字体大小",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.line_height",
+        label_key: "label_line_height",
+        desc_key: "desc_line_height",
+        keywords: "line height spacing 行高 行距",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.content_width",
+        label_key: "label_content_width",
+        desc_key: "desc_content_width",
+        keywords: "width max column page 宽度 页面宽度 栏宽",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.auto_pair",
+        label_key: "label_auto_pair_brackets",
+        desc_key: "desc_auto_pair_markdown",
+        keywords: "auto pair brackets markdown quotes 自动补全 括号 标记",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.folding_format",
+        label_key: "label_code_folding",
+        desc_key: "desc_format_on_save",
+        keywords: "fold folding format save 折叠 格式化 保存",
+    },
+    // 5. Markdown
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.default_mode",
+        label_key: "label_default_mode_markdown",
+        desc_key: "desc_default_mode_markdown",
+        keywords: "markdown md default mode live source split preview 默认打开模式 实时编辑 源码 分屏 预览",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.style_preset",
+        label_key: "group_markdown_styles",
+        desc_key: "group_style_preview",
+        keywords: "markdown style preset default editorial compact import export 样式 预设 排版 导入 导出",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.media_display",
+        label_key: "group_media_display",
+        desc_key: "desc_media_image",
+        keywords: "media image video audio file attachment inline card link 媒体 图片 视频 音频 附件 卡片 链接",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.resource_insert",
+        label_key: "label_resource_insert",
+        desc_key: "desc_resource_insert",
+        keywords: "paste drop image resource assets folder copy 粘贴 拖入 图片 资源 目录",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.table_headers",
+        label_key: "label_show_table_headers",
+        desc_key: "desc_show_table_headers",
+        keywords: "markdown table header 表格 表头",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.spell_check",
+        label_key: "label_spell_check",
+        desc_key: "desc_spell_check",
+        keywords: "markdown spell check spelling 拼写检查",
+    },
+    // 6. Structured Data (JSON / CSV)
+    SearchIndexSpec {
+        section: SettingsSection::StructuredData,
+        item_id: "structured.json_mode",
+        label_key: "label_default_mode_json",
+        desc_key: "desc_default_mode_json",
+        keywords: "json structured data default mode live source split preview 结构化数据 默认打开模式",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::StructuredData,
+        item_id: "structured.jsonl_mode",
+        label_key: "label_default_mode_jsonl",
+        desc_key: "desc_default_mode_jsonl",
+        keywords: "jsonl ndjson json lines structured data default mode 行分隔 结构化数据",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::StructuredData,
+        item_id: "structured.csv_tsv_mode",
+        label_key: "label_default_mode_csv_tsv",
+        desc_key: "desc_default_mode_csv_tsv",
+        keywords: "csv tsv table tabular structured data default mode 表格 结构化数据",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::StructuredData,
+        item_id: "structured.rendering_format",
+        label_key: "label_structured_preview_note",
+        desc_key: "desc_structured_preview_note",
+        keywords: "json csv preview readonly format save 预览 只读 格式化",
+    },
+    // 7. Media & Large Files (SVG / Text)
+    SearchIndexSpec {
+        section: SettingsSection::MediaAndLargeFiles,
+        item_id: "media_large.svg_mode",
+        label_key: "label_default_mode_svg",
+        desc_key: "desc_default_mode_svg",
+        keywords: "svg vector graphics default mode preview source split 矢量图 媒体 默认打开模式",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MediaAndLargeFiles,
+        item_id: "media_large.fixed_formats",
+        label_key: "label_fixed_mode_image",
+        desc_key: "desc_fixed_mode_plain_text",
+        keywords: "image png jpg webp gif plain text txt log preview source 图片 纯文本 文本 媒体 固定",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MediaAndLargeFiles,
+        item_id: "media_large.threshold",
+        label_key: "label_max_resident_mib",
+        desc_key: "desc_max_resident_mib",
+        keywords: "large file paged safe source mib threshold memory tiered loading 大文件 分级加载 分页 阈值 内存",
+    },
+    // 10. About & Updates
+    SearchIndexSpec {
+        section: SettingsSection::About,
+        item_id: "about.info",
+        label_key: "group_app_info",
+        desc_key: "about_version_label",
+        keywords: "about version update crash report 关于 版本 更新 崩溃日志",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::About,
+        item_id: "about.reset",
+        label_key: "label_reset_defaults",
+        desc_key: "desc_reset_defaults",
+        keywords: "reset restore default factory 重置 恢复默认",
+    },
+];

@@ -163,6 +163,73 @@ impl OpenPolicyResolver {
             limits,
         }
     }
+
+    /// 将用户配置的默认模式字符串（`"live" | "source" | "split" | "preview"`）映射为指定格式的规范视图 ID。
+    ///
+    /// - `FormatId::SVG` 严禁 `"live"`，非法值安全回退 `DocumentViewId::svg_preview()`；
+    /// - `FormatId::IMAGE` 固定 `image_preview()`，`FormatId::PLAIN_TEXT` 固定 `source()`；
+    /// - 未知格式返回 `None` 以保持格式描述自带默认视图。
+    #[must_use]
+    pub fn view_id_for_default_mode(
+        self,
+        format_id: &FormatId,
+        default_mode: &str,
+    ) -> Option<DocumentViewId> {
+        let normalized = default_mode.trim().to_ascii_lowercase();
+        match format_id.as_str() {
+            "markdown" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::markdown_split(),
+                "preview" => DocumentViewId::markdown_preview(),
+                _ => DocumentViewId::markdown_live(),
+            }),
+            "json" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                "preview" => DocumentViewId::preview(),
+                _ => DocumentViewId::json_graph(),
+            }),
+            "json_lines" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                "preview" => DocumentViewId::preview(),
+                _ => DocumentViewId::json_structure(),
+            }),
+            "csv" | "tsv" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                "preview" => DocumentViewId::preview(),
+                _ => DocumentViewId::delimited_table(),
+            }),
+            "svg" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                _ => DocumentViewId::svg_preview(),
+            }),
+            "image" => Some(DocumentViewId::image_preview()),
+            "plain_text" => Some(DocumentViewId::source()),
+            _ => None,
+        }
+    }
+
+    /// 在不破坏 `Paged` 安全降级与 `force_safe_source` 的前提下，将用户默认模式偏好写入 `OpenPlan.initial_view`。
+    #[must_use]
+    pub fn apply_default_mode(
+        self,
+        mut plan: OpenPlan,
+        format_id: &FormatId,
+        default_mode: &str,
+    ) -> OpenPlan {
+        if plan.backend != DocumentBackendKind::Resident
+            || plan.reason != OpenReason::WithinResidentLimits
+        {
+            return plan;
+        }
+        if let Some(view_id) = self.view_id_for_default_mode(format_id, default_mode) {
+            plan.initial_view = view_id;
+        }
+        plan
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -181,6 +181,7 @@ impl SourceSurfaceView {
     #[must_use]
     pub fn capabilities(&self) -> DocumentCapabilities {
         let mut caps = DocumentCapabilities::source_text();
+        caps.supports_view_modes = true;
         caps.supports_folding = self.folding_enabled && self.source_language.supports_folding();
         caps.supports_formatting = !self.is_paged()
             && !self.encoding_read_only_locked

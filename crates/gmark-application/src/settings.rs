@@ -6,8 +6,8 @@
 //! 无需反向依赖根包即可消费一致的排版边界、字体规整规则与运行态偏好快照。
 
 use gmark_config::{
-    AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, ImagePasteBehavior,
-    MediaDisplayPreferences, StatusBarButton, StatusBarPreferences,
+    AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, FormatDefaultModes,
+    ImagePasteBehavior, MediaDisplayPreferences, StatusBarButton, StatusBarPreferences,
 };
 
 pub const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
@@ -140,6 +140,7 @@ pub struct EditorSettingsState {
     pub media_display: MediaDisplayPreferences,
     pub markdown_style_id: String,
     pub status_bar: StatusBarSettingsState,
+    pub default_view_modes: FormatDefaultModes,
 }
 
 impl Default for EditorSettingsState {
@@ -166,6 +167,7 @@ impl EditorSettingsState {
             media_display: preferences.media_display,
             markdown_style_id: normalize_markdown_style_id(&preferences.markdown_style_id),
             status_bar: StatusBarSettingsState::from(&preferences.status_bar),
+            default_view_modes: preferences.default_view_modes.normalized(),
         }
     }
 

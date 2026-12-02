@@ -76,6 +76,20 @@ impl UpdatePanelState {
         !matches!(self, Self::Hidden)
     }
 
+    /// 返回当前是否存在可用、进行中或待重启安装的更新状态（供顶栏更新图标语义圆点指示）。
+    #[must_use]
+    pub const fn has_pending_update(&self) -> bool {
+        matches!(
+            self,
+            Self::Available { .. }
+                | Self::Downloading { .. }
+                | Self::Paused { .. }
+                | Self::Verifying { .. }
+                | Self::Ready { .. }
+                | Self::StagingInstall { .. }
+        )
+    }
+
     /// 返回当前状态的按钮槽位可用性 `(has_secondary, has_primary)`。
     #[must_use]
     pub const fn button_slots(&self) -> (bool, bool) {

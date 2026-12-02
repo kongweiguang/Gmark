@@ -12,6 +12,7 @@
 use std::rc::Rc;
 
 use gmark_config::{ResolvedVisualPreferences, StatusBarButton};
+use gmark_document_core::{DocumentMode, FormatId};
 use gmark_ui::{
     i18n::I18nStrings,
     theme::{MaterialStyle, SurfaceKind, Theme},
@@ -235,8 +236,7 @@ pub fn summarize_status_bar_localized(
     StatusBarDisplaySummary {
         mode_label,
         mode_tooltip,
-        mode_picker_enabled: snapshot.capabilities.supports_view_modes
-            && !snapshot.available_modes.is_empty(),
+        mode_picker_enabled: supports_canonical_mode_picker(snapshot),
         encoding_label: contrib.encoding_label.clone(),
         line_ending_label: contrib.line_ending_label.clone(),
         line_ending_picker_enabled: snapshot.capabilities.editable && !read_only,
@@ -253,28 +253,63 @@ pub fn summarize_status_bar_localized(
     }
 }
 
-/// 根据焦点窗格声明的 `available_modes` 与能力构造模式切换 `StatusPickerOverlay` 载荷。
+/// 判断当前焦点项是否为真实文档且支持展示右下角统一四模式选择器（排除 Settings/OpenFailure 等工具页）。
+fn supports_canonical_mode_picker(snapshot: &ChromeSnapshot) -> bool {
+    let is_tool_tab = matches!(
+        snapshot.format_id.as_ref().map(FormatId::as_str),
+        Some("settings" | "open_failure")
+    );
+    !is_tool_tab
+        && snapshot.capabilities.supports_view_modes
+        && !snapshot.available_modes.is_empty()
+}
+
+/// 返回统一四模式选择器在当前语言下的规范显示名称（与文档格式无关，保证右下角菜单一致）。
+fn canonical_mode_picker_label(mode: DocumentMode, strings: &I18nStrings) -> &'static str {
+    let zh = is_chinese_strings(strings);
+    match (mode, zh) {
+        (DocumentMode::Live, true) => "实时编辑",
+        (DocumentMode::Live, false) => "Live",
+        (DocumentMode::Source, true) => "源码",
+        (DocumentMode::Source, false) => "Source",
+        (DocumentMode::Split, true) => "分屏",
+        (DocumentMode::Split, false) => "Split",
+        (DocumentMode::Preview, true) => "预览",
+        (DocumentMode::Preview, false) => "Preview",
+    }
+}
+
+/// 根据焦点窗格声明的 `available_modes` 与能力构造统一四模式 `StatusPickerOverlay` 载荷。
 ///
-/// 彻底移除按 `FormatId` 硬编码模式列表，由各文档插件通过 `PaneItemHandle::available_modes(cx)`
-/// 声明当前真实可用的模式选项（图标与本地化文案一并随契约透传）。
+/// 所有真实文档格式固定按 `实时编辑 / 源码 / 分屏 / 预览` 顺序输出 4 项，
+/// 当前文档不支持的模式自动标记 `disabled = true` 置灰不可点；非文档工具页返回空列表。
 #[must_use]
 pub fn build_view_mode_picker_overlay_localized(
     snapshot: &ChromeSnapshot,
-    _strings: &I18nStrings,
+    strings: &I18nStrings,
 ) -> StatusPickerOverlay {
-    let options = if !snapshot.capabilities.supports_view_modes {
+    const CANONICAL_MODES: [DocumentMode; 4] = [
+        DocumentMode::Live,
+        DocumentMode::Source,
+        DocumentMode::Split,
+        DocumentMode::Preview,
+    ];
+    let options = if !supports_canonical_mode_picker(snapshot) {
         Vec::new()
     } else {
-        snapshot
-            .available_modes
-            .iter()
-            .map(|opt| OverlayMenuEntry {
-                id: opt.mode.picker_item_id().into(),
-                label: opt.label.clone().into(),
-                shortcut: None,
-                disabled: false,
-                danger: false,
-                command: Some(DocumentCommand::SetViewMode(opt.mode.as_str().to_owned())),
+        CANONICAL_MODES
+            .into_iter()
+            .map(|mode| {
+                let supported = snapshot.available_modes.iter().any(|opt| opt.mode == mode);
+                OverlayMenuEntry {
+                    id: mode.picker_item_id().into(),
+                    label: canonical_mode_picker_label(mode, strings).into(),
+                    shortcut: None,
+                    disabled: !supported,
+                    danger: false,
+                    command: supported
+                        .then(|| DocumentCommand::SetViewMode(mode.as_str().to_owned())),
+                }
             })
             .collect()
     };
@@ -329,7 +364,7 @@ pub fn build_line_ending_picker_overlay_localized(
 /// 经 `Workbench` 唯一 `OverlayStack` 打开视图模式选择器，自动遵守模态互斥与焦点恢复。
 pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workbench>) -> bool {
     let snapshot = workbench.chrome_snapshot(cx);
-    if !snapshot.capabilities.supports_view_modes {
+    if !supports_canonical_mode_picker(&snapshot) {
         return false;
     }
     let strings = current_i18n(cx);
@@ -343,22 +378,24 @@ pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workben
             picker
                 .options
                 .iter()
-                .position(|entry| entry.id.as_ref() == active.picker_item_id())
+                .position(|entry| !entry.disabled && entry.id.as_ref() == active.picker_item_id())
         })
         .or_else(|| {
             picker.options.iter().position(|entry| {
-                crate::overlay::is_status_picker_entry_active(
-                    "view_mode",
-                    entry.id.as_ref(),
-                    snapshot.status_bar.mode_label.as_deref(),
-                    None,
-                    &strings,
-                )
+                !entry.disabled
+                    && crate::overlay::is_status_picker_entry_active(
+                        "view_mode",
+                        entry.id.as_ref(),
+                        snapshot.status_bar.mode_label.as_deref(),
+                        None,
+                        &strings,
+                    )
             })
-        });
+        })
+        .or_else(|| picker.options.iter().position(|entry| !entry.disabled));
     let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
     if opened {
-        workbench.set_status_picker_selected(active_idx.or(Some(0)));
+        workbench.set_status_picker_selected(active_idx);
     }
     opened
 }

@@ -131,6 +131,9 @@ impl AssetSource for GmarkAssets {
             "icon/ui/sliders.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../assets/icon/ui/sliders.svg"
             )))),
+            "icon/ui/settings.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../assets/icon/ui/settings.svg"
+            )))),
             "icon/ui/undo.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../assets/icon/ui/undo.svg"
             )))),

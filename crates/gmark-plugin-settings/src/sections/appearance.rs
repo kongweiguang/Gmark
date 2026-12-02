@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 2. 外观与主题（Appearance & Themes）分区：明暗模式、可视化主题色板卡片网格、
-//!    导入/导出/打开目录/重新加载、可折叠诊断告警与视觉无障碍覆盖。
+//! 2. 外观与主题（Appearance & Themes）分区：明暗模式、2 列扁平主题色板网格、
+//!    页头导入/导出/打开目录/重新加载操作、可折叠诊断告警与视觉无障碍覆盖。
 
 use std::rc::Rc;
 
@@ -17,7 +17,70 @@ use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::sections::theme_card::render_theme_swatch_card;
 use crate::state::SettingsView;
-use crate::widgets::{SegmentedOption, segmented_selector, setting_group, setting_row};
+use crate::ui::{
+    SegmentedOption, segmented_selector, settings_block, settings_row, settings_section_heading,
+};
+
+/// 渲染「外观与主题」页头右侧页级操作按钮（导入/导出/打开目录/重新加载）。
+pub(crate) fn render_page_actions(
+    view: &SettingsView,
+    i18n: &SettingsI18n,
+    cx: &Context<SettingsView>,
+) -> Option<AnyElement> {
+    let mut actions = div().flex().flex_wrap().items_center().gap(px(6.0));
+    if let Some(import_cb) = view.hooks.import_theme.clone() {
+        let weak_view = cx.entity().downgrade();
+        actions = actions.child(
+            Button::new("settings-import-theme")
+                .debug_selector("settings-import-theme")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Compact)
+                .label(i18n.text("btn_import_theme"))
+                .on_click(move |_, window, cx| import_cb(weak_view.clone(), window, cx)),
+        );
+    }
+    if let Some(export_cb) = view.hooks.export_theme.clone() {
+        actions = actions.child(
+            Button::new("settings-export-theme")
+                .debug_selector("settings-export-theme")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Compact)
+                .label(i18n.text("btn_export_theme"))
+                .on_click(move |_, window, cx| export_cb(window, cx)),
+        );
+    }
+    if let Some(open_dir_cb) = view.hooks.open_themes_dir.clone() {
+        actions = actions.child(
+            Button::new("settings-open-themes-dir")
+                .debug_selector("settings-open-themes-dir")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Compact)
+                .icon("icon/workspace/folder.svg")
+                .label(i18n.text("btn_open_themes_dir"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Err(error) = open_dir_cb(window, cx) {
+                        this.set_status_notice(
+                            NoticeLevel::Error,
+                            SharedString::from(error.to_string()),
+                            cx,
+                        );
+                    }
+                })),
+        );
+    }
+    actions = actions.child(
+        Button::new("settings-reload-packs")
+            .debug_selector("settings-reload-packs")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Compact)
+            .icon("icon/ui/refresh.svg")
+            .label(i18n.text("btn_reload_packs"))
+            .on_click(cx.listener(|this, _, _window, cx| {
+                this.trigger_reload_packs(cx);
+            })),
+    );
+    Some(actions.into_any_element())
+}
 
 /// 渲染「外观与主题」设置分区。
 pub(crate) fn render(
@@ -29,7 +92,7 @@ pub(crate) fn render(
     cx: &Context<SettingsView>,
 ) -> Vec<AnyElement> {
     let wb = &theme.colors.workbench;
-    let mut groups = Vec::new();
+    let mut blocks = Vec::new();
 
     // 1. 明暗模式
     let label_mode = i18n.text("label_color_mode");
@@ -83,12 +146,14 @@ pub(crate) fn render(
             theme,
             visual_prefs,
         );
-        groups.push(setting_group(
+        blocks.push(settings_block(
             i18n.text("group_color_mode"),
-            vec![setting_row(
+            None,
+            vec![settings_row(
                 "settings-row-color-mode",
+                Some("icon/ui/monitor.svg"),
                 label_mode,
-                desc_mode,
+                Some(desc_mode.into()),
                 control,
                 theme,
             )],
@@ -144,6 +209,7 @@ pub(crate) fn render(
                                 svg()
                                     .path("icon/ui/triangle-alert.svg")
                                     .size(px(14.0))
+                                    .flex_shrink_0()
                                     .text_color(wb.warning),
                             )
                             .child(
@@ -178,10 +244,10 @@ pub(crate) fn render(
                 );
             }
         }
-        groups.push(diag_box.into_any_element());
+        blocks.push(diag_box.into_any_element());
     }
 
-    // 3. 主题色板网格 + 导入/导出/打开目录/重新加载操作栏
+    // 3. 2 列主题色板网格（直接挂在分组标题下，零卡片套卡片）
     let active_theme_id = cx
         .try_global::<ThemeManager>()
         .map(|m| m.current_theme_id().to_owned())
@@ -205,72 +271,12 @@ pub(crate) fn render(
     };
 
     if !filtered_themes.is_empty() || gallery_matches {
-        let mut action_bar = div()
-            .w_full()
-            .px(px(14.0))
-            .py(px(10.0))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.0));
-
-        if let Some(import_cb) = view.hooks.import_theme.clone() {
-            let weak_view = cx.entity().downgrade();
-            action_bar = action_bar.child(
-                Button::new("settings-import-theme")
-                    .debug_selector("settings-import-theme")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Compact)
-                    .label(i18n.text("btn_import_theme"))
-                    .on_click(move |_, window, cx| import_cb(weak_view.clone(), window, cx)),
-            );
-        }
-        if let Some(export_cb) = view.hooks.export_theme.clone() {
-            action_bar = action_bar.child(
-                Button::new("settings-export-theme")
-                    .debug_selector("settings-export-theme")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Compact)
-                    .label(i18n.text("btn_export_theme"))
-                    .on_click(move |_, window, cx| export_cb(window, cx)),
-            );
-        }
-        if let Some(open_dir_cb) = view.hooks.open_themes_dir.clone() {
-            action_bar = action_bar.child(
-                Button::new("settings-open-themes-dir")
-                    .debug_selector("settings-open-themes-dir")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Compact)
-                    .icon("icon/workspace/folder.svg")
-                    .label(i18n.text("btn_open_themes_dir"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Err(error) = open_dir_cb(window, cx) {
-                            this.set_status_notice(
-                                NoticeLevel::Error,
-                                SharedString::from(error.to_string()),
-                                cx,
-                            );
-                        }
-                    })),
-            );
-        }
-        action_bar = action_bar.child(
-            Button::new("settings-reload-packs")
-                .debug_selector("settings-reload-packs")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Compact)
-                .icon("icon/ui/refresh.svg")
-                .label(i18n.text("btn_reload_packs"))
-                .on_click(cx.listener(|this, _, _window, cx| {
-                    this.trigger_reload_packs(cx);
-                })),
-        );
-
         let mut grid = div()
+            .id("settings-theme-grid")
+            .debug_selector(|| "settings-theme-grid".to_owned())
             .w_full()
-            .p(px(14.0))
-            .flex()
-            .flex_wrap()
+            .grid()
+            .grid_cols(2)
             .gap(px(10.0));
 
         for summary in filtered_themes {
@@ -286,12 +292,21 @@ pub(crate) fn render(
             ));
         }
 
-        groups.push(setting_group(
-            i18n.text("group_theme_gallery"),
-            vec![action_bar.into_any_element(), grid.into_any_element()],
-            theme,
-            visual_prefs,
-        ));
+        blocks.push(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(settings_section_heading(
+                    i18n.text("group_theme_gallery"),
+                    None,
+                    theme,
+                ))
+                .child(grid)
+                .into_any_element(),
+        );
     }
 
     // 4. 视觉无障碍覆盖
@@ -331,13 +346,15 @@ pub(crate) fn render(
         let weak_m = cx.entity().downgrade();
         let weak_t = cx.entity().downgrade();
         let weak_c = cx.entity().downgrade();
-        groups.push(setting_group(
+        blocks.push(settings_block(
             i18n.text("group_accessibility"),
+            None,
             vec![
-                setting_row(
+                settings_row(
                     "settings-row-reduced-motion",
+                    Some("icon/ui/sliders.svg"),
                     label_motion,
-                    i18n.text("desc_reduced_motion"),
+                    Some(i18n.text("desc_reduced_motion").into()),
                     segmented_selector(
                         "settings-reduced-motion",
                         mk_override_options(),
@@ -355,10 +372,11 @@ pub(crate) fn render(
                     ),
                     theme,
                 ),
-                setting_row(
+                settings_row(
                     "settings-row-reduced-transparency",
+                    Some("icon/ui/shield.svg"),
                     label_trans,
-                    i18n.text("desc_reduced_transparency"),
+                    Some(i18n.text("desc_reduced_transparency").into()),
                     segmented_selector(
                         "settings-reduced-transparency",
                         mk_override_options(),
@@ -376,10 +394,11 @@ pub(crate) fn render(
                     ),
                     theme,
                 ),
-                setting_row(
+                settings_row(
                     "settings-row-high-contrast",
+                    Some("icon/ui/sun.svg"),
                     label_contrast,
-                    i18n.text("desc_high_contrast"),
+                    Some(i18n.text("desc_high_contrast").into()),
                     segmented_selector(
                         "settings-high-contrast",
                         mk_override_options(),
@@ -403,5 +422,5 @@ pub(crate) fn render(
         ));
     }
 
-    groups
+    blocks
 }

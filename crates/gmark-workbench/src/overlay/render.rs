@@ -330,10 +330,23 @@ fn render_view_mode_picker_popover(
     let show_shadow = !visual_prefs.high_contrast && material.shadow.a > 0.0;
 
     let rows = picker.options.iter().enumerate().map(|(index, item)| {
-        let is_active =
-            is_status_picker_entry_active("view_mode", item.id.as_ref(), active_mode, None, strings);
-        let is_highlighted = selected_idx.map_or(is_active, |sel| sel == index);
+        let disabled = item.disabled;
+        let is_active = !disabled
+            && is_status_picker_entry_active(
+                "view_mode",
+                item.id.as_ref(),
+                active_mode,
+                None,
+                strings,
+            );
+        let is_highlighted = !disabled && selected_idx.map_or(is_active, |sel| sel == index);
         let icon_path = mode_picker_icon_for_item_id(item.id.as_ref());
+        let icon_color = if disabled { wb.text_tertiary } else { wb.icon };
+        let label_color = if disabled {
+            wb.text_tertiary
+        } else {
+            wb.text_primary
+        };
         let row_selector = format!("wb-status-picker-item-{index}");
         let mut row = div()
             .id(("wb-status-picker-item", index))
@@ -350,16 +363,17 @@ fn render_view_mode_picker_popover(
             } else {
                 transparent
             })
-            .cursor_pointer()
-            .hover(move |s| s.bg(wb.control_hover))
-            .child(svg().path(icon_path).size(px(15.0)).text_color(wb.icon))
+            .when(!disabled, |this| {
+                this.cursor_pointer().hover(move |s| s.bg(wb.control_hover))
+            })
+            .child(svg().path(icon_path).size(px(15.0)).text_color(icon_color))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
                     .truncate()
                     .text_size(px(d.status_bar_text_size))
-                    .text_color(wb.text_primary)
+                    .text_color(label_color)
                     .child(item.label.clone()),
             )
             .when(is_active, |this| {
@@ -372,7 +386,7 @@ fn render_view_mode_picker_popover(
                 )
             });
 
-        if !item.disabled
+        if !disabled
             && let (Some(command), Some(handler)) = (item.command.clone(), on_command.clone())
         {
             row = row.on_click(move |_, window, cx| handler(command.clone(), window, cx));
@@ -431,7 +445,13 @@ pub fn is_status_picker_entry_active(
                         "live" | "rendered" | "table" | "json graph" | "jsonl" | "structure"
                     ) || matches!(
                         trimmed,
-                        "实时" | "实时预览" | "表格" | "JSON 图谱" | "json 图谱" | "结构化"
+                        "实时"
+                            | "实时编辑"
+                            | "实时预览"
+                            | "表格"
+                            | "JSON 图谱"
+                            | "json 图谱"
+                            | "结构化"
                     ) || matches_i18n(&strings.status_bar_mode_rendered)
                         || matches_i18n(&strings.view_mode_rendered)
                 }

@@ -19,6 +19,7 @@ fn local_ui_icons_are_registered_with_gpui() {
         "icon/ui/monitor.svg",
         "icon/ui/save.svg",
         "icon/ui/sliders.svg",
+        "icon/ui/settings.svg",
         "icon/ui/undo.svg",
         "icon/ui/redo.svg",
         "icon/ui/scissors.svg",

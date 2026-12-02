@@ -9,8 +9,9 @@
 //! 4. 统一经 `DocumentService` 颁发共享租约（Markdown / SVG / StructuredOrSource / Paged）。
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
+use gmark_config::FormatDefaultModes;
 use gmark_document_core::{
     DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentProfile, FormatDescriptor,
     FormatId, FormatRegistry, LoadingPolicy, OpenPlan, OpenPolicyResolver, OpenReason,
@@ -38,6 +39,7 @@ pub struct OpenRouter {
     prober: Arc<dyn DocumentProbePort>,
     reader: Arc<dyn DocumentReaderPort>,
     paged_source: Arc<dyn PagedSourcePort>,
+    default_view_modes: Arc<RwLock<FormatDefaultModes>>,
 }
 
 impl OpenRouter {
@@ -71,7 +73,31 @@ impl OpenRouter {
             prober,
             reader,
             paged_source,
+            default_view_modes: Arc::new(RwLock::new(FormatDefaultModes::default())),
         }
+    }
+
+    /// 构造期设置各文件类型默认打开模式（经归一化保护）。
+    #[must_use]
+    pub fn with_default_view_modes(self, modes: FormatDefaultModes) -> Self {
+        self.set_default_view_modes(modes);
+        self
+    }
+
+    /// 运行期实时刷新各文件类型默认打开模式，立即作用于后续新打开文档。
+    pub fn set_default_view_modes(&self, modes: FormatDefaultModes) {
+        if let Ok(mut guard) = self.default_view_modes.write() {
+            *guard = modes.normalized();
+        }
+    }
+
+    /// 读取当前生效的各文件类型默认打开模式快照。
+    #[must_use]
+    pub fn default_view_modes(&self) -> FormatDefaultModes {
+        self.default_view_modes
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 
     /// 从已校验的 `DocumentPluginRegistry` 派生路由器，确保插件声明与打开路由保持单一真值。
@@ -175,7 +201,11 @@ impl OpenRouter {
             probe.format = legacy_format;
         }
         let profile = probe.profile();
-        let plan = OpenPolicyResolver.resolve_for_format(policy, &profile, &descriptor);
+        let base_plan = OpenPolicyResolver.resolve_for_format(policy, &profile, &descriptor);
+        let default_mode = self
+            .default_view_modes()
+            .default_mode_for_format(descriptor.id.as_str());
+        let plan = OpenPolicyResolver.apply_default_mode(base_plan, &descriptor.id, default_mode);
         probe.strategy = match plan.backend {
             DocumentBackendKind::Resident => OpenStrategy::Resident,
             DocumentBackendKind::Paged => OpenStrategy::Paged,

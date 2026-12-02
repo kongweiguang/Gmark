@@ -161,6 +161,14 @@ impl DocumentViewId {
     pub fn source() -> Self {
         Self::new("source")
     }
+    /// 通用分屏视图标识（用于结构化与 SVG 默认打开模式路由）。
+    pub fn split() -> Self {
+        Self::new("split")
+    }
+    /// 通用只读预览视图标识（用于结构化等默认打开模式路由）。
+    pub fn preview() -> Self {
+        Self::new("preview")
+    }
     pub fn markdown_live() -> Self {
         Self::new("markdown-live")
     }

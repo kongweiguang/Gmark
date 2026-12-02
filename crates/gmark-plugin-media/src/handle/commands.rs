@@ -110,6 +110,18 @@ pub(super) fn dispatch_media_command(
                 ))
             }
         }
+        (MediaPaneItemKind::Image(_), DocumentCommand::ToggleViewMode) => {
+            CommandDispatchResult::Handled
+        }
+        (MediaPaneItemKind::Image(_), DocumentCommand::SetViewMode(mode)) => {
+            if mode.eq_ignore_ascii_case("preview") || mode.eq_ignore_ascii_case("image-preview") {
+                CommandDispatchResult::Handled
+            } else {
+                CommandDispatchResult::Unsupported(format!(
+                    "image preview does not support view mode '{mode}'"
+                ))
+            }
+        }
         (MediaPaneItemKind::Svg(view), DocumentCommand::Save) => {
             view.update(cx, |v, cx| v.handle_save_command(window, cx));
             CommandDispatchResult::Handled

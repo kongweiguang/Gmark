@@ -204,9 +204,11 @@ impl PaneItemHandle for MediaPaneItemHandle {
 
     fn capabilities(&self, cx: &App) -> DocumentCapabilities {
         match &self.kind {
-            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
-                DocumentCapabilities::read_only_media()
-            }
+            MediaPaneItemKind::Image(_) => DocumentCapabilities {
+                supports_view_modes: true,
+                ..DocumentCapabilities::read_only_media()
+            },
+            MediaPaneItemKind::OpenFailure(_) => DocumentCapabilities::read_only_media(),
             MediaPaneItemKind::Svg(view) => {
                 let is_shared_editable = view.read(cx).shared_document_id().is_some();
                 DocumentCapabilities {
@@ -223,27 +225,30 @@ impl PaneItemHandle for MediaPaneItemHandle {
     }
 
     fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
+        let strings = || {
+            cx.try_global::<gmark_ui::i18n::I18nManager>()
+                .map(gmark_ui::i18n::I18nManager::strings_arc)
+                .unwrap_or_else(|| std::sync::Arc::new(gmark_ui::i18n::I18nStrings::en_us()))
+        };
         match &self.kind {
             MediaPaneItemKind::SvgDocument { document, .. } => {
                 document.read(cx).available_modes(cx)
             }
             MediaPaneItemKind::Svg(_) => {
-                let i18n = cx
-                    .try_global::<gmark_ui::i18n::I18nManager>()
-                    .map(gmark_ui::i18n::I18nManager::strings_arc)
-                    .unwrap_or_else(|| std::sync::Arc::new(gmark_ui::i18n::I18nStrings::en_us()));
+                let i18n = strings();
                 vec![
-                    DocumentModeOption::new(
-                        DocumentMode::Source,
-                        i18n.status_bar_mode_source.clone(),
-                    ),
-                    DocumentModeOption::new(
-                        DocumentMode::Preview,
-                        i18n.status_bar_mode_preview.clone(),
-                    ),
+                    DocumentModeOption::new(DocumentMode::Source, i18n.status_bar_mode_source.clone()),
+                    DocumentModeOption::new(DocumentMode::Preview, i18n.status_bar_mode_preview.clone()),
                 ]
             }
-            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => Vec::new(),
+            MediaPaneItemKind::Image(_) => {
+                let i18n = strings();
+                vec![DocumentModeOption::new(
+                    DocumentMode::Preview,
+                    i18n.status_bar_mode_preview.clone(),
+                )]
+            }
+            MediaPaneItemKind::OpenFailure(_) => Vec::new(),
         }
     }
 
@@ -252,8 +257,8 @@ impl PaneItemHandle for MediaPaneItemHandle {
             MediaPaneItemKind::SvgDocument { document, .. } => {
                 Some(document.read(cx).mode().to_document_mode())
             }
-            MediaPaneItemKind::Svg(_) => Some(DocumentMode::Preview),
-            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => None,
+            MediaPaneItemKind::Svg(_) | MediaPaneItemKind::Image(_) => Some(DocumentMode::Preview),
+            MediaPaneItemKind::OpenFailure(_) => None,
         }
     }
 
