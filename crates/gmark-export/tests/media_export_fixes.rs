@@ -92,6 +92,99 @@ fn local_image_inlining_supports_percent_decoded_cjk_spaces_and_ico_and_rejects_
 }
 
 #[test]
+fn local_image_inlining_rejects_traversal_encoded_separators_control_bytes_and_symlinks() {
+    let outer = TempTestDir::new("img-sec-outer");
+    let workspace = outer.path().join("workspace");
+    let nested = workspace.join("sub");
+    fs::create_dir_all(&nested).expect("create workspace/sub");
+
+    let png_bytes = [
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D',
+        b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x60,
+        0x00, 0x02, 0x00, 0x00, 0x05, 0x00, 0x01, 0xe9, 0xfa, 0xdc, 0xd8, 0x00, 0x00, 0x00, 0x00,
+        b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+    ];
+    let outside_secret = outer.path().join("secret.png");
+    fs::write(&outside_secret, png_bytes).expect("write outside secret");
+    fs::write(nested.join("ok.png"), png_bytes).expect("write nested ok.png");
+
+    // Create a symlink/junction directory inside workspace pointing to the outer directory.
+    let link_dir = workspace.join("linked");
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &link_dir.to_string_lossy(),
+                &outer.path().to_string_lossy(),
+            ])
+            .status()
+            .expect("create directory junction");
+        assert!(status.success(), "mklink /J must succeed for junction test");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outer.path(), &link_dir).expect("create dir symlink");
+    }
+
+    // Best-effort file symlink (always works on Unix; works on Windows with dev mode).
+    let link_file = workspace.join("linked_file.png");
+    #[cfg(windows)]
+    let has_file_symlink = std::os::windows::fs::symlink_file(&outside_secret, &link_file).is_ok();
+    #[cfg(unix)]
+    let has_file_symlink = std::os::unix::fs::symlink(&outside_secret, &link_file).is_ok();
+
+    let abs_url = outside_secret.to_string_lossy().replace('\\', "/");
+    let blocked_cases = [
+        "../secret.png",
+        "%2e%2e%2fsecret.png",
+        "%2e%2e/secret.png",
+        "sub%2fok.png",
+        "sub%5cok.png",
+        "sub/ok.png%00.png",
+        "sub/ok%0a.png",
+        "sub/ok%7f.png",
+        "linked/secret.png",
+        abs_url.as_str(),
+    ];
+    for source in blocked_cases {
+        let md = format!("![blocked]({source})\n");
+        let html = render_html_with_base_dir(&md, &ExportTheme::default(), "Sec", Some(&workspace));
+        assert!(
+            !html.contains("data:image/png;base64,"),
+            "unsafe image path '{source}' must NOT be inlined: {html}"
+        );
+    }
+    if has_file_symlink {
+        let html = render_html_with_base_dir(
+            "![symlink](linked_file.png)\n",
+            &ExportTheme::default(),
+            "Sec",
+            Some(&workspace),
+        );
+        assert!(
+            !html.contains("data:image/png;base64,"),
+            "symlinked image file must NOT be inlined: {html}"
+        );
+    }
+
+    // Legitimate nested relative image inside base_dir still inlines cleanly.
+    let valid_html = render_html_with_base_dir(
+        "![ok](sub/ok.png)\n",
+        &ExportTheme::default(),
+        "Sec",
+        Some(&workspace),
+    );
+    assert!(
+        valid_html.contains("data:image/png;base64,"),
+        "safe nested relative image must still inline: {valid_html}"
+    );
+}
+
+#[test]
 fn html_resource_export_uses_localized_status_badges_for_en_us_and_zh_cn() {
     let dir = TempTestDir::new("locale-res");
     fs::write(dir.path().join("spec.pdf"), b"%PDF-1.4\n").expect("write pdf");

@@ -300,8 +300,7 @@ pub fn load_image_preview_asset_with_rotation(
     let (rows, has_transparency, final_width, final_height) =
         if format == Some(ImageFormat::Png) && rotation_quarters == 0 {
             validate_image_preview_tiled_dimensions(width, height)?;
-            let (rows, has_transparency) = load_png_tiles(path, width, height, &mut tile_budget)?;
-            (rows, has_transparency, width, height)
+            load_png_tiles(path, width, height, &mut tile_budget)?
         } else {
             validate_image_preview_dimensions(width, height)?;
             load_generic_tiles(path, width, height, rotation_quarters, &mut tile_budget)?

@@ -95,6 +95,45 @@ async fn svg_async_debounce_preserves_last_valid_preview_and_shows_banner_on_inv
         "zoom toolbar must stay visible during broken edit"
     );
 
+    // Switching to a new valid revision then undoing back to the cached revision 1 must
+    // synchronously serve the cached bitmap and update layout within the very same render frame.
+    let valid_v3 = br##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80">
+        <rect width="240" height="80" fill="#16a34a"/>
+    </svg>"##;
+    view.update(visual, |v, cx| {
+        v.update_standalone_source(valid_v3.as_slice(), 3, cx);
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual
+        .background_executor
+        .advance_clock(Duration::from_millis(150));
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(view.read_with(visual, |v, _| v.dimensions()), Some((240, 80)));
+    let v3_bounds = visual
+        .debug_bounds("svg-preview-content")
+        .expect("v3 stage bounds");
+
+    // Undo back to revision 1 (already cached): a single draw must update both state AND rendered bounds.
+    view.update(visual, |v, cx| {
+        v.update_standalone_source(valid_v1.as_slice(), 1, cx);
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        view.read_with(visual, |v, _| v.dimensions()),
+        Some((120, 80)),
+        "cache hit on undo must update dimensions synchronously"
+    );
+    let v1_bounds = visual
+        .debug_bounds("svg-preview-content")
+        .expect("v1 cached stage bounds");
+    assert!(
+        v1_bounds.size.width < v3_bounds.size.width,
+        "rendered stage must immediately reflect cached 120x80 layout in the same frame (v1={:?}, v3={:?})",
+        v1_bounds.size,
+        v3_bounds.size
+    );
+
     // Opening a brand-new broken SVG with no prior valid preview shows error card + toolbar + switch-to-source.
     let (broken_view, broken_visual) = cx.add_window_view(move |_window, cx| {
         SvgPreviewView::from_bytes(
@@ -215,9 +254,21 @@ fn large_image_zoom_cap_anchored_vertical_centering_and_windows_select_formattin
     assert_eq!(svg_raster_quality_tier(3.5), 4);
     assert_eq!(svg_raster_quality_tier(6.0), 8);
 
-    // Windows explorer /select argument strips verbatim prefix and normalizes slashes.
+    // Windows explorer /select argument strips verbatim prefix, control chars, and trailing slashes.
     let arg = format_windows_explorer_select_arg(Path::new(r"\\?\C:/Users/My Docs/a,b.png"));
     assert_eq!(arg, r#"/select,"C:\Users\My Docs\a,b.png""#);
+    assert_eq!(
+        format_windows_explorer_select_arg(Path::new("C:/Users/My Docs/folder///")),
+        r#"/select,"C:\Users\My Docs\folder""#
+    );
+    assert_eq!(
+        format_windows_explorer_select_arg(Path::new("C:\\foo\r\n\0\\")),
+        r#"/select,"C:\foo""#
+    );
+    assert_eq!(
+        format_windows_explorer_select_arg(Path::new(r"C:\")),
+        r#"/select,"C:\""#
+    );
     assert_eq!(format_file_size(512), "512 B");
     assert_eq!(format_file_size(2048), "2.0 KB");
 }

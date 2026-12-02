@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::Read as _;
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
@@ -35,14 +35,12 @@ pub(crate) fn local_image_data_uri(source: &str, base_dir: Option<&Path>) -> Opt
     {
         return None;
     }
-    let decoded = percent_decode_utf8(source);
-    let resolved = resolve_local_image_path(decoded.as_ref(), base_dir)
-        .filter(|candidate| candidate.exists())
-        .or_else(|| {
-            (decoded.as_ref() != source)
-                .then(|| resolve_local_image_path(source, base_dir))
-                .flatten()
-        })?;
+    let decoded = percent_decode_utf8(source)?;
+    let resolved = resolve_local_image_path(decoded.as_ref(), base_dir).or_else(|| {
+        (decoded.as_ref() != source)
+            .then(|| resolve_local_image_path(source, base_dir))
+            .flatten()
+    })?;
     let mime = match resolved
         .extension()?
         .to_string_lossy()
@@ -63,12 +61,39 @@ pub(crate) fn local_image_data_uri(source: &str, base_dir: Option<&Path>) -> Opt
 }
 
 fn resolve_local_image_path(source: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
-    let path = Path::new(source);
-    if path.is_absolute() {
-        Some(path.to_path_buf())
-    } else {
-        Some(base_dir?.join(path))
+    let base_dir = base_dir?;
+    if source.is_empty() {
+        return None;
     }
+    let mut parts = Vec::new();
+    for component in Path::new(source).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => parts.push(part),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let canonical_base = fs::canonicalize(base_dir).ok()?;
+    let mut current = base_dir.to_path_buf();
+    for (index, part) in parts.iter().enumerate() {
+        current.push(part);
+        let metadata = fs::symlink_metadata(&current).ok()?;
+        let is_last = index + 1 == parts.len();
+        if is_last {
+            if !is_regular_image_file(&metadata) {
+                return None;
+            }
+        } else if !is_regular_directory(&metadata) {
+            return None;
+        }
+    }
+    let canonical_target = fs::canonicalize(&current).ok()?;
+    canonical_target
+        .starts_with(&canonical_base)
+        .then_some(canonical_target)
 }
 
 fn read_bounded_regular_image(path: &Path) -> Option<Vec<u8>> {
@@ -84,25 +109,38 @@ fn read_bounded_regular_image(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn is_regular_image_file(metadata: &fs::Metadata) -> bool {
-    if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
-        return false;
-    }
+    metadata.file_type().is_file()
+        && !metadata.file_type().is_symlink()
+        && !is_reparse_point(metadata)
+}
+
+fn is_regular_directory(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_dir()
+        && !metadata.file_type().is_symlink()
+        && !is_reparse_point(metadata)
+}
+
+fn is_reparse_point(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
     #[cfg(not(windows))]
     {
-        true
+        let _ = metadata;
+        false
     }
 }
 
-fn percent_decode_utf8(input: &str) -> Cow<'_, str> {
-    if !input.as_bytes().contains(&b'%') {
-        return Cow::Borrowed(input);
-    }
+fn percent_decode_utf8(input: &str) -> Option<Cow<'_, str>> {
     let bytes = input.as_bytes();
+    if bytes.iter().any(|&byte| is_control_byte(byte)) {
+        return None;
+    }
+    if !bytes.contains(&b'%') {
+        return Some(Cow::Borrowed(input));
+    }
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
@@ -113,17 +151,22 @@ fn percent_decode_utf8(input: &str) -> Cow<'_, str> {
                 hex_digit_value(bytes[index + 2]),
             )
         {
-            decoded.push((high << 4) | low);
+            let byte = (high << 4) | low;
+            if is_control_byte(byte) || byte == b'/' || byte == b'\\' {
+                return None;
+            }
+            decoded.push(byte);
             index += 3;
         } else {
             decoded.push(bytes[index]);
             index += 1;
         }
     }
-    match String::from_utf8(decoded) {
-        Ok(value) => Cow::Owned(value),
-        Err(_) => Cow::Borrowed(input),
-    }
+    String::from_utf8(decoded).ok().map(Cow::Owned)
+}
+
+fn is_control_byte(byte: u8) -> bool {
+    byte < 0x20 || byte == 0x7f
 }
 
 fn hex_digit_value(byte: u8) -> Option<u8> {

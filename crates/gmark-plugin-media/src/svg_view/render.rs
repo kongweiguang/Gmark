@@ -262,22 +262,16 @@ impl SvgPreviewView {
             })
             .into_any_element()
     }
-}
-
-impl Render for SvgPreviewView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = current_theme(cx);
-        if let Some(offset) = self.pending_scroll_restore.take() {
-            self.scroll_handle.set_offset(offset);
-        }
-
-        let (viewport_width, viewport_height) = self.resolve_viewport(window);
+    fn display_asset_and_layout(
+        &self,
+        viewport_width: f32,
+        viewport_height: f32,
+    ) -> (Option<Arc<crate::svg_raster::SvgPreviewAsset>>, Option<crate::zoom::MediaStageLayout>) {
         let display_asset = self
             .active_asset
             .as_ref()
             .or(self.last_valid_asset.as_ref())
             .cloned();
-
         let layout = display_asset.as_ref().map(|asset| {
             compute_fit_stage_layout(
                 viewport_width,
@@ -289,10 +283,35 @@ impl Render for SvgPreviewView {
                 self.zoom,
             )
         });
+        (display_asset, layout)
+    }
+}
+
+impl Render for SvgPreviewView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = current_theme(cx);
+        if let Some(offset) = self.pending_scroll_restore.take() {
+            self.scroll_handle.set_offset(offset);
+        }
+
+        let (viewport_width, viewport_height) = self.resolve_viewport(window);
+        let (mut display_asset, mut layout) =
+            self.display_asset_and_layout(viewport_width, viewport_height);
         let desired_tier = layout
             .map(|l| svg_raster_quality_tier(l.actual_scale))
             .unwrap_or(2);
-        self.schedule_raster_if_needed(desired_tier, true, cx);
+        if self.schedule_raster_if_needed(desired_tier, true, cx) {
+            (display_asset, layout) =
+                self.display_asset_and_layout(viewport_width, viewport_height);
+            if let Some(next_tier) = layout
+                .map(|l| svg_raster_quality_tier(l.actual_scale))
+                .filter(|&tier| tier != desired_tier)
+                && self.schedule_raster_if_needed(next_tier, true, cx)
+            {
+                (display_asset, layout) =
+                    self.display_asset_and_layout(viewport_width, viewport_height);
+            }
+        }
 
         let (fit_scale, actual_scale) = if let Some(layout) = layout {
             self.last_fit_scale = layout.fit_scale;

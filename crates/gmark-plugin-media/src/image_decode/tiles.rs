@@ -44,7 +44,7 @@ pub(super) fn load_png_tiles(
     expected_width: u32,
     expected_height: u32,
     tile_budget: &mut TileBudget,
-) -> Result<(Vec<ImagePreviewTileRow>, bool)> {
+) -> Result<(Vec<ImagePreviewTileRow>, bool, u32, u32)> {
     let file =
         File::open(path).with_context(|| format!("failed to open PNG '{}'", path.display()))?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
@@ -54,15 +54,7 @@ pub(super) fn load_png_tiles(
         .with_context(|| format!("failed to read PNG '{}'", path.display()))?;
     if reader.info().interlaced {
         validate_image_preview_dimensions(expected_width, expected_height)?;
-        let (rows, has_transparency, width, height) =
-            load_generic_tiles(path, expected_width, expected_height, 0, tile_budget)?;
-        if (width, height) != (expected_width, expected_height) {
-            bail!(
-                "image dimensions changed while opening '{}'",
-                path.display()
-            );
-        }
-        return Ok((rows, has_transparency));
+        return load_generic_tiles(path, expected_width, expected_height, 0, tile_budget);
     }
     let width = reader.info().width;
     let height = reader.info().height;
@@ -122,7 +114,7 @@ pub(super) fn load_png_tiles(
             path.display()
         );
     }
-    Ok((rows, has_transparency))
+    Ok((rows, has_transparency, width, height))
 }
 
 pub(super) fn load_generic_tiles(

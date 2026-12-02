@@ -32,6 +32,24 @@ impl SvgPreviewView {
         self.cache.get_or_rasterize(key, &bytes)
     }
 
+    fn current_source_revision(&self) -> std::result::Result<u64, String> {
+        if let Some((handle, _)) = self.backing.shared_handle() {
+            let controller = handle
+                .lock()
+                .map_err(|error| format!("SVG document lock failed: {error}"))?;
+            return Ok(controller.session().store.revision().0);
+        }
+        match &self.backing {
+            SvgSourceBacking::Standalone { bytes, revision } => match bytes {
+                Ok(_) => Ok(*revision),
+                Err(error) => Err(error.clone()),
+            },
+            SvgSourceBacking::SharedLease { .. } | SvgSourceBacking::BorrowedHandle { .. } => {
+                unreachable!("handled by shared_handle branch")
+            }
+        }
+    }
+
     pub(super) fn read_current_source(&self) -> std::result::Result<(u64, Arc<[u8]>), String> {
         if let Some((handle, _)) = self.backing.shared_handle() {
             let controller = handle
@@ -68,21 +86,24 @@ impl SvgPreviewView {
 
     /// Ensures the active SVG `(path, revision, quality_tier)` is either served immediately from
     /// cache or scheduled on a background worker thread (with 120ms debounce for updates).
+    ///
+    /// Returns `true` when a synchronous cache hit updated `active_asset` / `last_error` in place
+    /// so `render()` can re-read the display asset and layout in the same frame.
     pub(super) fn schedule_raster_if_needed(
         &mut self,
         desired_tier: u8,
         debounce: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let desired_tier = desired_tier.max(1);
-        let (revision, bytes) = match self.read_current_source() {
-            Ok(source) => source,
+        let revision = match self.current_source_revision() {
+            Ok(revision) => revision,
             Err(error) => {
                 if self.last_error.as_deref() != Some(error.as_str()) {
                     self.last_error = Some(error);
                     cx.notify();
                 }
-                return;
+                return false;
             }
         };
         let cache_key = SvgRasterCacheKey {
@@ -92,17 +113,47 @@ impl SvgPreviewView {
         let full_key = (cache_key.clone(), desired_tier);
         if self.active_render_key.as_ref() == Some(&full_key) {
             self.cache.record_hit();
-            return;
+            return false;
         }
         if let Some(cached) = self.cache.get_cached(&cache_key, desired_tier) {
             self.raster_generation = self.raster_generation.saturating_add(1);
             self.raster_task = None;
             self.pending_render_key = None;
             self.apply_raster_outcome(cache_key, desired_tier, cached);
-            return;
+            return true;
         }
         if self.pending_render_key.as_ref() == Some(&full_key) {
-            return;
+            return false;
+        }
+
+        let (revision, bytes) = match self.read_current_source() {
+            Ok(source) => source,
+            Err(error) => {
+                if self.last_error.as_deref() != Some(error.as_str()) {
+                    self.last_error = Some(error);
+                    cx.notify();
+                }
+                return false;
+            }
+        };
+        let cache_key = SvgRasterCacheKey {
+            path: self.path.clone(),
+            revision,
+        };
+        let full_key = (cache_key.clone(), desired_tier);
+        if self.active_render_key.as_ref() == Some(&full_key) {
+            self.cache.record_hit();
+            return false;
+        }
+        if let Some(cached) = self.cache.get_cached(&cache_key, desired_tier) {
+            self.raster_generation = self.raster_generation.saturating_add(1);
+            self.raster_task = None;
+            self.pending_render_key = None;
+            self.apply_raster_outcome(cache_key, desired_tier, cached);
+            return true;
+        }
+        if self.pending_render_key.as_ref() == Some(&full_key) {
+            return false;
         }
 
         self.raster_generation = self.raster_generation.saturating_add(1);
@@ -130,6 +181,7 @@ impl SvgPreviewView {
                 view.finish_async_raster(generation, cache_key, desired_tier, outcome, cx);
             });
         }));
+        false
     }
 
     fn finish_async_raster(

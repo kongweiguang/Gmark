@@ -113,11 +113,23 @@ pub fn normalize_windows_shell_path(path: &Path) -> String {
 }
 
 /// Formats the Windows `explorer.exe` `/select,"<path>"` raw argument string safely
-/// for paths containing spaces, commas, forward slashes, or verbatim `\\?\` prefixes.
+/// for paths containing spaces, commas, forward slashes, control chars, trailing slashes,
+/// or verbatim `\\?\` prefixes.
 #[must_use]
 pub fn format_windows_explorer_select_arg(path: &Path) -> String {
-    let normalized = normalize_windows_shell_path(path).replace('"', "");
+    let mut normalized: String = normalize_windows_shell_path(path)
+        .chars()
+        .filter(|&ch| ch != '"' && ch != '\r' && ch != '\n' && ch != '\0')
+        .collect();
+    while normalized.ends_with('\\') && !is_windows_drive_root(&normalized) {
+        normalized.pop();
+    }
     format!("/select,\"{normalized}\"")
+}
+
+fn is_windows_drive_root(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\'
 }
 
 /// Payload emitted when an `SvgPreviewView` requests switching to its source editor.
