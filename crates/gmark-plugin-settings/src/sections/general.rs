@@ -92,13 +92,16 @@ pub(crate) fn render(
             );
         }
         if let Some(import_cb) = view.hooks.import_language.clone() {
+            let weak_view = cx.entity().downgrade();
             lang_controls = lang_controls.child(
                 Button::new("settings-import-language")
+                    .debug_selector("settings-import-language")
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Compact)
+                    .icon("icon/ui/plus.svg")
                     .label(i18n.text("btn_import_language"))
                     .on_click(move |_, window, cx| {
-                        import_cb(window, cx);
+                        import_cb(weak_view.clone(), window, cx);
                     }),
             );
         }

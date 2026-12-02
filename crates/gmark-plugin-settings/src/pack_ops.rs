@@ -3,20 +3,58 @@
 //! 设置页的主题/样式包导入导出与热重载辅助方法（从 `state.rs` 拆出以保持单文件精简）。
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use gmark_config::{ThemeAppearance, ThemePalette};
+use gmark_config::{AppDirs, ThemeAppearance, ThemePalette};
+use gmark_i18n::{DEFAULT_LANGUAGE_ID, I18nCatalog};
 use gmark_plugin_sdk::NoticeLevel;
-use gmark_ui::theme::{
-    MarkdownStyleSummary, ThemeManager, ThemePackAppearance, ThemeSummary,
-    sync_current_gpui_kit_theme,
+use gmark_ui::{
+    i18n::I18nManager,
+    theme::{
+        MarkdownStyleSummary, ThemeManager, ThemePackAppearance, ThemeSummary,
+        sync_current_gpui_kit_theme,
+    },
 };
 use gpui::{App, BorrowAppContext as _, Context, SharedString};
 
-use crate::i18n::SettingsI18n;
+use crate::i18n::{SettingsI18n, cache_custom_language_bundle};
 use crate::model::{ThemePreviewSwatch, resolve_theme_swatch};
 use crate::state::SettingsView;
+
+/// `ThemeManager` 可用主题目录与诊断集合的轻量签名，用于过滤无关的全局主题更新，
+/// 防止仅修改字号/字体族/普通开关时触发同步全量磁盘扫描 `themes_dir`。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ThemeCatalogSignature {
+    themes: Vec<(String, String, bool, bool)>,
+    diagnostics: Vec<(PathBuf, String)>,
+}
+
+/// 从运行态 `ThemeManager` 采样当前主题清单与诊断签名（纯内存 O(N)，零磁盘 I/O）。
+#[must_use]
+pub(crate) fn capture_theme_catalog_signature(cx: &App) -> ThemeCatalogSignature {
+    cx.try_global::<ThemeManager>()
+        .map(|manager| ThemeCatalogSignature {
+            themes: manager
+                .available_themes()
+                .into_iter()
+                .map(|summary| {
+                    (
+                        summary.id,
+                        summary.name,
+                        matches!(summary.appearance, ThemePackAppearance::Dark),
+                        summary.is_builtin,
+                    )
+                })
+                .collect(),
+            diagnostics: manager
+                .theme_diagnostics()
+                .iter()
+                .map(|diag| (diag.path.clone(), diag.message.clone()))
+                .collect(),
+        })
+        .unwrap_or_default()
+}
 
 impl SettingsView {
     /// 选择任意主题（内置调色板或外置主题包 ID）并立即刷新全窗与自动落盘。
@@ -52,8 +90,54 @@ impl SettingsView {
         );
     }
 
+    /// 切换界面语言 ID 并同步写入 `SettingsView` 偏好快照、即时刷新运行态与自动落盘。
+    pub fn select_language_id(&mut self, language_id: impl Into<String>, cx: &mut Context<Self>) {
+        let language_id = language_id.into();
+        self.mutate_preferences(
+            |prefs| {
+                prefs.default_language_id = language_id;
+            },
+            cx,
+        );
+    }
+
+    /// 编程式导入语言包并经 `SettingsView` 同步选中，防止后续修改其他设置时回滚语言。
+    pub fn import_language_from_path(
+        &mut self,
+        src: &Path,
+        cx: &mut Context<Self>,
+    ) -> Result<String> {
+        let dirs = AppDirs::from_system().context("failed to resolve app directories")?;
+        self.import_language_from_path_with_dirs(src, &dirs, cx)
+    }
+
+    /// 使用显式 [`AppDirs`] 导入语言包并同步更新 `SettingsView.preferences`（供宿主与隔离测试共用）。
+    pub fn import_language_from_path_with_dirs(
+        &mut self,
+        src: &Path,
+        dirs: &AppDirs,
+        cx: &mut Context<Self>,
+    ) -> Result<String> {
+        let imported_id = cx
+            .update_global::<I18nManager, _>(|manager, _cx| {
+                manager.import_language_config_with_dirs(src, dirs)
+            })
+            .context("failed to import language config")?;
+
+        let mut catalog = I18nCatalog::new_with_language_id(DEFAULT_LANGUAGE_ID);
+        let _ = catalog.load_language_directory(dirs.languages_dir());
+        if catalog.set_language_by_id(&imported_id) || catalog.current_language_id() == imported_id
+        {
+            cache_custom_language_bundle(imported_id.clone(), catalog.strings_arc());
+        }
+
+        self.select_language_id(imported_id.clone(), cx);
+        Ok(imported_id)
+    }
+
     /// 响应外部 `ThemeManager` 变更（如用户目录 `file_watch` 热重载），刷新主题色板预览缓存。
     pub fn sync_swatch_registry_from_disk(&mut self) {
+        self.swatch_disk_sync_count = self.swatch_disk_sync_count.saturating_add(1);
         self.swatch_registry
             .reload_from_dir(self.hooks.themes_dir.as_deref());
     }
@@ -96,6 +180,7 @@ impl SettingsView {
             .context("failed to import theme file")?;
         self.hooks.themes_dir = Some(dest_dir.to_path_buf());
         self.swatch_registry.reload_from_dir(Some(dest_dir));
+        self.last_theme_catalog_signature = capture_theme_catalog_signature(cx);
         self.select_theme_id(&summary, cx);
         sync_current_gpui_kit_theme(cx);
         Ok(summary)

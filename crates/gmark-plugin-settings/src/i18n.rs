@@ -5,9 +5,14 @@
 //! 统一通过 `gmark-i18n` 的 `settings_tab` 分组和 `I18nManager` 的 `I18nStrings` 解析文案，
 //! 确保切换语言后设置页所有分区、标签与提示立即可同步刷新且零硬编码混杂。
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use gmark_i18n::{DEFAULT_LANGUAGE_ID, I18nCatalog, TranslationBundle};
+use gmark_config::AppDirs;
+use gmark_i18n::{
+    BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, DEFAULT_LANGUAGE_ID, I18nCatalog,
+    TranslationBundle,
+};
 use gmark_ui::{
     actions::{ShortcutCategory, ShortcutCommand},
     i18n::{I18nManager, I18nStrings},
@@ -23,22 +28,17 @@ pub(crate) struct SettingsI18n {
 
 impl SettingsI18n {
     /// 从 GPUI 全局 `I18nManager` 解析当前激活语言的设置页文案束；缺省回退至内置英文。
+    ///
+    /// 内置语言（`en-US` / `zh-CN`）经进程级 `OnceLock` 缓存实现 O(1) `Arc` 复用，
+    /// 自定义导入语言包经缓存命中或按需从语言包目录加载，避免每帧重建 `I18nCatalog`。
     #[must_use]
     pub(crate) fn current(cx: &App) -> Self {
         let (language_id, ui) = cx
             .try_global::<I18nManager>()
             .map(|manager| (manager.current_language_id().to_owned(), manager.strings_arc()))
-            .unwrap_or_else(|| {
-                (
-                    DEFAULT_LANGUAGE_ID.to_owned(),
-                    Arc::new(I18nStrings::en_us()),
-                )
-            });
-        let catalog = I18nCatalog::new_with_language_id(&language_id);
-        Self {
-            bundle: catalog.strings_arc(),
-            ui,
-        }
+            .unwrap_or_else(|| (DEFAULT_LANGUAGE_ID.to_owned(), default_en_us_ui()));
+        let bundle = resolve_cached_bundle(&language_id);
+        Self { bundle, ui }
     }
 
     /// 读取 `settings_tab.<key>` 分组内的本地化文案。
@@ -51,6 +51,73 @@ impl SettingsI18n {
     #[must_use]
     pub(crate) fn ui(&self) -> &I18nStrings {
         &self.ui
+    }
+}
+
+/// 将刚刚导入或热加载的自定义语言包文案束写入缓存，使设置页次帧即可呈现自定义翻译。
+pub(crate) fn cache_custom_language_bundle(language_id: String, bundle: Arc<TranslationBundle>) {
+    if let Ok(mut guard) = custom_bundle_cache().lock() {
+        guard.insert(language_id, bundle);
+    }
+}
+
+fn default_en_us_ui() -> Arc<I18nStrings> {
+    static EN_UI: OnceLock<Arc<I18nStrings>> = OnceLock::new();
+    Arc::clone(EN_UI.get_or_init(|| Arc::new(I18nStrings::en_us())))
+}
+
+fn builtin_bundle(language_id: &str) -> Option<Arc<TranslationBundle>> {
+    static EN_BUNDLE: OnceLock<Arc<TranslationBundle>> = OnceLock::new();
+    static ZH_BUNDLE: OnceLock<Arc<TranslationBundle>> = OnceLock::new();
+    match language_id {
+        BUILTIN_LANGUAGE_EN_US_ID => Some(Arc::clone(EN_BUNDLE.get_or_init(|| {
+            I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_arc()
+        }))),
+        BUILTIN_LANGUAGE_ZH_CN_ID => Some(Arc::clone(ZH_BUNDLE.get_or_init(|| {
+            I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_arc()
+        }))),
+        _ => None,
+    }
+}
+
+fn custom_bundle_cache() -> &'static Mutex<HashMap<String, Arc<TranslationBundle>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<TranslationBundle>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn resolve_cached_bundle(language_id: &str) -> Arc<TranslationBundle> {
+    if let Some(bundle) = builtin_bundle(language_id) {
+        return bundle;
+    }
+    if let Ok(guard) = custom_bundle_cache().lock()
+        && let Some(cached) = guard.get(language_id)
+    {
+        return Arc::clone(cached);
+    }
+    let resolved = load_custom_bundle_from_system_dir(language_id).unwrap_or_else(|| {
+        let fallback_id = if language_id.to_ascii_lowercase().starts_with("zh") {
+            BUILTIN_LANGUAGE_ZH_CN_ID
+        } else {
+            BUILTIN_LANGUAGE_EN_US_ID
+        };
+        builtin_bundle(fallback_id).unwrap_or_else(|| {
+            I18nCatalog::new_with_language_id(DEFAULT_LANGUAGE_ID).strings_arc()
+        })
+    });
+    if let Ok(mut guard) = custom_bundle_cache().lock() {
+        guard.insert(language_id.to_owned(), Arc::clone(&resolved));
+    }
+    resolved
+}
+
+fn load_custom_bundle_from_system_dir(language_id: &str) -> Option<Arc<TranslationBundle>> {
+    let dirs = AppDirs::from_system().ok()?;
+    let mut catalog = I18nCatalog::new_with_language_id(DEFAULT_LANGUAGE_ID);
+    let _ = catalog.load_language_directory(dirs.languages_dir());
+    if catalog.set_language_by_id(language_id) || catalog.current_language_id() == language_id {
+        Some(catalog.strings_arc())
+    } else {
+        None
     }
 }
 

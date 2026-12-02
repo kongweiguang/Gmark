@@ -174,13 +174,18 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
             manager.set_language_by_id(&preferences.default_language_id)
         });
     }
-    if cx.try_global::<VisualPreferencesManager>().is_some() {
+    let visual_changed = if cx.try_global::<VisualPreferencesManager>().is_some() {
         cx.update_global::<VisualPreferencesManager, _>(|manager, _cx| {
-            let _ = manager.set_preferences(preferences.visual_accessibility);
-        });
-    }
-    if cx.try_global::<ThemeManager>().is_some() {
-        let platform_appearance = cx.window_appearance();
+            manager.set_preferences(preferences.visual_accessibility)
+        })
+    } else {
+        false
+    };
+    let platform_appearance = cx.window_appearance();
+    let theme_needs_update = cx.try_global::<ThemeManager>().is_some_and(|manager| {
+        gmark_plugin_settings::theme_manager_needs_update(manager, preferences, platform_appearance)
+    });
+    if theme_needs_update {
         cx.update_global::<ThemeManager, _>(|manager, _cx| {
             if let Some(custom_id) = preferences.custom_theme_id.as_deref() {
                 if manager
@@ -207,6 +212,8 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
             );
             manager.set_editor_content_width(preferences.editor_content_width);
         });
+    }
+    if (theme_needs_update || visual_changed) && cx.try_global::<ThemeManager>().is_some() {
         sync_current_gpui_kit_theme(cx);
     }
 

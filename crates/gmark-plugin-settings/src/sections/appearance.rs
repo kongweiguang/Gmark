@@ -35,6 +35,7 @@ pub(crate) fn render_page_actions(
                 .debug_selector("settings-import-theme")
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Compact)
+                .icon("icon/ui/plus.svg")
                 .label(i18n.text("btn_import_theme"))
                 .on_click(move |_, window, cx| import_cb(weak_view.clone(), window, cx)),
         );
@@ -45,6 +46,7 @@ pub(crate) fn render_page_actions(
                 .debug_selector("settings-export-theme")
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Compact)
+                .icon("icon/ui/file-output.svg")
                 .label(i18n.text("btn_export_theme"))
                 .on_click(move |_, window, cx| export_cb(window, cx)),
         );

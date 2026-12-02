@@ -130,10 +130,17 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
     },
     SearchIndexSpec {
         section: SettingsSection::Editor,
-        item_id: "editor.folding_format",
+        item_id: "editor.code_folding",
         label_key: "label_code_folding",
+        desc_key: "desc_code_folding",
+        keywords: "fold folding code collapse 折叠 代码 标题 区块",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.format_on_save",
+        label_key: "label_format_on_save",
         desc_key: "desc_format_on_save",
-        keywords: "fold folding format save 折叠 格式化 保存",
+        keywords: "format save json jsonl 格式化 保存",
     },
     // 5. Markdown
     SearchIndexSpec {

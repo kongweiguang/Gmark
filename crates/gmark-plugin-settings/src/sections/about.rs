@@ -2,6 +2,8 @@
 
 //! 10. 关于与更新（About & Updates）分区：版本信息、检查更新、崩溃日志目录与带内联二次确认的恢复默认。
 
+use std::sync::{Arc, OnceLock};
+
 use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
     controls::{Button, ButtonSize, ButtonVariant},
@@ -13,6 +15,17 @@ use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
 use crate::ui::{settings_block, settings_row};
+
+/// 进程级缓存高清 GMark PNG 应用图标，避免 GPUI 单色 `svg().text_color(...)` 将多色 Logo 渲染为纯色方块。
+fn app_logo_image() -> Arc<Image> {
+    static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
+    Arc::clone(LOGO.get_or_init(|| {
+        Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../../../../assets/icon/gmark-icon-256.png").to_vec(),
+        ))
+    }))
+}
 
 /// 渲染「关于与更新」设置分区。
 pub(crate) fn render(
@@ -86,11 +99,18 @@ pub(crate) fn render(
                     .items_center()
                     .gap(px(12.0))
                     .child(
-                        svg()
-                            .path("icon/gmark-icon.svg")
-                            .size(px(32.0))
+                        div()
+                            .id("settings-about-app-logo")
+                            .debug_selector(|| "settings-about-app-logo".to_owned())
+                            .size(px(36.0))
+                            .rounded(px(8.0))
+                            .overflow_hidden()
                             .flex_shrink_0()
-                            .text_color(wb.accent),
+                            .child(
+                                img(app_logo_image())
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain),
+                            ),
                     )
                     .child(
                         div()

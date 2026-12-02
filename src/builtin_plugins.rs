@@ -17,6 +17,7 @@ use gmark_plugin_markdown::{
     MarkdownOpenOptions, MarkdownPluginFactory, WorkspaceMarkdownProvider,
 };
 use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory};
+use gmark_plugin_settings::SettingsPluginMetadata;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
 use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory};
 use gmark_workbench::{
@@ -47,6 +48,27 @@ pub(crate) struct BuiltinPluginOptions {
 #[must_use]
 pub(crate) fn builtin_plugin_registry() -> DocumentPluginRegistry {
     DocumentPluginRegistry::builtin_default()
+}
+
+/// 组装设置页「插件」分区展示的全部内置插件目录（四大文档插件 + 单实例设置中心插件）。
+///
+/// 保持英文规范基线字段供底层标识/回退使用，界面展示与检索由 `gmark-plugin-settings`
+/// 依据当前 `SettingsI18n` 语言动态本地化，切换语言无需重开设置页。
+#[must_use]
+pub(crate) fn builtin_settings_plugins(
+    registry: &DocumentPluginRegistry,
+) -> Vec<SettingsPluginMetadata> {
+    let mut plugins = SettingsPluginMetadata::from_registry(registry);
+    plugins.push(SettingsPluginMetadata {
+        id: gpui::SharedString::from("gmark.settings"),
+        display_name: gpui::SharedString::from("Settings Center"),
+        version: gpui::SharedString::from("1.0.0"),
+        description: gpui::SharedString::from(
+            "Built-in singleton workbench settings tab with live apply and auto save.",
+        ),
+        formats: vec![gpui::SharedString::from("Settings")],
+    });
+    plugins
 }
 
 /// 校验工厂注册表覆盖 `DocumentPluginRegistry` 中全部已声明格式且无重复插件身份。

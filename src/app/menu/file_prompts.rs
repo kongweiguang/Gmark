@@ -107,18 +107,25 @@ pub(super) fn prompt_and_open_files_with_error_window(
     .detach();
 }
 
-pub(crate) fn prompt_and_import_language_config_public(cx: &mut App) {
-    prompt_and_import_language_config(cx);
+/// 从设置页或其他宿主入口触发语言包导入；传入已打开的 `SettingsView` 弱引用时
+/// 优先经设置视图同步更新内存快照并落盘，避免后续编辑将刚导入的语言静默回滚。
+pub(crate) fn prompt_and_import_language_config_public(
+    weak_view: Option<WeakEntity<gmark_plugin_settings::SettingsView>>,
+    cx: &mut App,
+) {
+    let error_window = cx.active_window();
+    prompt_and_import_language_config_with_error_window(cx, error_window, weak_view);
 }
 
 pub(super) fn prompt_and_import_language_config(cx: &mut App) {
     let error_window = cx.active_window();
-    prompt_and_import_language_config_with_error_window(cx, error_window);
+    prompt_and_import_language_config_with_error_window(cx, error_window, None);
 }
 
 pub(super) fn prompt_and_import_language_config_with_error_window(
     cx: &mut App,
     error_window: Option<AnyWindowHandle>,
+    weak_view: Option<WeakEntity<gmark_plugin_settings::SettingsView>>,
 ) {
     let prompt_title = cx
         .global::<I18nManager>()
@@ -138,7 +145,13 @@ pub(super) fn prompt_and_import_language_config_with_error_window(
                 return;
             };
             cx.update(move |cx| {
-                let result = import_language_config_and_select(cx, &path);
+                let result = if let Some(view) = weak_view.as_ref().and_then(WeakEntity::upgrade) {
+                    view.update(cx, |settings, cx| {
+                        settings.import_language_from_path(&path, cx)
+                    })
+                } else {
+                    import_language_config_and_select(cx, &path)
+                };
                 match result {
                     Ok(_) => {
                         install_menus(cx);

@@ -85,12 +85,7 @@ pub(crate) fn render(
             Some("icon/ui/preview.svg"),
             img_label,
             Some(img_desc.into()),
-            settings_readonly_badge(
-                Some("icon/ui/preview.svg"),
-                i18n.text("badge_fixed_preview"),
-                theme,
-                visual_prefs,
-            ),
+            settings_readonly_badge(i18n.text("badge_fixed_preview"), theme),
             theme,
         ));
     }
@@ -108,12 +103,7 @@ pub(crate) fn render(
             Some("icon/ui/file.svg"),
             txt_label,
             Some(txt_desc.into()),
-            settings_readonly_badge(
-                Some("icon/ui/source.svg"),
-                i18n.text("badge_fixed_source"),
-                theme,
-                visual_prefs,
-            ),
+            settings_readonly_badge(i18n.text("badge_fixed_source"), theme),
             theme,
         ));
     }
@@ -181,12 +171,7 @@ pub(crate) fn render(
             Some("icon/ui/sliders.svg"),
             strat_label,
             Some(strat_desc.into()),
-            settings_readonly_badge(
-                Some("icon/ui/source.svg"),
-                i18n.text("badge_tiered_paged"),
-                theme,
-                visual_prefs,
-            ),
+            settings_readonly_badge(i18n.text("badge_tiered_paged"), theme),
             theme,
         ));
     }
