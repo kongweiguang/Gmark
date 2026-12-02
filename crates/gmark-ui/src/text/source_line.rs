@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Pixels, SharedString, Window,
-    WrappedLine, px,
+    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Pixels, SharedString, Subscription,
+    Window, WrappedLine, px,
 };
 
 use super::ime::{ImeCompositionState, clamp_ime_range};
@@ -59,6 +59,7 @@ pub struct SourceLine {
     pub(super) is_selecting: bool,
     pub(super) drag_anchor: Option<usize>,
     pub(super) multi_click_drag: Option<MultiClickDragState>,
+    pub(super) blur_subscription: Option<(FocusHandle, Subscription)>,
 }
 
 impl EventEmitter<SourceLineEvent> for SourceLine {}
@@ -111,6 +112,7 @@ impl SourceLine {
             is_selecting: false,
             drag_anchor: None,
             multi_click_drag: None,
+            blur_subscription: None,
         }
     }
 

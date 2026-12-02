@@ -103,7 +103,7 @@ impl Element for SourceLineElement {
         let text_color = style.color;
         let scale_bits = f32::from(window.rem_size()).to_bits();
         let marked_range = input.ime.marked_range();
-        let underline_thickness = px(theme.dimensions.underline_thickness);
+        let preedit_accent = theme.colors.workbench.accent;
         let hard_line_count = display_text.split('\n').count().max(1);
         let gutter_width = if show_line_numbers {
             source_line_number_gutter_width(hard_line_count, font_size)
@@ -195,7 +195,7 @@ impl Element for SourceLineElement {
                     display_text.as_ref(),
                     &base_run,
                     marked_range.as_ref(),
-                    underline_thickness,
+                    preedit_accent,
                 );
                 let previous = marked_range.is_none().then(|| {
                     previous_measurements.iter().find(|entry| {

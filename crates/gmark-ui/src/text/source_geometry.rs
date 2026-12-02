@@ -112,6 +112,26 @@ pub(crate) fn aligned_line_left(
     }
 }
 
+/// Returns the aligned left origin X for one visual row inside `line`.
+#[must_use]
+pub(crate) fn wrapped_row_origin_x(
+    line: &WrappedLine,
+    bounds: Bounds<Pixels>,
+    align: TextAlign,
+    row_start: usize,
+    row_end: usize,
+) -> Pixels {
+    let row_width =
+        line.unwrapped_layout.x_for_index(row_end) - line.unwrapped_layout.x_for_index(row_start);
+    let slack = (line.width() - row_width).max(px(0.0));
+    let line_left = aligned_line_left(line, bounds, align);
+    match align {
+        TextAlign::Left => line_left,
+        TextAlign::Center => line_left + slack / 2.0,
+        TextAlign::Right => line_left + slack,
+    }
+}
+
 /// Computes the visual `(x, y)` coordinates of `offset` within one `WrappedLine`.
 #[must_use]
 pub(crate) fn position_for_offset(
@@ -148,9 +168,29 @@ pub(crate) fn cursor_bounds_for_offset(
     let ranges = hard_line_ranges(text);
     let (line_idx, offset_in_line) = line_index_for_offset(&ranges, offset);
     let layout = lines.get(line_idx)?;
-    let origin_x = aligned_line_left(layout, bounds, align);
-    let cursor_pos = position_for_offset(layout, offset_in_line, line_height, true)?;
     let line_top = bounds.top() + wrapped_line_top(lines, line_height, line_idx);
+    let offsets = wrapped_row_offsets(layout);
+    let clamped = offset_in_line.min(layout.len());
+    for row_idx in 0..offsets.len().saturating_sub(1) {
+        let row_start = offsets[row_idx];
+        let row_end = offsets[row_idx + 1];
+        let is_last_row = row_idx + 1 == offsets.len() - 1;
+        let is_start_of_wrapped_row = row_idx > 0 && clamped == row_start;
+        if is_start_of_wrapped_row
+            || (clamped >= row_start && clamped < row_end)
+            || (is_last_row && clamped == row_end)
+        {
+            let row_start_x = layout.unwrapped_layout.x_for_index(row_start);
+            let x = layout.unwrapped_layout.x_for_index(clamped) - row_start_x;
+            let origin_x = wrapped_row_origin_x(layout, bounds, align, row_start, row_end);
+            return Some(Bounds::new(
+                point(origin_x + x, line_top + line_height * row_idx as f32),
+                size(cursor_width, line_height),
+            ));
+        }
+    }
+    let origin_x = aligned_line_left(layout, bounds, align);
+    let cursor_pos = position_for_offset(layout, clamped, line_height, true)?;
     Some(Bounds::new(
         point(origin_x + cursor_pos.x, line_top + cursor_pos.y),
         size(cursor_width, line_height),
@@ -191,7 +231,7 @@ pub(crate) fn range_segment_bounds(
                     continue;
                 }
                 let row_start_x = line.unwrapped_layout.x_for_index(row_start);
-                let origin_x = aligned_line_left(line, bounds, align);
+                let origin_x = wrapped_row_origin_x(line, bounds, align, row_start, row_end);
                 let left = origin_x + (line.unwrapped_layout.x_for_index(seg_start) - row_start_x);
                 let right = origin_x + (line.unwrapped_layout.x_for_index(seg_end) - row_start_x);
                 let row_top = top + line_height * row_idx as f32;
@@ -206,7 +246,8 @@ pub(crate) fn range_segment_bounds(
     segments
 }
 
-/// Computes the union bounding box of a UTF-8 range (or caret box if empty) for IME candidate placement.
+/// Computes the single visual-row bounding box anchored at the range focus/end (or caret box if empty)
+/// for IME candidate placement without jumping back to column 0 across soft wraps.
 #[must_use]
 pub(crate) fn range_bounds(
     lines: &[WrappedLine],
@@ -223,25 +264,12 @@ pub(crate) fn range_bounds(
             bounds,
             line_height,
             text,
-            range.start,
+            range.end,
             align,
             px(1.0),
         );
     }
-    let mut union = segments[0];
-    for segment in segments.iter().skip(1) {
-        union = Bounds::from_corners(
-            point(
-                union.left().min(segment.left()),
-                union.top().min(segment.top()),
-            ),
-            point(
-                union.right().max(segment.right()),
-                union.bottom().max(segment.bottom()),
-            ),
-        );
-    }
-    Some(union)
+    segments.last().copied()
 }
 
 /// Computes total bounding size of shaped hard lines plus any leading line-number gutter.

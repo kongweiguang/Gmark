@@ -343,11 +343,29 @@ impl SourceLine {
         let base = ranges.get(line_idx).map_or(0, |r| r.start);
         clamp_ime_range(self.text.as_ref(), (base + local)..(base + local)).start
     }
+    fn ensure_blur_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.effective_focus_handle().clone();
+        if self
+            .blur_subscription
+            .as_ref()
+            .is_some_and(|(registered, _)| registered == &handle)
+        {
+            return;
+        }
+        let subscription = cx.on_blur(&handle, window, |this, window, cx| {
+            if this.ime.has_active_ime_composition() {
+                let _ = this.finish_ime_composition(window, cx);
+            }
+            this.clear_pointer_drag_state();
+        });
+        self.blur_subscription = Some((handle, subscription));
+    }
 }
 
 impl Render for SourceLine {
     /// Renders the monospace source-line surface with keyboard actions, pointer selection, and host focus bridging.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_blur_subscription(window, cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let mut root = div()
             .id(("gmark-source-line", cx.entity().entity_id()))
