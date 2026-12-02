@@ -18,25 +18,28 @@ mod math;
 mod options;
 mod resources;
 mod theme;
+mod toc;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use chromium::{
-    chromium_pdf_params, file_url_from_path, png_screenshot_params, render_pdf,
-    render_pdf_cancellable, render_png, render_png_cancellable,
+    chromium_pdf_params, file_url_from_path, normalize_export_base_dir, png_screenshot_params,
+    render_pdf, render_pdf_cancellable, render_pdf_cancellable_with_options, render_png,
+    render_png_cancellable, render_png_cancellable_with_options,
 };
 pub use clipboard::{ClipboardFragment, ClipboardSelection, export_clipboard_fragment};
 pub use html::{
     contains_tibetan_text, render_chromium_pdf_html_with_base_dir,
-    render_chromium_pdf_html_with_options, render_html, render_html_fragment_with_base_dir,
-    render_html_fragment_with_options, render_html_with_base_dir, render_html_with_options,
+    render_chromium_pdf_html_with_locale, render_chromium_pdf_html_with_options, render_html,
+    render_html_fragment_with_base_dir, render_html_fragment_with_options,
+    render_html_with_base_dir, render_html_with_locale, render_html_with_options,
 };
-pub use options::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
+pub use options::{ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions};
 pub use resources::{
     PreparedHtmlResources, copy_export_asset_cancellable, count_local_export_resources,
-    count_local_resource_cards, prepare_html_resources, prepare_html_resources_with_options,
-    prepare_html_resources_with_progress,
+    count_local_resource_cards, prepare_html_resources, prepare_html_resources_with_locale,
+    prepare_html_resources_with_options, prepare_html_resources_with_progress,
 };
 pub use theme::{
     ExportColor, ExportColorScheme, ExportFontWeight, ExportTheme, ExportThemeColors,

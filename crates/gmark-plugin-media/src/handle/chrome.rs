@@ -10,6 +10,7 @@ use gpui::{App, SharedString};
 
 use super::MediaPaneItemKind;
 use crate::i18n::MediaStrings;
+use crate::media_controls::format_file_size;
 use crate::svg_document::SvgViewMode;
 
 /// Builds the declarative, locale-aware status bar contribution for any media pane item.
@@ -31,6 +32,13 @@ pub(super) fn build_status_bar_contribution(
                     id: "media-dimensions".into(),
                     label: format!("{w}×{h}").into(),
                     tooltip: Some(strings.image_dimensions_tooltip()),
+                });
+            }
+            if let Some(bytes) = v.file_len() {
+                custom_segments.push(StatusBarSegment {
+                    id: "media-file-size".into(),
+                    label: format_file_size(bytes).into(),
+                    tooltip: Some(strings.file_size_tooltip()),
                 });
             }
             if v.is_deleted_from_disk() {
@@ -88,18 +96,23 @@ pub(super) fn build_status_bar_contribution(
                 custom_segments.push(deleted_status_segment(&strings));
             }
             match mode {
-                SvgViewMode::Preview => StatusBarContribution {
-                    mode_label: Some(strings.svg_mode_label()),
-                    language_label: Some("SVG".into()),
-                    read_only: doc.source_view().read(cx).shared_document_id().is_none(),
-                    custom_segments,
-                    ..StatusBarContribution::default()
-                },
+                SvgViewMode::Preview => {
+                    let source_contrib = doc.source_view().read(cx).status_bar_contribution();
+                    StatusBarContribution {
+                        mode_label: Some(strings.svg_mode_label()),
+                        language_label: Some("SVG".into()),
+                        encoding_label: source_contrib.encoding_label,
+                        line_ending_label: source_contrib.line_ending_label,
+                        read_only: doc.source_view().read(cx).shared_document_id().is_none(),
+                        custom_segments,
+                        ..StatusBarContribution::default()
+                    }
+                }
                 SvgViewMode::Source | SvgViewMode::Split => {
                     let mut contrib = doc.source_view().read(cx).status_bar_contribution();
                     contrib.language_label = Some("SVG".into());
                     if mode == SvgViewMode::Split {
-                        contrib.mode_label = Some("Split".into());
+                        contrib.mode_label = Some(strings.split_mode_label());
                         contrib.custom_segments.extend(custom_segments);
                     }
                     contrib
@@ -149,6 +162,12 @@ pub(super) fn build_outline_contribution(
                 entries.push(media_info_entry(
                     "info:dimensions",
                     format!("{}: {w}×{h}", strings.image_dimensions_tooltip()),
+                ));
+            }
+            if let Some(bytes) = v.file_len() {
+                entries.push(media_info_entry(
+                    "info:size",
+                    format!("{}: {}", strings.file_size_tooltip(), format_file_size(bytes)),
                 ));
             }
             entries.push(media_info_entry(

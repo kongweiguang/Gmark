@@ -20,12 +20,35 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::ExportCancellation;
+use crate::ExportOptions;
 use crate::ExportTheme;
-use crate::html::{render_chromium_pdf_html_with_base_dir, render_html_with_base_dir};
+use crate::html::{render_chromium_pdf_html_with_options, render_html_with_options};
 
 const VIEWPORT_WIDTH: u32 = 1280;
 const VIEWPORT_HEIGHT: u32 = 1600;
 const CHROMIUM_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Normalizes an optional source path or directory into a base directory for relative image resolution.
+///
+/// If callers accidentally pass a document file path (e.g. `docs/note.md`) instead of its parent
+/// directory, this defensively resolves to `path.parent()` so relative images still inline.
+#[must_use]
+pub fn normalize_export_base_dir(base_path: Option<&Path>) -> Option<&Path> {
+    let path = base_path?;
+    if path.is_dir() {
+        return Some(path);
+    }
+    if path.is_file() {
+        return path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    }
+    if path.extension().is_some() {
+        return path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .or(Some(path));
+    }
+    Some(path)
+}
 
 /// Renders a full-page PNG through a local Chromium-compatible browser.
 pub fn render_png(
@@ -34,7 +57,14 @@ pub fn render_png(
     title: &str,
     base_path: Option<&Path>,
 ) -> anyhow::Result<Vec<u8>> {
-    render_png_cancellable(markdown, theme, title, base_path, &AtomicBool::new(false))
+    render_png_cancellable_with_options(
+        markdown,
+        theme,
+        title,
+        base_path,
+        &ExportOptions::default(),
+        &AtomicBool::new(false),
+    )
 }
 
 /// 取消与超时只中断生成步骤；进程与临时目录收尾完成后再返回，避免 Windows 文件锁残留。
@@ -45,6 +75,25 @@ pub fn render_png_cancellable<C: ExportCancellation + ?Sized>(
     base_path: Option<&Path>,
     cancelled: &C,
 ) -> anyhow::Result<Vec<u8>> {
+    render_png_cancellable_with_options(
+        markdown,
+        theme,
+        title,
+        base_path,
+        &ExportOptions::default(),
+        cancelled,
+    )
+}
+
+/// 携带用户媒体展示选项渲染全页 PNG，并对 `base_path` 执行防御性目录归一化。
+pub fn render_png_cancellable_with_options<C: ExportCancellation + ?Sized>(
+    markdown: &str,
+    theme: &ExportTheme,
+    title: &str,
+    base_path: Option<&Path>,
+    options: &ExportOptions,
+    cancelled: &C,
+) -> anyhow::Result<Vec<u8>> {
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
@@ -53,7 +102,7 @@ pub fn render_png_cancellable<C: ExportCancellation + ?Sized>(
         "failed to create image export runtime",
     )?;
     runtime.block_on(render_png_async(
-        markdown, theme, title, base_path, cancelled,
+        markdown, theme, title, base_path, options, cancelled,
     ))
 }
 
@@ -64,7 +113,14 @@ pub fn render_pdf(
     title: &str,
     base_path: Option<&Path>,
 ) -> anyhow::Result<Vec<u8>> {
-    render_pdf_cancellable(markdown, theme, title, base_path, &AtomicBool::new(false))
+    render_pdf_cancellable_with_options(
+        markdown,
+        theme,
+        title,
+        base_path,
+        &ExportOptions::default(),
+        &AtomicBool::new(false),
+    )
 }
 
 /// PDF 与 PNG 共用有界取消与收尾策略，保证打印失败不会遗留浏览器配置目录。
@@ -75,12 +131,31 @@ pub fn render_pdf_cancellable<C: ExportCancellation + ?Sized>(
     base_path: Option<&Path>,
     cancelled: &C,
 ) -> anyhow::Result<Vec<u8>> {
+    render_pdf_cancellable_with_options(
+        markdown,
+        theme,
+        title,
+        base_path,
+        &ExportOptions::default(),
+        cancelled,
+    )
+}
+
+/// 携带用户媒体展示选项打印 PDF，并对 `base_path` 执行防御性目录归一化。
+pub fn render_pdf_cancellable_with_options<C: ExportCancellation + ?Sized>(
+    markdown: &str,
+    theme: &ExportTheme,
+    title: &str,
+    base_path: Option<&Path>,
+    options: &ExportOptions,
+    cancelled: &C,
+) -> anyhow::Result<Vec<u8>> {
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
     let runtime = export_runtime("gmark-pdf-export", "failed to create PDF export runtime")?;
     runtime.block_on(render_pdf_async(
-        markdown, theme, title, base_path, cancelled,
+        markdown, theme, title, base_path, options, cancelled,
     ))
 }
 
@@ -119,10 +194,12 @@ async fn render_png_async<C: ExportCancellation + ?Sized>(
     theme: &ExportTheme,
     title: &str,
     base_path: Option<&Path>,
+    options: &ExportOptions,
     cancelled: &C,
 ) -> anyhow::Result<Vec<u8>> {
     let deadline = Instant::now() + CHROMIUM_TIMEOUT;
-    let html = render_html_with_base_dir(markdown, theme, title, base_path);
+    let base_dir = normalize_export_base_dir(base_path);
+    let html = render_html_with_options(markdown, theme, title, base_dir, options);
     let executables = browser_executables()?;
     let (temp, mut browser, mut handler) =
         launch_export_browser(&html, "image", &executables, cancelled, deadline).await?;
@@ -172,10 +249,12 @@ async fn render_pdf_async<C: ExportCancellation + ?Sized>(
     theme: &ExportTheme,
     title: &str,
     base_path: Option<&Path>,
+    options: &ExportOptions,
     cancelled: &C,
 ) -> anyhow::Result<Vec<u8>> {
     let deadline = Instant::now() + CHROMIUM_TIMEOUT;
-    let html = render_chromium_pdf_html_with_base_dir(markdown, theme, title, base_path);
+    let base_dir = normalize_export_base_dir(base_path);
+    let html = render_chromium_pdf_html_with_options(markdown, theme, title, base_dir, options);
     let executables = browser_executables()?;
     let (temp, mut browser, mut handler) =
         launch_export_browser(&html, "PDF", &executables, cancelled, deadline).await?;

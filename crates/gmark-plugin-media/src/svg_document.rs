@@ -72,14 +72,19 @@ impl SvgViewMode {
         }
     }
 
-    /// 解析来自会话、状态栏或命令的模式字符串（兼容 `"svg-preview"` / `"rendered"`）。
+    /// 解析来自会话、状态栏或命令的模式字符串（兼容 `"svg-preview"` / `"rendered"`，显式拒绝 `"live"`）。
     #[must_use]
     pub fn from_mode_str(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
         if trimmed.eq_ignore_ascii_case("svg-preview") {
             return Some(Self::Preview);
         }
-        DocumentMode::from_str_compat(trimmed).map(Self::from_document_mode)
+        match DocumentMode::from_str_compat(trimmed)? {
+            DocumentMode::Source => Some(Self::Source),
+            DocumentMode::Split => Some(Self::Split),
+            DocumentMode::Preview => Some(Self::Preview),
+            DocumentMode::Live => None,
+        }
     }
 
     /// 从核心 `DocumentViewId` 推导初始 SVG 视图模式（严禁 `live`，非法值安全回退 `Preview`）。
@@ -112,6 +117,7 @@ pub struct SvgDocumentView {
     pub(super) split_host: Entity<SplitViewHost>,
     pub(super) switch_focus_handle: FocusHandle,
     pub(super) hooks: MediaHostHooks,
+    pub(super) last_observed_revision: Option<u64>,
     _source_observer: Subscription,
 }
 
@@ -202,13 +208,12 @@ impl SvgDocumentView {
         let external_switch = hooks.on_svg_switch_to_source.clone();
         let mut preview_hooks = hooks.clone();
         preview_hooks.on_svg_switch_to_source = Some(Arc::new(move |request, window, cx| {
-            if let Some(cb) = &external_switch {
-                cb(request, window, cx);
-            }
             if let Some(doc) = weak_doc.upgrade() {
                 doc.update(cx, |this, cx| {
                     this.set_mode(SvgViewMode::Source, Some(window), cx);
                 });
+            } else if let Some(cb) = &external_switch {
+                cb(request, window, cx);
             }
         }));
 
@@ -248,9 +253,19 @@ impl SvgDocumentView {
         } else {
             requested_mode
         };
+        if mode == SvgViewMode::Split {
+            preview.update(cx, |prev, cx| prev.set_embedded_in_split(true, cx));
+        }
 
-        let observer = cx.observe(&source, |this, _source, cx| {
-            this.preview.update(cx, |_, cx| cx.notify());
+        let initial_revision = source.read(cx).document().revision();
+        let observer = cx.observe(&source, |this, source, cx| {
+            let current_revision = source.read(cx).document().revision();
+            if this.mode != SvgViewMode::Source
+                && this.last_observed_revision != Some(current_revision)
+            {
+                this.last_observed_revision = Some(current_revision);
+                this.preview.update(cx, |_, cx| cx.notify());
+            }
             cx.notify();
         });
 
@@ -262,6 +277,7 @@ impl SvgDocumentView {
             split_host,
             switch_focus_handle: cx.focus_handle(),
             hooks,
+            last_observed_revision: Some(initial_revision),
             _source_observer: observer,
         }
     }
@@ -322,21 +338,27 @@ impl SvgDocumentView {
         };
         let changed = self.mode != effective;
         self.mode = effective;
-        self.preview.update(cx, |_, cx| cx.notify());
+        let in_split = effective == SvgViewMode::Split;
+        if effective != SvgViewMode::Source {
+            self.last_observed_revision = Some(self.source.read(cx).document().revision());
+        }
+        self.preview.update(cx, |prev, cx| {
+            prev.set_embedded_in_split(in_split, cx);
+            if effective != SvgViewMode::Source {
+                cx.notify();
+            }
+        });
         if let Some(window) = window {
             let focus = match effective {
                 SvgViewMode::Preview => self.preview.focus_handle(cx),
                 SvgViewMode::Source | SvgViewMode::Split => self.source.focus_handle(cx),
             };
             focus.focus(window, cx);
-            if let Some(sink) = &self.hooks.event_sink {
-                sink(
-                    PaneItemEvent::AccessibilityChanged {
-                        item_id: self.item_id,
-                    },
-                    window,
-                    cx,
-                );
+            if let Some(sink) = self.hooks.event_sink.clone() {
+                let item_id = self.item_id;
+                window.defer(cx, move |window, cx| {
+                    sink(PaneItemEvent::AccessibilityChanged { item_id }, window, cx);
+                });
             }
         }
         cx.notify();

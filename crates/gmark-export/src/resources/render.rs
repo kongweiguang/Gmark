@@ -105,11 +105,17 @@ pub(crate) fn render_resource_card_html(
     }
 }
 
+use crate::ExportLocale;
+
 /// Renders a GMark-owned inline `<video>` or `<audio>` figure after user-HTML sanitization,
 /// refusing any `src` that fails the strict export media URL allowlist.
-pub(crate) fn render_inline_media_html(link: &StandardMediaLink, href: &str) -> String {
+pub(crate) fn render_inline_media_html(
+    link: &StandardMediaLink,
+    href: &str,
+    locale: ExportLocale,
+) -> String {
     if !is_safe_export_url(href, false) {
-        return render_resource_card_html(link, None, "协议不支持");
+        return render_resource_card_html(link, None, locale.status_unsupported_protocol());
     }
     let escaped_href = escape_html(href);
     let escaped_label = escape_html(&link.label);
@@ -121,7 +127,7 @@ pub(crate) fn render_inline_media_html(link: &StandardMediaLink, href: &str) -> 
             "<audio controls preload=\"metadata\" src=\"{escaped_href}\"></audio>"
         ),
         StandardMediaKind::Image | StandardMediaKind::File => {
-            return render_resource_card_html(link, Some(href), "就绪");
+            return render_resource_card_html(link, Some(href), locale.status_ready());
         }
     };
     format!(
@@ -193,9 +199,13 @@ pub(crate) fn render_prepared_inline_media_markdown(
 
 /// Renders a standard HTML hyperlink when an image syntax line is exported in link mode,
 /// falling back to a non-executable status card if `href` fails the export URL allowlist.
-pub(crate) fn render_standard_link_html(link: &StandardMediaLink, href: &str) -> String {
+pub(crate) fn render_standard_link_html(
+    link: &StandardMediaLink,
+    href: &str,
+    locale: ExportLocale,
+) -> String {
     if !is_safe_export_url(href, true) {
-        return render_resource_card_html(link, None, "协议不支持");
+        return render_resource_card_html(link, None, locale.status_unsupported_protocol());
     }
     let title = link
         .title

@@ -52,7 +52,7 @@ impl SvgPreviewView {
     ///
     /// Records localized error diagnostics on failure instead of silently discarding I/O errors.
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        self.cache.clear();
+        self.invalidate_raster_cache(cx);
         if let SvgSourceBacking::Standalone { bytes, revision } = &mut self.backing
             && let Some(path) = self.path.as_deref()
         {
@@ -124,7 +124,7 @@ impl SvgPreviewView {
         })
     }
 
-    /// Atomically persists the shared-lease SVG document to `target_path` and clears dirty state.
+    /// Atomically persists the SVG document (shared-lease or standalone) to `target_path`.
     pub fn execute_save(
         &mut self,
         target_path: &Path,
@@ -132,6 +132,39 @@ impl SvgPreviewView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if let SvgSourceBacking::Standalone { bytes, .. } = &self.backing {
+            let data = match bytes {
+                Ok(data) => Arc::clone(data),
+                Err(error) => bail!("{error}"),
+            };
+            if let Some(parent) = target_path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(target_path, &data)?;
+            self.path = Some(target_path.to_path_buf());
+            self.deleted_from_disk = false;
+            self.last_error = None;
+            self.invalidate_raster_cache(cx);
+            self.emit_pane_event(
+                PaneItemEvent::TitleChanged {
+                    item_id: self.item_id,
+                    title: self.title(),
+                },
+                window,
+                cx,
+            );
+            self.emit_pane_event(
+                PaneItemEvent::AccessibilityChanged {
+                    item_id: self.item_id,
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+            return Ok(());
+        }
         let Some((handle, _)) = self.backing.shared_handle() else {
             bail!("standalone SVG preview cannot be saved");
         };
@@ -196,7 +229,7 @@ impl SvgPreviewView {
         self.path = Some(target_path.to_path_buf());
         self.deleted_from_disk = false;
         self.last_error = None;
-        self.cache.clear();
+        self.invalidate_raster_cache(cx);
         self.emit_pane_event(
             PaneItemEvent::DirtyChanged {
                 item_id: self.item_id,
@@ -312,7 +345,7 @@ impl SvgPreviewView {
         let actual_total = handle.lease_count();
         match handle.discard_current_changes_for_owned_leases(expected_owned_leases) {
             Ok(discarded_dirty) => {
-                self.cache.clear();
+                self.invalidate_raster_cache(cx);
                 self.last_error = None;
                 cx.notify();
                 Ok(DiscardOutcome::Discarded {

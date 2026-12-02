@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context as _, Result, bail};
-use image::ImageReader;
+use image::{DynamicImage, ImageDecoder as _, ImageReader, metadata::Orientation};
 
 use super::{
     IMAGE_PREVIEW_MAX_DECODE_BYTES, IMAGE_PREVIEW_TILE_EDGE, ImagePreviewTile, ImagePreviewTileRow,
@@ -44,7 +44,7 @@ pub(super) fn load_png_tiles(
     expected_width: u32,
     expected_height: u32,
     tile_budget: &mut TileBudget,
-) -> Result<(Vec<ImagePreviewTileRow>, bool)> {
+) -> Result<(Vec<ImagePreviewTileRow>, bool, u32, u32)> {
     let file =
         File::open(path).with_context(|| format!("failed to open PNG '{}'", path.display()))?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
@@ -54,7 +54,7 @@ pub(super) fn load_png_tiles(
         .with_context(|| format!("failed to read PNG '{}'", path.display()))?;
     if reader.info().interlaced {
         validate_image_preview_dimensions(expected_width, expected_height)?;
-        return load_generic_tiles(path, expected_width, expected_height, tile_budget);
+        return load_generic_tiles(path, expected_width, expected_height, 0, tile_budget);
     }
     let width = reader.info().width;
     let height = reader.info().height;
@@ -114,31 +114,43 @@ pub(super) fn load_png_tiles(
             path.display()
         );
     }
-    Ok((rows, has_transparency))
+    Ok((rows, has_transparency, width, height))
 }
 
 pub(super) fn load_generic_tiles(
     path: &Path,
     expected_width: u32,
     expected_height: u32,
+    rotation_quarters: u8,
     tile_budget: &mut TileBudget,
-) -> Result<(Vec<ImagePreviewTileRow>, bool)> {
+) -> Result<(Vec<ImagePreviewTileRow>, bool, u32, u32)> {
     let mut reader = ImageReader::open(path)
         .with_context(|| format!("failed to open image '{}'", path.display()))?
         .with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(IMAGE_PREVIEW_MAX_DECODE_BYTES);
     reader.limits(limits);
-    let image = reader
-        .decode()
-        .with_context(|| format!("failed to decode image '{}'", path.display()))?
-        .into_rgba8();
-    if image.dimensions() != (expected_width, expected_height) {
+    let mut decoder = reader
+        .into_decoder()
+        .with_context(|| format!("failed to decode image '{}'", path.display()))?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut dynamic = DynamicImage::from_decoder(decoder)
+        .with_context(|| format!("failed to decode image '{}'", path.display()))?;
+    if (dynamic.width(), dynamic.height()) != (expected_width, expected_height) {
         bail!(
             "image dimensions changed while opening '{}'",
             path.display()
         );
     }
+    dynamic.apply_orientation(orientation);
+    let dynamic = match rotation_quarters % 4 {
+        1 => dynamic.rotate90(),
+        2 => dynamic.rotate180(),
+        3 => dynamic.rotate270(),
+        _ => dynamic,
+    };
+    let image = dynamic.into_rgba8();
+    let (final_width, final_height) = image.dimensions();
     let has_transparency = image
         .as_raw()
         .as_chunks::<4>()
@@ -146,11 +158,11 @@ pub(super) fn load_generic_tiles(
         .iter()
         .any(|pixel| pixel[3] < 255);
     let mut rows = Vec::new();
-    for top in (0..expected_height).step_by(IMAGE_PREVIEW_TILE_EDGE as usize) {
-        let tile_height = (expected_height - top).min(IMAGE_PREVIEW_TILE_EDGE);
+    for top in (0..final_height).step_by(IMAGE_PREVIEW_TILE_EDGE as usize) {
+        let tile_height = (final_height - top).min(IMAGE_PREVIEW_TILE_EDGE);
         let mut tiles = Vec::new();
-        for left in (0..expected_width).step_by(IMAGE_PREVIEW_TILE_EDGE as usize) {
-            let tile_width = (expected_width - left).min(IMAGE_PREVIEW_TILE_EDGE);
+        for left in (0..final_width).step_by(IMAGE_PREVIEW_TILE_EDGE as usize) {
+            let tile_width = (final_width - left).min(IMAGE_PREVIEW_TILE_EDGE);
             let capacity = u64::from(tile_width)
                 .checked_mul(u64::from(tile_height))
                 .and_then(|bytes| bytes.checked_mul(4))
@@ -161,7 +173,7 @@ pub(super) fn load_generic_tiles(
                 .try_reserve_exact(capacity)
                 .context("image tile buffer allocation failed")?;
             for y in top..top + tile_height {
-                let start = ((y * expected_width + left) * 4) as usize;
+                let start = ((y * final_width + left) * 4) as usize;
                 let end = start + (tile_width * 4) as usize;
                 pixels.extend_from_slice(&image.as_raw()[start..end]);
             }
@@ -172,7 +184,7 @@ pub(super) fn load_generic_tiles(
             tiles: tiles.into(),
         });
     }
-    Ok((rows, has_transparency))
+    Ok((rows, has_transparency, final_width, final_height))
 }
 
 fn tile_column_widths(width: u32) -> Vec<u32> {

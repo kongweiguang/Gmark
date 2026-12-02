@@ -2,12 +2,11 @@
 
 //! Full HTML document generation from Markdown and a neutral export theme.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
-use pulldown_cmark::{Event, Options, Parser, html};
+use pulldown_cmark::{Options, Parser, html};
 
 use crate::markup::{
     is_closing_fence, is_root_comment_start, opening_fence, rewrite_local_image_event,
@@ -16,7 +15,8 @@ use crate::markup::{
 use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_mermaid_blocks};
 use crate::resources::rewrite_standalone_media_blocks;
 use crate::theme::{chromium_pdf_theme_css, theme_css};
-use crate::{ExportMediaMode, ExportOptions, ExportTheme};
+use crate::toc::{collect_toc_entries, inject_heading_ids, rewrite_table_of_contents_markers};
+use crate::{ExportLocale, ExportMediaMode, ExportOptions, ExportTheme};
 
 /// Builds a standalone browser HTML document.
 pub fn render_html(markdown: &str, theme: &ExportTheme, title: &str) -> String {
@@ -41,7 +41,27 @@ pub fn render_html_with_options(
     base_dir: Option<&Path>,
     options: &ExportOptions,
 ) -> String {
-    render_html_document(markdown, theme, title, base_dir, &theme_css(theme), options)
+    render_html_with_locale(markdown, theme, title, base_dir, options, ExportLocale::ZhCn)
+}
+
+/// Builds browser HTML with explicit export presentation options and resource badge locale.
+pub fn render_html_with_locale(
+    markdown: &str,
+    theme: &ExportTheme,
+    title: &str,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+    locale: ExportLocale,
+) -> String {
+    render_html_document(
+        markdown,
+        theme,
+        title,
+        base_dir,
+        &theme_css(theme),
+        options,
+        locale,
+    )
 }
 
 /// Builds only the safe rendered body used by rich clipboard adapters.
@@ -64,7 +84,7 @@ pub fn render_html_fragment_with_options(
     base_dir: Option<&Path>,
     options: &ExportOptions,
 ) -> String {
-    render_browser_html_body(markdown, theme, base_dir, options)
+    render_browser_html_body(markdown, theme, base_dir, options, ExportLocale::ZhCn)
 }
 
 /// Builds HTML tailored to Chromium's print-to-PDF pipeline.
@@ -91,6 +111,25 @@ pub fn render_chromium_pdf_html_with_options(
     base_dir: Option<&Path>,
     options: &ExportOptions,
 ) -> String {
+    render_chromium_pdf_html_with_locale(
+        markdown,
+        theme,
+        title,
+        base_dir,
+        options,
+        ExportLocale::ZhCn,
+    )
+}
+
+/// Builds Chromium print-to-PDF HTML with explicit export options and resource badge locale.
+pub fn render_chromium_pdf_html_with_locale(
+    markdown: &str,
+    theme: &ExportTheme,
+    title: &str,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+    locale: ExportLocale,
+) -> String {
     render_html_document(
         markdown,
         theme,
@@ -98,6 +137,7 @@ pub fn render_chromium_pdf_html_with_options(
         base_dir,
         &chromium_pdf_theme_css(theme),
         options,
+        locale,
     )
 }
 
@@ -115,6 +155,7 @@ fn render_html_document(
     base_dir: Option<&Path>,
     css: &str,
     options: &ExportOptions,
+    locale: ExportLocale,
 ) -> String {
     let language = if contains_tibetan_text(markdown) || contains_tibetan_text(title) {
         "bo"
@@ -139,7 +180,7 @@ fn render_html_document(
     } else {
         "en"
     };
-    let body = render_browser_html_body(markdown, theme, base_dir, options);
+    let body = render_browser_html_body(markdown, theme, base_dir, options, locale);
     format!(
         "<!doctype html>\n<html lang=\"{language}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main class=\"vlt-document\">\n{body}</main>\n</body>\n</html>\n",
         escape_html(title)
@@ -151,6 +192,7 @@ fn render_browser_html_body(
     theme: &ExportTheme,
     base_dir: Option<&Path>,
     options: &ExportOptions,
+    locale: ExportLocale,
 ) -> String {
     let rewritten = rewrite_unsafe_html_blocks(markdown, base_dir, markdown_options());
     let rewritten = if options.media_display.image == ExportMediaMode::Inline {
@@ -162,17 +204,18 @@ fn render_browser_html_body(
     let rewritten = rewrite_unsafe_html_blocks(&rewritten, base_dir, markdown_options());
     // Rewrite standalone media/file links after raw HTML sanitization so GMark-owned
     // `<video>`/`<audio>` figures pass through intact while user-authored media tags stay blocked.
-    let rewritten = rewrite_standalone_media_blocks(&rewritten, base_dir, &options.media_display);
+    let rewritten =
+        rewrite_standalone_media_blocks(&rewritten, base_dir, &options.media_display, locale);
     let rewritten = rewrite_display_math_blocks(&rewritten, theme);
     let rewritten = rewrite_inline_math(&rewritten, theme);
     let rewritten = rewrite_mermaid_blocks(&rewritten, theme);
-    let rewritten = rewrite_table_of_contents_markers(&rewritten);
+    let rewritten = rewrite_table_of_contents_markers(&rewritten, markdown_options());
     let parser = Parser::new_ext(&rewritten, markdown_options())
         .map(|event| rewrite_local_image_event(event, base_dir));
     let mut body = String::new();
     html::push_html(&mut body, parser);
     let body = restore_visible_comment_payloads(&body);
-    inject_heading_ids(&body, &collect_toc_entries(markdown))
+    inject_heading_ids(&body, &collect_toc_entries(markdown, markdown_options()))
 }
 
 fn markdown_options() -> Options {
@@ -260,222 +303,4 @@ fn restore_visible_comment_payloads(html: &str) -> String {
     }
     output.push_str(&html[cursor..]);
     output
-}
-
-fn rewrite_table_of_contents_markers(markdown: &str) -> String {
-    let entries = collect_toc_entries(markdown);
-    let mut active_fence = None;
-    let mut rewritten = Vec::with_capacity(markdown.lines().count());
-    for line in markdown.split('\n') {
-        if let Some((marker, length)) = active_fence {
-            rewritten.push(line.to_owned());
-            if is_closing_fence(line, marker, length) {
-                active_fence = None;
-            }
-            continue;
-        }
-        if let Some(fence) = opening_fence(line) {
-            active_fence = Some(fence);
-            rewritten.push(line.to_owned());
-            continue;
-        }
-        if line.trim().eq_ignore_ascii_case("[toc]") {
-            rewritten.push(render_table_of_contents_html(&entries));
-        } else {
-            rewritten.push(line.to_owned());
-        }
-    }
-    rewritten.join("\n")
-}
-
-fn render_table_of_contents_html(entries: &[TocEntry]) -> String {
-    let mut output = String::from("<nav class=\"gmark-toc\" aria-label=\"Table of contents\"><ol>");
-    for entry in entries {
-        output.push_str(&format!(
-            "<li class=\"gmark-toc-level-{}\"><a href=\"#{}\">{}</a></li>",
-            entry.level,
-            escape_html(&entry.slug),
-            escape_html(&entry.title)
-        ));
-    }
-    output.push_str("</ol></nav>");
-    output
-}
-
-fn inject_heading_ids(body: &str, entries: &[TocEntry]) -> String {
-    let mut output = body.to_owned();
-    let mut search_from = 0;
-    for entry in entries {
-        let open = format!("<h{}>", entry.level);
-        let Some(offset) = output[search_from..].find(&open) else {
-            continue;
-        };
-        let offset = search_from + offset;
-        let replacement = format!("<h{} id=\"{}\">", entry.level, escape_html(&entry.slug));
-        output.replace_range(offset..offset + open.len(), &replacement);
-        search_from = offset + replacement.len();
-    }
-    output
-}
-
-#[derive(Clone, Debug)]
-struct TocEntry {
-    level: u8,
-    title: String,
-    slug: String,
-}
-
-fn collect_toc_entries(markdown: &str) -> Vec<TocEntry> {
-    let lines = markdown.lines().collect::<Vec<_>>();
-    let mut entries = Vec::new();
-    let mut slugs = HashMap::<String, usize>::new();
-    let mut index = frontmatter_end(&lines).unwrap_or(0);
-    let mut fence = None;
-    let mut comment_open = false;
-    while index < lines.len() {
-        let line = lines[index];
-        if let Some((marker, length)) = fence {
-            if is_closing_fence(line, marker, length) {
-                fence = None;
-            }
-            index += 1;
-            continue;
-        }
-        if let Some(next) = opening_fence(line) {
-            fence = Some(next);
-            index += 1;
-            continue;
-        }
-        if comment_open {
-            comment_open = !line.contains("-->");
-            index += 1;
-            continue;
-        }
-        if line.trim_start().starts_with("<!--") {
-            comment_open = !line.contains("-->");
-            index += 1;
-            continue;
-        }
-        if let Some((level, title)) = atx_heading(line) {
-            push_toc_entry(&mut entries, &mut slugs, level, title);
-            index += 1;
-            continue;
-        }
-        if let Some(level) = lines
-            .get(index + 1)
-            .and_then(|line| setext_level(line))
-            .filter(|_| !line.trim().is_empty())
-        {
-            push_toc_entry(&mut entries, &mut slugs, level, line.trim().to_owned());
-            index += 2;
-            continue;
-        }
-        index += 1;
-    }
-    entries
-}
-
-fn push_toc_entry(
-    entries: &mut Vec<TocEntry>,
-    slugs: &mut HashMap<String, usize>,
-    level: u8,
-    raw_title: String,
-) {
-    let title = plain_heading_text(&raw_title);
-    if title.is_empty() {
-        return;
-    }
-    let base = heading_slug(&title);
-    let count = slugs.entry(base.clone()).or_insert(0);
-    *count += 1;
-    let slug = if *count == 1 {
-        base
-    } else {
-        format!("{base}-{}", *count - 1)
-    };
-    entries.push(TocEntry { level, title, slug });
-}
-
-fn atx_heading(line: &str) -> Option<(u8, String)> {
-    let trimmed = line.trim_start();
-    let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-    if !(1..=6).contains(&level)
-        || !trimmed
-            .as_bytes()
-            .get(level)
-            .is_some_and(u8::is_ascii_whitespace)
-    {
-        return None;
-    }
-    Some((
-        level as u8,
-        trimmed[level..]
-            .trim()
-            .trim_end_matches('#')
-            .trim_end()
-            .to_owned(),
-    ))
-}
-
-fn setext_level(line: &str) -> Option<u8> {
-    let marker = line.trim();
-    (!marker.is_empty() && marker.chars().all(|character| character == '='))
-        .then_some(1)
-        .or_else(|| {
-            (!marker.is_empty() && marker.chars().all(|character| character == '-')).then_some(2)
-        })
-}
-
-fn plain_heading_text(raw: &str) -> String {
-    let mut visible = String::new();
-    for event in Parser::new_ext(raw, markdown_options()) {
-        match event {
-            Event::Text(text) | Event::Code(text) => visible.push_str(&text),
-            Event::SoftBreak | Event::HardBreak => visible.push(' '),
-            _ => {}
-        }
-    }
-    if visible.trim().is_empty() {
-        raw.replace("**", "")
-            .replace("__", "")
-            .replace(['*', '_', '`'], "")
-            .trim()
-            .to_owned()
-    } else {
-        visible.trim().to_owned()
-    }
-}
-
-fn heading_slug(title: &str) -> String {
-    let mut slug = String::new();
-    let mut previous_separator = false;
-    for character in title.trim().chars() {
-        if character.is_alphanumeric()
-            || character == '_'
-            || character == '-'
-            || !character.is_ascii()
-        {
-            slug.extend(character.to_lowercase());
-            previous_separator = false;
-        } else if !previous_separator && !slug.is_empty() {
-            slug.push('-');
-            previous_separator = true;
-        }
-    }
-    let slug = slug.trim_matches('-');
-    if slug.is_empty() {
-        "section".to_owned()
-    } else {
-        slug.to_owned()
-    }
-}
-
-fn frontmatter_end(lines: &[&str]) -> Option<usize> {
-    (lines.first()?.trim_start_matches('\u{feff}').trim() == "---").then(|| {
-        lines
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find_map(|(index, line)| matches!(line.trim(), "---" | "...").then_some(index + 1))
-    })?
 }

@@ -136,6 +136,20 @@ impl SvgDocumentView {
                     .update(cx, |prev, cx| prev.sync_path_from_host(updated_path, cx));
                 res
             }
+            DocumentCommand::Custom(ref name)
+                if matches!(
+                    name.as_str(),
+                    "document:reload_from_disk" | "document:overwrite_disk"
+                ) =>
+            {
+                let res = self
+                    .source
+                    .update(cx, |src, cx| src.dispatch_document_command(cmd, window, cx));
+                self.last_observed_revision = Some(self.source.read(cx).document().revision());
+                self.preview
+                    .update(cx, |prev, cx| prev.invalidate_raster_cache(cx));
+                res
+            }
             other => {
                 if self.mode == SvgViewMode::Preview {
                     CommandDispatchResult::Unsupported(format!(
@@ -216,7 +230,9 @@ impl SvgDocumentView {
         let outcome = self
             .source
             .update(cx, |src, _| src.discard_unsaved(expected_owned_leases))?;
-        self.preview.update(cx, |_, cx| cx.notify());
+        self.last_observed_revision = Some(self.source.read(cx).document().revision());
+        self.preview
+            .update(cx, |prev, cx| prev.invalidate_raster_cache(cx));
         cx.notify();
         Ok(outcome)
     }
@@ -231,7 +247,9 @@ impl SvgDocumentView {
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
         self.source
             .update(cx, |src, cx| src.reload_from_disk(cx))?;
-        self.preview.update(cx, |_, cx| cx.notify());
+        self.last_observed_revision = Some(self.source.read(cx).document().revision());
+        self.preview
+            .update(cx, |prev, cx| prev.invalidate_raster_cache(cx));
         cx.notify();
         Ok(())
     }

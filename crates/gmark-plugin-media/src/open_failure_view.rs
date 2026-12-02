@@ -278,81 +278,94 @@ impl Render for OpenFailureView {
             self.message.clone()
         };
 
+        let title_size = typography.text_size.clamp(14.0, 20.0);
+        let subtitle_size = (typography.text_size * 0.9).clamp(12.0, 16.0);
+        let detail_size = (typography.text_size * 0.85).clamp(12.0, 15.0);
+
         div()
             .id("file-open-failure")
             .debug_selector(|| "file-open-failure".to_owned())
             .size_full()
-            .px(px(28.0))
+            .min_w(px(0.0))
+            .overflow_y_scroll()
             .bg(theme.colors.editor_background)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(10.0))
-            .text_align(TextAlign::Center)
             .tab_index(0)
             .track_focus(&self.focus_handle)
             .child(
-                svg()
-                    .path("icon/ui/triangle-alert.svg")
-                    .size(px(36.0))
-                    .text_color(wb.warning),
-            )
-            .child(
                 div()
-                    .id("file-open-failure-title")
-                    .debug_selector(|| "file-open-failure-title".to_owned())
-                    .w(px(560.0))
-                    .max_w(relative(1.0))
-                    .text_size(px(typography.text_size * 1.08))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(wb.text_primary)
-                    .child(strings.file_open_failed_title.clone()),
-            )
-            .child(
-                div()
-                    .id("file-open-failure-name")
-                    .debug_selector(|| "file-open-failure-name".to_owned())
-                    .w(px(560.0))
-                    .max_w(relative(1.0))
-                    .overflow_hidden()
-                    .truncate()
-                    .text_size(px(typography.text_size * 0.92))
-                    .text_color(wb.text_secondary)
-                    .child(file_name),
-            )
-            .child(
-                div()
-                    .id("file-open-failure-reason")
-                    .debug_selector(|| "file-open-failure-reason".to_owned())
-                    .w(px(560.0))
-                    .max_w(relative(1.0))
-                    .text_size(px(typography.text_size * 0.86))
-                    .text_color(wb.text_tertiary)
-                    .child(subtitle),
-            )
-            .child(
-                div()
-                    .mt(px(4.0))
+                    .w_full()
+                    .min_h_full()
+                    .px(px(28.0))
+                    .py(px(24.0))
                     .flex()
-                    .flex_wrap()
+                    .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.0))
-                    .child(retry_button)
-                    .child(open_button)
-                    .child(reveal_button)
-                    .child(close_button),
+                    .gap(px(10.0))
+                    .text_align(TextAlign::Center)
+                    .child(
+                        svg()
+                            .path("icon/ui/triangle-alert.svg")
+                            .size(px(36.0))
+                            .text_color(wb.warning),
+                    )
+                    .child(
+                        div()
+                            .id("file-open-failure-title")
+                            .debug_selector(|| "file-open-failure-title".to_owned())
+                            .w(px(560.0))
+                            .max_w(relative(1.0))
+                            .text_size(px(title_size))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(wb.text_primary)
+                            .child(strings.file_open_failed_title.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("file-open-failure-name")
+                            .debug_selector(|| "file-open-failure-name".to_owned())
+                            .w(px(560.0))
+                            .max_w(relative(1.0))
+                            .overflow_hidden()
+                            .truncate()
+                            .text_size(px(subtitle_size))
+                            .text_color(wb.text_secondary)
+                            .child(file_name),
+                    )
+                    .child(
+                        div()
+                            .id("file-open-failure-reason")
+                            .debug_selector(|| "file-open-failure-reason".to_owned())
+                            .w(px(560.0))
+                            .max_w(relative(1.0))
+                            .text_size(px(detail_size))
+                            .text_color(wb.text_tertiary)
+                            .child(subtitle),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .max_w(relative(1.0))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(6.0))
+                            .child(retry_button)
+                            .child(open_button)
+                            .child(reveal_button)
+                            .child(close_button),
+                    )
+                    .children(self.action_error.as_ref().map(|error| {
+                        div()
+                            .id("file-open-failure-action-error")
+                            .debug_selector(|| "file-open-failure-action-error".to_owned())
+                            .max_w(px(560.0))
+                            .text_size(px(detail_size))
+                            .text_color(wb.danger)
+                            .child(error.clone())
+                    })),
             )
-            .children(self.action_error.as_ref().map(|error| {
-                div()
-                    .id("file-open-failure-action-error")
-                    .debug_selector(|| "file-open-failure-action-error".to_owned())
-                    .max_w(px(560.0))
-                    .text_size(px(typography.text_size * 0.82))
-                    .text_color(wb.danger)
-                    .child(error.clone())
-            }))
             .into_any_element()
     }
 }
@@ -409,7 +422,7 @@ where
         .hover(|this| this.bg(wb.control_hover))
         .focus(|this| this.border_color(wb.focus_ring))
         .cursor_pointer()
-        .text_size(px(theme.typography.text_size * 0.9))
+        .text_size(px(13.0))
         .text_color(fg)
         .child(svg().path(spec.icon).size(px(15.0)).text_color(fg))
         .child(spec.label)

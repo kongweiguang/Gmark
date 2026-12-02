@@ -75,6 +75,7 @@ pub fn media_plugin_descriptor() -> DocumentPluginDescriptor {
         formats,
         provided_views: vec![
             DocumentViewId::source(),
+            DocumentViewId::split(),
             DocumentViewId::svg_preview(),
             DocumentViewId::image_preview(),
             DocumentViewId::open_failure(),
