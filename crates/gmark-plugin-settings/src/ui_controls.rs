@@ -1,125 +1,21 @@
 // @author kongweiguang
 
-//! 设置页复用的极简分组卡片、表单行、分段选择器与步进器原语。
+//! 设置页复用的紧凑控件原语（分段单选、四模式/SVG 三模式选择器、步进器与状态提示条）。
 //!
-//! 全部色彩严格经 `ThemeColors` 与 `WorkbenchThemeTokens::material` 解析，零裸色，
+//! 从 `ui.rs` 独立拆分以保持单文件精简在 500 行以内；全部色彩经 `ThemeColors` 解析，
 //! 全部 `svg()` 显式设置 `.text_color(...)`。
 
 use std::rc::Rc;
 
+use gmark_config::FormatDefaultModes;
 use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
-    controls::{Button, ButtonSize, ButtonVariant, Switch},
+    controls::{Button, ButtonSize, ButtonVariant},
     theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences},
 };
 use gpui::{prelude::FluentBuilder, *};
 
-/// 渲染带克制标题与细边框圆角容器的设置分组块。
-pub(crate) fn setting_group(
-    title: impl Into<SharedString>,
-    rows: Vec<AnyElement>,
-    theme: &Theme,
-    visual_prefs: ResolvedVisualPreferences,
-) -> AnyElement {
-    let wb = &theme.colors.workbench;
-    let solid = wb.material(SurfaceKind::Solid, visual_prefs);
-    let mut container = div()
-        .w_full()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(solid.border)
-        .bg(solid.background)
-        .flex()
-        .flex_col();
-
-    let total = rows.len();
-    for (index, row) in rows.into_iter().enumerate() {
-        let mut wrapper = div().w_full();
-        if index + 1 < total {
-            wrapper = wrapper.border_b_1().border_color(solid.border);
-        }
-        container = container.child(wrapper.child(row));
-    }
-
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(wb.text_secondary)
-                .px(px(2.0))
-                .child(title.into()),
-        )
-        .child(container)
-        .into_any_element()
-}
-
-/// 渲染左标题+说明、右操作控件的标准设置行。
-pub(crate) fn setting_row(
-    id: impl Into<SharedString>,
-    title: impl Into<SharedString>,
-    description: impl Into<SharedString>,
-    control: AnyElement,
-    theme: &Theme,
-) -> AnyElement {
-    let wb = &theme.colors.workbench;
-    let id_str: SharedString = id.into();
-    let selector = id_str.to_string();
-    div()
-        .id(id_str)
-        .debug_selector(move || selector.clone())
-        .w_full()
-        .px(px(14.0))
-        .py(px(11.0))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(16.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(wb.text_primary)
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(wb.text_secondary)
-                        .child(description.into()),
-                ),
-        )
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
-}
-
-/// 渲染开关类型的标准设置行（复用 `gmark-ui` 的 `Switch`）。
-pub(crate) fn switch_row(
-    id: &'static str,
-    title: impl Into<SharedString>,
-    description: impl Into<SharedString>,
-    checked: bool,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    theme: &Theme,
-) -> AnyElement {
-    let toggle = Switch::new(id)
-        .debug_selector(id)
-        .checked(checked)
-        .on_click(on_toggle)
-        .into_any_element();
-    setting_row(format!("row-{id}"), title, description, toggle, theme)
-}
+use crate::i18n::SettingsI18n;
 
 /// 分段单选按钮条目。
 pub(crate) struct SegmentedOption<T: Copy + PartialEq + 'static> {
@@ -131,7 +27,7 @@ pub(crate) struct SegmentedOption<T: Copy + PartialEq + 'static> {
 /// 分段单选控件变更回调别名。
 pub(crate) type SegmentedSelectHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
-/// 渲染紧凑的分段单选控件（支持 2–4 个离散选项，如浅色/深色/跟随系统、内嵌/卡片/链接）。
+/// 渲染紧凑的分段单选控件（支持 2–4 个离散选项，如明暗模式、四视图模式、媒体展示模式）。
 pub(crate) fn segmented_selector<T: Copy + PartialEq + 'static>(
     id_prefix: &'static str,
     options: Vec<SegmentedOption<T>>,
@@ -195,6 +91,83 @@ pub(crate) fn segmented_selector<T: Copy + PartialEq + 'static>(
     }
 
     group.into_any_element()
+}
+
+/// 常规四模式文档（Markdown / JSON / JSONL / CSV·TSV）的默认打开模式分段选择器。
+pub(crate) fn four_mode_selector(
+    id_prefix: &'static str,
+    current_mode: &str,
+    on_select: SegmentedSelectHandler<&'static str>,
+    theme: &Theme,
+    visual_prefs: ResolvedVisualPreferences,
+    i18n: &SettingsI18n,
+) -> AnyElement {
+    let selected = FormatDefaultModes::normalize_four_mode(current_mode);
+    segmented_selector(
+        id_prefix,
+        vec![
+            SegmentedOption {
+                value: "live",
+                label: i18n.text("opt_view_mode_live").into(),
+                slug: "live",
+            },
+            SegmentedOption {
+                value: "source",
+                label: i18n.text("opt_view_mode_source").into(),
+                slug: "source",
+            },
+            SegmentedOption {
+                value: "split",
+                label: i18n.text("opt_view_mode_split").into(),
+                slug: "split",
+            },
+            SegmentedOption {
+                value: "preview",
+                label: i18n.text("opt_view_mode_preview").into(),
+                slug: "preview",
+            },
+        ],
+        selected,
+        on_select,
+        theme,
+        visual_prefs,
+    )
+}
+
+/// SVG 专用三模式默认打开选择器（仅 `preview` / `source` / `split`，明确不含 `live`）。
+pub(crate) fn svg_mode_selector(
+    id_prefix: &'static str,
+    current_mode: &str,
+    on_select: SegmentedSelectHandler<&'static str>,
+    theme: &Theme,
+    visual_prefs: ResolvedVisualPreferences,
+    i18n: &SettingsI18n,
+) -> AnyElement {
+    let selected = FormatDefaultModes::normalize_svg_mode(current_mode);
+    segmented_selector(
+        id_prefix,
+        vec![
+            SegmentedOption {
+                value: "preview",
+                label: i18n.text("opt_view_mode_preview").into(),
+                slug: "preview",
+            },
+            SegmentedOption {
+                value: "source",
+                label: i18n.text("opt_view_mode_source").into(),
+                slug: "source",
+            },
+            SegmentedOption {
+                value: "split",
+                label: i18n.text("opt_view_mode_split").into(),
+                slug: "split",
+            },
+        ],
+        selected,
+        on_select,
+        theme,
+        visual_prefs,
+    )
 }
 
 /// 步进器值与边界配置。

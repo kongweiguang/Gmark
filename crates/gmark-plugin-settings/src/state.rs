@@ -316,6 +316,7 @@ impl SettingsView {
             normalize_editor_line_height_percent(self.preferences.editor_line_height_percent);
         self.preferences.editor_content_width =
             normalize_editor_content_width(self.preferences.editor_content_width);
+        self.preferences.default_view_modes = self.preferences.default_view_modes.normalized();
         self.confirm_reset_pending = false;
         self.save_error = None;
 
@@ -324,6 +325,31 @@ impl SettingsView {
         self.autosave.record_edit(self.preferences.clone());
         self.schedule_autosave(self.hooks.autosave_debounce, cx);
         cx.notify();
+    }
+
+    /// 按开放格式标识更新该格式的默认打开视图模式（自动归一化、即时生效并触发防抖落盘）。
+    ///
+    /// SVG 仅支持 `preview` / `source` / `split`，传入非法值（含 `live`）将经
+    /// `FormatDefaultModes::normalized()` 自动安全回退至 `preview`。
+    pub fn set_format_default_mode(
+        &mut self,
+        format_id: &str,
+        mode: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mode_owned = mode.to_owned();
+        let format_key = format_id.trim().to_ascii_lowercase();
+        self.mutate_preferences(
+            |prefs| match format_key.as_str() {
+                "markdown" => prefs.default_view_modes.markdown = mode_owned,
+                "json" => prefs.default_view_modes.json = mode_owned,
+                "json_lines" | "jsonl" => prefs.default_view_modes.jsonl = mode_owned,
+                "csv" | "tsv" | "csv_tsv" => prefs.default_view_modes.csv_tsv = mode_owned,
+                "svg" => prefs.default_view_modes.svg = mode_owned,
+                _ => {}
+            },
+            cx,
+        );
     }
 
     /// 立即跳过防抖等待并触发一次单飞落盘（如响应 `Ctrl+S` 或测试显式刷新）。

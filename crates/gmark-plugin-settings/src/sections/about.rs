@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 8. 关于与更新（About & Updates）分区：版本信息、检查更新、崩溃日志目录与带内联二次确认的恢复默认。
+//! 10. 关于与更新（About & Updates）分区：版本信息、检查更新、崩溃日志目录与带内联二次确认的恢复默认。
 
 use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
@@ -12,7 +12,7 @@ use gpui::*;
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
-use crate::widgets::{setting_group, setting_row};
+use crate::ui::{settings_block, settings_row};
 
 /// 渲染「关于与更新」设置分区。
 pub(crate) fn render(
@@ -25,7 +25,7 @@ pub(crate) fn render(
 ) -> Vec<AnyElement> {
     let wb = &theme.colors.workbench;
     let ui = i18n.ui();
-    let mut groups = Vec::new();
+    let mut blocks = Vec::new();
 
     // 1. 应用信息与更新
     if matches_query(
@@ -70,14 +70,18 @@ pub(crate) fn render(
 
         let header = div()
             .w_full()
+            .min_w(px(0.0))
             .px(px(14.0))
             .py(px(14.0))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(14.0))
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(200.0))
                     .flex()
                     .items_center()
                     .gap(px(12.0))
@@ -90,6 +94,8 @@ pub(crate) fn render(
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
@@ -124,11 +130,12 @@ pub(crate) fn render(
                             ),
                     ),
             )
-            .child(actions)
+            .child(div().flex_shrink_0().child(actions))
             .into_any_element();
 
-        groups.push(setting_group(
+        blocks.push(settings_block(
             i18n.text("group_app_info"),
+            None,
             vec![header],
             theme,
             visual_prefs,
@@ -145,6 +152,7 @@ pub(crate) fn render(
         let control = if view.confirm_reset_pending {
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
                 .child(
@@ -188,12 +196,14 @@ pub(crate) fn render(
                 .into_any_element()
         };
 
-        groups.push(setting_group(
+        blocks.push(settings_block(
             i18n.text("group_reset"),
-            vec![setting_row(
+            None,
+            vec![settings_row(
                 "settings-row-reset-defaults",
+                Some("icon/ui/refresh.svg"),
                 label_reset,
-                desc_reset,
+                Some(desc_reset.into()),
                 control,
                 theme,
             )],
@@ -202,5 +212,5 @@ pub(crate) fn render(
         ));
     }
 
-    groups
+    blocks
 }

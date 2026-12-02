@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 1. 通用（General）设置分区：语言、启动行为、自动保存、大文件策略与自动更新。
+//! 1. 通用（General）分区：界面语言、启动打开行为、自动保存与自动检查更新。
 
 use std::rc::Rc;
 
@@ -15,7 +15,9 @@ use gpui::*;
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
-use crate::widgets::{SegmentedOption, segmented_selector, setting_group, setting_row, switch_row};
+use crate::ui::{
+    SegmentedOption, segmented_selector, settings_block, settings_row, settings_switch_row,
+};
 
 /// 渲染「通用」设置分区。
 pub(crate) fn render(
@@ -28,7 +30,7 @@ pub(crate) fn render(
 ) -> Vec<AnyElement> {
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
-    let mut groups = Vec::new();
+    let mut blocks = Vec::new();
 
     // 分组 1：语言与启动
     let mut lang_rows = Vec::new();
@@ -101,10 +103,11 @@ pub(crate) fn render(
             );
         }
 
-        lang_rows.push(setting_row(
+        lang_rows.push(settings_row(
             "settings-row-language",
+            Some("icon/ui/type.svg"),
             label_lang,
-            desc_lang,
+            Some(desc_lang.into()),
             lang_controls.into_any_element(),
             theme,
         ));
@@ -137,26 +140,28 @@ pub(crate) fn render(
             theme,
             visual_prefs,
         );
-        lang_rows.push(setting_row(
+        lang_rows.push(settings_row(
             "settings-row-startup",
+            Some("icon/ui/power.svg"),
             label_startup,
-            desc_startup,
+            Some(desc_startup.into()),
             control,
             theme,
         ));
     }
 
     if !lang_rows.is_empty() {
-        groups.push(setting_group(
+        blocks.push(settings_block(
             i18n.text("group_language_startup"),
+            None,
             lang_rows,
             theme,
             visual_prefs,
         ));
     }
 
-    // 分组 2：自动保存、大文件与更新
-    let mut file_rows = Vec::new();
+    // 分组 2：自动保存与更新
+    let mut save_rows = Vec::new();
     let label_autosave = i18n.text("label_auto_save");
     let desc_autosave = i18n.text("desc_auto_save");
     if matches_query(query, &[&label_autosave, &desc_autosave, "autosave auto save 自动保存"]) {
@@ -184,41 +189,12 @@ pub(crate) fn render(
             theme,
             visual_prefs,
         );
-        file_rows.push(setting_row(
+        save_rows.push(settings_row(
             "settings-row-autosave",
+            Some("icon/ui/save.svg"),
             label_autosave,
-            desc_autosave,
+            Some(desc_autosave.into()),
             control,
-            theme,
-        ));
-    }
-
-    let label_mib = i18n.text("label_max_resident_mib");
-    let desc_mib = i18n.text("desc_max_resident_mib");
-    if matches_query(query, &[&label_mib, &desc_mib, "large file paged mib 大文件 分页"]) {
-        let input_box = div()
-            .w(px(110.0))
-            .px(px(8.0))
-            .py(px(4.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(solid.border)
-            .bg(wb.input_surface)
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(view.max_resident_input.clone()),
-            )
-            .child(div().text_xs().text_color(wb.text_tertiary).child("MiB"));
-        file_rows.push(setting_row(
-            "settings-row-max-resident",
-            label_mib,
-            desc_mib,
-            input_box.into_any_element(),
             theme,
         ));
     }
@@ -226,8 +202,9 @@ pub(crate) fn render(
     let label_updates = i18n.text("label_auto_check_updates");
     let desc_updates = i18n.text("desc_auto_check_updates");
     if matches_query(query, &[&label_updates, &desc_updates, "update 更新"]) {
-        file_rows.push(switch_row(
+        save_rows.push(settings_switch_row(
             "settings-auto-check-updates",
+            Some("icon/ui/refresh.svg"),
             label_updates,
             desc_updates,
             view.preferences.auto_check_updates,
@@ -241,14 +218,15 @@ pub(crate) fn render(
         ));
     }
 
-    if !file_rows.is_empty() {
-        groups.push(setting_group(
-            i18n.text("group_autosave_files"),
-            file_rows,
+    if !save_rows.is_empty() {
+        blocks.push(settings_block(
+            i18n.text("group_autosave_updates"),
+            None,
+            save_rows,
             theme,
             visual_prefs,
         ));
     }
 
-    groups
+    blocks
 }
