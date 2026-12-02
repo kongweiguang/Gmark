@@ -259,18 +259,21 @@ pub fn render_status_bar(
         ));
     }
 
-    // 仅真正支持多模式切换的文档渲染右下角模式按钮；OpenFailure/Settings 等非多模式标签页不再误显铅笔图标。
+    // 所有真实文档格式渲染右下角模式图标按钮；OpenFailure/Settings 等非文档工具页隐藏该按钮。
     if config.show_mode_switch
         && summary.mode_picker_enabled
         && !snapshot.available_modes.is_empty()
-        && let Some(mode_label) = summary.mode_label
+        && (summary.mode_label.is_some() || snapshot.active_mode.is_some())
     {
-        let raw_mode = snapshot
-            .status_bar
-            .mode_label
-            .as_ref()
-            .map_or(mode_label.as_ref(), AsRef::as_ref);
-        let mode_icon = icon_for_mode_label(raw_mode);
+        let mode_icon = snapshot
+            .active_mode
+            .map(gmark_document_core::DocumentMode::default_icon_path)
+            .unwrap_or_else(|| {
+                let raw = snapshot.status_bar.mode_label.as_deref()
+                    .or(summary.mode_label.as_deref())
+                    .unwrap_or("live");
+                icon_for_mode_label(raw)
+            });
         right_items.push(render_mode_icon_button(
             mode_icon,
             summary.mode_tooltip,

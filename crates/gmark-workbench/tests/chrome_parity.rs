@@ -133,7 +133,7 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     assert_eq!(paged_md.icon, "icon/ui/info.svg");
 
     use gmark_document_core::{DocumentMode, DocumentModeOption};
-    let picker_labels = |format: FormatId, modes: &[(DocumentMode, &'static str)]| -> Vec<(String, &'static str)> {
+    let picker_entries = |format: FormatId, modes: &[(DocumentMode, &'static str)]| -> Vec<(String, &'static str, bool)> {
         let snap = ChromeSnapshot {
             format_id: Some(format),
             capabilities: DocumentCapabilities { supports_view_modes: true, ..DocumentCapabilities::default() },
@@ -143,48 +143,33 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
         build_view_mode_picker_overlay_localized(&snap, &zh)
             .options
             .into_iter()
-            .map(|o| (o.label.to_string(), mode_picker_icon_for_item_id(o.id.as_ref())))
+            .map(|o| (o.label.to_string(), mode_picker_icon_for_item_id(o.id.as_ref()), o.disabled))
             .collect()
     };
 
-    let md_modes = [
+    let all_four = [
         (DocumentMode::Live, "实时"),
         (DocumentMode::Source, "源码"),
-        (DocumentMode::Split, "源码与预览"),
+        (DocumentMode::Split, "分屏"),
         (DocumentMode::Preview, "预览"),
     ];
-    assert_eq!(
-        picker_labels(FormatId::MARKDOWN, &md_modes),
-        vec![
-            ("实时".to_owned(), "icon/ui/live.svg"),
-            ("源码".to_owned(), "icon/ui/source.svg"),
-            ("源码与预览".to_owned(), "icon/ui/split.svg"),
-            ("预览".to_owned(), "icon/ui/preview.svg"),
-        ]
-    );
-    for (format, live_label) in [
-        (FormatId::JSON, "JSON 图谱"),
-        (FormatId::CSV, "表格"),
-        (FormatId::JSON_LINES, "JSONL"),
+    let expected_all_enabled = vec![
+        ("实时编辑".to_owned(), "icon/ui/live.svg", false),
+        ("源码".to_owned(), "icon/ui/source.svg", false),
+        ("分屏".to_owned(), "icon/ui/split.svg", false),
+        ("预览".to_owned(), "icon/ui/preview.svg", false),
+    ];
+    for format in [
+        FormatId::MARKDOWN,
+        FormatId::JSON,
+        FormatId::CSV,
+        FormatId::TSV,
+        FormatId::JSON_LINES,
     ] {
-        let modes = [
-            (DocumentMode::Live, live_label),
-            (DocumentMode::Source, "源码"),
-            (DocumentMode::Split, "分屏"),
-            (DocumentMode::Preview, "预览"),
-        ];
-        assert_eq!(
-            picker_labels(format, &modes),
-            vec![
-                (live_label.to_owned(), "icon/ui/live.svg"),
-                ("源码".to_owned(), "icon/ui/source.svg"),
-                ("分屏".to_owned(), "icon/ui/split.svg"),
-                ("预览".to_owned(), "icon/ui/preview.svg"),
-            ]
-        );
+        assert_eq!(picker_entries(format, &all_four), expected_all_enabled);
     }
     assert_eq!(
-        picker_labels(
+        picker_entries(
             FormatId::SVG,
             &[
                 (DocumentMode::Source, "源码"),
@@ -193,11 +178,32 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
             ],
         ),
         vec![
-            ("源码".to_owned(), "icon/ui/source.svg"),
-            ("分屏".to_owned(), "icon/ui/split.svg"),
-            ("预览".to_owned(), "icon/ui/preview.svg"),
+            ("实时编辑".to_owned(), "icon/ui/live.svg", true),
+            ("源码".to_owned(), "icon/ui/source.svg", false),
+            ("分屏".to_owned(), "icon/ui/split.svg", false),
+            ("预览".to_owned(), "icon/ui/preview.svg", false),
         ]
     );
+    assert_eq!(
+        picker_entries(FormatId::PLAIN_TEXT, &[(DocumentMode::Source, "源码")]),
+        vec![
+            ("实时编辑".to_owned(), "icon/ui/live.svg", true),
+            ("源码".to_owned(), "icon/ui/source.svg", false),
+            ("分屏".to_owned(), "icon/ui/split.svg", true),
+            ("预览".to_owned(), "icon/ui/preview.svg", true),
+        ]
+    );
+    assert_eq!(
+        picker_entries(FormatId::IMAGE, &[(DocumentMode::Preview, "预览")]),
+        vec![
+            ("实时编辑".to_owned(), "icon/ui/live.svg", true),
+            ("源码".to_owned(), "icon/ui/source.svg", true),
+            ("分屏".to_owned(), "icon/ui/split.svg", true),
+            ("预览".to_owned(), "icon/ui/preview.svg", false),
+        ]
+    );
+    assert!(picker_entries(FormatId::SETTINGS, &all_four).is_empty());
+    assert!(picker_entries(FormatId::OPEN_FAILURE, &all_four).is_empty());
 }
 
 #[gpui::test]
@@ -275,17 +281,25 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
         );
     }
 
-    // 校验极简标题栏几何：高度 34px、46px 窗口三键、零多余标题/工具图标。
+    // 校验极简标题栏几何：高度 34px、右侧更新/设置图标按钮、46px 窗口三键、中间留白无多余标题/徽标。
     let titlebar_bounds = vcx.debug_bounds("wb-titlebar").expect("titlebar bounds");
     assert_eq!(titlebar_bounds.size.height, px(WORKBENCH_TITLEBAR_HEIGHT));
     assert!(vcx.debug_bounds("wb-titlebar-drag").is_some());
     assert!(vcx.debug_bounds("wb-titlebar-caption").is_none());
     assert!(vcx.debug_bounds("wb-titlebar-format-badge").is_none());
+    let updates_bounds = vcx
+        .debug_bounds("wb-titlebar-updates")
+        .expect("titlebar updates icon button bounds");
+    let settings_bounds = vcx
+        .debug_bounds("wb-titlebar-settings")
+        .expect("titlebar settings icon button bounds");
+    assert!(updates_bounds.right() <= settings_bounds.left() + px(1.0));
     if cfg!(not(target_os = "macos")) {
         let close_bounds = vcx
             .debug_bounds("wb-titlebar-close")
             .expect("close button bounds");
         assert_eq!(close_bounds.size.width, px(TITLEBAR_BUTTON_WIDTH));
+        assert!(settings_bounds.right() <= close_bounds.left());
     }
 
     // 校验点击 GMark 品牌词标收起与展开右侧一级菜单项。

@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
+use gmark_document_core::{
+    DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
+};
 use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{
     ExportPayload, PaneItemEvent, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO, SplitViewHost,
@@ -78,6 +80,16 @@ impl SvgViewMode {
             return Some(Self::Preview);
         }
         DocumentMode::from_str_compat(trimmed).map(Self::from_document_mode)
+    }
+
+    /// 从核心 `DocumentViewId` 推导初始 SVG 视图模式（严禁 `live`，非法值安全回退 `Preview`）。
+    #[must_use]
+    pub fn from_document_view_id(view_id: &DocumentViewId) -> Self {
+        match view_id.as_str().trim().to_ascii_lowercase().as_str() {
+            "source" => Self::Source,
+            "split" => Self::Split,
+            _ => Self::Preview,
+        }
     }
 
     /// 返回 `ToggleViewMode` 顺时针切换的下一个模式（`Preview -> Source -> Split -> Preview`）。
@@ -358,7 +370,6 @@ impl SvgDocumentView {
     /// 返回当前文档能力，随 `Preview` 与 `Source`/`Split` 态动态反映编辑与导出能力。
     #[must_use]
     pub fn capabilities(&self, cx: &App) -> DocumentCapabilities {
-        let can_preview = self.can_preview(cx);
         match self.mode {
             SvgViewMode::Preview => {
                 let is_shared = self.source.read(cx).shared_document_id().is_some();
@@ -366,14 +377,14 @@ impl SvgDocumentView {
                     editable: false,
                     saveable: is_shared,
                     can_split_same_document: true,
-                    supports_view_modes: can_preview,
+                    supports_view_modes: true,
                     read_only_forced: !is_shared,
                     ..DocumentCapabilities::read_only_media()
                 }
             }
             SvgViewMode::Source | SvgViewMode::Split => {
                 let mut caps = self.source.read(cx).capabilities();
-                caps.supports_view_modes = can_preview;
+                caps.supports_view_modes = true;
                 caps.can_split_same_document = true;
                 caps
             }

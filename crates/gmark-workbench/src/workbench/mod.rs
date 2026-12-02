@@ -232,7 +232,7 @@ impl Workbench {
     /// 通过 `PluginFactoryRegistry` 按请求创建文档项并打开到目标窗格（若路径已打开则直接复用）。
     pub fn open_document(
         &mut self,
-        request: DocumentOpenRequest,
+        mut request: DocumentOpenRequest,
         target_pane: Option<PaneId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -243,6 +243,7 @@ impl Workbench {
             self.set_active_tab(existing_pane, existing_tab, window, cx)?;
             return Ok((existing_pane, existing_tab));
         }
+        crate::settings::GlobalEditorSettings::apply_default_view_to_request(&mut request, cx);
         let item = self.factories.create_item(request, window, cx)?;
         let pane_id = target_pane.unwrap_or_else(|| self.pane_tree.focused_pane());
         let tab_id = self.open_item_in_pane(pane_id, item, true, cx)?;
@@ -471,7 +472,7 @@ impl Workbench {
         }
         let is_doc_info = matches!(command, DocumentCommand::ShowDocumentInfo);
         let fallback_mode = match &command {
-            DocumentCommand::SetViewMode(mode) => Some(mode.clone()),
+            DocumentCommand::SetViewMode(m) => Some(m.clone()),
             _ => None,
         };
         let result = item.dispatch_command(command, window, cx);
@@ -490,11 +491,9 @@ impl Workbench {
         result
     }
 }
-
 impl Focusable for Workbench {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
-
 impl EventEmitter<WorkbenchEvent> for Workbench {}

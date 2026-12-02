@@ -377,10 +377,20 @@ fn settings_hides_format_menu_and_status_bar_consumes_dynamic_available_modes(
         let snapshot = wb.read(cx).chrome_snapshot(cx);
         assert_eq!(snapshot.active_mode, Some(DocumentMode::Split));
         let picker = build_view_mode_picker_overlay_localized(&snapshot, &strings);
-        let ids: Vec<&str> = picker.options.iter().map(|e| e.id.as_ref()).collect();
-        let labels: Vec<&str> = picker.options.iter().map(|e| e.label.as_ref()).collect();
-        assert_eq!(ids, vec!["mode-source", "mode-split", "mode-preview"]);
-        assert_eq!(labels, vec!["Raw DSL", "Dual", "Rendered"]);
+        let entries: Vec<(&str, &str, bool)> = picker
+            .options
+            .iter()
+            .map(|e| (e.id.as_ref(), e.label.as_ref(), e.disabled))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                ("mode-live", "Live", true),
+                ("mode-source", "Source", false),
+                ("mode-split", "Split", false),
+                ("mode-preview", "Preview", false),
+            ]
+        );
     });
     let _ = EmptyView;
 }

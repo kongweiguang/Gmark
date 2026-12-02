@@ -19,8 +19,8 @@ use gmark_infrastructure::document_io::LocalDocumentIo;
 use gmark_paged_document::OpenProbe;
 use gmark_workbench::chrome::{
     CommandPaletteView, MenuBarView, QuickOpenCandidate, QuickOpenView, ShellActionCallback,
-    ShellChromeAction, StandardChromeSlot, TitleBarCallbacks, TitleBarConfig, UpdatePanelView,
-    WorkbenchChromeSlot, render_status_bar,
+    ShellChromeAction, StandardChromeSlot, TitleBarConfig, UpdatePanelView, WorkbenchChromeSlot,
+    render_status_bar,
 };
 use gmark_workbench::workspace::{
     OutlineJumpHandler, OutlineSidebarState, OutlineToggleHandler, WorkspacePathOpen,
@@ -106,7 +106,9 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        self.inner.render_titlebar(snapshot, window, cx)
+        let has_pending_update = self.update_panel.read(cx).state().has_pending_update();
+        self.inner
+            .render_titlebar_with_pending_update(snapshot, has_pending_update, window, cx)
     }
 
     fn render_status_bar(
@@ -424,16 +426,8 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         show_window_controls: cfg!(not(target_os = "macos")),
     };
 
-    let close_wb = weak_wb.clone();
-    standard.titlebar_callbacks = TitleBarCallbacks {
-        on_minimize_window: Some(Rc::new(|window, _cx| window.minimize_window())),
-        on_toggle_maximize_window: Some(Rc::new(|window, _cx| window.zoom_window())),
-        on_close_window: Some(Rc::new(move |window, cx| {
-            if let Some(wb) = close_wb.upgrade() {
-                let _ = wb.update(cx, |wb, cx| wb.request_close_window(window, cx));
-            }
-        })),
-    };
+    standard.titlebar_callbacks =
+        super::update_wiring::build_titlebar_callbacks(weak_wb.clone(), update_panel.clone());
 
     let sb_ws_sidebar = weak_sidebar.clone();
     let sb_ws_wb = weak_wb.clone();

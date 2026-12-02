@@ -105,6 +105,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         document_loading: DocumentLoadingPreferences {
             max_resident_mib: Some(64),
         },
+        default_view_modes: gmark_config::FormatDefaultModes::default(),
     };
 
     save_app_preferences_with_dirs(&preferences, &dirs)?;
@@ -334,5 +335,82 @@ fn installation_id_is_created_once_and_then_remains_stable() -> Result<()> {
         fs::read_to_string(dirs.installation_id_file())?.trim(),
         first.to_string()
     );
+    Ok(())
+}
+
+#[test]
+fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<()> {
+    use gmark_config::FormatDefaultModes;
+
+    let (_temporary, dirs) = temporary_dirs()?;
+
+    // 1. 默认值符合规范：Markdown/JSON/JSONL/CSV·TSV 为 live，SVG 为 preview。
+    let defaults = FormatDefaultModes::default();
+    assert_eq!(defaults.default_mode_for_format("markdown"), "live");
+    assert_eq!(defaults.default_mode_for_format("json"), "live");
+    assert_eq!(defaults.default_mode_for_format("json_lines"), "live");
+    assert_eq!(defaults.default_mode_for_format("csv"), "live");
+    assert_eq!(defaults.default_mode_for_format("tsv"), "live");
+    assert_eq!(defaults.default_mode_for_format("svg"), "preview");
+    assert_eq!(defaults.default_mode_for_format("image"), "preview");
+    assert_eq!(defaults.default_mode_for_format("plain_text"), "source");
+
+    // 2. 老配置文件缺少 [default_view_modes] 节时完全向后兼容并回退默认。
+    let legacy_toml = "[startup]\nopen = \"new_file\"\n[editor]\nfont_size = 18\n";
+    fs::write(dirs.app_config_file(), legacy_toml)?;
+    let loaded_legacy = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(loaded_legacy.editor_font_size, 18);
+    assert_eq!(loaded_legacy.default_view_modes, FormatDefaultModes::default());
+
+    // 3. 合法配置 TOML 序列化/反序列化往返精确保持。
+    let custom = AppPreferences {
+        default_view_modes: FormatDefaultModes {
+            markdown: "split".into(),
+            json: "source".into(),
+            jsonl: "preview".into(),
+            csv_tsv: "split".into(),
+            svg: "split".into(),
+        },
+        ..AppPreferences::default()
+    };
+    save_app_preferences_with_dirs(&custom, &dirs)?;
+    let loaded_custom = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(loaded_custom.default_view_modes, custom.default_view_modes);
+
+    // 4. 非法字段独立安全回退，尤其是 SVG 严禁 live 必须回退 preview。
+    let invalid_toml = r#"
+[default_view_modes]
+markdown = "SOURCE"
+json = "invalid-mode"
+jsonl = "split"
+csv_tsv = "preview"
+svg = "live"
+"#;
+    fs::write(dirs.app_config_file(), invalid_toml)?;
+    let loaded_invalid = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(loaded_invalid.default_view_modes.markdown, "source");
+    assert_eq!(loaded_invalid.default_view_modes.json, "live");
+    assert_eq!(loaded_invalid.default_view_modes.jsonl, "split");
+    assert_eq!(loaded_invalid.default_view_modes.csv_tsv, "preview");
+    assert_eq!(loaded_invalid.default_view_modes.svg, "preview");
+    assert_eq!(
+        loaded_invalid.default_view_modes.default_mode_for_format("svg"),
+        "preview"
+    );
+
+    // 直接构造含非法字段的内存结构时查询方法同样安全回退。
+    let raw_struct = FormatDefaultModes {
+        markdown: "bogus".into(),
+        json: "split".into(),
+        jsonl: "".into(),
+        csv_tsv: "source".into(),
+        svg: "live".into(),
+    };
+    assert_eq!(raw_struct.default_mode_for_format("markdown"), "live");
+    assert_eq!(raw_struct.default_mode_for_format("json"), "split");
+    assert_eq!(raw_struct.default_mode_for_format("json_lines"), "live");
+    assert_eq!(raw_struct.default_mode_for_format("csv"), "source");
+    assert_eq!(raw_struct.default_mode_for_format("tsv"), "source");
+    assert_eq!(raw_struct.default_mode_for_format("svg"), "preview");
     Ok(())
 }

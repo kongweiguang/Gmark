@@ -25,7 +25,7 @@ use crate::handle::MediaPaneItemHandle;
 use crate::i18n::MediaStrings;
 use crate::image_view::ImagePreviewView;
 use crate::open_failure_view::OpenFailureView;
-use crate::svg_document::SvgDocumentView;
+use crate::svg_document::{SvgDocumentView, SvgViewMode};
 use crate::svg_view::SvgPreviewView;
 use crate::view_state::{MediaViewKind, MediaViewState, OpenFailureKind};
 
@@ -168,7 +168,7 @@ impl MediaPluginFactory {
         let document_id = route.open.document_id;
         let lease = route.open.lease;
         let fallback_handle = lease.handle();
-        let state = view_state.cloned();
+        let state = merge_svg_initial_view(view_state, Some(&route.plan.initial_view));
         let hooks = self.hooks.clone();
         if let Ok(doc) = SvgDocumentView::create_from_shared_lease(
             id,
@@ -281,7 +281,7 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 let Some(path) = open.path else {
                     bail!("SVG preview requires a file path");
                 };
-                let state = open.view_state;
+                let state = merge_svg_initial_view(open.view_state.as_ref(), open.initial_view.as_ref());
                 let hooks = self.hooks.clone();
                 if let Ok(doc) = SvgDocumentView::create_from_path(
                     item_id,
@@ -319,4 +319,21 @@ impl DocumentPluginFactory for MediaPluginFactory {
             other => bail!("gmark.media factory does not handle format '{other}'"),
         }
     }
+}
+
+/// 合并 `initial_view` 至 SVG 初始视图状态：会话恢复的显式 `view_mode` 始终优先于默认打开模式。
+fn merge_svg_initial_view(
+    view_state: Option<&WorkspaceSessionPaneViewState>,
+    initial_view: Option<&DocumentViewId>,
+) -> Option<WorkspaceSessionPaneViewState> {
+    if view_state.and_then(|s| s.view_mode.as_deref()).is_some() {
+        return view_state.cloned();
+    }
+    let Some(view_id) = initial_view else {
+        return view_state.cloned();
+    };
+    let mode = SvgViewMode::from_document_view_id(view_id);
+    let mut merged = view_state.cloned().unwrap_or_default();
+    merged.view_mode = Some(mode.as_str().to_owned());
+    Some(merged)
 }

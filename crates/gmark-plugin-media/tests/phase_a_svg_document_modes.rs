@@ -141,3 +141,53 @@ fn svg_document_supports_three_modes_split_host_ratio_and_export_payload(cx: &mu
                 assert_eq!(item.active_mode(cx), Some(DocumentMode::Split));
     });
 }
+
+#[gpui::test]
+fn svg_initial_view_honors_default_mode_and_image_exposes_preview_mode_capability(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let svg_path = dir.path().join("icon.svg");
+    let img_path = dir.path().join("photo.png");
+    std::fs::write(&svg_path, SAMPLE_SVG).expect("write svg");
+    std::fs::write(&img_path, [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]).expect("write png");
+
+    let factory = MediaPluginFactory::new();
+    let (_, visual_cx) = cx.add_window_view(|_window, _cx| gpui::EmptyView);
+
+    visual_cx.update(|window, cx| {
+        // 1. SVG 按 initial_view="split" 默认以分屏打开。
+        let mut split_req =
+            DocumentOpenRequest::for_path(FormatId::SVG, svg_path.clone(), OpenEntryPoint::WorkspaceTree);
+        split_req.initial_view = Some(gmark_document_core::DocumentViewId::split());
+        let split_item = factory.create_item(split_req, window, cx).expect("svg split");
+        assert_eq!(split_item.active_mode(cx), Some(DocumentMode::Split));
+
+        // 2. 会话恢复显式 view_mode="source" 优先于默认 initial_view="split"。
+        let mut session_req =
+            DocumentOpenRequest::for_path(FormatId::SVG, svg_path.clone(), OpenEntryPoint::SessionRestore);
+        session_req.initial_view = Some(gmark_document_core::DocumentViewId::split());
+        session_req.view_state = Some(gmark_config::WorkspaceSessionPaneViewState {
+            view_mode: Some("source".to_owned()),
+            ..gmark_config::WorkspaceSessionPaneViewState::default()
+        });
+        let restored_item = factory.create_item(session_req, window, cx).expect("svg restored");
+        assert_eq!(restored_item.active_mode(cx), Some(DocumentMode::Source));
+
+        // 3. Image 声明 supports_view_modes=true、available_modes=[Preview]、active_mode=Preview，
+        //    且 ToggleViewMode 安全无操作返回 Handled。
+        let img_req =
+            DocumentOpenRequest::for_path(FormatId::IMAGE, img_path.clone(), OpenEntryPoint::WorkspaceTree);
+        let img_item = factory.create_item(img_req, window, cx).expect("image item");
+        assert!(img_item.capabilities(cx).supports_view_modes);
+        assert_eq!(img_item.active_mode(cx), Some(DocumentMode::Preview));
+        let img_modes: Vec<DocumentMode> =
+            img_item.available_modes(cx).into_iter().map(|m| m.mode).collect();
+        assert_eq!(img_modes, vec![DocumentMode::Preview]);
+        assert_eq!(
+            img_item.dispatch_command(DocumentCommand::ToggleViewMode, window, cx),
+            CommandDispatchResult::Handled
+        );
+    });
+}

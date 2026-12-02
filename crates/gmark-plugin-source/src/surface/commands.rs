@@ -161,6 +161,16 @@ impl SourceSurfaceView {
                 self.normalize_line_endings_by_name(&ending, cx);
                 CommandDispatchResult::Handled
             }
+            DocumentCommand::ToggleViewMode => CommandDispatchResult::Handled,
+            DocumentCommand::SetViewMode(mode) => {
+                if mode.eq_ignore_ascii_case("source") {
+                    CommandDispatchResult::Handled
+                } else {
+                    CommandDispatchResult::Unsupported(format!(
+                        "source plugin does not support view mode '{mode}'"
+                    ))
+                }
+            }
             DocumentCommand::Custom(ref raw) => {
                 self.dispatch_custom_command(raw, &cmd, window, cx)
             }

@@ -88,8 +88,14 @@ pub(crate) fn open_editor_window(
                 let weak_wb = cx.entity().downgrade();
                 let open_options = wire_composition.markdown_open_options_for(weak_wb, policy);
                 let item_id = PaneItemId::new();
+                let initial_mode = gmark_plugin_markdown::MarkdownViewMode::from_mode_str(
+                    crate::preferences::EditorSettings::default_view_modes(cx)
+                        .default_mode_for_format(FormatId::MARKDOWN.as_str()),
+                )
+                .unwrap_or(gmark_plugin_markdown::MarkdownViewMode::Live);
                 let config = MarkdownViewConfig {
                     item_id,
+                    initial_mode,
                     recovery_dir: open_options.recovery_dir.clone(),
                     event_sink: open_options.event_sink.clone(),
                     workspace_markdown_provider: open_options.workspace_markdown_provider.clone(),

@@ -22,6 +22,7 @@ use crate::ports::{
 use super::runtime::{
     build_controller, build_host_controller, build_resident_text_host_controller, display_encoding,
     file_key, map_registry_error, normalize_open_error_message, normalize_path, registry_key_path,
+    simplify_verbatim_path,
 };
 use super::source::ResidentMarkdownSource;
 use super::types::{
@@ -385,7 +386,12 @@ impl DocumentService {
         let text_encoding = metadata.session().profile.encoding.clone();
         let encoding = display_encoding(&text_encoding);
         let loading_limits = metadata.session().loading_limits;
-        let file_path = registry_key_path(&key);
+        let canonical = metadata.session().file_identity.canonical_path.clone();
+        let file_path = if canonical.as_os_str().is_empty() {
+            registry_key_path(&key)
+        } else {
+            simplify_verbatim_path(canonical)
+        };
         drop(metadata);
         let shared = SharedResidentOpen {
             lease,
@@ -415,7 +421,12 @@ impl DocumentService {
         let text_encoding = metadata.session().profile.encoding.clone();
         let encoding = display_encoding(&text_encoding);
         let loading_limits = metadata.session().loading_limits;
-        let file_path = registry_key_path(&key);
+        let canonical = metadata.session().file_identity.canonical_path.clone();
+        let file_path = if canonical.as_os_str().is_empty() {
+            registry_key_path(&key)
+        } else {
+            simplify_verbatim_path(canonical)
+        };
         drop(metadata);
         let shared = SharedDocumentHostOpen {
             lease,

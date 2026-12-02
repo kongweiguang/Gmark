@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use crate::{
+    default_modes::FormatDefaultModes,
     media_and_theme::{normalize_markdown_style_id, normalize_optional_pack_id},
     preferences::{AppPreferences, ShortcutConfig, StatusBarButton},
 };
@@ -21,6 +22,7 @@ pub(crate) struct PreferencesFile {
     status_bar: StatusBarPreferencesFile,
     workspace: WorkspacePreferencesFile,
     documents: DocumentsPreferencesFile,
+    default_view_modes: FormatDefaultModes,
     keybindings: ShortcutConfig,
 }
 
@@ -179,6 +181,7 @@ impl From<&AppPreferences> for PreferencesFile {
                     max_resident_mib: value.document_loading.max_resident_mib,
                 },
             },
+            default_view_modes: value.default_view_modes.normalized(),
             keybindings: value.keybindings.clone(),
         }
     }

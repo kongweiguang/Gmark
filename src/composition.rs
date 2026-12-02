@@ -117,12 +117,16 @@ impl DesktopComposition {
 
         let plugins = builtin_plugin_registry();
         let formats = plugins.format_registry().clone();
-        let open_router = Arc::new(OpenRouter::from_plugin_registry(
-            &plugins,
-            document_service.inner().clone(),
-            Arc::new(CompositionProbePort),
-            Arc::new(CompositionReaderPort),
-        ));
+        let default_modes = crate::preferences::EditorSettings::default_view_modes(cx);
+        let open_router = Arc::new(
+            OpenRouter::from_plugin_registry(
+                &plugins,
+                document_service.inner().clone(),
+                Arc::new(CompositionProbePort),
+                Arc::new(CompositionReaderPort),
+            )
+            .with_default_view_modes(default_modes),
+        );
         let recovery_dir = crate::config::AppDirs::from_system()
             .ok()
             .map(|dirs| dirs.recovery_dir());

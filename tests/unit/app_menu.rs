@@ -527,8 +527,25 @@ fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
         vec![readme_path]
     );
     assert_eq!(
+        resolve_folder_initial_files(with_readme.path(), &[])[0]
+            .file_name()
+            .and_then(|n| n.to_str()),
+        Some("README.md")
+    );
+    assert_eq!(
         resolve_folder_initial_files(with_readme.path(), std::slice::from_ref(&explicit_file)),
         vec![explicit_file]
+    );
+
+    // 保留磁盘实际大小写（如混合大小写 Readme.md），不硬编码替换大小写。
+    let mixed_case_dir = tempfile::tempdir().expect("tempdir with mixed-case readme");
+    let mixed_readme = mixed_case_dir.path().join("Readme.md");
+    std::fs::write(&mixed_readme, "# Mixed\n").expect("write mixed readme");
+    let resolved_mixed = resolve_folder_initial_files(mixed_case_dir.path(), &[]);
+    assert_eq!(resolved_mixed.len(), 1);
+    assert_eq!(
+        resolved_mixed[0].file_name().and_then(|n| n.to_str()),
+        Some("Readme.md")
     );
 
     let without_readme = tempfile::tempdir().expect("tempdir without readme");

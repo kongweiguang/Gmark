@@ -87,7 +87,7 @@ pub(crate) fn folder_window_title(folder: &Path) -> SharedString {
     format!("{name} — GMark").into()
 }
 
-/// 决定新工作区窗口初始要打开的文件列表：显式文件优先；仅传目录时若存在 `README.md` 则自动打开。
+/// 决定新工作区窗口初始要打开的文件列表：显式文件优先；仅传目录时通过 `read_dir` 精确保留磁盘真实文件名大小写探测根目录 README。
 pub(crate) fn resolve_folder_initial_files(
     folder: &Path,
     explicit_files: &[PathBuf],
@@ -95,12 +95,36 @@ pub(crate) fn resolve_folder_initial_files(
     if !explicit_files.is_empty() {
         return explicit_files.to_vec();
     }
-    let readme = folder.join("README.md");
-    if readme.is_file() {
+    if let Some(readme) = find_disk_readme_file(folder) {
         vec![readme]
     } else {
         Vec::new()
     }
+}
+
+/// 扫描目录条目按大小写不敏感匹配 `README.md` 并保留磁盘真实条目名，
+/// 优先精确匹配 `README.md`，避免 Windows 大小写不敏感路径拼接导致 Tab 展示小写 `readme.md`。
+fn find_disk_readme_file(folder: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(folder).ok()?;
+    let mut matches: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.eq_ignore_ascii_case("readme.md") {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_file() {
+            matches.push((name_str.to_owned(), path));
+        }
+    }
+    if let Some((_, exact)) = matches.iter().find(|(name, _)| name == "README.md") {
+        return Some(exact.clone());
+    }
+    matches.sort_by(|a, b| a.0.cmp(&b.0));
+    matches.into_iter().next().map(|(_, path)| path)
 }
 
 /// 将目录作为新工作区窗口打开，自动挂载并展开左侧文件树。

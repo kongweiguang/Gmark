@@ -3,18 +3,21 @@
 //! 桌面组合根的更新浮层（`UpdatePanelView`）与全局 `UpdateCoordinator` 双向状态/动作桥接。
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_document_core::LoadingPolicy;
 use gmark_plugin_media::{OpenFailureRetryCallback, SvgLeaseAcquireCallback};
-use gmark_workbench::chrome::{UpdatePanelAction, UpdatePanelState, UpdatePanelView};
+use gmark_workbench::chrome::{
+    TitleBarCallbacks, UpdatePanelAction, UpdatePanelState, UpdatePanelView,
+};
 use gmark_workbench::workspace::WorkspacePathOpen;
 use gmark_workbench::{NoticeLevel, Workbench};
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
 use crate::i18n::I18nManager;
-use crate::net::update_v2::SystemTrust;
+use crate::net::update_v2::{CheckOrigin, SystemTrust};
 use crate::updater::{UpdateCoordinator, UpdateState};
 
 /// 构造窗口级 `UpdatePanelView` 并将其动作回派给全局 `UpdateCoordinator`。
@@ -204,6 +207,43 @@ pub(super) fn build_open_failure_retry_hook(
             Ok(())
         },
     )
+}
+
+/// 构造桌面标题栏回调集合：接通窗口三键、手动检查更新与独占单例「设置」标签页入口。
+pub(super) fn build_titlebar_callbacks(
+    workbench: WeakEntity<Workbench>,
+    update_panel: Entity<UpdatePanelView>,
+) -> TitleBarCallbacks {
+    let close_wb = workbench.clone();
+    let settings_wb = workbench;
+    TitleBarCallbacks {
+        on_minimize_window: Some(Rc::new(|window, _cx| window.minimize_window())),
+        on_toggle_maximize_window: Some(Rc::new(|window, _cx| window.zoom_window())),
+        on_close_window: Some(Rc::new(move |window, cx| {
+            if let Some(wb) = close_wb.upgrade() {
+                let _ = wb.update(cx, |wb, cx| wb.request_close_window(window, cx));
+            }
+        })),
+        on_check_updates: Some(Rc::new(move |_window, cx| {
+            if cx.try_global::<UpdateCoordinator>().is_some() {
+                UpdateCoordinator::check(CheckOrigin::Manual, cx);
+                sync_update_panel(&update_panel, cx);
+            }
+        })),
+        on_open_settings: Some(Rc::new(move |window, cx| {
+            let wb = settings_wb.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = wb.update(cx, |this, cx| {
+                    if let Err(error) =
+                        crate::preferences::open_settings_tab_in_workbench(this, window, cx)
+                    {
+                        eprintln!("failed to open settings tab: {error}");
+                    }
+                });
+            });
+        })),
+        has_pending_update: false,
+    }
 }
 
 /// 构造 SVG 共享租约获取回调，使 `MediaPluginFactory::create_item` 也复用唯一 `OpenRouter` 租约。

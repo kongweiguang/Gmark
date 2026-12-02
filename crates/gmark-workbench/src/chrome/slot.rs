@@ -140,6 +140,30 @@ impl StandardChromeSlot {
         self
     }
 
+    /// 绑定右侧快捷动作的动态更新红点态并渲染标题栏。
+    pub fn render_titlebar_with_pending_update(
+        &self,
+        snapshot: &ChromeSnapshot,
+        has_pending_update: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let mut callbacks = self.titlebar_callbacks.clone();
+        callbacks.has_pending_update = has_pending_update;
+        let menu_bar_el = self
+            .menu_bar
+            .as_ref()
+            .map(|entity| entity.clone().into_any_element());
+        render_titlebar(
+            snapshot,
+            &self.titlebar_config,
+            &callbacks,
+            menu_bar_el,
+            window,
+            cx,
+        )
+    }
+
     /// 配置右侧文档大纲侧栏初始停靠状态与宽度。
     pub fn with_document_sidebar(mut self, open: bool, width: f32) -> Self {
         self.document_sidebar_open = open;

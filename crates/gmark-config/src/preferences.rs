@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::default_modes::FormatDefaultModes;
 use crate::media_and_theme::{
     DEFAULT_MARKDOWN_STYLE_ID, MediaDisplayPreferences, ThemePreferences,
 };
@@ -413,6 +414,8 @@ pub struct AppPreferences {
     pub status_bar: StatusBarPreferences,
     /// 文档加载偏好。
     pub document_loading: DocumentLoadingPreferences,
+    /// 各文档格式首次打开时的默认视图模式偏好。
+    pub default_view_modes: FormatDefaultModes,
 }
 
 /// Wave 2 adapter 可使用的简短领域别名。
@@ -448,6 +451,7 @@ impl Default for AppPreferences {
             keybindings: ShortcutConfig::new(),
             status_bar: StatusBarPreferences::default(),
             document_loading: DocumentLoadingPreferences::default(),
+            default_view_modes: FormatDefaultModes::default(),
         }
     }
 }

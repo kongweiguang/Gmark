@@ -346,6 +346,7 @@ fn saves_and_reads_preferences() {
         document_loading: DocumentLoadingPreferences {
             max_resident_mib: Some(32),
         },
+        default_view_modes: gmark_config::FormatDefaultModes::default(),
     };
 
     save_app_preferences_with_dirs(&preferences, &dirs)
