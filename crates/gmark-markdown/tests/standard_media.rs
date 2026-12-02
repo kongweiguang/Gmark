@@ -154,3 +154,51 @@ fn rejects_plain_navigation_links_inline_text_and_non_legacy_unsafe_urls() {
         "image syntax must not be misclassified as a ResourceRecord"
     );
 }
+
+#[test]
+fn strips_whitespace_and_control_chars_before_scheme_classification_and_ignores_dotted_directories()
+{
+    for smuggled_image in [
+        "![click](< javascript:alert(1)>)",
+        "![click](<java&#x09;script:alert(1)>)",
+    ] {
+        let link = parse_standard_media_link(smuggled_image, None)
+            .expect("image syntax remains parseable for downstream policy handling");
+        assert!(matches!(link.location, ResourceLocation::Url(_)));
+        assert!(
+            link.is_unsafe_url(),
+            "smuggled scheme must be classified unsafe: {smuggled_image}"
+        );
+    }
+
+    for smuggled_media in [
+        "[x](< javascript:alert(1).mp4>)",
+        "[x](<java&#x09;script:alert(1).mp4>)",
+    ] {
+        assert!(
+            parse_standard_media_link(smuggled_media, None).is_none(),
+            "non-legacy smuggled javascript media link must be rejected: {smuggled_media}"
+        );
+        assert!(
+            parse_resource_parts(smuggled_media).is_none(),
+            "parse_resource_parts must reject smuggled javascript media link: {smuggled_media}"
+        );
+    }
+
+    let legacy_smuggled =
+        ResourceRecord::parse("[x](<java&#x09;script:alert(1)> \"gmark:resource\")", None)
+            .expect("legacy syntax remains inspectable");
+    assert!(matches!(legacy_smuggled.location, ResourceLocation::Url(_)));
+    assert!(legacy_smuggled.is_unsafe_url());
+
+    for dotted_dir in [
+        "[Release](./v1.2/)",
+        "[Release](./v1.2/?tab=1)",
+        r"[Release](.\v1.2\)",
+    ] {
+        assert!(
+            parse_standard_media_link(dotted_dir, None).is_none(),
+            "directory link containing dots must not be misclassified as a file: {dotted_dir}"
+        );
+    }
+}

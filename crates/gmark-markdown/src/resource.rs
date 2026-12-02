@@ -255,27 +255,48 @@ fn infer_kind(destination: &str, location: &ResourceLocation) -> ResourceKind {
     }
 }
 
+/// Classifies a Markdown link destination lexically without performing filesystem or network I/O.
+///
+/// ASCII whitespace and control characters are stripped before scheme detection so smuggled
+/// schemes like `< javascript:alert(1)>` or `<java&#x09;script:alert(1)>` are classified as
+/// URLs rather than falling back to `ResourceLocation::Local`.
 pub(crate) fn classify_location(destination: &str, base_dir: Option<&Path>) -> ResourceLocation {
-    if is_windows_drive_path(destination) || !has_url_scheme(destination) {
-        let path = Path::new(destination);
-        let path = if path.is_absolute() {
-            path.to_path_buf()
-        } else if let Some(base_dir) = base_dir {
-            base_dir.join(path)
-        } else {
-            path.to_path_buf()
-        };
-        return ResourceLocation::Local(path);
+    let trimmed = destination.trim();
+    if is_windows_drive_path(trimmed) {
+        return ResourceLocation::Local(PathBuf::from(trimmed));
     }
-    if let Ok(url) = Url::parse(destination) {
-        if url.scheme().eq_ignore_ascii_case("file")
-            && let Ok(path) = url.to_file_path()
-        {
-            return ResourceLocation::Local(path);
+    let normalized = normalize_scheme_probe(destination);
+    if has_url_scheme(&normalized) {
+        if let Ok(url) = Url::parse(trimmed).or_else(|_| Url::parse(&normalized)) {
+            if url.scheme().eq_ignore_ascii_case("file")
+                && let Ok(path) = url.to_file_path()
+            {
+                return ResourceLocation::Local(path);
+            }
+            return ResourceLocation::Url(url);
         }
-        return ResourceLocation::Url(url);
+        if let Some((scheme, _)) = normalized.split_once(':')
+            && let Ok(url) = Url::parse(&format!("{scheme}:invalid"))
+        {
+            return ResourceLocation::Url(url);
+        }
     }
-    ResourceLocation::Local(PathBuf::from(destination))
+    let path = Path::new(destination);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(base_dir) = base_dir {
+        base_dir.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    ResourceLocation::Local(path)
+}
+
+fn normalize_scheme_probe(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace() && !character.is_control())
+        .collect()
 }
 
 pub(crate) fn is_unsafe_location(location: &ResourceLocation) -> bool {

@@ -19,7 +19,8 @@ use assets::{
     relative_export_asset_href, select_export_asset_target, validate_export_asset_target,
 };
 use render::{
-    render_inline_media_html, render_resource_card_html, render_standard_link_html,
+    is_file_uri_destination, is_safe_export_url, render_inline_media_html,
+    render_prepared_inline_media_markdown, render_resource_card_html, render_standard_link_html,
     render_standard_link_markdown, standalone_media_line,
 };
 
@@ -147,7 +148,17 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
                 continue;
             }
 
+            let allow_mailto = !matches!(
+                (link.kind, mode),
+                (
+                    StandardMediaKind::Video | StandardMediaKind::Audio,
+                    ExportMediaMode::Inline
+                )
+            );
             let (href, status) = match &link.location {
+                ResourceLocation::Local(_) if is_file_uri_destination(&link.destination) => {
+                    (None, "协议不支持")
+                }
                 ResourceLocation::Local(path) if path.is_file() => {
                     let asset_directory = ensure_export_asset_directory(
                         &mut prepared_asset_directory,
@@ -184,10 +195,15 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
                     (Some(href), "就绪")
                 }
                 ResourceLocation::Local(_) => (None, "文件不存在"),
-                ResourceLocation::Url(_) if link.is_unsafe_url() => (None, "协议不支持"),
+                ResourceLocation::Url(url)
+                    if link.is_unsafe_url() || !is_safe_export_url(url.as_str(), allow_mailto) =>
+                {
+                    (None, "协议不支持")
+                }
                 ResourceLocation::Url(url) => (Some(url.to_string()), "在线"),
             };
             if matches!(link.location, ResourceLocation::Local(_))
+                && !is_file_uri_destination(&link.destination)
                 && let Some(completed) = completed
             {
                 completed.fetch_add(1, Ordering::Release);
@@ -200,14 +216,19 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
                 ) => render_resource_card_html(&link, href.as_deref(), status),
                 (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
                     match href.as_deref() {
-                        Some(target_href) => render_standard_link_markdown(&link, target_href, false),
+                        Some(target_href) => {
+                            render_prepared_inline_media_markdown(&link, target_href)
+                        }
                         None => render_resource_card_html(&link, None, status),
                     }
                 }
                 (_, ExportMediaMode::Link) => match href.as_deref() {
                     Some(target_href) => render_standard_link_markdown(&link, target_href, true),
-                    None if link.is_unsafe_url() => {
+                    None if status == "协议不支持" => {
                         render_resource_card_html(&link, None, status)
+                    }
+                    None if !is_safe_export_url(&link.destination, true) => {
+                        render_resource_card_html(&link, None, "协议不支持")
                     }
                     None => render_standard_link_markdown(&link, &link.destination, true),
                 },
@@ -261,7 +282,9 @@ pub fn count_local_export_resources(
             if link.is_image_syntax && mode == ExportMediaMode::Inline {
                 return None;
             }
-            matches!(link.location, ResourceLocation::Local(_)).then_some(())
+            (matches!(link.location, ResourceLocation::Local(_))
+                && !is_file_uri_destination(&link.destination))
+            .then_some(())
         })
         .count()
 }
@@ -302,22 +325,29 @@ pub(crate) fn rewrite_standalone_media_blocks(
                     ExportMediaMode::Inline,
                 ) => {
                     let (href, status) = match &link.location {
+                        ResourceLocation::Local(_) if is_file_uri_destination(&link.destination) => {
+                            (None, "协议不支持")
+                        }
                         ResourceLocation::Local(path) if path.is_file() => (None, "就绪"),
                         ResourceLocation::Local(_) => (None, "文件不存在"),
-                        ResourceLocation::Url(_) if link.is_unsafe_url() => (None, "协议不支持"),
+                        ResourceLocation::Url(url)
+                            if link.is_unsafe_url() || !is_safe_export_url(url.as_str(), true) =>
+                        {
+                            (None, "协议不支持")
+                        }
                         ResourceLocation::Url(url) => (Some(url.to_string()), "在线"),
                     };
                     render_resource_card_html(&link, href.as_deref(), status)
                 }
                 (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
-                    if link.is_unsafe_url() {
+                    if link.is_unsafe_url() || !is_safe_export_url(&link.destination, false) {
                         render_resource_card_html(&link, None, "协议不支持")
                     } else {
                         render_inline_media_html(&link, &link.destination)
                     }
                 }
                 (_, ExportMediaMode::Link) => {
-                    if link.is_unsafe_url() {
+                    if link.is_unsafe_url() || !is_safe_export_url(&link.destination, true) {
                         render_resource_card_html(&link, None, "协议不支持")
                     } else if link.is_image_syntax {
                         render_standard_link_html(&link, &link.destination)

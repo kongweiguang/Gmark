@@ -380,6 +380,9 @@ fn extract_extension(destination: &str, location: &ResourceLocation) -> Option<S
         ResourceLocation::Local(_) => destination.split(['?', '#']).next().unwrap_or(destination),
         ResourceLocation::Url(url) => url.path(),
     };
+    if raw_path.ends_with('/') || raw_path.ends_with('\\') {
+        return None;
+    }
     let candidate = Path::new(raw_path)
         .extension()
         .and_then(|extension| extension.to_str())

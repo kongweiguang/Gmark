@@ -339,3 +339,110 @@ fn export_options_defaults_and_standard_markdown_media_modes_work_without_propri
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn export_blocks_smuggled_javascript_vbscript_and_file_schemes_across_all_media_modes() {
+    let theme = ExportTheme::default();
+    let link_images = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Link,
+            video_audio: ExportMediaMode::Inline,
+            file: ExportMediaMode::Link,
+        },
+    };
+
+    for payload in [
+        "![click](< javascript:alert(1)>)",
+        "![click](<java&#x09;script:alert(1)>)",
+        "![x](file:///etc/passwd)",
+        "![x](vbscript:msgbox(1))",
+    ] {
+        let html = render_html_with_options(payload, &theme, "Sec", None, &link_images);
+        let lower = html.to_ascii_lowercase();
+        assert!(!lower.contains("<a "), "unexpected clickable link for {payload}: {html}");
+        assert!(!lower.contains("href="), "unexpected href attribute for {payload}: {html}");
+        assert!(!lower.contains("src="), "unexpected src attribute for {payload}: {html}");
+        assert!(html.contains("<div class=\"gmark-resource-card\">"), "expected inert card for {payload}: {html}");
+        assert!(html.contains("协议不支持"), "expected unsafe status card for {payload}: {html}");
+    }
+
+    for media_payload in [
+        "[x](< javascript:alert(1).mp4>)",
+        "[x](<java&#x09;script:alert(1).mp4>)",
+        "[x](<java&#x09;script:alert(1).mp4> \"gmark:resource;type=video\")",
+    ] {
+        let html = render_html_with_options(media_payload, &theme, "Sec", None, &link_images);
+        let lower = html.to_ascii_lowercase();
+        assert!(!lower.contains("<video"), "unexpected <video> for {media_payload}: {html}");
+        assert!(!lower.contains("src="), "unexpected src attribute for {media_payload}: {html}");
+    }
+
+    let legacy_vbscript = render_html(
+        "[legacy](vbscript:msgbox(1) \"gmark:resource\")",
+        &theme,
+        "Sec",
+    );
+    assert!(!legacy_vbscript.contains("<a class=\"gmark-resource-card\""));
+    assert!(!legacy_vbscript.to_ascii_lowercase().contains("href="));
+    assert!(legacy_vbscript.contains("<div class=\"gmark-resource-card\">"));
+    assert!(legacy_vbscript.contains("协议不支持"));
+}
+
+#[test]
+fn two_stage_inline_export_preserves_extensionless_legacy_explicit_video_links() {
+    let root = std::env::temp_dir().join(format!("gmark-export-legacy-vid-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("video.dat"), b"raw-video-bytes").unwrap();
+    let output = root.join("inline.html");
+    let cancelled = AtomicBool::new(false);
+    let options = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Inline,
+            video_audio: ExportMediaMode::Inline,
+            file: ExportMediaMode::Link,
+        },
+    };
+    let markdown = concat!(
+        "[Remote](https://example.test/stream \"gmark:resource;type=video\")\n\n",
+        "[Local](./video.dat \"gmark:resource;type=video\")"
+    );
+
+    let direct_html =
+        render_html_with_options(markdown, &ExportTheme::default(), "Direct", Some(&root), &options);
+    assert!(direct_html.contains(
+        "<video controls preload=\"metadata\" src=\"https://example.test/stream\"></video>"
+    ));
+    assert!(direct_html.contains(
+        "<video controls preload=\"metadata\" src=\"./video.dat\"></video>"
+    ));
+    assert!(!direct_html.contains("gmark:resource"));
+
+    let prepared = prepare_html_resources_with_options(
+        markdown,
+        Some(&root),
+        &output,
+        &cancelled,
+        None,
+        &options,
+    )
+    .unwrap();
+    assert!(root.join("inline.assets/video.dat").is_file());
+
+    let two_stage_html = render_html_with_options(
+        &prepared.markdown,
+        &ExportTheme::default(),
+        "TwoStage",
+        Some(&root),
+        &options,
+    );
+    assert!(two_stage_html.contains(
+        "<video controls preload=\"metadata\" src=\"https://example.test/stream\"></video>"
+    ));
+    assert!(two_stage_html.contains(
+        "<video controls preload=\"metadata\" src=\"./inline.assets/video.dat\"></video>"
+    ));
+    assert!(!two_stage_html.contains("gmark:resource"));
+
+    prepared.cleanup_created();
+    let _ = fs::remove_dir_all(&root);
+}

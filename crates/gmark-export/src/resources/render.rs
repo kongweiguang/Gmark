@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Standalone media/file line detection and safe HTML/Markdown rendering for export.
+//! Standalone media/file line detection, export URL allowlist validation, and safe HTML rendering.
 
 use std::path::Path;
 
 use gmark_markdown::{
-    ResourceLocation, StandardMediaKind, StandardMediaLink, escape_html,
+    RESOURCE_MARKER, ResourceLocation, StandardMediaKind, StandardMediaLink, escape_html,
     format_standard_markdown_link, parse_standard_media_link,
 };
 
@@ -22,7 +22,60 @@ pub(crate) fn standalone_media_line(
     Some((format!("{indent}{}", &rest[..prefix_length]), link))
 }
 
-/// Renders one structured GMark resource card HTML snippet with escaped metadata.
+/// Validates a URL or relative path before emitting it into exported HTML `href` or `src`.
+///
+/// Mirrors `gmark-markdown`'s HTML export sanitizer (`html_policy.rs`) after stripping ASCII
+/// whitespace and control characters so smuggled schemes (` javascript:`, `java\tscript:`,
+/// `vbscript:`, `data:`, `blob:`, `file:`, etc.), protocol-relative URLs, and raw Windows
+/// drive paths can never bypass sanitization.
+pub(crate) fn is_safe_export_url(raw: &str, allow_mailto: bool) -> bool {
+    if raw.is_empty()
+        || raw.trim() != raw
+        || raw.chars().any(char::is_control)
+        || raw.starts_with("//")
+        || raw.starts_with("\\\\")
+    {
+        return false;
+    }
+    let normalized: String = raw
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace() && !character.is_control())
+        .collect();
+    if normalized.is_empty() || normalized.starts_with("//") || normalized.starts_with("\\\\") {
+        return false;
+    }
+    let before_delimiter = normalized
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if let Some((scheme, _)) = before_delimiter.split_once(':') {
+        let scheme = scheme.to_ascii_lowercase();
+        let allowed = match scheme.as_str() {
+            "http" | "https" => true,
+            "mailto" => allow_mailto,
+            _ => false,
+        };
+        return allowed && url::Url::parse(raw).is_ok();
+    }
+    true
+}
+
+/// Returns whether a raw Markdown destination declares a `file:` URI scheme (even with
+/// whitespace/control smuggling), which must be rejected on HTML export.
+pub(crate) fn is_file_uri_destination(raw: &str) -> bool {
+    let normalized: String = raw
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace() && !character.is_control())
+        .collect();
+    normalized
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .and_then(|segment| segment.split_once(':'))
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"))
+}
+
+/// Renders one structured GMark resource card HTML snippet with escaped metadata and
+/// strict `href` protocol allowlist enforcement.
 pub(crate) fn render_resource_card_html(
     link: &StandardMediaLink,
     href: Option<&str>,
@@ -43,7 +96,7 @@ pub(crate) fn render_resource_card_html(
         escape_html(target),
         escape_html(status),
     );
-    match href.filter(|value| !value.is_empty()) {
+    match href.filter(|value| is_safe_export_url(value, true)) {
         Some(value) => format!(
             "<a class=\"gmark-resource-card\" href=\"{}\">{content}</a>",
             escape_html(value)
@@ -52,8 +105,12 @@ pub(crate) fn render_resource_card_html(
     }
 }
 
-/// Renders a GMark-owned inline `<video>` or `<audio>` figure after user-HTML sanitization.
+/// Renders a GMark-owned inline `<video>` or `<audio>` figure after user-HTML sanitization,
+/// refusing any `src` that fails the strict export media URL allowlist.
 pub(crate) fn render_inline_media_html(link: &StandardMediaLink, href: &str) -> String {
+    if !is_safe_export_url(href, false) {
+        return render_resource_card_html(link, None, "协议不支持");
+    }
     let escaped_href = escape_html(href);
     let escaped_label = escape_html(&link.label);
     let element = match link.kind {
@@ -86,8 +143,60 @@ pub(crate) fn render_standard_link_markdown(
     )
 }
 
-/// Renders a standard HTML hyperlink when an image syntax line is exported in link mode.
+/// Formats the intermediate Markdown line produced by `prepare_html_resources_with_options`
+/// for `video_audio: ExportMediaMode::Inline`.
+///
+/// Standard media links and legacy links whose destination already carries a video/audio
+/// extension emit pure CommonMark `[label](href)`. Only legacy extensionless `type=video`
+/// links retain their legacy hint in the intermediate projection so the subsequent
+/// `render_html_with_options` pass still renders `<video>` and strips the marker from HTML.
+pub(crate) fn render_prepared_inline_media_markdown(
+    link: &StandardMediaLink,
+    href: &str,
+) -> String {
+    let standard = render_standard_link_markdown(link, href, false);
+    if !link.is_legacy_resource_marker {
+        return standard;
+    }
+    let reparsed_matches = parse_standard_media_link(&standard, None)
+        .is_some_and(|parsed| parsed.kind == link.kind);
+    if reparsed_matches {
+        return standard;
+    }
+    if link.kind == StandardMediaKind::Video {
+        let escaped_label = link
+            .label
+            .replace('\\', "\\\\")
+            .replace('[', "\\[")
+            .replace(']', "\\]");
+        let escaped_href = if href
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '(' | ')' | '"'))
+        {
+            format!(
+                "<{}>",
+                href.replace('\\', "\\\\")
+                    .replace('<', "\\<")
+                    .replace('>', "\\>")
+            )
+        } else {
+            href.replace('\\', "\\\\")
+                .replace('(', "\\(")
+                .replace(')', "\\)")
+                .replace('<', "\\<")
+                .replace('>', "\\>")
+        };
+        return format!("[{escaped_label}]({escaped_href} \"{RESOURCE_MARKER};type=video\")");
+    }
+    standard
+}
+
+/// Renders a standard HTML hyperlink when an image syntax line is exported in link mode,
+/// falling back to a non-executable status card if `href` fails the export URL allowlist.
 pub(crate) fn render_standard_link_html(link: &StandardMediaLink, href: &str) -> String {
+    if !is_safe_export_url(href, true) {
+        return render_resource_card_html(link, None, "协议不支持");
+    }
     let title = link
         .title
         .as_deref()
