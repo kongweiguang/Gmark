@@ -61,6 +61,20 @@ fn composition_caret_range(text: &str, position: usize) -> std::ops::Range<usize
     position..position
 }
 
+/// Converts logical caret bounds into a non-empty physical pixel rectangle for IMM32 placement.
+pub(crate) fn ime_rect_from_bounds(bounds: Bounds<Pixels>, scale_factor: f32) -> RECT {
+    let left = (bounds.origin.x.as_f32() * scale_factor).round() as i32;
+    let top = (bounds.origin.y.as_f32() * scale_factor).round() as i32;
+    let width = (bounds.size.width.as_f32() * scale_factor).round().max(1.0) as i32;
+    let height = (bounds.size.height.as_f32() * scale_factor).round().max(1.0) as i32;
+    RECT {
+        left,
+        top,
+        right: left.saturating_add(width),
+        bottom: top.saturating_add(height),
+    }
+}
+
 /// Coordinates window draws on the UI thread. Owned by the platform and
 /// shared with every window (like `WindowsPlatformState::cursor_visible`),
 /// because the coordination is inherently cross-window: while window A is
@@ -80,6 +94,10 @@ impl DrawCoordinator {
         Self {
             drawing: Cell::new(false),
         }
+    }
+
+    pub(crate) fn is_drawing(&self) -> bool {
+        self.drawing.get()
     }
 
     fn try_begin_draw(&self) -> Option<DrawWindowGuard<'_>> {
@@ -772,27 +790,39 @@ impl WindowsWindowInner {
         if handled { Some(0) } else { Some(1) }
     }
 
-    fn retrieve_caret_position(&self) -> Option<POINT> {
+    fn retrieve_caret_position(&self) -> Option<RECT> {
         self.with_input_handler_and_scale_factor(|input_handler, scale_factor| {
-            let caret_range = input_handler.selected_text_range(false)?;
-            let caret_position = input_handler.bounds_for_range(caret_range.range)?;
-            Some(POINT {
-                // logical to physical
-                x: (caret_position.origin.x.as_f32() * scale_factor) as i32,
-                y: (caret_position.origin.y.as_f32() * scale_factor) as i32
-                    + ((caret_position.size.height.as_f32() * scale_factor) as i32 / 2),
-            })
+            let caret_bounds = if let Some(marked_range) = input_handler.marked_text_range() {
+                let caret = marked_range.end;
+                input_handler
+                    .bounds_for_range(caret..caret)
+                    .or_else(|| input_handler.bounds_for_range(marked_range))
+            } else {
+                None
+            }
+            .or_else(|| {
+                let selection = input_handler.selected_text_range(false)?;
+                let caret = if selection.reversed {
+                    selection.range.start
+                } else {
+                    selection.range.end
+                };
+                input_handler
+                    .bounds_for_range(caret..caret)
+                    .or_else(|| input_handler.bounds_for_range(selection.range))
+            })?;
+            Some(ime_rect_from_bounds(caret_bounds, scale_factor))
         })
     }
 
     fn handle_ime_position(&self, handle: HWND) -> Option<isize> {
-        if let Some(caret_position) = self.retrieve_caret_position() {
-            self.update_ime_position(handle, caret_position);
+        if let Some(caret_rect) = self.retrieve_caret_position() {
+            self.update_ime_position(handle, caret_rect);
         }
         Some(0)
     }
 
-    pub(crate) fn update_ime_position(&self, handle: HWND, caret_position: POINT) {
+    pub(crate) fn update_ime_position(&self, handle: HWND, caret_rect: RECT) {
         let Some(ctx) = ImeContext::get(handle) else {
             return;
         };
@@ -801,7 +831,10 @@ impl WindowsWindowInner {
                 *ctx,
                 &COMPOSITIONFORM {
                     dwStyle: CFS_POINT,
-                    ptCurrentPos: caret_position,
+                    ptCurrentPos: POINT {
+                        x: caret_rect.left,
+                        y: caret_rect.top,
+                    },
                     ..Default::default()
                 },
             )
@@ -811,8 +844,12 @@ impl WindowsWindowInner {
             ImmSetCandidateWindow(
                 *ctx,
                 &CANDIDATEFORM {
-                    dwStyle: CFS_CANDIDATEPOS,
-                    ptCurrentPos: caret_position,
+                    dwStyle: CFS_EXCLUDE,
+                    ptCurrentPos: POINT {
+                        x: caret_rect.left,
+                        y: caret_rect.bottom,
+                    },
+                    rcArea: caret_rect,
                     ..Default::default()
                 },
             )
@@ -821,10 +858,7 @@ impl WindowsWindowInner {
         }
     }
 
-    fn update_ime_enabled(&self, handle: HWND) {
-        let ime_enabled = self
-            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
-            .unwrap_or(false);
+    pub(crate) fn set_ime_enabled(&self, handle: HWND, ime_enabled: bool) {
         if ime_enabled == self.state.ime_enabled.get() {
             return;
         }
@@ -849,6 +883,13 @@ impl WindowsWindowInner {
                     .log_err();
             }
         }
+    }
+
+    fn update_ime_enabled(&self, handle: HWND) {
+        let ime_enabled = self
+            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
+            .unwrap_or(false);
+        self.set_ime_enabled(handle, ime_enabled);
     }
 
     /// Pins the current handler before candidate placement, then records only owner presence for diagnostics.
@@ -1000,6 +1041,7 @@ impl WindowsWindowInner {
                 self.with_input_handler(|input_handler| {
                     input_handler.replace_and_mark_text_in_range(None, &text, Some(caret..caret));
                 })?;
+                self.state.ime_position_dirty.set(true);
             }
         }
 
@@ -1037,6 +1079,7 @@ impl WindowsWindowInner {
                     .ime_composition
                     .borrow_mut()
                     .record_result(&comp_result);
+                self.state.ime_position_dirty.set(true);
             }
         }
 
@@ -1063,6 +1106,7 @@ impl WindowsWindowInner {
                 .ime_composition
                 .borrow_mut()
                 .set_insert_char_preedit(&comp_string, insert_char_caret);
+            self.state.ime_position_dirty.set(true);
         }
 
         if has_result
@@ -1115,6 +1159,14 @@ impl WindowsWindowInner {
 
         if !activated {
             this.state.cursor_visible.store(true, Ordering::Relaxed);
+            let ime_active = this.state.ime_composition.borrow().is_active();
+            if ime_active && let Some(ctx) = ImeContext::get(self.hwnd) {
+                unsafe {
+                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, CPS_COMPLETE, 0)
+                        .ok()
+                        .log_err();
+                }
+            }
         }
 
         // When the window is activated (gains focus), reset the modifier tracking state.
@@ -1709,6 +1761,9 @@ impl WindowsWindowInner {
 
         self.state.callbacks.request_frame.set(Some(request_frame));
         self.update_ime_enabled(handle);
+        if self.state.ime_position_dirty.take() {
+            self.handle_ime_position(handle);
+        }
         unsafe { ValidateRect(Some(handle), None).ok().log_err() };
 
         Some(0)
