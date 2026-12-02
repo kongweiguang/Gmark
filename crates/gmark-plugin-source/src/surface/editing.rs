@@ -313,6 +313,10 @@ impl SourceSurfaceView {
     }
 
     /// Schedules cancellable background syntax highlighting for the currently visible lines.
+    ///
+    /// Cancels any stale in-flight batch when `visible` already hits `covers()` and skips
+    /// restarting when an identical or superset batch is already pending, preventing ping-pong
+    /// redraw loops between GPUI measurement probes and scrolled viewports.
     pub(super) fn schedule_highlight_for_visible(
         &mut self,
         visible: Range<usize>,
@@ -323,6 +327,10 @@ impl SourceSurfaceView {
         };
         let revision = self.document.revision();
         if self.highlight.covers(revision, &visible) {
+            self.highlight.cancel_in_flight();
+            return;
+        }
+        if self.highlight.is_pending_for(revision, &visible) {
             return;
         }
         let mut rows = Vec::with_capacity(visible.len());
@@ -331,7 +339,7 @@ impl SourceSurfaceView {
                 rows.push((line, row_win.text.to_string()));
             }
         }
-        let (generation, cancel_flag) = self.highlight.begin_batch();
+        let (generation, cancel_flag) = self.highlight.begin_batch_for(revision, visible.clone());
         self.highlight.task = cx.spawn(async move |this, cx| {
             let output = cx
                 .background_spawn(async move {

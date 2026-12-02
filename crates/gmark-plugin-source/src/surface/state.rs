@@ -250,6 +250,12 @@ impl SourceSurfaceView {
         &self.fold_projection
     }
 
+    /// Returns the monotonic syntax-highlight generation counter (for convergence tests).
+    #[must_use]
+    pub const fn highlight_generation(&self) -> u64 {
+        self.highlight.generation
+    }
+
     /// Returns last error message, if any.
     #[must_use]
     pub fn error_message(&self) -> Option<&SharedString> {

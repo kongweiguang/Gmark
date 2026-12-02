@@ -122,18 +122,10 @@ impl Render for SourceSurfaceView {
             .text_color(colors.text_default);
 
         Self::attach_selection_action_handlers(root, cx)
-            .on_action(cx.listener(|this, _: &FindInDocument, window, cx| {
-                this.open_find(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| {
-                this.open_replace(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FindNext, _window, cx| {
-                this.find_next(cx);
-            }))
-            .on_action(cx.listener(|this, _: &FindPrevious, _window, cx| {
-                this.find_previous(cx);
-            }))
+            .on_action(cx.listener(|this, _: &FindInDocument, window, cx| { this.open_find(window, cx); }))
+            .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| { this.open_replace(window, cx); }))
+            .on_action(cx.listener(|this, _: &FindNext, _window, cx| { this.find_next(cx); }))
+            .on_action(cx.listener(|this, _: &FindPrevious, _window, cx| { this.find_previous(cx); }))
             .on_action(cx.listener(|this, _: &GoToLine, window, cx| {
                 this.open_go_to_line(window, cx);
             }))
@@ -199,16 +191,14 @@ impl Render for SourceSurfaceView {
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_hidden()
-                    .on_scroll(cx.listener(
-                        move |this, event: &ScrollEvent, _window, cx| {
-                            this.handle_horizontal_scroll_wheel(
-                                event,
-                                row_height,
-                                gutter_w_for_wheel,
-                                cx,
-                            );
-                        },
-                    ))
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
+                        this.handle_horizontal_scroll_wheel(
+                            event,
+                            row_height,
+                            gutter_w_for_wheel,
+                            cx,
+                        );
+                    }))
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         this.handle_horizontal_scrollbar_drag(event, cx);
                         this.handle_container_mouse_move(event, window, cx);
@@ -280,10 +270,14 @@ impl SourceSurfaceView {
             cx.processor(
                 move |this, local_range: std::ops::Range<usize>, _window, cx| {
                     let origin = this.source_list_origin;
+                    // Skip GPUI `uniform_list` `0..1` measurement probe on multi-line lists.
+                    let is_measure_probe = local_range == (0..1) && metrics.list_len > 1;
                     let real_lines: Vec<usize> = local_range
                         .map(|idx| this.fold_projection.real_line_for_visible(origin + idx))
                         .collect();
-                    if let (Some(&first), Some(&last)) = (real_lines.first(), real_lines.last()) {
+                    if !is_measure_probe
+                        && let (Some(&first), Some(&last)) = (real_lines.first(), real_lines.last())
+                    {
                         let visible = first..last.saturating_add(1);
                         this.last_visible_lines = visible.clone();
                         this.schedule_highlight_for_visible(visible, cx);

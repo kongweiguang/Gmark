@@ -380,9 +380,12 @@ impl SourceSurfaceView {
                     ranges.push(start..end);
                 }
             }
-            entity.update(cx, |source_line, cx| {
-                source_line.set_search_highlights(ranges, active_idx, cx);
-            });
+            let unchanged = entity.read(cx).search_highlights() == (ranges.as_slice(), active_idx);
+            if !unchanged {
+                entity.update(cx, |source_line, cx| {
+                    source_line.set_search_highlights(ranges, active_idx, cx);
+                });
+            }
         }
     }
 

@@ -8,7 +8,9 @@ mod common;
 use std::io::Write as _;
 
 use gmark_document_core::FormatId;
-use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
+use gmark_plugin_source::{
+    HighlightBatchOutput, SourceHighlightState, SourceSurfaceConfig, SourceSurfaceView,
+};
 use gpui::{ClipboardItem, TestAppContext};
 use tempfile::TempDir;
 
@@ -118,5 +120,85 @@ async fn oversized_selection_cut_preserves_document_and_retains_error_message(
             .as_deref(),
         Some(sentinel),
         "clipboard must remain untouched when cut copy is rejected"
+    );
+}
+
+#[test]
+fn highlight_state_cancels_stale_probe_on_cache_hit_preventing_ping_pong() {
+    let mut state = SourceHighlightState::new();
+    let revision = 7;
+
+    // Install real scrolled viewport 75..105.
+    let (gen_real, _) = state.begin_batch_for(revision, 75..105);
+    assert!(state.install_batch(
+        gen_real,
+        75..105,
+        HighlightBatchOutput {
+            revision,
+            ..HighlightBatchOutput::default()
+        },
+    ));
+    assert!(state.covers(revision, &(75..105)));
+
+    // Simulate a stray 0..1 probe starting a batch while 75..105 is cached.
+    let (gen_probe, probe_flag) = state.begin_batch_for(revision, 0..1);
+    assert!(state.is_pending_for(revision, &(0..1)));
+    assert_eq!(probe_flag.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    // Next callback for 75..105 hits `covers()` and cancels the stale probe batch.
+    assert!(state.covers(revision, &(75..105)));
+    state.cancel_in_flight();
+    assert_ne!(probe_flag.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    // Late completion from 0..1 probe must be rejected and never overwrite cached 75..105.
+    assert!(!state.install_batch(
+        gen_probe,
+        0..1,
+        HighlightBatchOutput {
+            revision,
+            ..HighlightBatchOutput::default()
+        },
+    ));
+    assert_eq!(state.cached_window, Some(75..105));
+}
+
+#[gpui::test]
+async fn scrolled_markdown_source_converges_without_highlight_ping_pong_loop(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let mut markdown = String::new();
+    for i in 0..150 {
+        markdown.push_str(&format!("## Heading {i}\nParagraph with **bold** and `code_{i}`.\n"));
+    }
+
+    let (view, vcx) = cx.add_window_view(move |_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::MARKDOWN,
+            &markdown,
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .expect("create markdown source view")
+    });
+    vcx.run_until_parked();
+
+    // Jump/scroll far past line 0 (matching Split outline jump to line 90) so uniform_list
+    // alternates 0..1 height probes with the real scrolled viewport.
+    view.update(vcx, |v, cx| {
+        v.navigate_to_line_and_column(90, 0, cx);
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+
+    let settled_gen = view.read_with(vcx, |v, _| v.highlight_generation());
+    for _ in 0..4 {
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+    let after_draws_gen = view.read_with(vcx, |v, _| v.highlight_generation());
+    assert_eq!(
+        after_draws_gen, settled_gen,
+        "scrolled syntax highlighting must converge with zero ping-pong redraws"
     );
 }
