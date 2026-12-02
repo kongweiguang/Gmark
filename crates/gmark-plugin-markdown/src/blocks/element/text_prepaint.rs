@@ -316,9 +316,10 @@ pub(super) fn prepaint_block_text(
         let text = display_text.as_ref();
         let inline_code_color = theme.colors.inline_code_bg;
         let highlight_color = theme.colors.highlight_bg;
-        let pad_x = px(theme.dimensions.code_bg_pad_x);
-        let pad_y = px(theme.dimensions.code_bg_pad_y);
-        let radius = px(theme.dimensions.code_bg_radius);
+        let ms_blocks = &theme.markdown_style.blocks;
+        let pad_x = px(ms_blocks.inline_code_pad_x);
+        let pad_y = px(ms_blocks.inline_code_pad_y);
+        let radius = px(ms_blocks.inline_code_radius);
         for span in input.inline_spans() {
             if span.range.is_empty() {
                 continue;

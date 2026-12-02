@@ -24,7 +24,7 @@ impl Block {
             .map(VisualPreferencesManager::current)
             .unwrap_or_default();
         let palette = &c.workbench;
-        let material = palette.material(SurfaceKind::Glass, visual_preferences);
+        let material = palette.material(SurfaceKind::Elevated, visual_preferences);
         let strings = cx.global::<I18nManager>().strings();
         let tooltip_label: SharedString = if command == ToolbarCommand::BlockType {
             EditingCommandId::for_block_kind(&self.kind())
@@ -85,10 +85,14 @@ impl Block {
                     )
                     .into_any_element()
             }
-            ToolbarCommand::Code | ToolbarCommand::Link | ToolbarCommand::Overflow => svg()
+            ToolbarCommand::Code
+            | ToolbarCommand::Link
+            | ToolbarCommand::InlineMath
+            | ToolbarCommand::Overflow => svg()
                 .path(match command {
                     ToolbarCommand::Code => CODE_ICON,
                     ToolbarCommand::Link => LINK_ICON,
+                    ToolbarCommand::InlineMath => MATH_ICON,
                     ToolbarCommand::Overflow => MORE_ICON,
                     _ => unreachable!(),
                 })
@@ -198,7 +202,7 @@ impl Block {
             .map(VisualPreferencesManager::current)
             .unwrap_or_default();
         let palette = &c.workbench;
-        let material = palette.material(SurfaceKind::Glass, visual_preferences);
+        let material = palette.material(SurfaceKind::Elevated, visual_preferences);
         let solid_material = palette.material(SurfaceKind::Solid, visual_preferences);
         let toolbar_width =
             selection_toolbar_width(text_bounds, owner_viewport, expanded_block_type_width);
@@ -238,10 +242,8 @@ impl Block {
                 .children(
                     [
                         ToolbarCommand::Underline,
-                        ToolbarCommand::Highlight,
                         ToolbarCommand::Superscript,
                         ToolbarCommand::Subscript,
-                        ToolbarCommand::InlineMath,
                         ToolbarCommand::ClearFormatting,
                     ]
                     .into_iter()

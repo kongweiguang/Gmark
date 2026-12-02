@@ -203,6 +203,7 @@ pub(super) fn render_math_svg_content(
     rendered: &crate::render::latex::LatexSvgRender,
     theme: &Theme,
 ) -> AnyElement {
+    let ms_blocks = &theme.markdown_style.blocks;
     div()
         .id("math-rendered-content")
         .debug_selector(|| "math-rendered-content".to_owned())
@@ -211,11 +212,12 @@ pub(super) fn render_math_svg_content(
         .max_w(Length::Definite(relative(1.0)))
         .flex()
         .justify_center()
-        .py(px(theme.dimensions.block_padding_y.max(6.0)))
+        .rounded(px(ms_blocks.math_block_radius))
+        .py(px(ms_blocks.math_block_padding_y.max(6.0)))
         .child(
             img(rendered.path.clone())
                 .max_w(Length::Definite(relative(1.0)))
-                .max_h(px(theme.dimensions.image_root_max_height))
+                .max_h(px(ms_blocks.image_root_max_height))
                 .object_fit(ObjectFit::Contain),
         )
         .into_any_element()
@@ -373,6 +375,7 @@ mod math;
 mod math_source;
 mod math_toolbar;
 mod math_visual;
+mod media_cards;
 mod mermaid;
 mod resource;
 pub(crate) mod rich_selection;
@@ -418,5 +421,8 @@ pub use inline_find::{
 };
 pub use math::{
     MathPalettePlacement, math_caret_scroll_offset, math_palette_placement, math_palette_radius,
+};
+pub use media_cards::{
+    ResolvedMediaPresentation, media_extension_badge, media_icon_path, resolve_media_presentation,
 };
 pub use rich_selection::HtmlFlowHitSegment;

@@ -20,6 +20,7 @@ pub mod assets;
 pub mod blocks;
 pub mod find_replace;
 pub mod i18n;
+pub mod i18n_writing;
 pub mod link_completion;
 pub mod markdown;
 pub mod math_edit;
@@ -53,15 +54,17 @@ pub use blocks::{
     EditingCommandSpec, EditingCommandSurfaces, EditingContext, EditingSelectionContext,
     EditingViewMode, INLINE_COMMANDS, INSERT_COMMANDS, ImageRuntime, InlineFormat, LineEdit,
     LineOperation, MathPalettePage, MermaidSvgExportRequest, MermaidViewMode,
-    MixedInlineFindHighlight, MixedInlineTextPiece, PastedImageSource, SLASH_COMMANDS,
-    TRANSFORM_COMMANDS, TocRuntimeEntry, UndoCaptureKind, inline_range_find_highlight,
+    MixedInlineFindHighlight, MixedInlineTextPiece, PastedImageSource, ResolvedMediaPresentation,
+    SLASH_COMMANDS, TRANSFORM_COMMANDS, TocRuntimeEntry, UndoCaptureKind,
+    inline_range_find_highlight, media_extension_badge, media_icon_path,
     natural_image_frame_width_px, plan_line_operation, rendered_content_inset,
-    split_inline_text_for_find_matches,
+    resolve_media_presentation, split_inline_text_for_find_matches,
 };
 pub use i18n::{
     MarkdownUiStrings, current_language_id, is_chinese, is_chinese_locale, markdown_strings,
     markdown_strings_for_locale,
 };
+pub use i18n_writing::{WritingUiStrings, writing_strings, writing_strings_for_locale};
 pub use find_replace::{
     FindReplaceBarCallbacks, MarkdownFindMatch, MarkdownFindOptions, MarkdownFindState,
     apply_replace_all, apply_replace_single, compute_find_matches, project_matches_to_lines,

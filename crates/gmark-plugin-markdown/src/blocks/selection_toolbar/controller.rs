@@ -154,7 +154,11 @@ impl Block {
                 .record
                 .title
                 .selection_has_style(range, StyleFlag::Subscript),
-            ToolbarCommand::InlineMath => false,
+            ToolbarCommand::InlineMath => self
+                .render_cache
+                .spans()
+                .iter()
+                .any(|span| span.math.is_some() && span.range.start < range.end && range.start < span.range.end),
             ToolbarCommand::Link => self.record.title.selection_has_link(range),
             ToolbarCommand::Overflow => self.selection_toolbar_overflow_open,
             ToolbarCommand::ClearFormatting => false,

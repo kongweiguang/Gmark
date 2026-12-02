@@ -110,8 +110,8 @@ impl Block {
             style,
             cx,
         );
-        let fold_top = ((style.font_size * theme.typography.text_line_height - FOLD_BUTTON_SIZE)
-            / 2.0)
+        let ms_typo = &theme.markdown_style.typography;
+        let fold_top = ((style.font_size * ms_typo.heading_line_height - FOLD_BUTTON_SIZE) / 2.0)
             .max(0.0);
         let fold_slot = fold_button.map(|button| {
             div()
@@ -133,7 +133,8 @@ impl Block {
             .into_any_element()
     }
 
-    /// 统一渲染六级标题，保证字号、字重与留白 token 的映射集中维护。
+    /// 统一渲染六级标题，直接消费 `Theme.markdown_style.typography` 的字号、字重、行高、
+    /// 字体族、上下留白与底线开关，确保预设切换与外置样式包即时驱动排版层次。
     pub(super) fn render_heading_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -144,18 +145,25 @@ impl Block {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = &theme.colors;
-        let d = &theme.dimensions;
-        let t = &theme.typography;
+        let ms_typo = &theme.markdown_style.typography;
         let fold_button = self.render_fold_button(theme, true, cx);
-        let (text_color, text_size, font_weight) = match level {
-            1 => (c.text_h1, t.h1_size, t.h1_weight.to_font_weight()),
-            2 => (c.text_h2, t.h2_size, t.h2_weight.to_font_weight()),
-            3 => (c.text_h3, t.h3_size, t.h3_weight.to_font_weight()),
-            4 => (c.text_h4, t.h4_size, t.h4_weight.to_font_weight()),
-            5 => (c.text_h5, t.h5_size, t.h5_weight.to_font_weight()),
-            6 => (c.text_h6, t.h6_size, t.h6_weight.to_font_weight()),
+        let (text_color, token, border_color) = match level {
+            1 => (c.text_h1, &ms_typo.h1, c.border_h1),
+            2 => (c.text_h2, &ms_typo.h2, c.border_h2),
+            3 => (c.text_h3, &ms_typo.h3, c.border_h2),
+            4 => (c.text_h4, &ms_typo.h4, c.border_h2),
+            5 => (c.text_h5, &ms_typo.h5, c.border_h2),
+            6 => (c.text_h6, &ms_typo.h6, c.border_h2),
             _ => unreachable!("heading level is normalized to 1..=6"),
         };
+        let text_size = token.size;
+        let font_weight = token.weight.to_font_weight();
+        let heading_font_family = ms_typo
+            .heading_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|family| !family.is_empty())
+            .map(|family| SharedString::from(family.to_owned()));
         let title = self.render_heading_title_with_gutter(
             theme,
             focused,
@@ -170,12 +178,18 @@ impl Block {
         );
 
         focused_base
+            .debug_selector(move || format!("heading-level-{level}"))
+            .when_some(heading_font_family, |base, family| base.font_family(family))
             .text_size(px(text_size))
+            .line_height(relative(ms_typo.heading_line_height))
             .font_weight(font_weight)
             .text_color(text_color)
-            // H1/H2 只靠字号与留白建立层级，不自动制造贯穿内容区的横线。
-            .when(level <= 2, |base| {
-                base.mb(px(d.h1_margin_bottom + d.h1_padding_bottom))
+            .mt(px(token.margin_top))
+            .mb(px(token.margin_bottom))
+            .when(token.bottom_border, |base| {
+                base.pb(px(4.0))
+                    .border_b(px(1.0))
+                    .border_color(border_color.opacity(0.55))
             })
             .child(title)
             .into_any_element()

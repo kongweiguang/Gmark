@@ -19,7 +19,9 @@ impl Block {
         let c = &theme.colors;
         let wb = &c.workbench;
         let d = &theme.dimensions;
-        let t = &theme.typography;
+        let ms = &theme.markdown_style;
+        let t = &ms.typography;
+        let ms_blocks = &ms.blocks;
         let Some(runtime) = self.table_runtime.clone() else {
             return focused_base
                 .text_size(px(t.text_size))
@@ -347,6 +349,10 @@ impl Block {
                 .relative()
                 .flex()
                 .flex_col()
+                .rounded(px(ms_blocks.table_radius))
+                .border(px(ms_blocks.table_border_width))
+                .border_color(c.table_border)
+                .overflow_hidden()
                 // Append controls are overlays inside the table surface. Keep
                 // their gutters out of the CSS box so controls cannot extend
                 // beyond the document column on narrow windows.

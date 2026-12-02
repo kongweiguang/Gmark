@@ -193,6 +193,7 @@ impl Element for BlockTextElement {
                             &run,
                             px(theme.dimensions.underline_thickness),
                             &theme.colors,
+                            theme.markdown_style.typography.code_font_family.as_deref(),
                             show_inline_code_backgrounds,
                         )
                     }

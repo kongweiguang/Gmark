@@ -311,8 +311,10 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.global::<ThemeManager>().current_arc();
+        let ms_layout = &theme.markdown_style.layout;
+        let ms_typo = &theme.markdown_style.typography;
         let visible_blocks = self.visible_blocks_after_folds(cx);
-        let max_width = theme.dimensions.centered_max_width.max(360.0);
+        let max_width = ms_layout.content_max_width.max(360.0);
         let is_preview = self.is_rendered_read_only();
         let focused_entity_id = visible_blocks
             .iter()
@@ -336,9 +338,18 @@ impl MarkdownView {
             f32::from(window.viewport_size().height)
         };
         let (top_padding, bottom_padding) =
-            self.rendered_vertical_padding_px(viewport_height, theme.dimensions.editor_padding);
+            self.rendered_vertical_padding_px(viewport_height, ms_layout.editor_padding);
         let _ = self.ensure_typewriter_caret_centered(window, cx);
-        let editor_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx);
+        let editor_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx).or_else(
+            || {
+                ms_typo
+                    .body_font_family
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|family| !family.is_empty())
+                    .map(|family| gpui::SharedString::from(family.to_owned()))
+            },
+        );
         let rendered = super::render_rows::render_grouped_document_rows(
             &visible_blocks,
             &super::render_rows::RenderedRowsLayout {

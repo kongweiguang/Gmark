@@ -20,7 +20,7 @@ pub(super) fn render_image_placeholder(
     let c = &theme.colors;
     let wb = &c.workbench;
     let d = &theme.dimensions;
-    let t = &theme.typography;
+    let ms = &theme.markdown_style;
     div()
         .id("image-load-placeholder")
         .w(width)
@@ -28,13 +28,13 @@ pub(super) fn render_image_placeholder(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(d.image_radius))
+        .rounded(px(ms.blocks.image_radius))
         .border(px(1.0))
         .border_color(wb.border_subtle)
         .bg(wb.elevated_surface)
         .px(px(d.block_padding_x))
         .text_center()
-        .text_size(px(t.text_size))
+        .text_size(px(ms.typography.text_size))
         .text_color(wb.text_secondary)
         .child(fallback_image_label(&runtime.alt, strings))
 }
@@ -64,20 +64,20 @@ pub(super) fn render_loading_placeholder(
     let c = &theme.colors;
     let wb = &c.workbench;
     let d = &theme.dimensions;
-    let t = &theme.typography;
+    let ms = &theme.markdown_style;
     div()
         .w(width)
         .h(height)
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(d.image_radius))
+        .rounded(px(ms.blocks.image_radius))
         .border(px(1.0))
         .border_color(wb.border_subtle)
         .bg(wb.elevated_surface)
         .px(px(d.block_padding_x))
         .text_center()
-        .text_size(px(t.code_size))
+        .text_size(px(ms.typography.code_size))
         .text_color(wb.text_secondary)
         .child(if runtime.alt.trim().is_empty() {
             SharedString::from(strings.image_loading_without_alt.clone())
@@ -105,7 +105,8 @@ pub(super) fn wrap_with_quote_guides(
 
     let c = &theme.colors;
     let d = &theme.dimensions;
-    let guide_offset = d.quote_padding_left;
+    let blocks = &theme.markdown_style.blocks;
+    let guide_offset = blocks.quote_padding_left;
     let total_padding = guide_offset * quote_depth as f32;
     let gutter_inset = if grouped_surface {
         0.0
@@ -117,6 +118,7 @@ pub(super) fn wrap_with_quote_guides(
         .w_full()
         .relative()
         .pl(px(total_padding))
+        .py(px(blocks.quote_padding_y))
         .child(content)
         .children((0..quote_depth).map(|level| {
             div()
@@ -126,7 +128,8 @@ pub(super) fn wrap_with_quote_guides(
                 .bottom_0()
                 // 引用线从统一块入口之后开始，单一“…”不会遮挡引用语义，也无需改变 X 轴。
                 .left(px(gutter_inset + guide_offset * level as f32))
-                .w(px(d.quote_border_width))
+                .w(px(blocks.quote_border_width))
+                .rounded(px(blocks.quote_border_width / 2.0))
                 .bg(c.border_quote)
         }))
         .into_any_element()
@@ -388,24 +391,31 @@ pub(super) fn html_node_visual_style(
     theme: &Theme,
 ) -> HtmlNodeVisualStyle {
     let c = &theme.colors;
-    let t = &theme.typography;
+    let typo = &theme.markdown_style.typography;
     let mut computed = parent;
     let mut background = None;
 
     match node.tag_name.as_str() {
         "a" => computed.color = c.text_link,
         "blockquote" => computed.color = c.text_quote,
-        "code" | "kbd" | "pre" => {
+        "code" | "kbd" => {
+            computed.color = c.inline_code_text;
+            computed.font_size = typo.code_size;
+            background = Some(c.inline_code_bg);
+        }
+        "pre" => {
             computed.color = c.code_text;
-            computed.font_size = t.code_size;
+            computed.font_size = typo.code_size;
             background = Some(c.code_bg);
         }
         "mark" => background = Some(c.highlight_bg),
         "figcaption" => {
             computed.color = c.image_caption_text;
-            computed.font_size = t.code_size;
+            computed.font_size = typo.code_size;
         }
-        "small" | "sup" | "sub" => computed.font_size = (computed.font_size * 0.8).max(8.0),
+        "small" | "sup" | "sub" => {
+            computed.font_size = (computed.font_size * typo.script_scale).max(8.0);
+        }
         "th" => background = Some(c.table_header_bg),
         "td" => background = Some(c.table_cell_bg),
         _ => {}

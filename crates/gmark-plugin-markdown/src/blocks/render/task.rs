@@ -29,10 +29,12 @@ impl Block {
         } = flags;
         let theme = env.theme;
         let c = &theme.colors;
+        let wb = &c.workbench;
         let d = &theme.dimensions;
-        let t = &theme.typography;
+        let typo = &theme.markdown_style.typography;
+        let blocks = &theme.markdown_style.blocks;
         let marker_width = d.list_marker_width.max(d.task_checkbox_size);
-        let first_line_height = t.text_size * t.text_line_height;
+        let first_line_height = typo.text_size * typo.text_line_height;
         let checkbox = div()
             .id(ElementId::Name(
                 format!("task-checkbox-{}", self.record.id).into(),
@@ -44,7 +46,11 @@ impl Block {
             .justify_center()
             .rounded(px(d.task_checkbox_radius))
             .border(px(d.task_checkbox_border_width))
-            .border_color(c.task_checkbox_border)
+            .border_color(if checked {
+                c.task_checkbox_checked_bg
+            } else {
+                c.task_checkbox_border
+            })
             .bg(if checked {
                 c.task_checkbox_checked_bg
             } else {
@@ -56,6 +62,7 @@ impl Block {
         } else {
             checkbox
                 .cursor_pointer()
+                .hover(|this| this.border_color(wb.accent))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(Self::on_task_checkbox_mouse_down),
@@ -71,9 +78,9 @@ impl Block {
             c.text_default
         };
         focused_base
-            .text_size(px(t.text_size))
+            .text_size(px(typo.text_size))
             .text_color(task_text_color)
-            .line_height(rems(t.text_line_height))
+            .line_height(rems(typo.text_line_height))
             .w_full()
             .flex()
             .flex_row()
@@ -117,7 +124,7 @@ impl Block {
                                 ImageBoxLayout {
                                     max_width,
                                     explicit_width,
-                                    max_height: px(d.image_root_max_height),
+                                    max_height: px(blocks.image_root_max_height),
                                     placeholder_height: px(d.image_root_placeholder_height),
                                     resize_basis_width,
                                     allow_resize: true,
@@ -134,7 +141,7 @@ impl Block {
                                 None,
                                 InlineTextStyle {
                                     base_color: task_text_color,
-                                    font_size: t.text_size,
+                                    font_size: typo.text_size,
                                     font_weight: FontWeight::NORMAL,
                                 },
                                 cx,
@@ -150,7 +157,7 @@ impl Block {
                             None,
                             InlineTextStyle {
                                 base_color: task_text_color,
-                                font_size: t.text_size,
+                                font_size: typo.text_size,
                                 font_weight: FontWeight::NORMAL,
                             },
                             cx,

@@ -85,7 +85,7 @@ impl RenderedRowGapState {
     fn callout_gap(
         &mut self,
         current: RenderedRowSpacingInfo,
-        dimensions: &ThemeDimensions,
+        blocks: &gmark_ui::theme::MarkdownBlockTokens,
     ) -> Option<f32> {
         if current.is_empty_paragraph {
             self.pending_blank |= self.previous_content.is_some();
@@ -94,13 +94,13 @@ impl RenderedRowGapState {
         let gap = if self.pending_blank {
             self.previous_content.map_or(0.0, |previous| {
                 if previous.is_callout_header {
-                    dimensions.callout_header_margin_bottom
+                    blocks.callout_header_margin_bottom
                 } else {
-                    dimensions.callout_body_gap
+                    blocks.callout_body_gap
                 }
             })
         } else {
-            callout_row_top_gap(self.previous_content, current, dimensions)
+            callout_row_top_gap(self.previous_content, current, blocks)
         };
         self.previous_content = Some(current);
         self.pending_blank = false;
@@ -150,7 +150,7 @@ fn rendered_row_top_gap(
 fn callout_row_top_gap(
     previous: Option<RenderedRowSpacingInfo>,
     current: RenderedRowSpacingInfo,
-    dimensions: &ThemeDimensions,
+    blocks: &gmark_ui::theme::MarkdownBlockTokens,
 ) -> f32 {
     let Some(previous) = previous else {
         return 0.0;
@@ -161,9 +161,9 @@ fn callout_row_top_gap(
         return 0.0;
     }
     if previous.is_callout_header {
-        dimensions.callout_header_margin_bottom
+        blocks.callout_header_margin_bottom
     } else {
-        dimensions.callout_body_gap
+        blocks.callout_body_gap
     }
 }
 
@@ -246,6 +246,9 @@ pub(super) fn render_grouped_document_rows(
         theme,
     } = *layout;
     let d = &theme.dimensions;
+    let ms_layout = &theme.markdown_style.layout;
+    let ms_blocks = &theme.markdown_style.blocks;
+    let block_gap = ms_layout.block_gap;
     let spacings: Vec<RenderedRowSpacingInfo> = visible_blocks
         .iter()
         .map(|visible| RenderedRowSpacingInfo::from_block(visible.entity.read(cx)))
@@ -269,7 +272,7 @@ pub(super) fn render_grouped_document_rows(
             {
                 index += 1;
             }
-            let top_gap = root_gaps.root_gap(spacing, d.block_gap).unwrap_or(0.0);
+            let top_gap = root_gaps.root_gap(spacing, block_gap).unwrap_or(0.0);
             let mut children = Vec::with_capacity(index - group_start);
             let mut callout_gaps = RenderedRowGapState::default();
             let mut row_index = group_start;
@@ -285,7 +288,7 @@ pub(super) fn render_grouped_document_rows(
                     {
                         let fn_spacing = spacings[row_index];
                         let entity = visible_blocks[row_index].entity.clone();
-                        let gap = footnote_gaps.footnote_gap(fn_spacing, d.block_gap);
+                        let gap = footnote_gaps.footnote_gap(fn_spacing, block_gap);
                         if let Some(gap) =
                             resolve_row_gap(gap, fn_spacing, is_preview, focused_entity_id, &entity)
                         {
@@ -295,7 +298,7 @@ pub(super) fn render_grouped_document_rows(
                     }
                     if !footnote_children.is_empty() {
                         let gap = callout_gaps
-                            .callout_gap(group_start_spacing, d)
+                            .callout_gap(group_start_spacing, ms_blocks)
                             .unwrap_or(0.0);
                         children.push(
                             div()
@@ -311,7 +314,7 @@ pub(super) fn render_grouped_document_rows(
                 }
 
                 let entity = visible_blocks[row_index].entity.clone();
-                let gap = callout_gaps.callout_gap(item_spacing, d);
+                let gap = callout_gaps.callout_gap(item_spacing, ms_blocks);
                 if let Some(gap) =
                     resolve_row_gap(gap, item_spacing, is_preview, focused_entity_id, &entity)
                 {
@@ -347,10 +350,10 @@ pub(super) fn render_grouped_document_rows(
                             .flex()
                             .flex_col()
                             .gap(px(0.0))
-                            .px(px(d.callout_padding_x))
-                            .py(px(d.callout_padding_y))
-                            .rounded(px(d.callout_radius))
-                            .border_l(px(d.callout_border_width))
+                            .px(px(ms_blocks.callout_padding_x))
+                            .py(px(ms_blocks.callout_padding_y))
+                            .rounded(px(ms_blocks.callout_radius))
+                            .border_l(px(ms_blocks.callout_border_width))
                             .border_color(accent)
                             .bg(background)
                             .children(children),
@@ -369,13 +372,13 @@ pub(super) fn render_grouped_document_rows(
             {
                 index += 1;
             }
-            let top_gap = root_gaps.root_gap(spacing, d.block_gap).unwrap_or(0.0);
+            let top_gap = root_gaps.root_gap(spacing, block_gap).unwrap_or(0.0);
             let mut children = Vec::with_capacity(index - group_start);
             let mut footnote_gaps = RenderedRowGapState::default();
             for row_index in group_start..index {
                 let fn_spacing = spacings[row_index];
                 let entity = visible_blocks[row_index].entity.clone();
-                let gap = footnote_gaps.footnote_gap(fn_spacing, d.block_gap);
+                let gap = footnote_gaps.footnote_gap(fn_spacing, block_gap);
                 if let Some(gap) =
                     resolve_row_gap(gap, fn_spacing, is_preview, focused_entity_id, &entity)
                 {
@@ -412,7 +415,7 @@ pub(super) fn render_grouped_document_rows(
         let is_heading = matches!(entity.read(cx).kind(), BlockKind::Heading { .. });
         let is_active = active_entity_id == Some(entity_id);
         let row_opacity = super::focus_modes::focus_row_opacity(focus_mode, is_active, is_heading);
-        let gap = root_gaps.root_gap(spacing, d.block_gap);
+        let gap = root_gaps.root_gap(spacing, block_gap);
         if let Some(gap) = resolve_row_gap(gap, spacing, is_preview, focused_entity_id, &entity) {
             row_index_by_entity.insert(entity_id, rows.len());
             rows.push(wrap_top_level_row(entity, gap, row_opacity, max_width));

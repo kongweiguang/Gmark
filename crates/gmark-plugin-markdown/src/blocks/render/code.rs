@@ -16,7 +16,18 @@ impl Block {
         let c = &theme.colors;
         let wb = &c.workbench;
         let d = &theme.dimensions;
-        let t = &theme.typography;
+        let ms = &theme.markdown_style;
+        let typo = &ms.typography;
+        let blocks = &ms.blocks;
+        let code_font: SharedString = typo
+            .code_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|family| !family.is_empty())
+            .map(|family| SharedString::from(family.to_owned()))
+            .unwrap_or_else(|| {
+                SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
+            });
         let language_placeholder = SharedString::from(strings.code_language_placeholder.clone());
         let language_menu_tooltip: SharedString = strings.code_language_menu.clone().into();
         let copy_tooltip: SharedString = if self.code_copy_feedback {
@@ -45,7 +56,7 @@ impl Block {
                     })
                     .hover(|this| this.bg(wb.control_hover))
                     .cursor_pointer()
-                    .text_size(px((t.code_size - 1.0).max(10.0)))
+                    .text_size(px((typo.code_size - 1.0).max(10.0)))
                     .text_color(wb.text_primary)
                     .child(*language)
                     .on_click(cx.listener(move |block, _event, _window, cx| {
@@ -129,7 +140,7 @@ impl Block {
                 cx.listener(Self::on_code_language_mouse_up_out),
             )
             .on_mouse_move(cx.listener(Self::on_code_language_mouse_move))
-            .text_size(px((t.code_size - 1.0).max(10.0)))
+            .text_size(px((typo.code_size - 1.0).max(10.0)))
             .text_color(c.code_language_input_text)
             .cursor(CursorStyle::IBeam)
             .child(CodeLanguageInputElement::new(
@@ -181,19 +192,30 @@ impl Block {
             .debug_selector(|| "code-block-copy".to_owned())
             .tab_index(0)
             .track_focus(&self.code_copy_focus_handle)
-            .size(px(28.0))
+            .h(px(28.0))
+            .min_w(px(28.0))
+            .px(px(if self.code_copy_feedback { 8.0 } else { 0.0 }))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
+            .gap(px(4.0))
             .rounded(px(6.0))
             .border(px(1.0))
-            .border_color(wb.control_surface.opacity(0.0))
+            .border_color(if self.code_copy_feedback {
+                wb.success.opacity(0.45)
+            } else {
+                wb.control_surface.opacity(0.0)
+            })
+            .when(self.code_copy_feedback, |button| {
+                button.bg(wb.success.opacity(0.12))
+            })
             .hover(|this| this.bg(wb.control_hover))
             .focus(|this| this.border_color(wb.focus_ring))
             .active(|this| this.opacity(0.86))
             .cursor_pointer()
             .tooltip(move |_window, cx| gmark_ui::ui_tooltip(copy_tooltip.clone(), cx))
+            .text_size(px((typo.code_size - 2.0).max(11.0)))
             .text_color(copy_color)
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation();
@@ -217,7 +239,10 @@ impl Block {
                     })
                     .size(px(15.0))
                     .text_color(copy_color),
-            );
+            )
+            .when(self.code_copy_feedback, |button| {
+                button.child(SharedString::from(strings.code_copied.clone()))
+            });
         let toolbar = div()
             .id("code-block-toolbar")
             .debug_selector(|| "code-block-toolbar".to_owned())
@@ -248,23 +273,23 @@ impl Block {
             .bg(c.code_bg)
             .border(px(1.0))
             .border_color(wb.border_subtle)
-            .rounded(px(8.0))
-            .pl(px(d.code_block_padding_x))
-            .pr(px(d.code_block_padding_x))
-            .pt(px(4.0))
-            .pb(px(d.code_block_padding_y))
+            .rounded(px(blocks.code_block_radius))
+            .pl(px(blocks.code_block_padding_x))
+            .pr(px(blocks.code_block_padding_x))
+            .pt(px(blocks.code_block_padding_y.min(6.0)))
+            .pb(px(blocks.code_block_padding_y))
             .flex()
             .flex_col()
-            .text_size(px(t.code_size))
+            .text_size(px(typo.code_size))
             .text_color(c.code_text)
-            .line_height(rems(t.text_line_height))
+            .line_height(relative(blocks.code_block_line_height))
             .child(toolbar)
             .child(
                 div()
                     .min_w(px(0.0))
                     .w_full()
                     .pt(px(4.0))
-                    .font_family(gmark_ui::text::source_layout::source_monospace_font_family())
+                    .font_family(code_font)
                     .child(BlockTextElement::new(cx.entity(), is_placeholder)),
             );
         focused_base.child(code_surface).into_any_element()

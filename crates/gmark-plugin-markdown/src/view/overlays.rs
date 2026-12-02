@@ -61,17 +61,21 @@ impl MarkdownView {
             }
         }
         if let Some(target_id) = self.pending_focus_block.take() {
-            let focus_handle = self
-                .tree
-                .block_entity_by_id(target_id)
-                .or_else(|| {
-                    self.table_cells
-                        .get(&target_id)
-                        .map(|binding| binding.cell.clone())
-                })
-                .map(|blk| blk.read(cx).focus_handle.clone());
-            if let Some(handle) = focus_handle {
+            let target_block = self.tree.block_entity_by_id(target_id).or_else(|| {
+                self.table_cells
+                    .get(&target_id)
+                    .map(|binding| binding.cell.clone())
+            });
+            if let Some(blk) = target_block {
+                let handle = blk.read(cx).focus_handle.clone();
                 window.focus(&handle, cx);
+                if self.pending_open_slash_menu_block == Some(target_id) {
+                    self.pending_open_slash_menu_block = None;
+                    blk.update(cx, |block, cx| {
+                        block.open_insert_command_menu(cx);
+                        cx.notify();
+                    });
+                }
             }
         }
         if !self.pending_ime_interactions.is_empty() {

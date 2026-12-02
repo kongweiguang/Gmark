@@ -100,7 +100,7 @@ impl Block {
             })
             .gap(px(0.0))
             .text_size(px(font_size))
-            .line_height(rems(theme.typography.text_line_height))
+            .line_height(rems(theme.markdown_style.typography.text_line_height))
             .when(track_root, |this| {
                 this.child(super::selectable_elements::dual_bounds_probe_canvas(
                     std::sync::Arc::clone(&self.mixed_inline_bounds),
@@ -289,21 +289,33 @@ impl Block {
             color = html_css_color_to_hsla(html_color, color);
         }
 
+        let ms = &theme.markdown_style;
+        let ms_typo = &ms.typography;
+        let ms_blocks = &ms.blocks;
         let script_offset = match span.style.script {
             InlineScript::Normal => 0.0,
-            InlineScript::Superscript => -font_size * 0.28,
-            InlineScript::Subscript => font_size * 0.22,
+            InlineScript::Superscript => -font_size * ms_typo.script_offset * 0.8,
+            InlineScript::Subscript => font_size * ms_typo.script_offset * 0.65,
         };
         let display_font_size = if span.style.has_script() {
-            (font_size * 0.72).max(6.0)
+            (font_size * ms_typo.script_scale).max(6.0)
         } else {
             font_size
         };
+        let inline_code_font: SharedString = ms_typo
+            .code_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|family| !family.is_empty())
+            .map(|family| SharedString::from(family.to_owned()))
+            .unwrap_or_else(|| {
+                SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
+            });
 
         let mut element = div()
             .min_w(px(0.0))
             .text_size(px(display_font_size))
-            .line_height(rems(theme.typography.text_line_height))
+            .line_height(rems(ms_typo.text_line_height))
             .text_color(color)
             .font_weight(if span.style.bold {
                 FontWeight::BOLD
@@ -329,16 +341,17 @@ impl Block {
         }
         if span.style.code {
             element = element
-                .font_family(gmark_ui::text::source_layout::source_monospace_font_family())
-                .rounded(px(theme.dimensions.code_bg_radius))
-                .px(px(theme.dimensions.code_bg_pad_x))
-                .py(px(theme.dimensions.code_bg_pad_y))
-                .bg(theme.colors.code_bg);
+                .debug_selector(|| "inline-code-run".to_owned())
+                .font_family(inline_code_font)
+                .rounded(px(ms_blocks.inline_code_radius))
+                .px(px(ms_blocks.inline_code_pad_x))
+                .py(px(ms_blocks.inline_code_pad_y))
+                .bg(theme.colors.inline_code_bg);
         } else if span.style.highlight {
             element = element
-                .rounded(px(theme.dimensions.code_bg_radius))
-                .px(px(theme.dimensions.code_bg_pad_x))
-                .py(px(theme.dimensions.code_bg_pad_y))
+                .rounded(px(ms_blocks.inline_code_radius))
+                .px(px(ms_blocks.inline_code_pad_x))
+                .py(px(ms_blocks.inline_code_pad_y))
                 .bg(theme.colors.highlight_bg);
         }
         if let Some(style) = span.html_style

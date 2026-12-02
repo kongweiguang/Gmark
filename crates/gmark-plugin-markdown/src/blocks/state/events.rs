@@ -200,6 +200,8 @@ pub enum BlockEvent {
     },
     /// Execute a contextual editing command whose structural effect belongs to the editor.
     RequestEditingCommand { command: EditingCommandId },
+    /// Left-gutter `+` clicked: insert an empty paragraph below this block and open the `/` menu.
+    RequestInsertBlockBelowWithSlashMenu,
     /// Move the dragged sibling immediately before or after this target block.
     RequestMoveBlock {
         source: EntityId,

@@ -80,6 +80,15 @@ impl Block {
         env: BlockRenderEnv<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        match crate::settings::MarkdownEditorSettings::media_display(cx).image_mode {
+            gmark_config::ImageDisplayMode::Inline => {}
+            gmark_config::ImageDisplayMode::Card => {
+                return self.render_image_card(&runtime, env.theme, cx);
+            }
+            gmark_config::ImageDisplayMode::Link => {
+                return self.render_image_link(&runtime, env.theme, cx);
+            }
+        }
         let ImageBoxLayout {
             max_width,
             explicit_width,
@@ -92,8 +101,9 @@ impl Block {
         let strings = env.strings;
         let c = &theme.colors;
         let wb = &c.workbench;
-        let d = &theme.dimensions;
-        let t = &theme.typography;
+        let ms = &theme.markdown_style;
+        let t = &ms.typography;
+        let ms_blocks = &ms.blocks;
         let source = runtime.resolved_source.clone();
         let placeholder_theme = theme.clone();
         let loading_theme = theme.clone();
@@ -199,6 +209,8 @@ impl Block {
             .id("rendered-image-frame")
             .debug_selector(|| "rendered-image-frame".to_owned())
             .relative()
+            .rounded(px(ms_blocks.image_radius))
+            .overflow_hidden()
             .when_some(frame_width, |frame, width| frame.w(width))
             .max_w(Length::Definite(relative(1.0)))
             .child(image);
@@ -206,7 +218,6 @@ impl Block {
             image_frame = image_frame
                 .border(px(1.0))
                 .border_color(wb.focus_ring)
-                .rounded(px(6.0))
                 .child(
                     div()
                         .id("image-resize-handle")
@@ -241,7 +252,7 @@ impl Block {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(d.image_caption_gap))
+            .gap(px(ms_blocks.image_caption_gap))
             .child(image_frame);
 
         if let Some(title) = runtime
@@ -273,7 +284,7 @@ impl Block {
         let c = &theme.colors;
         let wb = &c.workbench;
         let d = &theme.dimensions;
-        let t = &theme.typography;
+        let t = &theme.markdown_style.typography;
         let raw = self
             .record
             .raw_fallback
