@@ -5,9 +5,11 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use gmark_export::{
-    ClipboardSelection, ExportCancellation, ExportCancellationHandle, ExportTheme,
-    export_clipboard_fragment, prepare_html_resources, render_html, render_pdf_cancellable,
-    render_png_cancellable,
+    ClipboardSelection, ExportCancellation, ExportCancellationHandle, ExportMediaDisplay,
+    ExportMediaMode, ExportOptions, ExportTheme, count_local_export_resources,
+    count_local_resource_cards, export_clipboard_fragment, prepare_html_resources,
+    prepare_html_resources_with_options, render_html, render_html_with_base_dir,
+    render_html_with_options, render_pdf_cancellable, render_png_cancellable,
 };
 use gmark_markdown::parse_markdown;
 use uuid::Uuid;
@@ -232,4 +234,215 @@ fn cancellation_short_circuits_chromium_work_without_launching_a_browser() {
     assert!(!handle.is_cancelled());
     handle.cancel();
     assert!(handle.is_cancelled());
+}
+
+#[test]
+fn export_options_defaults_and_standard_markdown_media_modes_work_without_proprietary_markers() {
+    let defaults = ExportOptions::default();
+    assert_eq!(
+        defaults.media_display,
+        ExportMediaDisplay {
+            image: ExportMediaMode::Inline,
+            video_audio: ExportMediaMode::Card,
+            file: ExportMediaMode::Link,
+        }
+    );
+
+    let root = std::env::temp_dir().join(format!("gmark-export-std-media-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("diagram.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"></svg>",
+    )
+    .unwrap();
+    fs::write(root.join("clip.mp4"), b"mp4-bytes").unwrap();
+    fs::write(root.join("track.mp3"), b"mp3-bytes").unwrap();
+    fs::write(root.join("spec.pdf"), b"pdf-bytes").unwrap();
+    fs::write(root.join("guide.md"), b"# Guide").unwrap();
+
+    let markdown = concat!(
+        "![Diagram](./diagram.svg)\n\n",
+        "[Clip](./clip.mp4)\n\n",
+        "[Track](./track.mp3)\n\n",
+        "[Spec](./spec.pdf)\n\n",
+        "[Guide](./guide.md)\n\n",
+        "[Web](https://example.test)\n\n",
+        "<video src=\"raw.mp4\"></video>"
+    );
+    let cancelled = AtomicBool::new(false);
+    assert_eq!(count_local_resource_cards(markdown, Some(&root)), 3);
+
+    let default_output = root.join("default.html");
+    let prepared =
+        prepare_html_resources(markdown, Some(&root), &default_output, &cancelled).unwrap();
+    assert!(root.join("default.assets/clip.mp4").is_file());
+    assert!(root.join("default.assets/track.mp3").is_file());
+    assert!(root.join("default.assets/spec.pdf").is_file());
+    assert!(!root.join("default.assets/diagram.svg").exists());
+    assert!(!root.join("default.assets/guide.md").exists());
+
+    let default_html = render_html_with_base_dir(
+        &prepared.markdown,
+        &ExportTheme::default(),
+        "Default",
+        Some(&root),
+    );
+    assert!(default_html.contains("data:image/svg+xml;base64,"));
+    assert!(default_html.contains("gmark-resource-kind\">VIDEO"));
+    assert!(default_html.contains("gmark-resource-kind\">AUDIO"));
+    assert!(default_html.contains("href=\"./default.assets/spec.pdf\">Spec</a>"));
+    assert!(default_html.contains("href=\"./guide.md\">Guide</a>"));
+    assert!(!default_html.contains("<video src=\"raw.mp4\">"));
+    prepared.cleanup_created();
+
+    let custom = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Link,
+            video_audio: ExportMediaMode::Inline,
+            file: ExportMediaMode::Card,
+        },
+    };
+    assert_eq!(
+        count_local_export_resources(markdown, Some(&root), &custom),
+        4
+    );
+    let custom_output = root.join("custom.html");
+    let prepared_custom = prepare_html_resources_with_options(
+        markdown,
+        Some(&root),
+        &custom_output,
+        &cancelled,
+        None,
+        &custom,
+    )
+    .unwrap();
+    assert!(root.join("custom.assets/diagram.svg").is_file());
+    assert!(root.join("custom.assets/clip.mp4").is_file());
+    assert!(root.join("custom.assets/track.mp3").is_file());
+    assert!(root.join("custom.assets/spec.pdf").is_file());
+
+    let custom_html = render_html_with_options(
+        &prepared_custom.markdown,
+        &ExportTheme::default(),
+        "Custom",
+        Some(&root),
+        &custom,
+    );
+    assert!(custom_html.contains("href=\"./custom.assets/diagram.svg\">Diagram</a>"));
+    assert!(!custom_html.contains("<img "));
+    assert!(custom_html.contains("<video controls preload=\"metadata\" src=\"./custom.assets/clip.mp4\"></video>"));
+    assert!(custom_html.contains("<audio controls preload=\"metadata\" src=\"./custom.assets/track.mp3\"></audio>"));
+    assert!(custom_html.contains("gmark-resource-kind\">FILE"));
+    assert!(custom_html.contains("href=\"./custom.assets/spec.pdf\""));
+    assert!(!custom_html.contains("<video src=\"raw.mp4\">"));
+    prepared_custom.cleanup_created();
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn export_blocks_smuggled_javascript_vbscript_and_file_schemes_across_all_media_modes() {
+    let theme = ExportTheme::default();
+    let link_images = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Link,
+            video_audio: ExportMediaMode::Inline,
+            file: ExportMediaMode::Link,
+        },
+    };
+
+    for payload in [
+        "![click](< javascript:alert(1)>)",
+        "![click](<java&#x09;script:alert(1)>)",
+        "![x](file:///etc/passwd)",
+        "![x](vbscript:msgbox(1))",
+    ] {
+        let html = render_html_with_options(payload, &theme, "Sec", None, &link_images);
+        let lower = html.to_ascii_lowercase();
+        assert!(!lower.contains("<a "), "unexpected clickable link for {payload}: {html}");
+        assert!(!lower.contains("href="), "unexpected href attribute for {payload}: {html}");
+        assert!(!lower.contains("src="), "unexpected src attribute for {payload}: {html}");
+        assert!(html.contains("<div class=\"gmark-resource-card\">"), "expected inert card for {payload}: {html}");
+        assert!(html.contains("协议不支持"), "expected unsafe status card for {payload}: {html}");
+    }
+
+    for media_payload in [
+        "[x](< javascript:alert(1).mp4>)",
+        "[x](<java&#x09;script:alert(1).mp4>)",
+        "[x](<java&#x09;script:alert(1).mp4> \"gmark:resource;type=video\")",
+    ] {
+        let html = render_html_with_options(media_payload, &theme, "Sec", None, &link_images);
+        let lower = html.to_ascii_lowercase();
+        assert!(!lower.contains("<video"), "unexpected <video> for {media_payload}: {html}");
+        assert!(!lower.contains("src="), "unexpected src attribute for {media_payload}: {html}");
+    }
+
+    let legacy_vbscript = render_html(
+        "[legacy](vbscript:msgbox(1) \"gmark:resource\")",
+        &theme,
+        "Sec",
+    );
+    assert!(!legacy_vbscript.contains("<a class=\"gmark-resource-card\""));
+    assert!(!legacy_vbscript.to_ascii_lowercase().contains("href="));
+    assert!(legacy_vbscript.contains("<div class=\"gmark-resource-card\">"));
+    assert!(legacy_vbscript.contains("协议不支持"));
+}
+
+#[test]
+fn two_stage_inline_export_preserves_extensionless_legacy_explicit_video_links() {
+    let root = std::env::temp_dir().join(format!("gmark-export-legacy-vid-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("video.dat"), b"raw-video-bytes").unwrap();
+    let output = root.join("inline.html");
+    let cancelled = AtomicBool::new(false);
+    let options = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Inline,
+            video_audio: ExportMediaMode::Inline,
+            file: ExportMediaMode::Link,
+        },
+    };
+    let markdown = concat!(
+        "[Remote](https://example.test/stream \"gmark:resource;type=video\")\n\n",
+        "[Local](./video.dat \"gmark:resource;type=video\")"
+    );
+
+    let direct_html =
+        render_html_with_options(markdown, &ExportTheme::default(), "Direct", Some(&root), &options);
+    assert!(direct_html.contains(
+        "<video controls preload=\"metadata\" src=\"https://example.test/stream\"></video>"
+    ));
+    assert!(direct_html.contains(
+        "<video controls preload=\"metadata\" src=\"./video.dat\"></video>"
+    ));
+    assert!(!direct_html.contains("gmark:resource"));
+
+    let prepared = prepare_html_resources_with_options(
+        markdown,
+        Some(&root),
+        &output,
+        &cancelled,
+        None,
+        &options,
+    )
+    .unwrap();
+    assert!(root.join("inline.assets/video.dat").is_file());
+
+    let two_stage_html = render_html_with_options(
+        &prepared.markdown,
+        &ExportTheme::default(),
+        "TwoStage",
+        Some(&root),
+        &options,
+    );
+    assert!(two_stage_html.contains(
+        "<video controls preload=\"metadata\" src=\"https://example.test/stream\"></video>"
+    ));
+    assert!(two_stage_html.contains(
+        "<video controls preload=\"metadata\" src=\"./inline.assets/video.dat\"></video>"
+    ));
+    assert!(!two_stage_html.contains("gmark:resource"));
+
+    prepared.cleanup_created();
+    let _ = fs::remove_dir_all(&root);
 }

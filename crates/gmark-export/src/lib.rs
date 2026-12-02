@@ -15,6 +15,7 @@ mod html;
 mod images;
 mod markup;
 mod math;
+mod options;
 mod resources;
 mod theme;
 
@@ -27,12 +28,15 @@ pub use chromium::{
 };
 pub use clipboard::{ClipboardFragment, ClipboardSelection, export_clipboard_fragment};
 pub use html::{
-    contains_tibetan_text, render_chromium_pdf_html_with_base_dir, render_html,
-    render_html_fragment_with_base_dir, render_html_with_base_dir,
+    contains_tibetan_text, render_chromium_pdf_html_with_base_dir,
+    render_chromium_pdf_html_with_options, render_html, render_html_fragment_with_base_dir,
+    render_html_fragment_with_options, render_html_with_base_dir, render_html_with_options,
 };
+pub use options::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
 pub use resources::{
-    PreparedHtmlResources, copy_export_asset_cancellable, count_local_resource_cards,
-    prepare_html_resources, prepare_html_resources_with_progress,
+    PreparedHtmlResources, copy_export_asset_cancellable, count_local_export_resources,
+    count_local_resource_cards, prepare_html_resources, prepare_html_resources_with_options,
+    prepare_html_resources_with_progress,
 };
 pub use theme::{
     ExportColor, ExportColorScheme, ExportFontWeight, ExportTheme, ExportThemeColors,

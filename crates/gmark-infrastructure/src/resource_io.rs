@@ -13,7 +13,9 @@ use std::process::Command;
 
 use anyhow::{Context, Result, anyhow};
 use gmark_config::ResourceInsertBehavior;
-use gmark_markdown::{ResourceKind, ResourceRecord};
+use gmark_markdown::{
+    ResourceKind, ResourceRecord, format_standard_markdown_link, is_image_extension,
+};
 
 /// Result of materializing a local resource relative to a Markdown document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +91,11 @@ pub fn materialize_local_resource(
     })
 }
 
-/// Materializes `source` and formats its Markdown image or GMark resource card snippet.
+/// Materializes `source` and formats a clean standard CommonMark image or link snippet.
+///
+/// Images emit `![label](target)` without custom sizing attributes; video, audio, and
+/// other local files emit `[label](target)` without any proprietary `"gmark:resource"`
+/// title marker. `explicit_kind` is preserved only for caller signature compatibility.
 pub fn resource_markdown_for_path(
     label: &str,
     source: &Path,
@@ -114,18 +120,12 @@ pub fn resource_markdown_for_path(
     } else {
         label.to_owned()
     };
-    if is_image_path(source) {
+    if is_image_extension(source) {
         return Ok((
-            format!(
-                "![{}]({})",
-                escape_label(&label),
-                escape_destination(&target)
-            ),
+            format_standard_markdown_link(&label, &target, None, true),
             materialized,
         ));
     }
-    let explicit_kind =
-        explicit_kind.or_else(|| is_video_path(source).then_some(ResourceKind::Video));
     let record = ResourceRecord::from_parts(
         label,
         target,
@@ -133,57 +133,6 @@ pub fn resource_markdown_for_path(
         document_path.and_then(Path::parent),
     );
     Ok((record.to_markdown(), materialized))
-}
-
-fn is_image_path(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str(),
-        "bmp" | "gif" | "jpeg" | "jpg" | "png" | "svg" | "tif" | "tiff" | "webp"
-    )
-}
-
-fn is_video_path(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str(),
-        "avi" | "m4v" | "mkv" | "mov" | "mp4" | "mpeg" | "mpg" | "ogv" | "webm" | "wmv"
-    )
-}
-
-fn escape_label(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('[', "\\[")
-        .replace(']', "\\]")
-}
-
-fn escape_destination(value: &str) -> String {
-    if value
-        .chars()
-        .any(|ch| ch.is_whitespace() || matches!(ch, '(' | ')' | '"'))
-    {
-        format!(
-            "<{}>",
-            value
-                .replace('\\', "\\\\")
-                .replace('<', "\\<")
-                .replace('>', "\\>")
-        )
-    } else {
-        value
-            .replace('\\', "\\\\")
-            .replace('(', "\\(")
-            .replace(')', "\\)")
-            .replace('<', "\\<")
-            .replace('>', "\\>")
-    }
 }
 
 /// Produces a forward-slash Markdown link target, preferring `./relative` paths

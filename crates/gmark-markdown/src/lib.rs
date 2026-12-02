@@ -13,6 +13,7 @@ mod parser_builder;
 mod resource;
 mod serializer;
 mod source;
+mod standard_media;
 mod table;
 mod toc;
 mod visible_text;
@@ -33,6 +34,11 @@ pub use parser::{MarkdownDocument, MarkdownParser, parse_markdown};
 pub use resource::{
     ParsedResource, RESOURCE_MARKER, ResourceKind, ResourceLocation, ResourceRecord,
     ResourceStatus, parse_resource_parts,
+};
+pub use standard_media::{
+    StandardMediaKind, StandardMediaLink, classify_standard_media_link,
+    format_standard_markdown_link, is_audio_extension, is_image_extension, is_video_extension,
+    parse_standard_media_link,
 };
 pub use serializer::{
     MarkdownSerializer, SerializationMode, serialize_canonical_markdown,

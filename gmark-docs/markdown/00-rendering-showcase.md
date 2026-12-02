@@ -31,11 +31,11 @@ Gmark 支持从一级到六级标题，并保留原始 Markdown 源码。普通�
 
 本地 SVG 使用同一套标准图片语法；Gmark 会在目标布局和内存预算内安全光栅化：
 
-![Gmark SVG 渲染样本](../data/svg/sample.svg "本地 SVG 图片"){width=60%}
+![Gmark SVG 渲染样本](../data/svg/sample.svg "本地 SVG 图片")
 
-链接可以带标题。Gmark 资源卡片使用链接标题声明资源类型，例如下面的 JSON 文件仍然是普通文件引用：
+本地资源与附件同样使用标准 Markdown 链接，无需专有语法标记，例如直接引用示例配置文件：
 
-[查看示例配置](../../assets/custom-language.example.jsonc "gmark:resource")
+[查看示例配置](../../assets/custom-language.example.jsonc)
 
 还可以使用自动链接：<https://github.com/kongweiguang/gmark> 和 <mailto:hello@example.com>。
 

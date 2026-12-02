@@ -5,7 +5,10 @@ use std::sync::atomic::AtomicBool;
 
 use base64::{Engine as _, engine::general_purpose};
 use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
-use gmark_export::{ExportColor, ExportColorScheme, ExportTheme};
+use gmark_export::{
+    ExportColor, ExportColorScheme, ExportMediaDisplay, ExportMediaMode, ExportOptions,
+    ExportTheme, prepare_html_resources_with_options, render_html_with_options,
+};
 use gmark_infrastructure::export::{
     ExportFormat, chromium_pdf_params, contains_tibetan_text, copy_export_asset_cancellable,
     file_url_from_path, png_screenshot_params, prepare_html_resources,
@@ -311,6 +314,56 @@ fn prepares_export_resources_encodes_hrefs_handles_collisions_and_cancellation()
     fs::write(&target, b"keep").unwrap();
     assert!(copy_export_asset_cancellable(&source, &target, &AtomicBool::new(false)).is_err());
     assert_eq!(fs::read(&target).unwrap(), b"keep");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn prepares_and_renders_standard_markdown_media_links_alongside_legacy_samples() {
+    let root = std::env::temp_dir().join(format!("gmark-infra-std-media-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("clip.mp4"), b"video").unwrap();
+    fs::write(root.join("doc.pdf"), b"pdf").unwrap();
+
+    let markdown = "[Clip](./clip.mp4)\n\n[Doc](./doc.pdf)\n\n[Legacy](./doc.pdf \"gmark:resource\")";
+    let cancelled = AtomicBool::new(false);
+    let output = root.join("standard.html");
+
+    let prepared = prepare_html_resources(markdown, Some(&root), &output, &cancelled).unwrap();
+    assert!(root.join("standard.assets/clip.mp4").is_file());
+    assert!(root.join("standard.assets/doc.pdf").is_file());
+    assert!(!prepared.markdown.contains("gmark:resource"));
+    assert!(prepared.markdown.contains("gmark-resource-kind\">VIDEO"));
+    assert!(prepared.markdown.contains("[Doc](./standard.assets/doc.pdf)"));
+    assert!(prepared.markdown.contains("gmark-resource-kind\">FILE"));
+    prepared.cleanup_created();
+
+    let inline_options = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Inline,
+            video_audio: ExportMediaMode::Inline,
+            file: ExportMediaMode::Card,
+        },
+    };
+    let prepared_inline = prepare_html_resources_with_options(
+        "[Clip](./clip.mp4)\n\n[Doc](./doc.pdf)",
+        Some(&root),
+        &output,
+        &cancelled,
+        None,
+        &inline_options,
+    )
+    .unwrap();
+    let html = render_html_with_options(
+        &prepared_inline.markdown,
+        &dark_export_theme(),
+        "Media",
+        Some(&root),
+        &inline_options,
+    );
+    assert!(html.contains("<video controls preload=\"metadata\" src=\"./standard.assets/clip.mp4\"></video>"));
+    assert!(html.contains("gmark-resource-kind\">FILE"));
+    prepared_inline.cleanup_created();
 
     let _ = fs::remove_dir_all(&root);
 }
