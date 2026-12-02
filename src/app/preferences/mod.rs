@@ -218,6 +218,9 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
     }
 
     EditorSettings::sync_from_preferences(cx, preferences);
+    crate::composition::DesktopComposition::update_live_loading_policy(
+        preferences.document_loading.policy(),
+    );
     if cx.try_global::<crate::updater::UpdateCoordinator>().is_some() {
         crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
     }
