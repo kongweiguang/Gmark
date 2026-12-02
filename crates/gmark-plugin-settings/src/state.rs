@@ -9,6 +9,7 @@
 //!   若落盘期间又产生新编辑则自动追写最新快照，杜绝乱序覆盖。
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gmark_application::settings::{
@@ -26,6 +27,7 @@ use gpui::{
     Task, Window,
 };
 
+use crate::autosave::AutosaveCoordinator;
 use crate::hooks::SettingsHostHooks;
 use crate::i18n::SettingsI18n;
 use crate::model::{SettingsSection, collect_matching_sections};
@@ -49,8 +51,7 @@ pub struct SettingsView {
     pub(crate) confirm_reset_pending: bool,
     pub(crate) status_notice: Option<(NoticeLevel, SharedString)>,
     pub(crate) save_error: Option<SharedString>,
-    edit_generation: u64,
-    saved_generation: u64,
+    autosave: Arc<AutosaveCoordinator>,
     save_in_flight: bool,
     autosave_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -159,6 +160,16 @@ impl SettingsView {
             },
         ));
 
+        subscriptions.push(cx.observe_global::<ThemeManager>(|this: &mut Self, cx| {
+            this.sync_swatch_registry_from_disk();
+            cx.notify();
+        }));
+
+        let autosave = Arc::new(AutosaveCoordinator::new(
+            initial_preferences.clone(),
+            hooks.persist_preferences.clone(),
+        ));
+
         Self {
             item_id: PaneItemId::new(),
             focus_handle: cx.focus_handle(),
@@ -174,8 +185,7 @@ impl SettingsView {
             confirm_reset_pending: false,
             status_notice: None,
             save_error: None,
-            edit_generation: 0,
-            saved_generation: 0,
+            autosave,
             save_in_flight: false,
             autosave_task: None,
             _subscriptions: subscriptions,
@@ -203,13 +213,13 @@ impl SettingsView {
     }
 
     #[must_use]
-    pub const fn edit_generation(&self) -> u64 {
-        self.edit_generation
+    pub fn edit_generation(&self) -> u64 {
+        self.autosave.edit_generation()
     }
 
     #[must_use]
-    pub const fn saved_generation(&self) -> u64 {
-        self.saved_generation
+    pub fn saved_generation(&self) -> u64 {
+        self.autosave.saved_generation()
     }
 
     #[must_use]
@@ -311,59 +321,62 @@ impl SettingsView {
 
         (self.hooks.apply_preferences)(&self.preferences, cx);
 
-        self.edit_generation = self.edit_generation.wrapping_add(1);
+        self.autosave.record_edit(self.preferences.clone());
         self.schedule_autosave(self.hooks.autosave_debounce, cx);
         cx.notify();
     }
 
     /// 立即跳过防抖等待并触发一次单飞落盘（如响应 `Ctrl+S` 或测试显式刷新）。
     pub fn flush_pending_save_now(&mut self, cx: &mut Context<Self>) {
-        if self.saved_generation == self.edit_generation {
+        self.autosave.clear_failed_marker();
+        if self.autosave.saved_generation() == self.autosave.edit_generation() {
             return;
         }
         self.schedule_autosave(Duration::ZERO, cx);
     }
 
+    /// 在关闭或卸载设置页前同步串行刷盘，确保未到期防抖或写盘在途期间的最新编辑永不丢失。
+    pub fn flush_pending_save_on_close(&self) {
+        self.autosave.flush_on_close();
+    }
+
     fn schedule_autosave(&mut self, delay: Duration, cx: &mut Context<Self>) {
         // 单飞保护：若已有后台写盘任务在飞，不重复拉起第二个任务；
-        // 任务完成后会自动比对 `edit_generation` 并循环追写最新状态。
+        // 共享协调器内部循环会在当前写盘完成后自动追写最新快照。
         if self.save_in_flight {
             return;
         }
-        let persist = self.hooks.persist_preferences.clone();
+        let coordinator = Arc::clone(&self.autosave);
         self.autosave_task = Some(cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
             loop {
-                let next_batch = this
+                let has_pending = this
                     .update(cx, |view, _cx| {
-                        if view.saved_generation == view.edit_generation {
+                        if view.autosave.saved_generation() == view.autosave.edit_generation() {
                             view.save_in_flight = false;
-                            None
+                            false
                         } else {
                             view.save_in_flight = true;
-                            Some((view.edit_generation, view.preferences.clone()))
+                            true
                         }
                     })
-                    .ok()
-                    .flatten();
-
-                let Some((generation, snapshot)) = next_batch else {
+                    .unwrap_or(false);
+                if !has_pending {
                     break;
-                };
+                }
 
-                let persist_fn = persist.clone();
+                let drain_coordinator = Arc::clone(&coordinator);
                 let outcome = cx
-                    .background_spawn(async move { persist_fn(snapshot) })
+                    .background_spawn(async move { drain_coordinator.drain_pending_writes() })
                     .await;
 
                 let should_continue = this
                     .update(cx, |view, cx| match outcome {
-                        Ok(()) => {
-                            view.saved_generation = generation;
+                        Ok(_) => {
                             view.save_error = None;
-                            if view.edit_generation != generation {
+                            if view.autosave.saved_generation() != view.autosave.edit_generation() {
                                 true
                             } else {
                                 view.save_in_flight = false;
@@ -373,7 +386,7 @@ impl SettingsView {
                         }
                         Err(error) => {
                             view.save_in_flight = false;
-                            view.save_error = Some(SharedString::from(error.to_string()));
+                            view.save_error = Some(SharedString::from(error));
                             cx.notify();
                             false
                         }
@@ -421,6 +434,14 @@ impl SettingsView {
     ) {
         self.status_notice = Some((level, message.into()));
         cx.notify();
+    }
+}
+
+impl Drop for SettingsView {
+    fn drop(&mut self) {
+        // 取消防抖异步任务句柄避免回调悬挂，并经共享串行写锁将未落盘最新快照安全刷盘。
+        self.autosave_task.take();
+        self.autosave.flush_on_close();
     }
 }
 

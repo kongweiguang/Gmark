@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+mod autosave;
 mod handle;
 mod hooks;
 mod i18n;
@@ -23,7 +24,8 @@ mod widgets;
 
 pub use handle::{SETTINGS_SINGLETON_KEY, SettingsPaneItemHandle, create_settings_pane_item};
 pub use hooks::{
-    ApplyPreferencesCallback, PersistPreferencesCallback, SettingsHostHooks, SettingsPluginMetadata,
+    ApplyPreferencesCallback, PersistPreferencesCallback, SettingsHostHooks,
+    SettingsPluginMetadata, SettingsViewHostCallback,
 };
 pub use model::{
     SettingsSearchMatch, SettingsSection, ThemePreviewSwatch, matches_query, resolve_theme_swatch,

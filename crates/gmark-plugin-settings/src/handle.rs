@@ -124,11 +124,15 @@ impl PaneItemHandle for SettingsPaneItemHandle {
         }
     }
 
-    fn can_detach(&self, _cx: &App) -> DetachGuard {
+    fn can_detach(&self, cx: &App) -> DetachGuard {
+        // 关闭标签/窗格/窗口或跨窗格搬移前先同步刷盘，避免等待实体延后 GC 才落盘。
+        self.view.read(cx).flush_pending_save_on_close();
         DetachGuard::Allowed
     }
 
-    fn detach_state(&self, _cx: &App) -> DetachedPaneState {
+    fn detach_state(&self, cx: &App) -> DetachedPaneState {
+        // 关闭或卸载设置标签页前同步刷盘，确保 250ms 防抖窗口内或写盘在途期间的最新编辑永不丢失。
+        self.view.read(cx).flush_pending_save_on_close();
         DetachedPaneState {
             item_id: self.item_id,
             format_id: FormatId::SETTINGS,

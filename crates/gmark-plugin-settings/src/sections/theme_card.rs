@@ -8,7 +8,6 @@ use gmark_ui::theme::{
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::i18n::SettingsI18n;
-use crate::model::resolve_theme_swatch;
 use crate::state::SettingsView;
 
 /// 渲染单个可视化主题色板卡片（含迷你侧栏+正文预览、当前选中勾选与明暗/来源标识）。
@@ -23,7 +22,7 @@ pub(crate) fn render_theme_swatch_card(
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
-    let swatch = resolve_theme_swatch(&view.swatch_registry, &summary);
+    let swatch = view.preview_swatch(&summary);
     let card_id = format!("settings-theme-card-{}", summary.id);
     let selector = card_id.clone();
     let badge_polarity = match summary.appearance {

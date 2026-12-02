@@ -215,13 +215,14 @@ pub(crate) fn render(
             .gap(px(8.0));
 
         if let Some(import_cb) = view.hooks.import_theme.clone() {
+            let weak_view = cx.entity().downgrade();
             action_bar = action_bar.child(
                 Button::new("settings-import-theme")
                     .debug_selector("settings-import-theme")
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Compact)
                     .label(i18n.text("btn_import_theme"))
-                    .on_click(move |_, window, cx| import_cb(window, cx)),
+                    .on_click(move |_, window, cx| import_cb(weak_view.clone(), window, cx)),
             );
         }
         if let Some(export_cb) = view.hooks.export_theme.clone() {

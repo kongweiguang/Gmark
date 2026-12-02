@@ -45,7 +45,10 @@ pub(crate) fn render(
             .try_global::<ThemeManager>()
             .map(ThemeManager::available_markdown_styles)
             .unwrap_or_default();
-        let active_style = view.preferences.markdown_style_id.clone();
+        let active_style = cx
+            .try_global::<ThemeManager>()
+            .map(|manager| manager.current_markdown_style_id().to_owned())
+            .unwrap_or_else(|| view.preferences.markdown_style_id.clone());
 
         let mut action_bar = div()
             .w_full()
@@ -57,13 +60,14 @@ pub(crate) fn render(
             .gap(px(8.0));
 
         if let Some(import_cb) = view.hooks.import_style.clone() {
+            let weak_view = cx.entity().downgrade();
             action_bar = action_bar.child(
                 Button::new("settings-import-style")
                     .debug_selector("settings-import-style")
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Compact)
                     .label(i18n.text("btn_import_style"))
-                    .on_click(move |_, window, cx| import_cb(window, cx)),
+                    .on_click(move |_, window, cx| import_cb(weak_view.clone(), window, cx)),
             );
         }
         if let Some(export_cb) = view.hooks.export_style.clone() {

@@ -88,8 +88,9 @@ pub(crate) fn install_theme_pack_watcher_for_dirs(dirs: &AppDirs, cx: &mut App) 
                         });
                         if changed {
                             sync_current_gpui_kit_theme(cx);
-                            cx.refresh_windows();
                         }
+                        // 即使当前激活主题未变，新增/修改的非激活主题包也需重绘打开中的设置页卡片。
+                        cx.refresh_windows();
                     });
                 }
             });

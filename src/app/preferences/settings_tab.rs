@@ -11,8 +11,10 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gmark_plugin_settings::{
-    SETTINGS_SINGLETON_KEY, SettingsHostHooks, SettingsPluginMetadata, create_settings_pane_item,
+    SETTINGS_SINGLETON_KEY, SettingsHostHooks, SettingsPluginMetadata, SettingsView,
+    create_settings_pane_item,
 };
+use gmark_ui::theme::{ThemeAppearance, ThemePackAppearance};
 use gmark_workbench::{NoticeLevel, Workbench};
 use gpui::{App, BorrowAppContext as _, Context, PathPromptOptions, SharedString, WeakEntity, Window};
 
@@ -109,8 +111,8 @@ pub(crate) fn build_settings_host_hooks(
         apply_preferences: Arc::new(apply_preferences_live),
         persist_preferences: Arc::new(|prefs| save_app_preferences(&prefs)),
         themes_dir,
-        import_theme: Some(Arc::new(move |_window, cx| {
-            prompt_import_theme(wb_import_theme.clone(), cx);
+        import_theme: Some(Arc::new(move |weak_view, _window, cx| {
+            prompt_import_theme(wb_import_theme.clone(), weak_view, cx);
         })),
         export_theme: Some(Arc::new(move |_window, cx| {
             prompt_export_theme(wb_export_theme.clone(), cx);
@@ -131,8 +133,8 @@ pub(crate) fn build_settings_host_hooks(
             cx.refresh_windows();
             Ok(changed)
         })),
-        import_style: Some(Arc::new(move |_window, cx| {
-            prompt_import_style(wb_import_style.clone(), cx);
+        import_style: Some(Arc::new(move |weak_view, _window, cx| {
+            prompt_import_style(wb_import_style.clone(), weak_view, cx);
         })),
         export_style: Some(Arc::new(move |_window, cx| {
             prompt_export_style(wb_export_style.clone(), cx);
@@ -163,7 +165,11 @@ pub(crate) fn build_settings_host_hooks(
     }
 }
 
-fn prompt_import_theme(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
+fn prompt_import_theme(
+    weak_wb: WeakEntity<Workbench>,
+    weak_view: WeakEntity<SettingsView>,
+    cx: &mut App,
+) {
     let prompt = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -178,11 +184,23 @@ fn prompt_import_theme(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
                 let result = AppDirs::from_system().and_then(|dirs| {
                     let themes_dir = dirs.themes_dir();
                     dirs.ensure_config_parent(&themes_dir.join(".gmark-themes-root"))?;
+                    // 优先经已打开的 SettingsView 导入，统一更新内存偏好、色板缓存、极性与防抖落盘，
+                    // 防止后续修改其他设置项时用旧快照静默回滚刚导入的主题。
+                    if let Some(view) = weak_view.upgrade() {
+                        let summary = view.update(cx, |settings, cx| {
+                            settings.import_theme_from_path(&src, &themes_dir, cx)
+                        })?;
+                        return Ok(summary.name);
+                    }
                     let summary = cx.update_global::<ThemeManager, _>(|manager, _cx| {
                         manager.import_theme_file(&src, &themes_dir)
                     })?;
                     let mut prefs = read_app_preferences().unwrap_or_default();
                     prefs.custom_theme_id = Some(summary.id.clone());
+                    prefs.theme_appearance = match summary.appearance {
+                        ThemePackAppearance::Light => ThemeAppearance::Light,
+                        ThemePackAppearance::Dark => ThemeAppearance::Dark,
+                    };
                     apply_preferences_live(&prefs, cx);
                     save_app_preferences(&prefs)?;
                     Ok(summary.name)
@@ -223,7 +241,11 @@ fn prompt_export_theme(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
     .detach();
 }
 
-fn prompt_import_style(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
+fn prompt_import_style(
+    weak_wb: WeakEntity<Workbench>,
+    weak_view: WeakEntity<SettingsView>,
+    cx: &mut App,
+) {
     let prompt = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -238,6 +260,13 @@ fn prompt_import_style(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
                 let result = AppDirs::from_system().and_then(|dirs| {
                     let styles_dir = dirs.styles_dir();
                     dirs.ensure_config_parent(&styles_dir.join(".gmark-styles-root"))?;
+                    // 优先回写已打开的 SettingsView，避免与防抖自动落盘快照失步。
+                    if let Some(view) = weak_view.upgrade() {
+                        let summary = view.update(cx, |settings, cx| {
+                            settings.import_style_from_path(&src, &styles_dir, cx)
+                        })?;
+                        return Ok(summary.name);
+                    }
                     let summary = cx.update_global::<ThemeManager, _>(|manager, _cx| {
                         manager.import_style_file(&src, &styles_dir)
                     })?;

@@ -15,6 +15,7 @@ use gmark_ui::theme::{
 use gpui::{App, BorrowAppContext as _, Context, SharedString};
 
 use crate::i18n::SettingsI18n;
+use crate::model::{ThemePreviewSwatch, resolve_theme_swatch};
 use crate::state::SettingsView;
 
 impl SettingsView {
@@ -51,10 +52,21 @@ impl SettingsView {
         );
     }
 
-    /// 重新加载用户主题/样式目录并同步色板预览缓存。
-    pub fn trigger_reload_packs(&mut self, cx: &mut Context<Self>) {
+    /// 响应外部 `ThemeManager` 变更（如用户目录 `file_watch` 热重载），刷新主题色板预览缓存。
+    pub fn sync_swatch_registry_from_disk(&mut self) {
         self.swatch_registry
             .reload_from_dir(self.hooks.themes_dir.as_deref());
+    }
+
+    /// 解析指定主题摘要对应的预览色板（内置或热重载后的自定义主题）。
+    #[must_use]
+    pub fn preview_swatch(&self, summary: &ThemeSummary) -> ThemePreviewSwatch {
+        resolve_theme_swatch(&self.swatch_registry, summary)
+    }
+
+    /// 重新加载用户主题/样式目录并同步色板预览缓存。
+    pub fn trigger_reload_packs(&mut self, cx: &mut Context<Self>) {
+        self.sync_swatch_registry_from_disk();
         if let Some(reload) = self.hooks.reload_packs.clone() {
             match reload(cx) {
                 Ok(_) => {

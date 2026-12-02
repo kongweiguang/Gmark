@@ -439,3 +439,61 @@ async fn settings_view_renders_all_eight_sections_without_input_collapse(cx: &mu
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 }
+
+#[gpui::test]
+async fn closing_settings_tab_within_debounce_window_flushes_latest_preferences(
+    cx: &mut TestAppContext,
+) {
+    init_test_globals(cx, "zh-CN");
+    let persisted = Arc::new(Mutex::new(Vec::<AppPreferences>::new()));
+    let persisted_clone = Arc::clone(&persisted);
+    let window = cx.add_window(|_window, cx| Workbench::new(cx));
+    cx.run_until_parked();
+
+    let (pane_id, tab_id, settings_entity) = window
+        .update(cx, |wb, window, cx| {
+            let mut captured = None;
+            let (pane_id, tab_id) = wb
+                .open_or_focus_singleton_item(
+                    SETTINGS_SINGLETON_KEY,
+                    |window, cx| {
+                        let hooks = SettingsHostHooks {
+                            autosave_debounce: Duration::from_millis(250),
+                            persist_preferences: Arc::new(move |prefs| {
+                                persisted_clone.lock().expect("lock").push(prefs);
+                                Ok(())
+                            }),
+                            ..SettingsHostHooks::default()
+                        };
+                        let (view, item) =
+                            create_settings_pane_item(AppPreferences::default(), hooks, window, cx)?;
+                        captured = Some(view);
+                        Ok(item)
+                    },
+                    window,
+                    cx,
+                )
+                .expect("settings tab should open");
+            (pane_id, tab_id, captured.expect("view should be created"))
+        })
+        .expect("window should update");
+
+    window
+        .update(cx, |wb, window, cx| {
+            settings_entity.update(cx, |view, cx| {
+                view.mutate_preferences(|p| p.editor_font_size = 22, cx);
+                view.mutate_preferences(|p| p.spell_check = false, cx);
+                assert_eq!(view.saved_generation(), 0);
+            });
+            let _ = wb.request_close_tab(pane_id, tab_id, window, cx);
+        })
+        .expect("window should close settings tab");
+    drop(settings_entity);
+    cx.update(|_| {});
+    cx.run_until_parked();
+
+    let saved = persisted.lock().expect("lock");
+    assert_eq!(saved.len(), 1, "closing within debounce must flush once");
+    assert_eq!(saved[0].editor_font_size, 22);
+    assert!(!saved[0].spell_check);
+}

@@ -18,9 +18,9 @@ use gmark_ui::{
     theme::{ThemeManager, sync_current_gpui_kit_theme},
     visual_preferences::VisualPreferencesManager,
 };
-use gpui::{App, BorrowAppContext as _, SharedString, Window};
+use gpui::{App, BorrowAppContext as _, SharedString, WeakEntity, Window};
 
-use crate::state::DEFAULT_AUTOSAVE_DEBOUNCE;
+use crate::state::{DEFAULT_AUTOSAVE_DEBOUNCE, SettingsView};
 
 /// 立即将最新偏好应用到内存运行态（主题、语言、编辑器设置、视觉无障碍等）的回调。
 pub type ApplyPreferencesCallback = Arc<dyn Fn(&AppPreferences, &mut App) + Send + Sync>;
@@ -30,6 +30,10 @@ pub type PersistPreferencesCallback = Arc<dyn Fn(AppPreferences) -> Result<()> +
 
 /// 触发宿主窗口级交互动作（如打开文件选择器、检查更新）的回调。
 pub type WindowHostCallback = Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>;
+
+/// 触发需回写至当前 [`SettingsView`] 的宿主交互动作（如导入主题/样式文件选择器）的回调。
+pub type SettingsViewHostCallback =
+    Arc<dyn Fn(WeakEntity<SettingsView>, &mut Window, &mut App) + Send + Sync>;
 
 /// 触发可返回错误的宿主动作（如打开系统目录）的回调。
 pub type FallibleWindowHostCallback = Arc<dyn Fn(&mut Window, &mut App) -> Result<()> + Send + Sync>;
@@ -80,16 +84,16 @@ pub struct SettingsHostHooks {
     pub autosave_debounce: Duration,
     /// 可选用户主题目录路径，供主题色板预览读取自定义主题颜色。
     pub themes_dir: Option<PathBuf>,
-    /// 导入 JSON/TOML 主题包动作。
-    pub import_theme: Option<WindowHostCallback>,
+    /// 导入 JSON/TOML 主题包动作（传入当前 `SettingsView` 弱引用以便导入后同步视图状态）。
+    pub import_theme: Option<SettingsViewHostCallback>,
     /// 导出当前主题为 JSON 动作。
     pub export_theme: Option<WindowHostCallback>,
     /// 在系统文件管理器中打开主题目录动作。
     pub open_themes_dir: Option<FallibleWindowHostCallback>,
     /// 立即重新扫描用户主题与样式包目录。
     pub reload_packs: Option<ReloadPacksCallback>,
-    /// 导入 JSON/TOML Markdown 样式包动作。
-    pub import_style: Option<WindowHostCallback>,
+    /// 导入 JSON/TOML Markdown 样式包动作（传入当前 `SettingsView` 弱引用以便导入后同步视图状态）。
+    pub import_style: Option<SettingsViewHostCallback>,
     /// 导出当前 Markdown 样式为 JSON 动作。
     pub export_style: Option<WindowHostCallback>,
     /// 在系统文件管理器中打开样式目录动作。
