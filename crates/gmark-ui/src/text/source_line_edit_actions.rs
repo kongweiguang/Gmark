@@ -239,10 +239,18 @@ impl SourceLine {
     }
 
     pub(super) fn on_undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ime.has_active_ime_composition() {
+            let _ = self.finish_ime_composition(window, cx);
+            return;
+        }
         let _ = self.dispatch_host_action(SourceLineHostAction::Undo, window, cx);
     }
 
     pub(super) fn on_redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ime.has_active_ime_composition() {
+            let _ = self.finish_ime_composition(window, cx);
+            return;
+        }
         let _ = self.dispatch_host_action(SourceLineHostAction::Redo, window, cx);
     }
 

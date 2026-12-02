@@ -6,12 +6,14 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use gmark_document::LineEnding;
 use gmark_document_core::{
     DocumentBackendKind, DocumentFormat, DocumentRevision, FormatId, LoadingPolicy,
     OpenPolicyResolver, SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
+    TypingGroupId,
 };
 use gmark_document_runtime::{
     ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
@@ -22,9 +24,56 @@ use gmark_paged_document::{
     ExternalChange, FileSource, OpenProbe, PagedDocumentError, prepare_utf8_source,
 };
 
+use crate::blocks::UndoCaptureKind;
+
 use super::shared_doc::SharedMarkdownDocument;
 
+const TYPING_COALESCE_WINDOW: Duration = Duration::from_millis(600);
+
+#[derive(Clone, Copy, Debug)]
+struct TypingGroupState {
+    group_id: TypingGroupId,
+    last_edit_at: Instant,
+    last_caret: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TypingCoalesceState {
+    active: Option<TypingGroupState>,
+    pending_capture_kind: Option<UndoCaptureKind>,
+}
+
+fn is_single_char_typing_insertion(range: &Range<u64>, replacement: &str) -> bool {
+    range.is_empty()
+        && !replacement.is_empty()
+        && !replacement.contains('\n')
+        && !replacement.contains('\r')
+        && replacement.chars().count() == 1
+}
+
 impl SharedMarkdownDocument {
+    /// 记录即将提交的块级编辑撤销边界类型（供 `BlockEvent::PrepareUndo` 接线）；
+    /// `NonCoalescible` 与 `ImeCompositionCommit` 立即断开当前打字合并组。
+    pub fn record_undo_capture_kind(&self, kind: UndoCaptureKind) {
+        if let Ok(mut state) = self.typing_state.lock() {
+            state.pending_capture_kind = Some(kind);
+            if matches!(
+                kind,
+                UndoCaptureKind::NonCoalescible | UndoCaptureKind::ImeCompositionCommit
+            ) {
+                state.active = None;
+            }
+        }
+    }
+
+    /// 显式清空本视图实例的连续打字合并状态与挂起边界标记。
+    pub fn clear_typing_group(&self) {
+        if let Ok(mut state) = self.typing_state.lock() {
+            state.active = None;
+            state.pending_capture_kind = None;
+        }
+    }
+
     /// 返回本视图实例独立维护的选区。
     #[must_use]
     pub fn selection(&self) -> SourceSelection {
@@ -40,6 +89,12 @@ impl SharedMarkdownDocument {
         if !self.registered.load(Ordering::Acquire) {
             return Ok(());
         }
+        if let Ok(mut state) = self.typing_state.lock()
+            && let Some(active) = state.active
+            && selection != SourceSelection::collapsed(active.last_caret, SourceAffinity::After)
+        {
+            state.active = None;
+        }
         let mut controller = self
             .handle
             .lock()
@@ -54,12 +109,103 @@ impl SharedMarkdownDocument {
         range: Range<u64>,
         replacement: impl Into<Arc<str>>,
     ) -> Result<(DocumentRevision, SourceSelection)> {
+        self.replace_range_inner(range, replacement, false)
+    }
+
+    /// 连续单字符文本输入在 600ms 窗口内复用同一 `TypingGroupId` 走 `ApplyTypingTransaction` 合并撤销粒度；
+    /// 多字粘贴、IME 提交、自动配对、`NonCoalescible`、非连续、换行或删除自动断组走普通事务。
+    pub fn replace_range_coalesced(
+        &self,
+        range: Range<u64>,
+        replacement: impl Into<Arc<str>>,
+    ) -> Result<(DocumentRevision, SourceSelection)> {
+        self.replace_range_inner(range, replacement, true)
+    }
+
+    fn replace_range_inner(
+        &self,
+        range: Range<u64>,
+        replacement: impl Into<Arc<str>>,
+        coalesce_typing: bool,
+    ) -> Result<(DocumentRevision, SourceSelection)> {
         let replacement = replacement.into();
-        let before = self.selection();
         let caret = range.start.saturating_add(replacement.len() as u64);
         let after = SourceSelection::collapsed(caret, SourceAffinity::After);
         let transaction_id = self.next_transaction_id()?;
         let base_revision = DocumentRevision(self.revision());
+        let pending_kind = self
+            .typing_state
+            .lock()
+            .ok()
+            .and_then(|mut state| state.pending_capture_kind.take());
+        let allow_by_kind = !matches!(
+            pending_kind,
+            Some(UndoCaptureKind::NonCoalescible | UndoCaptureKind::ImeCompositionCommit)
+        );
+        let single_char_insert = coalesce_typing
+            && allow_by_kind
+            && is_single_char_typing_insertion(&range, replacement.as_ref());
+        let expected_before = if range.is_empty() {
+            SourceSelection::collapsed(range.start, SourceAffinity::After)
+        } else {
+            SourceSelection::from_range(range.clone(), false)
+        };
+        let current_selection = self.selection();
+
+        if single_char_insert {
+            let now = Instant::now();
+            let (group_id, reusing_group) = self
+                .typing_state
+                .lock()
+                .ok()
+                .and_then(|state| {
+                    state.active.and_then(|active| {
+                        (active.last_caret == range.start
+                            && now.saturating_duration_since(active.last_edit_at)
+                                <= TYPING_COALESCE_WINDOW
+                            && current_selection == expected_before)
+                            .then_some((active.group_id, true))
+                    })
+                })
+                .unwrap_or_else(|| (TypingGroupId::new(), false));
+            let before = if reusing_group {
+                current_selection
+            } else {
+                expected_before
+            };
+            let transaction =
+                Transaction::new(base_revision, vec![SourceEdit::new(range, replacement)]);
+            let mut controller = self
+                .handle
+                .lock()
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            controller
+                .dispatch(RuntimeCommand::ApplyTypingTransaction {
+                    view_id: self.view_id,
+                    transaction_id,
+                    transaction,
+                    selection_before: before,
+                    selection_after: after,
+                    group_id,
+                })
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            drop(controller);
+            if let Ok(mut state) = self.typing_state.lock() {
+                state.active = Some(TypingGroupState {
+                    group_id,
+                    last_edit_at: now,
+                    last_caret: caret,
+                });
+            }
+            return Ok((DocumentRevision(self.revision()), after));
+        }
+
+        self.clear_typing_group();
+        let before = if current_selection.range() == range {
+            current_selection
+        } else {
+            expected_before
+        };
         let transaction =
             Transaction::new(base_revision, vec![SourceEdit::new(range, replacement)]);
         let mut controller = self
@@ -79,7 +225,8 @@ impl SharedMarkdownDocument {
         Ok((DocumentRevision(self.revision()), after))
     }
 
-    /// 使用最小差分编辑把整篇规范化文本提交到共享控制器，避免整文替换破坏兄弟视图选区。
+    /// 使用最小差分编辑把整篇规范化文本提交到共享控制器，避免整文替换破坏兄弟视图选区，
+    /// 并对连续单行文本输入自动启用 600ms 窗口撤销合并。
     pub fn commit_minimal_text_change(
         &self,
         updated: &str,
@@ -90,12 +237,13 @@ impl SharedMarkdownDocument {
         };
         let edit_range = edit.range();
         let range = (edit_range.start as u64)..(edit_range.end as u64);
-        self.replace_range(range, edit.replacement().to_owned())
+        self.replace_range_coalesced(range, edit.replacement().to_owned())
             .map(Some)
     }
 
     /// 执行共享控制器 Undo，返回是否实际改变文档修订号。
     pub fn undo(&self) -> Result<bool> {
+        self.clear_typing_group();
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
         let mut controller = self
@@ -114,6 +262,7 @@ impl SharedMarkdownDocument {
 
     /// 执行共享控制器 Redo，返回是否实际改变文档修订号。
     pub fn redo(&self) -> Result<bool> {
+        self.clear_typing_group();
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
         let mut controller = self

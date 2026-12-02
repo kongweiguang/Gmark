@@ -53,7 +53,7 @@ pub fn cursor_bounds_for_offset(
     )
 }
 
-/// 屏幕绘制与 IME 几何共用软换行边界和对齐规则。
+/// 屏幕绘制与 IME 几何共用软换行边界和逐视觉行对齐规则。
 fn cursor_bounds_in_hard_line(
     layout: &WrappedLine,
     bounds: Bounds<Pixels>,
@@ -63,8 +63,29 @@ fn cursor_bounds_in_hard_line(
     align: TextAlign,
     cursor_width: Pixels,
 ) -> Option<Bounds<Pixels>> {
+    let offsets = wrapped_row_offsets(layout);
+    let clamped = offset.min(layout.len());
+    for row_idx in 0..offsets.len().saturating_sub(1) {
+        let row_start = offsets[row_idx];
+        let row_end = offsets[row_idx + 1];
+        let is_last_row = row_idx + 1 == offsets.len() - 1;
+        let is_start_of_wrapped_row = row_idx > 0 && clamped == row_start;
+        if is_start_of_wrapped_row
+            || (clamped >= row_start && clamped < row_end)
+            || (is_last_row && clamped == row_end)
+        {
+            let row_start_x = layout.unwrapped_layout.x_for_index(row_start);
+            let x = layout.unwrapped_layout.x_for_index(clamped) - row_start_x;
+            let origin_x = wrapped_row_origin_x(layout, bounds, align, row_start, row_end);
+            return Some(Bounds::new(
+                point(origin_x + x, line_top + line_height * row_idx as f32),
+                size(cursor_width, line_height),
+            ));
+        }
+    }
+
     let origin_x = aligned_line_left(layout, bounds, align);
-    let cursor_pos = position_for_offset(layout, offset, line_height, true)?;
+    let cursor_pos = position_for_offset(layout, clamped, line_height, true)?;
     Some(Bounds::new(
         point(origin_x + cursor_pos.x, line_top + cursor_pos.y),
         size(cursor_width, line_height),
@@ -86,26 +107,14 @@ pub fn range_bounds(
             bounds,
             line_height,
             text,
-            range.start,
+            range.end,
             align,
             px(1.0),
         );
     }
 
-    let mut union = segments[0];
-    for segment in segments.iter().skip(1) {
-        union = Bounds::from_corners(
-            point(
-                union.left().min(segment.left()),
-                union.top().min(segment.top()),
-            ),
-            point(
-                union.right().max(segment.right()),
-                union.bottom().max(segment.bottom()),
-            ),
-        );
-    }
-    Some(union)
+    // 跨软换行或跨硬行时锚定 focus/caret 所在的单视觉行 segment，防止候选框因多行 union 跳回行首。
+    segments.last().copied()
 }
 
 struct HardLineSegmentLayout {

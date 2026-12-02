@@ -222,15 +222,21 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            SourceLineHostAction::MoveUp { extend, .. } => {
+            SourceLineHostAction::MoveUp {
+                extend,
+                preferred_x,
+            } => {
                 if let Some(prev) = line.checked_sub(1) {
-                    self.move_or_extend_to_point(SourceTextPoint::new(prev, 0), extend, window, cx);
+                    self.move_vertically_to_line(line, prev, extend, preferred_x, window, cx);
                 }
             }
-            SourceLineHostAction::MoveDown { extend, .. } => {
+            SourceLineHostAction::MoveDown {
+                extend,
+                preferred_x,
+            } => {
                 let next = line.saturating_add(1);
                 if next < self.line_count() {
-                    self.move_or_extend_to_point(SourceTextPoint::new(next, 0), extend, window, cx);
+                    self.move_vertically_to_line(line, next, extend, preferred_x, window, cx);
                 }
             }
             SourceLineHostAction::MoveLeftBoundary { extend } => {
@@ -306,10 +312,22 @@ impl SourceSurfaceView {
             SourceLineHostAction::Cut => self.cut_selection(cx),
             SourceLineHostAction::Paste => self.paste_from_clipboard(cx),
             SourceLineHostAction::Undo => {
-                self.perform_undo(cx);
+                if self.has_active_ime_composition(cx) {
+                    let _ = window.finish_ime_composition();
+                    return;
+                }
+                if self.perform_undo(cx) {
+                    self.focus_active_selection_line(window, cx);
+                }
             }
             SourceLineHostAction::Redo => {
-                self.perform_redo(cx);
+                if self.has_active_ime_composition(cx) {
+                    let _ = window.finish_ime_composition();
+                    return;
+                }
+                if self.perform_redo(cx) {
+                    self.focus_active_selection_line(window, cx);
+                }
             }
             SourceLineHostAction::SelectAll => self.select_all_document(cx),
             SourceLineHostAction::LineOperation(op) => {

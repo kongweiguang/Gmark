@@ -5,8 +5,8 @@
 use std::ops::Range;
 
 use gpui::{
-    BorderStyle, Bounds, Corners, Edges, PaintQuad, Pixels, ShapedLine, SharedString, TextAlign,
-    TextRun, UnderlineStyle, Window, WrappedLine, fill, point, px, size,
+    BorderStyle, Bounds, Corners, Edges, Hsla, PaintQuad, Pixels, ShapedLine, SharedString,
+    TextAlign, TextRun, UnderlineStyle, Window, WrappedLine, fill, point, px, size,
 };
 
 use super::source_geometry::{cursor_bounds_for_offset, range_segment_bounds, wrapped_line_height};
@@ -189,12 +189,12 @@ pub(super) fn build_line_quads(
     }
 }
 
-/// Splits base plain-text shaping runs only around an active IME marked underline range.
+/// Splits base plain-text shaping runs only around an active IME marked preedit range.
 pub(super) fn build_base_runs(
     text: &str,
     base_run: &TextRun,
     marked_range: Option<&Range<usize>>,
-    underline_thickness: Pixels,
+    accent: Hsla,
 ) -> Vec<TextRun> {
     let Some(marked) = marked_range else {
         return vec![base_run.clone()];
@@ -211,9 +211,10 @@ pub(super) fn build_base_runs(
         },
         TextRun {
             len: end - start,
+            background_color: Some(accent.opacity(0.10)),
             underline: Some(UnderlineStyle {
-                color: Some(base_run.color),
-                thickness: underline_thickness,
+                color: Some(accent),
+                thickness: px(1.5),
                 wavy: false,
             }),
             ..base_run.clone()

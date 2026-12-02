@@ -174,7 +174,14 @@ impl EntityInputHandler for SourceLine {
                 text,
             } => {
                 if !self.read_only {
-                    self.replace_text_in_visible_range(replacement_range, &text, None, true, cx);
+                    self.replace_text_in_visible_range_with_origin(
+                        replacement_range,
+                        &text,
+                        None,
+                        true,
+                        true,
+                        cx,
+                    );
                 }
                 end == CompositionEnd::Committed
             }
@@ -249,5 +256,43 @@ impl EntityInputHandler for SourceLine {
         };
         let utf8_index = ranges.get(line_idx)?.start + offset_in_line;
         Some(utf8_to_utf16(text.as_ref(), utf8_index))
+    }
+}
+
+impl SourceLine {
+    pub(super) fn replace_text_in_visible_range_with_origin(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        new_selection: Option<Range<usize>>,
+        emit_change: bool,
+        from_ime: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let range = clamp_ime_range(self.text.as_ref(), range);
+        let mut updated = self.text.as_ref().to_owned();
+        updated.replace_range(range.clone(), text);
+        let next_selection = new_selection
+            .map(|sel| clamp_ime_range(&updated, sel))
+            .unwrap_or_else(|| {
+                let caret = range.start.saturating_add(text.len());
+                caret..caret
+            });
+        self.text = updated.clone().into();
+        self.selected_range = next_selection.clone();
+        self.selection_reversed = false;
+        self.projected_selection = None;
+        self.projected_selection_reversed = false;
+        self.decoration_cache.clear();
+        self.update_preferred_visual_x_from_layout();
+        self.last_edit_from_ime = from_ime;
+        if emit_change {
+            cx.emit(SourceLineEvent::Edited {
+                text: updated,
+                selection: next_selection,
+                reversed: self.selection_reversed,
+            });
+        }
+        cx.notify();
     }
 }

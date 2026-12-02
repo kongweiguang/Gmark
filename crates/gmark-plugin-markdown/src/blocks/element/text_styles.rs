@@ -147,7 +147,13 @@ pub(crate) fn build_text_runs(
         {
             run_color = html_css_color_to_hsla(color, run_color);
         }
-        let underline = if is_marked || (!is_delimiter && (inline_style.underline || is_link || is_footnote)) {
+        let underline = if is_marked {
+            Some(UnderlineStyle {
+                color: Some(colors.workbench.accent),
+                thickness: px(1.5),
+                wavy: false,
+            })
+        } else if !is_delimiter && (inline_style.underline || is_link || is_footnote) {
             Some(UnderlineStyle {
                 color: Some(run_color),
                 thickness: underline_thickness,
@@ -182,7 +188,9 @@ pub(crate) fn build_text_runs(
                 thickness: underline_thickness,
             });
 
-        let mut background_color = if !show_inline_code_backgrounds && inline_style.highlight {
+        let mut background_color = if is_marked {
+            Some(colors.workbench.accent.opacity(0.10))
+        } else if !show_inline_code_backgrounds && inline_style.highlight {
             Some(colors.highlight_bg)
         } else {
             base_run.background_color
@@ -286,14 +294,19 @@ pub(crate) fn build_code_text_runs(
             .map(|span| code_highlight_color(colors, span.class))
             .unwrap_or(base_run.color);
 
+        let _ = underline_thickness;
         runs.push(TextRun {
             len: end - start,
             font: base_run.font.clone(),
             color: run_color,
-            background_color: base_run.background_color,
+            background_color: if is_marked {
+                Some(colors.workbench.accent.opacity(0.10))
+            } else {
+                base_run.background_color
+            },
             underline: is_marked.then_some(UnderlineStyle {
-                color: Some(run_color),
-                thickness: underline_thickness,
+                color: Some(colors.workbench.accent),
+                thickness: px(1.5),
                 wavy: false,
             }),
             strikethrough: None,

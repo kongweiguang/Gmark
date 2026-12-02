@@ -268,6 +268,24 @@ pub fn source_line_decorations(
     marked_range: Option<&Range<usize>>,
     underline_thickness: Pixels,
 ) -> Vec<DecorationRun> {
+    source_line_decorations_styled(
+        line_range,
+        spans,
+        base,
+        marked_range,
+        underline_thickness,
+        None,
+    )
+}
+
+fn source_line_decorations_styled(
+    line_range: Range<usize>,
+    spans: &[(Range<usize>, Hsla)],
+    base: Hsla,
+    marked_range: Option<&Range<usize>>,
+    underline_thickness: Pixels,
+    preedit_accent: Option<Hsla>,
+) -> Vec<DecorationRun> {
     let mut runs = Vec::with_capacity(spans.len().saturating_mul(2).saturating_add(2));
     let mut start = line_range.start;
     let mut push = |range: Range<usize>, color: Hsla| {
@@ -280,13 +298,19 @@ pub fn source_line_decorations(
         for pair in boundaries.windows(2).filter(|pair| pair[0] < pair[1]) {
             let is_marked =
                 marked_range.is_some_and(|marked| pair[0] < marked.end && marked.start < pair[1]);
+            let underline_color = preedit_accent.unwrap_or(color);
+            let marked_bg = preedit_accent.map(|accent| accent.opacity(0.10));
             runs.push(DecorationRun {
                 len: (pair[1] - pair[0]) as u32,
                 color,
-                background_color: None,
+                background_color: if is_marked { marked_bg } else { None },
                 underline: is_marked.then_some(UnderlineStyle {
-                    color: Some(color),
-                    thickness: underline_thickness,
+                    color: Some(underline_color),
+                    thickness: if preedit_accent.is_some() {
+                        px(1.5)
+                    } else {
+                        underline_thickness
+                    },
                     wavy: false,
                 }),
                 strikethrough: None,
@@ -337,12 +361,13 @@ pub fn decorate_source_line(
     if spans.is_empty() && marked_range.is_none() {
         return None;
     }
-    let runs = source_line_decorations(
+    let runs = source_line_decorations_styled(
         byte_start..end,
         &spans,
         base,
         marked_range,
         px(theme.dimensions.underline_thickness),
+        Some(theme.colors.workbench.accent),
     );
     Some(line.with_decoration_runs(runs))
 }

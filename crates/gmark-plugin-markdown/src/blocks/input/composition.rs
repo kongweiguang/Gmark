@@ -3,14 +3,21 @@
 //! Stages native IME preedit on the owning input surface until the platform
 //! reports a final result or cancellation.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ops::Range;
 
 use gmark_document::Revision;
 use gmark_math_edit::MathSlot;
-use gpui::{CompositionEnd, Context, Window};
+use gpui::{CompositionEnd, Context, EntityId, Window, WindowId};
 
 use super::Block;
 use crate::blocks::state::BlockEvent;
+
+thread_local! {
+    static BLOCK_IME_BLUR_REGISTERED: RefCell<HashSet<(WindowId, EntityId)>> =
+        RefCell::new(HashSet::new());
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BlockImeCompositionOwner {
@@ -57,8 +64,43 @@ impl Block {
         self.ime_awaiting_end || self.ime_composition.is_some() || self.ime_reject_until_end
     }
 
+    /// 为块内全部可编辑焦点句柄注册失焦收敛，避免切出块时残留未结束的原生 IME 组合。
+    pub(super) fn ensure_ime_blur_subscriptions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (window.window_handle().window_id(), cx.entity().entity_id());
+        let newly_inserted =
+            BLOCK_IME_BLUR_REGISTERED.with(|set| set.borrow_mut().insert(key));
+        if !newly_inserted {
+            return;
+        }
+        for handle in [
+            self.focus_handle.clone(),
+            self.code_language_focus_handle.clone(),
+            self.math_source_focus_handle.clone(),
+            self.math_structure_focus_handle.clone(),
+        ] {
+            cx.on_blur(&handle, window, |this, window, _cx| {
+                if this.has_ime_composition() {
+                    let _ = window.finish_ime_composition();
+                }
+            })
+            .detach();
+        }
+        let entity_id = cx.entity().entity_id();
+        cx.on_release(move |_, _| {
+            BLOCK_IME_BLUR_REGISTERED.with(|set| {
+                set.borrow_mut().retain(|(_, id)| *id != entity_id);
+            });
+        })
+        .detach();
+    }
+
     /// Captures the owner and replacement baseline at native START, including result-only IMEs.
-    pub(super) fn begin_ime_composition(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn begin_ime_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_ime_blur_subscriptions(window, cx);
         if self.ime_reject_until_end || self.is_read_only() {
             return;
         }
@@ -104,9 +146,10 @@ impl Block {
         range_utf16: Option<Range<usize>>,
         new_text: &str,
         selected_range_utf16: Option<Range<usize>>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.ensure_ime_blur_subscriptions(window, cx);
         if self.ime_reject_until_end || self.is_read_only() {
             return true;
         }

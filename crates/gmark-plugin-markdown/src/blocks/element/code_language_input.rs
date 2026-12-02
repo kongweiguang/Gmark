@@ -115,9 +115,10 @@ impl Element for CodeLanguageInputElement {
                 },
                 TextRun {
                     len: marked_range.end - marked_range.start,
+                    background_color: Some(colors.workbench.accent.opacity(0.10)),
                     underline: Some(UnderlineStyle {
-                        color: Some(run_color),
-                        thickness: px(theme.dimensions.underline_thickness),
+                        color: Some(colors.workbench.accent),
+                        thickness: px(1.5),
                         wavy: false,
                     }),
                     ..base_run.clone()

@@ -109,11 +109,23 @@ impl SourceSurfaceView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::Undo => {
-                self.perform_undo(cx);
+                if self.has_active_ime_composition(cx) {
+                    let _ = window.finish_ime_composition();
+                    return CommandDispatchResult::Handled;
+                }
+                if self.perform_undo(cx) {
+                    self.focus_active_selection_line(window, cx);
+                }
                 CommandDispatchResult::Handled
             }
             DocumentCommand::Redo => {
-                self.perform_redo(cx);
+                if self.has_active_ime_composition(cx) {
+                    let _ = window.finish_ime_composition();
+                    return CommandDispatchResult::Handled;
+                }
+                if self.perform_redo(cx) {
+                    self.focus_active_selection_line(window, cx);
+                }
                 CommandDispatchResult::Handled
             }
             DocumentCommand::Save => {

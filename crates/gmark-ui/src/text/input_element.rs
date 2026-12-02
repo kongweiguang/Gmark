@@ -135,9 +135,10 @@ impl Element for TextInputElement {
                 },
                 TextRun {
                     len: end.saturating_sub(start),
+                    background_color: Some(wb.accent.opacity(0.10)),
                     underline: Some(UnderlineStyle {
-                        color: Some(run_color),
-                        thickness: px(theme.dimensions.underline_thickness),
+                        color: Some(wb.accent),
+                        thickness: px(1.5),
                         wavy: false,
                     }),
                     ..base_run.clone()
@@ -300,7 +301,10 @@ impl TextInput {
             }
             cx.notify();
         });
-        let on_blur = cx.on_blur(&handle, window, |this, _window, cx| {
+        let on_blur = cx.on_blur(&handle, window, |this, window, cx| {
+            if this.ime.has_active_ime_composition() {
+                let _ = this.finish_ime_composition(window, cx);
+            }
             this.clear_pointer_drag_state();
             cx.emit(TextInputEvent::FocusLost);
             cx.notify();

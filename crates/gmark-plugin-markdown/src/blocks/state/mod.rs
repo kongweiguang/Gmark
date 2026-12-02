@@ -256,32 +256,50 @@ impl BlockKind {
     }
 
     /// Live-detects a Markdown prefix from user input and returns the
-    /// corresponding [`BlockKind`] together with the character count of
-    /// the prefix that should be stripped.
+    /// corresponding [`BlockKind`] together with the UTF-8 byte length of
+    /// the prefix that should be stripped (compatible with ASCII space and U+3000 full-width space).
     pub fn detect_markdown_shortcut(value: &str) -> Option<(Self, usize)> {
-        if value.starts_with("###### ") {
-            Some((Self::Heading { level: 6 }, 7))
-        } else if value.starts_with("##### ") {
-            Some((Self::Heading { level: 5 }, 6))
-        } else if value.starts_with("#### ") {
-            Some((Self::Heading { level: 4 }, 5))
-        } else if value.starts_with("### ") {
-            Some((Self::Heading { level: 3 }, 4))
-        } else if value.starts_with("## ") {
-            Some((Self::Heading { level: 2 }, 3))
-        } else if value.starts_with("# ") {
-            Some((Self::Heading { level: 1 }, 2))
-        } else if let Some((checked, prefix_len)) = Self::parse_task_list_shortcut(value) {
+        let hash_count = value.bytes().take_while(|b| *b == b'#').count();
+        if (1..=6).contains(&hash_count)
+            && let Some(space_len) = Self::shortcut_space_len(&value[hash_count..])
+        {
+            return Some((
+                Self::Heading {
+                    level: hash_count as u8,
+                },
+                hash_count + space_len,
+            ));
+        }
+        if let Some((checked, prefix_len)) = Self::parse_task_list_shortcut(value) {
             Some((Self::TaskListItem { checked }, prefix_len))
-        } else if value.starts_with("* ") || value.starts_with("+ ") || value.starts_with("- ") {
-            Some((Self::BulletedListItem, 2))
+        } else if value.starts_with('*') || value.starts_with('+') || value.starts_with('-') {
+            Self::shortcut_space_len(&value[1..])
+                .map(|space_len| (Self::BulletedListItem, 1 + space_len))
+                .or_else(|| {
+                    Self::parse_separator_shortcut(value)
+                        .map(|prefix_len| (Self::Separator, prefix_len))
+                })
         } else if let Some(prefix_len) = Self::numbered_list_shortcut_prefix_len(value) {
             Some((Self::NumberedListItem, prefix_len))
-        } else if value.starts_with("> ") {
-            Some((Self::Quote, 2))
+        } else if value.starts_with('>')
+            && let Some(space_len) = Self::shortcut_space_len(&value[1..])
+        {
+            Some((Self::Quote, 1 + space_len))
         } else {
             Self::parse_separator_shortcut(value).map(|prefix_len| (Self::Separator, prefix_len))
         }
+    }
+
+    fn shortcut_space_len(rest: &str) -> Option<usize> {
+        rest.starts_with(' ')
+            .then_some(1)
+            .or_else(|| rest.starts_with('\u{3000}').then_some('\u{3000}'.len_utf8()))
+    }
+
+    fn shortcut_separator_len(rest: &str) -> Option<usize> {
+        (rest.starts_with(' ') || rest.starts_with('\t'))
+            .then_some(1)
+            .or_else(|| rest.starts_with('\u{3000}').then_some('\u{3000}'.len_utf8()))
     }
 
     pub fn parse_atx_heading_line(line: &str) -> Option<(u8, String)> {
@@ -394,13 +412,14 @@ impl BlockKind {
     /// Parses a task-list marker at the start of list-item content.
     ///
     /// Accepted forms are `[] ` / `[ ]` / `[x]` / `[X]`, optionally followed by a
-    /// space or tab before the item text.
+    /// space, tab, or full-width space before the item text.
     pub fn parse_task_list_item_prefix(value: &str) -> Option<(bool, usize)> {
-        let bytes = value.as_bytes();
-        if bytes.len() >= 3 && bytes[0] == b'[' && bytes[1] == b']' && matches!(bytes[2], b' ' | b'\t')
+        if let Some(rest) = value.strip_prefix("[]")
+            && let Some(sep_len) = Self::shortcut_separator_len(rest)
         {
-            return Some((false, 3));
+            return Some((false, 2 + sep_len));
         }
+        let bytes = value.as_bytes();
         if bytes.len() < 3 || bytes[0] != b'[' || bytes[2] != b']' {
             return None;
         }
@@ -415,42 +434,42 @@ impl BlockKind {
             return Some((checked, 3));
         }
 
-        if matches!(bytes[3], b' ' | b'\t') {
-            Some((checked, 4))
-        } else {
-            None
-        }
+        Self::shortcut_separator_len(&value[3..]).map(|sep_len| (checked, 3 + sep_len))
     }
 
     fn parse_task_list_shortcut(value: &str) -> Option<(bool, usize)> {
-        if let Some(rest) = value.strip_prefix("- ") {
-            let (checked, prefix_len) = Self::parse_task_list_item_prefix(rest)?;
-            return Some((checked, 2 + prefix_len));
+        if value.starts_with('-')
+            && let Some(space_len) = Self::shortcut_space_len(&value[1..])
+        {
+            let (checked, prefix_len) = Self::parse_task_list_item_prefix(&value[1 + space_len..])?;
+            return Some((checked, 1 + space_len + prefix_len));
         }
         // 飞书/Typora 风格段首快捷任务项：`[] ` / `[ ] ` / `[x] `（要求后跟空白，避免误伤 `[链接](url)`）。
-        let bytes = value.as_bytes();
-        if bytes.len() >= 3 && bytes[0] == b'[' && bytes[1] == b']' && matches!(bytes[2], b' ' | b'\t')
+        if let Some(rest) = value.strip_prefix("[]")
+            && let Some(sep_len) = Self::shortcut_separator_len(rest)
         {
-            return Some((false, 3));
+            return Some((false, 2 + sep_len));
         }
-        if bytes.len() >= 4
-            && bytes[0] == b'['
-            && bytes[2] == b']'
-            && matches!(bytes[3], b' ' | b'\t')
-        {
+        let bytes = value.as_bytes();
+        if bytes.len() >= 4 && bytes[0] == b'[' && bytes[2] == b']' {
             let checked = match bytes[1] {
                 b' ' => false,
                 b'x' | b'X' => true,
                 _ => return None,
             };
-            return Some((checked, 4));
+            if let Some(sep_len) = Self::shortcut_separator_len(&value[3..]) {
+                return Some((checked, 3 + sep_len));
+            }
         }
         None
     }
 
-    /// 识别段首 `--- ` / `*** ` / `___ ` 立即转为水平分隔线。
+    /// 识别段首 `--- ` / `*** ` / `___ ` 立即转为水平分隔线（兼容全角空格）。
     fn parse_separator_shortcut(value: &str) -> Option<usize> {
-        let trimmed = value.strip_suffix(' ').or_else(|| value.strip_suffix('\t'))?;
+        let trimmed = value
+            .strip_suffix(' ')
+            .or_else(|| value.strip_suffix('\t'))
+            .or_else(|| value.strip_suffix('\u{3000}'))?;
         (trimmed.len() >= 3 && Self::parse_separator_line(trimmed)).then_some(value.len())
     }
 
@@ -465,8 +484,8 @@ impl BlockKind {
             return None;
         }
 
-        let separator = *value.as_bytes().get(digit_len + 1)?;
-        matches!(separator, b' ' | b'\t').then_some(digit_len + 2)
+        Self::shortcut_separator_len(&value[digit_len + 1..])
+            .map(|sep_len| digit_len + 1 + sep_len)
     }
 }
 

@@ -20,6 +20,7 @@ mod selection_actions;
 mod settings;
 mod state;
 mod tools;
+mod typing_and_vertical;
 
 pub use context_menu::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
@@ -35,11 +36,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use anyhow::Result;
 use gmark_application::{DocumentService, EditorSettingsState};
 use gmark_application::workflows::EncodingConversionGate;
-use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection, TextEncoding};
+use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection, TextEncoding, TypingGroupId};
 use gmark_document_runtime::DocumentEventSubscription;
 use gmark_paged_document::{OpenProbe, SearchCancellation, SearchMatch, SearchOptions};
 use gmark_source_tools::{IncrementalFoldParser, SourceLanguage};
@@ -47,8 +49,8 @@ use gmark_ui::i18n::I18nManager;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
 use gmark_plugin_sdk::{PaneItemEvent, PaneItemEventSink, PaneItemId};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
-    Subscription, Task, UniformListScrollHandle,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    SharedString, Subscription, Task, UniformListScrollHandle,
 };
 
 use crate::folding::FoldProjectionIndex;
@@ -122,6 +124,8 @@ pub struct SourceSurfaceView {
     pub(super) row_lines: BTreeMap<usize, Entity<SourceLine>>,
     pub(super) row_subscriptions: BTreeMap<usize, Subscription>,
     pub(super) active_line: usize,
+    pub(super) preferred_visual_x: Option<Pixels>,
+    pub(super) typing_group: Option<(TypingGroupId, Instant, u64)>,
     pub(super) selection_anchor_line: Option<usize>,
     pub(super) selected_lines: Option<Range<usize>>,
     pub(super) cross_line_selection: Option<SourceTextRange>,
@@ -335,6 +339,8 @@ impl SourceSurfaceView {
             row_lines: BTreeMap::new(),
             row_subscriptions: BTreeMap::new(),
             active_line: 0,
+            preferred_visual_x: None,
+            typing_group: None,
             selection_anchor_line: Some(0),
             selected_lines: Some(0..1),
             cross_line_selection: None,

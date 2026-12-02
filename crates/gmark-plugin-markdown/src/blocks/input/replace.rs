@@ -216,6 +216,8 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         self.end_ime_composition(end, cx);
+        let focused = self.focus_handle.is_focused(window);
+        self.sync_inline_projection_for_focus(focused);
         let block = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             let _ = block.update(cx, |block, cx| {
@@ -258,12 +260,13 @@ impl Block {
                 BlockImeCompositionOwner::CodeLanguage => {
                     let text = self.ime_visible_text(&BlockImeCompositionOwner::CodeLanguage)?;
                     let line = self.code_language_last_layout.as_ref()?;
+                    let effective_bounds = self.code_language_last_bounds.unwrap_or(bounds);
                     let range = Self::utf16_range_to_utf8_in(&text, &range_utf16);
-                    let start_x = line.x_for_index(range.start);
-                    let end_x = line.x_for_index(range.end);
+                    let start_x = effective_bounds.left() + line.x_for_index(range.start);
+                    let end_x = effective_bounds.left() + line.x_for_index(range.end);
                     return Some(Bounds::from_corners(
-                        point(bounds.left() + start_x, bounds.top()),
-                        point(bounds.left() + end_x, bounds.bottom()),
+                        point(start_x, effective_bounds.top()),
+                        point(end_x.max(start_x + px(1.0)), effective_bounds.bottom()),
                     ));
                 }
                 BlockImeCompositionOwner::BlockText => {}
@@ -272,22 +275,31 @@ impl Block {
 
         if self.code_language_focus_handle.is_focused(_window) {
             let line = self.code_language_last_layout.as_ref()?;
+            let effective_bounds = self.code_language_last_bounds.unwrap_or(bounds);
             let range = self.code_language_range_from_utf16(&range_utf16);
-            let start_x = line.x_for_index(range.start);
-            let end_x = line.x_for_index(range.end);
+            let start_x = effective_bounds.left() + line.x_for_index(range.start);
+            let end_x = effective_bounds.left() + line.x_for_index(range.end);
             return Some(Bounds::from_corners(
-                point(bounds.left() + start_x, bounds.top()),
-                point(bounds.left() + end_x, bounds.bottom()),
+                point(start_x, effective_bounds.top()),
+                point(end_x.max(start_x + px(1.0)), effective_bounds.bottom()),
             ));
         }
 
         let lines = self.last_layout.as_ref()?;
+        let effective_bounds = self.last_bounds.unwrap_or(bounds);
         let line_height = self.last_line_height;
         let text = self
             .ime_visible_text(&BlockImeCompositionOwner::BlockText)
             .unwrap_or_else(|| self.display_text().to_owned());
         let range = Self::utf16_range_to_utf8_in(&text, &range_utf16);
-        element::range_bounds(lines, bounds, line_height, &text, range, self.text_align())
+        element::range_bounds(
+            lines,
+            effective_bounds,
+            line_height,
+            &text,
+            range,
+            self.text_align(),
+        )
     }
 
     /// Maps pointer hit tests against candidate text to UTF-16 coordinates in the pinned surface.

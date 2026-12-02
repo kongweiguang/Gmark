@@ -58,6 +58,7 @@ pub struct WindowsWindowState {
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_composition: RefCell<WindowsImeComposition>,
     pub ime_enabled: Cell<bool>,
+    pub ime_position_dirty: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
     pub last_reported_modifiers: Cell<Option<Modifiers>>,
     pub last_reported_capslock: Cell<Option<Capslock>>,
@@ -175,6 +176,7 @@ impl WindowsWindowState {
             input_handler: Cell::new(input_handler),
             ime_composition: RefCell::new(WindowsImeComposition::default()),
             ime_enabled: Cell::new(true),
+            ime_position_dirty: Cell::new(false),
             pending_surrogate: Cell::new(pending_surrogate),
             last_reported_modifiers: Cell::new(last_reported_modifiers),
             last_reported_capslock: Cell::new(last_reported_capslock),
@@ -269,6 +271,54 @@ impl WindowsWindowInner {
         } else {
             WindowVisibility::Hidden
         }
+    }
+
+    /// Queues asynchronous IMM completion via `WM_GPUI_FINISH_IME_COMPOSITION` so neither
+    /// editor updates nor `WM_ACTIVATE(WA_INACTIVE)` reenter GPUI's `App` borrow synchronously.
+    pub(crate) fn queue_finish_ime_composition(&self) -> Result<bool> {
+        let (current_generation, owner_present, request) = {
+            let mut ime = self.state.ime_composition.borrow_mut();
+            let generation = ime.generation();
+            let owner_present = ime.owner.is_some();
+            let request = ime.queue_finish_request();
+            (generation, owner_present, request)
+        };
+        let Some((generation, should_post)) = request else {
+            trace_ime(format_args!(
+                "event=finish_request generation={current_generation} owner_present={owner_present} accepted=false outcome=no_active_session"
+            ));
+            return Ok(false);
+        };
+        if !should_post {
+            trace_ime(format_args!(
+                "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=already_pending"
+            ));
+            return Ok(true);
+        }
+
+        let post_result = unsafe {
+            PostMessageW(
+                Some(self.hwnd),
+                WM_GPUI_FINISH_IME_COMPOSITION,
+                WPARAM(generation),
+                LPARAM::default(),
+            )
+        }
+        .context("unable to queue the Windows IME finish request");
+        if let Err(error) = post_result {
+            self.state
+                .ime_composition
+                .borrow_mut()
+                .reject_finish_request(generation);
+            trace_ime(format_args!(
+                "event=finish_request generation={generation} owner_present={owner_present} accepted=false outcome=post_failed"
+            ));
+            return Err(error);
+        }
+        trace_ime(format_args!(
+            "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=queued"
+        ));
+        Ok(true)
     }
 
     fn new(context: &mut WindowCreateContext, hwnd: HWND, cs: &CREATESTRUCTW) -> Result<Rc<Self>> {
@@ -722,52 +772,20 @@ impl PlatformWindow for WindowsWindow {
         self.state.input_handler.take()
     }
 
+    fn text_input_state_changed(&self, change: TextInputStateChange) {
+        match change {
+            TextInputStateChange::FocusGained => self.0.set_ime_enabled(self.0.hwnd, true),
+            TextInputStateChange::FocusLost => self.0.set_ime_enabled(self.0.hwnd, false),
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {
+                self.state.ime_position_dirty.set(true);
+            }
+        }
+    }
+
     /// Keeps IMM completion asynchronous to avoid reentry into the active editor update.
     /// Opt-in trace output contains session and acceptance metadata only.
     fn finish_ime_composition(&self) -> Result<bool> {
-        let (current_generation, owner_present, request) = {
-            let mut ime = self.state.ime_composition.borrow_mut();
-            let generation = ime.generation();
-            let owner_present = ime.owner.is_some();
-            let request = ime.queue_finish_request();
-            (generation, owner_present, request)
-        };
-        let Some((generation, should_post)) = request else {
-            trace_ime(format_args!(
-                "event=finish_request generation={current_generation} owner_present={owner_present} accepted=false outcome=no_active_session"
-            ));
-            return Ok(false);
-        };
-        if !should_post {
-            trace_ime(format_args!(
-                "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=already_pending"
-            ));
-            return Ok(true);
-        }
-
-        let post_result = unsafe {
-            PostMessageW(
-                Some(self.0.hwnd),
-                WM_GPUI_FINISH_IME_COMPOSITION,
-                WPARAM(generation),
-                LPARAM::default(),
-            )
-        }
-        .context("unable to queue the Windows IME finish request");
-        if let Err(error) = post_result {
-            self.state
-                .ime_composition
-                .borrow_mut()
-                .reject_finish_request(generation);
-            trace_ime(format_args!(
-                "event=finish_request generation={generation} owner_present={owner_present} accepted=false outcome=post_failed"
-            ));
-            return Err(error);
-        }
-        trace_ime(format_args!(
-            "event=finish_request generation={generation} owner_present={owner_present} accepted=true outcome=queued"
-        ));
-        Ok(true)
+        self.0.queue_finish_ime_composition()
     }
 
     fn prompt(
@@ -1114,14 +1132,19 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+        if self.state.ime_composition.borrow().is_active() {
+            self.state.ime_position_dirty.set(true);
+            if self.state.draw_coordinator.is_drawing() {
+                return;
+            }
+        }
+        if bounds.size.width <= px(0.0) && bounds.size.height <= px(0.0) {
+            return;
+        }
         let scale_factor = self.state.scale_factor.get();
-        let caret_position = POINT {
-            x: (bounds.origin.x.as_f32() * scale_factor) as i32,
-            y: (bounds.origin.y.as_f32() * scale_factor) as i32
-                + ((bounds.size.height.as_f32() * scale_factor) as i32 / 2),
-        };
+        let caret_rect = ime_rect_from_bounds(bounds, scale_factor);
 
-        self.0.update_ime_position(self.0.hwnd, caret_position);
+        self.0.update_ime_position(self.0.hwnd, caret_rect);
     }
 
     fn play_system_bell(&self) {
