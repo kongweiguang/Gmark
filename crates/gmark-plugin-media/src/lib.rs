@@ -16,6 +16,7 @@ pub mod image_decode;
 pub mod image_toolbar;
 pub mod image_view;
 pub mod open_failure_view;
+pub mod svg_document;
 pub mod svg_raster;
 pub mod svg_view;
 pub mod view_state;
@@ -52,6 +53,7 @@ pub use svg_raster::{
     SvgRasterCache, SvgRasterCacheKey, SvgRasterSize, bounded_svg_raster_size, fit_svg_raster_size,
     parse_restricted_svg, rasterize_svg_preview, read_bounded_svg_bytes, svg_preview_raster_size,
 };
+pub use svg_document::{SvgDocumentView, SvgViewMode};
 pub use svg_view::SvgPreviewView;
 pub use view_state::{MediaViewKind, MediaViewState, OpenFailureKind, sanitize_zoom};
 pub use zoom::{

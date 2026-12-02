@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gmark_document_core::{DocumentCapabilities, TextEncoding};
 use gmark_document_runtime::DocumentId;
-use gmark_workbench::{
+use gmark_plugin_sdk::{
     DetachGuard, OutlineContribution, OutlineEntryContribution, StatusBarContribution,
 };
 use gpui::{App, Context, EntityId, SharedString};

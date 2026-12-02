@@ -63,22 +63,16 @@ fn all_hardcoded_icon_svg_paths_in_workbench_and_media_exist_in_assets() {
     );
 
     let scan_roots = [
+        workspace_root.join("crates/gmark-document-core/src"),
+        workspace_root.join("crates/gmark-plugin-sdk/src"),
         workspace_root.join("crates/gmark-workbench/src"),
         workspace_root.join("crates/gmark-plugin-media/src"),
-    ];
-    let extra_files = [
-        workspace_root.join("src/composition_svg_source.rs"),
-        workspace_root.join("src/composition_svg_source_view.rs"),
     ];
 
     let mut files = Vec::new();
     for root in &scan_roots {
         assert!(root.is_dir(), "scan root must exist: {}", root.display());
         collect_rs_files(root, &mut files);
-    }
-    for file in extra_files {
-        assert!(file.is_file(), "scan file must exist: {}", file.display());
-        files.push(file);
     }
 
     let mut checked = 0usize;

@@ -2,9 +2,9 @@
 
 //! Unified structured document view composing `SourceSurfaceView` with format-specific subdomains.
 //!
-//! Supports lossless in-tab switching across `Source`, `Structure` (JSON Graph / Tabular / JSONL),
-//! and `Split` (left `SourceSurfaceView` + draggable 7px divider + right structured view) over a
-//! single shared `SharedSourceDocument` (`DocumentController` + single `DocumentLease`).
+//! Supports lossless in-tab switching across four modes (`Live`, `Source`, `Split`, `Preview`)
+//! over a single shared `SharedSourceDocument` (`DocumentController` + single `DocumentLease`),
+//! reusing `gmark_plugin_sdk::SplitViewState` / `render_split_container` for Split mode.
 
 mod actions;
 mod commands;
@@ -12,22 +12,25 @@ mod context_menu;
 mod contributions;
 mod inspector;
 mod keyboard;
+mod mode;
 mod render;
 mod subscriptions;
 
+pub use mode::StructuredViewMode;
+
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use gmark_document_core::{DocumentBackendKind, DocumentFormat, DocumentViewId, FormatId};
+use gmark_document_core::{DocumentBackendKind, DocumentFormat, FormatId};
 use gmark_json_graph::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use gmark_paged_document::{FileIdentity, OpenProbe, OpenStrategy, ProbeOptions};
+use gmark_plugin_sdk::{
+    PaneItemEventSink, PaneItemId, SPLIT_VIEW_DIVIDER_WIDTH, SPLIT_VIEW_MAX_RATIO,
+    SPLIT_VIEW_MIN_RATIO, SplitViewState,
+};
 use gmark_plugin_source::{SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceView};
 use gmark_ui::i18n::I18nManager;
-use gmark_workbench::{PaneItemEventSink, PaneItemId};
-use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription,
-};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription};
 
 use self::subscriptions::wire_subscriptions;
 
@@ -38,70 +41,12 @@ use crate::tabular::TabularState;
 
 /// Default left-pane ratio in Split mode (`0.45` source / `0.55` structure).
 pub const DEFAULT_SPLIT_RATIO: f32 = 0.45;
-/// Minimum allowed left-pane ratio in Split mode.
-pub const MIN_SPLIT_RATIO: f32 = 0.20;
-/// Maximum allowed left-pane ratio in Split mode.
-pub const MAX_SPLIT_RATIO: f32 = 0.80;
-/// Width in pixels of the interactive draggable Split divider.
-pub const SPLIT_DIVIDER_WIDTH: f32 = 7.0;
-
-/// Active presentation mode inside one structured tab (strictly per-view-instance).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum StructuredViewMode {
-    Source,
-    #[default]
-    Structure,
-    Split,
-}
-
-impl StructuredViewMode {
-    /// Returns the `WorkspaceSession` v10 canonical serialized mode string
-    /// (`"source"`, `"preview"`, or `"split"`).
-    ///
-    /// `WorkspaceSession` v10 normalization accepts `"live" | "source" | "preview" | "split"`,
-    /// so `Structure` serializes as `"preview"` while [`Self::from_mode_str`] accepts both
-    /// `"preview"` and `"structure"` (plus legacy view IDs).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Source => "source",
-            Self::Structure => "preview",
-            Self::Split => "split",
-        }
-    }
-
-    /// Parses canonical and legacy `DocumentViewId` mode strings into a [`StructuredViewMode`].
-    #[must_use]
-    pub fn from_mode_str(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "source" => Some(Self::Source),
-            "structure" | "live" | "preview" | "json-graph" | "json-structure"
-            | "delimited-table" => Some(Self::Structure),
-            "split" => Some(Self::Split),
-            _ => None,
-        }
-    }
-
-    /// Maps an initial `DocumentViewId` from `DocumentOpenRequest` to a [`StructuredViewMode`].
-    #[must_use]
-    pub fn from_document_view_id(view_id: &DocumentViewId) -> Self {
-        if view_id == &DocumentViewId::source() {
-            Self::Source
-        } else {
-            Self::from_mode_str(view_id.as_str()).unwrap_or(Self::Structure)
-        }
-    }
-
-    /// Cycles `Structure -> Split -> Source -> Structure` for `ToggleViewMode`.
-    #[must_use]
-    pub const fn next_cycle(self) -> Self {
-        match self {
-            Self::Structure => Self::Split,
-            Self::Split => Self::Source,
-            Self::Source => Self::Structure,
-        }
-    }
-}
+/// Minimum allowed left-pane ratio in Split mode (`0.25`, aligned with `SplitViewHost`).
+pub const MIN_SPLIT_RATIO: f32 = SPLIT_VIEW_MIN_RATIO;
+/// Maximum allowed left-pane ratio in Split mode (`0.75`, aligned with `SplitViewHost`).
+pub const MAX_SPLIT_RATIO: f32 = SPLIT_VIEW_MAX_RATIO;
+/// Width in pixels of the interactive draggable Split divider (`7px`).
+pub const SPLIT_DIVIDER_WIDTH: f32 = SPLIT_VIEW_DIVIDER_WIDTH;
 
 /// Format-specific subdomain state owned by [`StructuredSurfaceView`].
 pub enum StructuredDomain {
@@ -146,7 +91,7 @@ impl Default for StructuredSurfaceConfig {
     fn default() -> Self {
         Self {
             item_id: PaneItemId::new(),
-            initial_mode: StructuredViewMode::Structure,
+            initial_mode: StructuredViewMode::Live,
             split_ratio: DEFAULT_SPLIT_RATIO,
             recovery_dir: None,
             event_sink: None,
@@ -161,9 +106,7 @@ pub struct StructuredSurfaceView {
     pub(crate) source_surface: Entity<SourceSurfaceView>,
     pub(crate) domain: StructuredDomain,
     pub(crate) mode: StructuredViewMode,
-    pub(crate) split_ratio: f32,
-    pub(crate) dragging_split: bool,
-    pub(crate) split_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    pub(crate) split_state: SplitViewState,
     pub(crate) inspector_open: bool,
     pub(crate) document_epoch: u64,
     pub(crate) last_projected_revision: Option<u64>,
@@ -177,7 +120,9 @@ impl Focusable for StructuredSurfaceView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.mode {
             StructuredViewMode::Source => self.source_surface.read(cx).focus_handle(cx),
-            StructuredViewMode::Structure | StructuredViewMode::Split => self.focus_handle.clone(),
+            StructuredViewMode::Live | StructuredViewMode::Split | StructuredViewMode::Preview => {
+                self.focus_handle.clone()
+            }
         }
     }
 }
@@ -199,11 +144,12 @@ impl StructuredSurfaceView {
             event_sink: config.event_sink.clone(),
             ..SourceSurfaceConfig::default()
         };
+        let source_format_id = format_id.clone();
         let source_surface = cx.new(|cx| {
             SourceSurfaceView::new_from_shared(
                 document,
                 probe,
-                format_id,
+                source_format_id,
                 file_path,
                 source_config,
                 cx,
@@ -256,11 +202,12 @@ impl StructuredSurfaceView {
             };
             (forked_doc, file_path, has_conflict, probe)
         };
+        let source_format_id = format_id.clone();
         let forked_source = cx.new(|inner_cx| {
             let mut view = SourceSurfaceView::new_from_shared(
                 forked_doc,
                 probe,
-                format_id,
+                source_format_id,
                 file_path,
                 source_config,
                 inner_cx,
@@ -277,7 +224,7 @@ impl StructuredSurfaceView {
         config: StructuredSurfaceConfig,
         cx: &mut Context<Self>,
     ) -> Self {
-        let domain = build_domain_for_format(format_id, cx);
+        let domain = build_domain_for_format(&format_id, cx);
         let mut subscriptions = wire_subscriptions(&source_surface, &domain, cx);
         subscriptions.push(cx.observe_global::<I18nManager>(|this, cx| {
             this.sync_localized_placeholders(cx);
@@ -289,9 +236,7 @@ impl StructuredSurfaceView {
             source_surface,
             domain,
             mode: config.initial_mode,
-            split_ratio: config.split_ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO),
-            dragging_split: false,
-            split_bounds: Arc::new(Mutex::new(None)),
+            split_state: SplitViewState::new(config.split_ratio),
             inspector_open: false,
             document_epoch: 1,
             last_projected_revision: None,
@@ -317,8 +262,8 @@ impl StructuredSurfaceView {
 
     /// Returns the structured [`FormatId`] hosted by this view.
     #[must_use]
-    pub const fn format_id(&self) -> FormatId {
-        self.format_id
+    pub fn format_id(&self) -> FormatId {
+        self.format_id.clone()
     }
 
     /// Returns the embedded reusable [`SourceSurfaceView`] entity.
@@ -327,10 +272,16 @@ impl StructuredSurfaceView {
         &self.source_surface
     }
 
-    /// Returns the active per-view presentation mode (`Source` / `Structure` / `Split`).
+    /// Returns the active per-view presentation mode (`Live` / `Source` / `Split` / `Preview`).
     #[must_use]
     pub const fn view_mode(&self) -> StructuredViewMode {
         self.mode
+    }
+
+    /// Returns `true` when edits are blocked by either `Preview` mode or underlying source read-only state.
+    #[must_use]
+    pub fn is_read_only_effective(&self, cx: &App) -> bool {
+        self.mode.is_read_only_projection() || self.source_surface.read(cx).is_read_only()
     }
 
     /// Switches view mode losslessly within this tab without affecting sibling views or Undo stack.
@@ -340,9 +291,27 @@ impl StructuredSurfaceView {
         }
         let previous = self.mode;
         self.mode = mode;
+        if mode.is_read_only_projection() {
+            self.cancel_any_active_edit();
+        }
         self.ensure_projection_current(cx);
         self.prepare_camera_after_mode_switch(previous, mode);
         cx.notify();
+    }
+
+    fn cancel_any_active_edit(&mut self) {
+        match &mut self.domain {
+            StructuredDomain::JsonGraph(graph) => {
+                crate::json_graph::editing::cancel_edit(graph);
+                graph.context_menu = None;
+            }
+            StructuredDomain::Tabular(tabular) => {
+                tabular.cancel_cell_edit();
+            }
+            StructuredDomain::JsonLines(jsonl) => {
+                jsonl.cancel_record_edit();
+            }
+        }
     }
 
     /// Returns whether the structured inspector panel is currently open.
@@ -351,17 +320,15 @@ impl StructuredSurfaceView {
         self.inspector_open
     }
 
-    /// Returns the current Split left-pane ratio in `[0.20, 0.80]`.
+    /// Returns the current Split left-pane ratio in `[0.25, 0.75]`.
     #[must_use]
     pub const fn split_ratio(&self) -> f32 {
-        self.split_ratio
+        self.split_state.ratio()
     }
 
     /// Updates the Split divider ratio clamped to `[MIN_SPLIT_RATIO, MAX_SPLIT_RATIO]`.
     pub fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
-        let clamped = ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-        if (self.split_ratio - clamped).abs() > f32::EPSILON {
-            self.split_ratio = clamped;
+        if self.split_state.set_ratio(ratio) {
             cx.notify();
         }
     }
@@ -442,12 +409,12 @@ impl StructuredSurfaceView {
     }
 }
 
-fn build_domain_for_format(format_id: FormatId, cx: &mut App) -> StructuredDomain {
-    if format_id == FormatId::JSON {
+fn build_domain_for_format(format_id: &FormatId, cx: &mut App) -> StructuredDomain {
+    if *format_id == FormatId::JSON {
         StructuredDomain::JsonGraph(JsonGraphState::new(cx))
-    } else if format_id == FormatId::JSON_LINES {
+    } else if *format_id == FormatId::JSON_LINES {
         StructuredDomain::JsonLines(JsonLinesState::new(cx))
-    } else if format_id == FormatId::TSV {
+    } else if *format_id == FormatId::TSV {
         StructuredDomain::Tabular(TabularState::new(b'\t', cx))
     } else {
         StructuredDomain::Tabular(TabularState::new(b',', cx))

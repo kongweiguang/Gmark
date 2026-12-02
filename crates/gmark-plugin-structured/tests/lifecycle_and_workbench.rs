@@ -109,7 +109,7 @@ fn detach_guard_fork_view_independent_modes_and_workbench_integration(cx: &mut T
         );
         assert_eq!(
             json_handle.surface().read(cx).view_mode(),
-            StructuredViewMode::Structure
+            StructuredViewMode::Live
         );
         assert_eq!(
             forked_any.serialize_view_state(cx).view_mode.as_deref(),

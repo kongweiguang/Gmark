@@ -202,7 +202,7 @@ impl StructuredSurfaceView {
                     .text_color(wb.text_primary)
                     .child(i18n::inspector_locate_source(cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.mode == StructuredViewMode::Structure {
+                        if this.mode.is_full_structured() {
                             this.set_view_mode(StructuredViewMode::Split, cx);
                         }
                         this.source_surface.update(cx, |src, cx| {
@@ -211,7 +211,9 @@ impl StructuredSurfaceView {
                     })),
             );
         }
-        if let Some(target_id) = edit_id {
+        if !self.is_read_only_effective(cx)
+            && let Some(target_id) = edit_id
+        {
             actions = actions.child(
                 div()
                     .id("inspector-json-edit")
@@ -346,7 +348,7 @@ impl StructuredSurfaceView {
                     .text_color(wb.text_primary)
                     .child(i18n::inspector_locate_source(cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.mode == StructuredViewMode::Structure {
+                        if this.mode.is_full_structured() {
                             this.set_view_mode(StructuredViewMode::Split, cx);
                         }
                         this.source_surface.update(cx, |src, cx| {

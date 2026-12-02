@@ -20,6 +20,7 @@ gmark-config = { path = "../gmark-config" }
 gmark-document-core = { path = "../gmark-document-core" }
 gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-i18n = { path = "../gmark-i18n" }
+gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gmark-ui = { path = "../gmark-ui", default-features = false }
 gpui = { workspace = true }
 serde.workspace = true

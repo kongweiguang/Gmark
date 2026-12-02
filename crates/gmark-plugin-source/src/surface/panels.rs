@@ -6,7 +6,7 @@
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gmark_workbench::{DocumentCommand, NoticeLevel};
+use gmark_plugin_sdk::{DocumentCommand, NoticeLevel};
 use gpui::{AnyElement, Context, SharedString, Styled, div, prelude::*, px, relative, svg};
 
 use crate::i18n;

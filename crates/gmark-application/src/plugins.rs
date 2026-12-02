@@ -5,6 +5,7 @@
 //! 负责内置与扩展文件类型插件的元数据登记、格式与视图完整性校验以及冲突检测；
 //! 校验失败返回领域错误并保持注册表原子不变。
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use gmark_document_core::{
@@ -14,12 +15,14 @@ use gmark_document_core::{
 use thiserror::Error;
 
 /// 单个文档插件的声明式元数据契约。
+///
+/// 文本字段采用 `Cow<'static, str>`，兼顾内置插件零分配与未来外部动态插件运行时注册。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentPluginDescriptor {
-    pub id: &'static str,
-    pub display_name: &'static str,
-    pub version: &'static str,
-    pub description: &'static str,
+    pub id: Cow<'static, str>,
+    pub display_name: Cow<'static, str>,
+    pub version: Cow<'static, str>,
+    pub description: Cow<'static, str>,
     pub formats: Vec<FormatDescriptor>,
     pub provided_views: Vec<DocumentViewId>,
     pub capabilities: DocumentCapabilities,
@@ -33,24 +36,24 @@ pub enum PluginRegistryError {
     #[error("plugin id must not be empty")]
     EmptyPluginId,
     #[error("plugin '{0}' display name must not be empty")]
-    EmptyDisplayName(&'static str),
+    EmptyDisplayName(Cow<'static, str>),
     #[error("duplicate plugin id: {0}")]
-    DuplicatePluginId(&'static str),
+    DuplicatePluginId(Cow<'static, str>),
     #[error("plugin '{0}' must declare at least one format descriptor")]
-    MissingFormats(&'static str),
+    MissingFormats(Cow<'static, str>),
     #[error("plugin '{0}' must declare at least one provided view")]
-    MissingProvidedViews(&'static str),
+    MissingProvidedViews(Cow<'static, str>),
     #[error(
         "plugin '{plugin_id}' format '{format_id}' default view '{view_id:?}' is not declared in provided_views"
     )]
     UndeclaredDefaultView {
-        plugin_id: &'static str,
+        plugin_id: Cow<'static, str>,
         format_id: FormatId,
         view_id: DocumentViewId,
     },
     #[error("plugin '{plugin_id}' format registration failed: {source}")]
     InvalidFormat {
-        plugin_id: &'static str,
+        plugin_id: Cow<'static, str>,
         #[source]
         source: FormatRegistryError,
     },
@@ -112,14 +115,14 @@ impl DocumentPluginRegistry {
                 .any(|view| view == &format.default_view)
             {
                 return Err(PluginRegistryError::UndeclaredDefaultView {
-                    plugin_id: descriptor.id,
-                    format_id: format.id,
+                    plugin_id: descriptor.id.clone(),
+                    format_id: format.id.clone(),
                     view_id: format.default_view.clone(),
                 });
             }
             staged_formats.register(format.clone()).map_err(|source| {
                 PluginRegistryError::InvalidFormat {
-                    plugin_id: descriptor.id,
+                    plugin_id: descriptor.id.clone(),
                     source,
                 }
             })?;
@@ -132,7 +135,9 @@ impl DocumentPluginRegistry {
 
     /// 按插件 ID 查询已注册插件元数据。
     pub fn get(&self, plugin_id: &str) -> Option<&DocumentPluginDescriptor> {
-        self.plugins.iter().find(|plugin| plugin.id == plugin_id)
+        self.plugins
+            .iter()
+            .find(|plugin| plugin.id.as_ref() == plugin_id)
     }
 
     /// 按注册顺序返回全部已注册插件元数据。
@@ -141,12 +146,16 @@ impl DocumentPluginRegistry {
     }
 
     /// 查找声明了指定 `FormatId` 的所属插件。
-    pub fn plugin_for_format(&self, format_id: FormatId) -> Option<&DocumentPluginDescriptor> {
+    pub fn plugin_for_format(
+        &self,
+        format_id: impl AsRef<str>,
+    ) -> Option<&DocumentPluginDescriptor> {
+        let needle = format_id.as_ref();
         self.plugins.iter().find(|plugin| {
             plugin
                 .formats
                 .iter()
-                .any(|descriptor| descriptor.id == format_id)
+                .any(|descriptor| descriptor.id.as_str() == needle)
         })
     }
 
@@ -156,7 +165,7 @@ impl DocumentPluginRegistry {
         path: &Path,
     ) -> Option<(&DocumentPluginDescriptor, &FormatDescriptor)> {
         let format = self.formats.resolve_by_path(path)?;
-        let plugin = self.plugin_for_format(format.id)?;
+        let plugin = self.plugin_for_format(&format.id)?;
         Some((plugin, format))
     }
 
@@ -170,16 +179,16 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
     let builtin_formats = FormatRegistry::builtin_default();
     let pick = |ids: &[FormatId]| -> Vec<FormatDescriptor> {
         ids.iter()
-            .filter_map(|id| builtin_formats.get(*id).cloned())
+            .filter_map(|id| builtin_formats.get(id).cloned())
             .collect()
     };
 
     vec![
         DocumentPluginDescriptor {
-            id: "gmark.markdown",
-            display_name: "Markdown",
-            version: "1.0.0",
-            description: "Built-in Markdown Live/Split/Source editor plugin",
+            id: Cow::Borrowed("gmark.markdown"),
+            display_name: Cow::Borrowed("Markdown"),
+            version: Cow::Borrowed("1.0.0"),
+            description: Cow::Borrowed("Built-in Markdown Live/Split/Source/Preview editor plugin"),
             formats: pick(&[FormatId::MARKDOWN]),
             provided_views: vec![DocumentViewId::source(), DocumentViewId::markdown_live()],
             capabilities: DocumentCapabilities::markdown(),
@@ -187,10 +196,12 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
             supports_external_watch: true,
         },
         DocumentPluginDescriptor {
-            id: "gmark.structured",
-            display_name: "Structured Data",
-            version: "1.0.0",
-            description: "Built-in JSON, JSONL, CSV and TSV structured views",
+            id: Cow::Borrowed("gmark.structured"),
+            display_name: Cow::Borrowed("Structured Data"),
+            version: Cow::Borrowed("1.0.0"),
+            description: Cow::Borrowed(
+                "Built-in JSON, JSONL, CSV and TSV structured views (Live/Source/Split/Preview)",
+            ),
             formats: pick(&[
                 FormatId::JSON,
                 FormatId::JSON_LINES,
@@ -208,10 +219,12 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
             supports_external_watch: true,
         },
         DocumentPluginDescriptor {
-            id: "gmark.media",
-            display_name: "Media & SVG",
-            version: "1.0.0",
-            description: "Built-in SVG preview/source and read-only raster image preview",
+            id: Cow::Borrowed("gmark.media"),
+            display_name: Cow::Borrowed("Media & SVG"),
+            version: Cow::Borrowed("1.0.0"),
+            description: Cow::Borrowed(
+                "Built-in SVG Source/Split/Preview and read-only raster image preview",
+            ),
             formats: pick(&[FormatId::SVG, FormatId::IMAGE]),
             provided_views: vec![
                 DocumentViewId::source(),
@@ -223,10 +236,10 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
             supports_external_watch: true,
         },
         DocumentPluginDescriptor {
-            id: "gmark.source",
-            display_name: "Plain Text Source",
-            version: "1.0.0",
-            description: "Built-in plain text and large-file paged source host",
+            id: Cow::Borrowed("gmark.source"),
+            display_name: Cow::Borrowed("Plain Text Source"),
+            version: Cow::Borrowed("1.0.0"),
+            description: Cow::Borrowed("Built-in plain text and large-file paged source host"),
             formats: pick(&[FormatId::PLAIN_TEXT]),
             provided_views: vec![DocumentViewId::source()],
             capabilities: DocumentCapabilities::source_text(),

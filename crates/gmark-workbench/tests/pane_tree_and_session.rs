@@ -35,7 +35,7 @@ struct MockPluginFactory {
 
 impl MockPluginFactory {
     fn new(descriptor: DocumentPluginDescriptor) -> Self {
-        let format_ids = descriptor.formats.iter().map(|f| f.id).collect();
+        let format_ids = descriptor.formats.iter().map(|f| f.id.clone()).collect();
         Self {
             descriptor,
             format_ids,
@@ -268,7 +268,7 @@ fn workspace_session_v10_round_trip_preserves_tree_and_independent_view_states(
                     let format_id = path
                         .as_deref()
                         .and_then(|p| format_registry.resolve_by_path(p))
-                        .map(|fmt| fmt.id)
+                        .map(|fmt| fmt.id.clone())
                         .unwrap_or(FormatId::PLAIN_TEXT);
                     DocumentOpenRequest {
                         format_id,
@@ -329,14 +329,16 @@ fn plugin_factory_registry_validates_duplicates_and_missing_factories() {
     assert_eq!(
         registry.register(Arc::new(MockPluginFactory::new(md_desc.clone()))),
         Err(PluginFactoryRegistryError::DuplicatePluginId(
-            "gmark.markdown"
+            std::borrow::Cow::Borrowed("gmark.markdown")
         ))
     );
 
     let empty_factory = MockPluginFactory::with_explicit_formats(md_desc, Vec::new());
     assert_eq!(
         registry.register(Arc::new(empty_factory)),
-        Err(PluginFactoryRegistryError::EmptyFormatIds("gmark.markdown"))
+        Err(PluginFactoryRegistryError::EmptyFormatIds(std::borrow::Cow::Borrowed(
+            "gmark.markdown"
+        )))
     );
 
     // 注册剩余全部内置插件后，完整性校验通过。

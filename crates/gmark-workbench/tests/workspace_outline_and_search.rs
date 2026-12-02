@@ -206,7 +206,7 @@ struct SimpleFactory {
 
 impl SimpleFactory {
     fn new(descriptor: DocumentPluginDescriptor, items: Arc<Mutex<Vec<MockPaneItem>>>) -> Self {
-        let format_ids = descriptor.formats.iter().map(|f| f.id).collect();
+        let format_ids = descriptor.formats.iter().map(|f| f.id.clone()).collect();
         Self {
             descriptor,
             format_ids,

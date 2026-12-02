@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use gmark_workbench::OverlayRequest;
+use gmark_plugin_sdk::OverlayRequest;
 use gpui::{AppContext as _, Context, Entity, EntityId, SharedString};
 
 use crate::blocks::{

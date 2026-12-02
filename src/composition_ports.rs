@@ -263,7 +263,7 @@ fn collect_tree_files(
             let mut candidate = QuickOpenCandidate::from_path(path.clone(), root);
             candidate.format_id = formats
                 .resolve_by_path(path)
-                .map(|descriptor| descriptor.id);
+                .map(|descriptor| descriptor.id.clone());
             out.push(candidate);
         }
         WorkspaceTreeKind::Directory(_) => {

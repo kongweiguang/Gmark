@@ -3,7 +3,8 @@
 //! Right-click context menu overlay for the JSON Graph canvas.
 //!
 //! Uses `deferred` + `anchored` in window coordinates so the menu escapes any Split/pane
-//! `overflow_hidden` clip and stays snapped inside the window viewport.
+//! `overflow_hidden` clip and stays snapped inside the window viewport. In read-only `Preview`
+//! mode, editing is hidden while Copy JSON and Collapse/Expand remain available.
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::theme::{MaterialStyle, ThemeColors};
@@ -17,20 +18,29 @@ use crate::view::StructuredSurfaceView;
 
 use super::state::JsonGraphContextMenu;
 
+/// Theme and viewport inputs bundled for [`render_context_menu`] to keep its parameter surface concise.
+pub struct ContextMenuStyle<'a> {
+    pub colors: &'a ThemeColors,
+    pub material: MaterialStyle,
+    pub prefs: ResolvedVisualPreferences,
+}
+
 /// Renders the right-click context menu via `deferred` + `anchored` in window coordinates so it
 /// escapes any Split/pane `overflow_hidden` clip and stays snapped inside the viewport.
 pub fn render_context_menu(
     menu: &JsonGraphContextMenu,
     collapsed: bool,
-    colors: &ThemeColors,
-    material: MaterialStyle,
-    prefs: ResolvedVisualPreferences,
+    read_only: bool,
+    style: ContextMenuStyle<'_>,
     window: &Window,
     cx: &mut Context<StructuredSurfaceView>,
 ) -> AnyElement {
-    let wb = &colors.workbench;
+    let wb = &style.colors.workbench;
+    let material = style.material;
+    let prefs = style.prefs;
     let viewport = window.viewport_size();
     let edit_id = menu.item_id.clone();
+    let copy_id = menu.item_id.clone();
     let toggle_id = menu.item_id.clone();
 
     let mut panel = div()
@@ -47,8 +57,10 @@ pub fn render_context_menu(
         .flex_col()
         .gap(px(2.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .child(
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+
+    if !read_only {
+        panel = panel.child(
             div()
                 .id("json-menu-edit")
                 .px(px(8.0))
@@ -61,6 +73,24 @@ pub fn render_context_menu(
                 .child(i18n::json_graph_menu_edit(cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.begin_json_graph_edit_for(&edit_id, Some(window), cx);
+                })),
+        );
+    }
+
+    panel = panel
+        .child(
+            div()
+                .id("json-menu-copy")
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(wb.control_hover))
+                .text_size(px(12.0))
+                .text_color(wb.text_primary)
+                .child(i18n::json_graph_menu_copy(cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.copy_json_graph_item(&copy_id, cx);
                 })),
         )
         .child(

@@ -67,7 +67,7 @@ fn quick_open_filters_with_text_input_routes_unified_callback_and_high_contrast(
             view.set_on_open_file(Arc::new(move |path, entry_point, _window, _cx| {
                 let format_id = formats_clone
                     .resolve_by_path(&path)
-                    .map(|desc| desc.id)
+                    .map(|desc| desc.id.clone())
                     .unwrap_or(FormatId::PLAIN_TEXT);
                 let request = DocumentOpenRequest::for_path(format_id, path, entry_point);
                 if let Ok(mut guard) = requests_clone.lock() {
@@ -428,6 +428,20 @@ fn zh_cn_chrome_localizes_menus_status_bar_and_uses_noun_title_for_outline(
                 word_count: Some(42),
                 ..gmark_workbench::StatusBarContribution::default()
             },
+            available_modes: vec![
+                gmark_document_core::DocumentModeOption::new(
+                    gmark_document_core::DocumentMode::Source,
+                    "源码",
+                ),
+                gmark_document_core::DocumentModeOption::new(
+                    gmark_document_core::DocumentMode::Split,
+                    "分屏",
+                ),
+                gmark_document_core::DocumentModeOption::new(
+                    gmark_document_core::DocumentMode::Preview,
+                    "预览",
+                ),
+            ],
             shared_views_for_focused_document: 2,
             ..gmark_workbench::ChromeSnapshot::default()
         };

@@ -247,7 +247,7 @@ impl Workbench {
             .and_then(|it| it.file_path(cx))
             .and_then(|path| path.parent().map(Path::to_path_buf))
             .or_else(|| self.workspace_slot.workspace_root());
-        let suggested_name = default_filename_for_format(format_id, &title);
+        let suggested_name = default_filename_for_format(format_id.clone(), &title);
         handler(
             SaveAsPromptRequest {
                 is_close_workflow,

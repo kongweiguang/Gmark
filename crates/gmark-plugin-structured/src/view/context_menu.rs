@@ -3,12 +3,14 @@
 //! Right-click context menu builders, overlay emission, and command handlers for
 //! CSV/TSV Tabular and JSONL subdomains inside [`StructuredSurfaceView`].
 
-use gmark_workbench::{
+use gmark_json_graph::JsonGraphItemId;
+use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
 };
 use gpui::{App, ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
 use crate::i18n;
+use crate::json_graph::editing as json_editing;
 use crate::tabular::{SortDirection, TabularCellCoord};
 
 use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
@@ -24,6 +26,34 @@ const JSONL_COPY_PREFIX: &str = "structured:jsonl:copy_json:";
 const JSONL_JUMP_PREFIX: &str = "structured:jsonl:jump_source:";
 
 impl StructuredSurfaceView {
+    /// Copies the raw JSON slice for `item_id` to the clipboard (enabled in both `Live` and `Preview`).
+    pub fn copy_json_graph_item(
+        &mut self,
+        item_id: &JsonGraphItemId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let range = match &self.domain {
+            StructuredDomain::JsonGraph(graph) => graph
+                .snapshot
+                .as_ref()
+                .and_then(|snap| json_editing::resolve_edit_target(snap, item_id))
+                .map(|target| target.range),
+            _ => None,
+        };
+        let Some(range) = range else {
+            return false;
+        };
+        let doc = self.source_surface.read(cx).document();
+        let Ok(bytes) = doc.read_range(range) else {
+            return false;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            String::from_utf8_lossy(&bytes).into_owned(),
+        ));
+        self.dismiss_json_context_menu(cx);
+        true
+    }
+
     /// Emits a `PaneItemEvent` asynchronously to the host workbench via `window.defer`.
     pub(super) fn emit_pane_event(
         &self,
@@ -46,7 +76,7 @@ impl StructuredSurfaceView {
         cx: &App,
     ) -> Vec<OverlayMenuEntry> {
         let zh = i18n::is_chinese(cx);
-        let read_only = self.source_surface.read(cx).is_read_only();
+        let read_only = self.is_read_only_effective(cx);
         let row_token = encode_tabular_row(coord.record);
         let col = coord.column;
         let edit_label = match (zh, coord.record.is_none()) {
@@ -163,7 +193,7 @@ impl StructuredSurfaceView {
         cx: &App,
     ) -> Vec<OverlayMenuEntry> {
         let zh = i18n::is_chinese(cx);
-        let read_only = self.source_surface.read(cx).is_read_only();
+        let read_only = self.is_read_only_effective(cx);
         vec![
             OverlayMenuEntry {
                 id: "jsonl-ctx-edit".into(),
@@ -240,6 +270,9 @@ impl StructuredSurfaceView {
         if let Some(rest) = raw.strip_prefix(TABULAR_EDIT_PREFIX)
             && let Some(coord) = parse_tabular_coord(rest)
         {
+            if self.mode.is_read_only_projection() {
+                return Some(CommandDispatchResult::Ignored);
+            }
             let _ = self.begin_tabular_cell_edit(coord, Some(window), cx);
             return Some(CommandDispatchResult::Handled);
         }
@@ -275,6 +308,9 @@ impl StructuredSurfaceView {
         if let Some(idx_str) = raw.strip_prefix(JSONL_EDIT_PREFIX)
             && let Ok(idx) = idx_str.parse::<usize>()
         {
+            if self.mode.is_read_only_projection() {
+                return Some(CommandDispatchResult::Ignored);
+            }
             let _ = self.begin_jsonl_record_edit(idx, Some(window), cx);
             return Some(CommandDispatchResult::Handled);
         }
@@ -344,7 +380,7 @@ impl StructuredSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.mode == StructuredViewMode::Structure {
+        if self.mode.is_full_structured() {
             self.set_view_mode(StructuredViewMode::Split, cx);
         }
         self.source_surface.update(cx, |source, cx| {

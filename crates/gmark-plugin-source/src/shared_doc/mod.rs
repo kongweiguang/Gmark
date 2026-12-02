@@ -55,7 +55,7 @@ impl Clone for SharedSourceDocument {
             view_id: self.view_id,
             registered: Arc::clone(&self.registered),
             recovery: Arc::clone(&self.recovery),
-            format_id: self.format_id,
+            format_id: self.format_id.clone(),
         }
     }
 }
@@ -81,6 +81,48 @@ impl SharedSourceDocument {
             recovery,
             format_id,
         })
+    }
+
+    /// Wraps an existing `DocumentLease` (e.g. from `OpenRouter`) without acquiring an extra lease,
+    /// synthesizing a matching [`OpenProbe`] from the active session.
+    pub fn from_existing_lease(
+        lease: DocumentLease,
+        format_id: FormatId,
+        file_path: Option<&Path>,
+    ) -> Result<(Self, OpenProbe)> {
+        let handle = lease.handle();
+        let probe = {
+            let controller = handle.lock().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let session = controller.session();
+            let backend = session.store.kind();
+            let strategy = match backend {
+                DocumentBackendKind::Resident => OpenStrategy::Resident,
+                DocumentBackendKind::Paged => OpenStrategy::Paged,
+            };
+            let len = session.len();
+            let encoding = session.profile.encoding.clone();
+            let estimated_lines = session.line_count().max(1);
+            OpenProbe {
+                len,
+                identity: gmark_paged_document::FileIdentity {
+                    path: file_path.map(Path::to_path_buf).unwrap_or_default(),
+                    len,
+                    modified_nanos: None,
+                    os_file_id: None,
+                },
+                options: ProbeOptions::default(),
+                format: format_id
+                    .to_legacy_document_format()
+                    .unwrap_or(DocumentFormat::PlainText),
+                encoding,
+                strategy,
+                force_safe_source: strategy == OpenStrategy::Paged,
+                estimated_lines,
+                estimated_structural_units: 0,
+            }
+        };
+        let doc = Self::from_handle(handle, lease, DocumentViewInstanceId::new(), format_id)?;
+        Ok((doc, probe))
     }
 
     /// Creates a brand-new untitled Resident document backed by its own `DocumentController`.
@@ -188,7 +230,7 @@ impl SharedSourceDocument {
             self.handle.clone(),
             new_lease,
             DocumentViewInstanceId::new(),
-            self.format_id,
+            self.format_id.clone(),
         )
     }
 
@@ -226,8 +268,8 @@ impl SharedSourceDocument {
 
     /// Returns the format identifier associated with this view.
     #[must_use]
-    pub const fn format_id(&self) -> FormatId {
-        self.format_id
+    pub fn format_id(&self) -> FormatId {
+        self.format_id.clone()
     }
 
     /// Returns the total active lease count across all views of this shared document.

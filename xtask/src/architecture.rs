@@ -4,11 +4,19 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+#[path = "architecture_scan.rs"]
+mod scan;
 
 use crate::metadata::{self, Package, WorkspaceMetadata};
 use crate::quality;
-use crate::source::{self, Token};
+use crate::source;
+
+use scan::{
+    contains_root_path, forbidden_platform_dependency, forbidden_platform_source_path,
+    references_root_module, root_module_path, source_files_for_module,
+};
 
 const DOMAIN_CRATES: &[&str] = &[
     "gmark-config",
@@ -27,18 +35,6 @@ const DOMAIN_CRATES: &[&str] = &[
     "gmark-fuzz-support",
 ];
 const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] = &["gmark-markdown", "gmark-source-tools"];
-const WINDOW_PLATFORM_PACKAGES: &[&str] = &[
-    "cocoa",
-    "core-foundation",
-    "core-graphics",
-    "objc",
-    "objc2",
-    "raw-window-handle",
-    "wayland-client",
-    "wayland-protocols",
-    "winit",
-    "x11rb",
-];
 
 const RESTRICTED_ROOT_MODULES: &[&str] = &[
     "components",
@@ -49,6 +45,15 @@ const RESTRICTED_ROOT_MODULES: &[&str] = &[
     "document_host",
 ];
 const RESTRICTED_MODULE_FORBIDDEN_TARGETS: &[&str] = &["editor", "app"];
+const FORBIDDEN_ROOT_PLUGIN_VIEW_DOWNCASTS: &[&str] = &[
+    "MarkdownView",
+    "SourceSurfaceView",
+    "StructuredSurfaceView",
+    "SvgDocumentView",
+    "SvgPreviewView",
+    "ImagePreviewView",
+    "OpenFailureView",
+];
 
 /// 执行全仓 Cargo 依赖方向、五层架构门禁、根包模块边界与源码结构检查。
 pub(crate) fn check(root: &Path) -> Result<(), String> {
@@ -58,6 +63,7 @@ pub(crate) fn check(root: &Path) -> Result<(), String> {
     check_layered_crate_dependencies(root, &metadata, &mut violations)?;
     check_export_dependencies(root, &metadata, &mut violations);
     check_module_boundaries(root, &mut violations)?;
+    check_root_forbids_plugin_view_downcasts(root, &mut violations)?;
     quality::check_source_structure(root, &mut violations)?;
     source::finish("architecture", violations)
 }
@@ -99,13 +105,15 @@ fn check_domain_dependencies(
     Ok(())
 }
 
-/// 校验目标五层架构（application / infrastructure / ui / workbench / plugin-*）的单向依赖门禁。
+/// 校验目标五层架构（含 L3.5 `gmark-plugin-sdk`）的单向依赖门禁。
 ///
-/// 门禁按需对当前工作区已存在的目标层 crate 生效，便于分阶段迁移时提前锁死反向边：
-/// - `gmark-application` 与 `gmark-infrastructure` 禁 GPUI/AccessKit/窗口平台及上层 UI/壳包；
-/// - `gmark-ui` 禁依赖 `gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
-/// - `gmark-workbench` 禁依赖 `gmark-plugin-*` 与 `gmark`；
-/// - `gmark-plugin-*` 禁依赖 `gmark`，插件间仅允许 `gmark-plugin-structured -> gmark-plugin-source`。
+/// 门禁对当前工作区已存在的目标层 crate 强制锁死反向边：
+/// - `gmark-application` 与 `gmark-infrastructure` 禁 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包；
+/// - `gmark-ui` 禁依赖 `gmark-plugin-sdk`、`gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
+/// - `gmark-plugin-sdk` 禁依赖 `gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
+/// - `gmark-workbench` 禁依赖 `gmark-plugin-*` 与 `gmark`（允许依赖 `gmark-plugin-sdk`）；
+/// - `gmark-plugin-*` 禁依赖 `gmark` 与 `gmark-workbench`（生产依赖与源码均禁止），
+///   插件间仅允许 `gmark-plugin-structured -> gmark-plugin-source` 与 `gmark-plugin-media -> gmark-plugin-source`。
 fn check_layered_crate_dependencies(
     root: &Path,
     metadata: &WorkspaceMetadata,
@@ -125,9 +133,10 @@ fn check_layered_crate_dependencies(
         )?;
     }
 
-    for (crate_name, label, forbid_workbench) in [
-        ("gmark-ui", "UI", true),
-        ("gmark-workbench", "workbench", false),
+    for (crate_name, label, forbid_workbench, forbid_sdk) in [
+        ("gmark-ui", "UI", true, true),
+        ("gmark-plugin-sdk", "plugin SDK", true, false),
+        ("gmark-workbench", "workbench", false, false),
     ] {
         let Some(package) = metadata.package(crate_name) else {
             continue;
@@ -135,8 +144,9 @@ fn check_layered_crate_dependencies(
         let manifest = source::relative(root, &package.manifest_path);
         for dependency in &package.dependencies {
             if dependency == "gmark"
-                || dependency.starts_with("gmark-plugin-")
+                || is_plugin_crate(dependency)
                 || (forbid_workbench && dependency == "gmark-workbench")
+                || (forbid_sdk && dependency == "gmark-plugin-sdk")
             {
                 violations.push(format!(
                     "{manifest}: {label} crate '{crate_name}' must not depend on higher-layer package '{dependency}'"
@@ -147,21 +157,60 @@ fn check_layered_crate_dependencies(
 
     for package in discover_plugin_packages(root, metadata)? {
         let manifest = source::relative(root, &package.manifest_path);
+        for dependency in &package.normal_dependencies {
+            if dependency == "gmark-workbench" {
+                violations.push(format!(
+                    "{manifest}: plugin crate '{}' must not depend on 'gmark-workbench' (depend on 'gmark-plugin-sdk' instead)",
+                    package.name
+                ));
+            }
+        }
         for dependency in &package.dependencies {
             if dependency == "gmark" {
                 violations.push(format!(
                     "{manifest}: plugin crate '{}' must not depend on main application package 'gmark'",
                     package.name
                 ));
-            } else if dependency.starts_with("gmark-plugin-")
-                && !(package.name == "gmark-plugin-structured"
-                    && dependency == "gmark-plugin-source")
+            } else if is_plugin_crate(dependency)
+                && !matches!(
+                    (package.name.as_str(), dependency.as_str()),
+                    ("gmark-plugin-structured", "gmark-plugin-source")
+                        | ("gmark-plugin-media", "gmark-plugin-source")
+                )
             {
                 violations.push(format!(
-                    "{manifest}: plugin crate '{}' must not depend on sibling plugin '{dependency}' (only gmark-plugin-structured -> gmark-plugin-source is allowed)",
+                    "{manifest}: plugin crate '{}' must not depend on sibling plugin '{dependency}' (only gmark-plugin-structured / gmark-plugin-media -> gmark-plugin-source are allowed)",
                     package.name
                 ));
             }
+        }
+        check_plugin_forbids_workbench_source(root, package, violations)?;
+    }
+    Ok(())
+}
+
+/// 扫描插件生产 `src/` 目录，拦截任何 `gmark_workbench::` 反向源码引用。
+fn check_plugin_forbids_workbench_source(
+    root: &Path,
+    package: &Package,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
+    let source_root = package
+        .manifest_path
+        .parent()
+        .map(|directory| directory.join("src"))
+        .ok_or_else(|| format!("package '{}' manifest has no parent", package.name))?;
+    for path in source::walk_files(&source_root)? {
+        if path.extension() != Some(OsStr::new("rs")) {
+            continue;
+        }
+        let tokens = source::rust_tokens(&source::read_text(&path)?);
+        if contains_root_path(&tokens, "gmark_workbench") {
+            violations.push(format!(
+                "{}: plugin crate '{}' production source must not reference 'gmark_workbench'",
+                source::relative(root, &path),
+                package.name
+            ));
         }
     }
     Ok(())
@@ -169,7 +218,7 @@ fn check_layered_crate_dependencies(
 
 /// 校验无 UI 依赖的中层 crate（`gmark-application` 与 `gmark-infrastructure`）。
 ///
-/// 两者均禁止 GPUI/AccessKit/窗口平台及上层 UI/壳包；`gmark-infrastructure` 允许按需封装
+/// 两者均禁止 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包；`gmark-infrastructure` 允许按需封装
 /// OS 进程扩展（如外部格式化器/更新器拉起），而 `gmark-application` 保持纯用例与端口定义。
 fn check_ui_free_layer_crate(
     root: &Path,
@@ -190,8 +239,11 @@ fn check_ui_free_layer_crate(
             ));
         }
         if dependency == "gmark"
-            || matches!(dependency.as_str(), "gmark-ui" | "gmark-workbench")
-            || dependency.starts_with("gmark-plugin-")
+            || matches!(
+                dependency.as_str(),
+                "gmark-ui" | "gmark-plugin-sdk" | "gmark-workbench"
+            )
+            || is_plugin_crate(dependency)
         {
             violations.push(format!(
                 "{manifest}: {layer_label} crate '{crate_name}' must not depend on UI/shell package '{dependency}'"
@@ -201,7 +253,12 @@ fn check_ui_free_layer_crate(
     check_crate_source_paths(root, package, layer_label, forbid_process_ext, violations)
 }
 
-/// 扫描 `crates/` 下的全部 `gmark-plugin-*` 工作区包，无需额外硬编码插件列表。
+/// 判定 crate 名称是否属于 Layer 4 文档插件（排除 Layer 3.5 的 `gmark-plugin-sdk`）。
+fn is_plugin_crate(name: &str) -> bool {
+    name.starts_with("gmark-plugin-") && name != "gmark-plugin-sdk"
+}
+
+/// 扫描 `crates/` 下的全部 `gmark-plugin-*` 文档插件包（排除 `gmark-plugin-sdk`）。
 fn discover_plugin_packages<'a>(
     root: &Path,
     metadata: &'a WorkspaceMetadata,
@@ -222,7 +279,7 @@ fn discover_plugin_packages<'a>(
             .is_dir();
         if is_dir
             && let Some(name) = entry.file_name().to_str()
-            && name.starts_with("gmark-plugin-")
+            && is_plugin_crate(name)
         {
             names.push(name.to_owned());
         }
@@ -266,8 +323,12 @@ fn check_crate_source_paths(
 fn is_higher_layer_crate(dependency: &str) -> bool {
     matches!(
         dependency,
-        "gmark-application" | "gmark-infrastructure" | "gmark-ui" | "gmark-workbench"
-    ) || dependency.starts_with("gmark-plugin-")
+        "gmark-application"
+            | "gmark-infrastructure"
+            | "gmark-ui"
+            | "gmark-plugin-sdk"
+            | "gmark-workbench"
+    ) || is_plugin_crate(dependency)
 }
 
 fn check_export_dependencies(
@@ -308,189 +369,50 @@ fn check_module_boundaries(root: &Path, violations: &mut Vec<String>) -> Result<
     Ok(())
 }
 
-fn source_files_for_module(root: &Path, module: &str) -> Result<Vec<PathBuf>, String> {
+/// 扫描桌面根包 `src/`，禁止重新引入对具体插件视图实体的 `downcast::<...>` 耦合。
+fn check_root_forbids_plugin_view_downcasts(
+    root: &Path,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
     let source_root = root.join("src");
-    let module_file = source_root.join(format!("{module}.rs"));
-    let module_directory = source_root.join(module);
-    let mut files = Vec::new();
-    if module_file.is_file() {
-        files.push(module_file);
-    }
-    for path in source::walk_files(&module_directory)? {
-        if path.extension() == Some(OsStr::new("rs")) {
-            files.push(path);
+    for path in source::walk_files(&source_root)? {
+        if path.extension() != Some(OsStr::new("rs")) {
+            continue;
         }
-    }
-    files.sort();
-    files.dedup();
-    Ok(files)
-}
-
-fn root_module_path(root: &Path, path: &Path) -> Option<Vec<String>> {
-    let source_root = root.join("src");
-    let relative = path.strip_prefix(source_root).ok()?;
-    let mut components = relative
-        .components()
-        .filter_map(|component| component.as_os_str().to_str())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let file_name = components.pop()?;
-    let stem = file_name.strip_suffix(".rs")?;
-    if !matches!(stem, "lib" | "main" | "mod") {
-        components.push(stem.to_owned());
-    }
-    Some(components)
-}
-
-fn references_root_module(tokens: &[Token], module_path: &[String], target: &str) -> bool {
-    let mut index = 0;
-    while index < tokens.len() {
-        if tokens[index].is("crate")
-            && tokens.get(index + 1).is_some_and(|token| token.is("::"))
-            && path_starts_with_target(tokens, index + 2, target)
-        {
-            return true;
-        }
-        if tokens[index].is("super") {
-            let mut cursor = index;
-            let mut levels = 0;
-            while tokens.get(cursor).is_some_and(|token| token.is("super"))
-                && tokens.get(cursor + 1).is_some_and(|token| token.is("::"))
+        let tokens = source::rust_tokens(&source::read_text(&path)?);
+        let mut index = 0;
+        while index < tokens.len() {
+            let is_downcast = tokens[index].is("downcast") || tokens[index].is("downcast_ref");
+            if is_downcast
+                && tokens.get(index + 1).is_some_and(|t| t.is("::"))
+                && tokens.get(index + 2).is_some_and(|t| t.is("<"))
             {
-                levels += 1;
-                cursor += 2;
+                let mut cursor = index + 3;
+                let mut depth = 1usize;
+                while let Some(token) = tokens.get(cursor) {
+                    if token.is("<") {
+                        depth += 1;
+                    } else if token.is(">") {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else if let Some(forbidden) = FORBIDDEN_ROOT_PLUGIN_VIEW_DOWNCASTS
+                        .iter()
+                        .copied()
+                        .find(|name| token.is(name))
+                    {
+                        violations.push(format!(
+                            "{}: root crate must not downcast concrete plugin view '{forbidden}' (use PaneItemHandle contract instead)",
+                            source::relative(root, &path)
+                        ));
+                        break;
+                    }
+                    cursor += 1;
+                }
             }
-            if levels > 0
-                && levels <= module_path.len()
-                && module_path.len() == levels
-                && path_starts_with_target(tokens, cursor, target)
-            {
-                return true;
-            }
-        }
-        index += 1;
-    }
-    false
-}
-
-fn path_starts_with_target(tokens: &[Token], mut index: usize, target: &str) -> bool {
-    if tokens.get(index).is_some_and(|token| token.is(target)) {
-        return true;
-    }
-    if !tokens.get(index).is_some_and(|token| token.is("{")) {
-        return false;
-    }
-    index += 1;
-    let mut depth = 1;
-    let mut expects_segment = true;
-    while let Some(token) = tokens.get(index) {
-        if token.is("{") {
-            depth += 1;
-            expects_segment = depth == 1;
-        } else if token.is("}") {
-            depth -= 1;
-            if depth == 0 {
-                return false;
-            }
-        } else if depth == 1 && token.is(",") {
-            expects_segment = true;
-        } else if depth == 1 && expects_segment {
-            if token.is(target) {
-                return true;
-            }
-            expects_segment = false;
-        }
-        index += 1;
-    }
-    false
-}
-
-/// 判断依赖名是否属于禁止进入纯域/应用/基础设施层的 UI/平台包（保留纯数据结构包 `gpui-pre-sum-tree`）。
-fn forbidden_platform_dependency(dependency: &str) -> Option<&'static str> {
-    let is_gpui = matches!(
-        dependency,
-        "gpui"
-            | "gpui-pre"
-            | "gpui_platform"
-            | "gpui-kit"
-            | "gpui_kit"
-            | "gpui-component"
-            | "gpui-base"
-    ) || dependency.starts_with("gpui-kit-")
-        || dependency.starts_with("gpui-component-")
-        || (dependency.starts_with("gpui-pre-") && dependency != "gpui-pre-sum-tree");
-    if is_gpui {
-        Some("GPUI")
-    } else if dependency == "accesskit" || dependency.starts_with("accesskit_") {
-        Some("AccessKit")
-    } else if is_window_platform_package(dependency) {
-        Some("window-platform")
-    } else {
-        None
-    }
-}
-
-fn is_window_platform_package(dependency: &str) -> bool {
-    WINDOW_PLATFORM_PACKAGES.contains(&dependency)
-        || dependency == "windows"
-        || dependency.starts_with("windows-")
-}
-
-fn forbidden_platform_source_path(tokens: &[Token], forbid_process_ext: bool) -> Option<String> {
-    // Domain/application crates may use OS filesystem extensions, but not process or UI crates.
-    if forbid_process_ext && contains_path(tokens, &["std", "os", "windows", "process"]) {
-        return Some("std::os::windows::process".to_owned());
-    }
-    let prefixes = [
-        "gpui",
-        "gpui_pre",
-        "gpui_platform",
-        "gpui_pre_platform",
-        "gpui_kit",
-        "gpui_component",
-        "gpui_base",
-        "accesskit",
-        "windows",
-        "windows_sys",
-    ];
-    for dependency in prefixes
-        .into_iter()
-        .chain(WINDOW_PLATFORM_PACKAGES.iter().copied())
-    {
-        let source_name = dependency.replace('-', "_");
-        if contains_root_path(tokens, source_name.as_str()) {
-            return Some(source_name);
+            index += 1;
         }
     }
-    None
-}
-
-fn contains_root_path(tokens: &[Token], name: &str) -> bool {
-    tokens.iter().enumerate().any(|(index, token)| {
-        token.is(name)
-            && tokens.get(index + 1).is_some_and(|token| token.is("::"))
-            && (index == 0
-                || !tokens
-                    .get(index.wrapping_sub(1))
-                    .is_some_and(|token| token.is("::"))
-                || index == 1)
-    })
-}
-
-fn contains_path(tokens: &[Token], path: &[&str]) -> bool {
-    tokens.iter().enumerate().any(|(index, token)| {
-        token.is(path[0])
-            && if path.len() == 1 {
-                tokens.get(index + 1).is_some_and(|token| token.is("::"))
-            } else {
-                path.iter().enumerate().skip(1).all(|(part_index, part)| {
-                    tokens
-                        .get(index + part_index * 2 - 1)
-                        .is_some_and(|token| token.is("::"))
-                        && tokens
-                            .get(index + part_index * 2)
-                            .is_some_and(|token| token.is(part))
-                })
-            }
-    })
+    Ok(())
 }

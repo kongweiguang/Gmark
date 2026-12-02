@@ -126,13 +126,13 @@ impl Drop for WorkbenchModalAuxState {
 /// 依据文档格式与展示标题推导合理的另存为默认文件名。
 pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str) -> String {
     let trimmed = title.trim();
-    let default_ext = match format {
-        Some(FormatId::MARKDOWN) | None => "md",
-        Some(FormatId::JSON) => "json",
-        Some(FormatId::JSON_LINES) => "jsonl",
-        Some(FormatId::CSV) => "csv",
-        Some(FormatId::TSV) => "tsv",
-        Some(FormatId::SVG) => "svg",
+    let default_ext = match format.as_ref().map(FormatId::as_str) {
+        Some("markdown") | None => "md",
+        Some("json") => "json",
+        Some("json_lines" | "jsonl") => "jsonl",
+        Some("csv") => "csv",
+        Some("tsv") => "tsv",
+        Some("svg") => "svg",
         _ => "txt",
     };
     if trimmed.is_empty() {
@@ -259,6 +259,8 @@ impl super::Workbench {
             title: item.title(cx),
             dirty: item.is_dirty(cx),
             capabilities: item.capabilities(cx),
+            available_modes: item.available_modes(cx),
+            active_mode: item.active_mode(cx),
             status_bar: item.status_bar_contribution(cx),
             outline: item.outline_contribution(cx),
             shared_views_for_focused_document: shared_views,
@@ -335,6 +337,9 @@ impl super::Workbench {
     }
 
     pub(crate) fn record_closed_tab(&mut self, pane_id: PaneId, entry: &PaneTabEntry, cx: &App) {
+        if !entry.item.persistence_policy().persists_in_session() {
+            return;
+        }
         self.closed_tabs.push(ClosedTabRecord {
             format_id: entry.item.format_id(),
             path: entry.item.file_path(cx),

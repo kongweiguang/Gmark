@@ -1,33 +1,46 @@
 // @author kongweiguang
 
-//! Session persistence and shell contributions (status bar, outline, accessibility)
+//! Session persistence and shell contributions (modes, status bar, outline, accessibility)
 //! for [`StructuredSurfaceView`].
 
 use gmark_config::WorkspaceSessionPaneViewState;
+use gmark_document_core::{DocumentMode, DocumentModeOption};
+use gmark_plugin_sdk::{
+    OutlineContribution, OutlineEntryContribution, StatusBarContribution, StatusBarSegment,
+};
 use gmark_ui::accessibility::{
     AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,
-};
-use gmark_workbench::{
-    OutlineContribution, OutlineEntryContribution, StatusBarContribution, StatusBarSegment,
 };
 use gpui::{App, Context, SharedString, Window};
 
 use crate::i18n;
 use crate::json_graph::editing as json_editing;
 
-use super::{
-    MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, StructuredDomain, StructuredSurfaceView, StructuredViewMode,
-};
+use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 
 const MAX_OUTLINE_ENTRIES: usize = 128;
 
 impl StructuredSurfaceView {
+    /// Returns the 4 localized mode options (`Live`, `Source`, `Split`, `Preview`) for this structured document.
+    #[must_use]
+    pub fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
+        vec![
+            DocumentModeOption::new(
+                DocumentMode::Live,
+                i18n::domain_structure_label(cx, &self.domain).to_string(),
+            ),
+            DocumentModeOption::new(DocumentMode::Source, i18n::mode_source(cx).to_string()),
+            DocumentModeOption::new(DocumentMode::Split, i18n::mode_split(cx).to_string()),
+            DocumentModeOption::new(DocumentMode::Preview, i18n::mode_preview(cx).to_string()),
+        ]
+    }
+
     /// Returns the currently selected text snapshot for `ExportSelection`.
     ///
     /// - `Source` mode: delegates to the embedded `SourceSurfaceView` selection;
     /// - `Split` mode: prefers an active source selection, falling back to the structured selection;
-    /// - `Structure` mode: returns selected Tabular cell text, selected JSONL record line, or
-    ///   selected JSON Graph node/field JSON slice.
+    /// - `Live` / `Preview` modes: returns selected Tabular cell text, selected JSONL record line,
+    ///   or selected JSON Graph node/field JSON slice.
     #[must_use]
     pub fn selected_text_snapshot(&self, cx: &App) -> Option<String> {
         let source_selection = self.source_surface.read(cx).selected_text_snapshot(cx);
@@ -36,11 +49,13 @@ impl StructuredSurfaceView {
             StructuredViewMode::Split => {
                 source_selection.or_else(|| self.structured_selection_snapshot(cx))
             }
-            StructuredViewMode::Structure => self.structured_selection_snapshot(cx),
+            StructuredViewMode::Live | StructuredViewMode::Preview => {
+                self.structured_selection_snapshot(cx)
+            }
         }
     }
 
-    fn structured_selection_snapshot(&self, cx: &App) -> Option<String> {
+    pub(crate) fn structured_selection_snapshot(&self, cx: &App) -> Option<String> {
         match &self.domain {
             StructuredDomain::Tabular(tabular) => {
                 let coord = tabular.selected_cell?;
@@ -68,7 +83,7 @@ impl StructuredSurfaceView {
     pub fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState {
         let mut state = self.source_surface.read(cx).serialize_view_state(cx);
         state.view_mode = Some(self.mode.as_str().to_owned());
-        state.split_ratio = Some(self.split_ratio);
+        state.split_ratio = Some(self.split_state.ratio());
         if let StructuredDomain::Tabular(tabular) = &self.domain {
             state.table_layout = Some(tabular.model.serialize_layout());
         }
@@ -90,7 +105,7 @@ impl StructuredSurfaceView {
             self.mode = mode;
         }
         if let Some(ratio) = state.split_ratio {
-            self.split_ratio = ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+            let _ = self.split_state.set_ratio(ratio);
         }
         if let Some(layout) = &state.table_layout
             && let StructuredDomain::Tabular(tabular) = &mut self.domain
@@ -101,15 +116,16 @@ impl StructuredSurfaceView {
         cx.notify();
     }
 
-    /// Contributes localized mode, language (`CSV`/`TSV`/`JSONL`/`JSON`), encoding, and summary
-    /// metadata to the bottom status bar.
+    /// Contributes localized mode, language (`CSV`/`TSV`/`JSONL`/`JSON`), encoding, read-only status,
+    /// and summary metadata to the bottom status bar.
     #[must_use]
     pub fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         let mut status = self.source_surface.read(cx).status_bar_contribution();
         status.mode_label = Some(i18n::status_bar_mode_label(cx, self.mode, &self.domain));
         status.language_label = Some(SharedString::from(i18n::format_language_label(
-            self.format_id,
+            &self.format_id,
         )));
+        status.read_only = status.read_only || self.mode.is_read_only_projection();
         let summary_segment = match &self.domain {
             StructuredDomain::JsonGraph(graph) => StatusBarSegment {
                 id: "structured-summary".into(),
@@ -216,8 +232,9 @@ impl StructuredSurfaceView {
         let mut snapshot = self.source_surface.read(cx).accessibility_snapshot(cx);
         snapshot.mode = match self.mode {
             StructuredViewMode::Source => AccessibilityMode::Source,
-            StructuredViewMode::Structure => AccessibilityMode::Live,
+            StructuredViewMode::Live => AccessibilityMode::Live,
             StructuredViewMode::Split => AccessibilityMode::Split,
+            StructuredViewMode::Preview => AccessibilityMode::Preview,
         };
         match &self.domain {
             StructuredDomain::JsonGraph(g) if g.parse_error.is_some() => {
@@ -242,7 +259,7 @@ impl StructuredSurfaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         if matches!(action, PaneAccessibilityAction::ActivateFind)
-            && self.mode == StructuredViewMode::Structure
+            && self.mode.is_full_structured()
         {
             self.focus_filter_input(window, cx);
             return true;

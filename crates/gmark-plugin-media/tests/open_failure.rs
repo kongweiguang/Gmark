@@ -95,6 +95,7 @@ async fn open_failure_covers_binary_missing_permission_and_corrupted_branches_in
         })),
         on_acquire_svg_lease: None,
         on_svg_switch_to_source: None,
+        ..MediaHostHooks::default()
     };
 
     let factory = Arc::new(MediaPluginFactory::with_hooks(hooks));

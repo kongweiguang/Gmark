@@ -6,7 +6,7 @@
 //! Guards against stealing keys while an embedded `SourceSurfaceView` or any structured
 //! `TextInput` (filter bar, inline cell editor, JSONL line editor, or JSON edit modal) holds focus.
 
-use gpui::{Context, Focusable as _, KeyDownEvent, ScrollStrategy, Window};
+use gpui::{ClipboardItem, Context, Focusable as _, KeyDownEvent, ScrollStrategy, Window};
 
 use crate::json_graph::layout::MIN_ZOOM;
 use crate::tabular::TabularCellCoord;
@@ -43,6 +43,18 @@ impl StructuredSurfaceView {
             return;
         }
         if self.is_any_structured_input_focused(window, cx) {
+            return;
+        }
+        // Allow Ctrl+C / Cmd+C to copy the selected JSON node, table cell, or JSONL record
+        // in both Live and read-only Preview modes without requiring context-menu clicks.
+        if key.eq_ignore_ascii_case("c")
+            && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
+            && !event.keystroke.modifiers.alt
+        {
+            if let Some(selected) = self.structured_selection_snapshot(cx) {
+                cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                cx.stop_propagation();
+            }
             return;
         }
 
@@ -132,6 +144,9 @@ impl StructuredSurfaceView {
             "left" => self.navigate_json_graph(NavDirection::Left, cx),
             "right" => self.navigate_json_graph(NavDirection::Right, cx),
             "enter" => {
+                if self.mode.is_read_only_projection() {
+                    return false;
+                }
                 let selected = match &self.domain {
                     StructuredDomain::JsonGraph(graph) => graph.selected_item.clone(),
                     _ => None,
@@ -300,6 +315,9 @@ impl StructuredSurfaceView {
                 self.navigate_tabular(dir, cx)
             }
             "enter" => {
+                if self.mode.is_read_only_projection() {
+                    return false;
+                }
                 let selected = match &self.domain {
                     StructuredDomain::Tabular(tabular) => tabular.selected_cell,
                     _ => None,
@@ -410,6 +428,9 @@ impl StructuredSurfaceView {
                 false
             }
             "enter" => {
+                if self.mode.is_read_only_projection() {
+                    return false;
+                }
                 let selected = match &self.domain {
                     StructuredDomain::JsonLines(jsonl) => jsonl.selected_record,
                     _ => None,

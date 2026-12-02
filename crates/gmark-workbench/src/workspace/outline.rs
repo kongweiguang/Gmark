@@ -15,15 +15,16 @@ use gpui::{App, Context, SharedString, Window};
 
 use crate::chrome::ChromeSnapshot;
 use crate::contracts::{
-    CommandDispatchResult, DocumentCommand, OutlineContribution, OutlineEntryContribution,
+    CommandDispatchResult, OutlineContribution, OutlineEntryContribution,
 };
 use crate::i18n::localize_mode_label;
 use crate::workbench::Workbench;
 
 pub use super::outline_render::{render_document_sidebar_panel, render_outline_sidebar_panel};
-
-/// 派发给焦点窗格的大纲跳转命令前缀（承载于 `DocumentCommand::Custom`）。
-pub const OUTLINE_JUMP_COMMAND_PREFIX: &str = "outline:jump:";
+pub use gmark_plugin_sdk::{
+    OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpTarget, build_outline_jump_command,
+    parse_outline_jump_command,
+};
 
 const OUTLINE_ICON: &str = "icon/ui/outline.svg";
 const STRUCTURE_ICON: &str = "icon/ui/code.svg";
@@ -59,18 +60,18 @@ pub fn document_sidebar_header(
             is_info_mode: true,
         };
     }
-    match snapshot.format_id {
-        Some(FormatId::MARKDOWN) => DocumentSidebarHeader {
+    match snapshot.format_id.as_ref().map(FormatId::as_str) {
+        Some("markdown") => DocumentSidebarHeader {
             title: strings.workspace_tab_outline.clone().into(),
             icon: OUTLINE_ICON,
             is_info_mode: false,
         },
-        Some(FormatId::JSON | FormatId::JSON_LINES) => DocumentSidebarHeader {
+        Some("json" | "json_lines" | "jsonl") => DocumentSidebarHeader {
             title: strings.document_sidebar_structure.clone().into(),
             icon: STRUCTURE_ICON,
             is_info_mode: false,
         },
-        Some(FormatId::CSV | FormatId::TSV) => DocumentSidebarHeader {
+        Some("csv" | "tsv") => DocumentSidebarHeader {
             title: strings.document_sidebar_columns.clone().into(),
             icon: COLUMNS_ICON,
             is_info_mode: false,
@@ -99,8 +100,8 @@ pub fn fallback_document_info_entries(
     if !snapshot.title.is_empty() {
         entries.push(entry("info:name", snapshot.title.to_string()));
     }
-    if let Some(format) = snapshot.format_id {
-        let label = if format == FormatId::JSON_LINES {
+    if let Some(format) = snapshot.format_id.as_ref() {
+        let label = if *format == FormatId::JSON_LINES {
             "JSONL".to_owned()
         } else {
             format.as_str().to_ascii_uppercase()
@@ -131,13 +132,6 @@ pub fn fallback_document_info_entries(
     entries
 }
 
-/// 解析后的大纲跳转目标载荷。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutlineJumpTarget {
-    pub entry_id: SharedString,
-    pub source_line: usize,
-}
-
 /// 层次化后的大纲展示节点，兼容 Markdown 标题与任意 JSON/结构化插件层级。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutlineTreeNode {
@@ -152,30 +146,6 @@ pub struct VisibleOutlineRow {
     pub depth: usize,
     pub has_children: bool,
     pub collapsed: bool,
-}
-
-/// 为指定大纲条目构造跳转命令（精准派发给当前焦点 `PaneItemHandle`）。
-#[must_use]
-pub fn build_outline_jump_command(entry: &OutlineEntryContribution) -> DocumentCommand {
-    DocumentCommand::Custom(format!(
-        "{OUTLINE_JUMP_COMMAND_PREFIX}{}:{}",
-        entry.source_line, entry.id
-    ))
-}
-
-/// 从 `DocumentCommand` 解析大纲跳转目标，供各文档插件（Markdown / JSON / 结构化）统一消费。
-#[must_use]
-pub fn parse_outline_jump_command(command: &DocumentCommand) -> Option<OutlineJumpTarget> {
-    let DocumentCommand::Custom(raw) = command else {
-        return None;
-    };
-    let rest = raw.strip_prefix(OUTLINE_JUMP_COMMAND_PREFIX)?;
-    let (line_str, id_str) = rest.split_once(':')?;
-    let source_line = line_str.parse::<usize>().ok()?;
-    Some(OutlineJumpTarget {
-        entry_id: SharedString::from(id_str.to_owned()),
-        source_line,
-    })
 }
 
 /// 将大纲点击事件精准派发给当前焦点窗格。

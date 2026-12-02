@@ -403,9 +403,9 @@ fn format_registry_priority_override_controls_open_router() -> TestResult {
     let custom_view = DocumentViewId::new("kv-inspector");
     let mut formats = FormatRegistry::builtin_default();
     formats.register(FormatDescriptor {
-        id: custom_id,
-        label: "Custom KV",
-        extensions: &["txt"],
+        id: custom_id.clone(),
+        label: std::borrow::Cow::Borrowed("Custom KV"),
+        extensions: std::borrow::Cow::Owned(vec![std::borrow::Cow::Borrowed("txt")]),
         priority: 250,
         storage_class: StorageClass::SourceBacked,
         supports_paged_fallback: true,

@@ -426,9 +426,13 @@ pub fn is_status_picker_entry_active(
             let matches_i18n = |s: &str| trimmed.eq_ignore_ascii_case(s.trim());
             match item_id {
                 "mode-live" => {
-                    matches!(lower.as_str(), "live" | "rendered")
-                        || matches!(trimmed, "实时" | "实时预览")
-                        || matches_i18n(&strings.status_bar_mode_rendered)
+                    matches!(
+                        lower.as_str(),
+                        "live" | "rendered" | "table" | "json graph" | "jsonl" | "structure"
+                    ) || matches!(
+                        trimmed,
+                        "实时" | "实时预览" | "表格" | "JSON 图谱" | "json 图谱" | "结构化"
+                    ) || matches_i18n(&strings.status_bar_mode_rendered)
                         || matches_i18n(&strings.view_mode_rendered)
                 }
                 "mode-source" => {

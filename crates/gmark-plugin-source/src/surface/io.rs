@@ -15,7 +15,7 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{ControllerError, FileIdentity, SaveFailureCode};
 use gmark_paged_document::{OpenStrategy, ProbeOptions, SearchCancellation, probe_file};
-use gmark_workbench::{
+use gmark_plugin_sdk::{
     DiscardOutcome, NoticeLevel, OverlayRequest, PaneItemEvent, PreparedSave, SaveMode,
 };
 use gpui::{Context, SharedString, Window};

@@ -239,3 +239,110 @@ async fn export_selection_exports_plain_text_for_source_and_structured_views(
         "你好"
     );
 }
+
+#[gpui::test]
+async fn export_payload_routes_markdown_svg_and_image_via_pane_item_contract(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let md_path = dir.path().join("doc.md");
+    std::fs::write(&md_path, "# Heading\n\nBody text\n").expect("write md");
+    let svg_path = dir.path().join("icon.svg");
+    std::fs::write(
+        &svg_path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"></svg>\n",
+    )
+    .expect("write svg");
+
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "en-US");
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        EditorSettings::init_from_preferences(cx, &AppPreferences::default());
+        DesktopComposition::init(cx);
+    });
+
+    let open_md = md_path.clone();
+    let open_svg = svg_path.clone();
+    let window_handle = cx
+        .update(|cx| {
+            let composition = DesktopComposition::ensure(cx);
+            composition.open_workbench_window(
+                cx,
+                WindowOptions::default(),
+                LoadingPolicy::default(),
+                move |wb, window, cx| {
+                    wb.open_document(
+                        DocumentOpenRequest::for_path(
+                            FormatId::MARKDOWN,
+                            open_md,
+                            OpenEntryPoint::NewWindow,
+                        ),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .expect("open md");
+                    wb.open_document(
+                        DocumentOpenRequest::for_path(
+                            FormatId::SVG,
+                            open_svg,
+                            OpenEntryPoint::NewWindow,
+                        ),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .expect("open svg");
+                },
+            )
+        })
+        .expect("open workbench window");
+
+    cx.update(|cx| {
+        window_handle
+            .update(cx, |wb, window, cx| {
+                // Active tab is SVG (default Preview mode) -> full & selection export unsupported.
+                let svg_item = wb.focused_item().expect("svg item");
+                assert_eq!(svg_item.format_id(), FormatId::SVG);
+                assert!(matches!(
+                    extract_export_payload(&svg_item, false, cx),
+                    ExportPayload::Unsupported
+                ));
+                assert!(matches!(
+                    extract_export_payload(&svg_item, true, cx),
+                    ExportPayload::Unsupported
+                ));
+
+                // Switch SVG to Source -> empty selection yields EmptySelection; selecting yields PlainText.
+                let _ = wb.dispatch_document_command(
+                    DocumentCommand::SetViewMode("source".to_owned()),
+                    window,
+                    cx,
+                );
+                assert!(matches!(
+                    extract_export_payload(&svg_item, true, cx),
+                    ExportPayload::EmptySelection
+                ));
+
+                // Switch to Markdown tab -> full export yields Markdown payload cleanly via trait.
+                let pane_id = wb.focused_pane_id();
+                let md_tab_id = wb
+                    .pane_tree()
+                    .pane(pane_id)
+                    .expect("pane")
+                    .tabs()
+                    .first()
+                    .expect("md tab")
+                    .tab_id;
+                wb.set_active_tab(pane_id, md_tab_id, window, cx)
+                    .expect("activate md tab");
+                let md_item = wb.focused_item().expect("md item");
+                match extract_export_payload(&md_item, false, cx) {
+                    ExportPayload::Markdown(body) => assert!(body.contains("# Heading")),
+                    _ => panic!("expected Markdown full export payload"),
+                }
+            })
+            .expect("verify export payload routing");
+    });
+}

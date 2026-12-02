@@ -66,9 +66,9 @@ gmark-infrastructure = { path = "../gmark-infrastructure", default-features = fa
 gmark-markdown = { path = "../gmark-markdown", default-features = false }
 gmark-math-edit = { path = "../gmark-math-edit" }
 gmark-paged-document = { path = "../gmark-paged-document" }
+gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }
-gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true }
 image.workspace = true
 mermaid-rs-renderer.workspace = true
@@ -90,4 +90,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 encoding_rs.workspace = true
+gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true, features = ["test-support"] }

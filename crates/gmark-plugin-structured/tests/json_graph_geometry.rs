@@ -174,7 +174,7 @@ fn mount_json_graph_view<'a>(
             FormatId::JSON,
             Some(path.clone()),
             StructuredSurfaceConfig {
-                initial_mode: StructuredViewMode::Structure,
+                initial_mode: StructuredViewMode::Live,
                 ..Default::default()
             },
             cx,

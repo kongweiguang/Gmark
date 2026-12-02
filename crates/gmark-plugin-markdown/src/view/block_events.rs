@@ -4,7 +4,7 @@
 //!
 //! 约束：严禁使用 `_ => {}` 静默吞事件；所有 `BlockEvent` 变体均须显式匹配并完成业务闭环。
 
-use gmark_workbench::NoticeLevel;
+use gmark_plugin_sdk::NoticeLevel;
 use gpui::{AppContext as _, Context, Entity, EntityId, Window};
 
 use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
@@ -373,7 +373,7 @@ impl MarkdownView {
             cx,
         );
         self.emit_pane_event(
-            gmark_workbench::PaneItemEvent::RequestOverlay {
+            gmark_plugin_sdk::PaneItemEvent::RequestOverlay {
                 item_id: self.item_id,
                 request,
             },

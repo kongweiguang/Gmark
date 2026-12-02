@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use gmark_workbench::{
+use gmark_plugin_sdk::{
     DocumentCommand, NoticeLevel, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
 };
 use gpui::{App, Context, SharedString, Window};

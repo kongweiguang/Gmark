@@ -118,7 +118,7 @@ fn format_id_for_session_tab(
     match &tab.document {
         WorkspaceSessionDocumentRef::File(path) => formats
             .resolve_by_path(path)
-            .map(|desc| desc.id)
+            .map(|desc| desc.id.clone())
             .unwrap_or(FormatId::PLAIN_TEXT),
         WorkspaceSessionDocumentRef::Recovery(_) => FormatId::MARKDOWN,
     }

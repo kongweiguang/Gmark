@@ -4155,6 +4155,7 @@ dependencies = [
  "gmark-paged-document",
  "gmark-plugin-markdown",
  "gmark-plugin-media",
+ "gmark-plugin-sdk",
  "gmark-plugin-source",
  "gmark-plugin-structured",
  "gmark-recovery-codec",
@@ -4434,6 +4435,7 @@ dependencies = [
  "gmark-markdown",
  "gmark-math-edit",
  "gmark-paged-document",
+ "gmark-plugin-sdk",
  "gmark-source-tools",
  "gmark-ui",
  "gmark-workbench",
@@ -4468,6 +4470,8 @@ dependencies = [
  "gmark-document-core",
  "gmark-document-runtime",
  "gmark-paged-document",
+ "gmark-plugin-sdk",
+ "gmark-plugin-source",
  "gmark-ui",
  "gmark-workbench",
  "gpui-pre",
@@ -4478,6 +4482,23 @@ dependencies = [
  "serde_json",
  "smallvec",
  "tempfile",
+ "thiserror 2.0.19",
+ "uuid",
+]
+
+[[package]]
+name = "gmark-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-ui",
+ "gpui-pre",
+ "serde",
+ "serde_json",
  "thiserror 2.0.19",
  "uuid",
 ]
@@ -4494,6 +4515,7 @@ dependencies = [
  "gmark-document-core",
  "gmark-document-runtime",
  "gmark-paged-document",
+ "gmark-plugin-sdk",
  "gmark-source-tools",
  "gmark-ui",
  "gmark-workbench",
@@ -4519,6 +4541,7 @@ dependencies = [
  "gmark-document-runtime",
  "gmark-json-graph",
  "gmark-paged-document",
+ "gmark-plugin-sdk",
  "gmark-plugin-source",
  "gmark-ui",
  "gmark-workbench",
@@ -4620,6 +4643,7 @@ dependencies = [
  "gmark-document-core",
  "gmark-document-runtime",
  "gmark-i18n",
+ "gmark-plugin-sdk",
  "gmark-ui",
  "gpui-pre",
  "serde",

@@ -461,9 +461,9 @@ fn structured_plugin_bilingual_localization_has_zero_english_leak_in_zh_cn(
             i18n::jsonl_validation_summary(cx, 4, 4, 0).as_ref(),
             "4 条记录 · 4 有效 · 0 无效"
         );
-        assert_eq!(i18n::format_language_label(FormatId::JSON_LINES), "JSONL");
-        assert_eq!(i18n::format_language_label(FormatId::CSV), "CSV");
-        assert_eq!(i18n::format_language_label(FormatId::TSV), "TSV");
+        assert_eq!(i18n::format_language_label(&FormatId::JSON_LINES), "JSONL");
+        assert_eq!(i18n::format_language_label(&FormatId::CSV), "CSV");
+        assert_eq!(i18n::format_language_label(&FormatId::TSV), "TSV");
 
         let csv_handle = factory
             .create_structured_handle(

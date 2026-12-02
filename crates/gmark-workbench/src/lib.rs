@@ -20,12 +20,14 @@ pub mod workbench;
 pub mod workspace;
 
 pub use chrome::{ChromeSnapshot, NoopChromeSlot, WorkbenchChromeSlot};
-pub use contracts::{
-    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest,
-    DocumentPluginFactory, NoticeLevel, OutlineContribution, OutlineEntryContribution,
-    OverlayMenuEntry, OverlayRequest, PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId,
-    PluginFactoryRegistry, PluginFactoryRegistryError, PreparedSave, SaveMode,
+pub use gmark_plugin_sdk::{
+    AnyPaneItem, CommandContribution, CommandDispatchResult, DetachGuard, DetachedPaneState,
+    DiscardOutcome, DocumentCommand, DocumentMenuContribution, DocumentMenuEntry,
+    DocumentOpenRequest, DocumentPluginFactory, ExportPayload, MenuContribution, NoticeLevel,
+    OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
+    PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy, PluginFactoryRegistry,
+    PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
+    SettingsSectionContribution, SidebarPanelContribution, SplitViewHost, SplitViewState,
     StatusBarContribution, StatusBarSegment,
 };
 pub use overlay::{

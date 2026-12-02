@@ -51,7 +51,7 @@ gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }
-gmark-workbench = { path = "../gmark-workbench" }
+gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gpui = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -60,5 +60,6 @@ unicode-segmentation.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

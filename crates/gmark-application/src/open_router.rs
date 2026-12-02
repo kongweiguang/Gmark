@@ -227,7 +227,7 @@ impl OpenRouter {
         if let Err(error) = self.reader.check_file_readable(path) {
             return OpenRouteOutcome::Failed {
                 path: path.to_path_buf(),
-                format_id: descriptor.id,
+                format_id: descriptor.id.clone(),
                 message: error.to_string(),
             };
         }
@@ -242,7 +242,7 @@ impl OpenRouter {
         let plan = OpenPolicyResolver.resolve_for_format(policy, &profile, descriptor);
         OpenRouteOutcome::Image(OpenedImageRoute {
             path: path.to_path_buf(),
-            format_id: descriptor.id,
+            format_id: descriptor.id.clone(),
             plan,
             capabilities: descriptor.default_capabilities,
         })

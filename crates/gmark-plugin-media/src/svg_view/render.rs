@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gmark_ui::transparency_backdrop_canvas;
-use gmark_workbench::PaneItemEvent;
+use gmark_plugin_sdk::PaneItemEvent;
 use gpui::{prelude::FluentBuilder as _, *};
 
 use super::SvgPreviewView;
@@ -15,7 +15,8 @@ use crate::image_toolbar::{
 };
 use crate::image_view::current_theme;
 use crate::zoom::{
-    MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction, compute_fit_stage_layout,
+    AnchoredZoomParams, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction,
+    compute_fit_stage_layout, media_offset_after_anchored_zoom, media_zoom_after_wheel,
     media_zoom_for_key,
 };
 
@@ -40,6 +41,60 @@ impl SvgPreviewView {
             cx.notify();
             cx.stop_propagation();
         }
+    }
+
+    /// Handles `Ctrl`/`Cmd` + mouse-wheel anchored zoom around the pointer position.
+    pub(super) fn on_scroll_wheel(
+        &mut self,
+        event: &gpui::ScrollEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !(event.modifiers.control || event.modifiers.platform) {
+            return;
+        }
+        let delta = event.delta.pixel_delta(px(28.0));
+        let next_zoom = media_zoom_after_wheel(self.zoom, delta.y);
+        if (next_zoom - self.zoom).abs() > f32::EPSILON {
+            let viewport = self.scroll_handle.bounds();
+            if viewport.size.width > px(1.0)
+                && let Some((width, height)) = self.last_dimensions
+            {
+                let old_layout = compute_fit_stage_layout(
+                    f32::from(viewport.size.width),
+                    f32::from(viewport.size.height),
+                    width,
+                    height,
+                    0.0,
+                    true,
+                    self.zoom,
+                );
+                let new_layout = compute_fit_stage_layout(
+                    f32::from(viewport.size.width),
+                    f32::from(viewport.size.height),
+                    width,
+                    height,
+                    0.0,
+                    true,
+                    next_zoom,
+                );
+                let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
+                    current_offset: self.scroll_handle.offset(),
+                    pointer: event.position,
+                    viewport,
+                    image_size: size(width as f32, height as f32),
+                    old_canvas_width: old_layout.canvas_width,
+                    old_scale: old_layout.actual_scale,
+                    new_canvas_width: new_layout.canvas_width,
+                    new_scale: new_layout.actual_scale,
+                });
+                self.scroll_handle.set_offset(offset);
+            }
+            self.zoom = next_zoom;
+            self.last_actual_scale = self.last_fit_scale * self.zoom;
+            cx.notify();
+        }
+        cx.stop_propagation();
     }
 }
 

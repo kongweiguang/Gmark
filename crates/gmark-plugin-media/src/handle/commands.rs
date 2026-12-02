@@ -6,11 +6,16 @@
 
 use std::path::PathBuf;
 
-use gmark_workbench::workspace::{parse_path_deleted_command, parse_path_renamed_command};
-use gmark_workbench::{CommandDispatchResult, DocumentCommand};
-use gpui::{App, Window};
+use anyhow::Result;
+use gmark_config::WorkspaceSessionPaneViewState;
+use gmark_plugin_sdk::workspace_commands::{parse_path_deleted_command, parse_path_renamed_command};
+use gmark_plugin_sdk::{AnyPaneItem, CommandDispatchResult, DocumentCommand, PaneItemId};
+use gpui::{App, AppContext as _, Window};
 
-use super::MediaPaneItemKind;
+use super::{MediaPaneItemHandle, MediaPaneItemKind};
+use crate::image_view::ImagePreviewView;
+use crate::open_failure_view::OpenFailureView;
+use crate::svg_view::SvgPreviewView;
 use crate::zoom::MediaZoomAction;
 
 /// Custom document command prefix used by the workbench to deliver a Save As destination path.
@@ -30,6 +35,10 @@ pub(super) fn dispatch_media_command(
     window: &mut Window,
     cx: &mut App,
 ) -> CommandDispatchResult {
+    if let MediaPaneItemKind::SvgDocument { document, .. } = kind {
+        return document.update(cx, |doc, cx| doc.dispatch_document_command(cmd, window, cx));
+    }
+
     if let Some((_old_path, new_path)) = parse_path_renamed_command(&cmd) {
         match kind {
             MediaPaneItemKind::Image(view) => {
@@ -41,6 +50,7 @@ pub(super) fn dispatch_media_command(
             MediaPaneItemKind::OpenFailure(view) => {
                 view.update(cx, |v, cx| v.handle_path_renamed(new_path, window, cx));
             }
+            MediaPaneItemKind::SvgDocument { .. } => unreachable!("handled above"),
         }
         return CommandDispatchResult::Handled;
     }
@@ -56,6 +66,7 @@ pub(super) fn dispatch_media_command(
             MediaPaneItemKind::OpenFailure(view) => {
                 view.update(cx, |v, cx| v.handle_path_deleted(&deleted_path, window, cx));
             }
+            MediaPaneItemKind::SvgDocument { .. } => unreachable!("handled above"),
         }
         return CommandDispatchResult::Handled;
     }
@@ -163,5 +174,84 @@ fn parse_zoom_command(name: &str) -> Option<MediaZoomAction> {
         "media.zoom_in" => Some(MediaZoomAction::ZoomIn),
         "media.fit_width" | "media.zoom_reset" => Some(MediaZoomAction::FitWidth),
         _ => None,
+    }
+}
+
+/// Forks any [`MediaPaneItemKind`] variant into a fresh [`AnyPaneItem`] preserving view state.
+pub(super) fn fork_media_item(
+    kind: &MediaPaneItemKind,
+    state: WorkspaceSessionPaneViewState,
+    cx: &mut App,
+) -> Result<AnyPaneItem> {
+    let next_id = PaneItemId::new();
+    match kind {
+        MediaPaneItemKind::Image(view) => {
+            let (path, hooks) = {
+                let current = view.read(cx);
+                (current.path().to_path_buf(), current.hooks())
+            };
+            let forked =
+                cx.new(|cx| ImagePreviewView::with_hooks(next_id, path, Some(&state), hooks, cx));
+            Ok(MediaPaneItemHandle::image(next_id, forked).into_any_item())
+        }
+        MediaPaneItemKind::Svg(view) => {
+            let (path, shared_lease, standalone, hooks) = {
+                let current = view.read(cx);
+                (
+                    current.path().map(PathBuf::from),
+                    current.fork_shared_lease(),
+                    current.standalone_source(),
+                    current.hooks(),
+                )
+            };
+            let forked = if let Some((lease, document_id)) = shared_lease {
+                cx.new(|cx| {
+                    SvgPreviewView::from_shared_lease(
+                        next_id,
+                        path,
+                        lease,
+                        document_id,
+                        Some(&state),
+                        hooks,
+                        cx,
+                    )
+                })
+            } else if let Some((Ok(bytes), revision)) = standalone {
+                cx.new(|cx| {
+                    SvgPreviewView::from_bytes(
+                        next_id,
+                        path,
+                        bytes,
+                        revision,
+                        Some(&state),
+                        hooks,
+                        cx,
+                    )
+                })
+            } else {
+                let file_path = path.unwrap_or_default();
+                cx.new(|cx| SvgPreviewView::from_path(next_id, file_path, Some(&state), hooks, cx))
+            };
+            Ok(MediaPaneItemHandle::svg(next_id, forked).into_any_item())
+        }
+        MediaPaneItemKind::SvgDocument { document, .. } => {
+            let (forked_doc, forked_preview) =
+                crate::svg_document::SvgDocumentView::fork_document_view(document, next_id, cx)?;
+            Ok(MediaPaneItemHandle::svg_document(next_id, forked_doc, forked_preview).into_any_item())
+        }
+        MediaPaneItemKind::OpenFailure(view) => {
+            let (path, failure_kind, message, hooks) = {
+                let current = view.read(cx);
+                (
+                    current.path().to_path_buf(),
+                    current.kind().clone(),
+                    current.message().to_owned(),
+                    current.hooks(),
+                )
+            };
+            let forked =
+                cx.new(|cx| OpenFailureView::new(next_id, path, failure_kind, message, hooks, cx));
+            Ok(MediaPaneItemHandle::open_failure(next_id, forked).into_any_item())
+        }
     }
 }

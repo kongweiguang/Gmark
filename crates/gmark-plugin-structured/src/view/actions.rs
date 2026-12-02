@@ -23,7 +23,7 @@ impl StructuredSurfaceView {
     /// Toggles the structured inspector panel, switching out of Source-only mode if needed.
     pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         if self.mode == StructuredViewMode::Source {
-            self.set_view_mode(StructuredViewMode::Structure, cx);
+            self.set_view_mode(StructuredViewMode::Live, cx);
             self.inspector_open = true;
         } else {
             self.inspector_open = !self.inspector_open;
@@ -47,23 +47,22 @@ impl StructuredSurfaceView {
         let StructuredDomain::JsonGraph(graph) = &mut self.domain else {
             return;
         };
+        let ratio = self.split_state.ratio();
         if next == StructuredViewMode::Split {
             let estimated_viewport = self
-                .split_bounds
-                .lock()
-                .ok()
-                .and_then(|b| *b)
+                .split_state
+                .bounds()
                 .map(|b| {
                     let total_w = f32::from(b.size.width);
                     let right_w =
-                        (total_w * (1.0 - self.split_ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
+                        (total_w * (1.0 - ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
                     (right_w, f32::from(b.size.height).max(180.0))
                 })
                 .or_else(|| {
                     graph.canvas_bounds.lock().ok().and_then(|b| *b).map(|b| {
                         let full_w = f32::from(b.size.width);
                         let right_w =
-                            (full_w * (1.0 - self.split_ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
+                            (full_w * (1.0 - ratio) - SPLIT_DIVIDER_WIDTH).max(240.0);
                         (right_w, f32::from(b.size.height).max(180.0))
                     })
                 });
@@ -76,7 +75,7 @@ impl StructuredSurfaceView {
                 graph.fit_to_viewport(MIN_ZOOM);
             }
             graph.request_auto_fit(MIN_ZOOM);
-        } else if next == StructuredViewMode::Structure && previous == StructuredViewMode::Split {
+        } else if next.is_full_structured() && previous == StructuredViewMode::Split {
             if let Ok(mut guard) = graph.canvas_bounds.lock() {
                 *guard = None;
             }
@@ -223,12 +222,17 @@ impl StructuredSurfaceView {
     }
 
     /// Starts editing the JSON Graph node or scalar field identified by `item_id`.
+    ///
+    /// Blocked in read-only `Preview` mode so projections can never mutate the document.
     pub fn begin_json_graph_edit_for(
         &mut self,
         item_id: &JsonGraphItemId,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.mode.is_read_only_projection() {
+            return false;
+        }
         let (doc, read_only) = {
             let src = self.source_surface.read(cx);
             (src.document().clone(), src.is_read_only())
@@ -253,6 +257,9 @@ impl StructuredSurfaceView {
 
     /// Commits the active JSON Graph edit via a revision-checked source `Transaction`.
     pub fn commit_json_graph_edit(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_read_only_projection() {
+            return;
+        }
         let (doc, read_only) = {
             let src = self.source_surface.read(cx);
             (src.document().clone(), src.is_read_only())
@@ -323,7 +330,7 @@ impl StructuredSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if click_count >= 2 {
+        if click_count >= 2 && !self.is_read_only_effective(cx) {
             if let StructuredDomain::Tabular(tabular) = &mut self.domain
                 && let Some((prev_col, prev_sort)) = tabular.last_header_click_prev_sort.take()
                 && prev_col == column
@@ -338,7 +345,9 @@ impl StructuredSurfaceView {
                 Some(window),
                 cx,
             );
-        } else if let StructuredDomain::Tabular(tabular) = &mut self.domain {
+        } else if click_count == 1
+            && let StructuredDomain::Tabular(tabular) = &mut self.domain
+        {
             tabular.last_header_click_prev_sort = Some((column, tabular.model.sort));
             tabular.model.toggle_sort(column);
             window.focus(&self.focus_handle, cx);
@@ -346,7 +355,7 @@ impl StructuredSurfaceView {
         }
     }
 
-    /// Selects a cell, or starts inline editing if it was already selected.
+    /// Selects a cell, or starts inline editing if it was already selected (disabled in `Preview`).
     pub fn tabular_select_or_edit_cell(
         &mut self,
         coord: TabularCellCoord,
@@ -357,7 +366,7 @@ impl StructuredSurfaceView {
             &self.domain,
             StructuredDomain::Tabular(t) if t.selected_cell == Some(coord)
         );
-        if already_selected {
+        if already_selected && !self.mode.is_read_only_projection() {
             let _ = self.begin_tabular_cell_edit(coord, Some(window), cx);
         } else if let StructuredDomain::Tabular(tabular) = &mut self.domain {
             tabular.selected_cell = Some(coord);
@@ -366,13 +375,16 @@ impl StructuredSurfaceView {
         }
     }
 
-    /// Opens inline `TextInput` editing for a CSV/TSV cell.
+    /// Opens inline `TextInput` editing for a CSV/TSV cell (blocked in read-only `Preview`).
     pub fn begin_tabular_cell_edit(
         &mut self,
         coord: TabularCellCoord,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.mode.is_read_only_projection() {
+            return false;
+        }
         let read_only = self.source_surface.read(cx).is_read_only();
         if let StructuredDomain::Tabular(tabular) = &mut self.domain {
             let ok = tabular.begin_cell_edit(coord, read_only, window, cx);
@@ -384,6 +396,9 @@ impl StructuredSurfaceView {
 
     /// Commits the active CSV/TSV inline cell edit to the shared source document.
     pub fn commit_tabular_cell_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.mode.is_read_only_projection() {
+            return false;
+        }
         let (doc, read_only) = {
             let src = self.source_surface.read(cx);
             (src.document().clone(), src.is_read_only())
@@ -405,7 +420,7 @@ impl StructuredSurfaceView {
 
     // ---- JSON Lines interactive helpers ----
 
-    /// Selects a JSONL record, or starts inline editing if already selected.
+    /// Selects a JSONL record, or starts inline editing if already selected (disabled in `Preview`).
     pub fn jsonl_select_or_edit_record(
         &mut self,
         record_idx: usize,
@@ -416,7 +431,7 @@ impl StructuredSurfaceView {
             &self.domain,
             StructuredDomain::JsonLines(j) if j.selected_record == Some(record_idx)
         );
-        if already_selected {
+        if already_selected && !self.mode.is_read_only_projection() {
             let _ = self.begin_jsonl_record_edit(record_idx, Some(window), cx);
         } else if let StructuredDomain::JsonLines(jsonl) = &mut self.domain {
             jsonl.selected_record = Some(record_idx);
@@ -425,13 +440,16 @@ impl StructuredSurfaceView {
         }
     }
 
-    /// Opens inline `TextInput` editing for one JSONL line.
+    /// Opens inline `TextInput` editing for one JSONL line (blocked in read-only `Preview`).
     pub fn begin_jsonl_record_edit(
         &mut self,
         record_idx: usize,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.mode.is_read_only_projection() {
+            return false;
+        }
         let (doc, read_only) = {
             let src = self.source_surface.read(cx);
             (src.document().clone(), src.is_read_only())
@@ -446,6 +464,9 @@ impl StructuredSurfaceView {
 
     /// Commits the active JSONL record edit via source `Transaction`.
     pub fn commit_jsonl_record_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.mode.is_read_only_projection() {
+            return false;
+        }
         let (doc, read_only) = {
             let src = self.source_surface.read(cx);
             (src.document().clone(), src.is_read_only())

@@ -5,6 +5,7 @@
 //! 覆盖 `FormatId::MARKDOWN`（>16 MiB 超大 Markdown 由 `OpenRouter` 自动降级至 `gmark-plugin-source` Paged Source）；
 //! 全部 `PaneItemHandle` 方法严格接收 `&self` 防止壳层持锁重入，完整支持 v1–v10 强类型会话往返。
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,15 +13,18 @@ use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
-    DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry, LoadingPolicy, TextEncoding,
+    DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
+    FormatRegistry, LoadingPolicy, TextEncoding,
 };
 use gmark_document_runtime::DocumentId;
-use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
-use gmark_workbench::{
+use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, OutlineContribution,
-    PaneItemEventSink, PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution,
+    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
+    OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
+    PreparedSave, SaveMode, StatusBarContribution,
 };
+use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
+use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
 };
@@ -103,6 +107,41 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
 
     fn capabilities(&self, cx: &App) -> DocumentCapabilities {
         self.view.read(cx).capabilities()
+    }
+
+    fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
+        let strings = cx
+            .try_global::<I18nManager>()
+            .map(I18nManager::strings_arc)
+            .unwrap_or_else(|| Arc::new(I18nStrings::en_us()));
+        vec![
+            DocumentModeOption::new(DocumentMode::Live, strings.status_bar_mode_rendered.clone()),
+            DocumentModeOption::new(DocumentMode::Source, strings.status_bar_mode_source.clone()),
+            DocumentModeOption::new(DocumentMode::Split, strings.status_bar_mode_split.clone()),
+            DocumentModeOption::new(
+                DocumentMode::Preview,
+                strings.status_bar_mode_preview.clone(),
+            ),
+        ]
+    }
+
+    fn active_mode(&self, cx: &App) -> Option<DocumentMode> {
+        Some(self.view.read(cx).view_mode().to_document_mode())
+    }
+
+    fn export_payload(&self, selection_only: bool, cx: &App) -> Option<ExportPayload> {
+        let view = self.view.read(cx);
+        if selection_only {
+            view.selected_markdown_snapshot(cx)
+                .filter(|selected| !selected.is_empty())
+                .map(ExportPayload::Markdown)
+        } else {
+            Some(ExportPayload::Markdown(view.markdown_source_snapshot(cx)))
+        }
+    }
+
+    fn persistence_policy(&self) -> PanePersistencePolicy {
+        PanePersistencePolicy::SessionDocument
     }
 
     fn dispatch_command(
@@ -245,7 +284,11 @@ impl MarkdownPluginFactory {
     #[must_use]
     pub fn new(options: MarkdownOpenOptions) -> Self {
         let descriptor = builtin_markdown_descriptor();
-        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id).collect();
+        let format_ids = descriptor
+            .formats
+            .iter()
+            .map(|fmt| fmt.id.clone())
+            .collect();
         Self {
             descriptor,
             format_ids,
@@ -351,10 +394,10 @@ pub fn builtin_markdown_descriptor() -> DocumentPluginDescriptor {
         .into_iter()
         .collect();
     DocumentPluginDescriptor {
-        id: "gmark.markdown",
-        display_name: "Markdown",
-        version: "1.0.0",
-        description: "Built-in Markdown Live/Split/Source editor plugin",
+        id: Cow::Borrowed("gmark.markdown"),
+        display_name: Cow::Borrowed("Markdown"),
+        version: Cow::Borrowed("1.0.0"),
+        description: Cow::Borrowed("Built-in Markdown Live/Split/Source editor plugin"),
         formats,
         provided_views: vec![DocumentViewId::source(), DocumentViewId::markdown_live()],
         capabilities: DocumentCapabilities::markdown(),

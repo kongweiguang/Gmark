@@ -19,19 +19,17 @@ mod render;
 mod resize_drag;
 mod tab_actions;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_config::{WorkspaceSession, WorkspaceSessionPaneViewState, WorkspaceSessionTab};
-use gmark_document_core::FormatId;
+use gmark_config::{WorkspaceSession, WorkspaceSessionTab};
 use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window};
 use uuid::Uuid;
 
 use crate::chrome::{NoopChromeSlot, WorkbenchChromeSlot};
 use crate::contracts::{
     AnyPaneItem, CommandDispatchResult, DocumentCommand, DocumentOpenRequest, NoticeLevel,
-    PaneItemId, PluginFactoryRegistry,
+    PaneItemId, PanePersistencePolicy, PluginFactoryRegistry,
 };
 use crate::overlay::OverlayStack;
 use crate::pane_tree::{
@@ -41,21 +39,11 @@ use crate::pane_tree::{
 use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
 
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
+pub use gmark_plugin_sdk::ClosedTabRecord;
 pub use hooks::{
     ExportCommandHandler, ExternalDropHandler, SaveAsPromptHandler, SaveAsPromptRequest,
     ViewModeFallbackHandler,
 };
-
-/// 关闭标签历史记录，供 `reopen_closed_tab` 完整还原格式与独立视图状态。
-#[derive(Clone, Debug, PartialEq)]
-pub struct ClosedTabRecord {
-    pub format_id: FormatId,
-    pub path: Option<PathBuf>,
-    pub recovery_id: Option<Uuid>,
-    pub view_state: WorkspaceSessionPaneViewState,
-    pub pinned: bool,
-    pub original_pane: PaneId,
-}
 
 /// `Workbench` 向宿主窗口或集成测试发出的高层事件。
 #[derive(Clone, Debug, PartialEq)]
@@ -257,6 +245,41 @@ impl Workbench {
         Ok((pane_id, tab_id))
     }
 
+    /// 打开或聚焦由 `PanePersistencePolicy::SingletonTool { key }` 标识的单实例工具标签。
+    ///
+    /// 扫描当前 `PaneTree::all_tabs()`：若已存在同 `key` 的工具标签则直接激活该窗格与标签；
+    /// 否则调用 `factory(window, cx)` 在当前焦点窗格新建并聚焦。
+    pub fn open_or_focus_singleton_item(
+        &mut self,
+        key: &str,
+        factory: impl FnOnce(&mut Window, &mut App) -> Result<AnyPaneItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(PaneId, TabId)> {
+        let existing = self
+            .pane_tree
+            .all_tabs()
+            .into_iter()
+            .find_map(|(pane_id, entry)| match entry.item.persistence_policy() {
+                PanePersistencePolicy::SingletonTool { key: existing_key }
+                    if existing_key.as_ref() == key =>
+                {
+                    Some((pane_id, entry.tab_id))
+                }
+                _ => None,
+            });
+        if let Some((pane_id, tab_id)) = existing {
+            self.set_active_tab(pane_id, tab_id, window, cx)?;
+            return Ok((pane_id, tab_id));
+        }
+        let item = factory(window, cx)?;
+        let pane_id = self.pane_tree.focused_pane();
+        let focus = item.focus_handle(cx);
+        let tab_id = self.open_item_in_pane(pane_id, item, true, cx)?;
+        window.focus(&focus, cx);
+        Ok((pane_id, tab_id))
+    }
+
     /// 切换指定窗格的活动标签并同步焦点句柄。
     pub fn set_active_tab(
         &mut self,
@@ -324,6 +347,9 @@ impl Workbench {
         let source_pane = self.pane_tree.focused_pane();
         let next_item = if fork_current {
             if let Some(current) = self.pane_tree.focused_item() {
+                if current.persistence_policy().singleton_key().is_some() {
+                    anyhow::bail!("singleton tool tab cannot be split into a duplicate view");
+                }
                 Some(current.fork_view(window, cx)?)
             } else {
                 None

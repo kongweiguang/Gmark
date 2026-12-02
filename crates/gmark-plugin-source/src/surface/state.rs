@@ -14,7 +14,7 @@ use gmark_ui::accessibility::{
     PaneAccessibilitySnapshot,
 };
 use gmark_ui::text::SourceLine;
-use gmark_workbench::{DetachGuard, DocumentCommand, StatusBarContribution};
+use gmark_plugin_sdk::{DetachGuard, DocumentCommand, StatusBarContribution};
 use gpui::{App, Context, Entity, SharedString, Window, point, px};
 
 use crate::folding::FoldProjectionIndex;
@@ -50,8 +50,8 @@ impl SourceSurfaceView {
 
     /// Returns the format identifier for this surface.
     #[must_use]
-    pub const fn format_id(&self) -> FormatId {
-        self.format_id
+    pub fn format_id(&self) -> FormatId {
+        self.format_id.clone()
     }
 
     /// Returns the display title derived from the file name or `"Untitled"`.
@@ -389,7 +389,7 @@ impl SourceSurfaceView {
             "Source"
         };
         let language_label = i18n::format_language_label_for_path(
-            self.format_id,
+            self.format_id.clone(),
             self.file_path.as_deref(),
             self.source_language,
         );

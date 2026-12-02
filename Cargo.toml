@@ -27,6 +27,7 @@ members = [
     "crates/gmark-paged-document",
     "crates/gmark-plugin-markdown",
     "crates/gmark-plugin-media",
+    "crates/gmark-plugin-sdk",
     "crates/gmark-plugin-source",
     "crates/gmark-plugin-structured",
     "crates/gmark-recovery-codec",
@@ -165,6 +166,7 @@ code-highlight-core = [
     "gmark-export/code-highlight-core",
     "gmark-infrastructure/code-highlight-core",
     "gmark-plugin-markdown/code-highlight-core",
+    "gmark-plugin-media/code-highlight-core",
     "gmark-plugin-source/code-highlight-core",
     "gmark-plugin-structured/code-highlight-core",
     "gmark-source-tools/code-highlight-core",
@@ -185,6 +187,7 @@ code-highlight-official = [
     "gmark-export/code-highlight-official",
     "gmark-infrastructure/code-highlight-official",
     "gmark-plugin-markdown/code-highlight-official",
+    "gmark-plugin-media/code-highlight-official",
     "gmark-plugin-source/code-highlight-official",
     "gmark-plugin-structured/code-highlight-official",
     "gmark-source-tools/code-highlight-official",
@@ -211,6 +214,7 @@ code-highlight-config = [
     "gmark-export/code-highlight-config",
     "gmark-infrastructure/code-highlight-config",
     "gmark-plugin-markdown/code-highlight-config",
+    "gmark-plugin-media/code-highlight-config",
     "gmark-plugin-source/code-highlight-config",
     "gmark-plugin-structured/code-highlight-config",
     "gmark-source-tools/code-highlight-config",
@@ -223,6 +227,7 @@ code-highlight-extra = [
     "gmark-export/code-highlight-extra",
     "gmark-infrastructure/code-highlight-extra",
     "gmark-plugin-markdown/code-highlight-extra",
+    "gmark-plugin-media/code-highlight-extra",
     "gmark-plugin-source/code-highlight-extra",
     "gmark-plugin-structured/code-highlight-extra",
     "gmark-source-tools/code-highlight-extra",
@@ -246,7 +251,8 @@ gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-math-edit = { path = "crates/gmark-math-edit" }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-markdown = { path = "crates/gmark-plugin-markdown", default-features = false }
-gmark-plugin-media = { path = "crates/gmark-plugin-media" }
+gmark-plugin-media = { path = "crates/gmark-plugin-media", default-features = false }
+gmark-plugin-sdk = { path = "crates/gmark-plugin-sdk" }
 gmark-plugin-source = { path = "crates/gmark-plugin-source", default-features = false }
 gmark-plugin-structured = { path = "crates/gmark-plugin-structured", default-features = false }
 gmark-recovery-codec = { path = "crates/gmark-recovery-codec" }

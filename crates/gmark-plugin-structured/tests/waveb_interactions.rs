@@ -33,9 +33,9 @@ fn create_structured_view<'a>(
     &'a mut gpui::VisualTestContext,
 ) {
     let (doc, probe) =
-        SharedSourceDocument::new_untitled(format_id, content).expect("create shared doc");
+        SharedSourceDocument::new_untitled(format_id.clone(), content).expect("create shared doc");
     let config = StructuredSurfaceConfig {
-        initial_mode: StructuredViewMode::Structure,
+        initial_mode: StructuredViewMode::Live,
         event_sink: sink,
         ..StructuredSurfaceConfig::default()
     };

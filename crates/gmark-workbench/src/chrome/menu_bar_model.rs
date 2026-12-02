@@ -72,11 +72,14 @@ pub fn default_top_level_menus_for_format(
     custom_menu: Option<&DocumentMenuContribution>,
 ) -> Vec<TopLevelMenu> {
     let recent_items = build_recent_menu_items(strings, recent_files);
-    vec![
+    let mut menus = vec![
         build_file_menu(strings, recent_items),
         build_edit_menu(strings),
         build_view_menu(strings),
-        build_format_top_level_menu(format_id, custom_menu, strings),
-        build_help_menu(strings),
-    ]
+    ];
+    if let Some(format_menu) = build_format_top_level_menu(format_id, custom_menu, strings) {
+        menus.push(format_menu);
+    }
+    menus.push(build_help_menu(strings));
+    menus
 }

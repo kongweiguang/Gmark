@@ -46,14 +46,14 @@ fn pick(cx: &App, zh: &'static str, en: &'static str) -> SharedString {
 /// Guarantees `FormatId::JSON_LINES` renders as `"JSONL"` (never raw `"JSON_LINES"`), and
 /// `FormatId::CSV` / `FormatId::TSV` render as `"CSV"` / `"TSV"` (never `"text"`).
 #[must_use]
-pub fn format_language_label(format_id: FormatId) -> &'static str {
-    if format_id == FormatId::CSV {
+pub fn format_language_label(format_id: &FormatId) -> &'static str {
+    if *format_id == FormatId::CSV {
         "CSV"
-    } else if format_id == FormatId::TSV {
+    } else if *format_id == FormatId::TSV {
         "TSV"
-    } else if format_id == FormatId::JSON_LINES {
+    } else if *format_id == FormatId::JSON_LINES {
         "JSONL"
-    } else if format_id == FormatId::JSON {
+    } else if *format_id == FormatId::JSON {
         "JSON"
     } else {
         "TEXT"
@@ -72,7 +72,13 @@ pub fn mode_split(cx: &App) -> SharedString {
     pick(cx, "分屏", "Split")
 }
 
-/// Localized label for the format-specific Structure mode (`Table` / `JSONL` / `JSON Graph`).
+/// Localized label for read-only Preview presentation mode.
+#[must_use]
+pub fn mode_preview(cx: &App) -> SharedString {
+    SharedString::from(current_strings(cx).status_bar_mode_preview.clone())
+}
+
+/// Localized label for the format-specific Live mode (`Table` / `JSONL` / `JSON Graph`).
 #[must_use]
 pub fn domain_structure_label(cx: &App, domain: &StructuredDomain) -> SharedString {
     match domain {
@@ -91,12 +97,13 @@ pub fn status_bar_mode_label(
 ) -> SharedString {
     match mode {
         StructuredViewMode::Source => mode_source(cx),
-        StructuredViewMode::Structure => domain_structure_label(cx, domain),
+        StructuredViewMode::Live => domain_structure_label(cx, domain),
         StructuredViewMode::Split => SharedString::from(format!(
             "{} · {}",
             mode_split(cx),
             domain_structure_label(cx, domain)
         )),
+        StructuredViewMode::Preview => mode_preview(cx),
     }
 }
 
@@ -315,6 +322,12 @@ pub fn json_graph_empty_value(cx: &App) -> &'static str {
 #[must_use]
 pub fn json_graph_menu_edit(cx: &App) -> SharedString {
     SharedString::from(current_strings(cx).json_graph_edit_value.clone())
+}
+
+/// Localized context-menu "Copy JSON" label.
+#[must_use]
+pub fn json_graph_menu_copy(cx: &App) -> SharedString {
+    pick(cx, "复制 JSON", "Copy JSON")
 }
 
 /// Localized context-menu "Toggle Collapse" label.

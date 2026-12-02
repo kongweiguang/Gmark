@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_ui::theme::{Theme, ThemeManager};
-use gmark_workbench::PaneItemId;
+use gmark_plugin_sdk::PaneItemId;
 use gpui::{prelude::FluentBuilder as _, *};
 
 use crate::actions::MediaHostHooks;

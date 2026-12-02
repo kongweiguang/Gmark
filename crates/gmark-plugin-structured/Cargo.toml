@@ -49,9 +49,9 @@ gmark-document-core = { path = "../gmark-document-core" }
 gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-json-graph = { path = "../gmark-json-graph" }
 gmark-paged-document = { path = "../gmark-paged-document" }
+gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gmark-plugin-source = { path = "../gmark-plugin-source", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }
-gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -60,5 +60,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 encoding_rs.workspace = true
+gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

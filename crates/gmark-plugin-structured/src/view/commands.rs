@@ -4,11 +4,11 @@
 //! [`StructuredSurfaceView`].
 
 use gmark_document_core::DocumentCapabilities;
-use gmark_workbench::workspace::{
-    OutlineJumpTarget, parse_jump_line_command, parse_outline_jump_command,
-    parse_path_deleted_command, parse_path_renamed_command,
+use gmark_plugin_sdk::workspace_commands::{
+    OutlineJumpTarget, build_jump_line_command, parse_jump_line_command,
+    parse_outline_jump_command, parse_path_deleted_command, parse_path_renamed_command,
 };
-use gmark_workbench::{CommandDispatchResult, DetachGuard, DocumentCommand};
+use gmark_plugin_sdk::{CommandDispatchResult, DetachGuard, DocumentCommand};
 use gpui::{App, Context, Focusable as _, ScrollStrategy, SharedString, Window};
 
 use crate::tabular::TabularCellCoord;
@@ -32,7 +32,7 @@ impl StructuredSurfaceView {
         DetachGuard::Allowed
     }
 
-    /// Computes live capabilities combining structured capabilities with read-only/encoding gates.
+    /// Computes live capabilities combining structured capabilities with read-only `Preview` and encoding gates.
     #[must_use]
     pub fn capabilities(&self, cx: &App) -> DocumentCapabilities {
         let mut caps = DocumentCapabilities::structured();
@@ -42,18 +42,30 @@ impl StructuredSurfaceView {
         if src_caps.read_only_forced || !src_caps.editable {
             caps.editable = false;
             caps.replaceable = false;
+            caps.supports_formatting = false;
             caps.read_only_forced = true;
+        } else if self.mode.is_read_only_projection() {
+            caps.editable = false;
+            caps.replaceable = false;
+            caps.supports_formatting = false;
         }
         caps
     }
 
     /// Routes semantic `DocumentCommand` values delivered by `Workbench`.
+    ///
+    /// In read-only `Preview` mode, all write commands (`Undo`, `Redo`, `Replace`, `Format*`,
+    /// `NormalizeLineEndings`, `InsertResource`) are intercepted with `Ignored`, while navigation,
+    /// search, sort, filter, copy, selection export, and outline jumps remain fully enabled.
     pub fn dispatch_document_command(
         &mut self,
         cmd: DocumentCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
+        if self.mode.is_read_only_projection() && is_write_command(&cmd) {
+            return CommandDispatchResult::Ignored;
+        }
         match cmd {
             DocumentCommand::ToggleViewMode => {
                 self.set_view_mode(self.mode.next_cycle(), cx);
@@ -70,7 +82,7 @@ impl StructuredSurfaceView {
                 }
             }
             DocumentCommand::ShowStructureView => {
-                self.set_view_mode(StructuredViewMode::Structure, cx);
+                self.set_view_mode(StructuredViewMode::Live, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::ShowStructuredInspector => {
@@ -79,14 +91,14 @@ impl StructuredSurfaceView {
             }
             DocumentCommand::FocusStructuredFilter => {
                 if self.mode == StructuredViewMode::Source {
-                    self.set_view_mode(StructuredViewMode::Structure, cx);
+                    self.set_view_mode(StructuredViewMode::Live, cx);
                 }
                 self.focus_filter_input(window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::FocusStructuredColumns => {
                 if self.mode == StructuredViewMode::Source {
-                    self.set_view_mode(StructuredViewMode::Structure, cx);
+                    self.set_view_mode(StructuredViewMode::Live, cx);
                 }
                 if let StructuredDomain::Tabular(tabular) = &mut self.domain {
                     let target = tabular.selected_cell.unwrap_or(TabularCellCoord {
@@ -99,11 +111,11 @@ impl StructuredSurfaceView {
                 self.focus_filter_input(window, cx);
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::Find if self.mode == StructuredViewMode::Structure => {
+            DocumentCommand::Find if self.mode.is_full_structured() => {
                 self.focus_filter_input(window, cx);
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::FindNext if self.mode == StructuredViewMode::Structure => {
+            DocumentCommand::FindNext if self.mode.is_full_structured() => {
                 match &mut self.domain {
                     StructuredDomain::JsonGraph(g) => g.find_next(),
                     StructuredDomain::Tabular(t) => t.find_next(),
@@ -112,7 +124,7 @@ impl StructuredSurfaceView {
                 cx.notify();
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::FindPrevious if self.mode == StructuredViewMode::Structure => {
+            DocumentCommand::FindPrevious if self.mode.is_full_structured() => {
                 match &mut self.domain {
                     StructuredDomain::JsonGraph(g) => g.find_previous(),
                     StructuredDomain::Tabular(t) => t.find_previous(),
@@ -249,7 +261,7 @@ impl StructuredSurfaceView {
         let zero_based = one_based_line.saturating_sub(1);
         let _ = self.source_surface.update(cx, |source, cx| {
             source.dispatch_document_command(
-                gmark_workbench::workspace::build_jump_line_command(one_based_line),
+                build_jump_line_command(one_based_line),
                 window,
                 cx,
             )
@@ -321,6 +333,19 @@ impl StructuredSurfaceView {
         window.focus(&handle, cx);
         cx.notify();
     }
+}
+
+fn is_write_command(cmd: &DocumentCommand) -> bool {
+    matches!(
+        cmd,
+        DocumentCommand::Undo
+            | DocumentCommand::Redo
+            | DocumentCommand::Replace
+            | DocumentCommand::FormatDocument
+            | DocumentCommand::FormatSelection
+            | DocumentCommand::NormalizeLineEndings(_)
+            | DocumentCommand::InsertResource
+    )
 }
 
 /// Parses both canonical workbench `"outline:jump:<line>:<id>"` and `"workspace:outline_jump:<payload>"`.

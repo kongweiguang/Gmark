@@ -2,26 +2,21 @@
 
 //! GPUI `Render` implementation for [`StructuredSurfaceView`].
 //!
-//! Dispatches directly to `SourceSurfaceView`, the format-specific structured view, or a Split
-//! container with a draggable 7px divider, plus an optional right-side Structured Inspector panel.
-//! View-mode switching is owned exclusively by the bottom-right status-bar mode picker so no
-//! redundant mode bar appears between the Tab strip and document body.
-
-use std::sync::Arc;
+//! Dispatches directly to `SourceSurfaceView`, the format-specific structured view (`Live` or
+//! read-only `Preview`), or a shared `gmark_plugin_sdk::render_split_container` Split host,
+//! plus an optional right-side Structured Inspector panel.
 
 use gmark_config::ResolvedVisualPreferences;
+use gmark_plugin_sdk::{SplitContainerTheme, render_split_container};
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gpui::{
-    AnyElement, Context, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Render, Styled,
-    Window, canvas, div, prelude::*, px, relative,
-};
+use gpui::{AnyElement, Context, IntoElement, Render, Styled, Window, div, prelude::*, px};
 
 use crate::json_graph::render::render_json_graph_panel;
 use crate::json_lines::render::render_json_lines_panel;
 use crate::tabular::render::render_tabular_panel;
 
-use super::{SPLIT_DIVIDER_WIDTH, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
+use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 
 impl Render for StructuredSurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -55,10 +50,15 @@ impl Render for StructuredSurfaceView {
                 .size_full()
                 .child(self.source_surface.clone())
                 .into_any_element(),
-            StructuredViewMode::Structure => {
+            StructuredViewMode::Live | StructuredViewMode::Preview => {
                 let structured_el = self.render_structured_subdomain(colors, prefs, window, cx);
+                let id = if self.mode == StructuredViewMode::Preview {
+                    "structured-mode-body-preview"
+                } else {
+                    "structured-mode-body-live"
+                };
                 div()
-                    .id("structured-mode-body-structure")
+                    .id(id)
                     .flex_1()
                     .min_h(px(0.0))
                     .size_full()
@@ -107,7 +107,6 @@ impl Render for StructuredSurfaceView {
 }
 
 impl StructuredSurfaceView {
-
     fn render_structured_subdomain(
         &mut self,
         colors: &ThemeColors,
@@ -115,9 +114,11 @@ impl StructuredSurfaceView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let read_only = self.is_read_only_effective(cx);
         match &mut self.domain {
             StructuredDomain::JsonGraph(graph) => {
-                render_json_graph_panel(graph, colors, prefs, window, cx).into_any_element()
+                render_json_graph_panel(graph, read_only, colors, prefs, window, cx)
+                    .into_any_element()
             }
             StructuredDomain::Tabular(tabular) => {
                 render_tabular_panel(tabular, colors, prefs, cx).into_any_element()
@@ -135,111 +136,17 @@ impl StructuredSurfaceView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let wb = &colors.workbench;
-        let divider_mat = wb.material(SurfaceKind::Solid, prefs);
-        let left_ratio = self.split_ratio;
         let structured_el = self.render_structured_subdomain(colors, prefs, window, cx);
-        let bounds_slot = Arc::clone(&self.split_bounds);
-        let dragging = self.dragging_split;
-
-        let bounds_probe = canvas(
-            move |bounds, _, _| {
-                if let Ok(mut guard) = bounds_slot.lock() {
-                    *guard = Some(bounds);
-                }
-            },
-            |_, _, _, _| {},
+        let left_el = self.source_surface.clone().into_any_element();
+        let state_snapshot = self.split_state.clone();
+        render_split_container(
+            "structured-split",
+            &state_snapshot,
+            (left_el, structured_el),
+            SplitContainerTheme { colors, prefs },
+            cx,
+            |this| &mut this.split_state,
+            |_, _, _| {},
         )
-        .absolute()
-        .size_full();
-
-        div()
-            .id("structured-split-container")
-            .relative()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .h_full()
-            .flex()
-            .flex_row()
-            .overflow_hidden()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if !this.dragging_split {
-                    return;
-                }
-                let bounds = this.split_bounds.lock().ok().and_then(|b| *b);
-                if let Some(bounds) = bounds {
-                    let total_w = f32::from(bounds.size.width).max(1.0);
-                    let rel_x = f32::from(event.position.x - bounds.origin.x);
-                    this.set_split_ratio(rel_x / total_w, cx);
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if this.dragging_split {
-                        this.dragging_split = false;
-                        cx.notify();
-                    }
-                }),
-            )
-            .child(bounds_probe)
-            .child(
-                div()
-                    .id("structured-split-left-source")
-                    .w(relative(left_ratio))
-                    .h_full()
-                    .min_w(px(160.0))
-                    .overflow_hidden()
-                    .child(self.source_surface.clone()),
-            )
-            .child(
-                div()
-                    .id("structured-split-divider")
-                    .w(px(SPLIT_DIVIDER_WIDTH))
-                    .h_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_col_resize()
-                    .bg(if dragging {
-                        wb.accent_soft
-                    } else {
-                        divider_mat.background
-                    })
-                    .hover(|s| s.bg(wb.control_hover))
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(divider_mat.border)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.dragging_split = true;
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .w(px(1.0))
-                            .h(px(28.0))
-                            .rounded(px(1.0))
-                            .bg(if dragging {
-                                wb.accent
-                            } else {
-                                wb.border_strong
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("structured-split-right-structure")
-                    .flex_1()
-                    .min_w(px(160.0))
-                    .h_full()
-                    .overflow_hidden()
-                    .child(structured_el),
-            )
-            .into_any_element()
     }
 }

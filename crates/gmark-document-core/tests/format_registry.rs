@@ -1,13 +1,14 @@
 // @author kongweiguang
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
 use gmark_document_core::{
     DEFAULT_LOADING_LIMITS, DocumentBackendKind, DocumentCapabilities, DocumentFormat,
-    DocumentProfile, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry,
-    FormatRegistryError, LoadingPolicy, OpenPolicyResolver, OpenReason, StorageClass, TextEncoding,
-    ViewDescriptor,
+    DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentProfile, DocumentViewId,
+    FormatDescriptor, FormatId, FormatRegistry, FormatRegistryError, LoadingPolicy,
+    OpenPolicyResolver, OpenReason, StorageClass, TextEncoding, ViewDescriptor,
 };
 
 fn profile_with(format: DocumentFormat, len: u64) -> DocumentProfile {
@@ -37,8 +38,8 @@ fn custom_bundle_descriptor(
     };
     FormatDescriptor {
         id,
-        label: "Custom Structured Bundle",
-        extensions,
+        label: Cow::Borrowed("Custom Structured Bundle"),
+        extensions: Cow::Owned(extensions.iter().copied().map(Cow::Borrowed).collect()),
         priority,
         storage_class: StorageClass::StructuredBundle,
         supports_paged_fallback: false,
@@ -92,13 +93,13 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
     assert_eq!(
         registry
             .resolve_by_path(Path::new("/docs/Guide.MARKDOWN"))
-            .map(|d| d.id),
+            .map(|d| d.id.clone()),
         Some(FormatId::MARKDOWN)
     );
     assert_eq!(
         registry
             .resolve_by_path(Path::new("assets/logo.PNG"))
-            .map(|d| d.id),
+            .map(|d| d.id.clone()),
         Some(FormatId::IMAGE)
     );
     assert_eq!(registry.resolve_by_extension(""), None);
@@ -148,7 +149,7 @@ fn registry_rejects_empty_and_duplicate_format_ids_without_overwriting() {
     );
     assert_eq!(
         registry.register(custom_bundle_descriptor(FormatId::MARKDOWN, &["md"], 999)),
-        Err(FormatRegistryError::DuplicateId("markdown"))
+        Err(FormatRegistryError::DuplicateId(Cow::Borrowed("markdown")))
     );
 
     // 被拒绝的重复注册不得覆盖已有内置描述。
@@ -169,7 +170,7 @@ fn extension_resolution_prefers_higher_priority_and_keeps_first_on_tie() {
         Ok(())
     );
     assert_eq!(
-        registry.register(custom_bundle_descriptor(high_id, &["note"], 50)),
+        registry.register(custom_bundle_descriptor(high_id.clone(), &["note"], 50)),
         Ok(())
     );
     assert_eq!(
@@ -178,13 +179,13 @@ fn extension_resolution_prefers_higher_priority_and_keeps_first_on_tie() {
     );
 
     assert_eq!(
-        registry.resolve_by_extension("note").map(|d| d.id),
-        Some(high_id)
+        registry.resolve_by_extension("note").map(|d| d.id.clone()),
+        Some(high_id.clone())
     );
     assert_eq!(
         registry
             .resolve_by_path(Path::new("draft.NOTE"))
-            .map(|d| d.id),
+            .map(|d| d.id.clone()),
         Some(high_id)
     );
 
@@ -192,15 +193,17 @@ fn extension_resolution_prefers_higher_priority_and_keeps_first_on_tie() {
     let mut builtin = FormatRegistry::builtin_default();
     let custom_md = FormatId::new("mdx_override");
     assert_eq!(
-        builtin.register(custom_bundle_descriptor(custom_md, &["md"], 200)),
+        builtin.register(custom_bundle_descriptor(custom_md.clone(), &["md"], 200)),
         Ok(())
     );
     assert_eq!(
-        builtin.resolve_by_extension("md").map(|d| d.id),
+        builtin.resolve_by_extension("md").map(|d| d.id.clone()),
         Some(custom_md)
     );
     assert_eq!(
-        builtin.resolve_by_extension("markdown").map(|d| d.id),
+        builtin
+            .resolve_by_extension("markdown")
+            .map(|d| d.id.clone()),
         Some(FormatId::MARKDOWN)
     );
 }
@@ -209,7 +212,7 @@ fn extension_resolution_prefers_higher_priority_and_keeps_first_on_tie() {
 fn structured_bundle_custom_format_registers_and_never_falls_back_to_paged() {
     let mut registry = FormatRegistry::builtin_default();
     let bundle_id = FormatId::new("gmark_notebook_bundle");
-    let descriptor = custom_bundle_descriptor(bundle_id, &["gmbundle", "nbpkg"], 150);
+    let descriptor = custom_bundle_descriptor(bundle_id.clone(), &["gmbundle", "nbpkg"], 150);
     assert_eq!(registry.register(descriptor.clone()), Ok(()));
 
     let fetched = registry
@@ -234,4 +237,55 @@ fn structured_bundle_custom_format_registers_and_never_falls_back_to_paged() {
     assert_eq!(plan.allowed_views, descriptor.allowed_views);
     assert_eq!(plan.reason, OpenReason::WithinResidentLimits);
     assert_eq!(plan.limits.max_resident_bytes, 1024);
+}
+
+#[test]
+fn owned_format_id_settings_id_and_document_mode_contracts_work() {
+    let dynamic = FormatId::from_owned("ext_toml_v2".to_owned());
+    assert_eq!(dynamic.as_str(), "ext_toml_v2");
+    assert_eq!(dynamic, FormatId::new("ext_toml_v2"));
+    assert_eq!(FormatId::SETTINGS.as_str(), "settings");
+    assert_eq!(FormatId::SETTINGS.to_legacy_document_format(), None);
+
+    assert_eq!(DocumentMode::from_str_compat("live"), Some(DocumentMode::Live));
+    assert_eq!(
+        DocumentMode::from_str_compat("rendered"),
+        Some(DocumentMode::Live)
+    );
+    assert_eq!(
+        DocumentMode::from_str_compat("structure"),
+        Some(DocumentMode::Live)
+    );
+    assert_eq!(
+        DocumentMode::from_str_compat("source"),
+        Some(DocumentMode::Source)
+    );
+    assert_eq!(
+        DocumentMode::from_str_compat("split"),
+        Some(DocumentMode::Split)
+    );
+    assert_eq!(
+        DocumentMode::from_str_compat("preview"),
+        Some(DocumentMode::Preview)
+    );
+    assert_eq!(
+        DocumentMode::from_str_compat("svg-preview"),
+        Some(DocumentMode::Preview)
+    );
+    assert_eq!(DocumentMode::from_str_compat("unknown"), None);
+
+    let opt = DocumentModeOption::new(DocumentMode::Preview, "Preview");
+    assert!(opt.read_only);
+    assert_eq!(opt.id.as_ref(), "mode-preview");
+
+    let four = DocumentModeCapabilities::four_mode_default_live();
+    assert!(four.supports_switching());
+    assert!(four.supports(DocumentMode::Preview));
+    assert_eq!(four.default_mode, DocumentMode::Live);
+
+    let svg_caps = DocumentModeCapabilities::svg_three_mode();
+    assert!(!svg_caps.supports(DocumentMode::Live));
+    assert!(svg_caps.supports(DocumentMode::Source));
+    assert!(svg_caps.supports(DocumentMode::Split));
+    assert!(svg_caps.supports(DocumentMode::Preview));
 }

@@ -132,13 +132,12 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     assert_eq!(paged_md.title.as_ref(), "文档信息");
     assert_eq!(paged_md.icon, "icon/ui/info.svg");
 
-    let picker_labels = |format: FormatId| -> Vec<(String, &'static str)> {
+    use gmark_document_core::{DocumentMode, DocumentModeOption};
+    let picker_labels = |format: FormatId, modes: &[(DocumentMode, &'static str)]| -> Vec<(String, &'static str)> {
         let snap = ChromeSnapshot {
             format_id: Some(format),
-            capabilities: DocumentCapabilities {
-                supports_view_modes: true,
-                ..DocumentCapabilities::default()
-            },
+            capabilities: DocumentCapabilities { supports_view_modes: true, ..DocumentCapabilities::default() },
+            available_modes: modes.iter().map(|&(m, l)| DocumentModeOption::new(m, l)).collect(),
             ..ChromeSnapshot::default()
         };
         build_view_mode_picker_overlay_localized(&snap, &zh)
@@ -148,8 +147,14 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
             .collect()
     };
 
+    let md_modes = [
+        (DocumentMode::Live, "实时"),
+        (DocumentMode::Source, "源码"),
+        (DocumentMode::Split, "源码与预览"),
+        (DocumentMode::Preview, "预览"),
+    ];
     assert_eq!(
-        picker_labels(FormatId::MARKDOWN),
+        picker_labels(FormatId::MARKDOWN, &md_modes),
         vec![
             ("实时".to_owned(), "icon/ui/live.svg"),
             ("源码".to_owned(), "icon/ui/source.svg"),
@@ -157,32 +162,36 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
             ("预览".to_owned(), "icon/ui/preview.svg"),
         ]
     );
+    for (format, live_label) in [
+        (FormatId::JSON, "JSON 图谱"),
+        (FormatId::CSV, "表格"),
+        (FormatId::JSON_LINES, "JSONL"),
+    ] {
+        let modes = [
+            (DocumentMode::Live, live_label),
+            (DocumentMode::Source, "源码"),
+            (DocumentMode::Split, "分屏"),
+            (DocumentMode::Preview, "预览"),
+        ];
+        assert_eq!(
+            picker_labels(format, &modes),
+            vec![
+                (live_label.to_owned(), "icon/ui/live.svg"),
+                ("源码".to_owned(), "icon/ui/source.svg"),
+                ("分屏".to_owned(), "icon/ui/split.svg"),
+                ("预览".to_owned(), "icon/ui/preview.svg"),
+            ]
+        );
+    }
     assert_eq!(
-        picker_labels(FormatId::JSON),
-        vec![
-            ("JSON 图谱".to_owned(), "icon/ui/live.svg"),
-            ("源码".to_owned(), "icon/ui/source.svg"),
-            ("分屏".to_owned(), "icon/ui/split.svg"),
-        ]
-    );
-    assert_eq!(
-        picker_labels(FormatId::CSV),
-        vec![
-            ("表格".to_owned(), "icon/ui/live.svg"),
-            ("源码".to_owned(), "icon/ui/source.svg"),
-            ("分屏".to_owned(), "icon/ui/split.svg"),
-        ]
-    );
-    assert_eq!(
-        picker_labels(FormatId::JSON_LINES),
-        vec![
-            ("JSONL".to_owned(), "icon/ui/live.svg"),
-            ("源码".to_owned(), "icon/ui/source.svg"),
-            ("分屏".to_owned(), "icon/ui/split.svg"),
-        ]
-    );
-    assert_eq!(
-        picker_labels(FormatId::SVG),
+        picker_labels(
+            FormatId::SVG,
+            &[
+                (DocumentMode::Source, "源码"),
+                (DocumentMode::Split, "分屏"),
+                (DocumentMode::Preview, "预览"),
+            ],
+        ),
         vec![
             ("源码".to_owned(), "icon/ui/source.svg"),
             ("分屏".to_owned(), "icon/ui/split.svg"),
@@ -248,7 +257,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
     for (format, caps, mode, expected_menu_label) in format_cases {
         vcx.update(|_window, cx| {
             let doc = MockDocData::new("demo", "content", None, false);
-            let item = MockPaneItem::create(format, caps, doc, mode, None, cx);
+            let item = MockPaneItem::create(format.clone(), caps, doc, mode, None, cx);
             wb.update(cx, |this, cx| {
                 this.open_item_in_focused_pane(item.into_any(), cx)
                     .expect("open item");
@@ -384,7 +393,7 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
     vcx.update(|_window, cx| {
         for (name, format, caps, mode) in tab_specs {
             let doc = MockDocData::new(name, "body", None, false);
-            let item = MockPaneItem::create(format, caps, doc, mode, None, cx);
+            let item = MockPaneItem::create(format.clone(), caps, doc, mode, None, cx);
             wb.update(cx, |this, cx| {
                 this.open_item_in_focused_pane(item.clone().into_any(), cx)
                     .expect("open tab");

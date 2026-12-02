@@ -38,7 +38,7 @@ use gmark_paged_document::{OpenProbe, SearchCancellation, SearchMatch, SearchOpt
 use gmark_source_tools::{IncrementalFoldParser, SourceLanguage};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
-use gmark_workbench::{PaneItemEvent, PaneItemEventSink, PaneItemId};
+use gmark_plugin_sdk::{PaneItemEvent, PaneItemEventSink, PaneItemId};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
     Subscription, Task, UniformListScrollHandle,
@@ -387,7 +387,8 @@ impl SourceSurfaceView {
         config: SourceSurfaceConfig,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
-        let (doc, probe) = SharedSourceDocument::open_path(&path, format_id, policy, service)?;
+        let (doc, probe) =
+            SharedSourceDocument::open_path(&path, format_id.clone(), policy, service)?;
         Ok(Self::new_from_shared(
             doc,
             probe,
@@ -405,7 +406,7 @@ impl SourceSurfaceView {
         config: SourceSurfaceConfig,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
-        let (doc, probe) = SharedSourceDocument::new_untitled(format_id, initial_text)?;
+        let (doc, probe) = SharedSourceDocument::new_untitled(format_id.clone(), initial_text)?;
         Ok(Self::new_from_shared(
             doc, probe, format_id, None, config, cx,
         ))
@@ -421,7 +422,7 @@ impl SourceSurfaceView {
         let mut forked = Self::new_from_shared(
             forked_doc,
             self.probe.clone(),
-            self.format_id,
+            self.format_id.clone(),
             self.file_path.clone(),
             config,
             cx,

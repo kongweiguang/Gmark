@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gmark_document_runtime::DocumentId;
 use gmark_paged_document::ExternalChange;
 use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
-use gmark_workbench::{NoticeLevel, OverlayRequest, PaneItemEvent};
+use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEvent};
 use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy};
 
 use crate::highlight::{compute_highlight_batch, highlight_language_key};

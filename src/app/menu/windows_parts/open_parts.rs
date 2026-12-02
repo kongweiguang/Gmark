@@ -86,7 +86,7 @@ pub(super) fn install_prepared_file_open(
             match outcome {
                 OpenRouteOutcome::Markdown(route) => {
                     let mut request = DocumentOpenRequest::for_path(
-                        route.format_id,
+                        route.format_id.clone(),
                         route.open.file_path.clone(),
                         OpenEntryPoint::NewWindow,
                     );
@@ -97,7 +97,7 @@ pub(super) fn install_prepared_file_open(
                 }
                 OpenRouteOutcome::StructuredOrSource(route) => {
                     let mut request = DocumentOpenRequest::for_path(
-                        route.format_id,
+                        route.format_id.clone(),
                         route.open.file_path.clone(),
                         OpenEntryPoint::NewWindow,
                     );

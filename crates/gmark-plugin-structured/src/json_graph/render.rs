@@ -16,7 +16,7 @@ use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
 use super::camera::edge_intersects_viewport;
-use super::cards::{render_context_menu, render_visible_cards};
+use super::cards::{ContextMenuStyle, render_context_menu, render_visible_cards};
 use super::controls::render_json_graph_floating_controls;
 use super::editing::render_edit_overlay;
 use super::layout::{GraphLayout, MIN_ZOOM, READABLE_MIN_ZOOM};
@@ -28,6 +28,7 @@ const NARROW_VIEWPORT_FIT_THRESHOLD: f32 = 760.0;
 /// Renders the full-bleed JSON Graph canvas with floating search/zoom controls, context menu, and edit modal.
 pub fn render_json_graph_panel(
     state: &mut JsonGraphState,
+    read_only: bool,
     colors: &ThemeColors,
     prefs: ResolvedVisualPreferences,
     window: &Window,
@@ -140,7 +141,18 @@ pub fn render_json_graph_panel(
 
     let context_menu = state.context_menu.clone().map(|menu| {
         let collapsed = state.collapsed.contains(menu.item_id.as_str());
-        render_context_menu(&menu, collapsed, colors, menu_mat, prefs, window, cx)
+        render_context_menu(
+            &menu,
+            collapsed,
+            read_only,
+            ContextMenuStyle {
+                colors,
+                material: menu_mat,
+                prefs,
+            },
+            window,
+            cx,
+        )
     });
     let edit_overlay = render_edit_overlay(state, colors, prefs, window, cx);
 

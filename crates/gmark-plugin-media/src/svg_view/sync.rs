@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_workbench::{NoticeLevel, PaneItemEvent};
+use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gpui::{Context, Window};
 
 use super::{SvgPreviewView, SvgSourceBacking};
@@ -34,7 +34,7 @@ impl SvgPreviewView {
     ) {
         let strings = MediaStrings::for_app(cx);
         let result = match &self.backing {
-            SvgSourceBacking::SharedLease { .. } => {
+            SvgSourceBacking::SharedLease { .. } | SvgSourceBacking::BorrowedHandle { .. } => {
                 self.execute_save(target_path, false, window, cx)
             }
             SvgSourceBacking::Standalone { bytes, .. } => {

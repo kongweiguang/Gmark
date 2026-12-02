@@ -11,9 +11,11 @@ use std::process::Command;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use gmark_application::DocumentService;
 use gmark_config::WorkspaceSessionPaneViewState;
+use gmark_document_core::LoadingPolicy;
 use gmark_document_runtime::{DocumentId, DocumentLease};
-use gmark_workbench::{PaneItemEventSink, PaneItemId};
+use gmark_plugin_sdk::{PaneItemEventSink, PaneItemId};
 use gpui::{App, Window};
 
 /// Port for opening or revealing a failed path in the host operating system.
@@ -127,6 +129,9 @@ pub type OpenFailureRetryCallback =
 #[derive(Clone)]
 pub struct MediaHostHooks {
     pub system_actions: Arc<dyn MediaSystemActionPort>,
+    pub document_service: Option<DocumentService>,
+    pub loading_policy: LoadingPolicy,
+    pub recovery_dir: Option<PathBuf>,
     pub event_sink: Option<PaneItemEventSink>,
     pub on_acquire_svg_lease: Option<SvgLeaseAcquireCallback>,
     pub on_svg_switch_to_source: Option<SvgSwitchToSourceCallback>,
@@ -137,6 +142,9 @@ impl Default for MediaHostHooks {
     fn default() -> Self {
         Self {
             system_actions: Arc::new(StdSystemActionPort),
+            document_service: None,
+            loading_policy: LoadingPolicy::default(),
+            recovery_dir: None,
             event_sink: None,
             on_acquire_svg_lease: None,
             on_svg_switch_to_source: None,
@@ -149,6 +157,7 @@ impl std::fmt::Debug for MediaHostHooks {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("MediaHostHooks")
+            .field("has_document_service", &self.document_service.is_some())
             .field("has_event_sink", &self.event_sink.is_some())
             .field(
                 "has_acquire_svg_lease",

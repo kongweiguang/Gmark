@@ -60,7 +60,7 @@ fn workspace_session_v10_round_trips_structure_split_ratio_and_table_layout(
             )
             .expect("open csv");
 
-        // Keep JSON in Structure mode (`"preview"` in v10) and switch CSV to Split with sort + ratio.
+        // Keep JSON in Live mode (`"live"` in v10) and switch CSV to Split with sort + ratio.
         csv_handle.surface().update(cx, |view, cx| {
             view.tabular_toggle_sort(1, cx);
             view.set_view_mode(StructuredViewMode::Split, cx);
@@ -72,7 +72,7 @@ fn workspace_session_v10_round_trips_structure_split_ratio_and_table_layout(
         )
     });
 
-    assert_eq!(json_state.view_mode.as_deref(), Some("preview"));
+    assert_eq!(json_state.view_mode.as_deref(), Some("live"));
     assert_eq!(csv_state.view_mode.as_deref(), Some("split"));
 
     // Persist through real WorkspaceSessionStore v10 normalization & read back from disk.
@@ -98,8 +98,8 @@ fn workspace_session_v10_round_trips_structure_split_ratio_and_table_layout(
     let restored_csv_state = loaded_pane.tabs[1].state.clone();
     assert_eq!(
         restored_json_state.view_mode.as_deref(),
-        Some("preview"),
-        "v10 normalization must preserve Structure view_mode instead of dropping it to None"
+        Some("live"),
+        "v10 normalization must preserve Live view_mode instead of dropping it to None"
     );
     assert_eq!(restored_csv_state.view_mode.as_deref(), Some("split"));
     assert!((restored_csv_state.split_ratio.unwrap_or_default() - 0.64).abs() < 0.001);
@@ -118,7 +118,7 @@ fn workspace_session_v10_round_trips_structure_split_ratio_and_table_layout(
             .expect("restore json");
         assert_eq!(
             restored_json.surface().read(cx).view_mode(),
-            StructuredViewMode::Structure
+            StructuredViewMode::Live
         );
 
         let mut csv_req = DocumentOpenRequest::for_path(
@@ -182,7 +182,7 @@ fn forked_structure_pane_auto_syncs_when_sibling_edits_shared_source(cx: &mut Te
     visual_cx.update(|_window, cx| {
         assert_eq!(
             pane_b_surface.read(cx).view_mode(),
-            StructuredViewMode::Structure
+            StructuredViewMode::Live
         );
         // Edit the shared document from pane_a (in Source mode).
         let doc_a = pane_a

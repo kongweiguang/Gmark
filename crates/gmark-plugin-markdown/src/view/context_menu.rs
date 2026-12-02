@@ -8,7 +8,7 @@
 //! - 全部菜单项完整本地化（简体中文 / 英文），只读态或无选区时准确禁用对应项。
 
 use gmark_document_core::{SourceAffinity, SourceSelection};
-use gmark_workbench::{CommandDispatchResult, DocumentCommand, OverlayMenuEntry};
+use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, OverlayMenuEntry};
 use gpui::{App, ClipboardItem, Context, SharedString, Window};
 
 use crate::blocks::{Block, EditingCommandId};

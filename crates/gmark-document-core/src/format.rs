@@ -2,6 +2,7 @@
 
 //! 开放文档格式标识、能力模型与可扩展格式注册表。
 
+use std::borrow::{Borrow, Cow};
 use std::fmt;
 use std::path::Path;
 
@@ -9,43 +10,52 @@ use thiserror::Error;
 
 use crate::{DocumentFormat, DocumentViewId, ViewDescriptor};
 
-/// 开放的文档格式标识；以静态字符串表示，支持内置格式与未来插件自定义格式并序列化为字符串。
+/// 开放的文档格式标识；内置格式零分配借用静态字符串，未来动态外部插件可携带自有字符串。
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(transparent)]
-pub struct FormatId(pub &'static str);
+pub struct FormatId(pub Cow<'static, str>);
 
 impl FormatId {
-    pub const PLAIN_TEXT: Self = Self("plain_text");
-    pub const MARKDOWN: Self = Self("markdown");
-    pub const JSON: Self = Self("json");
-    pub const JSON_LINES: Self = Self("json_lines");
-    pub const CSV: Self = Self("csv");
-    pub const TSV: Self = Self("tsv");
-    pub const SVG: Self = Self("svg");
-    pub const IMAGE: Self = Self("image");
-    pub const OPEN_FAILURE: Self = Self("open_failure");
+    pub const PLAIN_TEXT: Self = Self::new("plain_text");
+    pub const MARKDOWN: Self = Self::new("markdown");
+    pub const JSON: Self = Self::new("json");
+    pub const JSON_LINES: Self = Self::new("json_lines");
+    pub const CSV: Self = Self::new("csv");
+    pub const TSV: Self = Self::new("tsv");
+    pub const SVG: Self = Self::new("svg");
+    pub const IMAGE: Self = Self::new("image");
+    pub const OPEN_FAILURE: Self = Self::new("open_failure");
+    pub const SETTINGS: Self = Self::new("settings");
 
-    /// 构造开放格式标识；调用方应使用稳定小写蛇形命名以便跨会话持久化。
+    /// 构造内置零分配格式标识；调用方应使用稳定小写蛇形命名以便跨会话持久化。
     pub const fn new(id: &'static str) -> Self {
-        Self(id)
+        Self(Cow::Borrowed(id))
     }
 
-    /// 返回底层稳定字符串标识。
-    pub const fn as_str(self) -> &'static str {
-        self.0
+    /// 构造由动态外部插件持有的开放格式标识。
+    #[must_use]
+    pub fn from_owned(id: String) -> Self {
+        Self(Cow::Owned(id))
     }
 
-    /// 桥接回既有 `DocumentFormat`；非文本媒体、失败占位与未来扩展格式返回 `None`。
-    pub const fn to_legacy_document_format(self) -> Option<DocumentFormat> {
-        match self.0.as_bytes() {
-            b"plain_text" => Some(DocumentFormat::PlainText),
-            b"markdown" => Some(DocumentFormat::Markdown),
-            b"json" => Some(DocumentFormat::Json),
-            b"json_lines" => Some(DocumentFormat::JsonLines),
-            b"csv" => Some(DocumentFormat::Delimited { delimiter: b',' }),
-            b"tsv" => Some(DocumentFormat::Delimited { delimiter: b'\t' }),
+    /// 返回底层稳定字符串标识切片。
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+
+    /// 桥接回既有 `DocumentFormat`；非文本媒体、失败占位、设置工具与未来扩展格式返回 `None`。
+    #[must_use]
+    pub fn to_legacy_document_format(&self) -> Option<DocumentFormat> {
+        match self.as_str() {
+            "plain_text" => Some(DocumentFormat::PlainText),
+            "markdown" => Some(DocumentFormat::Markdown),
+            "json" => Some(DocumentFormat::Json),
+            "json_lines" => Some(DocumentFormat::JsonLines),
+            "csv" => Some(DocumentFormat::Delimited { delimiter: b',' }),
+            "tsv" => Some(DocumentFormat::Delimited { delimiter: b'\t' }),
             _ => None,
         }
     }
@@ -53,19 +63,37 @@ impl FormatId {
 
 impl fmt::Display for FormatId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
+        f.write_str(self.as_str())
     }
 }
 
 impl AsRef<str> for FormatId {
     fn as_ref(&self) -> &str {
-        self.0
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for FormatId {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 
 impl From<&DocumentFormat> for FormatId {
     fn from(value: &DocumentFormat) -> Self {
         value.format_id()
+    }
+}
+
+impl From<&'static str> for FormatId {
+    fn from(value: &'static str) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<String> for FormatId {
+    fn from(value: String) -> Self {
+        Self::from_owned(value)
     }
 }
 
@@ -156,7 +184,7 @@ impl DocumentCapabilities {
         }
     }
 
-    /// 结构化文本预设：保留源码编辑与跳转，并开放源码/派生结构视图切换。
+    /// 结构化文本预设：保留源码编辑、跳转与选区导出，并开放四模式视图切换。
     pub const fn structured() -> Self {
         Self {
             editable: true,
@@ -177,12 +205,15 @@ impl DocumentCapabilities {
 }
 
 /// 单个已注册文档格式的完整元数据契约。
+///
+/// `label` 与 `extensions` 统一采用 `Cow<'static, ...>`，既保持内置格式零分配，
+/// 又支持未来动态外部插件在运行时注册自定义格式。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormatDescriptor {
     pub id: FormatId,
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     /// 全小写且不含前导点号的扩展名集合。
-    pub extensions: &'static [&'static str],
+    pub extensions: Cow<'static, [Cow<'static, str>]>,
     /// 同扩展名冲突时的解析优先级，数值高者优先。
     pub priority: i32,
     pub storage_class: StorageClass,
@@ -199,7 +230,7 @@ pub enum FormatRegistryError {
     #[error("format id must not be empty")]
     EmptyId,
     #[error("duplicate format id: {0}")]
-    DuplicateId(&'static str),
+    DuplicateId(Cow<'static, str>),
 }
 
 /// 开放文档格式注册表；按格式标识索引并按扩展名优先级解析路径。
@@ -231,17 +262,18 @@ impl FormatRegistry {
             .iter()
             .any(|existing| existing.id == descriptor.id)
         {
-            return Err(FormatRegistryError::DuplicateId(descriptor.id.as_str()));
+            return Err(FormatRegistryError::DuplicateId(descriptor.id.0));
         }
         self.descriptors.push(descriptor);
         Ok(())
     }
 
-    /// 按精确 `FormatId` 查询已注册格式描述。
-    pub fn get(&self, id: FormatId) -> Option<&FormatDescriptor> {
+    /// 按精确 `FormatId`（或字符串切片）查询已注册格式描述。
+    pub fn get(&self, id: impl AsRef<str>) -> Option<&FormatDescriptor> {
+        let needle = id.as_ref();
         self.descriptors
             .iter()
-            .find(|descriptor| descriptor.id == id)
+            .find(|descriptor| descriptor.id.as_str() == needle)
     }
 
     /// 按扩展名忽略大小写与单个可选前导点号解析格式；多匹配时高 `priority` 胜出，同级保持先注册者。
@@ -256,7 +288,7 @@ impl FormatRegistry {
             let matched = descriptor
                 .extensions
                 .iter()
-                .any(|candidate| candidate.eq_ignore_ascii_case(normalized));
+                .any(|candidate| candidate.as_ref().eq_ignore_ascii_case(normalized));
             if matched && best.is_none_or(|current| descriptor.priority > current.priority) {
                 best = Some(descriptor);
             }
@@ -276,6 +308,22 @@ impl FormatRegistry {
     }
 }
 
+const MD_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("md"), Cow::Borrowed("markdown")];
+const JSON_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("json")];
+const JSONL_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("jsonl"), Cow::Borrowed("ndjson")];
+const CSV_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("csv")];
+const TSV_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("tsv"), Cow::Borrowed("tab")];
+const SVG_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("svg")];
+const IMAGE_EXTS: &[Cow<'static, str>] = &[
+    Cow::Borrowed("png"),
+    Cow::Borrowed("jpg"),
+    Cow::Borrowed("jpeg"),
+    Cow::Borrowed("gif"),
+    Cow::Borrowed("webp"),
+    Cow::Borrowed("bmp"),
+];
+const TXT_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("txt")];
+
 /// 构造 GMark 内置格式描述集合；专业格式统一使用高优先级，纯文本使用低优先级便于扩展覆写。
 fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
     const BUILTIN_PRIORITY: i32 = 100;
@@ -284,8 +332,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
     vec![
         FormatDescriptor {
             id: FormatId::MARKDOWN,
-            label: "Markdown",
-            extensions: &["md", "markdown"],
+            label: Cow::Borrowed("Markdown"),
+            extensions: Cow::Borrowed(MD_EXTS),
             priority: BUILTIN_PRIORITY,
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
@@ -296,8 +344,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
         },
         FormatDescriptor {
             id: FormatId::JSON,
-            label: "JSON",
-            extensions: &["json"],
+            label: Cow::Borrowed("JSON"),
+            extensions: Cow::Borrowed(JSON_EXTS),
             priority: BUILTIN_PRIORITY,
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
@@ -308,8 +356,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
         },
         FormatDescriptor {
             id: FormatId::JSON_LINES,
-            label: "JSON Lines",
-            extensions: &["jsonl", "ndjson"],
+            label: Cow::Borrowed("JSON Lines"),
+            extensions: Cow::Borrowed(JSONL_EXTS),
             priority: BUILTIN_PRIORITY,
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
@@ -320,8 +368,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
         },
         FormatDescriptor {
             id: FormatId::CSV,
-            label: "CSV",
-            extensions: &["csv"],
+            label: Cow::Borrowed("CSV"),
+            extensions: Cow::Borrowed(CSV_EXTS),
             priority: BUILTIN_PRIORITY,
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
@@ -334,8 +382,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
         },
         FormatDescriptor {
             id: FormatId::TSV,
-            label: "TSV",
-            extensions: &["tsv", "tab"],
+            label: Cow::Borrowed("TSV"),
+            extensions: Cow::Borrowed(TSV_EXTS),
             priority: BUILTIN_PRIORITY,
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
@@ -348,8 +396,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
         },
         FormatDescriptor {
             id: FormatId::SVG,
-            label: "SVG",
-            extensions: &["svg"],
+            label: Cow::Borrowed("SVG"),
+            extensions: Cow::Borrowed(SVG_EXTS),
             priority: BUILTIN_PRIORITY,
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
@@ -363,8 +411,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
         },
         FormatDescriptor {
             id: FormatId::IMAGE,
-            label: "Image",
-            extensions: &["png", "jpg", "jpeg", "gif", "webp", "bmp"],
+            label: Cow::Borrowed("Image"),
+            extensions: Cow::Borrowed(IMAGE_EXTS),
             priority: BUILTIN_PRIORITY,
             storage_class: StorageClass::BinaryReadOnly,
             supports_paged_fallback: false,
@@ -375,8 +423,8 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
         },
         FormatDescriptor {
             id: FormatId::PLAIN_TEXT,
-            label: "Plain Text",
-            extensions: &["txt"],
+            label: Cow::Borrowed("Plain Text"),
+            extensions: Cow::Borrowed(TXT_EXTS),
             priority: FALLBACK_TEXT_PRIORITY,
             storage_class: StorageClass::SourceBacked,
             supports_paged_fallback: true,
