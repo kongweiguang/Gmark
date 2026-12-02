@@ -24,24 +24,28 @@ default = [
 ]
 code-highlight-core = [
     "gmark-infrastructure/code-highlight-core",
+    "gmark-plugin-source/code-highlight-core",
     "gmark-source-tools/code-highlight-core",
     "gmark-ui/code-highlight-core",
 ]
 code-highlight-official = [
     "code-highlight-core",
     "gmark-infrastructure/code-highlight-official",
+    "gmark-plugin-source/code-highlight-official",
     "gmark-source-tools/code-highlight-official",
     "gmark-ui/code-highlight-official",
 ]
 code-highlight-config = [
     "code-highlight-core",
     "gmark-infrastructure/code-highlight-config",
+    "gmark-plugin-source/code-highlight-config",
     "gmark-source-tools/code-highlight-config",
     "gmark-ui/code-highlight-config",
 ]
 code-highlight-extra = [
     "code-highlight-core",
     "gmark-infrastructure/code-highlight-extra",
+    "gmark-plugin-source/code-highlight-extra",
     "gmark-source-tools/code-highlight-extra",
     "gmark-ui/code-highlight-extra",
 ]
@@ -67,6 +71,7 @@ gmark-markdown = { path = "../gmark-markdown", default-features = false }
 gmark-math-edit = { path = "../gmark-math-edit" }
 gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
+gmark-plugin-source = { path = "../gmark-plugin-source", default-features = false }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }
 gpui = { workspace = true }

@@ -139,6 +139,7 @@ pub struct SharedMarkdownDocument {
     pub(super) handle: DocumentHandle,
     pub(super) lease: Option<DocumentLease>,
     pub(super) view_id: DocumentViewInstanceId,
+    pub(super) owns_view_registration: bool,
     pub(super) registered: Arc<AtomicBool>,
     pub(super) recovery: Arc<MarkdownRecoveryCheckpointState>,
 }
@@ -150,6 +151,7 @@ impl Clone for SharedMarkdownDocument {
             handle: self.handle.clone(),
             lease: None,
             view_id: self.view_id,
+            owns_view_registration: false,
             registered: Arc::clone(&self.registered),
             recovery: Arc::clone(&self.recovery),
         }
@@ -174,9 +176,15 @@ impl SharedMarkdownDocument {
             handle,
             lease: Some(lease),
             view_id,
+            owns_view_registration: true,
             registered: Arc::new(AtomicBool::new(true)),
             recovery,
         })
+    }
+
+    /// 将唯一持有的 `DocumentLease` 移交给内嵌 `SourceSurfaceView`，保持共享文档零双租约。
+    pub(super) fn take_lease(&mut self) -> Option<DocumentLease> {
+        self.lease.take()
     }
 
     /// 新建空白或指定初始文本的未命名常驻 Markdown 文档。
@@ -447,13 +455,13 @@ impl SharedMarkdownDocument {
 
 impl Drop for SharedMarkdownDocument {
     fn drop(&mut self) {
-        let Some(lease) = self.lease.take() else {
-            return;
-        };
-        if let Ok(mut controller) = self.handle.lock() {
-            controller.close_view(self.view_id);
+        let lease = self.lease.take();
+        if self.owns_view_registration {
+            if let Ok(mut controller) = self.handle.lock() {
+                controller.close_view(self.view_id);
+            }
+            self.registered.store(false, Ordering::Release);
         }
-        self.registered.store(false, Ordering::Release);
         drop(lease);
     }
 }

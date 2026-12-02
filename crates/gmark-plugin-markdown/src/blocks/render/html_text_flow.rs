@@ -11,7 +11,10 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
+use super::rich_selection::HtmlFlowHitSegment;
+use super::selectable_elements::compute_flow_selection_quads;
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +43,9 @@ pub(super) struct HtmlTextFlowElement {
     line_height: f32,
     link_ranges: Vec<Range<usize>>,
     link_listener: Option<LinkListener>,
+    text_offset: usize,
+    selection: Option<Range<usize>>,
+    segments_sink: Option<Arc<Mutex<Vec<HtmlFlowHitSegment>>>>,
 }
 
 impl HtmlTextFlowElement {
@@ -60,7 +66,22 @@ impl HtmlTextFlowElement {
             line_height: line_height.clamp(1.0, 2.0),
             link_ranges: Vec::new(),
             link_listener: None,
+            text_offset: 0,
+            selection: None,
+            segments_sink: None,
         }
+    }
+
+    pub(super) fn with_selection_tracking(
+        mut self,
+        text_offset: usize,
+        selection: Option<Range<usize>>,
+        segments_sink: Arc<Mutex<Vec<HtmlFlowHitSegment>>>,
+    ) -> Self {
+        self.text_offset = text_offset;
+        self.selection = selection;
+        self.segments_sink = Some(segments_sink);
+        self
     }
 
     pub(super) fn with_link_listener(
@@ -82,6 +103,7 @@ pub(super) struct PrepaintState {
     lines: Vec<WrappedLine>,
     line_height: Pixels,
     bounds: Bounds<Pixels>,
+    selection_quads: Vec<PaintQuad>,
     hitbox: Hitbox,
 }
 
@@ -188,15 +210,36 @@ impl Element for HtmlTextFlowElement {
         bounds: Bounds<Pixels>,
         request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Self::PrepaintState {
         let line_height = px(self.font_size * self.line_height);
         let lines = request_layout.lines.borrow_mut().take().unwrap_or_default();
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let text_end = self.text_offset.saturating_add(self.text.len());
+        if let Some(sink) = self.segments_sink.as_ref()
+            && let Ok(mut guard) = sink.lock()
+        {
+            guard.push(HtmlFlowHitSegment {
+                text_range: self.text_offset..text_end,
+                bounds,
+                lines: lines.clone(),
+                line_height,
+            });
+        }
+        let selection_quads = compute_flow_selection_quads(
+            self.text.as_ref(),
+            self.text_offset,
+            self.selection.as_ref(),
+            &lines,
+            bounds,
+            line_height,
+            cx,
+        );
         PrepaintState {
             lines,
             line_height,
             bounds,
+            selection_quads,
             hitbox,
         }
     }
@@ -211,6 +254,9 @@ impl Element for HtmlTextFlowElement {
         window: &mut Window,
         _cx: &mut App,
     ) {
+        for quad in prepaint.selection_quads.drain(..) {
+            window.paint_quad(quad);
+        }
         let mut y_offset = Pixels::default();
         for line in &prepaint.lines {
             line.paint(

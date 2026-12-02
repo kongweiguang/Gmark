@@ -90,6 +90,12 @@ impl Block {
         cx.notify();
     }
 
+    /// 返回当前块是否正在运行可编辑光标闪烁定时器（只读 Preview 模式下必须恒为 `false`）。
+    #[must_use]
+    pub fn has_cursor_blink_task(&self) -> bool {
+        self.cursor_blink_task.is_some()
+    }
+
     /// Standard two-phase caret blink: visible for 500ms, hidden for 500ms.
     pub fn cursor_opacity(&self) -> f32 {
         cursor_opacity_for_elapsed(self.cursor_blink_epoch.elapsed())
@@ -235,46 +241,145 @@ impl Block {
             .unwrap_or(expanded)
     }
 
+    /// 当前块是否以渲染态 HTML 文本流承担只读选区与复制（`HtmlBlock` 非编辑态且存在可视化流文本）。
+    #[must_use]
+    pub fn uses_rendered_html_selection(&self) -> bool {
+        self.kind() == BlockKind::HtmlBlock
+            && self.last_layout.is_none()
+            && !self.html_rendered_text.is_empty()
+    }
+
+    /// 返回参与鼠标选词/拖拽与只读展示的稳定 clean 文本。
+    #[must_use]
+    pub fn selectable_clean_text(&self) -> &str {
+        if self.uses_rendered_html_selection() {
+            &self.html_rendered_text
+        } else {
+            self.render_cache.visible_text()
+        }
+    }
+
+    /// 返回参与选区复制与字符统计的展示文本。
+    #[must_use]
+    pub fn selectable_display_text(&self) -> &str {
+        if self.uses_rendered_html_selection() {
+            &self.html_rendered_text
+        } else {
+            self.display_text()
+        }
+    }
+
+    /// 返回当前生效的展示坐标系选区（优先跨块投影，其次块内选区）。
+    #[must_use]
+    pub fn active_visual_selection_range(&self) -> Option<Range<usize>> {
+        self.editor_selection_range
+            .clone()
+            .filter(|range| !range.is_empty())
+            .or_else(|| (!self.selected_range.is_empty()).then(|| self.selected_range.clone()))
+    }
+
+    /// 返回当前生效的 clean 文本坐标系选区，供混合行内渲染路径高亮匹配。
+    #[must_use]
+    pub fn active_clean_selection_range(&self) -> Option<Range<usize>> {
+        if let Some(range) = self
+            .editor_selection_range
+            .as_ref()
+            .filter(|range| !range.is_empty())
+        {
+            return Some(self.current_to_clean_range(range.clone()));
+        }
+        (!self.selected_range.is_empty()).then(|| self.selection_clean_range())
+    }
+
+    /// 返回块级可见渲染边界，依次回退普通文本、混合行内、HTML/Frontmatter/Math 与 Mermaid 边界。
+    #[must_use]
+    pub fn visual_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.last_bounds
+            .or_else(|| self.mixed_inline_bounds.lock().ok().and_then(|g| *g))
+            .or_else(|| self.visual_fallback_bounds.lock().ok().and_then(|g| *g))
+            .or_else(|| self.mermaid_workbench_bounds.lock().ok().and_then(|g| *g))
+    }
+
     /// Hit-tests the virtual text actually laid out, then removes any staged IME splice before returning.
     pub fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
-        let layout_text = self.display_text_with_ime();
-        if layout_text.is_empty() {
-            return 0;
+        if let (Some(bounds), Some(lines)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
+        {
+            let layout_text = self.display_text_with_ime();
+            if layout_text.is_empty() {
+                return 0;
+            }
+            if position.y < bounds.top() {
+                return 0;
+            }
+            if position.y > bounds.bottom() {
+                return self.display_text().len();
+            }
+
+            let ranges = super::element::hard_line_ranges(layout_text.as_ref());
+            let relative_y = position.y - bounds.top();
+            let Some((line_idx, y_in_line)) =
+                super::element::wrapped_line_for_y(lines, self.last_line_height, relative_y)
+            else {
+                return 0;
+            };
+            let layout = &lines[line_idx];
+            let origin_x = super::element::aligned_line_left(layout, *bounds, self.text_align());
+
+            let offset_in_line = match layout.closest_index_for_position(
+                point(position.x - origin_x, y_in_line),
+                self.last_line_height,
+            ) {
+                Ok(idx) | Err(idx) => idx,
+            };
+            return ranges
+                .get(line_idx)
+                .map(|range| range.start.saturating_add(offset_in_line))
+                .map(|offset| self.pointer_layout_offset_to_baseline(offset))
+                .unwrap_or_else(|| self.display_text().len());
         }
 
-        let (Some(bounds), Some(lines)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
-        else {
-            return 0;
-        };
+        if let Ok(segments) = self.mixed_inline_segment_bounds.lock()
+            && !segments.is_empty()
+            && let Some(clean_offset) =
+                crate::blocks::render::rich_selection::mixed_inline_index_for_position(
+                    self.render_cache.visible_text(),
+                    &segments,
+                    position,
+                )
+        {
+            return self.clean_to_current_range(clean_offset..clean_offset).start;
+        }
 
-        if position.y < bounds.top() {
+        if let Ok(segments) = self.html_flow_segments.lock()
+            && !segments.is_empty()
+            && let Some(offset) =
+                crate::blocks::render::rich_selection::html_flow_index_for_position(
+                    self.selectable_display_text(),
+                    &segments,
+                    position,
+                )
+        {
+            return offset;
+        }
+
+        let fallback_text = self.selectable_display_text();
+        if fallback_text.is_empty() {
             return 0;
         }
-        if position.y > bounds.bottom() {
-            return self.display_text().len();
+        if let Some(bounds) = self.visual_bounds() {
+            if position.y < bounds.top() {
+                return 0;
+            }
+            if position.y > bounds.bottom() {
+                return fallback_text.len();
+            }
+            return if position.x >= bounds.center().x {
+                fallback_text.len()
+            } else {
+                0
+            };
         }
-
-        let ranges = super::element::hard_line_ranges(layout_text.as_ref());
-        let relative_y = position.y - bounds.top();
-        let Some((line_idx, y_in_line)) =
-            super::element::wrapped_line_for_y(lines, self.last_line_height, relative_y)
-        else {
-            return 0;
-        };
-        let layout = &lines[line_idx];
-        let origin_x = super::element::aligned_line_left(layout, *bounds, self.text_align());
-
-        let offset_in_line = match layout.closest_index_for_position(
-            point(position.x - origin_x, y_in_line),
-            self.last_line_height,
-        ) {
-            Ok(idx) | Err(idx) => idx,
-        };
-        ranges
-            .get(line_idx)
-            .map(|range| range.start.saturating_add(offset_in_line))
-            .map(|offset| self.pointer_layout_offset_to_baseline(offset))
-            .unwrap_or_else(|| self.display_text().len())
+        0
     }
 
     pub fn active_range_or_cursor_bounds(&self) -> Option<Bounds<Pixels>> {

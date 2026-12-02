@@ -293,10 +293,20 @@ impl Block {
                     self.last_layout = None;
                     self.last_bounds = None;
                 }
+                let selected = !focused && self.active_visual_selection_range().is_some();
                 let child = if focused {
                     BlockTextElement::new(cx.entity(), is_placeholder).into_any_element()
                 } else {
-                    self.render_math_content(theme, cx)
+                    div()
+                        .relative()
+                        .w_full()
+                        .rounded(px(6.0))
+                        .when(selected, |this| this.bg(c.workbench.selection))
+                        .child(super::selectable_elements::bounds_probe_canvas(
+                            std::sync::Arc::clone(&self.visual_fallback_bounds),
+                        ))
+                        .child(self.render_math_content(theme, cx))
+                        .into_any_element()
                 };
                 focused_base.w_full().child(child).into_any_element()
             }
@@ -309,23 +319,26 @@ impl Block {
                 cx,
             ),
             BlockKind::RawMarkdown if rendered_frontmatter => {
-                let body = yaml_frontmatter_body(self.display_text()).unwrap_or_default();
-                let lines = body
-                    .split('\n')
-                    .map(|line| {
-                        div().w_full().child(SharedString::from(if line.is_empty() {
-                            " ".to_owned()
-                        } else {
-                            line.to_owned()
-                        }))
-                    })
-                    .collect::<Vec<_>>();
+                self.last_layout = None;
+                self.last_bounds = None;
+                let (body_offset, body) =
+                    super::rich_selection::frontmatter_body_byte_span(self.display_text())
+                        .unwrap_or((0, yaml_frontmatter_body(self.display_text()).unwrap_or_default()));
                 let content = div()
                     .debug_selector(|| "yaml-frontmatter-rendered-body".to_owned())
                     .w_full()
-                    .flex()
-                    .flex_col()
-                    .children(lines);
+                    .child(super::selectable_elements::SelectablePlainTextElement::new(
+                        super::selectable_elements::SelectablePlainTextSpec {
+                            text: SharedString::from(body.to_owned()),
+                            text_offset: body_offset,
+                            color: c.text_placeholder,
+                            font_size: t.code_size,
+                            line_height_multiplier: t.text_line_height,
+                            selection: self.active_visual_selection_range(),
+                            segments_sink: std::sync::Arc::clone(&self.html_flow_segments),
+                            bounds_sink: std::sync::Arc::clone(&self.visual_fallback_bounds),
+                        },
+                    ));
                 let separator = div()
                     .debug_selector(|| "yaml-frontmatter-separator".to_owned())
                     .w_full()

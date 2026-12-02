@@ -180,8 +180,9 @@ impl MarkdownView {
             self.live_selection_chars = None;
             self.pending_rendered_scroll_target = None;
         }
-        self.source_scroll_handle
-            .scroll_to_item(clamped_line, gpui::ScrollStrategy::Center);
+        self.source_surface.update(cx, |source, cx| {
+            source.navigate_to_line_and_column(clamped_line, 0, cx);
+        });
         self.request_typewriter_scroll();
         self.bump_accessibility_revision();
         cx.notify();
@@ -330,8 +331,7 @@ impl MarkdownView {
         self.last_observed_revision = revision.0;
         let selection = SourceSelection::collapsed(caret as u64, SourceAffinity::After);
         let _ = self.document.set_selection(selection);
-        self.source_line_views.clear();
-        self.source_line_subscriptions.clear();
+        self.sync_source_surface_from_shared(cx);
         self.rebuild_projection_from_document(cx);
         self.recompute_find_highlights(cx);
         self.schedule_recovery_persist(cx);
@@ -359,13 +359,18 @@ impl MarkdownView {
                 return Some(selected);
             }
         }
+        if self.view_mode == super::MarkdownViewMode::Source
+            && let Some(selected) = self.source_surface.read(cx).selected_text_snapshot(cx)
+        {
+            return Some(selected);
+        }
         if let Some(active_id) = self.active_block_id
             && let Some(block) = self.tree.block_entity_by_id(active_id)
         {
             let blk = block.read(cx);
             let range = blk.selected_range.clone();
             if !range.is_empty() {
-                let text = blk.display_text();
+                let text = blk.selectable_display_text();
                 let start = range.start.min(text.len());
                 let end = range.end.min(text.len()).max(start);
                 if text.is_char_boundary(start) && text.is_char_boundary(end) && end > start {
@@ -425,7 +430,7 @@ impl MarkdownView {
             .skip(start_idx)
             .take(end_idx - start_idx + 1)
         {
-            let text = item.entity.read(cx).display_text().to_owned();
+            let text = item.entity.read(cx).selectable_clean_text().to_owned();
             let slice = if idx == start_idx && idx == end_idx {
                 safe_utf8_slice(&text, start_off, end_off)
             } else if idx == start_idx {

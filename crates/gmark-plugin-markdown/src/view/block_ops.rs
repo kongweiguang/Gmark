@@ -339,6 +339,7 @@ impl MarkdownView {
         let Some(selection) = self.cross_block_selection.take() else {
             return;
         };
+        self.sync_cross_block_selection_projection(cx);
         let visible = self.visible_blocks_after_folds(cx);
         let Some(anchor_idx) = visible
             .iter()

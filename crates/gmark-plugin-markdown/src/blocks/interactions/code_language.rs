@@ -1,5 +1,9 @@
 // @author kongweiguang
 
+use gmark_ui::text_editing::{
+    MultiClickDragState, SelectionGranularity, extend_unit_selection, word_range_at,
+};
+
 use super::*;
 
 impl Block {
@@ -209,6 +213,7 @@ impl Block {
         }
     }
 
+    /// 代码块语言输入框鼠标按下：支持 Shift 扩选、双击按词选中与三击全选（RC4）。
     pub fn on_code_language_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -220,8 +225,31 @@ impl Block {
         self.code_language_focus_handle.focus(window, cx);
         let offset = self.code_language_index_for_mouse_position(event.position);
         if event.modifiers.shift {
+            self.code_language_drag_state = None;
             self.select_code_language_to(offset, cx);
+        } else if event.click_count >= 3 {
+            let len = self.code_language_text().len();
+            self.code_language_drag_state = Some(MultiClickDragState {
+                anchor_unit: 0..len,
+                granularity: SelectionGranularity::Line,
+            });
+            self.move_code_language_to(0, cx);
+            if len > 0 {
+                self.select_code_language_to(len, cx);
+            }
+        } else if event.click_count == 2 {
+            let text = self.code_language_text();
+            let word = word_range_at(text, offset);
+            self.code_language_drag_state = Some(MultiClickDragState {
+                anchor_unit: word.clone(),
+                granularity: SelectionGranularity::Word,
+            });
+            self.move_code_language_to(word.start, cx);
+            if word.end > word.start {
+                self.select_code_language_to(word.end, cx);
+            }
         } else {
+            self.code_language_drag_state = None;
             self.move_code_language_to(offset, cx);
         }
     }
@@ -234,6 +262,7 @@ impl Block {
     ) {
         cx.stop_propagation();
         self.code_language_is_selecting = false;
+        self.code_language_drag_state = None;
     }
 
     pub fn on_code_language_mouse_up_out(
@@ -244,8 +273,9 @@ impl Block {
     ) {
         // GPUI dispatches mouse_up_out during capture; do not stop propagation
         // here, or controls under the pointer cannot synthesize on_click.
-        if self.code_language_is_selecting {
+        if self.code_language_is_selecting || self.code_language_drag_state.is_some() {
             self.code_language_is_selecting = false;
+            self.code_language_drag_state = None;
             cx.notify();
         }
     }
@@ -261,14 +291,28 @@ impl Block {
             // the selection while the platform still reports an active drag.
             if !event.dragging() {
                 self.code_language_is_selecting = false;
+                self.code_language_drag_state = None;
                 cx.notify();
                 return;
             }
             cx.stop_propagation();
-            self.select_code_language_to(
-                self.code_language_index_for_mouse_position(event.position),
-                cx,
-            );
+            let offset = self.code_language_index_for_mouse_position(event.position);
+            if let Some(drag) = self.code_language_drag_state.clone() {
+                let text = self.code_language_text();
+                let (range, reversed) =
+                    extend_unit_selection(text, drag.anchor_unit, offset, drag.granularity);
+                if reversed {
+                    self.move_code_language_to(range.end, cx);
+                    self.select_code_language_to(range.start, cx);
+                } else {
+                    self.move_code_language_to(range.start, cx);
+                    if range.end > range.start {
+                        self.select_code_language_to(range.end, cx);
+                    }
+                }
+            } else {
+                self.select_code_language_to(offset, cx);
+            }
         }
     }
 }

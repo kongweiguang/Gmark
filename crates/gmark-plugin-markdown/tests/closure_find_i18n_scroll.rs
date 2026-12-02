@@ -9,8 +9,7 @@ use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewMode, MixedInlineFindHighlight, SharedMarkdownViewState, SharedRenderAssetManager,
-    TableAxisKind, build_table_axis_context_menu_request_with_strings,
-    compute_source_horizontal_metrics, estimate_source_line_width_px, inline_range_find_highlight,
+    TableAxisKind, build_table_axis_context_menu_request_with_strings, inline_range_find_highlight,
     markdown_strings_for_locale, split_inline_text_for_find_matches,
 };
 use gmark_ui::i18n::I18nManager;
@@ -181,22 +180,58 @@ fn mixed_inline_paragraph_find_active_match_highlights_in_live_view(cx: &mut Tes
     });
 }
 
-/// 源码长行横向滚动几何计算：长行触发滚动条且滑块/偏移合法，短行无需滚动条。
-#[test]
-fn source_horizontal_scroll_metrics_detect_overflow_and_clamp() {
-    let short_width = estimate_source_line_width_px("# Title");
-    let short_metrics = compute_source_horizontal_metrics(short_width, 500.0, 0.0);
-    assert!(!short_metrics.needs_scrollbar());
-    assert_eq!(short_metrics.max_scroll, 0.0);
-
+/// 统一 `SourceSurfaceView` 在长行下支持横向滚动偏移与非负钳制。
+#[gpui::test]
+fn source_horizontal_scroll_clamps_on_shared_source_surface(cx: &mut TestAppContext) {
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("long-line.md");
     let long_line = "这是一段非常长的 Markdown 源码段落，包含中英文混排、数学公式与链接，用来验证分屏或窄窗口下必须提供可用横向滚动条。".repeat(3);
-    let long_width = estimate_source_line_width_px(&long_line);
-    let long_metrics = compute_source_horizontal_metrics(long_width, 420.0, 99999.0);
-    assert!(long_metrics.needs_scrollbar());
-    assert!(long_metrics.max_scroll > 500.0);
-    assert!((long_metrics.scroll_x - long_metrics.max_scroll).abs() < 0.01);
-    assert!(long_metrics.thumb_ratio >= 0.08 && long_metrics.thumb_ratio < 1.0);
-    assert!(long_metrics.thumb_offset_ratio + long_metrics.thumb_ratio <= 1.001);
+    std::fs::write(&path, format!("# Title\n\n{long_line}\n")).expect("write");
+
+    let (workbench, vcx) = build_workbench("zh-CN", MarkdownOpenOptions::default(), cx);
+    let md_view = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_document(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                None,
+                window,
+                cx,
+            )
+            .expect("open");
+            wb.focused_item()
+                .expect("focused")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("md view")
+        })
+    });
+
+    vcx.update(|window, cx| {
+        md_view.update(cx, |view, cx| {
+            view.set_view_mode(MarkdownViewMode::Source, cx);
+            view.set_source_horizontal_scroll_px(-40.0, cx);
+        });
+        let _ = window.draw(cx);
+    });
+    vcx.read(|cx| {
+        assert_eq!(md_view.read(cx).source_horizontal_scroll_px(cx), 0.0);
+        assert!(
+            md_view.read(cx).source_surface().read(cx).max_content_width_px() > 500.0,
+            "shared SourceSurfaceView must measure long line width"
+        );
+    });
+    vcx.update(|_, cx| {
+        md_view.update(cx, |view, cx| {
+            view.set_source_horizontal_scroll_px(180.0, cx);
+        });
+    });
+    vcx.read(|cx| {
+        assert!((md_view.read(cx).source_horizontal_scroll_px(cx) - 180.0).abs() < 1.0);
+    });
 }
 
 /// 双窗格共享同一 Markdown 文档时，右侧状态栏贡献不得重复输出英文 `Shared (2)`。
@@ -349,7 +384,7 @@ fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut Te
         })
     });
 
-    // 先在 Source 模式绘制一帧，使 width_probe 捕获宽屏宽度，再切入 Split（半宽）并绘制两帧验证重绘刷新。
+    // 先在 Source 模式绘制一帧，再切入 Split（经 SplitViewHost 渲染）验证统一源码核测量与比例同步。
     vcx.update(|window, cx| {
         md_view.update(cx, |view, cx| {
             view.set_view_mode(MarkdownViewMode::Source, cx);
@@ -357,11 +392,12 @@ fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut Te
         let _ = window.draw(cx);
     });
     vcx.run_until_parked();
-    let source_w = vcx.read(|cx| md_view.read(cx).source_viewport_width_px());
+    let source_max_w = vcx.read(|cx| md_view.read(cx).source_surface().read(cx).max_content_width_px());
 
     vcx.update(|window, cx| {
         md_view.update(cx, |view, cx| {
             view.set_view_mode(MarkdownViewMode::Split, cx);
+            view.set_split_ratio(0.42, cx);
         });
         let _ = window.draw(cx);
     });
@@ -369,17 +405,17 @@ fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut Te
     vcx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    let split_w = vcx.read(|cx| md_view.read(cx).source_viewport_width_px());
-    assert!(
-        source_w > 0.0 && split_w > 0.0 && split_w < source_w,
-        "Split width probe must shrink viewport width: source={source_w} split={split_w}"
-    );
-    let long_w = estimate_source_line_width_px(&"abcdefghij".repeat(12));
-    let split_metrics = compute_source_horizontal_metrics(long_w, split_w, 0.0);
-    assert!(
-        split_metrics.needs_scrollbar(),
-        "Split mode should show horizontal scrollbar for long source line (long_w={long_w}, split_w={split_w})"
-    );
+    vcx.read(|cx| {
+        let view = md_view.read(cx);
+        assert!(
+            source_max_w > 400.0,
+            "SourceSurfaceView must measure long line width, got {source_max_w}"
+        );
+        assert!(
+            (view.split_host().read(cx).ratio() - 0.42).abs() < 0.001,
+            "SplitViewHost ratio must track MarkdownView::set_split_ratio"
+        );
+    });
 
     // 验证中文模式下非法正则表达式错误文案走本地化前缀而非英文 "Invalid regex"。
     vcx.update(|window, cx| {

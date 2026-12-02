@@ -235,11 +235,27 @@ impl Block {
     }
 
     pub fn on_copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.display_text()[self.selected_range.clone()].to_string(),
-            ));
+        // 跨块选区存在时交由上层 MarkdownView 统一复制完整跨块内容（GPUI on_action 需显式 propagate）。
+        if self.editor_selection_range.is_some() {
+            cx.propagate();
+            return;
         }
+        if !self.selected_range.is_empty() {
+            let text = self.selectable_display_text();
+            let lo = super::super::render::rich_selection::clamp_utf8_boundary(
+                text,
+                self.selected_range.start.min(self.selected_range.end),
+            );
+            let hi = super::super::render::rich_selection::clamp_utf8_boundary(
+                text,
+                self.selected_range.start.max(self.selected_range.end),
+            );
+            if hi > lo {
+                cx.write_to_clipboard(ClipboardItem::new_string(text[lo..hi].to_string()));
+                return;
+            }
+        }
+        cx.propagate();
     }
 
     pub fn on_copy_as_markdown(
@@ -248,12 +264,26 @@ impl Block {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.editor_selection_range.is_some() {
+            cx.propagate();
+            return;
+        }
         if self.selected_range.is_empty() {
+            cx.propagate();
             return;
         }
 
         let markdown = if self.uses_raw_text_editing() || self.kind().is_code_block() {
-            self.display_text()[self.selected_range.clone()].to_owned()
+            let text = self.selectable_display_text();
+            let lo = super::super::render::rich_selection::clamp_utf8_boundary(
+                text,
+                self.selected_range.start.min(self.selected_range.end),
+            );
+            let hi = super::super::render::rich_selection::clamp_utf8_boundary(
+                text,
+                self.selected_range.start.max(self.selected_range.end),
+            );
+            text[lo..hi].to_owned()
         } else {
             let range = self.selection_clean_range();
             let (_, tail) = self.record.title.split_at(range.start);

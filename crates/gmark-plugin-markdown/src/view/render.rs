@@ -8,24 +8,21 @@
 //! - 全部 `svg()` 显式 `.text_color(...)`；单行输入全部使用 `gmark_ui::text::TextInput` + `text_input_host`。
 
 use std::rc::Rc;
-use std::sync::Arc;
 
+use gmark_plugin_sdk::NoticeLevel;
+use gmark_ui::actions::{Copy, CopyAsMarkdown, Cut, DismissTransientUi, SelectAll};
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gmark_plugin_sdk::NoticeLevel;
 use gpui::{
     AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled, Window,
-    canvas, div, prelude::*, px, relative,
+    div, prelude::*, px, relative,
 };
 
 use crate::find_replace::{FindReplaceBarCallbacks, render_find_replace_bar};
 
-use super::mode::clamp_split_ratio;
 use super::shared_doc::markdown_encoding_label;
 use super::{MarkdownView, MarkdownViewMode};
-
-const SPLIT_DIVIDER_HIT_WIDTH: f32 = 7.0;
 
 impl MarkdownView {
     /// 渲染 `MarkdownView` 顶层正文容器，并在渲染入口刷新待投递的 `OverlayStack` 请求队列。
@@ -35,6 +32,11 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.flush_pending_overlay_requests(window, cx);
+        if self.source_surface.read(cx).has_pending_pane_events() {
+            self.source_surface.update(cx, |source, cx| {
+                source.flush_pending_pane_events(window, cx);
+            });
+        }
         if crate::settings::MarkdownEditorSettings::spell_check(cx) != self.last_spell_check_enabled
         {
             self.sync_spellcheck_state(cx);
@@ -58,8 +60,24 @@ impl MarkdownView {
             MarkdownViewMode::Preview => {
                 self.render_rendered_column("markdown-preview-surface", window, cx)
             }
-            MarkdownViewMode::Source => self.render_source_column("markdown-source-surface", cx),
-            MarkdownViewMode::Split => self.render_split_surface(window, cx),
+            MarkdownViewMode::Source => div()
+                .id("markdown-source-surface")
+                .debug_selector(|| "markdown-source-surface".to_owned())
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .flex_1()
+                .child(self.source_surface.clone())
+                .into_any_element(),
+            MarkdownViewMode::Split => div()
+                .id("markdown-split-surface")
+                .debug_selector(|| "markdown-split-surface".to_owned())
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .flex_1()
+                .child(self.split_host.clone())
+                .into_any_element(),
         };
 
         let view_id_key = self.item_id.as_uuid().as_u128() as u64;
@@ -286,7 +304,7 @@ impl MarkdownView {
         )
     }
 
-    fn render_rendered_column(
+    pub(super) fn render_rendered_column(
         &mut self,
         id: &'static str,
         window: &Window,
@@ -361,6 +379,60 @@ impl MarkdownView {
             .items_center()
             .gap(px(0.0))
             .when_some(editor_font, |this, family| this.font_family(family))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                if this.cross_block_selection.is_some() {
+                    let _ = this.execute_context_copy(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyAsMarkdown, _, cx| {
+                if this.cross_block_selection.is_some() {
+                    let _ = this.execute_context_copy_markdown(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Cut, window, cx| {
+                if this.cross_block_selection.is_some() {
+                    let _ = this.execute_context_cut(window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                if !this.select_all_rendered_blocks(cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                if this.cross_block_selection.is_some() {
+                    this.clear_cross_block_selection(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.handle_rendered_pointer_down(event, window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.handle_rendered_pointer_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    this.handle_rendered_pointer_up();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    this.handle_rendered_pointer_up();
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -374,116 +446,6 @@ impl MarkdownView {
                 }),
             )
             .children(rendered.rows)
-            .into_any_element()
-    }
-
-    fn render_split_surface(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.global::<ThemeManager>().current_arc();
-        let wb = &theme.colors.workbench;
-        let visual_prefs = VisualPreferencesManager::resolved_in(cx);
-        let divider_color = wb.material(SurfaceKind::Solid, visual_prefs).border;
-        let left_ratio = self.split_ratio;
-        let bounds_slot = Arc::clone(&self.split_bounds);
-        let bounds_probe = canvas(
-            move |bounds, _, _| {
-                if let Ok(mut guard) = bounds_slot.lock() {
-                    *guard = Some(bounds);
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
-
-        let left_source = self.render_source_column("markdown-split-source", cx);
-        let right_rendered = self.render_rendered_column("markdown-split-rendered", window, cx);
-
-        let divider = div()
-            .id("markdown-split-divider")
-            .debug_selector(|| "markdown-split-divider".to_owned())
-            .w(px(SPLIT_DIVIDER_HIT_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_col_resize()
-            .child(div().w(px(1.0)).h_full().bg(divider_color))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
-                    this.split_dragging = true;
-                    cx.notify();
-                }),
-            );
-
-        div()
-            .id("markdown-split-surface")
-            .debug_selector(|| "markdown-split-surface".to_owned())
-            .relative()
-            .size_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .flex()
-            .flex_row()
-            .overflow_hidden()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                if !this.split_dragging {
-                    return;
-                }
-                let captured = this.split_bounds.lock().ok().and_then(|slot| *slot);
-                let (origin_x, width) = captured
-                    .map(|bounds| {
-                        (
-                            f32::from(bounds.origin.x),
-                            f32::from(bounds.size.width).max(1.0),
-                        )
-                    })
-                    .unwrap_or_else(|| (0.0, f32::from(window.viewport_size().width).max(1.0)));
-                let ratio = (f32::from(event.position.x) - origin_x) / width;
-                this.split_ratio = clamp_split_ratio(ratio);
-                cx.notify();
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
-                    if this.split_dragging {
-                        this.split_dragging = false;
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
-                    if this.split_dragging {
-                        this.split_dragging = false;
-                        cx.notify();
-                    }
-                }),
-            )
-            .child(bounds_probe)
-            .child(
-                div()
-                    .w(relative(left_ratio))
-                    .h_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(left_source),
-            )
-            .child(divider)
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(right_rendered),
-            )
             .into_any_element()
     }
 }

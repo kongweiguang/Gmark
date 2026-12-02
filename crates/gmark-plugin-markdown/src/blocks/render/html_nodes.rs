@@ -344,4 +344,74 @@ impl Block {
             }
         }
     }
+
+    pub(super) fn render_html_table(
+        &self,
+        node: &HtmlNode,
+        theme: &Theme,
+        node_style: HtmlNodeVisualStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let column_count = node
+            .children
+            .iter()
+            .flat_map(|section| section.children.iter())
+            .filter(|row| row.tag_name == "tr")
+            .map(|row| {
+                row.children
+                    .iter()
+                    .filter(|cell| matches!(cell.tag_name.as_str(), "td" | "th"))
+                    .map(|cell| {
+                        attr_value(cell, "colspan")
+                            .and_then(|value| value.parse::<usize>().ok())
+                            .filter(|span| *span > 0)
+                            .unwrap_or(1)
+                    })
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(1)
+            .min(16);
+        let min_width = (column_count as f32 * 112.0).clamp(240.0, 1_792.0);
+        let mut table = div()
+            .min_w(px(min_width))
+            .border(px(1.0))
+            .border_color(theme.colors.workbench.border_subtle)
+            .text_size(px(node_style.computed.font_size))
+            .text_color(node_style.computed.color)
+            .children(self.render_html_children(&node.children, theme, node_style.computed, cx));
+        if let Some(bg) = node_style.background {
+            table = table.bg(bg);
+        }
+        let mut scroll = div()
+            .id(SharedString::from(format!(
+                "html-table-scroll-{}",
+                self.record.id
+            )))
+            .w_full()
+            .min_w(px(0.0))
+            .overflow_x_scroll()
+            .child(table);
+        scroll.style().restrict_scroll_to_axis = Some(true);
+        scroll.into_any_element()
+    }
+
+    pub(super) fn render_html_table_row(
+        &self,
+        node: &HtmlNode,
+        theme: &Theme,
+        node_style: HtmlNodeVisualStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut element = div()
+            .w_full()
+            .flex()
+            .text_size(px(node_style.computed.font_size))
+            .text_color(node_style.computed.color)
+            .children(self.render_html_children(&node.children, theme, node_style.computed, cx));
+        if let Some(bg) = node_style.background {
+            element = element.bg(bg);
+        }
+        element.into_any_element()
+    }
 }

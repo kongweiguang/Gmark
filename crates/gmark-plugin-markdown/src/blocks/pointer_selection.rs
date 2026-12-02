@@ -113,6 +113,10 @@ impl Block {
 
     /// Converts layout hits through the temporary IME splice before mapping rich text to clean text.
     pub fn pointer_clean_offset(&self, baseline_display_offset: usize) -> usize {
+        if self.uses_rendered_html_selection() {
+            let html_text = self.selectable_clean_text();
+            return nearest_grapheme_boundary(html_text, baseline_display_offset);
+        }
         let display_text = self.display_text();
         let baseline_display_offset =
             nearest_grapheme_boundary(display_text, baseline_display_offset);
@@ -157,7 +161,7 @@ impl Block {
         clean_offset: usize,
         granularity: PointerSelectionGranularity,
     ) -> Range<usize> {
-        let text = self.render_cache.visible_text();
+        let text = self.selectable_clean_text();
         match granularity {
             PointerSelectionGranularity::Word => word_range_at(text, clean_offset),
             PointerSelectionGranularity::Line => logical_line_range_at(text, clean_offset),

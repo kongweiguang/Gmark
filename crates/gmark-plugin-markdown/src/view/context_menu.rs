@@ -14,7 +14,7 @@ use gpui::{App, ClipboardItem, Context, SharedString, Window};
 use crate::blocks::{Block, EditingCommandId};
 
 use super::status_metrics::clamp_char_boundary;
-use super::{CrossBlockSelection, MarkdownView, MarkdownViewMode};
+use super::{MarkdownView, MarkdownViewMode};
 
 const CONTEXT_CMD_PREFIX: &str = "markdown:context:";
 
@@ -164,7 +164,7 @@ impl MarkdownView {
         Some(result)
     }
 
-    fn execute_context_cut(
+    pub(super) fn execute_context_cut(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -215,6 +215,7 @@ impl MarkdownView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text[lo..hi].to_owned()));
                 if self.document.replace_range((lo as u64)..(hi as u64), "").is_ok() {
                     self.last_observed_revision = self.document.revision();
+                    self.sync_source_surface_from_shared(cx);
                     self.rebuild_projection_from_document(cx);
                     self.emit_dirty_changed(window, cx);
                     cx.notify();
@@ -225,7 +226,7 @@ impl MarkdownView {
         CommandDispatchResult::Ignored
     }
 
-    fn execute_context_copy(&self, cx: &mut Context<Self>) -> CommandDispatchResult {
+    pub(super) fn execute_context_copy(&self, cx: &mut Context<Self>) -> CommandDispatchResult {
         let Some(text) = self.selected_text_snapshot(cx) else {
             return CommandDispatchResult::Ignored;
         };
@@ -233,7 +234,7 @@ impl MarkdownView {
         CommandDispatchResult::Handled
     }
 
-    fn execute_context_copy_markdown(&self, cx: &mut Context<Self>) -> CommandDispatchResult {
+    pub(super) fn execute_context_copy_markdown(&self, cx: &mut Context<Self>) -> CommandDispatchResult {
         let markdown = self.context_copy_markdown_payload(cx);
         if markdown.is_empty() {
             return CommandDispatchResult::Ignored;
@@ -292,6 +293,7 @@ impl MarkdownView {
         let range = self.document.selection().range();
         if self.document.replace_range(range, text).is_ok() {
             self.last_observed_revision = self.document.revision();
+            self.sync_source_surface_from_shared(cx);
             self.rebuild_projection_from_document(cx);
             self.emit_dirty_changed(window, cx);
             cx.notify();
@@ -300,25 +302,19 @@ impl MarkdownView {
         CommandDispatchResult::Ignored
     }
 
-    fn execute_context_select_all(&mut self, cx: &mut Context<Self>) -> CommandDispatchResult {
+    pub(super) fn execute_context_select_all(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> CommandDispatchResult {
         if matches!(
             self.view_mode,
             MarkdownViewMode::Live | MarkdownViewMode::Preview
         ) {
-            let visible = self.visible_blocks_after_folds(cx);
-            if let (Some(first), Some(last)) = (visible.first(), visible.last()) {
-                let last_len = last.entity.read(cx).display_text().len();
-                self.cross_block_selection = Some(CrossBlockSelection {
-                    anchor_block: first.entity.entity_id(),
-                    anchor_offset: 0,
-                    head_block: last.entity.entity_id(),
-                    head_offset: last_len,
-                });
-                self.sync_live_cursor_and_selection(cx);
-                cx.notify();
-                return CommandDispatchResult::Handled;
-            }
-            return CommandDispatchResult::Ignored;
+            return if self.select_all_rendered_blocks(cx) {
+                CommandDispatchResult::Handled
+            } else {
+                CommandDispatchResult::Ignored
+            };
         }
         let len = self.document.len();
         let _ = self
@@ -398,6 +394,7 @@ impl MarkdownView {
         }
         let _ = self.document.set_selection(next_sel);
         self.last_observed_revision = self.document.revision();
+        self.sync_source_surface_from_shared(cx);
         self.rebuild_projection_from_document(cx);
         self.emit_dirty_changed(window, cx);
         cx.notify();
