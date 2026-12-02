@@ -39,7 +39,7 @@ fn assert_platform_defaults(command: ShortcutCommand, windows_linux: &[&str], ma
 fn shortcut_display_formatting_uses_ui_labels() {
     assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "Ctrl+Alt+I");
     #[cfg(target_os = "macos")]
-    assert_eq!(format_shortcut_for_display("cmd-shift-s"), "Cmd+Shift+S");
+    assert_eq!(format_shortcut_for_display("cmd-shift-s"), "⇧⌘S");
     #[cfg(target_os = "windows")]
     assert_eq!(format_shortcut_for_display("cmd-shift-s"), "Shift+Win+S");
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -50,7 +50,7 @@ fn shortcut_display_formatting_uses_ui_labels() {
 #[test]
 fn shortcut_display_formatting_supports_space_separated_candidates() {
     #[cfg(target_os = "macos")]
-    assert_eq!(format_shortcut_for_display("ctrl-a cmd-a"), "Ctrl+A Cmd+A");
+    assert_eq!(format_shortcut_for_display("ctrl-a cmd-a"), "⌃A ⌘A");
     #[cfg(target_os = "windows")]
     assert_eq!(format_shortcut_for_display("ctrl-a cmd-a"), "Ctrl+A Win+A");
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -125,7 +125,7 @@ fn idea_first_defaults_cover_windows_linux_and_macos() {
     );
     assert_platform_defaults(ShortcutCommand::NextTab, &["alt-right"], &["cmd-shift-]"]);
     assert_platform_defaults(ShortcutCommand::ToggleViewMode, &["ctrl-/"], &["cmd-/"]);
-    assert_platform_defaults(ShortcutCommand::ToggleWorkspace, &["alt-1"], &["cmd-1"]);
+    assert_platform_defaults(ShortcutCommand::ToggleWorkspace, &["alt-1"], &["cmd-alt-1"]);
     assert_platform_defaults(ShortcutCommand::ToggleFocusMode, &["f8"], &["f8"]);
     assert_platform_defaults(ShortcutCommand::ToggleTypewriterMode, &["f9"], &["f9"]);
     assert_platform_defaults(ShortcutCommand::SetParagraph, &["ctrl-0"], &["cmd-0"]);
