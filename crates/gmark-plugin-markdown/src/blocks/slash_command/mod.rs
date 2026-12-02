@@ -91,6 +91,15 @@ pub(super) fn slash_command_hint(
     }
 }
 
+/// 将命令描述符中的回退快捷键（如 `"Mod-0"`）按当前平台规范格式化，避免向用户暴露原始 `Mod-` 前缀。
+pub(super) fn format_slash_shortcut_hint(raw: &str) -> SharedString {
+    let normalized = raw
+        .replace("Mod-", "secondary-")
+        .replace('+', "-")
+        .to_ascii_lowercase();
+    SharedString::from(gmark_ui::actions::format_shortcut_for_display(&normalized))
+}
+
 /// 返回飞书风格 `/` 菜单右侧展示的极淡 Markdown 快捷符号提示（如 `#`、`##`、`>`、`[]`、` ``` `、`---`）。
 pub(super) fn markdown_syntax_hint(command: EditingCommandId) -> Option<&'static str> {
     use EditingCommandId::*;

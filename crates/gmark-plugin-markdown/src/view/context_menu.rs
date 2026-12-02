@@ -7,8 +7,11 @@
 //! - 不与表格行/列轴右键冲突（表格轴在子元素 `on_mouse_down(Right)` 中已调用 `cx.stop_propagation()`）；
 //! - 全部菜单项完整本地化（简体中文 / 英文），只读态或无选区时准确禁用对应项。
 
+use std::collections::BTreeMap;
+
 use gmark_document_core::{SourceAffinity, SourceSelection};
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, OverlayMenuEntry};
+use gmark_ui::actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys};
 use gpui::{App, ClipboardItem, Context, SharedString, Window};
 
 use crate::blocks::{Block, EditingCommandId};
@@ -17,6 +20,13 @@ use super::status_metrics::clamp_char_boundary;
 use super::{MarkdownView, MarkdownViewMode};
 
 const CONTEXT_CMD_PREFIX: &str = "markdown:context:";
+
+/// 从 `gmark-ui` 唯一快捷键真值派生 Markdown 右键菜单展示文案，保持跨平台与绑定一致。
+fn shortcut_label(command: ShortcutCommand) -> Option<SharedString> {
+    resolved_shortcut_keys(&BTreeMap::new(), command)
+        .first()
+        .map(|raw| SharedString::from(format_shortcut_for_display(raw)))
+}
 
 /// 构造本地化的 Markdown 正文右键上下文菜单条目列表。
 #[must_use]
@@ -28,12 +38,12 @@ pub fn build_editor_context_menu_items(
     let custom_entry = |id: &'static str,
                         zh_label: &'static str,
                         en_label: &'static str,
-                        shortcut: Option<&'static str>,
+                        shortcut: Option<SharedString>,
                         disabled: bool,
                         command: DocumentCommand| OverlayMenuEntry {
         id: SharedString::from(id),
         label: SharedString::from(if chinese { zh_label } else { en_label }),
-        shortcut: shortcut.map(SharedString::from),
+        shortcut,
         disabled,
         danger: false,
         command: Some(command),
@@ -44,7 +54,7 @@ pub fn build_editor_context_menu_items(
             "markdown-ctx-cut",
             "剪切",
             "Cut",
-            Some("Ctrl+X"),
+            shortcut_label(ShortcutCommand::Cut),
             editing_blocked || !has_selection,
             DocumentCommand::Custom("markdown:context:cut".to_owned()),
         ),
@@ -52,7 +62,7 @@ pub fn build_editor_context_menu_items(
             "markdown-ctx-copy",
             "复制",
             "Copy",
-            Some("Ctrl+C"),
+            shortcut_label(ShortcutCommand::Copy),
             !has_selection,
             DocumentCommand::Custom("markdown:context:copy".to_owned()),
         ),
@@ -68,7 +78,7 @@ pub fn build_editor_context_menu_items(
             "markdown-ctx-paste",
             "粘贴",
             "Paste",
-            Some("Ctrl+V"),
+            shortcut_label(ShortcutCommand::Paste),
             editing_blocked,
             DocumentCommand::Custom("markdown:context:paste".to_owned()),
         ),
@@ -76,7 +86,7 @@ pub fn build_editor_context_menu_items(
             "markdown-ctx-select-all",
             "全选",
             "Select All",
-            Some("Ctrl+A"),
+            shortcut_label(ShortcutCommand::SelectAll),
             false,
             DocumentCommand::Custom("markdown:context:select_all".to_owned()),
         ),
@@ -84,7 +94,7 @@ pub fn build_editor_context_menu_items(
             "markdown-ctx-bold",
             "加粗",
             "Bold",
-            Some("Ctrl+B"),
+            shortcut_label(ShortcutCommand::BoldSelection),
             editing_blocked,
             DocumentCommand::Custom("markdown:context:bold".to_owned()),
         ),
@@ -92,7 +102,7 @@ pub fn build_editor_context_menu_items(
             "markdown-ctx-italic",
             "斜体",
             "Italic",
-            Some("Ctrl+I"),
+            shortcut_label(ShortcutCommand::ItalicSelection),
             editing_blocked,
             DocumentCommand::Custom("markdown:context:italic".to_owned()),
         ),
@@ -100,7 +110,7 @@ pub fn build_editor_context_menu_items(
             "markdown-ctx-inline-code",
             "行内代码",
             "Inline Code",
-            Some("Ctrl+E"),
+            shortcut_label(ShortcutCommand::CodeSelection),
             editing_blocked,
             DocumentCommand::Custom("markdown:context:inline_code".to_owned()),
         ),

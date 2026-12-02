@@ -13,6 +13,10 @@ Gmark 不只渲染 Markdown。这个目录也放了几份很小的结构化数�
 | [CSV 样本](./table/sample.csv) | CSV 表格、筛选、单元格编辑和列结构 |
 | [TSV 样本](./table/sample.tsv) | TSV 的制表符分隔和表格预览 |
 | [SVG 样本](./svg/sample.svg) | SVG 源码、实时预览和分栏视图 |
+| [SVG 透明底纹样本](./svg/transparent.svg) | 透明 SVG 棋盘格底纹、缩放与背景切换 |
+| [SVG 无 viewBox 样本](./svg/no-viewbox.svg) | 缺省 `viewBox` 时的尺寸推导与居中适配 |
+| [SVG 错误回退样本](./svg/broken.svg) | 畸形 XML / SVG 的错误横幅与源码回退 |
+| [位图预览样本（PNG/JPG/GIF/WebP/BMP/ICO）](./svg/samples/sample.png) | 原生位图查看器缩放、棋盘底纹与格式兼容（同目录含 [JPG](./svg/samples/sample.jpg)、[GIF](./svg/samples/sample.gif)、[WebP](./svg/samples/sample.webp)、[BMP](./svg/samples/sample.bmp)、[ICO](./svg/samples/sample.ico)） |
 
 这些文件都保持在几 KB 以内，只用于功能观察，不承担大文件压力测试。大文件和分页源码另有专门的性能测试，不放进这个面向用户的 Demo 目录。
 

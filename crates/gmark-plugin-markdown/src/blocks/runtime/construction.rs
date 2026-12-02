@@ -174,6 +174,15 @@ impl Block {
         };
         block.sync_code_highlight();
         block.refresh_cached_display_text();
+        // 块实体释放时同步清理全局瞬态 UI Store 中的对应条目，防止长期会话反复重载累积。
+        cx.on_release(|block, cx| {
+            let block_id = block.record.id;
+            crate::blocks::render::TableUiOverlayStore::remove_block(block_id, cx);
+            crate::blocks::render::MathToolbarTabStore::remove_block(block_id, cx);
+            crate::blocks::slash_command::BlockActionMenuStore::remove_block(block_id, cx);
+            crate::blocks::render::CalloutVariantPickerStore::remove_block(block_id, cx);
+        })
+        .detach();
         block
     }
 }

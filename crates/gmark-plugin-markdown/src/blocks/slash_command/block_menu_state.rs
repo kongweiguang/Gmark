@@ -76,6 +76,17 @@ impl BlockActionMenuStore {
         was_open
     }
 
+    pub fn remove_block(block_id: Uuid, cx: &mut App) {
+        if cx.try_global::<Self>().is_some() {
+            let store = cx.global_mut::<Self>();
+            store.hovered_capsules.remove(&block_id);
+            if store.open_block == Some(block_id) {
+                store.open_block = None;
+                store.insert_submenu_open = false;
+            }
+        }
+    }
+
     pub(crate) fn set_insert_submenu(open: bool, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             cx.global_mut::<Self>().insert_submenu_open = open;

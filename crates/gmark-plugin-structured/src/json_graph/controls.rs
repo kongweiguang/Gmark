@@ -75,19 +75,15 @@ pub(super) fn render_json_graph_floating_controls(
     };
 
     let has_query = !state.filter_query.trim().is_empty();
+    // `TextInput` 自身已提供圆角边框与底色，外层容器不再套重复边框（与 CSV/JSONL 筛选框一致）。
     let search_box = div()
         .id("json-graph-search")
         .debug_selector(|| "json-graph-search".to_owned())
+        .w(px(200.0))
         .min_w(px(140.0))
         .max_w(px(220.0))
-        .h(px(28.0))
-        .px(px(6.0))
         .flex()
         .items_center()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(control_material.border)
-        .bg(control_material.background)
         .occlude()
         .child(text_input_host(&state.filter_input));
 

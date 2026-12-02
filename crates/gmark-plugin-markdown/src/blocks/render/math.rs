@@ -462,7 +462,9 @@ impl Block {
             .mx(px(ms_blocks.math_inline_pad_x))
             .debug_selector(|| "inline-math-editor-target".to_owned())
             .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_event, window, cx| {
+                cx.stop_propagation();
                 let _ = block.update(cx, |block, cx| {
                     if !block.is_read_only() {
                         block.begin_inline_math_edit(&source, range.clone(), window, cx);

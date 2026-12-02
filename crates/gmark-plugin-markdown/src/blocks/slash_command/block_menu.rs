@@ -53,13 +53,23 @@ pub fn compute_block_action_menu_placement(
         (viewport_w - BLOCK_MENU_WIDTH - BLOCK_MENU_VIEWPORT_INSET - block_root_left_win)
             .max(min_menu_left);
     let menu_left = raw_menu_left.clamp(min_menu_left, max_menu_left);
-    let open_above =
-        block_root_top_win + capsule_top + BLOCK_MENU_ESTIMATED_HEIGHT > viewport_h - 12.0;
-    let menu_top = if open_above {
-        (capsule_top - BLOCK_MENU_ESTIMATED_HEIGHT + super::BLOCK_GUTTER_CAPSULE_HEIGHT)
-            .max(-block_root_top_win + BLOCK_MENU_VIEWPORT_INSET)
+    // 向右展开时菜单落在内容列上方，需下移至胶囊/首行下方（接近底边则翻至胶囊上方），避免遮挡标题正文。
+    let below_top = if open_right {
+        capsule_top + super::BLOCK_GUTTER_CAPSULE_HEIGHT + 8.0
     } else {
         capsule_top
+    };
+    let open_above =
+        block_root_top_win + below_top + BLOCK_MENU_ESTIMATED_HEIGHT > viewport_h - 12.0;
+    let menu_top = if open_above {
+        let above_anchor = if open_right {
+            capsule_top - BLOCK_MENU_ESTIMATED_HEIGHT - 6.0
+        } else {
+            capsule_top - BLOCK_MENU_ESTIMATED_HEIGHT + super::BLOCK_GUTTER_CAPSULE_HEIGHT
+        };
+        above_anchor.max(-block_root_top_win + BLOCK_MENU_VIEWPORT_INSET)
+    } else {
+        below_top
     };
     let menu_left_win = block_root_left_win + menu_left;
     let submenu_flip_left = menu_left_win + BLOCK_MENU_WIDTH + INSERT_SUBMENU_WIDTH
@@ -88,6 +98,12 @@ const ICON_ARROW_DOWN: &str = "icon/ui/arrow-down.svg";
 const ICON_TRASH: &str = "icon/ui/trash.svg";
 const ICON_PLUS: &str = "icon/ui/plus.svg";
 const ICON_CHEVRON_RIGHT: &str = "icon/ui/chevron-right.svg";
+const ICON_LIST_CHECKS: &str = "icon/ui/list-checks.svg";
+
+enum GridGlyph {
+    Text(&'static str),
+    Icon(&'static str),
+}
 
 impl Block {
     /// 渲染独立 `BlockActionMenu`（232px 宽，挂于 `Block` 根 `.relative()` 下与胶囊同级，锚定胶囊左右自动翻转）。
@@ -115,22 +131,22 @@ impl Block {
         let menu_left = placement.menu_left;
         let menu_top = placement.menu_top;
 
-        let grid_rows: [[(&'static str, EditingCommandId); 6]; 2] = [
+        let grid_rows: [[(GridGlyph, EditingCommandId); 6]; 2] = [
             [
-                ("T", EditingCommandId::Paragraph),
-                ("H1", EditingCommandId::Heading1),
-                ("H2", EditingCommandId::Heading2),
-                ("H3", EditingCommandId::Heading3),
-                ("•≡", EditingCommandId::BulletedList),
-                ("1≡", EditingCommandId::NumberedList),
+                (GridGlyph::Text("T"), EditingCommandId::Paragraph),
+                (GridGlyph::Text("H1"), EditingCommandId::Heading1),
+                (GridGlyph::Text("H2"), EditingCommandId::Heading2),
+                (GridGlyph::Text("H3"), EditingCommandId::Heading3),
+                (GridGlyph::Text("•≡"), EditingCommandId::BulletedList),
+                (GridGlyph::Text("1≡"), EditingCommandId::NumberedList),
             ],
             [
-                ("☑", EditingCommandId::TaskList),
-                ("{}", EditingCommandId::CodeBlock),
-                ("❝", EditingCommandId::Quote),
-                ("◫", EditingCommandId::CalloutNote),
-                ("⊞", EditingCommandId::Table),
-                ("─", EditingCommandId::HorizontalRule),
+                (GridGlyph::Icon(ICON_LIST_CHECKS), EditingCommandId::TaskList),
+                (GridGlyph::Text("{}"), EditingCommandId::CodeBlock),
+                (GridGlyph::Text("❝"), EditingCommandId::Quote),
+                (GridGlyph::Text("◫"), EditingCommandId::CalloutNote),
+                (GridGlyph::Text("⊞"), EditingCommandId::Table),
+                (GridGlyph::Text("─"), EditingCommandId::HorizontalRule),
             ],
         ];
         let can_convert_block = !matches!(
@@ -145,6 +161,7 @@ impl Block {
                         let active = kind_matches_grid_command(&kind, cmd);
                         let available = can_convert_block && cmd.is_available(context);
                         let target = block.clone();
+                        let glyph_color = if active { wb.accent } else { wb.text_primary };
                         let tooltip = SharedString::from(
                             strings
                                 .slash_commands
@@ -152,6 +169,14 @@ impl Block {
                                 .cloned()
                                 .unwrap_or_else(|| cmd.descriptor().localization_key.to_owned()),
                         );
+                        let glyph_el = match glyph {
+                            GridGlyph::Text(label) => div().child(label).into_any_element(),
+                            GridGlyph::Icon(path) => svg()
+                                .path(path)
+                                .size(px(13.0))
+                                .text_color(glyph_color)
+                                .into_any_element(),
+                        };
                         div()
                             .id(SharedString::from(format!(
                                 "block-menu-grid-{cmd:?}-{block_id}"
@@ -180,7 +205,7 @@ impl Block {
                             } else {
                                 FontWeight::MEDIUM
                             })
-                            .text_color(if active { wb.accent } else { wb.text_primary })
+                            .text_color(glyph_color)
                             .opacity(if available || active { 1.0 } else { 0.36 })
                             .tooltip(move |_w, cx| gmark_ui::ui_tooltip(tooltip.clone(), cx))
                             .when(available, |btn| {
@@ -200,7 +225,7 @@ impl Block {
                                         });
                                     })
                             })
-                            .child(glyph)
+                            .child(glyph_el)
                     },
                 ))
             }),

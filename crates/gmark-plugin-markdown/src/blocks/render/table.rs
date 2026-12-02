@@ -1,8 +1,8 @@
 // @author kongweiguang
 
 use super::table_controls::{
-    TABLE_SAFE_MARGIN_Y, TableExternalControlsArgs, TableUiOverlayStore,
-    render_table_external_controls,
+    TABLE_HOVER_BLEED_LEFT, TABLE_HOVER_BLEED_RIGHT, TABLE_SAFE_MARGIN_Y,
+    TableExternalControlsArgs, TableUiOverlayStore, render_table_external_controls,
 };
 use super::*;
 use crate::markdown::table::TableData;
@@ -280,22 +280,54 @@ impl Block {
         };
 
         let leave_block = weak_table_block;
+        // 统一外扩绝对定位悬停热区，无缝覆盖左侧行 `⋯` 句柄（-18..-4px + 4px 桥接）与右侧 `+` 细条，
+        // 零布局占位变动，避免鼠标左移至行句柄时触发离焦卸载或残留行高亮。
+        let hover_zone = div()
+            .id(SharedString::from(format!(
+                "table-hover-zone-{table_entity_id}"
+            )))
+            .debug_selector(|| "table-hover-zone".to_owned())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-TABLE_HOVER_BLEED_LEFT))
+            .right(px(-TABLE_HOVER_BLEED_RIGHT))
+            .on_hover(move |hovered, _window, cx| {
+                let zone_changed =
+                    TableUiOverlayStore::set_zone_hovered(table_entity_id, *hovered, cx);
+                if !*hovered {
+                    let entry = TableUiOverlayStore::entry(table_entity_id, cx);
+                    if entry.open_menu.is_none() {
+                        let cell_changed =
+                            TableUiOverlayStore::set_hovered_cell(table_entity_id, None, cx);
+                        let _ = leave_block.update(cx, |block, cx| {
+                            let mut changed = zone_changed || cell_changed;
+                            if let Some(preview) = block.table_axis_preview {
+                                cx.emit(BlockEvent::RequestTableAxisPreview {
+                                    kind: preview.kind,
+                                    index: preview.index,
+                                    hovered: false,
+                                });
+                                changed = true;
+                            }
+                            if changed {
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                }
+                if zone_changed {
+                    let _ = leave_block.update(cx, |_block, cx| cx.notify());
+                }
+            });
         let host_wrapper = div()
             .id(SharedString::from(format!("table-host-{table_entity_id}")))
             .relative()
             .w_full()
             .min_w(px(0.0))
             .py(px(TABLE_SAFE_MARGIN_Y))
-            .on_hover(move |hovered, _window, cx| {
-                if !*hovered {
-                    let entry = TableUiOverlayStore::entry(table_entity_id, cx);
-                    if entry.open_menu.is_none()
-                        && TableUiOverlayStore::set_hovered_cell(table_entity_id, None, cx)
-                    {
-                        let _ = leave_block.update(cx, |_block, cx| cx.notify());
-                    }
-                }
-            })
+            .child(hover_zone)
             .child(host_bounds_probe)
             .child(horizontal_scroll)
             .children(external_controls);

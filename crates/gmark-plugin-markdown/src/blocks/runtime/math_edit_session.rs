@@ -25,6 +25,8 @@ impl Block {
         {
             return;
         }
+        crate::blocks::dismiss_all_transient_block_menus(cx);
+        self.clear_inline_projection();
         self.math_edit_inline_range = Some(range);
         self.math_palette_anchor_y = Some(window.mouse_position().y);
         match crate::math_edit::MathEditSession::begin(source, self.document_revision) {
@@ -40,6 +42,7 @@ impl Block {
                 self.math_source_focus_handle.focus(window, cx);
             }
         }
+        cx.notify();
     }
 
     /// Starts or ends the visual editor around focus changes. Source mutations

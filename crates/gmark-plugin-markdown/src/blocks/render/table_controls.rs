@@ -11,11 +11,14 @@ use super::*;
 use crate::markdown::table::TableColumnAlignment;
 
 pub(super) const TABLE_SAFE_MARGIN_Y: f32 = 14.0;
+pub(super) const TABLE_HOVER_BLEED_LEFT: f32 = 22.0;
+pub(super) const TABLE_HOVER_BLEED_RIGHT: f32 = 20.0;
 const MORE_HORIZONTAL_ICON: &str = "icon/ui/more-horizontal.svg";
 
 #[derive(Clone, Default)]
 pub(super) struct TableUiEntry {
     pub(super) hovered_cell: Option<(usize, usize)>,
+    pub(super) zone_hovered: bool,
     pub(super) table_top_y: Option<f32>,
     pub(super) row_metrics: HashMap<usize, (f32, f32)>,
     pub(super) open_menu: Option<(TableAxisKind, usize)>,
@@ -120,11 +123,32 @@ impl TableUiOverlayStore {
         }
     }
 
+    pub(super) fn set_zone_hovered(table_id: Uuid, hovered: bool, cx: &mut App) -> bool {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let entry = cx.global_mut::<Self>().entries.entry(table_id).or_default();
+        if entry.zone_hovered == hovered {
+            return false;
+        }
+        entry.zone_hovered = hovered;
+        true
+    }
+
+    pub fn remove_block(table_id: Uuid, cx: &mut App) {
+        if cx.try_global::<Self>().is_some() {
+            cx.global_mut::<Self>().entries.remove(&table_id);
+        }
+    }
+
     pub fn close_menu(table_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_some()
             && let Some(entry) = cx.global_mut::<Self>().entries.get_mut(&table_id)
         {
             entry.open_menu = None;
+            if !entry.zone_hovered {
+                entry.hovered_cell = None;
+            }
         }
     }
 
@@ -134,6 +158,9 @@ impl TableUiOverlayStore {
         }
         for entry in cx.global_mut::<Self>().entries.values_mut() {
             entry.open_menu = None;
+            if !entry.zone_hovered {
+                entry.hovered_cell = None;
+            }
         }
         true
     }
@@ -395,73 +422,72 @@ pub(super) fn render_table_external_controls(
         }
     }
 
-    let append_col_tooltip: SharedString = strings.table_append_column.clone().into();
-    let append_col_block = weak_table.clone();
-    controls.push(
-        div()
-            .id(ElementId::Name(
-                format!("table-append-column-button-{table_id}").into(),
-            ))
-            .debug_selector(|| "table-append-column-button".to_owned())
-            .absolute()
-            .top(px(TABLE_SAFE_MARGIN_Y))
-            .bottom(px(TABLE_SAFE_MARGIN_Y))
-            .left(px(visible_right_edge + 3.0))
-            .w(px(13.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.0))
-            .bg(wb.control_surface.opacity(0.45))
-            .hover(|this| this.bg(wb.control_hover))
-            .cursor_pointer()
-            .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_col_tooltip.clone(), cx))
-            .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
-            .on_click(move |_e, _w, cx| {
-                cx.stop_propagation();
-                let _ = append_col_block.update(cx, |block, cx| {
-                    if !block.is_read_only() && block.kind() == BlockKind::Table {
-                        cx.emit(BlockEvent::RequestAppendTableColumn);
-                    }
-                });
-            })
-            .child(svg().path(PLUS_ICON).size(px(10.0)).text_color(wb.text_tertiary))
-            .into_any_element(),
-    );
+    // 静止态保持表格极简纯粹，仅在悬停、聚焦单元格或轴菜单打开时淡显右侧与底部 `+` 细条。
+    if ui_entry.zone_hovered || active_cell.is_some() || open_menu.is_some() {
+        let append_col_tooltip: SharedString = strings.table_append_column.clone().into();
+        let append_col_block = weak_table.clone();
+        controls.push(
+            div()
+                .id(ElementId::Name(format!("table-append-column-button-{table_id}").into()))
+                .debug_selector(|| "table-append-column-button".to_owned())
+                .absolute()
+                .top(px(TABLE_SAFE_MARGIN_Y))
+                .bottom(px(TABLE_SAFE_MARGIN_Y))
+                .left(px(visible_right_edge + 3.0))
+                .w(px(13.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .bg(wb.control_surface.opacity(0.45))
+                .hover(|this| this.bg(wb.control_hover))
+                .cursor_pointer()
+                .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_col_tooltip.clone(), cx))
+                .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                .on_click(move |_e, _w, cx| {
+                    cx.stop_propagation();
+                    let _ = append_col_block.update(cx, |block, cx| {
+                        if !block.is_read_only() && block.kind() == BlockKind::Table {
+                            cx.emit(BlockEvent::RequestAppendTableColumn);
+                        }
+                    });
+                })
+                .child(svg().path(PLUS_ICON).size(px(10.0)).text_color(wb.text_tertiary))
+                .into_any_element(),
+        );
 
-    let append_row_tooltip: SharedString = strings.table_append_row.clone().into();
-    let append_row_block = weak_table;
-    controls.push(
-        div()
-            .id(ElementId::Name(
-                format!("table-append-row-button-{table_id}").into(),
-            ))
-            .debug_selector(|| "table-append-row-button".to_owned())
-            .absolute()
-            .left_0()
-            .w(px(visible_right_edge))
-            .bottom(px(0.0))
-            .h(px(11.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.0))
-            .bg(wb.control_surface.opacity(0.45))
-            .hover(|this| this.bg(wb.control_hover))
-            .cursor_pointer()
-            .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_row_tooltip.clone(), cx))
-            .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
-            .on_click(move |_e, _w, cx| {
-                cx.stop_propagation();
-                let _ = append_row_block.update(cx, |block, cx| {
-                    if !block.is_read_only() && block.kind() == BlockKind::Table {
-                        cx.emit(BlockEvent::RequestAppendTableRow);
-                    }
-                });
-            })
-            .child(svg().path(PLUS_ICON).size(px(10.0)).text_color(wb.text_tertiary))
-            .into_any_element(),
-    );
+        let append_row_tooltip: SharedString = strings.table_append_row.clone().into();
+        let append_row_block = weak_table;
+        controls.push(
+            div()
+                .id(ElementId::Name(format!("table-append-row-button-{table_id}").into()))
+                .debug_selector(|| "table-append-row-button".to_owned())
+                .absolute()
+                .left_0()
+                .w(px(visible_right_edge))
+                .bottom(px(0.0))
+                .h(px(11.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .bg(wb.control_surface.opacity(0.45))
+                .hover(|this| this.bg(wb.control_hover))
+                .cursor_pointer()
+                .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_row_tooltip.clone(), cx))
+                .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                .on_click(move |_e, _w, cx| {
+                    cx.stop_propagation();
+                    let _ = append_row_block.update(cx, |block, cx| {
+                        if !block.is_read_only() && block.kind() == BlockKind::Table {
+                            cx.emit(BlockEvent::RequestAppendTableRow);
+                        }
+                    });
+                })
+                .child(svg().path(PLUS_ICON).size(px(10.0)).text_color(wb.text_tertiary))
+                .into_any_element(),
+        );
+    }
 
     controls
 }

@@ -14,7 +14,7 @@
 - [数学公式](./markdown/03-math.md)：行内公式、块公式、推导、分段函数、矩阵和表格混排。
 - [Mermaid 图表](./markdown/04-mermaid.md)：流程图、时序图、状态图、类图、ER 图和其它图表。
 - [交互渲染能力](./markdown/05-interactive-rendering.md)：可见文本查找、折叠、宽表、剪贴板和公式结构模板。
-- [结构化数据与 SVG](./data/README.md)：JSON、JSONL、CSV、TSV 和 SVG 的本地小型测试文件。
+- [结构化数据与 SVG / 图片样本](./data/README.md)：JSON、JSONL、CSV、TSV、SVG（含透明、无 `viewBox` 与错误回退样本）及位图预览测试文件。
 
 ## 目录分类
 

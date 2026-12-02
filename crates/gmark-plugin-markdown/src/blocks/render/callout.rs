@@ -47,6 +47,15 @@ impl CalloutVariantPickerStore {
         }
         was_open
     }
+
+    pub fn remove_block(block_id: Uuid, cx: &mut App) {
+        if cx
+            .try_global::<Self>()
+            .is_some_and(|store| store.open_block == Some(block_id))
+        {
+            cx.global_mut::<Self>().open_block = None;
+        }
+    }
 }
 
 impl Block {
@@ -71,6 +80,8 @@ impl Block {
         let header_label = SharedString::from(variant.label());
         let header_text = if show_static_default_label {
             div()
+                .min_w(px(0.0))
+                .flex_grow_1()
                 .text_size(px(typo.text_size))
                 .line_height(relative(typo.text_line_height))
                 .font_weight(title_weight)
@@ -261,6 +272,7 @@ impl Block {
             )
             .children(variant_menu);
 
+        // 折叠按钮置于标题栏最右侧，使 Callout 图标与标题同下方正文严格左对齐，消除左侧空白缩进。
         focused_base
             .group(header_group)
             .w_full()
@@ -268,9 +280,9 @@ impl Block {
             .flex_row()
             .items_start()
             .gap(px(blocks.callout_header_gap.max(8.0)))
-            .children(fold_button)
             .child(icon_button)
             .child(header_text)
+            .children(fold_button)
             .into_any_element()
     }
 }

@@ -57,7 +57,9 @@ impl Render for Block {
         // block keep their attributes instead of collapsing to raw Markdown, the
         // same way script spans already behave.
         self.sync_inline_projection_for_focus(
-            contextual_editing_focused && !showing_rendered_image,
+            contextual_editing_focused
+                && !showing_rendered_image
+                && self.math_edit_inline_range.is_none(),
         );
 
         if input_active && self.cursor_blink_task.is_none() {

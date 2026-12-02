@@ -24,7 +24,7 @@ pub(super) enum MathToolbarTab {
 }
 
 #[derive(Default)]
-struct MathToolbarTabStore {
+pub(crate) struct MathToolbarTabStore {
     tabs: HashMap<Uuid, MathToolbarTab>,
 }
 
@@ -42,6 +42,12 @@ impl MathToolbarTabStore {
             cx.set_global(Self::default());
         }
         cx.global_mut::<Self>().tabs.insert(block_id, tab);
+    }
+
+    pub(crate) fn remove_block(block_id: Uuid, cx: &mut App) {
+        if cx.try_global::<Self>().is_some() {
+            cx.global_mut::<Self>().tabs.remove(&block_id);
+        }
     }
 }
 

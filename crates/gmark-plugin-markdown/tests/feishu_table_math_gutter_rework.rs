@@ -100,7 +100,12 @@ fn block_action_menu_placement_avoids_double_offset_in_narrow_callout_and_wide_w
         (narrow_normal_win_x - 54.0).abs() < 0.01,
         "narrow normal menu must start at 54px without overlapping 10..50px capsule, got {narrow_normal_win_x}"
     );
-    assert!((narrow_normal.menu_top - 4.0).abs() < 0.01);
+    // 右开时主菜单下移至胶囊/首行下方，避免遮挡标题正文；宽窗左开则保持与胶囊齐平。
+    assert!(
+        narrow_normal.menu_top >= 4.0 + 28.0,
+        "open_right menu must drop below first line to keep heading clear, got {}",
+        narrow_normal.menu_top
+    );
     assert!(!narrow_normal.submenu_flip_left);
 
     // 窄窗 Callout：块根在 87px，capsule_left = -77px（胶囊仍占 10..50px），主菜单相对块根为 -33px，窗口 X 为 54px。

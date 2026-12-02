@@ -393,6 +393,7 @@ pub use inline_find::{
 pub use math::{
     MathPalettePlacement, math_caret_scroll_offset, math_palette_placement, math_palette_radius,
 };
+pub(crate) use math_toolbar::MathToolbarTabStore;
 pub use media_cards::{
     ResolvedMediaPresentation, media_extension_badge, media_icon_path, resolve_media_presentation,
 };
