@@ -33,8 +33,9 @@ pub use recovery::{
 };
 pub use shared_doc::{SharedSourceDocument, build_session_for_path};
 pub use surface::{
-    SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
-    SourceEditorSettings, SourceSurfaceConfig, SourceSurfaceEvent, SourceSurfaceView,
+    PointerDragSession, SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND,
+    SOURCE_SELECT_ALL_COMMAND, SourceEditorSettings, SourceSurfaceConfig, SourceSurfaceEvent,
+    SourceSurfaceView, SourceTextPoint, SourceTextRange,
 };
 pub use window::{
     BoundedLineWindow, BoundedSourceReader, MAX_RENDERED_LINE_BYTES, SOURCE_LIST_WINDOW_ROWS,

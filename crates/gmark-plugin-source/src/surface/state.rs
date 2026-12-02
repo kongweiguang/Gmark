@@ -24,8 +24,6 @@ use crate::window::text_encoding_label;
 
 use super::SourceSurfaceView;
 
-/// Maximum byte span read synchronously to compute exact UTF-8 character count for the status bar.
-const MAX_SELECTION_CHAR_COUNT_BYTES: u64 = 256 * 1024;
 /// Maximum byte span returned by [`SourceSurfaceView::selected_text_snapshot`].
 const MAX_SELECTED_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -104,10 +102,26 @@ impl SourceSurfaceView {
         self.embedded_in_split
     }
 
-    /// Returns `true` when edits are blocked (e.g., non-UTF-8 read-only gate or reloading).
+    /// Returns `true` when edits are blocked (explicit read-only/preview, non-UTF-8 gate, or reloading).
     #[must_use]
     pub fn is_read_only(&self) -> bool {
-        self.encoding_read_only_locked || self.reloading
+        self.explicit_read_only || self.encoding_read_only_locked || self.reloading
+    }
+
+    /// Toggles explicit read-only mode (for Preview or read-only large files) while preserving
+    /// selection, double-click word selection, cross-line drag, select-all, and copy.
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        if self.explicit_read_only == read_only {
+            return;
+        }
+        self.explicit_read_only = read_only;
+        let effective = self.is_read_only();
+        for entity in self.row_lines.values() {
+            entity.update(cx, |source_line, _| {
+                source_line.set_read_only(effective);
+            });
+        }
+        cx.notify();
     }
 
     /// Returns `true` when an external disk conflict awaits resolution.
@@ -174,7 +188,7 @@ impl SourceSurfaceView {
                 self.source_language,
                 SourceLanguage::Json | SourceLanguage::JsonLines
             );
-        if self.encoding_read_only_locked {
+        if self.explicit_read_only || self.encoding_read_only_locked {
             caps.editable = false;
             caps.replaceable = false;
             caps.read_only_forced = true;
@@ -317,12 +331,13 @@ impl SourceSurfaceView {
             let end = (sel.end as u64).min(doc_len) as usize;
             let restored = sel.source_selection_for_range(start.min(end)..start.max(end));
             let _ = self.document.set_selection(restored);
-            if let Some(line) = self.document.line_for_offset(restored.head.byte_offset) {
-                let line_idx = line.min(usize::MAX as u64) as usize;
-                self.active_line = line_idx;
-                self.selection_anchor_line = Some(line_idx);
-                self.selected_lines = Some(line_idx..line_idx.saturating_add(1));
-            }
+            let anchor_pt = self.point_for_doc_offset(restored.anchor.byte_offset);
+            let focus_pt = self.point_for_doc_offset(restored.head.byte_offset);
+            self.active_line = focus_pt.line;
+            self.selection_anchor_line = Some(anchor_pt.line);
+            let text_range = super::selection::SourceTextRange::new(anchor_pt, focus_pt);
+            self.selected_lines = Some(text_range.line_span());
+            self.cross_line_selection = (!text_range.is_empty()).then_some(text_range);
         }
         if let Some(scroll_x) = state.scroll_x {
             let clamped = scroll_x.max(0.0);
@@ -347,42 +362,14 @@ impl SourceSurfaceView {
     #[must_use]
     pub fn selected_text_snapshot(&self, _cx: &App) -> Option<String> {
         let range = self.document.selection().range();
-        if range.is_empty() {
-            return None;
-        }
-        let byte_len = range.end.saturating_sub(range.start);
-        let clamped_end = range
-            .start
-            .saturating_add(byte_len.min(MAX_SELECTED_SNAPSHOT_BYTES));
-        let bytes = self.document.read_range(range.start..clamped_end).ok()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    /// Counts selected Unicode scalar values (characters) rather than raw UTF-8 byte deltas.
-    #[must_use]
-    fn selection_char_count(&self) -> Option<usize> {
-        let sel_range = self.document.selection().range();
-        if sel_range.is_empty() {
-            return None;
-        }
-        let byte_len = sel_range.end.saturating_sub(sel_range.start);
-        if byte_len <= MAX_SELECTION_CHAR_COUNT_BYTES
-            && let Ok(bytes) = self.document.read_range(sel_range)
-        {
-            let count = match std::str::from_utf8(&bytes) {
-                Ok(text) => text.chars().count(),
-                Err(_) => String::from_utf8_lossy(&bytes).chars().count(),
-            };
-            return Some(count);
-        }
-        Some(byte_len.min(usize::MAX as u64) as usize)
+        self.read_bounded_selection_text(range, MAX_SELECTED_SNAPSHOT_BYTES)
     }
 
     /// Builds bottom status-bar metadata for the focused pane.
     #[must_use]
     pub fn status_bar_contribution(&self) -> StatusBarContribution {
         let (line, col) = self.cursor_line_and_column();
-        let selection_chars = self.selection_char_count();
+        let selection_chars = self.selection_grapheme_count();
         let mode_label = if self.is_paged() {
             "Paged Source"
         } else {

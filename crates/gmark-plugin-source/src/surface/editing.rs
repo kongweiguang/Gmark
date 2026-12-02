@@ -4,12 +4,13 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gmark_document_runtime::DocumentId;
 use gmark_paged_document::ExternalChange;
-use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
 use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEvent};
-use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy};
+use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
+use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy, Task};
 
 use crate::highlight::{compute_highlight_batch, highlight_language_key};
 use crate::i18n;
@@ -96,10 +97,16 @@ impl SourceSurfaceView {
         });
 
         let weak_self = cx.weak_entity();
+        let weak_self_drag = cx.weak_entity();
         entity.update(cx, |source_line, _| {
             source_line.set_host_action_handler(move |action, window, cx| {
                 let _ = weak_self.update(cx, |view, cx| {
                     view.handle_line_host_action(line, action, window, cx);
+                });
+            });
+            source_line.set_pointer_drag_handler(move |event, window, cx| {
+                let _ = weak_self_drag.update(cx, |view, cx| {
+                    view.handle_line_pointer_drag(line, event, window, cx);
                 });
             });
         });
@@ -226,16 +233,26 @@ impl SourceSurfaceView {
         self.scroll_handle.scroll_to_item(local_idx, strategy);
     }
 
-    /// Projects the shared document's cross-line selection onto all currently mounted `SourceLine` rows.
+    /// Projects the shared document's active selection onto all currently mounted `SourceLine` rows.
+    ///
+    /// Covers multi-line slices (`start_col..line_len`, full `0..line_len` middle rows, `0..end_col`)
+    /// as well as host-initiated single-line selections (such as `Ctrl+A` or gutter line select)
+    /// that differ from a row's local `selected_range`, clearing stale projections everywhere else.
     pub(super) fn sync_projected_selections(&mut self, cx: &mut Context<Self>) {
         let selection = self.document.selection();
         let sel_range = selection.range();
         let reversed = selection.reversed();
-        let multi_line = self.document.line_for_offset(sel_range.start)
-            != self.document.line_for_offset(sel_range.end);
+        let multi_line = self.has_cross_line_selection();
+        let mounted_lines: Vec<usize> = self.row_lines.keys().copied().collect();
+        for line in &mounted_lines {
+            let _ = self.ensure_row_window(*line);
+        }
 
-        for (&line, entity) in &self.row_lines {
-            let projected = if multi_line && !sel_range.is_empty() {
+        for line in mounted_lines {
+            let Some(entity) = self.row_lines.get(&line).cloned() else {
+                continue;
+            };
+            let local_slice = if !sel_range.is_empty() {
                 self.row_cache.get(&line).and_then(|row_win| {
                     let start = sel_range.start.max(row_win.content_range.start);
                     let end = sel_range.end.min(row_win.content_range.end);
@@ -248,10 +265,51 @@ impl SourceSurfaceView {
             } else {
                 None
             };
+            let projected = if multi_line {
+                local_slice
+            } else {
+                local_slice.filter(|slice| entity.read(cx).selected_range() != *slice)
+            };
             entity.update(cx, |source_line, cx| {
                 source_line.set_projected_selection(projected, reversed, cx);
             });
         }
+    }
+
+    pub(super) fn sync_localized_placeholders(&mut self, cx: &mut Context<Self>) {
+        let find_ph = i18n::find_placeholder(cx);
+        let replace_ph = i18n::replace_placeholder(cx);
+        let goto_ph = i18n::go_to_placeholder(cx);
+        self.search_input
+            .update(cx, |input, cx| input.set_placeholder(find_ph, cx));
+        self.replace_input
+            .update(cx, |input, cx| input.set_placeholder(replace_ph, cx));
+        self.go_to_input
+            .update(cx, |input, cx| input.set_placeholder(goto_ph, cx));
+    }
+
+    pub(super) fn start_controller_event_subscription(&mut self, cx: &mut Context<Self>) {
+        self.controller_event_task = Task::ready(());
+        self.controller_events = None;
+        let Ok((document_id, subscription)) = self.document.subscribe_events() else {
+            return;
+        };
+        self.controller_events = Some(subscription);
+        self.controller_event_task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                let stop = this
+                    .update(cx, |view, cx| {
+                        view.poll_shared_document_events(document_id, cx)
+                    })
+                    .unwrap_or(true);
+                if stop {
+                    break;
+                }
+            }
+        });
     }
 
     /// Schedules cancellable background syntax highlighting for the currently visible lines.
