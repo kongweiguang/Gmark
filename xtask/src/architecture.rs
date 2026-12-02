@@ -53,6 +53,7 @@ const FORBIDDEN_ROOT_PLUGIN_VIEW_DOWNCASTS: &[&str] = &[
     "SvgPreviewView",
     "ImagePreviewView",
     "OpenFailureView",
+    "SettingsView",
 ];
 
 /// 执行全仓 Cargo 依赖方向、五层架构门禁、根包模块边界与源码结构检查。
