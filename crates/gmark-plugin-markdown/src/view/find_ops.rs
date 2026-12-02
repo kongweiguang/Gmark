@@ -2,10 +2,14 @@
 
 //! `MarkdownView` 查找替换操作、Go-To-Line 跳转、大纲导航历史与 GFM 表格插入。
 
+use std::collections::HashMap;
+
+use gmark_document::Revision;
 use gmark_document_core::{SourceAffinity, SourceSelection};
-use gpui::{App, Context, Focusable as _, SharedString, Window};
+use gpui::{App, Context, EntityId, Focusable as _, SharedString, Window};
 
 use crate::find_replace::{MarkdownFindOptions, apply_replace_all, apply_replace_single};
+use crate::projection::ProjectionRegionKind;
 
 use super::mode::MarkdownNavigationEntry;
 use super::{CrossBlockSelection, MarkdownView, MarkdownViewEvent};
@@ -122,6 +126,9 @@ impl MarkdownView {
     }
 
     /// 跳转到指定 0-based 源码行并记录导航历史（供大纲跳转与 Go-To-Line 共用）。
+    ///
+    /// 同时驱动源码列（`source_scroll_handle`）按源码行号居中滚动与渲染列（`rendered_scroll_handle`）
+    /// 按目标块对应的可见渲染行索引滚入视野，确保 `Live` / `Preview` / `Split` / `Source` 四种模式均真实滚动。
     pub fn jump_to_source_line(
         &mut self,
         zero_based_line: usize,
@@ -141,28 +148,138 @@ impl MarkdownView {
             let selection = SourceSelection::collapsed(range.start, SourceAffinity::Before);
             let _ = self.document.set_selection(selection);
         }
-        if let Some(target_id) = heading_id.as_deref()
-            && let Some(visible) = self.tree.visible_blocks().iter().find(|visible| {
-                visible
-                    .entity
-                    .read(cx)
-                    .presentation_fold_key
-                    .as_ref()
-                    .map(gpui::SharedString::as_ref)
-                    == Some(target_id)
-            })
-        {
-            self.active_block_id = Some(visible.entity.entity_id());
-            self.sync_live_cursor_and_selection(cx);
+        let heading_entity = heading_id.as_deref().and_then(|target_id| {
+            self.tree
+                .visible_blocks()
+                .iter()
+                .find(|visible| {
+                    visible
+                        .entity
+                        .read(cx)
+                        .presentation_fold_key
+                        .as_ref()
+                        .map(gpui::SharedString::as_ref)
+                        == Some(target_id)
+                })
+                .map(|visible| visible.entity.entity_id())
+        });
+        let target_entity =
+            heading_entity.or_else(|| self.block_entity_for_source_line(clamped_line, cx));
+        if let Some(entity_id) = target_entity {
+            self.active_block_id = Some(entity_id);
+            if heading_entity.is_some() {
+                self.sync_live_cursor_and_selection(cx);
+            } else {
+                // GoToLine / 行号跳转允许落到多行块内部，保留共享文档精确行号而非回退到块首行。
+                self.live_cursor_position = None;
+                self.live_selection_chars = None;
+            }
+            self.pending_rendered_scroll_target = Some(entity_id);
         } else {
             self.live_cursor_position = None;
             self.live_selection_chars = None;
+            self.pending_rendered_scroll_target = None;
         }
         self.source_scroll_handle
             .scroll_to_item(clamped_line, gpui::ScrollStrategy::Center);
         self.request_typewriter_scroll();
         self.bump_accessibility_revision();
         cx.notify();
+    }
+
+    /// 将 0-based 源码行号解析到所属 `DocumentTree` 块实体，优先使用当前修订的 `PreparedSplitProjection`
+    /// 区域行区间，缺失或过期时回退至块首行二分扫描。
+    pub(super) fn block_entity_for_source_line(
+        &self,
+        zero_based_line: usize,
+        cx: &App,
+    ) -> Option<EntityId> {
+        if let Some(projection) = self.prepared_projection.as_ref()
+            && projection.revision == Revision::from_u64(self.document.revision())
+        {
+            let roots = self.tree.root_blocks();
+            let mut root_cursor = 0usize;
+            let mut best_root: Option<EntityId> = None;
+            for (region, slot) in projection.regions.iter().zip(projection.nodes.iter()) {
+                let produced = if let Some(nodes) = slot {
+                    nodes.len()
+                } else if region.kind != ProjectionRegionKind::Blank {
+                    1
+                } else {
+                    0
+                };
+                if produced == 0 {
+                    continue;
+                }
+                let range_end = (root_cursor + produced).min(roots.len());
+                if root_cursor < range_end {
+                    let first_entity = roots[root_cursor].entity_id();
+                    if region.lines.start <= zero_based_line && zero_based_line < region.lines.end {
+                        if produced > 1 {
+                            let span = region.lines.end.saturating_sub(region.lines.start).max(1);
+                            let rel = zero_based_line.saturating_sub(region.lines.start);
+                            let offset = (rel * produced / span).min(produced - 1);
+                            return roots
+                                .get(root_cursor + offset)
+                                .map(|entity| entity.entity_id())
+                                .or(Some(first_entity));
+                        }
+                        return Some(first_entity);
+                    }
+                    if region.lines.start <= zero_based_line {
+                        best_root = roots
+                            .get(range_end.saturating_sub(1))
+                            .map(|entity| entity.entity_id());
+                    } else if best_root.is_none() {
+                        return Some(first_entity);
+                    } else {
+                        break;
+                    }
+                }
+                root_cursor += produced;
+            }
+            if best_root.is_some() {
+                return best_root;
+            }
+        }
+
+        let visible = self.tree.visible_blocks();
+        let mut best: Option<EntityId> = None;
+        for item in visible {
+            let entity_id = item.entity.entity_id();
+            let start_line = self.block_start_line_zero_based(entity_id, cx);
+            if start_line <= zero_based_line {
+                best = Some(entity_id);
+            } else {
+                break;
+            }
+        }
+        best.or_else(|| visible.first().map(|item| item.entity.entity_id()))
+    }
+
+    /// 将目标块实体解析为当前帧 `render_grouped_document_rows` 中的真实可见行索引；
+    /// 若目标位于折叠区或被省略的空段落代理内，则回退到最近的上游可见父/邻近行以保持折叠不变量。
+    pub(super) fn resolve_rendered_row_index(
+        &self,
+        target_entity: EntityId,
+        row_index_by_entity: &HashMap<EntityId, usize>,
+    ) -> Option<usize> {
+        if let Some(&row_index) = row_index_by_entity.get(&target_entity) {
+            return Some(row_index);
+        }
+        let all_blocks = self.tree.visible_blocks();
+        let target_pos = self.tree.visible_index_for_entity_id(target_entity)?;
+        for item in all_blocks[..target_pos].iter().rev() {
+            if let Some(&row_index) = row_index_by_entity.get(&item.entity.entity_id()) {
+                return Some(row_index);
+            }
+        }
+        for item in &all_blocks[target_pos + 1..] {
+            if let Some(&row_index) = row_index_by_entity.get(&item.entity.entity_id()) {
+                return Some(row_index);
+            }
+        }
+        None
     }
 
     /// 在文档末尾插入指定行列数的 GFM 表格并提交到共享文档。

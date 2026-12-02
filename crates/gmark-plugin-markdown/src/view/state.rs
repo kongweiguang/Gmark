@@ -164,6 +164,18 @@ impl MarkdownView {
         &self.tree
     }
 
+    /// 返回渲染列（Live / Preview / Split 右侧）滚动句柄，供测试与外围诊断核验真实视口滚动。
+    #[must_use]
+    pub fn rendered_scroll_handle(&self) -> &gpui::ScrollHandle {
+        &self.rendered_scroll_handle
+    }
+
+    /// 返回源码列（Source / Split 左侧）虚拟列表滚动句柄，供测试核验源码行同步滚动。
+    #[must_use]
+    pub fn source_scroll_handle(&self) -> &gpui::UniformListScrollHandle {
+        &self.source_scroll_handle
+    }
+
     /// 返回当前查找与替换状态机引用。
     #[must_use]
     pub fn find_state(&self) -> &MarkdownFindState {

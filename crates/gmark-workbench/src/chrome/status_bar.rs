@@ -126,6 +126,7 @@ pub struct StatusBarCallbacks {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusBarDisplaySummary {
     pub mode_label: Option<SharedString>,
+    pub mode_tooltip: Option<SharedString>,
     pub mode_picker_enabled: bool,
     pub encoding_label: Option<SharedString>,
     pub line_ending_label: Option<SharedString>,
@@ -202,9 +203,13 @@ pub fn summarize_status_bar_localized(
         .mode_label
         .as_ref()
         .map(|raw| localize_mode_label(raw.as_ref(), strings));
+    let mode_tooltip = (!snapshot.mode_picker_open)
+        .then(|| mode_label.clone())
+        .flatten();
 
     StatusBarDisplaySummary {
         mode_label,
+        mode_tooltip,
         mode_picker_enabled: snapshot.capabilities.supports_view_modes,
         encoding_label: contrib.encoding_label.clone(),
         line_ending_label: contrib.line_ending_label.clone(),

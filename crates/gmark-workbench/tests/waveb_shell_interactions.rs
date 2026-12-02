@@ -19,7 +19,7 @@ use gmark_workbench::{
     PaneSplitDirection, StatusBarContribution, TransientOverlayState, Workbench, WorkbenchEvent,
     chrome::{
         ShellChromeAction, StandardChromeSlot, StatusBarConfig, UpdatePanelAction,
-        UpdatePanelState, UpdatePanelView, open_status_overflow_picker,
+        UpdatePanelState, UpdatePanelView, open_status_overflow_picker, open_view_mode_picker,
         partition_status_bar_overflow, summarize_status_bar_localized,
     },
     workspace::{WorkspaceSidebarSlot, WorkspaceSidebarView},
@@ -384,4 +384,83 @@ fn unconfigured_dev_build_update_panel_is_localized_and_has_no_retry_button(
     let en = I18nStrings::en_us();
     assert!(en.shell.update_panel_unconfigured_key.contains("development build"));
     let _ = UpdatePanelAction::Dismiss;
+}
+
+#[gpui::test]
+fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    cx.update(|cx| I18nManager::init_with_language_id(cx, "zh-CN"));
+    let (wb, vcx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+
+    vcx.update(|_window, cx| {
+        let slot = StandardChromeSlot::for_workbench(wb.downgrade());
+        let doc = MockDocData::new("demo.md", "# Demo", None, false);
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            doc,
+            "live",
+            None,
+            cx,
+        );
+        wb.update(cx, |wb, cx| {
+            wb.set_chrome_slot(Box::new(slot), cx);
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, item.into_any(), true, cx)
+                .expect("insert md tab");
+        });
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // 1. 模式选择器关闭时：mode_picker_open == false，状态栏模式按钮保留本地化 tooltip ("实时")。
+    let zh = I18nStrings::zh_cn();
+    vcx.read(|cx| {
+        let snap = wb.read(cx).chrome_snapshot(cx);
+        assert!(!snap.mode_picker_open);
+        let summary = summarize_status_bar_localized(&snap, &zh);
+        assert_eq!(summary.mode_label.as_deref(), Some("实时"));
+        assert_eq!(summary.mode_tooltip.as_deref(), Some("实时"));
+    });
+
+    // 2. 打开右下角模式选择器：mode_picker_open == true 且 mode_tooltip == None，不再叠挂 hover tooltip。
+    vcx.update(|_window, cx| {
+        wb.update(cx, |wb, cx| {
+            assert!(open_view_mode_picker(wb, cx));
+        });
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    vcx.read(|cx| {
+        let snap = wb.read(cx).chrome_snapshot(cx);
+        assert!(snap.mode_picker_open);
+        let summary = summarize_status_bar_localized(&snap, &zh);
+        assert_eq!(summary.mode_label.as_deref(), Some("实时"));
+        assert_eq!(
+            summary.mode_tooltip, None,
+            "hover tooltip must be suppressed while mode picker overlay is open"
+        );
+    });
+    assert!(
+        vcx.debug_bounds("wb-status-mode-switch").is_some(),
+        "mode switch button must remain rendered"
+    );
+
+    // 3. 按 Escape 关闭模式选择器后：mode_picker_open 恢复 false，mode_tooltip 恢复 "实时"。
+    vcx.update(|window, cx| {
+        wb.update(cx, |wb, cx| {
+            let _ = wb.dismiss_escape(window, cx);
+        });
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    vcx.read(|cx| {
+        let snap = wb.read(cx).chrome_snapshot(cx);
+        assert!(!snap.mode_picker_open);
+        assert_eq!(
+            summarize_status_bar_localized(&snap, &zh)
+                .mode_tooltip
+                .as_deref(),
+            Some("实时")
+        );
+    });
 }

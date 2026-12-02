@@ -313,7 +313,7 @@ impl MarkdownView {
         (!out.is_empty()).then_some(out)
     }
 
-    fn block_start_line_zero_based(&self, entity_id: EntityId, cx: &App) -> usize {
+    pub(super) fn block_start_line_zero_based(&self, entity_id: EntityId, cx: &App) -> usize {
         let Some(root_idx) = self.tree.root_index_for_entity(entity_id) else {
             return 0;
         };

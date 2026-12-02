@@ -233,12 +233,18 @@ impl super::Workbench {
     pub fn chrome_snapshot(&self, cx: &App) -> ChromeSnapshot {
         let focused_pane = Some(self.pane_tree.focused_pane());
         let focused_tab = self.pane_tree.focused_tab().map(|entry| entry.tab_id);
+        let mode_picker_open = matches!(
+            self.overlays.transient(),
+            Some(crate::overlay::TransientOverlayState::StatusPicker(picker))
+                if picker.category.as_ref() == "view_mode"
+        );
         let Some(item) = self.pane_tree.focused_item() else {
             return ChromeSnapshot {
                 focused_pane,
                 focused_tab,
                 pane_count: self.pane_tree.pane_count(),
                 notice: self.last_notice.clone(),
+                mode_picker_open,
                 ..ChromeSnapshot::default()
             };
         };
@@ -258,6 +264,7 @@ impl super::Workbench {
             shared_views_for_focused_document: shared_views,
             pane_count: self.pane_tree.pane_count(),
             notice: self.last_notice.clone(),
+            mode_picker_open,
         }
     }
 

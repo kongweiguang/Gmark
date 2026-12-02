@@ -226,6 +226,8 @@ impl MarkdownView {
             let next_y = (current_y + f32::from(bounds.origin.y) - viewport_top - 48.0).max(0.0);
             self.rendered_scroll_handle
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(-next_y)));
+        } else {
+            self.pending_rendered_scroll_target = Some(target);
         }
         self.bump_accessibility_revision();
         cx.notify();

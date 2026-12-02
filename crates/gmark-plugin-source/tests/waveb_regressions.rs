@@ -8,17 +8,23 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gmark_application::EditorSettingsState;
+use gmark_application::{EditorSettingsState, OpenEntryPoint};
 use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection};
 use gmark_plugin_source::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
-    SourceEditorSettings, SourceSurfaceConfig, SourceSurfaceView,
+    SourceEditorSettings, SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig,
+    SourceSurfaceView,
+    highlight::{highlight_language_key, resolve_source_language},
+    i18n::{format_language_label, format_language_label_for_path},
 };
+use gmark_source_tools::SourceLanguage;
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{
-    CommandDispatchResult, DocumentCommand, OverlayRequest, PaneItemEvent, PaneItemEventSink,
+    CommandDispatchResult, DocumentCommand, DocumentOpenRequest, OverlayRequest, PaneItemEvent,
+    PaneItemEventSink, PaneItemHandle as _,
 };
 use gpui::{ClipboardItem, TestAppContext, point, px};
 
@@ -275,5 +281,92 @@ async fn context_menu_emits_localized_overlay_and_executes_commands(cx: &mut Tes
             let bytes = v.document().read_range(0..v.document().len()).expect("read");
             assert_eq!(String::from_utf8_lossy(&bytes), "{\"pasted\":1}");
         });
+    });
+}
+
+#[gpui::test]
+async fn svg_source_reports_svg_format_label_while_preserving_html_syntax_highlighting(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+
+    // 1. 纯函数契约：FormatId::SVG 与 `.svg` 扩展名统一返回 "SVG"，而底层语法高亮仍为 "html"。
+    assert_eq!(
+        format_language_label(FormatId::SVG, SourceLanguage::Html),
+        "SVG"
+    );
+    assert_eq!(
+        format_language_label_for_path(
+            FormatId::PLAIN_TEXT,
+            Some(Path::new("diagram.svg")),
+            SourceLanguage::Html,
+        ),
+        "SVG"
+    );
+    let resolved = resolve_source_language(Some(Path::new("diagram.svg")), FormatId::SVG.as_str());
+    assert_eq!(resolved, SourceLanguage::Html);
+    assert_eq!(highlight_language_key(resolved), Some("html"));
+
+    // 2. 真实打开 `.svg` 文件：状态栏 language_label 与右侧文档信息 `格式:` 均显示 `SVG` 而非 `html`。
+    let dir = tempfile::tempdir().expect("tempdir");
+    let svg_path = dir.path().join("architecture.svg");
+    std::fs::write(
+        &svg_path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\"/></svg>\n",
+    )
+    .expect("seed svg");
+
+    let factory = SourcePluginFactory::new(SourceOpenOptions::default());
+    let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
+
+    visual.update(|_window, cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        for format_id in [FormatId::SVG, FormatId::PLAIN_TEXT] {
+            let handle = factory
+                .create_source_handle(
+                    DocumentOpenRequest::for_path(
+                        format_id,
+                        svg_path.clone(),
+                        OpenEntryPoint::WorkspaceTree,
+                    ),
+                    cx,
+                )
+                .expect("open svg source handle");
+            assert_eq!(
+                handle.status_bar_contribution(cx).language_label.as_deref(),
+                Some("SVG"),
+                "SVG source status bar must show SVG instead of html (format_id={format_id:?})"
+            );
+            let outline = handle.outline_contribution(cx);
+            let format_entry = outline
+                .entries
+                .iter()
+                .find(|entry| entry.id.as_ref() == "info:format")
+                .expect("info:format entry");
+            assert_eq!(
+                format_entry.title.as_ref(),
+                "格式: SVG",
+                "SVG document info must show `格式: SVG` instead of `格式: html`"
+            );
+        }
+
+        I18nManager::init_with_language_id(cx, "en-US");
+        let handle_en = factory
+            .create_source_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::SVG,
+                    svg_path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open svg source handle en-US");
+        let format_entry_en = handle_en
+            .outline_contribution(cx)
+            .entries
+            .into_iter()
+            .find(|entry| entry.id.as_ref() == "info:format")
+            .expect("info:format entry en-US");
+        assert_eq!(format_entry_en.title.as_ref(), "Format: SVG");
     });
 }

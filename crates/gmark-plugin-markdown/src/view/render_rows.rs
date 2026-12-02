@@ -8,12 +8,23 @@
 //!   共享完全一致的内容列左锚点，不向左突出，也不对内部块产生双重水平 padding；
 //! - 连续引用不变量：共享同一 `quote_group_anchor` 的相邻块保持 `mt(0)`，使左边框竖线无缝衔接。
 
+use std::collections::HashMap;
+
 use gmark_ui::theme::{Theme, ThemeDimensions};
 use gpui::{AnyElement, App, Entity, EntityId, Hsla, Styled, div, prelude::*, px};
 use uuid::Uuid;
 
 use crate::blocks::{Block, BlockKind, CalloutVariant};
 use crate::tree::VisibleBlock;
+
+/// `render_grouped_document_rows` 的输出结果：同时产出顶层渲染行元素与块到顶层行索引的精确映射。
+///
+/// 因为 Callout / 脚注会将多个相邻块合入单个顶层外壳、而失焦/预览态空段落会被跳过，
+/// 大纲与行号跳转必须经由 `row_index_by_entity` 定位到可见渲染行索引，绝不能直接拿源码行号或块序索引。
+pub(super) struct RenderedDocumentRows {
+    pub(super) rows: Vec<AnyElement>,
+    pub(super) row_index_by_entity: HashMap<EntityId, usize>,
+}
 
 /// 单个可见块参与渲染行分组与间距计算所需的最小只读元数据。
 #[derive(Clone, Copy, Debug)]
@@ -209,16 +220,31 @@ pub(super) fn footnote_group_shell(
         .into_any_element()
 }
 
-/// 将折叠过滤后的可见块流按 Callout、Footnote 与普通/引用行分组渲染为垂直文档行。
+/// `render_grouped_document_rows` 的只读渲染配置，避免高参数列表并明确每帧不可变布局输入。
+pub(super) struct RenderedRowsLayout<'a> {
+    pub(super) is_preview: bool,
+    pub(super) focus_mode: bool,
+    pub(super) focused_entity_id: Option<EntityId>,
+    pub(super) active_entity_id: Option<EntityId>,
+    pub(super) max_width: f32,
+    pub(super) theme: &'a Theme,
+}
+
+/// 将折叠过滤后的可见块流按 Callout、Footnote 与普通/引用行分组渲染为垂直文档行，
+/// 每条顶层行直接承接 `max_width` 以作为 `rendered_scroll_handle` 的直系子节点供精确索引滚动。
 pub(super) fn render_grouped_document_rows(
     visible_blocks: &[VisibleBlock],
-    is_preview: bool,
-    focus_mode: bool,
-    focused_entity_id: Option<EntityId>,
-    active_entity_id: Option<EntityId>,
-    theme: &Theme,
+    layout: &RenderedRowsLayout<'_>,
     cx: &App,
-) -> Vec<AnyElement> {
+) -> RenderedDocumentRows {
+    let RenderedRowsLayout {
+        is_preview,
+        focus_mode,
+        focused_entity_id,
+        active_entity_id,
+        max_width,
+        theme,
+    } = *layout;
     let d = &theme.dimensions;
     let spacings: Vec<RenderedRowSpacingInfo> = visible_blocks
         .iter()
@@ -226,6 +252,7 @@ pub(super) fn render_grouped_document_rows(
         .collect();
 
     let mut rows = Vec::with_capacity(visible_blocks.len());
+    let mut row_index_by_entity = HashMap::with_capacity(visible_blocks.len());
     let mut root_gaps = RenderedRowGapState::default();
     let mut index = 0usize;
 
@@ -300,9 +327,14 @@ pub(super) fn render_grouped_document_rows(
                     .any(|visible| visible.entity.entity_id() == active_id)
             });
             let group_opacity = super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
+            let target_row_index = rows.len();
+            for visible in &visible_blocks[group_start..index] {
+                row_index_by_entity.insert(visible.entity.entity_id(), target_row_index);
+            }
             rows.push(
                 div()
                     .w_full()
+                    .max_w(px(max_width))
                     .flex_shrink_0()
                     .opacity(group_opacity)
                     .mt(px(top_gap))
@@ -356,9 +388,14 @@ pub(super) fn render_grouped_document_rows(
                     .any(|visible| visible.entity.entity_id() == active_id)
             });
             let group_opacity = super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
+            let target_row_index = rows.len();
+            for visible in &visible_blocks[group_start..index] {
+                row_index_by_entity.insert(visible.entity.entity_id(), target_row_index);
+            }
             rows.push(
                 div()
                     .w_full()
+                    .max_w(px(max_width))
                     .flex_shrink_0()
                     .opacity(group_opacity)
                     .mt(px(top_gap))
@@ -371,17 +408,22 @@ pub(super) fn render_grouped_document_rows(
 
         // 3. 普通块、引用块与源码空行：空行代理在失焦/预览态折叠，其余按 `root_gaps` 留白。
         let entity = visible_blocks[index].entity.clone();
+        let entity_id = entity.entity_id();
         let is_heading = matches!(entity.read(cx).kind(), BlockKind::Heading { .. });
-        let is_active = active_entity_id == Some(entity.entity_id());
+        let is_active = active_entity_id == Some(entity_id);
         let row_opacity = super::focus_modes::focus_row_opacity(focus_mode, is_active, is_heading);
         let gap = root_gaps.root_gap(spacing, d.block_gap);
         if let Some(gap) = resolve_row_gap(gap, spacing, is_preview, focused_entity_id, &entity) {
-            rows.push(wrap_entity_row_with_opacity(entity, gap, row_opacity));
+            row_index_by_entity.insert(entity_id, rows.len());
+            rows.push(wrap_top_level_row(entity, gap, row_opacity, max_width));
         }
         index += 1;
     }
 
-    rows
+    RenderedDocumentRows {
+        rows,
+        row_index_by_entity,
+    }
 }
 
 fn resolve_row_gap(
@@ -404,12 +446,23 @@ fn resolve_row_gap(
 }
 
 fn wrap_entity_row(entity: Entity<Block>, top_gap: f32) -> AnyElement {
-    wrap_entity_row_with_opacity(entity, top_gap, 1.0)
-}
-
-fn wrap_entity_row_with_opacity(entity: Entity<Block>, top_gap: f32, opacity: f32) -> AnyElement {
     div()
         .w_full()
+        .flex_shrink_0()
+        .mt(px(top_gap))
+        .child(entity)
+        .into_any_element()
+}
+
+fn wrap_top_level_row(
+    entity: Entity<Block>,
+    top_gap: f32,
+    opacity: f32,
+    max_width: f32,
+) -> AnyElement {
+    div()
+        .w_full()
+        .max_w(px(max_width))
         .flex_shrink_0()
         .opacity(opacity)
         .mt(px(top_gap))

@@ -268,7 +268,7 @@ pub fn render_status_bar(
         let mode_icon = icon_for_mode_label(raw_mode);
         right_items.push(render_mode_icon_button(
             mode_icon,
-            mode_label,
+            summary.mode_tooltip,
             summary.mode_picker_enabled,
             callbacks.on_open_mode_picker.clone(),
             d.status_bar_height,
@@ -342,10 +342,11 @@ pub(crate) fn icon_for_mode_label(label: &str) -> &'static str {
 
 /// 渲染右下角原版极简 15px 图标正方形模式切换按钮（绝不在状态栏平铺模式文字）。
 ///
-/// 单一模式文档（如光栅图片或大文件分页只读）呈静态单图标，不伪装成可展开下拉按钮。
+/// 单一模式文档（如光栅图片或大文件分页只读）呈静态单图标，不伪装成可展开下拉按钮；
+/// 当模式选择浮层处于打开态时，`tooltip_label` 为 `None`，不再挂载 hover tooltip 避免叠在浮层底边。
 fn render_mode_icon_button(
     icon_path: &'static str,
-    tooltip_label: SharedString,
+    tooltip_label: Option<SharedString>,
     interactive: bool,
     on_click: Option<StatusBarActionCallback>,
     height: f32,
@@ -360,7 +361,9 @@ fn render_mode_icon_button(
         .items_center()
         .justify_center()
         .rounded(px(4.0))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip_label.clone(), cx))
+        .when_some(tooltip_label, |this, label| {
+            this.tooltip(move |_window, cx| ui_tooltip(label.clone(), cx))
+        })
         .child(svg().path(icon_path).size(px(15.0)).text_color(style.icon));
 
     if !interactive {

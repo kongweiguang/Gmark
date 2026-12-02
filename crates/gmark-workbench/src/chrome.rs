@@ -94,6 +94,9 @@ pub struct ChromeSnapshot {
     pub shared_views_for_focused_document: usize,
     pub pane_count: usize,
     pub notice: Option<(NoticeLevel, SharedString)>,
+    /// 右下角视图模式选择器（`StatusPicker("view_mode")`）当前是否处于展开态；
+    /// 打开时状态栏模式按钮禁止挂载 hover tooltip，避免与浮层底边重叠。
+    pub mode_picker_open: bool,
 }
 
 /// 窗口级 Chrome 插槽，向 `Workbench` 注入标题栏、底部状态栏与右侧文档大纲侧栏。

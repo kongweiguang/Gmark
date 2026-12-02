@@ -388,7 +388,11 @@ impl SourceSurfaceView {
         } else {
             "Source"
         };
-        let language_label = i18n::format_language_label(self.format_id, self.source_language);
+        let language_label = i18n::format_language_label_for_path(
+            self.format_id,
+            self.file_path.as_deref(),
+            self.source_language,
+        );
         StatusBarContribution {
             mode_label: Some(SharedString::from(mode_label)),
             cursor_line: Some(line),

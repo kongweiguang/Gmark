@@ -321,15 +321,29 @@ impl MarkdownView {
             self.rendered_vertical_padding_px(viewport_height, theme.dimensions.editor_padding);
         let _ = self.ensure_typewriter_caret_centered(window, cx);
         let editor_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx);
-        let rows = super::render_rows::render_grouped_document_rows(
+        let rendered = super::render_rows::render_grouped_document_rows(
             &visible_blocks,
-            is_preview,
-            self.focus_mode,
-            focused_entity_id,
-            active_entity_id,
-            &theme,
+            &super::render_rows::RenderedRowsLayout {
+                is_preview,
+                focus_mode: self.focus_mode,
+                focused_entity_id,
+                active_entity_id,
+                max_width,
+                theme: &theme,
+            },
             cx,
         );
+        if let Some(target_entity) = self.pending_rendered_scroll_target.take()
+            && let Some(row_index) =
+                self.resolve_rendered_row_index(target_entity, &rendered.row_index_by_entity)
+        {
+            if row_index == 0 {
+                self.rendered_scroll_handle
+                    .set_offset(gpui::point(px(0.0), px(0.0)));
+            } else {
+                self.rendered_scroll_handle.scroll_to_top_of_item(row_index);
+            }
+        }
 
         div()
             .id(id)
@@ -345,6 +359,7 @@ impl MarkdownView {
             .flex()
             .flex_col()
             .items_center()
+            .gap(px(0.0))
             .when_some(editor_font, |this, family| this.font_family(family))
             .on_mouse_down(
                 MouseButton::Right,
@@ -358,15 +373,7 @@ impl MarkdownView {
                     );
                 }),
             )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(max_width))
-                    .flex()
-                    .flex_col()
-                    .gap(px(0.0))
-                    .children(rows),
-            )
+            .children(rendered.rows)
             .into_any_element()
     }
 

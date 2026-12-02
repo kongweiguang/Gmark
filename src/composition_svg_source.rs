@@ -443,6 +443,7 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         let mut contribution = self.inner.status_bar_contribution(cx);
+        contribution.language_label = Some("SVG".into());
         if self.host_view.read(cx).mode() == SvgHostMode::Split {
             contribution.mode_label = Some("Split".into());
         }
@@ -450,7 +451,13 @@ impl PaneItemHandle for SvgSourcePaneItemHandle {
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {
-        self.inner.outline_contribution(cx)
+        let mut outline = self.inner.outline_contribution(cx);
+        if let Some(entry) = outline.entries.iter_mut().find(|e| e.id.as_ref() == "info:format")
+            && let Some((prefix, _)) = entry.title.split_once(':')
+        {
+            entry.title = format!("{prefix}: SVG").into();
+        }
+        outline
     }
 
     fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {

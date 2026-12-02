@@ -41,9 +41,12 @@ pub fn is_chinese(cx: &App) -> bool {
 
 /// Maps `format_id` and detected `source_language` to a clean human-readable status-bar label.
 ///
-/// Ensures CSV/TSV/JSONL/JSON never degrade to raw `"text"` or internal `"json_lines"`.
+/// Ensures CSV/TSV/JSONL/JSON/SVG never degrade to raw `"text"`, `"html"`, or internal `"json_lines"`.
 #[must_use]
 pub fn format_language_label(format_id: FormatId, source_language: SourceLanguage) -> &'static str {
+    if format_id == FormatId::SVG {
+        return "SVG";
+    }
     if format_id == FormatId::CSV {
         return "CSV";
     }
@@ -61,6 +64,25 @@ pub fn format_language_label(format_id: FormatId, source_language: SourceLanguag
         SourceLanguage::JsonLines => "JSONL",
         _ => source_language.canonical_name(),
     }
+}
+
+/// Path-aware variant of [`format_language_label`] so `.svg` files opened in safe/plain source
+/// mode still present `"SVG"` in status bar & document info while preserving HTML/XML highlighting.
+#[must_use]
+pub fn format_language_label_for_path(
+    format_id: FormatId,
+    file_path: Option<&Path>,
+    source_language: SourceLanguage,
+) -> &'static str {
+    if format_id == FormatId::SVG
+        || file_path
+            .and_then(Path::extension)
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        return "SVG";
+    }
+    format_language_label(format_id, source_language)
 }
 
 /// Localized placeholder for the Find input box.
