@@ -9,16 +9,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gmark_plugin_markdown::MarkdownView;
-use gmark_plugin_source::SourceSurfaceView;
-use gmark_plugin_structured::StructuredSurfaceView;
 use gmark_workbench::{
     AnyPaneItem, CloseStepOutcome, CommandDispatchResult, DocumentCommand, ExportCommandHandler,
-    NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest, Workbench,
+    ExportPayload as SdkExportPayload, NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest,
+    Workbench,
 };
 use gpui::{App, AppContext as _, WeakEntity, Window};
 
-use super::svg_source::SvgSourceHostView;
 use crate::i18n::I18nManager;
 use crate::theme::ThemeManager;
 
@@ -399,66 +396,34 @@ enum ExportPayload {
     Unsupported,
 }
 
-/// 从活动 `AnyPaneItem` 读取待导出的 Markdown 全文或当前选区文本（含源码/结构化/SVG 源码纯文本选区）。
+/// 从活动 `AnyPaneItem` 经统一 `PaneItemHandle::export_payload` 契约读取待导出载荷（零视图 downcast）。
 ///
 /// 约束：
-/// - `ExportSelection` 在无选区时返回 `EmptySelection` 而绝不静默导出全文；
+/// - `ExportSelection` 在支持文本选区的视图上无选区时返回 `EmptySelection` 而绝不静默导出全文；
 /// - 非 Markdown 文档的选区作为 UTF-8 纯文本原样导出，绝不误经 Markdown 渲染为 HTML。
 fn extract_export_payload(
     item: &AnyPaneItem,
     selection_only: bool,
     cx: &App,
 ) -> ExportPayload {
-    if let Ok(md_view) = item.view().downcast::<MarkdownView>() {
-        let view = md_view.read(cx);
-        if selection_only {
-            return match view.selected_markdown_snapshot(cx) {
-                Some(selected) if !selected.is_empty() => ExportPayload::Markdown(selected),
-                _ => ExportPayload::EmptySelection,
-            };
+    match item.export_payload(selection_only, cx) {
+        Some(SdkExportPayload::Markdown(text)) if !text.is_empty() => ExportPayload::Markdown(text),
+        Some(SdkExportPayload::PlainText(text)) if !text.is_empty() => {
+            ExportPayload::PlainText(text)
         }
-        return ExportPayload::Markdown(view.markdown_source_snapshot(cx));
-    }
-    if let Ok(src_view) = item.view().downcast::<SourceSurfaceView>() {
-        let view = src_view.read(cx);
-        if selection_only {
-            return match view.selected_text_snapshot(cx) {
-                Some(selected) if !selected.is_empty() => {
-                    if item.format_id() == gmark_document_core::FormatId::MARKDOWN {
-                        ExportPayload::Markdown(selected)
-                    } else {
-                        ExportPayload::PlainText(selected)
-                    }
+        Some(_) if selection_only => ExportPayload::EmptySelection,
+        Some(SdkExportPayload::Markdown(text)) => ExportPayload::Markdown(text),
+        Some(SdkExportPayload::PlainText(text)) => ExportPayload::PlainText(text),
+        None => {
+            if selection_only {
+                let caps = item.capabilities(cx);
+                if caps.exportable || caps.searchable {
+                    return ExportPayload::EmptySelection;
                 }
-                _ => ExportPayload::EmptySelection,
-            };
-        }
-        if item.format_id() == gmark_document_core::FormatId::MARKDOWN
-            && let Some(snap) = view
-                .document()
-                .handle()
-                .lock()
-                .ok()
-                .and_then(|ctrl| ctrl.session().resident_snapshot())
-        {
-            return ExportPayload::Markdown(snap.text());
+            }
+            ExportPayload::Unsupported
         }
     }
-    if selection_only {
-        if let Ok(structured_view) = item.view().downcast::<StructuredSurfaceView>() {
-            return match structured_view.read(cx).selected_text_snapshot(cx) {
-                Some(selected) if !selected.is_empty() => ExportPayload::PlainText(selected),
-                _ => ExportPayload::EmptySelection,
-            };
-        }
-        if let Ok(svg_host) = item.view().downcast::<SvgSourceHostView>() {
-            return match svg_host.read(cx).surface.read(cx).selected_text_snapshot(cx) {
-                Some(selected) if !selected.is_empty() => ExportPayload::PlainText(selected),
-                _ => ExportPayload::EmptySelection,
-            };
-        }
-    }
-    ExportPayload::Unsupported
 }
 
 #[cfg(test)]

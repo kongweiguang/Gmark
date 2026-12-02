@@ -9,16 +9,16 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, Window};
 
-use crate::contracts::{DocumentCommand, PaneItemId};
+use crate::contracts::PaneItemId;
 use crate::pane_tree::{PaneId, PaneTree, TabId};
 use crate::workbench::{CloseRequestOutcome, Workbench};
 
 use super::paths::{normalize_workspace_path, path_is_within, paths_match};
 
-/// 通知已打开文档其绑定路径发生重命名/移动的命令前缀。
-pub const PATH_RENAMED_COMMAND_PREFIX: &str = "workspace:path_renamed:";
-/// 通知已打开文档其绑定文件已被删除的命令前缀。
-pub const PATH_DELETED_COMMAND_PREFIX: &str = "workspace:path_deleted:";
+pub use gmark_plugin_sdk::{
+    PATH_DELETED_COMMAND_PREFIX, PATH_RENAMED_COMMAND_PREFIX, build_path_deleted_command,
+    build_path_renamed_command, parse_path_deleted_command, parse_path_renamed_command,
+};
 
 /// 全 `PaneTree` 受路径变更影响的标签记录。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,48 +60,6 @@ pub fn map_moved_path(path: &Path, source: &Path, destination: &Path) -> PathBuf
         return mapped;
     }
     norm_path
-}
-
-/// 构造路径重命名/移动后的文档通知命令（供插件同步内部绑定路径与标题）。
-#[must_use]
-pub fn build_path_renamed_command(old_path: &Path, new_path: &Path) -> DocumentCommand {
-    let payload = serde_json::json!({
-        "from": old_path.to_string_lossy(),
-        "to": new_path.to_string_lossy(),
-    });
-    DocumentCommand::Custom(format!("{PATH_RENAMED_COMMAND_PREFIX}{payload}"))
-}
-
-/// 解析路径重命名/移动通知命令，返回 `(old_path, new_path)`。
-#[must_use]
-pub fn parse_path_renamed_command(command: &DocumentCommand) -> Option<(PathBuf, PathBuf)> {
-    let DocumentCommand::Custom(raw) = command else {
-        return None;
-    };
-    let json = raw.strip_prefix(PATH_RENAMED_COMMAND_PREFIX)?;
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let from = value.get("from")?.as_str()?;
-    let to = value.get("to")?.as_str()?;
-    Some((PathBuf::from(from), PathBuf::from(to)))
-}
-
-/// 构造文件删除后的文档通知命令（用于脏文档或被 `DetachGuard` 阻塞未能立即关闭的标签）。
-#[must_use]
-pub fn build_path_deleted_command(deleted_path: &Path) -> DocumentCommand {
-    DocumentCommand::Custom(format!(
-        "{PATH_DELETED_COMMAND_PREFIX}{}",
-        deleted_path.to_string_lossy()
-    ))
-}
-
-/// 解析文件删除通知命令，返回被删除的磁盘路径。
-#[must_use]
-pub fn parse_path_deleted_command(command: &DocumentCommand) -> Option<PathBuf> {
-    let DocumentCommand::Custom(raw) = command else {
-        return None;
-    };
-    raw.strip_prefix(PATH_DELETED_COMMAND_PREFIX)
-        .map(PathBuf::from)
 }
 
 /// 遍历整棵单轨 `PaneTree`，收集全部受 `target_path`（单文件或目录子树）影响的标签。

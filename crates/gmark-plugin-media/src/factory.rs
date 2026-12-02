@@ -5,6 +5,7 @@
 
 mod routing;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
@@ -16,7 +17,7 @@ use gmark_document_core::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry, StorageClass,
     ViewDescriptor,
 };
-use gmark_workbench::{AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemId};
+use gmark_plugin_sdk::{AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemId};
 use gpui::{App, AppContext as _, Window};
 
 use crate::actions::MediaHostHooks;
@@ -24,6 +25,7 @@ use crate::handle::MediaPaneItemHandle;
 use crate::i18n::MediaStrings;
 use crate::image_view::ImagePreviewView;
 use crate::open_failure_view::OpenFailureView;
+use crate::svg_document::SvgDocumentView;
 use crate::svg_view::SvgPreviewView;
 use crate::view_state::{MediaViewKind, MediaViewState, OpenFailureKind};
 
@@ -52,8 +54,8 @@ pub fn media_plugin_descriptor() -> DocumentPluginDescriptor {
     }
     formats.push(FormatDescriptor {
         id: FormatId::OPEN_FAILURE,
-        label: "Open Failure",
-        extensions: &[],
+        label: Cow::Borrowed("Open Failure"),
+        extensions: Cow::Borrowed(&[]),
         priority: 0,
         storage_class: StorageClass::BinaryReadOnly,
         supports_paged_fallback: false,
@@ -64,10 +66,12 @@ pub fn media_plugin_descriptor() -> DocumentPluginDescriptor {
     });
 
     DocumentPluginDescriptor {
-        id: MEDIA_PLUGIN_ID,
-        display_name: "Media & SVG",
-        version: "1.0.0",
-        description: "Built-in SVG preview, read-only raster image preview, and open failure view",
+        id: Cow::Borrowed(MEDIA_PLUGIN_ID),
+        display_name: Cow::Borrowed("Media & SVG"),
+        version: Cow::Borrowed("1.0.0"),
+        description: Cow::Borrowed(
+            "Built-in SVG preview/source/split, read-only raster image preview, and open failure view",
+        ),
         formats,
         provided_views: vec![
             DocumentViewId::source(),
@@ -100,6 +104,7 @@ pub enum MediaRouteRequest {
 /// GPUI plugin factory for `FormatId::IMAGE`, `FormatId::SVG`, and `FormatId::OPEN_FAILURE`.
 pub struct MediaPluginFactory {
     descriptor: DocumentPluginDescriptor,
+    format_ids: Vec<FormatId>,
     hooks: MediaHostHooks,
 }
 
@@ -121,6 +126,7 @@ impl MediaPluginFactory {
     pub fn with_hooks(hooks: MediaHostHooks) -> Self {
         Self {
             descriptor: media_plugin_descriptor(),
+            format_ids: MEDIA_FORMAT_IDS.to_vec(),
             hooks,
         }
     }
@@ -148,7 +154,8 @@ impl MediaPluginFactory {
     }
 
     /// Constructs a typed [`MediaPaneItemHandle`] directly from a resident [`OpenedSvgRoute`],
-    /// preserving the shared `DocumentLease` and `DocumentId` issued by `OpenRouter`.
+    /// preserving the shared `DocumentLease` and `DocumentId` issued by `OpenRouter` inside a
+    /// native three-mode [`SvgDocumentView`] (`Source` / `Split` / `Preview`).
     pub fn create_svg_from_route(
         &self,
         route: OpenedSvgRoute,
@@ -160,13 +167,26 @@ impl MediaPluginFactory {
         let path = Some(route.open.file_path.clone());
         let document_id = route.open.document_id;
         let lease = route.open.lease;
+        let fallback_handle = lease.handle();
         let state = view_state.cloned();
         let hooks = self.hooks.clone();
+        if let Ok(doc) = SvgDocumentView::create_from_shared_lease(
+            id,
+            path.clone(),
+            lease,
+            state.as_ref(),
+            hooks.clone(),
+            cx,
+        ) {
+            let preview = doc.read(cx).preview_view().clone();
+            return MediaPaneItemHandle::svg_document(id, doc, preview);
+        }
+        let fallback_lease = fallback_handle.lease();
         let entity = cx.new(|cx| {
             SvgPreviewView::from_shared_lease(
                 id,
                 path,
-                lease,
+                fallback_lease,
                 document_id,
                 state.as_ref(),
                 hooks,
@@ -231,7 +251,7 @@ impl MediaPluginFactory {
 
 impl DocumentPluginFactory for MediaPluginFactory {
     fn format_ids(&self) -> &[FormatId] {
-        &MEDIA_FORMAT_IDS
+        &self.format_ids
     }
 
     fn descriptor(&self) -> &DocumentPluginDescriptor {
@@ -245,8 +265,8 @@ impl DocumentPluginFactory for MediaPluginFactory {
         cx: &mut App,
     ) -> Result<AnyPaneItem> {
         let item_id = open.item_id.unwrap_or_default();
-        match open.format_id {
-            FormatId::IMAGE => {
+        match open.format_id.as_str() {
+            "image" => {
                 let Some(path) = open.path else {
                     bail!("image preview requires a file path");
                 };
@@ -257,34 +277,29 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 });
                 Ok(MediaPaneItemHandle::image(item_id, view).into_any_item())
             }
-            FormatId::SVG => {
+            "svg" => {
                 let Some(path) = open.path else {
                     bail!("SVG preview requires a file path");
                 };
                 let state = open.view_state;
                 let hooks = self.hooks.clone();
-                let shared = hooks
-                    .on_acquire_svg_lease
-                    .as_ref()
-                    .and_then(|acquire| acquire(&path));
-                let view = if let Some((lease, document_id)) = shared {
-                    cx.new(|cx| {
-                        SvgPreviewView::from_shared_lease(
-                            item_id,
-                            Some(path),
-                            lease,
-                            document_id,
-                            state.as_ref(),
-                            hooks,
-                            cx,
-                        )
-                    })
-                } else {
-                    cx.new(|cx| SvgPreviewView::from_path(item_id, path, state.as_ref(), hooks, cx))
-                };
+                if let Ok(doc) = SvgDocumentView::create_from_path(
+                    item_id,
+                    path.clone(),
+                    state.as_ref(),
+                    hooks.clone(),
+                    cx,
+                ) {
+                    let preview = doc.read(cx).preview_view().clone();
+                    return Ok(
+                        MediaPaneItemHandle::svg_document(item_id, doc, preview).into_any_item(),
+                    );
+                }
+                let view =
+                    cx.new(|cx| SvgPreviewView::from_path(item_id, path, state.as_ref(), hooks, cx));
                 Ok(MediaPaneItemHandle::svg(item_id, view).into_any_item())
             }
-            FormatId::OPEN_FAILURE => {
+            "open_failure" => {
                 let path = open.path.unwrap_or_default();
                 let decoded = MediaViewState::from_session_view_state(
                     MediaViewKind::OpenFailure,

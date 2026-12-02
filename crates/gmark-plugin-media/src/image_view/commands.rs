@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gmark_workbench::{NoticeLevel, PaneItemEvent};
+use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gpui::{Context, SharedString, Window};
 
 use super::ImagePreviewView;

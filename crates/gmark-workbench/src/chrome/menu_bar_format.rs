@@ -18,14 +18,17 @@ use crate::i18n::is_chinese_strings;
 use super::menu_bar_model::{MenuBarItem, TopLevelMenu};
 
 /// 按焦点文档格式与可选插件菜单贡献构造紧贴在「帮助」之前的专属顶级菜单。
+///
+/// 当聚焦项为 `FormatId::SETTINGS`（非文档类工具标签）且无插件自定义菜单时返回 `None`，
+/// 使顶栏保持「文件 / 编辑 / 视图 / 帮助」清洁结构，避免为设置页伪造「文本」菜单。
 #[must_use]
 pub fn build_format_top_level_menu(
     format_id: Option<FormatId>,
     custom: Option<&DocumentMenuContribution>,
     strings: &I18nStrings,
-) -> TopLevelMenu {
+) -> Option<TopLevelMenu> {
     if let Some(contribution) = custom {
-        return TopLevelMenu {
+        return Some(TopLevelMenu {
             id: contribution.id.clone(),
             label: contribution.label.clone(),
             items: contribution
@@ -33,19 +36,20 @@ pub fn build_format_top_level_menu(
                 .iter()
                 .map(convert_plugin_menu_entry)
                 .collect(),
-        };
+        });
     }
 
     let chinese = is_chinese_strings(strings);
-    match format_id {
-        Some(FormatId::MARKDOWN) => build_markdown_menu(strings, chinese),
-        Some(FormatId::JSON) => build_json_menu(strings, chinese),
-        Some(FormatId::JSON_LINES) => build_jsonl_menu(strings, chinese),
-        Some(FormatId::CSV) => build_delimited_menu("menu.format.csv", "CSV", strings, chinese),
-        Some(FormatId::TSV) => build_delimited_menu("menu.format.tsv", "TSV", strings, chinese),
-        Some(FormatId::SVG) => build_svg_menu(strings, chinese),
-        Some(FormatId::IMAGE) => build_image_menu(strings, chinese),
-        _ => build_text_menu(strings, chinese),
+    match format_id.as_ref().map(FormatId::as_str) {
+        Some("settings") => None,
+        Some("markdown") => Some(build_markdown_menu(strings, chinese)),
+        Some("json") => Some(build_json_menu(strings, chinese)),
+        Some("json_lines" | "jsonl") => Some(build_jsonl_menu(strings, chinese)),
+        Some("csv") => Some(build_delimited_menu("menu.format.csv", "CSV", strings, chinese)),
+        Some("tsv") => Some(build_delimited_menu("menu.format.tsv", "TSV", strings, chinese)),
+        Some("svg") => Some(build_svg_menu(strings, chinese)),
+        Some("image") => Some(build_image_menu(strings, chinese)),
+        _ => Some(build_text_menu(strings, chinese)),
     }
 }
 

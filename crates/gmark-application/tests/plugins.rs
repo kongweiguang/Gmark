@@ -2,6 +2,7 @@
 
 //! `DocumentPluginRegistry` 声明式注册、冲突校验与原子回滚单元测试。
 
+use std::borrow::Cow;
 use std::error::Error;
 use std::path::Path;
 
@@ -14,14 +15,15 @@ use gmark_document_core::{
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 fn sample_custom_format(id: FormatId, ext: &'static str) -> FormatDescriptor {
+    let extensions: Vec<Cow<'static, str>> = match ext {
+        "toml" => vec![Cow::Borrowed("toml")],
+        "yaml" => vec![Cow::Borrowed("yaml"), Cow::Borrowed("yml")],
+        _ => vec![Cow::Borrowed("custom")],
+    };
     FormatDescriptor {
         id,
-        label: "Custom Format",
-        extensions: match ext {
-            "toml" => &["toml"],
-            "yaml" => &["yaml", "yml"],
-            _ => &["custom"],
-        },
+        label: Cow::Borrowed("Custom Format"),
+        extensions: Cow::Owned(extensions),
         priority: 120,
         storage_class: StorageClass::SourceBacked,
         supports_paged_fallback: true,
@@ -44,19 +46,19 @@ fn builtin_default_registers_all_core_plugins_and_formats() -> TestResult {
     let (svg_plugin, svg_format) = registry
         .resolve_by_path(Path::new("diagram.svg"))
         .ok_or("missing svg plugin")?;
-    assert_eq!(svg_plugin.id, "gmark.media");
+    assert_eq!(svg_plugin.id.as_ref(), "gmark.media");
     assert_eq!(svg_format.id, FormatId::SVG);
 
     let (img_plugin, img_format) = registry
         .resolve_by_path(Path::new("picture.PNG"))
         .ok_or("missing image plugin")?;
-    assert_eq!(img_plugin.id, "gmark.media");
+    assert_eq!(img_plugin.id.as_ref(), "gmark.media");
     assert_eq!(img_format.id, FormatId::IMAGE);
 
     let (csv_plugin, csv_format) = registry
         .resolve_by_path(Path::new("metrics.csv"))
         .ok_or("missing csv plugin")?;
-    assert_eq!(csv_plugin.id, "gmark.structured");
+    assert_eq!(csv_plugin.id.as_ref(), "gmark.structured");
     assert_eq!(csv_format.id, FormatId::CSV);
     Ok(())
 }
@@ -68,10 +70,10 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
     let initial_format_count = registry.format_registry().all().len();
 
     let empty_id = DocumentPluginDescriptor {
-        id: "   ",
-        display_name: "Empty",
-        version: "0.1.0",
-        description: "invalid",
+        id: Cow::Borrowed("   "),
+        display_name: Cow::Borrowed("Empty"),
+        version: Cow::Borrowed("0.1.0"),
+        description: Cow::Borrowed("invalid"),
         formats: vec![sample_custom_format(FormatId::new("ext_a"), "toml")],
         provided_views: vec![DocumentViewId::source()],
         capabilities: DocumentCapabilities::source_text(),
@@ -84,10 +86,10 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
     );
 
     let duplicate_id = DocumentPluginDescriptor {
-        id: "gmark.markdown",
-        display_name: "Duplicate Markdown",
-        version: "0.1.0",
-        description: "duplicate",
+        id: Cow::Borrowed("gmark.markdown"),
+        display_name: Cow::Borrowed("Duplicate Markdown"),
+        version: Cow::Borrowed("0.1.0"),
+        description: Cow::Borrowed("duplicate"),
         formats: vec![sample_custom_format(FormatId::new("ext_b"), "toml")],
         provided_views: vec![DocumentViewId::source()],
         capabilities: DocumentCapabilities::source_text(),
@@ -96,14 +98,16 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
     };
     assert_eq!(
         registry.register(duplicate_id),
-        Err(PluginRegistryError::DuplicatePluginId("gmark.markdown"))
+        Err(PluginRegistryError::DuplicatePluginId(Cow::Borrowed(
+            "gmark.markdown"
+        )))
     );
 
     let missing_formats = DocumentPluginDescriptor {
-        id: "ext.empty_formats",
-        display_name: "Missing Formats",
-        version: "0.1.0",
-        description: "missing formats",
+        id: Cow::Borrowed("ext.empty_formats"),
+        display_name: Cow::Borrowed("Missing Formats"),
+        version: Cow::Borrowed("0.1.0"),
+        description: Cow::Borrowed("missing formats"),
         formats: Vec::new(),
         provided_views: vec![DocumentViewId::source()],
         capabilities: DocumentCapabilities::source_text(),
@@ -112,14 +116,16 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
     };
     assert_eq!(
         registry.register(missing_formats),
-        Err(PluginRegistryError::MissingFormats("ext.empty_formats"))
+        Err(PluginRegistryError::MissingFormats(Cow::Borrowed(
+            "ext.empty_formats"
+        )))
     );
 
     let missing_views = DocumentPluginDescriptor {
-        id: "ext.empty_views",
-        display_name: "Missing Views",
-        version: "0.1.0",
-        description: "missing views",
+        id: Cow::Borrowed("ext.empty_views"),
+        display_name: Cow::Borrowed("Missing Views"),
+        version: Cow::Borrowed("0.1.0"),
+        description: Cow::Borrowed("missing views"),
         formats: vec![sample_custom_format(FormatId::new("ext_c"), "toml")],
         provided_views: Vec::new(),
         capabilities: DocumentCapabilities::source_text(),
@@ -128,14 +134,16 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
     };
     assert_eq!(
         registry.register(missing_views),
-        Err(PluginRegistryError::MissingProvidedViews("ext.empty_views"))
+        Err(PluginRegistryError::MissingProvidedViews(Cow::Borrowed(
+            "ext.empty_views"
+        )))
     );
 
     let undeclared_view = DocumentPluginDescriptor {
-        id: "ext.undeclared_view",
-        display_name: "Undeclared View",
-        version: "0.1.0",
-        description: "undeclared default view",
+        id: Cow::Borrowed("ext.undeclared_view"),
+        display_name: Cow::Borrowed("Undeclared View"),
+        version: Cow::Borrowed("0.1.0"),
+        description: Cow::Borrowed("undeclared default view"),
         formats: vec![sample_custom_format(FormatId::new("ext_d"), "toml")],
         provided_views: vec![DocumentViewId::new("other-view")],
         capabilities: DocumentCapabilities::source_text(),
@@ -145,7 +153,7 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
     assert_eq!(
         registry.register(undeclared_view),
         Err(PluginRegistryError::UndeclaredDefaultView {
-            plugin_id: "ext.undeclared_view",
+            plugin_id: Cow::Borrowed("ext.undeclared_view"),
             format_id: FormatId::new("ext_d"),
             view_id: DocumentViewId::source(),
         })
@@ -153,10 +161,10 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
 
     // 部分格式合法、第二个格式与内置 MARKDOWN ID 冲突时，整个注册必须原子回滚。
     let conflicting_second_format = DocumentPluginDescriptor {
-        id: "ext.partial_conflict",
-        display_name: "Partial Conflict",
-        version: "0.1.0",
-        description: "atomic rollback check",
+        id: Cow::Borrowed("ext.partial_conflict"),
+        display_name: Cow::Borrowed("Partial Conflict"),
+        version: Cow::Borrowed("0.1.0"),
+        description: Cow::Borrowed("atomic rollback check"),
         formats: vec![
             sample_custom_format(FormatId::new("ext_valid_first"), "toml"),
             sample_custom_format(FormatId::MARKDOWN, "yaml"),
@@ -169,8 +177,8 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
     assert_eq!(
         registry.register(conflicting_second_format),
         Err(PluginRegistryError::InvalidFormat {
-            plugin_id: "ext.partial_conflict",
-            source: FormatRegistryError::DuplicateId("markdown"),
+            plugin_id: Cow::Borrowed("ext.partial_conflict"),
+            source: FormatRegistryError::DuplicateId(Cow::Borrowed("markdown")),
         })
     );
 
@@ -188,12 +196,12 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
 #[test]
 fn supports_registering_extension_plugin_and_resolving_by_path() -> TestResult {
     let mut registry = DocumentPluginRegistry::builtin_default();
-    let toml_format = sample_custom_format(FormatId::new("toml"), "toml");
+    let toml_format = sample_custom_format(FormatId::from_owned("toml".to_owned()), "toml");
     registry.register(DocumentPluginDescriptor {
-        id: "ext.toml",
-        display_name: "TOML Config",
-        version: "0.2.0",
-        description: "Extension plugin for TOML files",
+        id: Cow::Owned("ext.toml".to_owned()),
+        display_name: Cow::Owned("TOML Config".to_owned()),
+        version: Cow::Owned("0.2.0".to_owned()),
+        description: Cow::Owned("Extension plugin for TOML files".to_owned()),
         formats: vec![toml_format],
         provided_views: vec![DocumentViewId::source()],
         capabilities: DocumentCapabilities::source_text(),
@@ -204,7 +212,7 @@ fn supports_registering_extension_plugin_and_resolving_by_path() -> TestResult {
     let (plugin, format) = registry
         .resolve_by_path(Path::new("Cargo.toml"))
         .ok_or("expected Cargo.toml to resolve to ext.toml")?;
-    assert_eq!(plugin.id, "ext.toml");
+    assert_eq!(plugin.id.as_ref(), "ext.toml");
     assert_eq!(format.id, FormatId::new("toml"));
     Ok(())
 }

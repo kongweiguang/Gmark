@@ -19,7 +19,7 @@ use gmark_document_core::{FormatId, LoadingPolicy};
 use gpui::{App, Context, SharedString, WeakEntity, Window};
 
 use crate::contracts::{
-    DocumentCommand, DocumentOpenRequest, NoticeLevel, OutlineEntryContribution,
+    DocumentOpenRequest, NoticeLevel, OutlineEntryContribution,
 };
 use crate::pane_tree::{PaneId, TabId};
 use crate::workbench::Workbench;
@@ -30,8 +30,9 @@ use super::file_ops::{
 use super::outline::dispatch_outline_jump;
 use super::tree::{normalize_workspace_path, paths_match};
 
-/// 搜索命中跳转目标行的命令前缀（1-based 行号）。
-pub const WORKSPACE_JUMP_LINE_COMMAND_PREFIX: &str = "workspace:jump_line:";
+pub use gmark_plugin_sdk::{
+    WORKSPACE_JUMP_LINE_COMMAND_PREFIX, build_jump_line_command, parse_jump_line_command,
+};
 
 /// 供工作区侧栏向 `Workbench` 上报高层动作的异步回调句柄。
 pub type WorkspaceActionSink = Arc<dyn Fn(WorkspaceAction, &mut Window, &mut App) + Send + Sync>;
@@ -161,23 +162,6 @@ pub enum WorkspaceActionOutcome {
     OpenedBatch(Vec<WorkspaceOpenResult>),
     OutlineDispatched(crate::contracts::CommandDispatchResult),
     PathSynced(WorkspacePathSyncReport),
-}
-
-/// 构造跳转到指定 1-based 源码行的文档命令。
-#[must_use]
-pub fn build_jump_line_command(line: usize) -> DocumentCommand {
-    DocumentCommand::Custom(format!("{WORKSPACE_JUMP_LINE_COMMAND_PREFIX}{line}"))
-}
-
-/// 解析跳转到源码行命令，返回 1-based 行号。
-#[must_use]
-pub fn parse_jump_line_command(command: &DocumentCommand) -> Option<usize> {
-    let DocumentCommand::Custom(raw) = command else {
-        return None;
-    };
-    raw.strip_prefix(WORKSPACE_JUMP_LINE_COMMAND_PREFIX)?
-        .parse::<usize>()
-        .ok()
 }
 
 impl Workbench {
@@ -341,7 +325,7 @@ impl Workbench {
             OpenRouteOutcome::Markdown(route) => {
                 let resolved_path = normalize_workspace_path(&route.open.file_path);
                 let mut request = DocumentOpenRequest::for_path(
-                    route.format_id,
+                    route.format_id.clone(),
                     resolved_path.clone(),
                     entry_point,
                 );
@@ -351,7 +335,7 @@ impl Workbench {
             OpenRouteOutcome::StructuredOrSource(route) | OpenRouteOutcome::Paged(route) => {
                 let resolved_path = normalize_workspace_path(&route.open.file_path);
                 let mut request = DocumentOpenRequest::for_path(
-                    route.format_id,
+                    route.format_id.clone(),
                     resolved_path.clone(),
                     entry_point,
                 );
@@ -361,7 +345,7 @@ impl Workbench {
             OpenRouteOutcome::Svg(route) => {
                 let resolved_path = normalize_workspace_path(&route.open.file_path);
                 let mut request = DocumentOpenRequest::for_path(
-                    route.format_id,
+                    route.format_id.clone(),
                     resolved_path.clone(),
                     entry_point,
                 );
@@ -369,8 +353,11 @@ impl Workbench {
                 self.create_and_focus_routed_item(pane_id, request, resolved_path, window, cx)
             }
             OpenRouteOutcome::Image(route) => {
-                let mut request =
-                    DocumentOpenRequest::for_path(route.format_id, route.path.clone(), entry_point);
+                let mut request = DocumentOpenRequest::for_path(
+                    route.format_id.clone(),
+                    route.path.clone(),
+                    entry_point,
+                );
                 request.initial_view = Some(route.plan.initial_view.clone());
                 self.create_and_focus_routed_item(pane_id, request, route.path.clone(), window, cx)
             }
@@ -382,7 +369,7 @@ impl Workbench {
                 let message = format!("Unsupported file '{}': {reason:?}", path.display());
                 if self
                     .factories()
-                    .factory_for(FormatId::OPEN_FAILURE)
+                    .factory_for(&FormatId::OPEN_FAILURE)
                     .is_some()
                 {
                     let request = DocumentOpenRequest::for_path(
@@ -415,7 +402,7 @@ impl Workbench {
             } => {
                 if self
                     .factories()
-                    .factory_for(FormatId::OPEN_FAILURE)
+                    .factory_for(&FormatId::OPEN_FAILURE)
                     .is_some()
                 {
                     let request = DocumentOpenRequest::for_path(
@@ -437,7 +424,7 @@ impl Workbench {
                 self.push_notice(NoticeLevel::Error, SharedString::from(message.clone()), cx);
                 Ok(WorkspaceOpenResult::Failed {
                     path: path.clone(),
-                    format_id: *format_id,
+                    format_id: format_id.clone(),
                     message: message.clone(),
                 })
             }
@@ -452,7 +439,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<WorkspaceOpenResult> {
-        let format_id = request.format_id;
+        let format_id = request.format_id.clone();
         let item = self.factories().create_item(request, window, cx)?;
         let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
         let handle = item.focus_handle(cx);

@@ -10,7 +10,7 @@ use gmark_application::workflows::EncodingConversionGate;
 use gmark_document_core::{DocumentRevision, LoadingPolicy, TextEncoding};
 use gmark_document_runtime::{ControllerError, SaveFailureCode};
 use gmark_paged_document::{ExternalChange, ProbeOptions, SearchCancellation, probe_file};
-use gmark_workbench::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
+use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
 use gpui::{Context, Window};
 
 use crate::i18n::markdown_strings;

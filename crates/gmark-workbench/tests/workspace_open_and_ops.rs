@@ -266,7 +266,7 @@ fn build_env() -> TestEnv {
     let router: Arc<dyn WorkspaceOpenRouter> = Arc::new(ServiceBackedRouter::new(service.clone()));
     let mut registry = PluginFactoryRegistry::new();
     for desc in DocumentPluginRegistry::builtin_default().all() {
-        let format_ids = desc.formats.iter().map(|f| f.id).collect();
+        let format_ids = desc.formats.iter().map(|f| f.id.clone()).collect();
         registry
             .register(Arc::new(LeasedFactory {
                 descriptor: desc.clone(),

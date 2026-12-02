@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gmark_workbench::NoticeLevel;
+use gmark_plugin_sdk::NoticeLevel;
 use gpui::{
     AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled, Window,
     canvas, div, prelude::*, px, relative,
@@ -132,7 +132,7 @@ impl MarkdownView {
                                 match this.unlock_encoding_convert_to_utf8(cx) {
                                     Ok(()) => {
                                         this.emit_pane_event(
-                                            gmark_workbench::PaneItemEvent::DirtyChanged {
+                                            gmark_plugin_sdk::PaneItemEvent::DirtyChanged {
                                                 item_id: this.item_id,
                                                 dirty: this.is_dirty(),
                                             },

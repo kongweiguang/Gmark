@@ -2,14 +2,14 @@
 
 //! 单轨 `PaneTree` 的稳定标识、方向、几何矩形与领域错误类型。
 //!
-//! 标识直接以 `Uuid` 为持久化真值，与 `gmark_config::WorkspaceSessionPaneId` 及
-//! `WorkspaceSessionTab.id` 一一对应，确保会话往返零映射漂移。
+//! 共享标识（`PaneId`、`TabId`、`SplitAxis`、`PaneSplitDirection`）由 `gmark-plugin-sdk`
+//! 统一定义并在此重导出，确保会话持久化与插件异步事件零漂移。
 
-use gmark_config::{WorkspaceSessionPaneId, WorkspaceSessionSplitAxis};
 use thiserror::Error;
-use uuid::Uuid;
 
 use crate::contracts::DetachGuard;
+
+pub use gmark_plugin_sdk::{PaneId, PaneSplitDirection, SplitAxis, TabId};
 
 /// 单个窗口允许的最大叶子窗格数量。
 pub const MAX_PANES: usize = 8;
@@ -23,170 +23,6 @@ pub const MAX_SPLIT_RATIO: f32 = 0.9;
 pub const RATIO_KEYBOARD_DELTA: f32 = 0.02;
 /// Shift 加速键盘调整拆分比例的增量。
 pub const RATIO_KEYBOARD_SHIFT_DELTA: f32 = 0.1;
-
-/// 叶子窗格的稳定标识。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PaneId(Uuid);
-
-impl PaneId {
-    /// 生成新的唯一窗格标识。
-    #[must_use]
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-
-    /// 从既有 UUID 构造窗格标识。
-    #[must_use]
-    pub const fn from_uuid(uuid: Uuid) -> Self {
-        Self(uuid)
-    }
-
-    /// 返回底层 UUID。
-    #[must_use]
-    pub const fn as_uuid(self) -> Uuid {
-        self.0
-    }
-
-    /// 折叠为稳定 `u64` 供无 UUID 依赖的关闭状态机范围标识使用。
-    #[must_use]
-    pub const fn short_u64(self) -> u64 {
-        let raw = self.0.as_u128();
-        (raw as u64) ^ ((raw >> 64) as u64)
-    }
-}
-
-impl Default for PaneId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl From<Uuid> for PaneId {
-    fn from(value: Uuid) -> Self {
-        Self(value)
-    }
-}
-
-impl From<PaneId> for Uuid {
-    fn from(value: PaneId) -> Self {
-        value.0
-    }
-}
-
-impl From<WorkspaceSessionPaneId> for PaneId {
-    fn from(value: WorkspaceSessionPaneId) -> Self {
-        Self(value.as_uuid())
-    }
-}
-
-impl From<PaneId> for WorkspaceSessionPaneId {
-    fn from(value: PaneId) -> Self {
-        Self::from(value.0)
-    }
-}
-
-/// 单个标签页实例的稳定标识。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TabId(Uuid);
-
-impl TabId {
-    /// 生成新的唯一标签标识。
-    #[must_use]
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-
-    /// 从既有 UUID 构造标签标识。
-    #[must_use]
-    pub const fn from_uuid(uuid: Uuid) -> Self {
-        Self(uuid)
-    }
-
-    /// 返回底层 UUID。
-    #[must_use]
-    pub const fn as_uuid(self) -> Uuid {
-        self.0
-    }
-
-    /// 折叠为稳定 `u64` 供关闭状态机范围标识使用。
-    #[must_use]
-    pub const fn short_u64(self) -> u64 {
-        let raw = self.0.as_u128();
-        (raw as u64) ^ ((raw >> 64) as u64)
-    }
-}
-
-impl Default for TabId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl From<Uuid> for TabId {
-    fn from(value: Uuid) -> Self {
-        Self(value)
-    }
-}
-
-impl From<TabId> for Uuid {
-    fn from(value: TabId) -> Self {
-        value.0
-    }
-}
-
-/// 窗格拆分轴向。
-///
-/// `Horizontal` 表示左右排列（竖向分隔条）；`Vertical` 表示上下排列（横向分隔条）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum SplitAxis {
-    #[default]
-    Horizontal,
-    Vertical,
-}
-
-impl From<WorkspaceSessionSplitAxis> for SplitAxis {
-    fn from(value: WorkspaceSessionSplitAxis) -> Self {
-        match value {
-            WorkspaceSessionSplitAxis::Horizontal => Self::Horizontal,
-            WorkspaceSessionSplitAxis::Vertical => Self::Vertical,
-        }
-    }
-}
-
-impl From<SplitAxis> for WorkspaceSessionSplitAxis {
-    fn from(value: SplitAxis) -> Self {
-        match value {
-            SplitAxis::Horizontal => Self::Horizontal,
-            SplitAxis::Vertical => Self::Vertical,
-        }
-    }
-}
-
-/// 相对目标叶子插入新窗格的方位。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PaneSplitDirection {
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
-impl PaneSplitDirection {
-    /// 返回该方位对应的拆分轴向。
-    #[must_use]
-    pub const fn axis(self) -> SplitAxis {
-        match self {
-            Self::Left | Self::Right => SplitAxis::Horizontal,
-            Self::Up | Self::Down => SplitAxis::Vertical,
-        }
-    }
-
-    /// 返回新窗格是否作为第一子树插入。
-    #[must_use]
-    pub(crate) const fn inserts_before(self) -> bool {
-        matches!(self, Self::Left | Self::Up)
-    }
-}
 
 /// 几何相邻窗格的导航方向。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

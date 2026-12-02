@@ -2,7 +2,7 @@
 
 //! `MarkdownView` 的 `[[` 工作区链接补全触发、候选排名与接受回写。
 
-use gmark_workbench::OverlayRequest;
+use gmark_plugin_sdk::OverlayRequest;
 use gpui::{Context, Entity};
 
 use crate::blocks::Block;

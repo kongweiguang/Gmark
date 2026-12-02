@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_ui::theme::Theme;
-use gmark_workbench::{NoticeLevel, PaneItemEvent, PaneItemId};
+use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent, PaneItemId};
 use gpui::*;
 
 use crate::actions::MediaHostHooks;

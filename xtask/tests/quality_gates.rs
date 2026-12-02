@@ -265,9 +265,17 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
         ("gmark-application", &["gmark-document-core"]),
         ("gmark-infrastructure", &["gmark-application"]),
         ("gmark-ui", &["gmark-application"]),
-        ("gmark-workbench", &["gmark-ui"]),
-        ("gmark-plugin-source", &["gmark-workbench"]),
-        ("gmark-plugin-structured", &["gmark-plugin-source"]),
+        ("gmark-plugin-sdk", &["gmark-ui"]),
+        ("gmark-workbench", &["gmark-ui", "gmark-plugin-sdk"]),
+        ("gmark-plugin-source", &["gmark-plugin-sdk"]),
+        (
+            "gmark-plugin-structured",
+            &["gmark-plugin-sdk", "gmark-plugin-source"],
+        ),
+        (
+            "gmark-plugin-media",
+            &["gmark-plugin-sdk", "gmark-plugin-source"],
+        ),
     ]);
     accepted.write_authored(
         "crates/gmark-infrastructure/src/lib.rs",
@@ -282,10 +290,17 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
         ("gmark-infrastructure", &["windows", "gmark-workbench"]),
         (
             "gmark-ui",
+            &["gmark-plugin-sdk", "gmark-workbench", "gmark-plugin-source", "gmark"],
+        ),
+        (
+            "gmark-plugin-sdk",
             &["gmark-workbench", "gmark-plugin-source", "gmark"],
         ),
         ("gmark-workbench", &["gmark-plugin-source", "gmark"]),
-        ("gmark-plugin-source", &["gmark-plugin-structured", "gmark"]),
+        (
+            "gmark-plugin-source",
+            &["gmark-workbench", "gmark-plugin-structured", "gmark"],
+        ),
         ("gmark-plugin-structured", &[]),
         ("gmark-plugin-markdown", &["gmark-plugin-source"]),
     ]);
@@ -303,11 +318,16 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             "application crate 'gmark-application' references forbidden UI/platform path 'std::os::windows::process'",
             "infrastructure crate 'gmark-infrastructure' depends on forbidden window-platform package 'windows'",
             "infrastructure crate 'gmark-infrastructure' must not depend on UI/shell package 'gmark-workbench'",
+            "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-plugin-sdk'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-workbench'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-plugin-source'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark'",
+            "plugin SDK crate 'gmark-plugin-sdk' must not depend on higher-layer package 'gmark-workbench'",
+            "plugin SDK crate 'gmark-plugin-sdk' must not depend on higher-layer package 'gmark-plugin-source'",
+            "plugin SDK crate 'gmark-plugin-sdk' must not depend on higher-layer package 'gmark'",
             "workbench crate 'gmark-workbench' must not depend on higher-layer package 'gmark-plugin-source'",
             "workbench crate 'gmark-workbench' must not depend on higher-layer package 'gmark'",
+            "plugin crate 'gmark-plugin-source' must not depend on 'gmark-workbench'",
             "plugin crate 'gmark-plugin-source' must not depend on main application package 'gmark'",
             "plugin crate 'gmark-plugin-source' must not depend on sibling plugin 'gmark-plugin-structured'",
             "plugin crate 'gmark-plugin-markdown' must not depend on sibling plugin 'gmark-plugin-source'",

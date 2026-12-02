@@ -27,7 +27,7 @@ pub mod titlebar;
 pub mod update_panel;
 mod update_panel_model;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document_core::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
 use gpui::{AnyElement, App, SharedString, Window};
 
 use crate::contracts::{NoticeLevel, OutlineContribution, StatusBarContribution};
@@ -88,6 +88,10 @@ pub struct ChromeSnapshot {
     pub title: SharedString,
     pub dirty: bool,
     pub capabilities: DocumentCapabilities,
+    /// 当前焦点文档通过 `PaneItemHandle::available_modes` 声明的全部可用视图模式（供底部模式选择器动态渲染）。
+    pub available_modes: Vec<DocumentModeOption>,
+    /// 当前焦点文档通过 `PaneItemHandle::active_mode` 声明的强类型当前视图模式。
+    pub active_mode: Option<DocumentMode>,
     pub status_bar: StatusBarContribution,
     pub outline: OutlineContribution,
     /// 当前焦点文档在窗口内同时打开的视图总数（>1 时仅显示在底部状态栏）。

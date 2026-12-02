@@ -238,7 +238,7 @@ fn rename_delete_notify_full_pane_tree_and_block_dirty_deletion(cx: &mut TestApp
     let created = Arc::new(Mutex::new(Vec::new()));
     let mut registry = PluginFactoryRegistry::new();
     for desc in DocumentPluginRegistry::builtin_default().all() {
-        let format_ids = desc.formats.iter().map(|f| f.id).collect();
+        let format_ids = desc.formats.iter().map(|f| f.id.clone()).collect();
         registry
             .register(Arc::new(SyncFactory {
                 descriptor: desc.clone(),

@@ -54,7 +54,7 @@ fn json_graph_lossless_mode_switching_edit_undo_and_find_highlight(cx: &mut Test
     // Initial Structure mode builds real JSON Graph nodes and exposes field highlight on filter.
     let name_field_id = visual_cx.update(|_window, cx| {
         let surface = handle.surface().read(cx);
-        assert_eq!(surface.view_mode(), StructuredViewMode::Structure);
+        assert_eq!(surface.view_mode(), StructuredViewMode::Live);
         let graph = surface.json_graph_state().expect("json graph state");
         assert!(graph.nodes().len() >= 2);
         let field = graph

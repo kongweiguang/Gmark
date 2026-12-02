@@ -34,7 +34,10 @@ impl Workbench {
         let total = leaf.tabs().len();
         let has_others = total > 1;
         let has_right = tab_index + 1 < total;
-        let has_path = leaf.tabs()[tab_index].item.file_path(cx).is_some();
+        let tab_item = &leaf.tabs()[tab_index].item;
+        let has_path = tab_item.file_path(cx).is_some();
+        let is_singleton = tab_item.persistence_policy().singleton_key().is_some();
+        let can_split = !is_singleton && tab_item.capabilities(cx).can_split_same_document;
 
         let strings = current_i18n(cx);
         let zh = is_chinese_strings(&strings);
@@ -77,13 +80,13 @@ impl Workbench {
                 "tab-ctx-split-right",
                 strings.preferences_shortcut_split_right.clone(),
                 "split_right",
-                false,
+                !can_split,
             ),
             item(
                 "tab-ctx-split-down",
                 strings.preferences_shortcut_split_down.clone(),
                 "split_down",
-                false,
+                !can_split,
             ),
         ];
 

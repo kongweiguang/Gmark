@@ -4,6 +4,7 @@
 //! (`PaneItemHandle`) covering `FormatId::JSON`, `FormatId::JSON_LINES`, `FormatId::CSV`,
 //! and `FormatId::TSV`.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,16 +12,18 @@ use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
-    DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry, LoadingPolicy, TextEncoding,
+    DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
+    FormatRegistry, LoadingPolicy, TextEncoding,
 };
 use gmark_document_runtime::DocumentId;
+use gmark_plugin_sdk::{
+    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
+    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
+    OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
+    PreparedSave, SaveMode, StatusBarContribution,
+};
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
-use gmark_workbench::{
-    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, OutlineContribution,
-    PaneItemEventSink, PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution,
-};
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
 };
@@ -92,7 +95,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
     }
 
     fn format_id(&self) -> FormatId {
-        self.format_id
+        self.format_id.clone()
     }
 
     fn file_path(&self, cx: &App) -> Option<PathBuf> {
@@ -123,6 +126,29 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         self.surface.read(cx).capabilities(cx)
     }
 
+    fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
+        self.surface.read(cx).available_modes(cx)
+    }
+
+    fn active_mode(&self, cx: &App) -> Option<DocumentMode> {
+        Some(self.surface.read(cx).view_mode().to_document_mode())
+    }
+
+    fn export_payload(&self, selection_only: bool, cx: &App) -> Option<ExportPayload> {
+        if !selection_only {
+            return None;
+        }
+        self.surface
+            .read(cx)
+            .selected_text_snapshot(cx)
+            .filter(|selected| !selected.is_empty())
+            .map(ExportPayload::PlainText)
+    }
+
+    fn persistence_policy(&self) -> PanePersistencePolicy {
+        PanePersistencePolicy::SessionDocument
+    }
+
     fn dispatch_command(
         &self,
         cmd: DocumentCommand,
@@ -143,7 +169,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         let src = view.source_surface().read(cx);
         DetachedPaneState {
             item_id: self.item_id,
-            format_id: self.format_id,
+            format_id: self.format_id.clone(),
             file_path: src.file_path(),
             shared_document_id: src.shared_document_id(),
             dirty: src.is_dirty(),
@@ -159,7 +185,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
                 view.view_mode(),
                 view.split_ratio(),
                 view.source_surface().clone(),
-                self.format_id,
+                self.format_id.clone(),
             )
         };
         let config = StructuredSurfaceConfig {
@@ -169,8 +195,12 @@ impl PaneItemHandle for StructuredPaneItemHandle {
             recovery_dir: self.options.recovery_dir.clone(),
             event_sink: self.options.event_sink.clone(),
         };
-        let forked_surface =
-            StructuredSurfaceView::fork_from_existing(&source_entity, format_id, config, cx)?;
+        let forked_surface = StructuredSurfaceView::fork_from_existing(
+            &source_entity,
+            format_id.clone(),
+            config,
+            cx,
+        )?;
         Ok(StructuredPaneItemHandle::new(
             new_item_id,
             format_id,
@@ -297,7 +327,7 @@ impl StructuredPluginFactory {
     #[must_use]
     pub fn new(options: StructuredOpenOptions) -> Self {
         let descriptor = builtin_structured_descriptor();
-        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id).collect();
+        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id.clone()).collect();
         Self {
             descriptor,
             format_ids,
@@ -329,7 +359,7 @@ impl StructuredPluginFactory {
                     .as_ref()
                     .map(StructuredViewMode::from_document_view_id)
             })
-            .unwrap_or(StructuredViewMode::Structure);
+            .unwrap_or(StructuredViewMode::Live);
         let split_ratio = open
             .view_state
             .as_ref()
@@ -346,19 +376,26 @@ impl StructuredPluginFactory {
         let (doc, probe) = match open.path.as_deref() {
             Some(path) => SharedSourceDocument::open_path(
                 path,
-                format_id,
+                format_id.clone(),
                 self.options.loading_policy,
                 self.options.service.as_ref(),
             )?,
-            None => {
-                SharedSourceDocument::new_untitled(format_id, default_untitled_body(format_id))?
-            }
+            None => SharedSourceDocument::new_untitled(
+                format_id.clone(),
+                default_untitled_body(&format_id),
+            )?,
         };
         let file_path = open.path.clone();
         let view_state = open.view_state.clone();
+        let view_format_id = format_id.clone();
         let surface = cx.new(|cx| {
             let mut view = StructuredSurfaceView::new_from_shared(
-                doc, probe, format_id, file_path, config, cx,
+                doc,
+                probe,
+                view_format_id,
+                file_path,
+                config,
+                cx,
             );
             if let Some(state) = &view_state {
                 view.restore_view_state(state, cx);
@@ -394,8 +431,8 @@ impl DocumentPluginFactory for StructuredPluginFactory {
     }
 }
 
-fn default_untitled_body(format_id: FormatId) -> &'static str {
-    if format_id == FormatId::JSON {
+fn default_untitled_body(format_id: &FormatId) -> &'static str {
+    if *format_id == FormatId::JSON {
         "{}\n"
     } else {
         ""
@@ -420,10 +457,12 @@ pub fn builtin_structured_descriptor() -> DocumentPluginDescriptor {
     .filter_map(|id| builtin_formats.get(id).cloned())
     .collect();
     DocumentPluginDescriptor {
-        id: "gmark.structured",
-        display_name: "Structured Data",
-        version: "1.0.0",
-        description: "Built-in JSON, JSONL, CSV and TSV structured views",
+        id: Cow::Borrowed("gmark.structured"),
+        display_name: Cow::Borrowed("Structured Data"),
+        version: Cow::Borrowed("1.0.0"),
+        description: Cow::Borrowed(
+            "Built-in JSON, JSONL, CSV and TSV structured views (Live/Source/Split/Preview)",
+        ),
         formats,
         provided_views: vec![
             DocumentViewId::source(),

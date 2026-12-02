@@ -8,7 +8,7 @@ use gmark_config::ResourceInsertBehavior;
 use gmark_infrastructure::resource_io::{
     markdown_target, open_local_resource, resource_candidate_path, resource_markdown_for_path,
 };
-use gmark_workbench::NoticeLevel;
+use gmark_plugin_sdk::NoticeLevel;
 use gpui::{AppContext as _, Context, Entity, EntityId};
 
 use crate::blocks::{Block, BlockKind, BlockRecord, MermaidSvgExportRequest, PastedImageSource};

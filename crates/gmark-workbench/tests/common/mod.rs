@@ -202,7 +202,7 @@ impl PaneItemHandle for MockPaneItem {
     }
 
     fn format_id(&self) -> FormatId {
-        self.format_id
+        self.format_id.clone()
     }
 
     fn file_path(&self, _cx: &App) -> Option<PathBuf> {
@@ -226,6 +226,63 @@ impl PaneItemHandle for MockPaneItem {
 
     fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
         self.capabilities
+    }
+
+    fn available_modes(&self, cx: &App) -> Vec<gmark_document_core::DocumentModeOption> {
+        use gmark_document_core::{DocumentMode, DocumentModeOption};
+        if !self.capabilities.supports_view_modes {
+            return Vec::new();
+        }
+        let strings = cx
+            .try_global::<gmark_ui::i18n::I18nManager>()
+            .map(gmark_ui::i18n::I18nManager::strings_arc)
+            .unwrap_or_else(|| Arc::new(gmark_ui::i18n::I18nStrings::en_us()));
+        let zh = strings.status_bar_mode_source == "源码";
+        let split_short = if zh { "分屏" } else { "Split" }.to_owned();
+        match self.format_id.as_str() {
+            "svg" => vec![
+                DocumentModeOption::new(DocumentMode::Source, strings.status_bar_mode_source.clone()),
+                DocumentModeOption::new(DocumentMode::Split, split_short),
+                DocumentModeOption::new(DocumentMode::Preview, strings.status_bar_mode_preview.clone()),
+            ],
+            "json" => vec![
+                DocumentModeOption::new(
+                    DocumentMode::Live,
+                    if zh { "JSON 图谱" } else { "JSON Graph" }.to_owned(),
+                ),
+                DocumentModeOption::new(DocumentMode::Source, strings.status_bar_mode_source.clone()),
+                DocumentModeOption::new(DocumentMode::Split, split_short),
+                DocumentModeOption::new(DocumentMode::Preview, strings.status_bar_mode_preview.clone()),
+            ],
+            "csv" | "tsv" => vec![
+                DocumentModeOption::new(
+                    DocumentMode::Live,
+                    if zh { "表格" } else { "Table" }.to_owned(),
+                ),
+                DocumentModeOption::new(DocumentMode::Source, strings.status_bar_mode_source.clone()),
+                DocumentModeOption::new(DocumentMode::Split, split_short),
+                DocumentModeOption::new(DocumentMode::Preview, strings.status_bar_mode_preview.clone()),
+            ],
+            "json_lines" | "jsonl" => vec![
+                DocumentModeOption::new(DocumentMode::Live, "JSONL".to_owned()),
+                DocumentModeOption::new(DocumentMode::Source, strings.status_bar_mode_source.clone()),
+                DocumentModeOption::new(DocumentMode::Split, split_short),
+                DocumentModeOption::new(DocumentMode::Preview, strings.status_bar_mode_preview.clone()),
+            ],
+            _ => vec![
+                DocumentModeOption::new(DocumentMode::Live, strings.status_bar_mode_rendered.clone()),
+                DocumentModeOption::new(DocumentMode::Source, strings.status_bar_mode_source.clone()),
+                DocumentModeOption::new(DocumentMode::Split, strings.status_bar_mode_split.clone()),
+                DocumentModeOption::new(DocumentMode::Preview, strings.status_bar_mode_preview.clone()),
+            ],
+        }
+    }
+
+    fn active_mode(&self, _cx: &App) -> Option<gmark_document_core::DocumentMode> {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|s| gmark_document_core::DocumentMode::from_str_compat(&s.view_mode))
     }
 
     fn dispatch_command(
@@ -264,7 +321,7 @@ impl PaneItemHandle for MockPaneItem {
     fn detach_state(&self, cx: &App) -> DetachedPaneState {
         DetachedPaneState {
             item_id: self.item_id,
-            format_id: self.format_id,
+            format_id: self.format_id.clone(),
             file_path: self.file_path(cx),
             shared_document_id: self.shared_document_id(cx),
             dirty: self.is_dirty(cx),
@@ -282,7 +339,7 @@ impl PaneItemHandle for MockPaneItem {
             .map(|s| s.view_mode.clone())
             .unwrap_or_else(|_| "live".to_owned());
         let forked = Self::create(
-            self.format_id,
+            self.format_id.clone(),
             self.capabilities,
             Arc::clone(&self.doc),
             &current_mode,

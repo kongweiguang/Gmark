@@ -6,11 +6,11 @@
 
 use std::path::PathBuf;
 
-use gmark_workbench::workspace::{
+use gmark_plugin_sdk::workspace_commands::{
     parse_jump_line_command, parse_outline_jump_command, parse_path_deleted_command,
     parse_path_renamed_command,
 };
-use gmark_workbench::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
+use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gpui::{Context, Window};
 
 use crate::i18n::markdown_strings;

@@ -2,14 +2,15 @@
 
 //! Status bar, document info, and accessibility snapshot builders for [`MediaPaneItemHandle`].
 
-use gmark_ui::accessibility::{AccessibilityMode, PaneAccessibilitySnapshot};
-use gmark_workbench::{
+use gmark_plugin_sdk::{
     OutlineContribution, OutlineEntryContribution, StatusBarContribution, StatusBarSegment,
 };
+use gmark_ui::accessibility::{AccessibilityMode, PaneAccessibilitySnapshot};
 use gpui::{App, SharedString};
 
 use super::MediaPaneItemKind;
 use crate::i18n::MediaStrings;
+use crate::svg_document::SvgViewMode;
 
 /// Builds the declarative, locale-aware status bar contribution for any media pane item.
 pub(super) fn build_status_bar_contribution(
@@ -66,6 +67,44 @@ pub(super) fn build_status_bar_contribution(
                 ..StatusBarContribution::default()
             }
         }
+        MediaPaneItemKind::SvgDocument { document, preview } => {
+            let doc = document.read(cx);
+            let mode = doc.mode();
+            let p = preview.read(cx);
+            let mut custom_segments = vec![StatusBarSegment {
+                id: "media-zoom".into(),
+                label: format!("{}%", (p.actual_scale() * 100.0).round() as i32).into(),
+                tooltip: Some(strings.zoom_tooltip()),
+            }];
+            if let Some((w, h)) = p.dimensions() {
+                custom_segments.push(StatusBarSegment {
+                    id: "media-dimensions".into(),
+                    label: format!("{w}×{h}").into(),
+                    tooltip: Some(strings.svg_dimensions_tooltip()),
+                });
+            }
+            if p.is_deleted_from_disk() {
+                custom_segments.push(deleted_status_segment(&strings));
+            }
+            match mode {
+                SvgViewMode::Preview => StatusBarContribution {
+                    mode_label: Some(strings.svg_mode_label()),
+                    language_label: Some("SVG".into()),
+                    read_only: doc.source_view().read(cx).shared_document_id().is_none(),
+                    custom_segments,
+                    ..StatusBarContribution::default()
+                },
+                SvgViewMode::Source | SvgViewMode::Split => {
+                    let mut contrib = doc.source_view().read(cx).status_bar_contribution();
+                    contrib.language_label = Some("SVG".into());
+                    if mode == SvgViewMode::Split {
+                        contrib.mode_label = Some("Split".into());
+                        contrib.custom_segments.extend(custom_segments);
+                    }
+                    contrib
+                }
+            }
+        }
         MediaPaneItemKind::OpenFailure(view) => {
             let v = view.read(cx);
             StatusBarContribution {
@@ -99,7 +138,11 @@ pub(super) fn build_outline_contribution(
             entries.push(media_info_entry("info:name", v.title()));
             entries.push(media_info_entry(
                 "info:format",
-                format!("{}: {}", i18n.document_sidebar_format, strings.image_mode_label()),
+                format!(
+                    "{}: {}",
+                    i18n.document_sidebar_format,
+                    strings.image_mode_label()
+                ),
             ));
             if let Some((w, h)) = v.dimensions() {
                 entries.push(media_info_entry(
@@ -115,9 +158,12 @@ pub(super) fn build_outline_contribution(
                     (v.actual_scale() * 100.0).round() as i32
                 ),
             ));
-            entries.push(media_info_entry("info:path", v.path().display().to_string()));
+            entries.push(media_info_entry(
+                "info:path",
+                v.path().display().to_string(),
+            ));
         }
-        MediaPaneItemKind::Svg(view) => {
+        MediaPaneItemKind::Svg(view) | MediaPaneItemKind::SvgDocument { preview: view, .. } => {
             let v = view.read(cx);
             entries.push(media_info_entry("info:name", v.title()));
             entries.push(media_info_entry(
@@ -145,7 +191,10 @@ pub(super) fn build_outline_contribution(
         MediaPaneItemKind::OpenFailure(view) => {
             let v = view.read(cx);
             entries.push(media_info_entry("info:name", v.title()));
-            entries.push(media_info_entry("info:path", v.path().display().to_string()));
+            entries.push(media_info_entry(
+                "info:path",
+                v.path().display().to_string(),
+            ));
             entries.push(media_info_entry("info:status", v.message().to_owned()));
         }
     }
@@ -206,6 +255,33 @@ pub(super) fn build_accessibility_snapshot(
                 title: v.title().to_string(),
                 mode: AccessibilityMode::Preview,
                 dirty: v.is_dirty(),
+                status,
+                error: v.last_error().map(str::to_owned),
+                lines: vec![(1, summary_line)],
+                ..PaneAccessibilitySnapshot::default()
+            }
+            .bounded()
+        }
+        MediaPaneItemKind::SvgDocument { document, preview } => {
+            let doc = document.read(cx);
+            if doc.mode() != SvgViewMode::Preview {
+                return doc.source_view().read(cx).accessibility_snapshot(cx);
+            }
+            let v = preview.read(cx);
+            let zoom_pct = (v.actual_scale() * 100.0).round() as i32;
+            let status = strings.svg_accessibility_status(
+                zoom_pct,
+                v.dimensions(),
+                v.is_deleted_from_disk(),
+            );
+            let summary_line = v
+                .path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| strings.svg_mode_label().to_string());
+            PaneAccessibilitySnapshot {
+                title: v.title().to_string(),
+                mode: AccessibilityMode::Preview,
+                dirty: doc.source_view().read(cx).is_dirty(),
                 status,
                 error: v.last_error().map(str::to_owned),
                 lines: vec![(1, summary_line)],

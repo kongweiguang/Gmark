@@ -12,7 +12,7 @@ use gmark_application::workflows::EncodingConversionGate;
 use gmark_document_core::TextEncoding;
 use gmark_document_runtime::{ControllerError, DocumentViewInstanceId, SaveFailureCode};
 use gmark_paged_document::{ExternalChange, SearchCancellation};
-use gmark_workbench::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
+use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
 use gpui::{Context, SharedString, Window};
 
 use super::{SvgPreviewView, SvgSourceBacking};
@@ -23,28 +23,29 @@ impl SvgPreviewView {
     /// Returns the active text encoding of the backing shared SVG document (UTF-8 for standalone).
     #[must_use]
     pub fn encoding(&self) -> TextEncoding {
-        match &self.backing {
-            SvgSourceBacking::SharedLease { lease, .. } => lease
-                .handle()
-                .lock()
-                .map(|controller| controller.session().encoding().clone())
-                .unwrap_or(TextEncoding::Utf8 { bom: false }),
-            SvgSourceBacking::Standalone { .. } => TextEncoding::Utf8 { bom: false },
-        }
+        self.backing
+            .shared_handle()
+            .and_then(|(handle, _)| {
+                handle
+                    .lock()
+                    .ok()
+                    .map(|controller| controller.session().encoding().clone())
+            })
+            .unwrap_or(TextEncoding::Utf8 { bom: false })
     }
 
     /// Returns whether the backing shared SVG file has diverged externally on disk.
     #[must_use]
     pub fn has_external_conflict(&self) -> bool {
-        match &self.backing {
-            SvgSourceBacking::SharedLease { lease, .. } => lease
-                .handle()
-                .lock()
-                .ok()
-                .and_then(|controller| controller.session().external_change().ok())
-                .is_some_and(|change| !matches!(change, ExternalChange::Unchanged)),
-            SvgSourceBacking::Standalone { .. } => false,
-        }
+        self.backing
+            .shared_handle()
+            .and_then(|(handle, _)| {
+                handle
+                    .lock()
+                    .ok()
+                    .and_then(|controller| controller.session().external_change().ok())
+            })
+            .is_some_and(|change| !matches!(change, ExternalChange::Unchanged))
     }
 
     /// Reloads bounded SVG bytes from disk (for standalone views) and clears the raster cache.
@@ -131,11 +132,8 @@ impl SvgPreviewView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let handle = match &self.backing {
-            SvgSourceBacking::SharedLease { lease, .. } => lease.handle().clone(),
-            SvgSourceBacking::Standalone { .. } => {
-                bail!("standalone SVG preview cannot be saved");
-            }
+        let Some((handle, _)) = self.backing.shared_handle() else {
+            bail!("standalone SVG preview cannot be saved");
         };
 
         if convert_to_utf8 && EncodingConversionGate::requires_confirmation(&self.encoding()) {
@@ -304,14 +302,13 @@ impl SvgPreviewView {
         expected_owned_leases: usize,
         cx: &mut Context<Self>,
     ) -> Result<DiscardOutcome> {
-        let SvgSourceBacking::SharedLease { lease, document_id } = &self.backing else {
+        let Some((handle, document_id)) = self.backing.shared_handle() else {
             return Ok(DiscardOutcome::NotDirty);
         };
         if !self.is_dirty() {
             return Ok(DiscardOutcome::NotDirty);
         }
 
-        let handle = lease.handle();
         let actual_total = handle.lease_count();
         match handle.discard_current_changes_for_owned_leases(expected_owned_leases) {
             Ok(discarded_dirty) => {
@@ -319,7 +316,7 @@ impl SvgPreviewView {
                 self.last_error = None;
                 cx.notify();
                 Ok(DiscardOutcome::Discarded {
-                    document_id: Some(*document_id),
+                    document_id: Some(document_id),
                     discarded_dirty,
                 })
             }

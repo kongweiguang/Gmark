@@ -72,7 +72,7 @@ fn tabular_workspace_jump_line_maps_record_through_active_sort_and_filter(cx: &m
             FormatId::CSV,
             Some(csv_path.clone()),
             StructuredSurfaceConfig {
-                initial_mode: StructuredViewMode::Structure,
+                initial_mode: StructuredViewMode::Live,
                 ..Default::default()
             },
             cx,

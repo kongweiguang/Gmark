@@ -47,9 +47,10 @@ pub fn serialize_pane_tree_session(
         let Some(leaf) = tree.pane(pane_id) else {
             continue;
         };
-        let tabs = leaf
+        let tabs: Vec<WorkspaceSessionTab> = leaf
             .tabs()
             .iter()
+            .filter(|entry| entry.item.persistence_policy().persists_in_session())
             .map(|entry| {
                 let document = if let Some(path) = entry.item.file_path(cx) {
                     WorkspaceSessionDocumentRef::File(path)
@@ -66,7 +67,11 @@ pub fn serialize_pane_tree_session(
                 }
             })
             .collect();
-        let active_tab = leaf.active_tab_id().map(TabId::as_uuid);
+        let active_tab = leaf
+            .active_tab_id()
+            .map(TabId::as_uuid)
+            .filter(|id| tabs.iter().any(|tab| tab.id == *id))
+            .or_else(|| tabs.first().map(|tab| tab.id));
         panes.insert(
             WorkspaceSessionPaneId::from(pane_id),
             WorkspaceSessionPane::new(tabs, active_tab),

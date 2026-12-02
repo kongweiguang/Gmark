@@ -59,16 +59,16 @@ pub(crate) fn validate_content_factories(
 ) -> Result<(), PluginFactoryRegistryError> {
     let mut seen_plugins = BTreeSet::new();
     for factory in registry.all() {
-        let plugin_id = factory.descriptor().id;
-        if !seen_plugins.insert(plugin_id) {
+        let plugin_id = factory.descriptor().id.clone();
+        if !seen_plugins.insert(plugin_id.clone()) {
             return Err(PluginFactoryRegistryError::DuplicatePluginId(plugin_id));
         }
-        if descriptors.get(plugin_id).is_none() {
+        if descriptors.get(plugin_id.as_ref()).is_none() {
             let format_id = factory
                 .format_ids()
                 .first()
-                .copied()
-                .ok_or(PluginFactoryRegistryError::EmptyFormatIds(plugin_id))?;
+                .cloned()
+                .ok_or_else(|| PluginFactoryRegistryError::EmptyFormatIds(plugin_id.clone()))?;
             return Err(PluginFactoryRegistryError::UndeclaredFormatInDescriptor {
                 plugin_id,
                 format_id,
@@ -104,9 +104,9 @@ pub(crate) fn build_builtin_factory_registry(
 
     let structured_factory: Arc<dyn DocumentPluginFactory> =
         StructuredPluginFactory::new(StructuredOpenOptions {
-            service: options.service,
+            service: options.service.clone(),
             loading_policy: options.loading_policy,
-            recovery_dir: options.recovery_dir,
+            recovery_dir: options.recovery_dir.clone(),
             event_sink: options.event_sink.clone(),
         })
         .into_arc();
@@ -115,6 +115,13 @@ pub(crate) fn build_builtin_factory_registry(
     if media_hooks.event_sink.is_none() {
         media_hooks.event_sink = options.event_sink;
     }
+    if media_hooks.document_service.is_none() {
+        media_hooks.document_service = options.service;
+    }
+    if media_hooks.recovery_dir.is_none() {
+        media_hooks.recovery_dir = options.recovery_dir;
+    }
+    media_hooks.loading_policy = options.loading_policy;
     let media_factory: Arc<dyn DocumentPluginFactory> =
         Arc::new(MediaPluginFactory::with_hooks(media_hooks));
 

@@ -10,7 +10,7 @@ use gmark_config::{
     WorkspaceSessionDocumentRef, WorkspaceSessionPaneViewState, WorkspaceSessionTab,
 };
 use gmark_document_core::{DocumentViewId, FormatId, LoadingPolicy};
-use gmark_workbench::{ClosedTabRecord, DocumentOpenRequest, PaneItemId};
+use gmark_plugin_sdk::{ClosedTabRecord, DocumentOpenRequest, PaneItemId};
 
 use super::{MediaPluginFactory, MediaRouteRequest};
 use crate::view_state::{MediaViewState, OpenFailureKind};
@@ -137,7 +137,7 @@ impl MediaPluginFactory {
     ) -> DocumentOpenRequest {
         let Some(path) = record.path.as_deref() else {
             return DocumentOpenRequest {
-                format_id: record.format_id,
+                format_id: record.format_id.clone(),
                 path: None,
                 recovery_id: record.recovery_id,
                 initial_view: None,

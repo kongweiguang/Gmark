@@ -1,10 +1,11 @@
 // @author kongweiguang
 
-//! 插件宿主共享 DTO：命令、分离保护、保存/丢弃结果、壳层贡献与子视图异步事件。
+//! 插件宿主共享 DTO：命令、分离保护、保存/丢弃结果、导出载荷、持久化策略、壳层贡献与异步事件。
 //!
-//! 所有结构保持与具体插件实现解耦，使 `gmark-workbench` 与未来所有 `gmark-plugin-*`
-//! 仅通过冻结值类型和不可变句柄交互，彻底避免循环依赖与 GPUI `Entity` 重入。
+//! 所有结构保持与具体插件实现解耦，使 `gmark-workbench` 与全部 `gmark-plugin-*`
+//! 仅通过 `gmark-plugin-sdk` 的冻结值类型和不可变句柄交互，彻底避免循环依赖与 GPUI 重入。
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gmark_application::OpenEntryPoint;
@@ -14,49 +15,7 @@ use gmark_document_runtime::DocumentId;
 use gpui::SharedString;
 use uuid::Uuid;
 
-use crate::pane_tree::PaneSplitDirection;
-
-/// 单个 `PaneItem` 实例的稳定进程内/会话标识。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PaneItemId(Uuid);
-
-impl PaneItemId {
-    /// 生成新的唯一项标识。
-    #[must_use]
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-
-    /// 从既有持久化 UUID 构造标识（用于会话恢复对齐 `TabId`）。
-    #[must_use]
-    pub const fn from_uuid(uuid: Uuid) -> Self {
-        Self(uuid)
-    }
-
-    /// 返回底层 UUID。
-    #[must_use]
-    pub const fn as_uuid(self) -> Uuid {
-        self.0
-    }
-}
-
-impl Default for PaneItemId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl From<Uuid> for PaneItemId {
-    fn from(value: Uuid) -> Self {
-        Self::from_uuid(value)
-    }
-}
-
-impl From<PaneItemId> for Uuid {
-    fn from(value: PaneItemId) -> Self {
-        value.0
-    }
-}
+use crate::ids::{PaneItemId, PaneSplitDirection};
 
 /// 打开或新建文档项时传给 `DocumentPluginFactory::create_item` 的结构化请求。
 #[derive(Clone, Debug, PartialEq)]
@@ -202,6 +161,47 @@ pub enum DiscardOutcome {
     },
     /// 文档本就干净，无需丢弃。
     NotDirty,
+}
+
+/// 插件向导出管道提供的强类型内容载荷，消除组合根对具体视图实体的 `downcast` 耦合。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportPayload {
+    /// 经 Markdown 管道渲染为 HTML/PDF/PNG 或直接保存为 `.md` 的内容。
+    Markdown(String),
+    /// 保持 UTF-8 原样落盘的纯文本或结构化选区文本。
+    PlainText(String),
+}
+
+/// 窗格项的会话持久化与单实例策略。
+///
+/// - `SessionDocument`：常规文档标签，参与 `WorkspaceSession` 序列化与关闭历史记录；
+/// - `SingletonTool`：窗口级单实例工具标签（如设置页），重复打开时直接聚焦既有标签，不写入会话与关闭历史；
+/// - `Ephemeral`：瞬态展示标签，不写入会话与关闭历史。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PanePersistencePolicy {
+    #[default]
+    SessionDocument,
+    SingletonTool {
+        key: Cow<'static, str>,
+    },
+    Ephemeral,
+}
+
+impl PanePersistencePolicy {
+    /// 返回该项是否应参与 `WorkspaceSession` 序列化与 `ClosedTabRecord` 历史记录。
+    #[must_use]
+    pub const fn persists_in_session(&self) -> bool {
+        matches!(self, Self::SessionDocument)
+    }
+
+    /// 若为单实例工具项，返回其去重键。
+    #[must_use]
+    pub fn singleton_key(&self) -> Option<&str> {
+        match self {
+            Self::SingletonTool { key } => Some(key.as_ref()),
+            Self::SessionDocument | Self::Ephemeral => None,
+        }
+    }
 }
 
 /// 由 `Workbench` 统一路由到当前焦点 `PaneItemHandle` 的语义文档命令。

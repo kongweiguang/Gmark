@@ -45,7 +45,7 @@ use anyhow::Result;
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_paged_document::OpenProbe;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
-use gmark_workbench::{NoticeLevel, OverlayRequest, PaneItemEventSink, PaneItemId};
+use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEventSink, PaneItemId};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
     IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,

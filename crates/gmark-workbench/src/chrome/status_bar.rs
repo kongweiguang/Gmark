@@ -12,7 +12,6 @@
 use std::rc::Rc;
 
 use gmark_config::{ResolvedVisualPreferences, StatusBarButton};
-use gmark_document_core::FormatId;
 use gmark_ui::{
     i18n::I18nStrings,
     theme::{MaterialStyle, SurfaceKind, Theme},
@@ -227,85 +226,30 @@ pub fn summarize_status_bar_localized(
     }
 }
 
-/// 根据焦点窗格格式、能力与 `I18nStrings` 构造本地化模式切换 `StatusPickerOverlay` 载荷。
+/// 根据焦点窗格声明的 `available_modes` 与能力构造模式切换 `StatusPickerOverlay` 载荷。
+///
+/// 彻底移除按 `FormatId` 硬编码模式列表，由各文档插件通过 `PaneItemHandle::available_modes(cx)`
+/// 声明当前真实可用的模式选项（图标与本地化文案一并随契约透传）。
 #[must_use]
 pub fn build_view_mode_picker_overlay_localized(
     snapshot: &ChromeSnapshot,
-    strings: &I18nStrings,
+    _strings: &I18nStrings,
 ) -> StatusPickerOverlay {
-    let chinese = is_chinese_strings(strings);
-    let split_short = if chinese { "分屏" } else { "Split" }.to_owned();
     let options = if !snapshot.capabilities.supports_view_modes {
         Vec::new()
     } else {
-        match snapshot.format_id {
-            Some(FormatId::SVG) => vec![
-                mode_option(
-                    "mode-source",
-                    strings.status_bar_mode_source.clone(),
-                    "source",
-                ),
-                mode_option("mode-split", split_short, "split"),
-                mode_option(
-                    "mode-preview",
-                    strings.status_bar_mode_preview.clone(),
-                    "preview",
-                ),
-            ],
-            Some(FormatId::JSON) => vec![
-                mode_option(
-                    "mode-structure",
-                    if chinese { "JSON 图谱" } else { "JSON Graph" }.to_owned(),
-                    "structure",
-                ),
-                mode_option(
-                    "mode-source",
-                    strings.status_bar_mode_source.clone(),
-                    "source",
-                ),
-                mode_option("mode-split", split_short, "split"),
-            ],
-            Some(FormatId::CSV | FormatId::TSV) => vec![
-                mode_option(
-                    "mode-structure",
-                    if chinese { "表格" } else { "Table" }.to_owned(),
-                    "structure",
-                ),
-                mode_option(
-                    "mode-source",
-                    strings.status_bar_mode_source.clone(),
-                    "source",
-                ),
-                mode_option("mode-split", split_short, "split"),
-            ],
-            Some(FormatId::JSON_LINES) => vec![
-                mode_option("mode-structure", "JSONL".to_owned(), "structure"),
-                mode_option(
-                    "mode-source",
-                    strings.status_bar_mode_source.clone(),
-                    "source",
-                ),
-                mode_option("mode-split", split_short, "split"),
-            ],
-            _ => vec![
-                mode_option(
-                    "mode-live",
-                    strings.status_bar_mode_rendered.clone(),
-                    "live",
-                ),
-                mode_option(
-                    "mode-source",
-                    strings.status_bar_mode_source.clone(),
-                    "source",
-                ),
-                mode_option("mode-split", strings.status_bar_mode_split.clone(), "split"),
-                mode_option(
-                    "mode-preview",
-                    strings.status_bar_mode_preview.clone(),
-                    "preview",
-                ),
-            ],
-        }
+        snapshot
+            .available_modes
+            .iter()
+            .map(|opt| OverlayMenuEntry {
+                id: opt.mode.picker_item_id().into(),
+                label: opt.label.clone().into(),
+                shortcut: None,
+                disabled: false,
+                danger: false,
+                command: Some(DocumentCommand::SetViewMode(opt.mode.as_str().to_owned())),
+            })
+            .collect()
     };
 
     StatusPickerOverlay {
@@ -363,15 +307,28 @@ pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workben
     }
     let strings = current_i18n(cx);
     let picker = build_view_mode_picker_overlay_localized(&snapshot, &strings);
-    let active_idx = picker.options.iter().position(|entry| {
-        crate::overlay::is_status_picker_entry_active(
-            "view_mode",
-            entry.id.as_ref(),
-            snapshot.status_bar.mode_label.as_deref(),
-            None,
-            &strings,
-        )
-    });
+    if picker.options.is_empty() {
+        return false;
+    }
+    let active_idx = snapshot
+        .active_mode
+        .and_then(|active| {
+            picker
+                .options
+                .iter()
+                .position(|entry| entry.id.as_ref() == active.picker_item_id())
+        })
+        .or_else(|| {
+            picker.options.iter().position(|entry| {
+                crate::overlay::is_status_picker_entry_active(
+                    "view_mode",
+                    entry.id.as_ref(),
+                    snapshot.status_bar.mode_label.as_deref(),
+                    None,
+                    &strings,
+                )
+            })
+        });
     let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
     if opened {
         workbench.set_status_picker_selected(active_idx.or(Some(0)));
@@ -402,15 +359,4 @@ pub fn open_line_ending_picker(workbench: &mut Workbench, cx: &mut Context<Workb
         workbench.set_status_picker_selected(active_idx.or(Some(0)));
     }
     opened
-}
-
-fn mode_option(id: &'static str, label: String, mode: &str) -> OverlayMenuEntry {
-    OverlayMenuEntry {
-        id: id.into(),
-        label: label.into(),
-        shortcut: None,
-        disabled: false,
-        danger: false,
-        command: Some(DocumentCommand::SetViewMode(mode.to_owned())),
-    }
 }

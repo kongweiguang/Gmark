@@ -6,20 +6,24 @@
 //! text format exceeding the resident threshold, strictly adhering to `&self` non-reentrant
 //! workbench contracts and safe lease handoff invariants.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentCapabilities, FormatId, LoadingPolicy, TextEncoding};
-use gmark_document_runtime::DocumentId;
-use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
-use gmark_workbench::{
-    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, OutlineContribution,
-    PaneItemEventSink, PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution,
+use gmark_document_core::{
+    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, LoadingPolicy, TextEncoding,
 };
+use gmark_document_runtime::DocumentId;
+use gmark_plugin_sdk::{
+    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
+    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
+    OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
+    PreparedSave, SaveMode, StatusBarContribution,
+};
+use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
 };
@@ -100,7 +104,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
     }
 
     fn format_id(&self) -> FormatId {
-        self.format_id
+        self.format_id.clone()
     }
 
     fn file_path(&self, cx: &App) -> Option<PathBuf> {
@@ -123,6 +127,51 @@ impl PaneItemHandle for SourcePaneItemHandle {
         self.surface.read(cx).capabilities()
     }
 
+    fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
+        let label = cx
+            .try_global::<gmark_ui::i18n::I18nManager>()
+            .map(|m| m.strings().status_bar_mode_source.clone())
+            .unwrap_or_else(|| "Source".to_owned());
+        vec![
+            DocumentModeOption::new(DocumentMode::Source, label)
+                .with_read_only(self.surface.read(cx).is_read_only()),
+        ]
+    }
+
+    fn active_mode(&self, _cx: &App) -> Option<DocumentMode> {
+        Some(DocumentMode::Source)
+    }
+
+    fn export_payload(&self, selection_only: bool, cx: &App) -> Option<ExportPayload> {
+        let view = self.surface.read(cx);
+        if selection_only {
+            let selected = view.selected_text_snapshot(cx)?;
+            if selected.is_empty() {
+                return None;
+            }
+            return if self.format_id == FormatId::MARKDOWN {
+                Some(ExportPayload::Markdown(selected))
+            } else {
+                Some(ExportPayload::PlainText(selected))
+            };
+        }
+        if self.format_id == FormatId::MARKDOWN
+            && let Some(snap) = view
+                .document()
+                .handle()
+                .lock()
+                .ok()
+                .and_then(|ctrl| ctrl.session().resident_snapshot())
+        {
+            return Some(ExportPayload::Markdown(snap.text()));
+        }
+        None
+    }
+
+    fn persistence_policy(&self) -> PanePersistencePolicy {
+        PanePersistencePolicy::SessionDocument
+    }
+
     fn dispatch_command(
         &self,
         cmd: DocumentCommand,
@@ -142,7 +191,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
         let view = self.surface.read(cx);
         DetachedPaneState {
             item_id: self.item_id,
-            format_id: self.format_id,
+            format_id: self.format_id.clone(),
             file_path: view.file_path(),
             shared_document_id: view.shared_document_id(),
             dirty: view.is_dirty(),
@@ -169,9 +218,15 @@ impl PaneItemHandle for SourcePaneItemHandle {
                 source_view.has_external_conflict(),
             )
         };
+        let view_format_id = format_id.clone();
         let forked_surface = cx.new(|cx| {
             let mut view = SourceSurfaceView::new_from_shared(
-                forked_doc, probe, format_id, file_path, config, cx,
+                forked_doc,
+                probe,
+                view_format_id,
+                file_path,
+                config,
+                cx,
             );
             view.encoding_read_only_locked = encoding_locked;
             view.has_external_conflict = has_conflict;
@@ -236,7 +291,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {
-        build_source_document_info(self.surface.read(cx), cx)
+        crate::info::build_source_document_info(self.surface.read(cx), cx)
     }
 
     fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {
@@ -267,71 +322,6 @@ impl PaneItemHandle for SourcePaneItemHandle {
     }
 }
 
-fn build_source_document_info(view: &SourceSurfaceView, cx: &App) -> OutlineContribution {
-    use gmark_workbench::OutlineEntryContribution;
-    let strings = cx
-        .try_global::<gmark_ui::i18n::I18nManager>()
-        .map(gmark_ui::i18n::I18nManager::strings_arc)
-        .unwrap_or_else(|| std::sync::Arc::new(gmark_ui::i18n::I18nStrings::en_us()));
-    let status = view.status_bar_contribution();
-    let entry = |id: &'static str, title: String| OutlineEntryContribution {
-        id: id.into(),
-        title: title.into(),
-        level: 1,
-        source_line: 0,
-    };
-    let mut entries = vec![entry("info:name", view.localized_title(cx).to_string())];
-    if let Some(lang) = status.language_label {
-        entries.push(entry(
-            "info:format",
-            format!("{}: {lang}", strings.document_sidebar_format),
-        ));
-    }
-    if let Some(enc) = status.encoding_label {
-        entries.push(entry(
-            "info:encoding",
-            format!("{}: {enc}", strings.document_sidebar_encoding),
-        ));
-    }
-    if let Some(eol) = status.line_ending_label {
-        entries.push(entry(
-            "info:eol",
-            format!("{}: {eol}", strings.document_sidebar_line_endings),
-        ));
-    }
-    entries.push(entry(
-        "info:lines",
-        format!("{}: {}", strings.document_sidebar_lines, view.line_count()),
-    ));
-    entries.push(entry(
-        "info:size",
-        format!(
-            "{}: {}",
-            strings.document_sidebar_size,
-            format_byte_size(view.document().len())
-        ),
-    ));
-    if let Some(path) = view.file_path() {
-        entries.push(entry("info:path", path.display().to_string()));
-    }
-    OutlineContribution {
-        entries,
-        active_entry_id: None,
-    }
-}
-
-fn format_byte_size(bytes: u64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = 1024.0 * 1024.0;
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KiB", bytes as f64 / KIB)
-    } else {
-        format!("{:.2} MiB", bytes as f64 / MIB)
-    }
-}
-
 /// Plugin factory for `FormatId::PLAIN_TEXT` and arbitrary-format `DocumentBackendKind::Paged` fallback.
 pub struct SourcePluginFactory {
     descriptor: DocumentPluginDescriptor,
@@ -344,7 +334,7 @@ impl SourcePluginFactory {
     #[must_use]
     pub fn new(options: SourceOpenOptions) -> Self {
         let descriptor = builtin_source_descriptor();
-        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id).collect();
+        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id.clone()).collect();
         Self {
             descriptor,
             format_ids,
@@ -398,17 +388,24 @@ impl SourcePluginFactory {
         let (doc, probe) = match open.path.as_deref() {
             Some(path) => SharedSourceDocument::open_path(
                 path,
-                format_id,
+                format_id.clone(),
                 policy,
                 self.options.service.as_ref(),
             )?,
-            None => SharedSourceDocument::new_untitled(format_id, "")?,
+            None => SharedSourceDocument::new_untitled(format_id.clone(), "")?,
         };
         let file_path = open.path.clone();
         let view_state = open.view_state.clone();
+        let view_format_id = format_id.clone();
         let surface = cx.new(|cx| {
-            let mut view =
-                SourceSurfaceView::new_from_shared(doc, probe, format_id, file_path, config, cx);
+            let mut view = SourceSurfaceView::new_from_shared(
+                doc,
+                probe,
+                view_format_id,
+                file_path,
+                config,
+                cx,
+            );
             if let Some(state) = &view_state {
                 view.restore_view_state(state, cx);
             }
@@ -456,10 +453,10 @@ pub fn builtin_source_descriptor() -> DocumentPluginDescriptor {
         .into_iter()
         .collect();
     DocumentPluginDescriptor {
-        id: "gmark.source",
-        display_name: "Plain Text Source",
-        version: "1.0.0",
-        description: "Built-in plain text and large-file paged source host",
+        id: Cow::Borrowed("gmark.source"),
+        display_name: Cow::Borrowed("Plain Text Source"),
+        version: Cow::Borrowed("1.0.0"),
+        description: Cow::Borrowed("Built-in plain text and large-file paged source host"),
         formats,
         provided_views: vec![gmark_document_core::DocumentViewId::source()],
         capabilities: DocumentCapabilities::source_text(),

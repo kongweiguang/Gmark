@@ -13,26 +13,27 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_document_core::{
+    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
+};
 use gmark_document_runtime::DocumentId;
-use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
-use gmark_workbench::{
+use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, OutlineContribution, PaneItemHandle, PaneItemId, PreparedSave, SaveMode,
-    StatusBarContribution,
+    DocumentCommand, ExportPayload, OutlineContribution, PaneItemHandle, PaneItemId,
+    PanePersistencePolicy, PreparedSave, SaveMode, StatusBarContribution,
 };
-use gpui::{
-    AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
-};
+use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
+use gpui::{AnyView, App, Entity, FocusHandle, Focusable as _, SharedString, Window};
 
 use crate::image_view::ImagePreviewView;
 use crate::open_failure_view::OpenFailureView;
+use crate::svg_document::SvgDocumentView;
 use crate::svg_view::SvgPreviewView;
 
 use chrome::{
     build_accessibility_snapshot, build_outline_contribution, build_status_bar_contribution,
 };
-use commands::dispatch_media_command;
+use commands::{dispatch_media_command, fork_media_item};
 
 pub use commands::{SAVE_AS_PATH_COMMAND_PREFIX, parse_save_as_path_command};
 
@@ -41,6 +42,10 @@ pub use commands::{SAVE_AS_PATH_COMMAND_PREFIX, parse_save_as_path_command};
 pub enum MediaPaneItemKind {
     Image(Entity<ImagePreviewView>),
     Svg(Entity<SvgPreviewView>),
+    SvgDocument {
+        document: Entity<SvgDocumentView>,
+        preview: Entity<SvgPreviewView>,
+    },
     OpenFailure(Entity<OpenFailureView>),
 }
 
@@ -67,6 +72,19 @@ impl MediaPaneItemHandle {
         Self {
             item_id,
             kind: MediaPaneItemKind::Svg(view),
+        }
+    }
+
+    /// Wraps a native three-mode [`SvgDocumentView`] (`Source` / `Split` / `Preview`) and its preview entity.
+    #[must_use]
+    pub const fn svg_document(
+        item_id: PaneItemId,
+        document: Entity<SvgDocumentView>,
+        preview: Entity<SvgPreviewView>,
+    ) -> Self {
+        Self {
+            item_id,
+            kind: MediaPaneItemKind::SvgDocument { document, preview },
         }
     }
 
@@ -100,11 +118,22 @@ impl MediaPaneItemHandle {
         }
     }
 
-    /// Returns the wrapped [`SvgPreviewView`] entity if this handle represents an SVG preview.
+    /// Returns the wrapped [`SvgPreviewView`] entity if this handle represents an SVG preview or document.
     #[must_use]
     pub fn svg_view(&self) -> Option<&Entity<SvgPreviewView>> {
         match &self.kind {
-            MediaPaneItemKind::Svg(view) => Some(view),
+            MediaPaneItemKind::Svg(view) | MediaPaneItemKind::SvgDocument { preview: view, .. } => {
+                Some(view)
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the wrapped three-mode [`SvgDocumentView`] entity when opened as a resident SVG document.
+    #[must_use]
+    pub fn svg_document_view(&self) -> Option<&Entity<SvgDocumentView>> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => Some(document),
             _ => None,
         }
     }
@@ -127,7 +156,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
     fn format_id(&self) -> FormatId {
         match &self.kind {
             MediaPaneItemKind::Image(_) => FormatId::IMAGE,
-            MediaPaneItemKind::Svg(_) => FormatId::SVG,
+            MediaPaneItemKind::Svg(_) | MediaPaneItemKind::SvgDocument { .. } => FormatId::SVG,
             MediaPaneItemKind::OpenFailure(_) => FormatId::OPEN_FAILURE,
         }
     }
@@ -136,6 +165,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
         match &self.kind {
             MediaPaneItemKind::Image(view) => Some(view.read(cx).path().to_path_buf()),
             MediaPaneItemKind::Svg(view) => view.read(cx).path().map(PathBuf::from),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).source_view().read(cx).file_path()
+            }
             MediaPaneItemKind::OpenFailure(view) => Some(view.read(cx).path().to_path_buf()),
         }
     }
@@ -144,13 +176,18 @@ impl PaneItemHandle for MediaPaneItemHandle {
         match &self.kind {
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => None,
             MediaPaneItemKind::Svg(view) => view.read(cx).shared_document_id(),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).source_view().read(cx).shared_document_id()
+            }
         }
     }
 
     fn title(&self, cx: &App) -> SharedString {
         match &self.kind {
             MediaPaneItemKind::Image(view) => view.read(cx).title(),
-            MediaPaneItemKind::Svg(view) => view.read(cx).title(),
+            MediaPaneItemKind::Svg(view) | MediaPaneItemKind::SvgDocument { preview: view, .. } => {
+                view.read(cx).title()
+            }
             MediaPaneItemKind::OpenFailure(view) => view.read(cx).title(),
         }
     }
@@ -158,6 +195,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
     fn is_dirty(&self, cx: &App) -> bool {
         match &self.kind {
             MediaPaneItemKind::Svg(view) => view.read(cx).is_dirty(),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).source_view().read(cx).is_dirty()
+            }
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => false,
         }
     }
@@ -178,7 +218,58 @@ impl PaneItemHandle for MediaPaneItemHandle {
                     ..DocumentCapabilities::read_only_media()
                 }
             }
+            MediaPaneItemKind::SvgDocument { document, .. } => document.read(cx).capabilities(cx),
         }
+    }
+
+    fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).available_modes(cx)
+            }
+            MediaPaneItemKind::Svg(_) => {
+                let i18n = cx
+                    .try_global::<gmark_ui::i18n::I18nManager>()
+                    .map(gmark_ui::i18n::I18nManager::strings_arc)
+                    .unwrap_or_else(|| std::sync::Arc::new(gmark_ui::i18n::I18nStrings::en_us()));
+                vec![
+                    DocumentModeOption::new(
+                        DocumentMode::Source,
+                        i18n.status_bar_mode_source.clone(),
+                    ),
+                    DocumentModeOption::new(
+                        DocumentMode::Preview,
+                        i18n.status_bar_mode_preview.clone(),
+                    ),
+                ]
+            }
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => Vec::new(),
+        }
+    }
+
+    fn active_mode(&self, cx: &App) -> Option<DocumentMode> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                Some(document.read(cx).mode().to_document_mode())
+            }
+            MediaPaneItemKind::Svg(_) => Some(DocumentMode::Preview),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => None,
+        }
+    }
+
+    fn export_payload(&self, selection_only: bool, cx: &App) -> Option<ExportPayload> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).export_payload(selection_only, cx)
+            }
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::OpenFailure(_) => None,
+        }
+    }
+
+    fn persistence_policy(&self) -> PanePersistencePolicy {
+        PanePersistencePolicy::SessionDocument
     }
 
     fn dispatch_command(
@@ -190,8 +281,15 @@ impl PaneItemHandle for MediaPaneItemHandle {
         dispatch_media_command(&self.kind, cmd, window, cx)
     }
 
-    fn can_detach(&self, _cx: &App) -> DetachGuard {
-        DetachGuard::Allowed
+    fn can_detach(&self, cx: &App) -> DetachGuard {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).source_view().read(cx).can_detach(cx)
+            }
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::OpenFailure(_) => DetachGuard::Allowed,
+        }
     }
 
     fn detach_state(&self, cx: &App) -> DetachedPaneState {
@@ -206,75 +304,8 @@ impl PaneItemHandle for MediaPaneItemHandle {
     }
 
     fn fork_view(&self, _window: &mut Window, cx: &mut App) -> Result<AnyPaneItem> {
-        let next_id = PaneItemId::new();
         let state = self.serialize_view_state(cx);
-        match &self.kind {
-            MediaPaneItemKind::Image(view) => {
-                let (path, hooks) = {
-                    let current = view.read(cx);
-                    (current.path().to_path_buf(), current.hooks())
-                };
-                let forked =
-                    cx.new(|cx| ImagePreviewView::with_hooks(next_id, path, Some(&state), hooks, cx));
-                Ok(Self::image(next_id, forked).into_any_item())
-            }
-            MediaPaneItemKind::Svg(view) => {
-                let (path, shared_lease, standalone, hooks) = {
-                    let current = view.read(cx);
-                    (
-                        current.path().map(PathBuf::from),
-                        current.fork_shared_lease(),
-                        current.standalone_source(),
-                        current.hooks(),
-                    )
-                };
-                let forked = if let Some((lease, document_id)) = shared_lease {
-                    cx.new(|cx| {
-                        SvgPreviewView::from_shared_lease(
-                            next_id,
-                            path,
-                            lease,
-                            document_id,
-                            Some(&state),
-                            hooks,
-                            cx,
-                        )
-                    })
-                } else if let Some((Ok(bytes), revision)) = standalone {
-                    cx.new(|cx| {
-                        SvgPreviewView::from_bytes(
-                            next_id,
-                            path,
-                            bytes,
-                            revision,
-                            Some(&state),
-                            hooks,
-                            cx,
-                        )
-                    })
-                } else {
-                    let file_path = path.unwrap_or_default();
-                    cx.new(|cx| {
-                        SvgPreviewView::from_path(next_id, file_path, Some(&state), hooks, cx)
-                    })
-                };
-                Ok(Self::svg(next_id, forked).into_any_item())
-            }
-            MediaPaneItemKind::OpenFailure(view) => {
-                let (path, kind, message, hooks) = {
-                    let current = view.read(cx);
-                    (
-                        current.path().to_path_buf(),
-                        current.kind().clone(),
-                        current.message().to_owned(),
-                        current.hooks(),
-                    )
-                };
-                let forked =
-                    cx.new(|cx| OpenFailureView::new(next_id, path, kind, message, hooks, cx));
-                Ok(Self::open_failure(next_id, forked).into_any_item())
-            }
-        }
+        fork_media_item(&self.kind, state, cx)
     }
 
     fn prepare_save(
@@ -285,6 +316,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
     ) -> Result<PreparedSave> {
         match &self.kind {
             MediaPaneItemKind::Svg(view) => view.read(cx).prepare_save(mode),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).prepare_save(mode, cx)
+            }
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => Ok(
                 PreparedSave::Unsupported("read-only media view cannot be saved".to_owned()),
             ),
@@ -302,6 +336,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
             MediaPaneItemKind::Svg(view) => view.update(cx, |v, cx| {
                 v.execute_save(target_path, convert_to_utf8, window, cx)
             }),
+            MediaPaneItemKind::SvgDocument { document, .. } => document.update(cx, |doc, cx| {
+                doc.execute_save(target_path, convert_to_utf8, window, cx)
+            }),
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
                 Err(anyhow::anyhow!("read-only media view cannot be saved"))
             }
@@ -311,6 +348,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
     fn encoding(&self, cx: &App) -> TextEncoding {
         match &self.kind {
             MediaPaneItemKind::Svg(view) => view.read(cx).encoding(),
+            MediaPaneItemKind::SvgDocument { document, .. } => document.read(cx).encoding(cx),
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
                 TextEncoding::Utf8 { bom: false }
             }
@@ -320,6 +358,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
     fn has_external_conflict(&self, cx: &App) -> bool {
         match &self.kind {
             MediaPaneItemKind::Svg(view) => view.read(cx).has_external_conflict(),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).has_external_conflict(cx)
+            }
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => false,
         }
     }
@@ -333,14 +374,22 @@ impl PaneItemHandle for MediaPaneItemHandle {
             MediaPaneItemKind::Svg(view) => {
                 view.update(cx, |v, cx| v.discard_unsaved(expected_owned_leases, cx))
             }
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.update(cx, |doc, cx| doc.discard_unsaved(expected_owned_leases, cx))
+            }
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
                 Ok(DiscardOutcome::NotDirty)
             }
         }
     }
 
-    fn checkpoint_discarded_recovery(&self, _cx: &mut App) -> Result<()> {
-        Ok(())
+    fn checkpoint_discarded_recovery(&self, cx: &mut App) -> Result<()> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.update(cx, |doc, cx| doc.checkpoint_discarded_recovery(cx))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn reload_from_disk(&self, cx: &mut App) -> Result<()> {
@@ -350,6 +399,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
                 Ok(())
             }
             MediaPaneItemKind::Svg(view) => view.update(cx, |v, cx| v.reload_from_disk(cx)),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.update(cx, |doc, cx| doc.reload_from_disk(cx))
+            }
             MediaPaneItemKind::OpenFailure(view) => {
                 view.update(cx, |v, cx| v.clear_action_error(cx));
                 Ok(())
@@ -380,6 +432,19 @@ impl PaneItemHandle for MediaPaneItemHandle {
                 view.update(cx, |view, cx| view.focus_primary_action(window, cx));
                 true
             }
+            (MediaPaneItemKind::SvgDocument { document, .. }, action) => {
+                let (mode, source) = {
+                    let doc = document.read(cx);
+                    (doc.mode(), doc.source_view().clone())
+                };
+                if mode == crate::svg_document::SvgViewMode::Preview {
+                    false
+                } else {
+                    source.update(cx, |src, cx| {
+                        src.dispatch_accessibility_action(action, window, cx)
+                    })
+                }
+            }
             _ => false,
         }
     }
@@ -388,6 +453,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
         match &self.kind {
             MediaPaneItemKind::Image(view) => view.read(cx).serialize_view_state(),
             MediaPaneItemKind::Svg(view) => view.read(cx).serialize_view_state(),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).serialize_view_state(cx)
+            }
             MediaPaneItemKind::OpenFailure(view) => view.read(cx).serialize_view_state(),
         }
     }
@@ -396,6 +464,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         match &self.kind {
             MediaPaneItemKind::Image(view) => view.read(cx).focus_handle(cx),
             MediaPaneItemKind::Svg(view) => view.read(cx).focus_handle(cx),
+            MediaPaneItemKind::SvgDocument { document, .. } => document.read(cx).focus_handle(cx),
             MediaPaneItemKind::OpenFailure(view) => view.read(cx).focus_handle(cx),
         }
     }
@@ -404,15 +473,16 @@ impl PaneItemHandle for MediaPaneItemHandle {
         match &self.kind {
             MediaPaneItemKind::Image(view) => view.clone().into(),
             MediaPaneItemKind::Svg(view) => view.clone().into(),
+            MediaPaneItemKind::SvgDocument { document, .. } => document.clone().into(),
             MediaPaneItemKind::OpenFailure(view) => view.clone().into(),
         }
     }
 
     fn icon_path(&self, _cx: &App) -> Option<SharedString> {
         match &self.kind {
-            MediaPaneItemKind::Image(_) | MediaPaneItemKind::Svg(_) => {
-                Some("icon/ui/image.svg".into())
-            }
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::SvgDocument { .. } => Some("icon/ui/image.svg".into()),
             MediaPaneItemKind::OpenFailure(_) => Some("icon/ui/triangle-alert.svg".into()),
         }
     }

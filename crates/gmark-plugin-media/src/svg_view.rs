@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_runtime::{DocumentId, DocumentLease};
-use gmark_workbench::{NoticeLevel, PaneItemId};
+use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
+use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gpui::*;
 
 use crate::actions::{MediaHostHooks, SvgSourceSwitchRequest};
@@ -26,10 +26,7 @@ use crate::svg_raster::{
     SvgPreviewAsset, SvgRasterCache, SvgRasterCacheKey, read_bounded_svg_bytes,
 };
 use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
-use crate::zoom::{
-    AnchoredZoomParams, MediaZoomAction, compute_fit_stage_layout,
-    media_offset_after_anchored_zoom, media_zoom_after_wheel, media_zoom_for_action,
-};
+use crate::zoom::{MediaZoomAction, media_zoom_for_action};
 
 /// Standalone SVG source snapshot `(bytes_or_error, revision)` cloned during `fork_view`.
 pub type StandaloneSvgSource = (std::result::Result<Arc<[u8]>, String>, u64);
@@ -41,11 +38,29 @@ enum SvgSourceBacking {
         lease: DocumentLease,
         document_id: DocumentId,
     },
+    /// Non-owning handle borrowed from an enclosing [`crate::SvgDocumentView`] that already holds the single `DocumentLease`.
+    BorrowedHandle {
+        handle: DocumentHandle,
+        document_id: DocumentId,
+    },
     /// Standalone bounded byte buffer read from disk (or injected directly in tests).
     Standalone {
         bytes: std::result::Result<Arc<[u8]>, String>,
         revision: u64,
     },
+}
+
+impl SvgSourceBacking {
+    fn shared_handle(&self) -> Option<(DocumentHandle, DocumentId)> {
+        match self {
+            Self::SharedLease { lease, document_id } => Some((lease.handle(), *document_id)),
+            Self::BorrowedHandle {
+                handle,
+                document_id,
+            } => Some((handle.clone(), *document_id)),
+            Self::Standalone { .. } => None,
+        }
+    }
 }
 
 /// GPUI view rendering a resident SVG with `(path, revision)` raster caching and zoom.
@@ -87,6 +102,30 @@ impl SvgPreviewView {
             item_id,
             path,
             SvgSourceBacking::SharedLease { lease, document_id },
+            initial_state,
+            hooks,
+            cx,
+        )
+    }
+
+    /// Creates an `SvgPreviewView` borrowing a `DocumentHandle` owned by an enclosing [`crate::SvgDocumentView`]
+    /// so the tab keeps exactly one `DocumentLease`.
+    pub fn from_borrowed_handle(
+        item_id: PaneItemId,
+        path: Option<PathBuf>,
+        handle: DocumentHandle,
+        document_id: DocumentId,
+        initial_state: Option<&WorkspaceSessionPaneViewState>,
+        hooks: MediaHostHooks,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(
+            item_id,
+            path,
+            SvgSourceBacking::BorrowedHandle {
+                handle,
+                document_id,
+            },
             initial_state,
             hooks,
             cx,
@@ -185,24 +224,18 @@ impl SvgPreviewView {
         self.path.as_deref()
     }
 
-    /// Returns the shared `DocumentId` when backed by a `DocumentLease`.
+    /// Returns the shared `DocumentId` when backed by a shared `DocumentController`.
     #[must_use]
     pub fn shared_document_id(&self) -> Option<DocumentId> {
-        match &self.backing {
-            SvgSourceBacking::SharedLease { document_id, .. } => Some(*document_id),
-            SvgSourceBacking::Standalone { .. } => None,
-        }
+        self.backing.shared_handle().map(|(_, id)| id)
     }
 
     /// Acquires a fresh `DocumentLease` on the same shared document for `fork_view`.
     #[must_use]
     pub fn fork_shared_lease(&self) -> Option<(DocumentLease, DocumentId)> {
-        match &self.backing {
-            SvgSourceBacking::SharedLease { lease, document_id } => {
-                Some((lease.handle().lease(), *document_id))
-            }
-            SvgSourceBacking::Standalone { .. } => None,
-        }
+        self.backing
+            .shared_handle()
+            .map(|(handle, id)| (handle.lease(), id))
     }
 
     /// Returns a cloned copy of standalone source bytes and revision when not lease-backed.
@@ -210,8 +243,16 @@ impl SvgPreviewView {
     pub fn standalone_source(&self) -> Option<StandaloneSvgSource> {
         match &self.backing {
             SvgSourceBacking::Standalone { bytes, revision } => Some((bytes.clone(), *revision)),
-            SvgSourceBacking::SharedLease { .. } => None,
+            SvgSourceBacking::SharedLease { .. } | SvgSourceBacking::BorrowedHandle { .. } => None,
         }
+    }
+
+    /// Synchronizes the displayed file path when an enclosing [`crate::SvgDocumentView`] saves or renames.
+    pub(crate) fn sync_path_from_host(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.path = path;
+        self.deleted_from_disk = false;
+        self.cache.clear();
+        cx.notify();
     }
 
     /// Returns a cloned copy of this view's runtime hooks for `fork_view`.
@@ -247,14 +288,10 @@ impl SvgPreviewView {
     /// Returns whether the backing shared SVG document has unsaved edits.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        match &self.backing {
-            SvgSourceBacking::SharedLease { lease, .. } => lease
-                .handle()
-                .lock()
-                .map(|controller| controller.session().dirty)
-                .unwrap_or(false),
-            SvgSourceBacking::Standalone { .. } => false,
-        }
+        self.backing
+            .shared_handle()
+            .and_then(|(handle, _)| handle.lock().ok().map(|controller| controller.session().dirty))
+            .unwrap_or(false)
     }
 
     /// Returns the last parsed SVG logical dimensions `(width, height)`.
@@ -402,77 +439,26 @@ impl SvgPreviewView {
     }
 
     fn read_current_source(&self) -> std::result::Result<(u64, Arc<[u8]>), String> {
+        if let Some((handle, _)) = self.backing.shared_handle() {
+            let controller = handle
+                .lock()
+                .map_err(|error| format!("SVG document lock failed: {error}"))?;
+            let session = controller.session();
+            let revision = session.store.revision().0;
+            let snapshot = session.store.snapshot();
+            let bytes = snapshot
+                .read_range(0..snapshot.len())
+                .map_err(|error| format!("failed to read SVG snapshot: {error}"))?;
+            return Ok((revision, Arc::from(bytes)));
+        }
         match &self.backing {
-            SvgSourceBacking::SharedLease { lease, .. } => {
-                let handle = lease.handle();
-                let controller = handle
-                    .lock()
-                    .map_err(|error| format!("SVG document lock failed: {error}"))?;
-                let session = controller.session();
-                let revision = session.store.revision().0;
-                let snapshot = session.store.snapshot();
-                let bytes = snapshot
-                    .read_range(0..snapshot.len())
-                    .map_err(|error| format!("failed to read SVG snapshot: {error}"))?;
-                Ok((revision, Arc::from(bytes)))
-            }
             SvgSourceBacking::Standalone { bytes, revision } => {
                 bytes.clone().map(|data| (*revision, data))
             }
-        }
-    }
-
-    pub(super) fn on_scroll_wheel(
-        &mut self,
-        event: &gpui::ScrollEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !(event.modifiers.control || event.modifiers.platform) {
-            return;
-        }
-        let delta = event.delta.pixel_delta(px(28.0));
-        let next_zoom = media_zoom_after_wheel(self.zoom, delta.y);
-        if (next_zoom - self.zoom).abs() > f32::EPSILON {
-            let viewport = self.scroll_handle.bounds();
-            if viewport.size.width > px(1.0)
-                && let Some((width, height)) = self.last_dimensions
-            {
-                let old_layout = compute_fit_stage_layout(
-                    f32::from(viewport.size.width),
-                    f32::from(viewport.size.height),
-                    width,
-                    height,
-                    0.0,
-                    true,
-                    self.zoom,
-                );
-                let new_layout = compute_fit_stage_layout(
-                    f32::from(viewport.size.width),
-                    f32::from(viewport.size.height),
-                    width,
-                    height,
-                    0.0,
-                    true,
-                    next_zoom,
-                );
-                let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
-                    current_offset: self.scroll_handle.offset(),
-                    pointer: event.position,
-                    viewport,
-                    image_size: size(width as f32, height as f32),
-                    old_canvas_width: old_layout.canvas_width,
-                    old_scale: old_layout.actual_scale,
-                    new_canvas_width: new_layout.canvas_width,
-                    new_scale: new_layout.actual_scale,
-                });
-                self.scroll_handle.set_offset(offset);
+            SvgSourceBacking::SharedLease { .. } | SvgSourceBacking::BorrowedHandle { .. } => {
+                unreachable!("handled by shared_handle branch")
             }
-            self.zoom = next_zoom;
-            self.last_actual_scale = self.last_fit_scale * self.zoom;
-            cx.notify();
         }
-        cx.stop_propagation();
     }
 }
 

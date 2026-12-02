@@ -4,6 +4,7 @@
 
 mod errors;
 mod format;
+mod mode;
 mod policy;
 mod recovery;
 mod snapshot;
@@ -15,6 +16,7 @@ pub use format::{
     DocumentCapabilities, FormatDescriptor, FormatId, FormatRegistry, FormatRegistryError,
     StorageClass,
 };
+pub use mode::{DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentModeSet};
 pub use policy::{
     DEFAULT_LOADING_LIMITS, DocumentBackendKind, DocumentFormat, DocumentProfile, LoadingLimits,
     LoadingPolicy, OpenPlan, OpenPolicy, OpenPolicyResolver, OpenReason, TextEncoding,

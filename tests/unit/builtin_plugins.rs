@@ -50,7 +50,7 @@ fn builtin_factory_registry_registers_and_validates_all_four_plugins() {
         FormatId::OPEN_FAILURE,
     ] {
         assert!(
-            registry.factory_for(format_id).is_some(),
+            registry.factory_for(&format_id).is_some(),
             "missing factory for format '{format_id}'"
         );
     }

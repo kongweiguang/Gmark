@@ -325,7 +325,7 @@ async fn svg_source_reports_svg_format_label_while_preserving_html_syntax_highli
             let handle = factory
                 .create_source_handle(
                     DocumentOpenRequest::for_path(
-                        format_id,
+                        format_id.clone(),
                         svg_path.clone(),
                         OpenEntryPoint::WorkspaceTree,
                     ),

@@ -7,9 +7,9 @@
 
 use std::path::PathBuf;
 
-use gmark_document_core::{DocumentViewId, TextEncoding};
+use gmark_document_core::{DocumentMode, DocumentViewId, TextEncoding};
 use gmark_ui::accessibility::AccessibilityMode;
-use gmark_workbench::{PaneItemEventSink, PaneItemId};
+use gmark_plugin_sdk::{PaneItemEventSink, PaneItemId};
 use serde::{Deserialize, Serialize};
 
 use crate::link_completion::WorkspaceMarkdownProvider;
@@ -78,6 +78,17 @@ impl MarkdownViewMode {
             Self::Source => "source",
             Self::Preview => "preview",
             Self::Split => "split",
+        }
+    }
+
+    /// 转换为统一跨插件 `DocumentMode`。
+    #[must_use]
+    pub const fn to_document_mode(self) -> DocumentMode {
+        match self {
+            Self::Live => DocumentMode::Live,
+            Self::Source => DocumentMode::Source,
+            Self::Preview => DocumentMode::Preview,
+            Self::Split => DocumentMode::Split,
         }
     }
 

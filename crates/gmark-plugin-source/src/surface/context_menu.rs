@@ -7,7 +7,7 @@
 //! to shell overlay internals.
 
 use gmark_source_tools::SourceLanguage;
-use gmark_workbench::{DocumentCommand, OverlayMenuEntry, OverlayRequest, PaneItemEvent};
+use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, OverlayRequest, PaneItemEvent};
 use gpui::{App, Context, Pixels, Point, SharedString, Window};
 
 use crate::i18n;

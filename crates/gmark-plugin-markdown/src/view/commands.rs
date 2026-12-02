@@ -3,7 +3,7 @@
 //! `MarkdownView` 语义文档命令路由、折叠命令与自定义浮层命令分发。
 
 use gmark_document::LineEnding;
-use gmark_workbench::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
+use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gpui::{Context, PathPromptOptions, SharedString, Window};
 
 use crate::i18n::markdown_strings;
@@ -201,7 +201,7 @@ impl MarkdownView {
                 self.emit_pane_event(
                     PaneItemEvent::RequestOverlay {
                         item_id: self.item_id,
-                        request: gmark_workbench::OverlayRequest::OpenInfoModal {
+                        request: gmark_plugin_sdk::OverlayRequest::OpenInfoModal {
                             title: self.localized_title(cx),
                             body,
                         },

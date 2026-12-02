@@ -18,7 +18,7 @@ use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
 use super::camera::node_intersects_viewport;
-pub use super::context_menu::render_context_menu;
+pub use super::context_menu::{ContextMenuStyle, render_context_menu};
 use super::layout::{
     CARD_HEADER_HEIGHT, CARD_ROW_HEIGHT, CardRowKind, GraphLayout, PositionedGraphNode,
 };
@@ -256,6 +256,7 @@ fn render_field_row(
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
+            window.focus(&this.focus_handle, cx);
             this.select_json_graph_item(field_id.clone(), cx);
             this.begin_json_graph_edit_for(&field_id_edit, Some(window), cx);
         }))

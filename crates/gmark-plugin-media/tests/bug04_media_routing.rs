@@ -34,7 +34,7 @@ struct StubNonMediaFactory {
 
 impl StubNonMediaFactory {
     fn new(descriptor: DocumentPluginDescriptor) -> Self {
-        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id).collect();
+        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id.clone()).collect();
         Self {
             descriptor,
             format_ids,
@@ -265,7 +265,9 @@ async fn bug04_svg_and_png_preserve_media_views_across_open_session_restore_and_
 
             assert_eq!(svg_entry.item.format_id(), FormatId::SVG);
             assert_eq!(png_entry.item.format_id(), FormatId::IMAGE);
-            assert!(svg_entry.item.capabilities(cx).read_only_forced);
+            // Restored SVG uses native 3-mode SvgDocumentView in Preview (read-only preview with mode switching).
+            assert!(!svg_entry.item.capabilities(cx).editable);
+            assert!(svg_entry.item.capabilities(cx).supports_view_modes);
             assert!(png_entry.item.capabilities(cx).read_only_forced);
 
             let restored_svg = MediaViewState::from_session_view_state(

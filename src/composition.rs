@@ -16,8 +16,6 @@ mod export_wiring;
 mod lifecycle_wiring;
 #[path = "composition_ports.rs"]
 mod ports;
-#[path = "composition_svg_source.rs"]
-mod svg_source;
 #[path = "composition_update.rs"]
 mod update_wiring;
 
@@ -32,7 +30,7 @@ use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
     WorkspaceMarkdownProvider,
 };
-use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory};
+use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
 use gmark_workbench::workspace::{WorkspaceSidebarSlot, WorkspaceSidebarView, WorkspaceTrashPort};
@@ -56,8 +54,9 @@ use ports::{
     build_chrome_slot, build_menu_bar, build_quick_open_view, build_shell_action_callback,
     collect_quick_open_candidates,
 };
-use svg_source::SvgSwitchContext;
-use update_wiring::build_update_panel;
+use update_wiring::{
+    build_open_failure_retry_hook, build_svg_lease_acquire_hook, build_update_panel,
+};
 
 /// 每个桌面窗口在组合根侧保留的轻量插槽控制柄，供菜单命令与端到端测试访问侧栏与浮层视图。
 #[derive(Clone)]
@@ -172,29 +171,29 @@ impl DesktopComposition {
         })
     }
 
-    fn svg_switch_context_for(
-        &self,
-        workbench: WeakEntity<Workbench>,
-        loading_policy: LoadingPolicy,
-    ) -> SvgSwitchContext {
-        SvgSwitchContext {
-            workbench: workbench.clone(),
-            document_service: self.document_service.inner().clone(),
-            open_router: Arc::clone(&self.open_router),
-            event_sink: self.event_sink_for(workbench),
-            recovery_dir: self.recovery_dir.clone(),
-            loading_policy,
-        }
-    }
-
-    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、防重入事件通道、SVG 共享租约切换与失败重试）。
+    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、共享文档服务、防重入事件通道、SVG 租约复用与失败重试）。
     pub(crate) fn media_hooks_for(
         &self,
         workbench: WeakEntity<Workbench>,
         loading_policy: LoadingPolicy,
     ) -> MediaHostHooks {
-        self.svg_switch_context_for(workbench, loading_policy)
-            .build_media_hooks()
+        let on_open_failure_retry = build_open_failure_retry_hook(
+            workbench.clone(),
+            Arc::clone(&self.open_router),
+            loading_policy,
+        );
+        let on_acquire_svg_lease =
+            build_svg_lease_acquire_hook(Arc::clone(&self.open_router), loading_policy);
+        MediaHostHooks {
+            system_actions: Arc::new(StdSystemActionPort),
+            document_service: Some(self.document_service.inner().clone()),
+            loading_policy,
+            recovery_dir: self.recovery_dir.clone(),
+            event_sink: Some(self.event_sink_for(workbench)),
+            on_acquire_svg_lease: Some(on_acquire_svg_lease),
+            on_svg_switch_to_source: None,
+            on_open_failure_retry: Some(on_open_failure_retry),
+        }
     }
 
     /// 为直建或恢复 Markdown 视图构造带完整 `service`/`recovery_dir`/`event_sink`/`workspace_markdown_provider` 的打开选项。
@@ -398,14 +397,10 @@ impl DesktopComposition {
             quick_open: quick_open.clone(),
         });
 
-        let svg_fallback = self
-            .svg_switch_context_for(weak_wb.clone(), loading_policy)
-            .build_view_mode_fallback_hook();
         workbench.update(cx, |wb, cx| {
             wb.set_workspace_slot(Box::new(workspace_slot), cx);
             wb.set_chrome_slot(Box::new(chrome_slot), cx);
             wb.set_on_shell_action(shell_action);
-            wb.set_on_view_mode_fallback(svg_fallback);
             wb.set_on_save_as_request(build_save_as_prompt_handler(weak_wb.clone()));
             wb.set_on_export_request(build_export_command_handler(weak_wb.clone()));
             wb.set_on_external_drop(build_external_drop_handler(
