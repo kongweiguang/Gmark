@@ -22,6 +22,25 @@ pub const MAX_SOURCE_CACHED_ROWS: usize = 512;
 /// Fallback row height in logical pixels before typography metrics are measured.
 pub const FALLBACK_SOURCE_ROW_HEIGHT: f32 = 22.0;
 
+/// Computes pixel row height from actual editor font size and line-height multiplier.
+///
+/// Avoids multiplying `text_line_height` by GPUI's fixed 16px `window.rem_size()`, which
+/// clipped and overlapped glyphs when users increased `editor_font_size` (e.g. 24px @ 120%).
+#[must_use]
+pub fn source_row_height_px(text_size: f32, line_height_ratio: f32) -> f32 {
+    let safe_size = if text_size.is_finite() {
+        text_size.max(1.0)
+    } else {
+        16.0
+    };
+    let safe_ratio = if line_height_ratio.is_finite() {
+        line_height_ratio.max(1.0)
+    } else {
+        1.5
+    };
+    (safe_size * safe_ratio).ceil().max(18.0)
+}
+
 /// Single decoded slice of a logical source line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundedLineWindow {

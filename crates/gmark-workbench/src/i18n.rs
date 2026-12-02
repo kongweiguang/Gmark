@@ -22,25 +22,43 @@ pub(crate) fn is_chinese_strings(strings: &I18nStrings) -> bool {
     strings.menu_file == "文件" || strings.workspace_tab_files == "文件"
 }
 
-/// 将插件上报的标准视图模式标签按 `I18nStrings` 本地化，保留未知自定义标签原样透传。
+/// 将插件上报的视图模式标签统一规范化为全格式一致的四模式名称（`实时编辑`/`源码`/`分屏`/`预览`
+/// 或 `Live`/`Source`/`Split`/`Preview`），避免格式专属渲染器名或旧别名泄漏到状态栏与 tooltip。
 #[must_use]
 pub(crate) fn localize_mode_label(raw: &str, strings: &I18nStrings) -> SharedString {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "live" | "rendered" => SharedString::from(strings.status_bar_mode_rendered.clone()),
-        "source" => SharedString::from(strings.status_bar_mode_source.clone()),
-        "split" => SharedString::from(strings.status_bar_mode_split.clone()),
-        "preview" => SharedString::from(strings.status_bar_mode_preview.clone()),
-        "svg preview" => SharedString::from(format!("SVG {}", strings.status_bar_mode_preview)),
-        "image" => SharedString::from(strings.image_placeholder.clone()),
-        "paged source" => {
-            if is_chinese_strings(strings) {
-                SharedString::from("分页源码")
-            } else {
-                SharedString::from("Paged Source")
-            }
+    let zh = is_chinese_strings(strings);
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("split ·") || trimmed.starts_with("分屏 ·") {
+        return SharedString::from(if zh { "分屏" } else { "Split" });
+    }
+    match lower.as_str() {
+        "live"
+        | "rendered"
+        | "json graph"
+        | "table"
+        | "jsonl"
+        | "structure"
+        | "structure view"
+        | "实时"
+        | "实时编辑"
+        | "实时渲染"
+        | "实时预览"
+        | "json 图谱"
+        | "表格"
+        | "结构视图"
+        | "结构化" => SharedString::from(if zh { "实时编辑" } else { "Live" }),
+        "source" | "paged source" | "源码" | "分页源码" => {
+            SharedString::from(if zh { "源码" } else { "Source" })
+        }
+        "split" | "source & preview" | "分屏" | "源码与预览" => {
+            SharedString::from(if zh { "分屏" } else { "Split" })
+        }
+        "preview" | "svg preview" | "image" | "预览" | "svg 预览" | "图片" => {
+            SharedString::from(if zh { "预览" } else { "Preview" })
         }
         "open failed" => SharedString::from(strings.open_failed_title.clone()),
-        _ => SharedString::from(raw.to_owned()),
+        _ => SharedString::from(trimmed.to_owned()),
     }
 }
 

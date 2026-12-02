@@ -37,12 +37,18 @@ where
     // Shortcut validation belongs to the GPUI layer. Persist its legacy-normalized
     // result after the domain crate has handled TOML compatibility and atomic I/O.
     gmark_config::save_app_preferences_with_dirs(&preferences, dirs)?;
+    crate::composition::DesktopComposition::update_live_loading_policy(
+        preferences.document_loading.policy(),
+    );
     Ok(preferences)
 }
 
 pub(crate) fn save_app_preferences(preferences: &AppPreferences) -> anyhow::Result<()> {
     let mut normalized = preferences.clone();
     normalized.keybindings = normalize_shortcut_config(&normalized.keybindings);
+    crate::composition::DesktopComposition::update_live_loading_policy(
+        normalized.document_loading.policy(),
+    );
     gmark_config::save_app_preferences(&normalized)
 }
 

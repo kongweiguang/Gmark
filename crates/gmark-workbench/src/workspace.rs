@@ -20,6 +20,7 @@ pub mod render;
 mod render_dialogs;
 mod render_search;
 pub mod routing;
+mod routing_helpers;
 pub mod search;
 pub mod tree;
 pub mod view;
@@ -48,8 +49,8 @@ pub use outline::{
 };
 pub use routing::{
     WORKSPACE_JUMP_LINE_COMMAND_PREFIX, WorkspaceAction, WorkspaceActionOutcome,
-    WorkspaceActionSink, WorkspaceOpenResult, WorkspaceOpenRouter, WorkspacePathOpen,
-    build_jump_line_command, parse_jump_line_command,
+    WorkspaceActionSink, WorkspaceLoadingPolicyProvider, WorkspaceOpenResult, WorkspaceOpenRouter,
+    WorkspacePathOpen, build_jump_line_command, parse_jump_line_command,
 };
 pub use search::{
     SEARCH_MAX_FILE_BYTES, SEARCH_MAX_RESULTS, WorkspaceSearchMatch, WorkspaceSearchOptions,

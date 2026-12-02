@@ -10,9 +10,11 @@
 //! - 仅依赖工作台纯数据状态枚举，不耦合根包或网络更新器实现。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
+    actions::DismissTransientUi,
     theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
@@ -24,9 +26,14 @@ use crate::i18n::current_i18n;
 
 const UPDATE_BUTTON_HEIGHT: f32 = 30.0;
 const UPDATE_BUTTON_RADIUS: f32 = 8.0;
+const UPDATE_CLOSE_ICON: &str = "icon/ui/close.svg";
+/// 纯信息类更新通知（如开发版跳过检查、已是最新版）自动消退延迟。
+pub const UPDATE_PANEL_AUTO_DISMISS_DELAY: Duration = Duration::from_secs(5);
 
 /// 更新浮层按钮动作回调类型。
 pub type UpdateActionCallback = Arc<dyn Fn(UpdatePanelAction, &mut Window, &mut App) + Send + Sync>;
+/// 无动作通知自动消退时同步宿主协调器的回调类型。
+pub type UpdateAutoDismissCallback = Arc<dyn Fn(&mut App) + Send + Sync>;
 
 /// 更新浮层解析后的 `SurfaceKind::Elevated` 材质与前景色令牌。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +85,10 @@ pub struct UpdatePanelView {
     primary_focus_handle: FocusHandle,
     secondary_focus_handle: FocusHandle,
     on_action: Option<UpdateActionCallback>,
+    on_auto_dismiss: Option<UpdateAutoDismissCallback>,
+    auto_dismiss_delay: Duration,
+    auto_dismiss_generation: u64,
+    auto_dismiss_task: Task<()>,
 }
 
 impl UpdatePanelView {
@@ -89,6 +100,10 @@ impl UpdatePanelView {
             primary_focus_handle: cx.focus_handle(),
             secondary_focus_handle: cx.focus_handle(),
             on_action: None,
+            on_auto_dismiss: None,
+            auto_dismiss_delay: UPDATE_PANEL_AUTO_DISMISS_DELAY,
+            auto_dismiss_generation: 0,
+            auto_dismiss_task: Task::ready(()),
         }
     }
 
@@ -103,10 +118,52 @@ impl UpdatePanelView {
         self.on_action = Some(callback);
     }
 
-    /// 更新进度或阶段状态；绝不重新分配主次 `FocusHandle`，确保焦点跨刷新保持稳定。
+    /// 注册纯信息通知自动消退时同步宿主更新协调器的回调。
+    pub fn set_on_auto_dismiss(&mut self, callback: UpdateAutoDismissCallback) {
+        self.on_auto_dismiss = Some(callback);
+    }
+
+    /// 覆盖纯信息通知自动消退时长（主要用于测试加速验证）。
+    pub fn set_auto_dismiss_delay(&mut self, delay: Duration) {
+        self.auto_dismiss_delay = delay;
+    }
+
+    /// 更新进度或阶段状态；绝不重新分配主次 `FocusHandle`，并为无动作信息提示调度自动消退。
     pub fn set_state(&mut self, state: UpdatePanelState, cx: &mut Context<Self>) {
+        if self.state == state {
+            return;
+        }
+        self.auto_dismiss_generation = self.auto_dismiss_generation.wrapping_add(1);
+        self.auto_dismiss_task = Task::ready(());
         self.state = state;
+        if self.state.is_auto_dismissible() {
+            let expected_gen = self.auto_dismiss_generation;
+            let delay = self.auto_dismiss_delay;
+            self.auto_dismiss_task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.auto_dismiss_generation == expected_gen
+                        && view.state.is_auto_dismissible()
+                    {
+                        view.state = UpdatePanelState::Hidden;
+                        cx.notify();
+                        if let Some(callback) = view.on_auto_dismiss.clone() {
+                            callback(cx);
+                        }
+                    }
+                });
+            });
+        }
         cx.notify();
+    }
+
+    /// 响应窗口级 `Escape` 键立即关闭当前可见的更新浮层。
+    pub fn dismiss_from_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.state.is_visible() {
+            return false;
+        }
+        self.trigger_action(UpdatePanelAction::Dismiss, window, cx);
+        true
     }
 
     /// 返回当前更新状态只读引用。
@@ -166,6 +223,8 @@ impl UpdatePanelView {
             action,
             UpdatePanelAction::Dismiss | UpdatePanelAction::CopyErrorAndDismiss
         ) {
+            self.auto_dismiss_generation = self.auto_dismiss_generation.wrapping_add(1);
+            self.auto_dismiss_task = Task::ready(());
             self.state = UpdatePanelState::Hidden;
             cx.notify();
         }
@@ -315,12 +374,52 @@ impl Render for UpdatePanelView {
             .bg(style.material.background)
             .when(style.show_shadow, |this| this.shadow_lg())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_action(cx.listener(|this, _: &DismissTransientUi, window, cx| {
+                let _ = this.dismiss_from_escape(window, cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && this.dismiss_from_escape(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
-                    .text_size(px(t.dialog_title_size))
-                    .font_weight(t.dialog_title_weight.to_font_weight())
-                    .text_color(style.text_primary)
-                    .child(presentation.title),
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(t.dialog_title_size))
+                            .font_weight(t.dialog_title_weight.to_font_weight())
+                            .text_color(style.text_primary)
+                            .child(presentation.title),
+                    )
+                    .child(
+                        div()
+                            .id("wb-update-close")
+                            .debug_selector(|| "wb-update-close".to_owned())
+                            .size(px(22.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(style.secondary_hover))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.trigger_action(UpdatePanelAction::Dismiss, window, cx);
+                            }))
+                            .child(
+                                svg()
+                                    .path(UPDATE_CLOSE_ICON)
+                                    .size(px(12.0))
+                                    .text_color(style.text_secondary),
+                            ),
+                    ),
             )
             .child(
                 div()

@@ -15,11 +15,10 @@ use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollEvent, Styled, Window, div, prelude::*, px, rems, svg,
-    uniform_list,
+    MouseUpEvent, Render, ScrollEvent, Styled, Window, div, prelude::*, px, svg, uniform_list,
 };
 
-use crate::window::{SOURCE_LIST_WINDOW_ROWS, rendered_line_ending};
+use crate::window::{SOURCE_LIST_WINDOW_ROWS, rendered_line_ending, source_row_height_px};
 
 use super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT;
 use super::SourceSurfaceView;
@@ -73,8 +72,10 @@ impl Render for SourceSurfaceView {
             .saturating_sub(self.source_list_origin)
             .clamp(1, SOURCE_LIST_WINDOW_ROWS);
 
-        let row_height =
-            (theme.typography.text_line_height * f32::from(window.rem_size())).max(18.0);
+        let row_height = source_row_height_px(
+            theme.typography.text_size,
+            theme.typography.text_line_height,
+        );
         self.source_row_height = row_height;
         self.refresh_horizontal_content_width(window, theme.typography.text_size, colors.text_default);
         let number_text_size = theme.typography.text_size * 0.85;
@@ -253,7 +254,6 @@ impl SourceSurfaceView {
         let fold_accent = colors.code_syntax_property;
         let fold_bg = fold_accent.opacity(0.14);
         let text_size = theme.typography.text_size;
-        let line_height = theme.typography.text_line_height;
         let gutter_style = GutterStyle {
             gutter_width: metrics.gutter_width,
             number_width: metrics.number_width,
@@ -375,7 +375,7 @@ impl SourceSurfaceView {
                                 .flex()
                                 .items_center()
                                 .text_size(px(text_size))
-                                .line_height(rems(line_height))
+                                .line_height(px(metrics.row_height))
                                 .text_color(text_color)
                                 .bg(if is_active { active_line_bg } else { source_bg })
                                 .child(gutter)

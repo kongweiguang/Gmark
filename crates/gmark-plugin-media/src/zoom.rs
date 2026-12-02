@@ -117,8 +117,10 @@ pub struct MediaStageLayout {
     pub fitted_width: f32,
     pub fit_scale: f32,
     pub canvas_width: f32,
+    pub canvas_height: f32,
     pub actual_scale: f32,
     pub center_canvas: bool,
+    pub center_canvas_vertically: bool,
 }
 
 /// Computes stage dimensions and actual pixel scale for an image of `intrinsic_width` inside `viewport_width`.
@@ -177,12 +179,20 @@ pub fn compute_fit_stage_layout(
     let clamped_zoom = zoom.clamp(MEDIA_MIN_ZOOM, MEDIA_MAX_ZOOM);
     let canvas_width = (fitted_width * clamped_zoom).max(1.0);
     let actual_scale = canvas_width / intrinsic_w;
+    let canvas_height = (intrinsic_h * actual_scale).max(1.0);
+    let inner_height = if viewport_height.is_finite() {
+        (viewport_height - top_safe_inset.max(0.0) - MEDIA_PREVIEW_PADDING * 2.0).max(1.0)
+    } else {
+        f32::MAX
+    };
     MediaStageLayout {
         fitted_width,
         fit_scale,
         canvas_width,
+        canvas_height,
         actual_scale,
         center_canvas: canvas_width <= inner_width,
+        center_canvas_vertically: viewport_height.is_finite() && canvas_height <= inner_height,
     }
 }
 

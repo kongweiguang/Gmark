@@ -39,5 +39,5 @@ pub use surface::{
 };
 pub use window::{
     BoundedLineWindow, BoundedSourceReader, MAX_RENDERED_LINE_BYTES, SOURCE_LIST_WINDOW_ROWS,
-    read_bounded_line_window, text_encoding_label,
+    read_bounded_line_window, source_row_height_px, text_encoding_label,
 };

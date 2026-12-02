@@ -307,6 +307,7 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 );
                 let message = decoded
                     .failure_message
+                    .filter(|msg| !msg.trim().is_empty())
                     .unwrap_or_else(|| MediaStrings::for_app(cx).open_failed_fallback_message(&path));
                 let kind = decoded
                     .failure_kind

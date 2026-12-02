@@ -412,14 +412,14 @@ fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestA
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 1. 模式选择器关闭时：mode_picker_open == false，状态栏模式按钮保留本地化 tooltip ("实时")。
+    // 1. 模式选择器关闭时：mode_picker_open == false，状态栏模式按钮保留规范本地化 tooltip ("实时编辑")。
     let zh = I18nStrings::zh_cn();
     vcx.read(|cx| {
         let snap = wb.read(cx).chrome_snapshot(cx);
         assert!(!snap.mode_picker_open);
         let summary = summarize_status_bar_localized(&snap, &zh);
-        assert_eq!(summary.mode_label.as_deref(), Some("实时"));
-        assert_eq!(summary.mode_tooltip.as_deref(), Some("实时"));
+        assert_eq!(summary.mode_label.as_deref(), Some("实时编辑"));
+        assert_eq!(summary.mode_tooltip.as_deref(), Some("实时编辑"));
     });
 
     // 2. 打开右下角模式选择器：mode_picker_open == true 且 mode_tooltip == None，不再叠挂 hover tooltip。
@@ -434,7 +434,7 @@ fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestA
         let snap = wb.read(cx).chrome_snapshot(cx);
         assert!(snap.mode_picker_open);
         let summary = summarize_status_bar_localized(&snap, &zh);
-        assert_eq!(summary.mode_label.as_deref(), Some("实时"));
+        assert_eq!(summary.mode_label.as_deref(), Some("实时编辑"));
         assert_eq!(
             summary.mode_tooltip, None,
             "hover tooltip must be suppressed while mode picker overlay is open"
@@ -445,7 +445,7 @@ fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestA
         "mode switch button must remain rendered"
     );
 
-    // 3. 按 Escape 关闭模式选择器后：mode_picker_open 恢复 false，mode_tooltip 恢复 "实时"。
+    // 3. 按 Escape 关闭模式选择器后：mode_picker_open 恢复 false，mode_tooltip 恢复 "实时编辑"。
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             let _ = wb.dismiss_escape(window, cx);
@@ -460,7 +460,7 @@ fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestA
             summarize_status_bar_localized(&snap, &zh)
                 .mode_tooltip
                 .as_deref(),
-            Some("实时")
+            Some("实时编辑")
         );
     });
 }

@@ -69,11 +69,13 @@ impl StructuredSurfaceView {
         match cmd {
             DocumentCommand::ToggleViewMode => {
                 self.set_view_mode(self.mode.next_cycle(), cx);
+                self.focus_active_mode_surface(window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::SetViewMode(ref mode_str) => {
                 if let Some(target) = StructuredViewMode::from_mode_str(mode_str) {
                     self.set_view_mode(target, cx);
+                    self.focus_active_mode_surface(window, cx);
                     CommandDispatchResult::Handled
                 } else {
                     CommandDispatchResult::Unsupported(format!(
@@ -83,6 +85,7 @@ impl StructuredSurfaceView {
             }
             DocumentCommand::ShowStructureView => {
                 self.set_view_mode(StructuredViewMode::Live, cx);
+                self.focus_active_mode_surface(window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::ShowStructuredInspector => {
@@ -321,6 +324,18 @@ impl StructuredSurfaceView {
             }
         }
         cx.notify();
+    }
+
+    /// Moves keyboard focus into `source_surface` for `Source`/`Split` modes or back to the
+    /// structured surface root focus handle for `Live`/`Preview` modes.
+    fn focus_active_mode_surface(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = match self.mode {
+            StructuredViewMode::Source | StructuredViewMode::Split => {
+                self.source_surface.read(cx).focus_handle(cx)
+            }
+            StructuredViewMode::Live | StructuredViewMode::Preview => self.focus_handle(cx),
+        };
+        window.focus(&target, cx);
     }
 
     /// Focuses the active subdomain's filter `TextInput`.

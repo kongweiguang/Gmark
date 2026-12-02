@@ -76,6 +76,15 @@ impl UpdatePanelState {
         !matches!(self, Self::Hidden)
     }
 
+    /// 返回当前状态是否为无下载/安装待决动作的纯信息提示，允许在超时后自动柔和消退。
+    #[must_use]
+    pub const fn is_auto_dismissible(&self) -> bool {
+        matches!(
+            self,
+            Self::UpToDate { .. } | Self::Succeeded { .. } | Self::UnconfiguredDevBuild
+        )
+    }
+
     /// 返回当前是否存在可用、进行中或待重启安装的更新状态（供顶栏更新图标语义圆点指示）。
     #[must_use]
     pub const fn has_pending_update(&self) -> bool {
