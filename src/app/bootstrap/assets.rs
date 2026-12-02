@@ -155,6 +155,9 @@ impl AssetSource for GmarkAssets {
             "icon/ui/refresh.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../assets/icon/ui/refresh.svg"
             )))),
+            "icon/ui/update.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../assets/icon/ui/update.svg"
+            )))),
             "icon/ui/shield.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../assets/icon/ui/shield.svg"
             )))),

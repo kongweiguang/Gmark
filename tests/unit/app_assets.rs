@@ -27,6 +27,7 @@ fn local_ui_icons_are_registered_with_gpui() {
         "icon/ui/power.svg",
         "icon/ui/file-output.svg",
         "icon/ui/refresh.svg",
+        "icon/ui/update.svg",
         "icon/ui/shield.svg",
         "icon/ui/info.svg",
         "icon/ui/lightbulb.svg",

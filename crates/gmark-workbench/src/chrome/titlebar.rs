@@ -32,7 +32,7 @@ pub const TITLEBAR_BUTTON_WIDTH: f32 = 46.0;
 pub const TITLEBAR_ICON_SIZE: f32 = 12.0;
 
 const MAC_TRAFFIC_LIGHT_RESERVED_WIDTH: f32 = 84.0;
-const TITLEBAR_UPDATE_ICON: &str = "icon/ui/refresh.svg";
+const TITLEBAR_UPDATE_ICON: &str = "icon/ui/update.svg";
 const TITLEBAR_SETTINGS_ICON: &str = "icon/ui/settings.svg";
 const TITLEBAR_MINIMIZE_ICON: &str = "icon/titlebar/chrome-minimize.svg";
 const TITLEBAR_MAXIMIZE_ICON: &str = "icon/titlebar/chrome-maximize.svg";

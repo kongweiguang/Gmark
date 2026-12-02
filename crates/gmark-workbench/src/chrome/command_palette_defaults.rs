@@ -370,7 +370,7 @@ pub fn default_command_palette_catalog_localized(
                 ),
                 keywords: "update release upgrade 检查 更新",
                 shortcut: None,
-                icon: "icon/ui/refresh.svg",
+                icon: "icon/ui/update.svg",
             },
             CommandCapabilityRequirement::Always,
             PaletteAction::Shell(ShellChromeAction::CheckUpdates),

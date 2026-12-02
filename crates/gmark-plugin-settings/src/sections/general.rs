@@ -207,7 +207,7 @@ pub(crate) fn render(
     if matches_query(query, &[&label_updates, &desc_updates, "update 更新"]) {
         save_rows.push(settings_switch_row(
             "settings-auto-check-updates",
-            Some("icon/ui/refresh.svg"),
+            Some("icon/ui/update.svg"),
             label_updates,
             desc_updates,
             view.preferences.auto_check_updates,

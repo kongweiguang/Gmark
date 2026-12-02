@@ -56,7 +56,7 @@ pub(crate) fn render(
                     .debug_selector("settings-check-updates")
                     .variant(ButtonVariant::Primary)
                     .size(ButtonSize::Compact)
-                    .icon("icon/ui/refresh.svg")
+                    .icon("icon/ui/update.svg")
                     .label(i18n.text("btn_check_updates"))
                     .on_click(move |_, window, cx| check_cb(window, cx)),
             );
