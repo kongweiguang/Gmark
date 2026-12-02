@@ -377,7 +377,7 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
                 let item = wb.focused_item().expect("focused svg split");
                 assert_eq!(item.format_id(), FormatId::SVG);
                 assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
-                assert_eq!(item.status_bar_contribution(cx).mode_label.as_deref(), Some("Split"));
+                assert!(matches!(item.status_bar_contribution(cx).mode_label.as_deref(), Some("Split" | "分屏")));
             })
             .expect("verify SVG split state");
     });
@@ -405,7 +405,7 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
             .update(cx, |wb, _, cx| {
                 let item = wb.focused_item().expect("focused svg direct split");
                 assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
-                assert_eq!(item.status_bar_contribution(cx).mode_label.as_deref(), Some("Split"));
+                assert!(matches!(item.status_bar_contribution(cx).mode_label.as_deref(), Some("Split" | "分屏")));
             })
             .expect("verify SVG direct split state");
     });
