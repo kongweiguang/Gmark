@@ -68,9 +68,26 @@ pub fn display_math_font_size(base_font_size: f32) -> f32 {
     base_font_size * DISPLAY_MATH_SCALE
 }
 
+/// `MarkdownBlockTokens::default().math_font_scale` 的基准缩放值。
+const DEFAULT_TOKEN_MATH_FONT_SCALE: f32 = 1.05;
+
+/// 按 `Theme.markdown_style.blocks.math_font_scale` 相对基准值缩放的块级公式字号。
+#[must_use]
+pub fn display_math_font_size_scaled(base_font_size: f32, math_font_scale: f32) -> f32 {
+    let relative_scale = (math_font_scale / DEFAULT_TOKEN_MATH_FONT_SCALE).clamp(0.6, 2.0);
+    display_math_font_size(base_font_size) * relative_scale
+}
+
 /// Display font size used for rendered inline math.
 pub fn inline_math_font_size(base_font_size: f32) -> f32 {
     base_font_size * INLINE_MATH_SCALE
+}
+
+/// 按 `Theme.markdown_style.blocks.math_font_scale` 相对基准值缩放的行内公式字号。
+#[must_use]
+pub fn inline_math_font_size_scaled(base_font_size: f32, math_font_scale: f32) -> f32 {
+    let relative_scale = (math_font_scale / DEFAULT_TOKEN_MATH_FONT_SCALE).clamp(0.6, 2.0);
+    inline_math_font_size(base_font_size) * relative_scale
 }
 
 /// 解析 RaTeX SVG 根节点声明的逻辑像素尺寸（按 CSS 96 DPI 将 `pt` 换算为 `4/3 px`）。

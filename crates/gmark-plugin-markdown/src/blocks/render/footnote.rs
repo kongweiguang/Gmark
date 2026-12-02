@@ -16,19 +16,20 @@ impl Block {
         let c = &theme.colors;
         let wb = &c.workbench;
         let d = &theme.dimensions;
-        let t = &theme.typography;
+        let typo = &theme.markdown_style.typography;
         let ordinal = self.footnote_definition_ordinal();
         let badge = ordinal
             .map(|ordinal| ordinal.to_string())
             .unwrap_or_else(|| "?".to_string());
-        let badge_text_size = px((t.code_size - 1.0).max(10.0));
+        let badge_text_size = px((typo.code_size - 1.0).max(10.0));
         let header = focused_base
             .w_full()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(d.list_marker_gap))
-            .text_size(px(t.code_size))
+            .text_size(px(typo.code_size))
+            .line_height(rems(typo.text_line_height))
             .text_color(c.text_quote)
             .child(
                 div()
@@ -53,7 +54,7 @@ impl Block {
                         None,
                         InlineTextStyle {
                             base_color: c.text_quote,
-                            font_size: t.code_size,
+                            font_size: typo.code_size,
                             font_weight: FontWeight::NORMAL,
                         },
                         cx,

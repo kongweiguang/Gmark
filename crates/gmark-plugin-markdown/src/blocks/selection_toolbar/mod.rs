@@ -14,16 +14,18 @@ use crate::markdown::inline::StyleFlag;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 
 // 宽度与按钮、间距和 2px 面板内边距严格对应，避免尾部留下额外空白。
-pub(super) const TOOLBAR_WITHOUT_BLOCK_TYPE_WIDTH: f32 = 182.0;
-pub(super) const TOOLBAR_COMPACT_WIDTH: f32 = 226.0;
+// 8 个行内按钮（B / I / S / Code / Highlight / Link / Math / More）：8*28 + 7*2 + 4 = 242px。
+pub(super) const TOOLBAR_WITHOUT_BLOCK_TYPE_WIDTH: f32 = 242.0;
+pub(super) const TOOLBAR_COMPACT_WIDTH: f32 = 286.0;
 pub(super) const TOOLBAR_BLOCK_TYPE_CHINESE_WIDTH: f32 = 82.0;
 pub(super) const TOOLBAR_BLOCK_TYPE_DEFAULT_WIDTH: f32 = 106.0;
 pub(super) const TOOLBAR_HEIGHT: f32 = 32.0;
 pub(super) const TOOLBAR_GAP: f32 = 6.0;
-pub(super) const OVERFLOW_MENU_HEIGHT: f32 = 174.0;
+pub(super) const OVERFLOW_MENU_HEIGHT: f32 = 124.0;
 pub(super) const VIEWPORT_INSET: f32 = 8.0;
 pub(super) const CODE_ICON: &str = "icon/ui/code.svg";
 pub(super) const LINK_ICON: &str = "icon/ui/link.svg";
+pub(super) const MATH_ICON: &str = "icon/ui/sigma.svg";
 pub(super) const MORE_ICON: &str = "icon/ui/more-horizontal.svg";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,13 +46,15 @@ pub(super) enum ToolbarCommand {
 }
 
 impl ToolbarCommand {
-    const PRIMARY: [Self; 7] = [
+    const PRIMARY: [Self; 9] = [
         Self::BlockType,
         Self::Bold,
         Self::Italic,
         Self::Strikethrough,
         Self::Code,
+        Self::Highlight,
         Self::Link,
+        Self::InlineMath,
         Self::Overflow,
     ];
 

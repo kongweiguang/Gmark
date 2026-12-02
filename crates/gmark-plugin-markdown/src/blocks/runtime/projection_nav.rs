@@ -181,6 +181,7 @@ impl ExpandedInlineProjection {
             Some(ExpandedInlineKind::BoldMarkdown),
             Some(ExpandedInlineKind::ItalicMarkdown),
             Some(ExpandedInlineKind::Strikethrough),
+            Some(ExpandedInlineKind::Highlight),
             script_kind,
             Some(ExpandedInlineKind::Code),
         ]

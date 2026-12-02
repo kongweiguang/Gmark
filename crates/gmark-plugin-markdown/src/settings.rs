@@ -3,7 +3,7 @@
 //! GPUI 运行期全局 Markdown 编辑器设置镜像，包装无 GPUI 的 [`gmark_application::EditorSettingsState`]。
 
 use gmark_application::EditorSettingsState;
-use gmark_config::ResourceInsertBehavior;
+use gmark_config::{MediaDisplayPreferences, ResourceInsertBehavior};
 use gpui::{App, BorrowAppContext as _, Global, SharedString};
 
 /// 挂在 GPUI `App` 全局槽中的 Markdown 编辑器设置快照。
@@ -133,5 +133,13 @@ impl MarkdownEditorSettings {
         cx.try_global::<Self>()
             .map(|settings| settings.state.auto_pair_markdown)
             .unwrap_or_else(|| EditorSettingsState::default().auto_pair_markdown)
+    }
+
+    /// 读取当前生效的标准 CommonMark 媒体与附件呈现偏好（图片 / 音视频 / 文件）。
+    #[must_use]
+    pub fn media_display(cx: &App) -> MediaDisplayPreferences {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.media_display)
+            .unwrap_or_default()
     }
 }

@@ -59,7 +59,7 @@ pub(super) fn boundary_available_index(
 /// Maps a command index to the rendered scroll child, accounting for group headings.
 pub(super) fn slash_menu_child_index(state: &SlashMenuState, target: usize) -> usize {
     let mut child_index = 0;
-    let mut previous_category = None;
+    let mut previous_group = None;
     for (index, command) in state.filtered.iter().enumerate() {
         if index == 0 && state.recent_count > 0 {
             child_index += 1;
@@ -71,9 +71,9 @@ pub(super) fn slash_menu_child_index(state: &SlashMenuState, target: usize) -> u
             child_index += 1;
             continue;
         }
-        let category = command.descriptor().category;
-        if previous_category != Some(category) {
-            previous_category = Some(category);
+        let group = SlashMenuGroup::for_command(*command);
+        if group.is_some() && previous_group != group {
+            previous_group = group;
             child_index += 1;
         }
         if index == target {
@@ -339,9 +339,18 @@ impl Block {
         self.open_programmatic_command_menu(&BLOCK_MENU_COMMANDS, false, true, cx);
     }
 
-    #[cfg(test)]
+    /// 显式打开 `/` 插入与转换命令菜单（由左 Gutter `+` 按钮及测试复用）。
     pub fn open_insert_command_menu(&mut self, cx: &App) {
         self.open_programmatic_command_menu(&SLASH_COMMANDS, true, false, cx);
+    }
+
+    /// 返回当前 `/` 菜单过滤后的候选命令列表（只读，供无窗口/交互测试校验）。
+    #[must_use]
+    pub fn slash_menu_filtered_commands(&self) -> &[SlashCommand] {
+        self.slash_menu
+            .as_ref()
+            .map(|state| state.filtered.as_slice())
+            .unwrap_or(&[])
     }
 
     pub fn handle_slash_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {

@@ -25,8 +25,10 @@ pub use element::{BlockTextElement, CodeLanguageInputElement, source_line_number
 pub use input::{BlockImeComposition, BlockImeCompositionOwner};
 pub use pointer_selection::{PointerSelectionGranularity, PointerSelectionSession};
 pub use render::{
-    MixedInlineFindHighlight, MixedInlineTextPiece, inline_range_find_highlight,
-    natural_image_frame_width_px, rendered_content_inset, split_inline_text_for_find_matches,
+    MixedInlineFindHighlight, MixedInlineTextPiece, ResolvedMediaPresentation,
+    inline_range_find_highlight, media_extension_badge, media_icon_path,
+    natural_image_frame_width_px, rendered_content_inset, resolve_media_presentation,
+    split_inline_text_for_find_matches,
 };
 pub use runtime::*;
 pub use slash_command::*;

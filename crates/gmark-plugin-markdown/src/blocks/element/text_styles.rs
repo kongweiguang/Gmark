@@ -5,13 +5,16 @@ use super::*;
 /// 输入法候选范围与布局共用虚拟文本坐标，避免样式边界错位。
 ///
 /// 行内代码与语义高亮在渲染态由 `BlockTextElement` 统一绘制圆角胶囊背景，
-/// 此处不再给 `TextRun.background_color` 叠加尖角矩形，避免半透明色双重加深或露边。
+/// 此处不再给 `TextRun.background_color` 叠加尖角矩形，避免半透明色双重加深或露边；
+/// Obsidian 风格局部展开的定界符（`**` / `*` / `~~` / `==` / `` ` `` / `[...](...)` / `$`）
+/// 使用柔和的 `workbench.text_tertiary` 弱化显示，避免喧宾夺主。
 pub(crate) fn build_text_runs(
     input: &Block,
     display_text: &SharedString,
     base_run: &TextRun,
     underline_thickness: Pixels,
     colors: &ThemeColors,
+    code_font_family: Option<&str>,
     show_inline_code_backgrounds: bool,
 ) -> Vec<TextRun> {
     let spans = input
@@ -24,10 +27,38 @@ pub(crate) fn build_text_runs(
             )
         })
         .collect::<Vec<_>>();
+    let mut delimiter_ranges: Vec<std::ops::Range<usize>> = if show_inline_code_backgrounds {
+        input
+            .projected_delimiter_ranges()
+            .into_iter()
+            .map(|range| input.ime_visible_range(&BlockImeCompositionOwner::BlockText, range))
+            .filter(|range| !range.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if show_inline_code_backgrounds {
+        for (range, span) in &spans {
+            if let Some(math) = span.math.as_ref() {
+                let delim_len = match math.delimiter {
+                    crate::markdown::inline::InlineMathDelimiter::Dollar => 1,
+                    crate::markdown::inline::InlineMathDelimiter::Paren => 2,
+                };
+                if range.len() >= delim_len * 2 {
+                    delimiter_ranges.push(range.start..range.start + delim_len);
+                    delimiter_ranges.push(range.end - delim_len..range.end);
+                }
+            }
+        }
+    }
     let ime_marked_range = input.ime_marked_range(&BlockImeCompositionOwner::BlockText);
     let marked_range = ime_marked_range.as_ref().or(input.marked_range.as_ref());
     let mut boundaries = vec![0, display_text.len()];
     for (range, _) in &spans {
+        boundaries.push(range.start);
+        boundaries.push(range.end);
+    }
+    for range in &delimiter_ranges {
         boundaries.push(range.start);
         boundaries.push(range.end);
     }
@@ -48,6 +79,14 @@ pub(crate) fn build_text_runs(
     boundaries.sort_unstable();
     boundaries.dedup();
 
+    let resolved_code_font: SharedString = code_font_family
+        .map(str::trim)
+        .filter(|family| !family.is_empty())
+        .map(|family| SharedString::from(family.to_owned()))
+        .unwrap_or_else(|| {
+            SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
+        });
+
     let mut runs = Vec::new();
     let mut span_idx = 0usize;
     for boundary_pair in boundaries.windows(2) {
@@ -67,6 +106,9 @@ pub(crate) fn build_text_runs(
             .filter(|(range, _)| range.start <= start && start < range.end)
             .map(|(_, span)| *span);
 
+        let is_delimiter = delimiter_ranges
+            .iter()
+            .any(|range| start < range.end && range.start < end);
         let inline_style = active_span.map(|s| s.style).unwrap_or_default();
         let html_style = active_span.and_then(|s| s.html_style);
         let is_link = active_span.map(|s| s.link.is_some()).unwrap_or(false);
@@ -80,35 +122,38 @@ pub(crate) fn build_text_runs(
             .any(|diagnostic| start < diagnostic.range.end && diagnostic.range.start < end);
 
         let mut font = base_run.font.clone();
-        if inline_style.bold && font.weight < FontWeight::BOLD {
+        if !is_delimiter && inline_style.bold && font.weight < FontWeight::BOLD {
             font.weight = FontWeight::BOLD;
         }
-        if inline_style.italic {
+        if !is_delimiter && inline_style.italic {
             font.style = FontStyle::Italic;
         }
         if show_inline_code_backgrounds && inline_style.code {
-            font.family = gmark_ui::text::source_layout::source_monospace_font_family().into();
+            font.family = resolved_code_font.clone();
         }
 
-        let mut run_color = if is_link || is_footnote {
+        let mut run_color = if is_delimiter {
+            colors.workbench.text_tertiary
+        } else if is_link || is_footnote {
             colors.text_link
         } else if show_inline_code_backgrounds && inline_style.code {
             colors.inline_code_text
         } else {
             base_run.color
         };
-        if let Some(style) = html_style
+        if !is_delimiter
+            && let Some(style) = html_style
             && let Some(color) = style.color
         {
             run_color = html_css_color_to_hsla(color, run_color);
         }
-        let underline = if inline_style.underline || is_marked || is_link || is_footnote {
+        let underline = if is_marked || (!is_delimiter && (inline_style.underline || is_link || is_footnote)) {
             Some(UnderlineStyle {
                 color: Some(run_color),
                 thickness: underline_thickness,
                 wavy: false,
             })
-        } else if is_misspelled {
+        } else if !is_delimiter && is_misspelled {
             Some(UnderlineStyle {
                 color: Some(colors.workbench.danger),
                 thickness: underline_thickness,
@@ -124,8 +169,8 @@ pub(crate) fn build_text_runs(
                 input.kind(),
                 crate::blocks::BlockKind::TaskListItem { checked: true }
             );
-        let strikethrough =
-            (inline_style.strikethrough || is_checked_task).then_some(StrikethroughStyle {
+        let strikethrough = (!is_delimiter && (inline_style.strikethrough || is_checked_task))
+            .then_some(StrikethroughStyle {
                 color: Some(if inline_style.strikethrough {
                     run_color
                 } else {

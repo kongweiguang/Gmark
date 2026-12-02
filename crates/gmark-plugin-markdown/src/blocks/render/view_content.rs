@@ -36,7 +36,9 @@ impl Block {
         let strings = env.strings;
         let c = &theme.colors;
         let d = &theme.dimensions;
-        let t = &theme.typography;
+        let ms = &theme.markdown_style;
+        let t = &ms.typography;
+        let ms_blocks = &ms.blocks;
         let default_inline_style = InlineTextStyle {
             base_color: c.text_default,
             font_size: t.text_size,
@@ -111,7 +113,7 @@ impl Block {
                                         ImageBoxLayout {
                                             max_width,
                                             explicit_width,
-                                            max_height: px(d.image_root_max_height),
+                                            max_height: px(ms_blocks.image_root_max_height),
                                             placeholder_height: px(d.image_root_placeholder_height),
                                             resize_basis_width,
                                             allow_resize: true,
@@ -300,7 +302,7 @@ impl Block {
                     div()
                         .relative()
                         .w_full()
-                        .rounded(px(6.0))
+                        .rounded(px(ms_blocks.math_block_radius))
                         .when(selected, |this| this.bg(c.workbench.selection))
                         .child(super::selectable_elements::bounds_probe_canvas(
                             std::sync::Arc::clone(&self.visual_fallback_bounds),
@@ -351,8 +353,8 @@ impl Block {
                     .debug_selector(|| "yaml-frontmatter".to_owned())
                     .w_full()
                     .min_w(px(0.0))
-                    .px(px(d.code_block_padding_x))
-                    .py(px(d.code_block_padding_y))
+                    .px(px(ms_blocks.code_block_padding_x))
+                    .py(px(ms_blocks.code_block_padding_y))
                     .flex()
                     .flex_col()
                     .text_size(px(t.code_size))

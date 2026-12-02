@@ -82,27 +82,36 @@ impl Render for Block {
         let c = &theme.colors;
         let wb = &c.workbench;
         let d = &theme.dimensions;
-        let t = &theme.typography;
+        let ms = &theme.markdown_style;
+        let ms_typo = &ms.typography;
+        let ms_layout = &ms.layout;
+        let ms_blocks = &ms.blocks;
         let grouped_surface = self.callout_anchor.is_some() || self.footnote_anchor.is_some();
         let (depth_padding, content_inset) = block_content_insets(
             rendered_content_inset(d),
-            d.nested_block_indent,
+            ms_layout.nested_block_indent,
             self.render_depth,
             grouped_surface,
         );
 
         if self.is_table_cell() {
-            let is_header = self
-                .table_cell_position()
+            let cell_position = self.table_cell_position();
+            let is_header = cell_position
                 .map(|position| position.is_header())
                 .unwrap_or(false);
+            let is_striped_body_row = cell_position
+                .and_then(|position| position.body_row_index())
+                .is_some_and(|row| row % 2 == 1);
             // The header row is only styled distinctly (shaded background, medium
             // weight) when the show-table-headers preference is enabled.
             let style_as_header =
                 is_header && crate::settings::MarkdownEditorSettings::show_table_headers(cx);
+            let header_weight = ms_typo.table_header_weight.to_font_weight();
             let highlight = self.table_axis_highlight;
             let base_bg = if style_as_header {
                 c.table_header_bg
+            } else if is_striped_body_row {
+                c.table_cell_bg.blend(c.table_header_bg.opacity(0.32))
             } else {
                 c.table_cell_bg
             };
@@ -135,19 +144,19 @@ impl Render for Block {
                 )
                 .w_full()
                 .h_full()
-                .min_h(px(d.table_cell_min_height))
-                .px(px(d.table_cell_padding_x))
-                .py(px(d.table_cell_padding_y))
+                .min_h(px(ms_blocks.table_cell_min_height))
+                .px(px(ms_blocks.table_cell_padding_x))
+                .py(px(ms_blocks.table_cell_padding_y))
                 .rounded(px(2.0))
-                .border(px(1.0))
+                .border(px(ms_blocks.table_border_width))
                 .border_color(border_color)
                 .bg(bg)
-                .text_size(px(t.text_size))
+                .text_size(px(ms_typo.text_size))
                 .text_color(c.text_default)
-                .line_height(rems(t.text_line_height));
+                .line_height(rems(ms_typo.text_line_height));
 
             let cell_base = if style_as_header {
-                cell_base.font_weight(FontWeight::MEDIUM)
+                cell_base.font_weight(header_weight)
             } else {
                 cell_base
             };
@@ -162,7 +171,7 @@ impl Render for Block {
                         ImageBoxLayout {
                             max_width: Length::Definite(relative(f32::from(width_percent) / 100.0)),
                             explicit_width,
-                            max_height: px(d.image_cell_max_height),
+                            max_height: px(ms_blocks.image_cell_max_height),
                             placeholder_height: px(d.image_cell_placeholder_height),
                             resize_basis_width: f32::from(
                                 window.viewport_size().width.max(px(1.0)),
@@ -183,7 +192,7 @@ impl Render for Block {
                     &theme,
                     &strings,
                     if style_as_header {
-                        FontWeight::MEDIUM
+                        header_weight
                     } else {
                         FontWeight::NORMAL
                     },
@@ -201,9 +210,9 @@ impl Render for Block {
                     self.input_placeholder().map(|text| (text, None)),
                     InlineTextStyle {
                         base_color: c.text_default,
-                        font_size: t.text_size,
+                        font_size: ms_typo.text_size,
                         font_weight: if style_as_header {
-                            FontWeight::MEDIUM
+                            header_weight
                         } else {
                             FontWeight::NORMAL
                         },
@@ -239,7 +248,7 @@ impl Render for Block {
                 self.cursor_blink_task = None;
             }
             let compact_source_host = self.compact_source_host();
-            let source_text_size = self.host_text_size().unwrap_or(t.text_size);
+            let source_text_size = self.host_text_size().unwrap_or(ms_typo.text_size);
             let source_padding = if compact_source_host {
                 0.0
             } else {
@@ -247,7 +256,15 @@ impl Render for Block {
             };
             let source_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx)
                 .unwrap_or_else(|| {
-                    gmark_ui::text::source_layout::source_monospace_font_family().into()
+                    ms_typo
+                        .code_font_family
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|family| !family.is_empty())
+                        .map(|family| SharedString::from(family.to_owned()))
+                        .unwrap_or_else(|| {
+                            gmark_ui::text::source_layout::source_monospace_font_family().into()
+                        })
                 });
             let source_base = self
                 .render_shell(
@@ -264,7 +281,7 @@ impl Render for Block {
                 .font_family(source_font)
                 .text_size(px(source_text_size))
                 .text_color(c.text_default)
-                .line_height(rems(t.text_line_height));
+                .line_height(rems(ms_typo.text_line_height));
 
             let source_base = if self.kind() == BlockKind::Comment {
                 source_base.bg(c.comment_bg).rounded_sm()
@@ -303,7 +320,7 @@ impl Render for Block {
             )
             // 分组外壳已经承担纵向留白，内部行保持编辑命中面积但不再撑出大块空白。
             .when(grouped_surface, |base| {
-                base.min_h(px(t.text_size * t.text_line_height + 2.0))
+                base.min_h(px(ms_typo.text_size * ms_typo.text_line_height + 2.0))
                     .py(px(1.0))
             });
 
@@ -360,7 +377,7 @@ impl Render for Block {
                         ImageBoxLayout {
                             max_width,
                             explicit_width,
-                            max_height: px(d.image_root_max_height),
+                            max_height: px(ms_blocks.image_root_max_height),
                             placeholder_height: px(d.image_root_placeholder_height),
                             resize_basis_width,
                             allow_resize: true,

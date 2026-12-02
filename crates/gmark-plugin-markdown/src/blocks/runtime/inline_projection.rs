@@ -17,9 +17,13 @@ impl Block {
     }
 
     pub fn sync_inline_projection_for_focus(&mut self, focused: bool) {
-        let supports_projection = self.edit_mode.supports_inline_projection();
+        let supports_projection = !self.is_read_only() && self.edit_mode.supports_inline_projection();
         if !focused || !supports_projection {
             self.clear_inline_projection();
+            return;
+        }
+        // IME 组合输入进行中保持当前投影锚点稳定，避免候选态反复拆装定界符引起偏移漂移。
+        if self.has_ime_composition() {
             return;
         }
 
@@ -118,6 +122,12 @@ impl Block {
         clean_selected: Range<usize>,
         clean_marked: Option<Range<usize>>,
     ) {
+        if self.is_read_only() {
+            self.projection = None;
+            self.projection_cache_key = None;
+            self.refresh_cached_display_text();
+            return;
+        }
         self.projection_cache_key = Some((
             self.edit_mode.supports_inline_projection(),
             clean_selected.clone(),
@@ -129,6 +139,29 @@ impl Block {
             clean_marked,
         );
         self.refresh_cached_display_text();
+    }
+
+    /// 返回当前块是否正处于 Obsidian 式局部行内定界符展开态。
+    #[must_use]
+    pub fn has_active_inline_projection(&self) -> bool {
+        self.projection.is_some()
+    }
+
+    /// 返回当前展开投影中全部 Markdown 语法定界符的显示字节范围（供柔和淡色渲染与回归校验）。
+    #[must_use]
+    pub fn projected_delimiter_ranges(&self) -> Vec<Range<usize>> {
+        self.projection_segments()
+            .iter()
+            .filter(|segment| {
+                matches!(
+                    segment.kind,
+                    ExpandedInlineSegmentKind::OpeningDelimiter(_)
+                        | ExpandedInlineSegmentKind::MiddleDelimiter(_)
+                        | ExpandedInlineSegmentKind::ClosingDelimiter(_)
+                )
+            })
+            .map(|segment| segment.display_range.clone())
+            .collect()
     }
 
     pub(crate) fn projection_segments(&self) -> &[ExpandedInlineSegment] {

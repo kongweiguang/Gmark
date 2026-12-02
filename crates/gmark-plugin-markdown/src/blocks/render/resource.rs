@@ -2,6 +2,12 @@
 
 //! Stable, solid resource-card rendering for the Markdown editor.
 
+use gmark_config::{AttachmentDisplayMode, ImageDisplayMode};
+use gmark_markdown::{StandardMediaKind, classify_standard_media_link};
+
+use super::media_cards::{
+    MEDIA_REVEAL_ICON, media_extension_badge, media_icon_path, render_media_badge,
+};
 use super::*;
 use crate::markdown::resource::{ResourceKind, ResourceLocation, ResourceRecord, ResourceStatus};
 
@@ -23,20 +29,45 @@ impl Block {
             .resource_runtime()
             .map(|runtime| (runtime.record.clone(), runtime.status.clone()))
             .unwrap_or((fallback, ResourceStatus::Loading));
+        let media_kind = classify_standard_media_link(
+            &record.source_or_canonical_markdown(),
+            self.image_base_dir(),
+        )
+        .map(|link| link.kind)
+        .unwrap_or(match record.kind {
+            ResourceKind::Video => StandardMediaKind::Video,
+            ResourceKind::File => StandardMediaKind::File,
+        });
+        let media_prefs = crate::settings::MarkdownEditorSettings::media_display(cx);
+        let display_mode = match media_kind {
+            StandardMediaKind::Video | StandardMediaKind::Audio => media_prefs.video_audio_mode,
+            StandardMediaKind::File => media_prefs.file_mode,
+            StandardMediaKind::Image => match media_prefs.image_mode {
+                ImageDisplayMode::Link => AttachmentDisplayMode::Link,
+                ImageDisplayMode::Inline | ImageDisplayMode::Card => AttachmentDisplayMode::Card,
+            },
+        };
+        if display_mode == AttachmentDisplayMode::Link {
+            return self.render_attachment_link(&record, media_kind, &status, theme, cx);
+        }
         let c = &theme.colors;
         let wb = &c.workbench;
         let d = &theme.dimensions;
+        let typo = &theme.markdown_style.typography;
         let strings = cx.global::<gmark_ui::i18n::I18nManager>().strings();
-        let (kind_icon, kind_label) = match record.kind {
-            ResourceKind::File => (
-                "icon/ui/file.svg",
-                resource_text(strings, "resource_kind_file", "File"),
-            ),
-            ResourceKind::Video => (
-                "icon/ui/play.svg",
-                resource_text(strings, "resource_kind_video", "Video"),
-            ),
+        let ui = crate::i18n_writing::writing_strings(cx);
+        let kind_icon = media_icon_path(media_kind);
+        let kind_label = match media_kind {
+            StandardMediaKind::Image => ui.media_kind_image.to_owned(),
+            StandardMediaKind::Video => {
+                resource_text(strings, "resource_kind_video", ui.media_kind_video)
+            }
+            StandardMediaKind::Audio => ui.media_kind_audio.to_owned(),
+            StandardMediaKind::File => {
+                resource_text(strings, "resource_kind_file", ui.media_kind_file)
+            }
         };
+        let badge = media_extension_badge(&record.destination, media_kind);
         let target_tooltip = match &record.location {
             ResourceLocation::Local(path) => path.display().to_string(),
             ResourceLocation::Url(url) => url.to_string(),
@@ -60,18 +91,20 @@ impl Block {
         let primary_label = if retryable {
             resource_text(strings, "resource_retry", "Retry")
         } else {
-            match (&record.location, record.kind) {
+            match (&record.location, media_kind) {
                 (ResourceLocation::Url(_), _) => {
-                    resource_text(strings, "resource_open_link", "Open Link")
+                    resource_text(strings, "resource_open_link", ui.media_open_link)
                 }
-                (ResourceLocation::Local(_), ResourceKind::Video) => {
-                    resource_text(strings, "resource_play", "Play")
+                (ResourceLocation::Local(_), StandardMediaKind::Video | StandardMediaKind::Audio) => {
+                    resource_text(strings, "resource_play", ui.media_play)
                 }
-                (ResourceLocation::Local(_), ResourceKind::File) => {
-                    resource_text(strings, "resource_open", "Open")
+                (ResourceLocation::Local(_), StandardMediaKind::File | StandardMediaKind::Image) => {
+                    resource_text(strings, "resource_open", ui.media_open)
                 }
             }
         };
+        let reveal_path = record.local_path().map(std::path::Path::to_path_buf);
+        let reveal_label = SharedString::from(ui.media_reveal);
         let button_record = record.clone();
         let keyboard_record = record.clone();
         let primary_enabled = !record.is_unsafe_url();
@@ -118,7 +151,7 @@ impl Block {
                 wb.border_subtle
             })
             .bg(wb.solid_surface)
-            .text_size(px(theme.typography.text_size))
+            .text_size(px(typo.text_size))
             .text_color(wb.text_primary)
             .cursor_pointer()
             .tab_index(0)
@@ -153,6 +186,7 @@ impl Block {
                         div()
                             .overflow_hidden()
                             .truncate()
+                            .font_weight(FontWeight::MEDIUM)
                             .child(SharedString::from(record.label)),
                     )
                     .child(
@@ -161,10 +195,12 @@ impl Block {
                             .overflow_hidden()
                             .truncate()
                             .whitespace_nowrap()
+                            .text_size(px((typo.text_size - 2.0).max(11.0)))
                             .text_color(wb.text_tertiary)
                             .child(SharedString::from(target)),
                     ),
             )
+            .child(render_media_badge(&badge, theme))
             .child(
                 div()
                     .id(ElementId::Name(
@@ -175,7 +211,12 @@ impl Block {
                     .py(px(4.0))
                     .rounded(px(6.0))
                     .bg(wb.control_surface)
-                    .text_color(status_color)
+                    .text_size(px((typo.text_size - 2.0).max(11.0)))
+                    .text_color(if primary_enabled && !retryable {
+                        wb.text_primary
+                    } else {
+                        status_color
+                    })
                     .debug_selector(|| "resource-primary-action".to_owned())
                     .tooltip({
                         move |_window, cx| gmark_ui::ui_tooltip(primary_tooltip.clone(), cx)
@@ -185,7 +226,11 @@ impl Block {
                         button
                             .hover(|this| this.bg(wb.control_hover))
                             .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                                cx.stop_propagation();
+                            })
                             .on_click(cx.listener(move |block, _event, _window, cx| {
+                                cx.stop_propagation();
                                 if retryable {
                                     block.retry_resource_probe(cx);
                                 } else {
@@ -194,9 +239,44 @@ impl Block {
                             }))
                     }),
             )
+            .when_some(reveal_path, |card, path| {
+                card.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("resource-reveal-action-{}", self.record.id).into(),
+                        ))
+                        .debug_selector(|| "resource-reveal-action".to_owned())
+                        .flex_shrink_0()
+                        .size(px(26.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .bg(wb.control_surface)
+                        .hover(|this| this.bg(wb.control_hover))
+                        .cursor_pointer()
+                        .tooltip(move |_window, cx| {
+                            gmark_ui::ui_tooltip(reveal_label.clone(), cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |_event, _window, cx| {
+                            cx.stop_propagation();
+                            let _ = gmark_infrastructure::resource_io::reveal_local_resource(&path);
+                        })
+                        .child(
+                            svg()
+                                .path(MEDIA_REVEAL_ICON)
+                                .size(px(14.0))
+                                .text_color(wb.icon),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex_shrink_0()
+                    .text_size(px((typo.text_size - 2.0).max(11.0)))
                     .text_color(status_color)
                     .child(SharedString::from(status_text)),
             )

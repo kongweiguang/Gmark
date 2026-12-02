@@ -266,7 +266,11 @@ impl Block {
                     .to_owned()
             });
         let text_color = c.text_default;
-        let font_size = display_math_font_size(t.text_size);
+        let ms_blocks = &theme.markdown_style.blocks;
+        let font_size = crate::render::latex::display_math_font_size_scaled(
+            theme.markdown_style.typography.text_size,
+            ms_blocks.math_font_scale,
+        );
         let editing_geometry = visible_session.map(|session| {
             (
                 gmark_math_edit::MathVisualProjection::from_document(session.document()),
@@ -394,7 +398,11 @@ impl Block {
         {
             color = html_css_color_to_hsla(html_color, color);
         }
-        let math_size = crate::render::latex::inline_math_font_size(font_size);
+        let ms_blocks = &theme.markdown_style.blocks;
+        let math_size = crate::render::latex::inline_math_font_size_scaled(
+            font_size,
+            ms_blocks.math_font_scale,
+        );
         let max_height = math_size * 1.65;
         let selected = run_ctx
             .selection
@@ -447,6 +455,7 @@ impl Block {
                 format!("inline-math-{}-{}", self.record.id, range.start).into(),
             ))
             .relative()
+            .mx(px(ms_blocks.math_inline_pad_x))
             .debug_selector(|| "inline-math-editor-target".to_owned())
             .cursor(CursorStyle::PointingHand)
             .on_click(move |_event, window, cx| {

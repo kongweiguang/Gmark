@@ -209,6 +209,11 @@ impl MarkdownView {
             BlockEvent::RequestEditingCommand { command } => {
                 self.execute_editing_command(entity_id, &block, *command, cx);
             }
+            BlockEvent::RequestInsertBlockBelowWithSlashMenu => {
+                if !self.is_rendered_read_only() {
+                    self.insert_paragraph_below_and_open_slash_menu(entity_id, cx);
+                }
+            }
             BlockEvent::RequestMoveBlock { source, placement } => {
                 self.move_block_relative(*source, entity_id, *placement, cx);
             }
@@ -409,6 +414,25 @@ impl MarkdownView {
         self.tree
             .insert_blocks_at(location.parent, insert_idx, vec![new_block], cx);
         self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(new_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 飞书风格左 Gutter `+` 动作：在当前块下方插入一个空段落并立即展开 `/` 斜杠命令菜单。
+    fn insert_paragraph_below_and_open_slash_menu(
+        &mut self,
+        entity_id: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(location) = self.tree.find_block_location(entity_id) else {
+            return;
+        };
+        let new_block = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("")));
+        let new_id = new_block.entity_id();
+        self.tree
+            .insert_blocks_at(location.parent, location.index + 1, vec![new_block], cx);
+        self.resubscribe_blocks(cx);
+        self.pending_open_slash_menu_block = Some(new_id);
         self.focus_block_on_next_frame(new_id, cx);
         self.commit_tree_to_shared_document(cx);
     }

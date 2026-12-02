@@ -3,7 +3,7 @@
 use super::*;
 
 impl Block {
-    /// 渲染 callout 标题、图标与折叠状态。
+    /// 渲染 callout 标题、图标与折叠状态，全面消费 `Theme.markdown_style` 与语义 `ThemeColors`。
     pub(super) fn render_callout_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -13,16 +13,19 @@ impl Block {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let d = &theme.dimensions;
-        let t = &theme.typography;
+        let ms = &theme.markdown_style;
+        let typo = &ms.typography;
+        let blocks = &ms.blocks;
+        let title_weight = typo.callout_title_weight.to_font_weight();
         let (accent, _) = callout_accent_and_background(variant, theme);
         let title_is_empty = self.record.title.visible_text().is_empty();
         let show_static_default_label = title_is_empty && !focused;
         let header_label = SharedString::from(variant.label());
         let header_text = if show_static_default_label {
             div()
-                .text_size(px(t.text_size))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(typo.text_size))
+                .line_height(relative(typo.text_line_height))
+                .font_weight(title_weight)
                 .text_color(accent)
                 .child(header_label.clone())
                 .into_any_element()
@@ -36,8 +39,9 @@ impl Block {
             div()
                 .min_w(px(0.0))
                 .flex_grow_1()
-                .text_size(px(t.text_size))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(typo.text_size))
+                .line_height(relative(typo.text_line_height))
+                .font_weight(title_weight)
                 .text_color(accent)
                 .child(self.render_text_or_mixed_inline_visuals(
                     theme,
@@ -46,8 +50,8 @@ impl Block {
                     Some((header_label, Some(accent))),
                     InlineTextStyle {
                         base_color: accent,
-                        font_size: t.text_size,
-                        font_weight: FontWeight::SEMIBOLD,
+                        font_size: typo.text_size,
+                        font_weight: title_weight,
                     },
                     cx,
                 ))
@@ -59,7 +63,7 @@ impl Block {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(d.callout_header_gap))
+            .gap(px(blocks.callout_header_gap))
             .children(self.render_fold_button(theme, false, cx))
             .child(
                 div()

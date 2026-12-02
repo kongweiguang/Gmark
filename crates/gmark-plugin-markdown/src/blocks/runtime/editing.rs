@@ -176,17 +176,12 @@ impl Block {
 
     /// 显式格式命令保留选区方向，不套用键入闭合符时的光标逃逸规则。
     pub fn clear_inline_formatting(&mut self, cx: &mut Context<Self>) {
-        if self.is_read_only() {
-            return;
-        }
-        if self.defer_inline_command_if_composing(EditingCommandId::ClearFormatting, cx) {
+        if self.is_read_only() || self.defer_inline_command_if_composing(EditingCommandId::ClearFormatting, cx) {
             return;
         }
         if self.editor_selection_range.is_some() {
             if self.editor_selection_supports_inline_commands {
-                cx.emit(BlockEvent::RequestEditingCommand {
-                    command: EditingCommandId::ClearFormatting,
-                });
+                cx.emit(BlockEvent::RequestEditingCommand { command: EditingCommandId::ClearFormatting });
             }
             return;
         }
@@ -211,30 +206,43 @@ impl Block {
         );
     }
 
-    /// 插入数学命令等待原输入目标结束，避免候选期间替换其暂存范围。
+    /// 插入或取消包裹行内数学公式：若当前选区本身或紧邻两侧已由 `$...$` 包裹则解包，否则包裹为 `$...$`。
     pub fn insert_inline_math(&mut self, cx: &mut Context<Self>) {
-        if self.is_read_only() {
+        if self.is_read_only()
+            || self.defer_inline_command_if_composing(EditingCommandId::InlineMath, cx)
+            || self.editor_selection_range.is_some()
+            || self.uses_raw_text_editing()
+        {
             return;
         }
-        if self.defer_inline_command_if_composing(EditingCommandId::InlineMath, cx) {
-            return;
-        }
-        if self.editor_selection_range.is_some() {
-            return;
-        }
-        if self.uses_raw_text_editing() {
-            return;
-        }
-        let range = self.selection_clean_range();
-        let (text, selected) = if range.is_empty() {
-            ("$  $".to_owned(), 2..2)
+        let range = self.selected_range.clone();
+        let display = self.display_text().to_owned();
+        let (replace_range, text, selected) = if range.is_empty() {
+            (range, "$  $".to_owned(), 2..2)
         } else {
-            let selected_text = self.display_text()[range.clone()].to_owned();
-            let len = selected_text.len();
-            (format!("${selected_text}$"), 1..len + 1)
+            let selected_text = display[range.clone()].to_owned();
+            let surrounded = range.start >= 1
+                && range.end < display.len()
+                && display.as_bytes()[range.start - 1] == b'$'
+                && display.as_bytes()[range.end] == b'$';
+            if surrounded {
+                let len = selected_text.len();
+                (range.start - 1..range.end + 1, selected_text, 0..len)
+            } else if selected_text.len() > 2
+                && selected_text.starts_with('$')
+                && selected_text.ends_with('$')
+                && !selected_text[1..selected_text.len() - 1].contains('$')
+            {
+                let inner = selected_text[1..selected_text.len() - 1].to_owned();
+                let len = inner.len();
+                (range, inner, 0..len)
+            } else {
+                let len = selected_text.len();
+                (range, format!("${selected_text}$"), 1..len + 1)
+            }
         };
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
-        self.replace_text_in_visible_range(range, &text, Some(selected), false, cx);
+        self.replace_text_in_visible_range(replace_range, &text, Some(selected), false, cx);
     }
 
     /// 链接切换沿用选区事务，避免使用字符输入的闭合符亲和性。

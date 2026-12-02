@@ -40,6 +40,14 @@ impl ExpandedInlineProjection {
             .iter()
             .map(|fragment| fragment.text.len())
             .sum::<usize>();
+        if clean_selected.start > clean_selected.end
+            || clean_selected.end > clean_len
+            || clean_marked
+                .as_ref()
+                .is_some_and(|range| range.start > range.end || range.end > clean_len)
+        {
+            return None;
+        }
         let mut projected_fragments = Vec::new();
         let mut segments = Vec::new();
         let mut clean_to_display_cursor = vec![0; clean_len + 1];
@@ -387,6 +395,7 @@ impl ExpandedInlineProjection {
                     | ExpandedInlineSegmentKind::OpeningDelimiter(
                         ExpandedInlineKind::Strikethrough,
                     )
+                    | ExpandedInlineSegmentKind::OpeningDelimiter(ExpandedInlineKind::Highlight)
                     | ExpandedInlineSegmentKind::OpeningDelimiter(
                         ExpandedInlineKind::SuperscriptMarkdown,
                     )
@@ -406,6 +415,7 @@ impl ExpandedInlineProjection {
                     | ExpandedInlineSegmentKind::ClosingDelimiter(
                         ExpandedInlineKind::Strikethrough,
                     )
+                    | ExpandedInlineSegmentKind::ClosingDelimiter(ExpandedInlineKind::Highlight)
                     | ExpandedInlineSegmentKind::ClosingDelimiter(
                         ExpandedInlineKind::SuperscriptMarkdown,
                     )
