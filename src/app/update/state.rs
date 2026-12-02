@@ -51,6 +51,7 @@ pub(crate) enum UpdateState {
         version: String,
         message: String,
     },
+    UnconfiguredDevBuild,
     Failed {
         release: Option<UpdateRelease>,
         message: String,
@@ -83,7 +84,8 @@ impl UpdateState {
             | Self::Restoring
             | Self::Checking { .. }
             | Self::UpToDate { .. }
-            | Self::Succeeded { .. } => None,
+            | Self::Succeeded { .. }
+            | Self::UnconfiguredDevBuild => None,
         }
     }
 

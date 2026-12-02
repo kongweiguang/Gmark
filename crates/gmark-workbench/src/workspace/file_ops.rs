@@ -1,0 +1,360 @@
+// @author kongweiguang
+
+//! 工作区安全文件操作（新建零字节文件/目录、重命名、移动、受控回收站删除）。
+//!
+//! 关键工程约束：
+//! - 严格遵循 `AGENTS.md`：新建文件保持零内容（0 字节）；删除经注入的 `WorkspaceTrashPort`
+//!   在后台任务执行，测试中严禁触碰真实系统回收站；
+//! - 所有操作均在规范化工作区根目录边界内校验并拒绝符号链接逃逸；
+//! - 全 `PaneTree` 同步逻辑位于 `pane_sync.rs` 并由此模块统一重导出。
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use anyhow::{Context as _, Result, anyhow, bail};
+
+pub use super::pane_sync::{
+    AffectedPaneTab, PATH_DELETED_COMMAND_PREFIX, PATH_RENAMED_COMMAND_PREFIX,
+    WorkspacePathSyncReport, build_path_deleted_command, build_path_renamed_command,
+    collect_affected_pane_tabs, has_dirty_affected_pane_tabs, map_moved_path,
+    parse_path_deleted_command, parse_path_renamed_command, sync_pane_tree_path_deleted,
+    sync_pane_tree_path_renamed,
+};
+use super::paths::{
+    canonicalize_parent_preserving_leaf, normalize_workspace_path, path_is_within, paths_match,
+};
+
+/// 回收站删除端口：生产壳注入平台回收站适配器，无头测试注入隔离目录端口而不触碰用户回收站。
+pub trait WorkspaceTrashPort: Send + Sync {
+    /// 将已经过边界与符号链接校验的目标文件或目录移入回收站。
+    fn move_to_trash(&self, path: &Path) -> Result<()>;
+}
+
+/// 默认未配置回收站端口：显式报错，防止在缺少平台适配器时静默永久删除用户数据。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnconfiguredTrashPort;
+
+impl WorkspaceTrashPort for UnconfiguredTrashPort {
+    fn move_to_trash(&self, path: &Path) -> Result<()> {
+        bail!(
+            "no workspace trash port configured; refusing to delete '{}'",
+            path.display()
+        )
+    }
+}
+
+/// 隔离目录回收站端口：将待删除条目原子移动到指定隔离目录中，用于测试或沙箱环境。
+#[derive(Debug)]
+pub struct DirectoryTrashPort {
+    trash_dir: PathBuf,
+    counter: AtomicU64,
+}
+
+impl DirectoryTrashPort {
+    /// 构造基于指定隔离目录的回收站端口。
+    #[must_use]
+    pub fn new(trash_dir: PathBuf) -> Self {
+        Self {
+            trash_dir,
+            counter: AtomicU64::new(1),
+        }
+    }
+
+    /// 返回隔离回收站目录路径。
+    #[must_use]
+    pub fn trash_dir(&self) -> &Path {
+        &self.trash_dir
+    }
+}
+
+impl WorkspaceTrashPort for DirectoryTrashPort {
+    fn move_to_trash(&self, path: &Path) -> Result<()> {
+        fs::create_dir_all(&self.trash_dir).with_context(|| {
+            format!(
+                "failed to create isolated trash directory '{}'",
+                self.trash_dir.display()
+            )
+        })?;
+        let seq = self.counter.fetch_add(1, Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "item".to_owned());
+        let target = self.trash_dir.join(format!("{seq}-{file_name}"));
+        fs::rename(path, &target).with_context(|| {
+            format!(
+                "failed to move '{}' into isolated trash '{}'",
+                path.display(),
+                target.display()
+            )
+        })
+    }
+}
+
+/// 工作区新建条目类型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceCreateKind {
+    File,
+    Directory,
+}
+
+/// 经过边界与重名检查的新建计划；新建文件严格写入零字节。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceCreatePlan {
+    pub root: PathBuf,
+    pub path: PathBuf,
+    pub kind: WorkspaceCreateKind,
+}
+
+impl WorkspaceCreatePlan {
+    /// 执行原子新建：文件严格零字节（`create_new(true)`），目录调用 `create_dir`。
+    pub fn execute(&self) -> Result<()> {
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow!("created path has no parent"))?;
+        let resolved_parent = normalize_workspace_path(parent);
+        ensure_within_root(&self.root, &resolved_parent, "creation parent")?;
+        if self.path.exists() {
+            bail!("destination already exists: '{}'", self.path.display());
+        }
+        match self.kind {
+            WorkspaceCreateKind::File => {
+                // 严格遵守 AGENTS.md：新建文件保持零内容（0 字节），打开后首帧即可编辑。
+                let file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&self.path)
+                    .with_context(|| format!("failed to create file '{}'", self.path.display()))?;
+                file.sync_all()?;
+            }
+            WorkspaceCreateKind::Directory => {
+                fs::create_dir(&self.path).with_context(|| {
+                    format!("failed to create directory '{}'", self.path.display())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 撤销新建：仅在文件仍保持零字节或目录仍为空且非符号链接时移除。
+    pub fn undo(&self) -> Result<()> {
+        let metadata = fs::symlink_metadata(&self.path)
+            .with_context(|| format!("created path no longer exists: '{}'", self.path.display()))?;
+        if metadata.file_type().is_symlink() {
+            bail!("created path was replaced by a symbolic link");
+        }
+        match self.kind {
+            WorkspaceCreateKind::File => {
+                if !metadata.is_file() || metadata.len() != 0 {
+                    bail!("created file has changed and cannot be removed safely");
+                }
+                fs::remove_file(&self.path)
+                    .with_context(|| format!("failed to remove file '{}'", self.path.display()))
+            }
+            WorkspaceCreateKind::Directory => {
+                if !metadata.is_dir() || fs::read_dir(&self.path)?.next().is_some() {
+                    bail!("created directory is not empty and cannot be removed safely");
+                }
+                fs::remove_dir(&self.path).with_context(|| {
+                    format!("failed to remove directory '{}'", self.path.display())
+                })
+            }
+        }
+    }
+}
+
+/// 规划工作区文件或目录新建操作。
+pub fn plan_workspace_create(
+    root: &Path,
+    parent: &Path,
+    name: &str,
+    kind: WorkspaceCreateKind,
+) -> Result<WorkspaceCreatePlan> {
+    let root = normalize_workspace_path(root);
+    let parent = normalize_workspace_path(parent);
+    ensure_within_root(&root, &parent, "creation parent")?;
+    let trimmed = name.trim();
+    validate_single_component_name(trimmed)?;
+    let path = parent.join(trimmed);
+    if path.exists() {
+        bail!("destination already exists: '{}'", path.display());
+    }
+    Ok(WorkspaceCreatePlan { root, path, kind })
+}
+
+/// 经过边界检查的重命名或移动计划。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceMovePlan {
+    pub root: PathBuf,
+    pub source: PathBuf,
+    pub destination: PathBuf,
+}
+
+impl WorkspaceMovePlan {
+    /// 生成撤销用的反向移动计划。
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            source: self.destination.clone(),
+            destination: self.source.clone(),
+        }
+    }
+
+    /// 执行磁盘重命名/移动，并再次校验源存在与目标未被抢占。
+    pub fn execute(&self) -> Result<()> {
+        if !self.source.exists() {
+            bail!("source no longer exists: '{}'", self.source.display());
+        }
+        if self.destination.exists() {
+            bail!(
+                "destination already exists: '{}'",
+                self.destination.display()
+            );
+        }
+        let metadata = fs::symlink_metadata(&self.source)
+            .with_context(|| format!("failed to inspect source '{}'", self.source.display()))?;
+        if metadata.file_type().is_symlink() {
+            bail!("symbolic links cannot be moved from the workspace");
+        }
+        fs::rename(&self.source, &self.destination).with_context(|| {
+            format!(
+                "failed to move '{}' to '{}'",
+                self.source.display(),
+                self.destination.display()
+            )
+        })
+    }
+}
+
+/// 规划同目录重命名操作（仅接受单个文件名组件，拒绝跨目录分隔符）。
+pub fn plan_workspace_rename(
+    root: &Path,
+    source: &Path,
+    new_name: &str,
+) -> Result<WorkspaceMovePlan> {
+    let trimmed = new_name.trim();
+    validate_single_component_name(trimmed)?;
+    let normalized_source = canonicalize_parent_preserving_leaf(source)?;
+    let parent = normalized_source
+        .parent()
+        .ok_or_else(|| anyhow!("rename source has no parent directory"))?;
+    plan_workspace_move(root, &normalized_source, &parent.join(trimmed))
+}
+
+/// 规划工作区范围内的文件/目录移动或重命名操作。
+pub fn plan_workspace_move(
+    root: &Path,
+    source: &Path,
+    destination: &Path,
+) -> Result<WorkspaceMovePlan> {
+    let root = normalize_workspace_path(root);
+    let source = canonicalize_parent_preserving_leaf(source)?;
+    ensure_within_root(&root, &source, "source")?;
+    if paths_match(&source, &root) {
+        bail!("the workspace root cannot be moved");
+    }
+    let metadata = fs::symlink_metadata(&source)
+        .with_context(|| format!("failed to inspect source '{}'", source.display()))?;
+    if metadata.file_type().is_symlink() {
+        bail!("symbolic links cannot be moved from the workspace");
+    }
+    if destination.exists() {
+        bail!("destination already exists: '{}'", destination.display());
+    }
+    let dest_parent = destination
+        .parent()
+        .ok_or_else(|| anyhow!("destination has no parent directory"))?;
+    let resolved_dest_parent = normalize_workspace_path(dest_parent);
+    ensure_within_root(&root, &resolved_dest_parent, "destination parent")?;
+    let dest_name = destination
+        .file_name()
+        .ok_or_else(|| anyhow!("destination has no file name"))?;
+    let destination = resolved_dest_parent.join(dest_name);
+    if path_is_within(&destination, &source) {
+        bail!("a directory cannot be moved into itself");
+    }
+    Ok(WorkspaceMovePlan {
+        root,
+        source,
+        destination,
+    })
+}
+
+/// 经过符号链接与根目录边界检查的删除计划。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceDeletePlan {
+    pub root: PathBuf,
+    pub workspace_path: PathBuf,
+    pub path: PathBuf,
+}
+
+impl WorkspaceDeletePlan {
+    /// 通过注入的 `WorkspaceTrashPort` 执行安全删除，执行前再次校验根目录边界与非符号链接约束。
+    pub fn execute(&self, trash: &dyn WorkspaceTrashPort) -> Result<()> {
+        let root = normalize_workspace_path(&self.root);
+        let path = canonicalize_parent_preserving_leaf(&self.path)?;
+        ensure_within_root(&root, &path, "deletion target")?;
+        if paths_match(&path, &root) {
+            bail!("the workspace root cannot be deleted");
+        }
+        let metadata = fs::symlink_metadata(&path)
+            .with_context(|| format!("failed to inspect deletion target '{}'", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            bail!("symbolic links cannot be deleted from the workspace");
+        }
+        trash
+            .move_to_trash(&path)
+            .with_context(|| format!("failed to move '{}' to the trash", path.display()))
+    }
+}
+
+/// 规划工作区删除操作：保留末级符号链接身份检测并禁止删除根目录。
+pub fn plan_workspace_delete(root: &Path, path: &Path) -> Result<WorkspaceDeletePlan> {
+    let workspace_path = path.to_path_buf();
+    let root = normalize_workspace_path(root);
+    let resolved = canonicalize_parent_preserving_leaf(path)?;
+    ensure_within_root(&root, &resolved, "deletion target")?;
+    if paths_match(&resolved, &root) {
+        bail!("the workspace root cannot be deleted");
+    }
+    let metadata = fs::symlink_metadata(&resolved)
+        .with_context(|| format!("failed to inspect deletion target '{}'", resolved.display()))?;
+    if metadata.file_type().is_symlink() {
+        bail!("symbolic links cannot be deleted from the workspace");
+    }
+    if !metadata.is_file() && !metadata.is_dir() {
+        bail!("deletion target is not a regular file or directory");
+    }
+    Ok(WorkspaceDeletePlan {
+        root,
+        workspace_path,
+        path: resolved,
+    })
+}
+
+fn ensure_within_root(root: &Path, path: &Path, label: &str) -> Result<()> {
+    if !path_is_within(path, root) {
+        bail!("{label} escapes the workspace root: '{}'", path.display());
+    }
+    Ok(())
+}
+
+fn validate_single_component_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        bail!("name must not be empty");
+    }
+    let mut components = Path::new(name).components();
+    let Some(Component::Normal(file_name)) = components.next() else {
+        bail!("name must contain one file-system component");
+    };
+    if components.next().is_some() || file_name.is_empty() {
+        bail!("name must contain one file-system component");
+    }
+    if name.contains('/') || name.contains('\\') {
+        bail!("name must not contain path separators");
+    }
+    Ok(())
+}

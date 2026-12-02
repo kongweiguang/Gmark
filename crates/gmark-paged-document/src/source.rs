@@ -26,7 +26,9 @@ pub struct FileCacheStats {
 
 #[derive(Debug, Error)]
 pub enum PagedDocumentError {
-    #[error("failed to access '{path}': {source}")]
+    // 原因：`#[source]` 已通过 `Error::source()` 暴露底层 `io::Error`，消息模板不再插值 `{source}`，
+    // 避免与 `anyhow` `{:#}` 链式打印叠加导致同一条 OS 错误重复出现两次。
+    #[error("failed to access '{path}'")]
     Io {
         path: PathBuf,
         #[source]
@@ -58,7 +60,7 @@ pub enum PagedDocumentError {
     InvalidTransaction(String),
     #[error("the source file changed on disk")]
     SourceChanged,
-    #[error("failed to atomically replace '{path}': {source}")]
+    #[error("failed to atomically replace '{path}'")]
     Persist {
         path: PathBuf,
         #[source]
@@ -86,7 +88,7 @@ impl PagedDocumentError {
 
 /// 私有标记只附加到确认目标与暂存文件仍完整的 ReplaceFile 失败，避免误判其它持久化阶段。
 #[derive(Debug, Error)]
-#[error("atomic replacement did not commit: {0}")]
+#[error("atomic replacement did not commit")]
 struct AtomicReplacementNotCommitted(#[source] std::io::Error);
 
 #[cfg(windows)]

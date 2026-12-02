@@ -31,17 +31,17 @@ code-highlight-extra = [
 html-native = ["gmark-markdown/html-native"]
 
 [dependencies]
-anyhow = "1"
-base64 = "0.22.1"
-chromiumoxide = { version = "0.9.1", default-features = false, features = ["bytes"] }
-futures = "0.3"
+anyhow.workspace = true
+base64.workspace = true
+chromiumoxide.workspace = true
+futures.workspace = true
 gmark-markdown = { path = "../gmark-markdown", default-features = false }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
-mermaid-rs-renderer = { version = "0.3.0", default-features = false }
-pulldown-cmark = "0.13"
-ratex-layout = "0.1.9"
-ratex-parser = "0.1.9"
-ratex-svg = { version = "0.1.9", features = ["embed-fonts", "standalone"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
-url = "2"
-uuid = { version = "1.23", features = ["v4"] }
+mermaid-rs-renderer.workspace = true
+pulldown-cmark.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true

@@ -9,6 +9,7 @@ use std::process::Command;
 #[derive(Clone, Debug)]
 pub(crate) struct Package {
     pub(crate) dependencies: BTreeSet<String>,
+    pub(crate) normal_dependencies: BTreeSet<String>,
     pub(crate) manifest_path: PathBuf,
     pub(crate) name: String,
 }
@@ -75,18 +76,27 @@ fn parse_metadata(input: &str) -> Result<WorkspaceMetadata, String> {
             .ok_or_else(|| {
                 format!("Cargo metadata package '{name}' was missing a manifest path")
             })?;
-        let dependencies = package
+        let dep_entries = package
             .field("dependencies")
             .and_then(JsonValue::array)
-            .ok_or_else(|| format!("Cargo metadata package '{name}' was missing dependencies"))?
-            .iter()
-            .filter_map(|dependency| dependency.field("name").and_then(JsonValue::string))
-            .map(str::to_owned)
-            .collect();
+            .ok_or_else(|| format!("Cargo metadata package '{name}' was missing dependencies"))?;
+        let mut dependencies = BTreeSet::new();
+        let mut normal_dependencies = BTreeSet::new();
+        for dependency in dep_entries {
+            let Some(dep_name) = dependency.field("name").and_then(JsonValue::string) else {
+                continue;
+            };
+            dependencies.insert(dep_name.to_owned());
+            let is_dev = dependency.field("kind").and_then(JsonValue::string) == Some("dev");
+            if !is_dev {
+                normal_dependencies.insert(dep_name.to_owned());
+            }
+        }
         parsed.insert(
             name.clone(),
             Package {
                 dependencies,
+                normal_dependencies,
                 manifest_path: PathBuf::from(manifest_path),
                 name,
             },

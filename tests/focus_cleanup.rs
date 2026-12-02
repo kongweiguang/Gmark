@@ -25,10 +25,10 @@ async fn dropping_focus_clears_focus_in_both_windows(cx: &mut TestAppContext) {
     let second = cx.add_window(|_, _| gpui::Empty);
     cx.update(|app| {
         first
-            .update(app, |_, window, _| window.focus(&handle))
+            .update(app, |_, window, cx| window.focus(&handle, cx))
             .unwrap();
         second
-            .update(app, |_, window, _| window.focus(&handle))
+            .update(app, |_, window, cx| window.focus(&handle, cx))
             .unwrap();
     });
     cx.update(|app| {

@@ -31,7 +31,7 @@ pub(super) fn prompt_and_open_safe_source_with_error_window(
     });
     cx.spawn(async move |cx| match prompt.await {
         Ok(Ok(Some(paths))) => {
-            let _ = cx.update(move |cx| {
+            cx.update(move |cx| {
                 for path in paths {
                     if let Err(error) = open_file_in_safe_source_window(cx, &path) {
                         let title = cx
@@ -46,7 +46,7 @@ pub(super) fn prompt_and_open_safe_source_with_error_window(
         }
         Ok(Err(error)) => {
             let detail = error.to_string();
-            let _ = cx.update(move |cx| {
+            cx.update(move |cx| {
                 let title = cx
                     .global::<I18nManager>()
                     .strings()
@@ -78,7 +78,7 @@ pub(super) fn prompt_and_open_files_with_error_window(
 
     cx.spawn(async move |cx| match prompt.await {
         Ok(Ok(Some(paths))) => {
-            let _ = cx.update(move |cx| {
+            cx.update(move |cx| {
                 for path in paths {
                     if let Err(err) = open_file_in_new_window(cx, &path) {
                         let title = cx
@@ -93,7 +93,7 @@ pub(super) fn prompt_and_open_files_with_error_window(
         }
         Ok(Err(err)) => {
             let detail = err.to_string();
-            let _ = cx.update(move |cx| {
+            cx.update(move |cx| {
                 let title = cx
                     .global::<I18nManager>()
                     .strings()
@@ -105,6 +105,10 @@ pub(super) fn prompt_and_open_files_with_error_window(
         Ok(Ok(None)) | Err(_) => {}
     })
     .detach();
+}
+
+pub(crate) fn prompt_and_import_language_config_public(cx: &mut App) {
+    prompt_and_import_language_config(cx);
 }
 
 pub(super) fn prompt_and_import_language_config(cx: &mut App) {
@@ -133,7 +137,7 @@ pub(super) fn prompt_and_import_language_config_with_error_window(
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = cx.update(move |cx| {
+            cx.update(move |cx| {
                 let result = import_language_config_and_select(cx, &path);
                 match result {
                     Ok(_) => {
@@ -153,7 +157,7 @@ pub(super) fn prompt_and_import_language_config_with_error_window(
         }
         Ok(Err(err)) => {
             let detail = err.to_string();
-            let _ = cx.update(move |cx| {
+            cx.update(move |cx| {
                 let title = cx
                     .global::<I18nManager>()
                     .strings()

@@ -12,8 +12,8 @@ fn builtins_preserve_the_complete_ui_key_set() {
     let english = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_clone();
     let chinese = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_clone();
 
-    assert_eq!(english.scalars().len(), 452);
-    assert_eq!(chinese.scalars().len(), 452);
+    assert_eq!(english.scalars().len(), 510);
+    assert_eq!(chinese.scalars().len(), 510);
     assert_eq!(
         english.scalars().keys().collect::<Vec<_>>(),
         chinese.scalars().keys().collect::<Vec<_>>()
@@ -39,6 +39,21 @@ fn builtins_preserve_the_complete_ui_key_set() {
         chinese.groups()["large_document"]
             .keys()
             .collect::<Vec<_>>()
+    );
+    assert!(english.groups().contains_key("settings_tab"));
+    assert_eq!(
+        english.groups()["settings_tab"].keys().collect::<Vec<_>>(),
+        chinese.groups()["settings_tab"].keys().collect::<Vec<_>>()
+    );
+    assert_eq!(english.get("settings_tab.tab_title"), Some("Settings"));
+    assert_eq!(chinese.get("settings_tab.tab_title"), Some("设置"));
+    assert_eq!(
+        english.get("settings_tab.nav_appearance"),
+        Some("Appearance & Themes")
+    );
+    assert_eq!(
+        chinese.get("settings_tab.nav_appearance"),
+        Some("外观与主题")
     );
 
     assert_eq!(english.get("menu_file"), Some("File"));

@@ -161,6 +161,14 @@ impl DocumentViewId {
     pub fn source() -> Self {
         Self::new("source")
     }
+    /// 通用分屏视图标识（用于结构化与 SVG 默认打开模式路由）。
+    pub fn split() -> Self {
+        Self::new("split")
+    }
+    /// 通用只读预览视图标识（用于结构化等默认打开模式路由）。
+    pub fn preview() -> Self {
+        Self::new("preview")
+    }
     pub fn markdown_live() -> Self {
         Self::new("markdown-live")
     }
@@ -181,6 +189,18 @@ impl DocumentViewId {
     }
     pub fn markdown_tables() -> Self {
         Self::new("markdown-tables")
+    }
+    /// 图片只读预览视图标识，供媒体格式与统一打开路由使用。
+    pub fn image_preview() -> Self {
+        Self::new("image-preview")
+    }
+    /// SVG 渲染预览视图标识，与 `source()` 共同构成 SVG 可切换视图集合。
+    pub fn svg_preview() -> Self {
+        Self::new("svg-preview")
+    }
+    /// 文档打开失败占位视图标识，避免失败路径退化为可编辑空正文。
+    pub fn open_failure() -> Self {
+        Self::new("open-failure")
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -234,6 +254,45 @@ impl ViewDescriptor {
             ]),
             available: true,
             read_only: false,
+            max_items: None,
+        }
+    }
+
+    /// 构造只读图片预览视图描述；不绑定旧 `ViewFormat`，避免误匹配文本派生视图注册表。
+    pub fn image_preview() -> Self {
+        Self {
+            id: DocumentViewId::image_preview(),
+            label: Arc::from("Image Preview"),
+            icon: Arc::from("image"),
+            supported_formats: Arc::from([]),
+            available: true,
+            read_only: true,
+            max_items: None,
+        }
+    }
+
+    /// 构造只读 SVG 预览视图描述；不绑定 `ViewFormat::PlainText`，避免普通文本误暴露 SVG 预览。
+    pub fn svg_preview() -> Self {
+        Self {
+            id: DocumentViewId::svg_preview(),
+            label: Arc::from("SVG Preview"),
+            icon: Arc::from("image"),
+            supported_formats: Arc::from([]),
+            available: true,
+            read_only: true,
+            max_items: None,
+        }
+    }
+
+    /// 构造打开失败只读占位视图描述，供统一路由与失败页面共享视图元信息。
+    pub fn open_failure() -> Self {
+        Self {
+            id: DocumentViewId::open_failure(),
+            label: Arc::from("Open Failure"),
+            icon: Arc::from("alert-circle"),
+            supported_formats: Arc::from([]),
+            available: true,
+            read_only: true,
             max_items: None,
         }
     }

@@ -101,7 +101,7 @@ fn idea_first_defaults_cover_windows_linux_and_macos() {
     );
     assert_platform_defaults(
         ShortcutCommand::OpenPreferences,
-        &["ctrl-alt-s"],
+        &["ctrl-alt-s", "ctrl-,"],
         &["cmd-,"],
     );
     assert_platform_defaults(

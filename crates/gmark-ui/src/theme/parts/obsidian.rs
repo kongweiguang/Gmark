@@ -1,0 +1,191 @@
+// @author kongweiguang
+
+//! Built-in palette constructors.
+
+use super::*;
+
+impl Theme {
+    /// Returns Obsidian 1.12's default dark palette.
+    pub fn obsidian_dark() -> Self {
+        let mut theme = Self::xcode_dark();
+        theme.name = "Obsidian Dark".into();
+        let colors = &mut theme.colors;
+        colors.workbench = WorkbenchThemeTokens::obsidian_dark();
+        // 直接映射官方 app.css 的 base、accent 与 code token，避免混入第三方主题色。
+        colors.editor_background = Hsla::from(rgba(0x1e1e1eff));
+        colors.source_mode_block_bg = Hsla::from(rgba(0x242424ff));
+        colors.active_line_bg = Hsla::from(rgba(0x2b2b2e88));
+        colors.comment_bg = Hsla::from(rgba(0x8a5cf526));
+        colors.highlight_bg = Hsla::from(rgba(0xeab30833));
+        colors.text_default = Hsla::from(rgba(0xdadadaff));
+        colors.text_link = Hsla::from(rgba(0xa68af9ff));
+        colors.text_placeholder = Hsla::from(rgba(0x999999cc));
+        colors.list_marker = Hsla::from(rgba(0x888888ff));
+        colors.task_checked_text = Hsla::from(rgba(0x888888ff));
+        colors.text_h1 = Hsla::from(rgba(0xdadadaff));
+        colors.text_h2 = Hsla::from(rgba(0xdadadaff));
+        colors.text_h3 = Hsla::from(rgba(0xdadadaff));
+        colors.text_h4 = Hsla::from(rgba(0xdadadaff));
+        colors.text_h5 = Hsla::from(rgba(0xb3b3b3ff));
+        colors.text_h6 = Hsla::from(rgba(0xb3b3b3ff));
+        colors.border_h1 = Hsla::from(rgba(0x363636ff));
+        colors.border_h2 = Hsla::from(rgba(0x363636ff));
+        colors.text_quote = Hsla::from(rgba(0xb3b3b3ff));
+        colors.border_quote = Hsla::from(rgba(0x8a5cf5ff));
+        colors.callout_note_bg = Hsla::from(rgba(0x027aff1f));
+        colors.callout_note_border = Hsla::from(rgba(0x027affff));
+        colors.callout_tip_bg = Hsla::from(rgba(0x44cf6e1f));
+        colors.callout_tip_border = Hsla::from(rgba(0x44cf6eff));
+        colors.callout_important_bg = Hsla::from(rgba(0xa882ff1f));
+        colors.callout_important_border = Hsla::from(rgba(0xa882ffff));
+        colors.callout_warning_bg = Hsla::from(rgba(0xe9973f1f));
+        colors.callout_warning_border = Hsla::from(rgba(0xe9973fff));
+        colors.callout_caution_bg = Hsla::from(rgba(0xfb464c1f));
+        colors.callout_caution_border = Hsla::from(rgba(0xfb464cff));
+        colors.footnote_bg = Hsla::from(rgba(0x242424ff));
+        colors.footnote_border = Hsla::from(rgba(0x363636ff));
+        colors.footnote_badge_bg = Hsla::from(rgba(0x363636ff));
+        colors.footnote_badge_text = Hsla::from(rgba(0xdadadaff));
+        colors.footnote_backref = Hsla::from(rgba(0xa68af9ff));
+        colors.task_checkbox_border = Hsla::from(rgba(0x666666ff));
+        colors.task_checkbox_checked_bg = Hsla::from(rgba(0x8a5cf5ff));
+        colors.separator_color = Hsla::from(rgba(0x363636ff));
+        colors.code_bg = Hsla::from(rgba(0x242424ff));
+        colors.code_text = Hsla::from(rgba(0xdadadaff));
+        colors.inline_code_bg = Hsla::from(rgba(0x2c2c30ff));
+        colors.inline_code_text = Hsla::from(rgba(0xc4b5fdff));
+        colors.code_language_input_bg = Hsla::from(rgba(0x242424ff));
+        colors.code_language_input_border = Hsla::from(rgba(0x363636ff));
+        colors.code_language_input_text = Hsla::from(rgba(0xdadadaff));
+        colors.code_language_input_placeholder = Hsla::from(rgba(0x999999cc));
+        colors.code_syntax_comment = Hsla::from(rgba(0x909090ff));
+        colors.code_syntax_keyword = Hsla::from(rgba(0xfa99cdff));
+        colors.code_syntax_string = Hsla::from(rgba(0x44cf6eff));
+        colors.code_syntax_number = Hsla::from(rgba(0xa882ffff));
+        colors.code_syntax_type = Hsla::from(rgba(0x53dfddff));
+        colors.code_syntax_function = Hsla::from(rgba(0xe0de71ff));
+        colors.code_syntax_constant = Hsla::from(rgba(0xe9973fff));
+        colors.code_syntax_variable = Hsla::from(rgba(0xdadadaff));
+        colors.code_syntax_property = Hsla::from(rgba(0x53dfddff));
+        colors.code_syntax_operator = Hsla::from(rgba(0xb3b3b3ff));
+        colors.code_syntax_punctuation = Hsla::from(rgba(0xb3b3b3ff));
+        colors.table_border = Hsla::from(rgba(0x363636ff));
+        colors.table_header_bg = Hsla::from(rgba(0x242424ff));
+        colors.table_cell_bg = Hsla::from(rgba(0x1e1e1eff));
+        colors.table_cell_active_outline = Hsla::from(rgba(0x8a5cf5ff));
+        colors.table_axis_preview_bg = Hsla::from(rgba(0x8a5cf533));
+        colors.table_axis_selected_bg = Hsla::from(rgba(0x8a5cf555));
+        colors.table_append_button_bg = Hsla::from(rgba(0x363636ff));
+        colors.table_append_button_hover = Hsla::from(rgba(0x3f3f3fff));
+        colors.table_append_button_text = Hsla::from(rgba(0xdadadaff));
+        colors.image_placeholder_bg = Hsla::from(rgba(0x262626ff));
+        colors.image_placeholder_border = Hsla::from(rgba(0x363636ff));
+        colors.image_placeholder_text = Hsla::from(rgba(0xb3b3b3ff));
+        colors.image_caption_text = Hsla::from(rgba(0x999999ff));
+        colors.scrollbar_thumb = Hsla::from(rgba(0x666666b8));
+        colors.cursor = Hsla::from(rgba(0xdadadaff));
+        colors.selection = Hsla::from(rgba(0x8a5cf554));
+        colors.status_bar_background = Hsla::from(rgba(0x262626ff));
+        colors.status_bar_text = Hsla::from(rgba(0xb3b3b3ff));
+        colors.status_bar_text_dim = Hsla::from(rgba(0x999999ff));
+        colors.status_bar_button_hover = Hsla::from(rgba(0x363636ff));
+        colors.chrome_background = Hsla::from(rgba(0x1e1e1eff));
+        colors.chrome_hover = Hsla::from(rgba(0x363636ff));
+        colors.sidebar_background = Hsla::from(rgba(0x262626ff));
+        colors.tab_strip_background = Hsla::from(rgba(0x262626ff));
+        colors.tab_active_background = Hsla::from(rgba(0x1e1e1eff));
+        theme
+    }
+
+    /// Returns Obsidian 1.12's default light palette.
+    pub fn obsidian_light() -> Self {
+        let mut theme = Self::xcode_light();
+        theme.name = "Obsidian Light".into();
+        let colors = &mut theme.colors;
+        colors.workbench = WorkbenchThemeTokens::obsidian_light();
+        colors.editor_background = Hsla::from(rgba(0xffffffff));
+        colors.source_mode_block_bg = Hsla::from(rgba(0xfafafaff));
+        colors.active_line_bg = Hsla::from(rgba(0xeeecf880));
+        colors.comment_bg = Hsla::from(rgba(0x8a5cf533));
+        colors.highlight_bg = Hsla::from(rgba(0xfde68a99));
+        colors.text_default = Hsla::from(rgba(0x222222ff));
+        colors.text_link = Hsla::from(rgba(0x7046d9ff));
+        colors.text_placeholder = Hsla::from(rgba(0x707070cc));
+        colors.list_marker = Hsla::from(rgba(0x787878ff));
+        colors.task_checked_text = Hsla::from(rgba(0x787878ff));
+        colors.text_h1 = Hsla::from(rgba(0x222222ff));
+        colors.text_h2 = Hsla::from(rgba(0x222222ff));
+        colors.text_h3 = Hsla::from(rgba(0x222222ff));
+        colors.text_h4 = Hsla::from(rgba(0x222222ff));
+        colors.text_h5 = Hsla::from(rgba(0x5c5c5cff));
+        colors.text_h6 = Hsla::from(rgba(0x5c5c5cff));
+        colors.border_h1 = Hsla::from(rgba(0xe0e0e0ff));
+        colors.border_h2 = Hsla::from(rgba(0xe0e0e0ff));
+        colors.text_quote = Hsla::from(rgba(0x5c5c5cff));
+        colors.border_quote = Hsla::from(rgba(0x8a5cf5ff));
+        colors.callout_note_bg = Hsla::from(rgba(0x086ddd14));
+        colors.callout_note_border = Hsla::from(rgba(0x086dddff));
+        colors.callout_tip_bg = Hsla::from(rgba(0x08b94e14));
+        colors.callout_tip_border = Hsla::from(rgba(0x08b94eff));
+        colors.callout_important_bg = Hsla::from(rgba(0x7852ee14));
+        colors.callout_important_border = Hsla::from(rgba(0x7852eeff));
+        colors.callout_warning_bg = Hsla::from(rgba(0xec750014));
+        colors.callout_warning_border = Hsla::from(rgba(0xec7500ff));
+        colors.callout_caution_bg = Hsla::from(rgba(0xe9314714));
+        colors.callout_caution_border = Hsla::from(rgba(0xe93147ff));
+        colors.footnote_bg = Hsla::from(rgba(0xfafafaff));
+        colors.footnote_border = Hsla::from(rgba(0xe0e0e0ff));
+        colors.footnote_badge_bg = Hsla::from(rgba(0xe3e3e3ff));
+        colors.footnote_badge_text = Hsla::from(rgba(0x5c5c5cff));
+        colors.footnote_backref = Hsla::from(rgba(0x8a5cf5ff));
+        colors.task_checkbox_border = Hsla::from(rgba(0xabababff));
+        colors.task_checkbox_checked_bg = Hsla::from(rgba(0x9873f7ff));
+        colors.separator_color = Hsla::from(rgba(0xe0e0e0ff));
+        colors.code_bg = Hsla::from(rgba(0xf6f6f8ff));
+        colors.code_text = Hsla::from(rgba(0x222222ff));
+        colors.inline_code_bg = Hsla::from(rgba(0xf0eef6ff));
+        colors.inline_code_text = Hsla::from(rgba(0x6d42d8ff));
+        colors.code_language_input_bg = Hsla::from(rgba(0xffffffff));
+        colors.code_language_input_border = Hsla::from(rgba(0xe0e0e0ff));
+        colors.code_language_input_text = Hsla::from(rgba(0x222222ff));
+        colors.code_language_input_placeholder = Hsla::from(rgba(0x707070cc));
+        colors.code_syntax_comment = Hsla::from(rgba(0x6e6e6eff));
+        colors.code_syntax_keyword = Hsla::from(rgba(0xd53984ff));
+        // 保留 Obsidian Light 色相家族并压沉浅色明度，确保在浅底上达标可读。
+        colors.code_syntax_string = Hsla::from(rgba(0x0b7a38ff));
+        colors.code_syntax_number = Hsla::from(rgba(0x6741d9ff));
+        colors.code_syntax_type = Hsla::from(rgba(0x007b78ff));
+        colors.code_syntax_function = Hsla::from(rgba(0x946200ff));
+        colors.code_syntax_constant = Hsla::from(rgba(0xb84f00ff));
+        colors.code_syntax_variable = Hsla::from(rgba(0x222222ff));
+        colors.code_syntax_property = Hsla::from(rgba(0x007b78ff));
+        colors.code_syntax_operator = Hsla::from(rgba(0x5c5c5cff));
+        colors.code_syntax_punctuation = Hsla::from(rgba(0x5c5c5cff));
+        colors.table_border = Hsla::from(rgba(0xe0e0e0ff));
+        colors.table_header_bg = Hsla::from(rgba(0xfafafaff));
+        colors.table_cell_bg = Hsla::from(rgba(0xffffffff));
+        colors.table_cell_active_outline = Hsla::from(rgba(0x9873f7ff));
+        colors.table_axis_preview_bg = Hsla::from(rgba(0x8a5cf51f));
+        colors.table_axis_selected_bg = Hsla::from(rgba(0x8a5cf53d));
+        colors.table_append_button_bg = Hsla::from(rgba(0xf6f6f6ff));
+        colors.table_append_button_hover = Hsla::from(rgba(0xe3e3e3ff));
+        colors.table_append_button_text = Hsla::from(rgba(0x222222ff));
+        colors.image_placeholder_bg = Hsla::from(rgba(0xf6f6f6ff));
+        colors.image_placeholder_border = Hsla::from(rgba(0xe0e0e0ff));
+        colors.image_placeholder_text = Hsla::from(rgba(0x5c5c5cff));
+        colors.image_caption_text = Hsla::from(rgba(0x707070ff));
+        colors.scrollbar_thumb = Hsla::from(rgba(0xabababb8));
+        colors.cursor = Hsla::from(rgba(0x222222ff));
+        colors.selection = Hsla::from(rgba(0x8a5cf533));
+        colors.status_bar_background = Hsla::from(rgba(0xf6f6f6ff));
+        colors.status_bar_text = Hsla::from(rgba(0x5c5c5cff));
+        colors.status_bar_text_dim = Hsla::from(rgba(0x707070ff));
+        colors.status_bar_button_hover = Hsla::from(rgba(0xe3e3e3ff));
+        colors.chrome_background = Hsla::from(rgba(0xffffffff));
+        colors.chrome_hover = Hsla::from(rgba(0xfafafaff));
+        colors.sidebar_background = Hsla::from(rgba(0xf6f6f6ff));
+        colors.tab_strip_background = Hsla::from(rgba(0xf6f6f6ff));
+        colors.tab_active_background = Hsla::from(rgba(0xffffffff));
+        theme
+    }
+}

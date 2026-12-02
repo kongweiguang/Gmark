@@ -1,0 +1,177 @@
+// @author kongweiguang
+
+//! 窗口外围 Chrome 模块（标题栏、自绘菜单栏、底部状态栏、命令面板、QuickOpen 与更新浮层）。
+//!
+//! 严格遵守 `AGENTS.md` 与 `DESIGN.md`：
+//! - 共享文档状态只经 `ChromeSnapshot` 汇入底部状态栏，绝不在 Tab 栏与编辑正文之间增加任何常驻条；
+//! - 命令面板与 QuickOpen 输入框彻底使用 `gmark-ui::text::TextInput`（零 `Block` 依赖）；
+//! - 命令可用性 100% 依据当前焦点 `PaneItemHandle::capabilities(cx)` 实时判定，关闭后恢复原焦点（BUG-06）；
+//! - 全部表面与浮层经 `WorkbenchThemeTokens::material` 解析，零裸色且全部 `svg()` 显式 `.text_color(...)`。
+
+pub mod command_palette;
+pub mod command_palette_catalog;
+mod command_palette_defaults;
+mod command_palette_render;
+pub mod menu_bar;
+mod menu_bar_defaults;
+mod menu_bar_format;
+mod menu_bar_model;
+mod menu_bar_render;
+pub mod quick_open;
+mod quick_open_render;
+pub mod slot;
+pub mod status_bar;
+pub mod status_bar_overflow;
+mod status_bar_render;
+pub mod titlebar;
+pub mod update_panel;
+mod update_panel_model;
+
+use gmark_document_core::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
+use gpui::{AnyElement, App, SharedString, Window};
+
+use crate::contracts::{NoticeLevel, OutlineContribution, StatusBarContribution};
+use crate::overlay::TransientOverlayState;
+use crate::pane_tree::{PaneId, TabId};
+
+pub use command_palette::{
+    CommandPaletteExecution, CommandPaletteSurfaceStyle, CommandPaletteView, ShellActionCallback,
+    command_palette_surface_style,
+};
+pub use command_palette_catalog::{
+    CommandCapabilityRequirement, PaletteAction, PaletteCommandDescriptor, ResolvedPaletteCommand,
+    ShellChromeAction, default_command_palette_catalog, default_command_palette_catalog_localized,
+    filter_resolved_commands, fuzzy_match_score, resolve_palette_commands,
+};
+pub use menu_bar::{
+    MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, RecentFilesProvider,
+    TopLevelMenu, default_top_level_menus, default_top_level_menus_for_format,
+    default_top_level_menus_localized, default_top_level_menus_with_recent, menu_bar_surface_style,
+};
+pub use menu_bar_format::build_format_top_level_menu;
+pub use quick_open::{
+    QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,
+    filter_quick_open_candidates, quick_open_surface_style, route_quick_open_file,
+};
+pub use slot::StandardChromeSlot;
+pub use status_bar::{
+    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
+    StatusBarDisplaySummary, StatusBarOverflowCallback, StatusBarSidebarActiveState,
+    StatusBarSurfaceStyle, build_line_ending_picker_overlay_localized,
+    build_view_mode_picker_overlay_localized, open_line_ending_picker, open_view_mode_picker,
+    render_status_bar, resolve_status_bar_sidebar_active, status_bar_surface_style,
+    summarize_status_bar_localized,
+};
+pub use status_bar_overflow::{
+    STATUS_BAR_CUSTOM_ACTION_PREFIX, STATUS_BAR_OVERFLOW_COMPACT_BREAKPOINT,
+    STATUS_BAR_OVERFLOW_WIDE_BREAKPOINT, StatusBarOverflowPartition,
+    dispatch_status_bar_action_id, normalized_action_id, open_status_overflow_picker,
+    partition_status_bar_overflow,
+};
+pub use titlebar::{
+    TITLEBAR_BUTTON_WIDTH, TITLEBAR_ICON_SIZE, TitleBarCallback, TitleBarCallbacks, TitleBarConfig,
+    TitleBarSurfaceStyle, TitlebarControlStrategy, TitlebarDoubleClickStrategy,
+    TitlebarDragStrategy, WORKBENCH_TITLEBAR_HEIGHT, render_titlebar,
+    titlebar_control_strategy_for_target_os, titlebar_double_click_strategy_for_target_os,
+    titlebar_drag_strategy_for_target_os, titlebar_maximize_icon, titlebar_surface_style,
+};
+pub use update_panel::{
+    UpdateActionCallback, UpdatePanelAction, UpdatePanelState, UpdatePanelSurfaceStyle,
+    UpdatePanelView, update_panel_surface_style,
+};
+
+/// 每一帧从当前焦点窗格汇聚出的只读 Chrome 视图模型。
+#[derive(Clone, Debug, Default)]
+pub struct ChromeSnapshot {
+    pub focused_pane: Option<PaneId>,
+    pub focused_tab: Option<TabId>,
+    pub format_id: Option<FormatId>,
+    pub title: SharedString,
+    pub dirty: bool,
+    pub capabilities: DocumentCapabilities,
+    /// 当前焦点文档通过 `PaneItemHandle::available_modes` 声明的全部可用视图模式（供底部模式选择器动态渲染）。
+    pub available_modes: Vec<DocumentModeOption>,
+    /// 当前焦点文档通过 `PaneItemHandle::active_mode` 声明的强类型当前视图模式。
+    pub active_mode: Option<DocumentMode>,
+    pub status_bar: StatusBarContribution,
+    pub outline: OutlineContribution,
+    /// 当前焦点文档在窗口内同时打开的视图总数（>1 时仅显示在底部状态栏）。
+    pub shared_views_for_focused_document: usize,
+    pub pane_count: usize,
+    pub notice: Option<(NoticeLevel, SharedString)>,
+    /// 右下角视图模式选择器（`StatusPicker("view_mode")`）当前是否处于展开态；
+    /// 打开时状态栏模式按钮禁止挂载 hover tooltip，避免与浮层底边重叠。
+    pub mode_picker_open: bool,
+    /// 当前帧左侧工作区侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
+    pub effective_workspace_sidebar_open: Option<bool>,
+    /// 当前帧右侧文档大纲侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
+    pub effective_document_sidebar_open: Option<bool>,
+}
+
+/// 窗口级 Chrome 插槽，向 `Workbench` 注入标题栏、底部状态栏与右侧文档大纲侧栏。
+pub trait WorkbenchChromeSlot {
+    /// 渲染可选顶部窗口标题栏/工具栏。
+    fn render_titlebar(
+        &self,
+        _snapshot: &ChromeSnapshot,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    /// 渲染可选底部状态栏（共享文档状态唯一落位）。
+    fn render_status_bar(
+        &self,
+        _snapshot: &ChromeSnapshot,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    /// 渲染可选右侧文档大纲/检视器侧栏。
+    fn render_document_sidebar(
+        &self,
+        _snapshot: &ChromeSnapshot,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    /// 当插槽已挂载专用瞬态浮层视图（如 `CommandPaletteView` / `QuickOpenView`）时，
+    /// 由插槽接管该瞬态浮层的唯一渲染；返回 `Some` 时 `Workbench` 绝不再绘制回退 `OverlayStack` 面板。
+    fn render_transient_overlay(
+        &self,
+        _transient: &TransientOverlayState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
+    /// 返回当前文档侧栏宽度（供 `WorkspaceSession` 持久化）。
+    fn document_sidebar_width(&self) -> Option<f32> {
+        None
+    }
+
+    /// 调整右侧文档导航侧栏宽度（供左侧 6px 拖拽手柄调用）。
+    fn set_document_sidebar_width(&mut self, _width: f32) {}
+
+    /// 返回当前文档侧栏是否处于停靠打开状态。
+    fn document_sidebar_open(&self) -> Option<bool> {
+        None
+    }
+
+    /// 返回是否在窗格标签栏右侧显示可选的快捷工具按钮（默认关闭，仅保留 `+` 与拆分窗格）。
+    fn show_tab_bar_actions(&self, _cx: &App) -> bool {
+        false
+    }
+}
+
+/// 默认无 Chrome 空实现，供无头单测与最小工作台壳启动使用。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopChromeSlot;
+
+impl WorkbenchChromeSlot for NoopChromeSlot {}

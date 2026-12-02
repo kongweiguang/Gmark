@@ -6,6 +6,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::default_modes::FormatDefaultModes;
+use crate::media_and_theme::{
+    DEFAULT_MARKDOWN_STYLE_ID, MediaDisplayPreferences, ThemePreferences,
+};
+
 /// 缺失语言配置时使用的既有默认语言标识。
 pub const DEFAULT_LANGUAGE_ID: &str = "en-US";
 
@@ -105,7 +110,8 @@ impl ResourceInsertBehavior {
 pub type ImagePasteBehavior = ResourceInsertBehavior;
 
 /// 平台无关的主题明暗偏好。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ThemeAppearance {
     /// 深色主题。
     Dark,
@@ -140,7 +146,8 @@ impl ThemeAppearance {
 }
 
 /// 内建主题调色板。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ThemePalette {
     /// GMark 原生纸墨（Paper & Ink）调色板，兼顾长文护眼与清晰层级。
     #[default]
@@ -363,6 +370,10 @@ pub struct AppPreferences {
     pub theme_appearance: ThemeAppearance,
     /// 主题调色板偏好。
     pub theme_palette: ThemePalette,
+    /// 可选的开放主题包 ID；为空时回退到 `theme_palette`。
+    pub custom_theme_id: Option<String>,
+    /// 当前启用的 Markdown 样式包 ID（默认 `"default"`）。
+    pub markdown_style_id: String,
     /// 视觉无障碍覆盖偏好。
     pub visual_accessibility: VisualAccessibilityPreferences,
     /// 是否显示表格标题行。
@@ -371,6 +382,8 @@ pub struct AppPreferences {
     pub show_hidden_files: bool,
     /// 插入资源时的存储策略。
     pub image_paste_behavior: ImagePasteBehavior,
+    /// 媒体与附件默认展示偏好。
+    pub media_display: MediaDisplayPreferences,
     /// 自动保存策略。
     pub auto_save: AutoSavePreference,
     /// 是否开启拼写检查。
@@ -401,6 +414,8 @@ pub struct AppPreferences {
     pub status_bar: StatusBarPreferences,
     /// 文档加载偏好。
     pub document_loading: DocumentLoadingPreferences,
+    /// 各文档格式首次打开时的默认视图模式偏好。
+    pub default_view_modes: FormatDefaultModes,
 }
 
 /// Wave 2 adapter 可使用的简短领域别名。
@@ -414,10 +429,13 @@ impl Default for AppPreferences {
             default_language_id: DEFAULT_LANGUAGE_ID.into(),
             theme_appearance: ThemeAppearance::System,
             theme_palette: ThemePalette::Paper,
+            custom_theme_id: None,
+            markdown_style_id: DEFAULT_MARKDOWN_STYLE_ID.into(),
             visual_accessibility: VisualAccessibilityPreferences::default(),
             show_table_headers: true,
             show_hidden_files: false,
             image_paste_behavior: ImagePasteBehavior::None,
+            media_display: MediaDisplayPreferences::default(),
             auto_save: AutoSavePreference::Off,
             spell_check: true,
             auto_pair_brackets: true,
@@ -433,6 +451,7 @@ impl Default for AppPreferences {
             keybindings: ShortcutConfig::new(),
             status_bar: StatusBarPreferences::default(),
             document_loading: DocumentLoadingPreferences::default(),
+            default_view_modes: FormatDefaultModes::default(),
         }
     }
 }
@@ -442,5 +461,30 @@ impl AppPreferences {
     #[must_use]
     pub const fn resource_insert_behavior(&self) -> ResourceInsertBehavior {
         self.image_paste_behavior
+    }
+
+    /// 返回聚合的主题与样式偏好视图。
+    #[must_use]
+    pub fn theme_preferences(&self) -> ThemePreferences {
+        ThemePreferences {
+            appearance: self.theme_appearance,
+            palette: self.theme_palette,
+            custom_theme_id: self.custom_theme_id.clone(),
+            markdown_style_id: self.markdown_style_id.clone(),
+        }
+    }
+
+    /// 将聚合主题偏好写回 `AppPreferences` 的兼容平铺字段。
+    pub fn apply_theme_preferences(&mut self, theme: ThemePreferences) {
+        self.theme_appearance = theme.appearance;
+        self.theme_palette = theme.palette;
+        self.custom_theme_id = theme.custom_theme_id;
+        self.markdown_style_id = theme.markdown_style_id;
+    }
+
+    /// 返回当前生效的主题标识（优先 `custom_theme_id`，否则回退到 `theme_palette`）。
+    #[must_use]
+    pub fn effective_theme_id(&self) -> String {
+        self.theme_preferences().effective_theme_id()
     }
 }

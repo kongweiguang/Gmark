@@ -19,7 +19,7 @@ use std::{
 use gmark_update_core::{ApplyPhaseV1, ApplyProgressV1, UpdateCoreError, read_apply_progress_v1};
 use gpui::prelude::*;
 use gpui::{
-    App, Application, AsyncApp, Bounds, Context, Render, SharedString, TitlebarOptions, Window,
+    App, AsyncApp, Bounds, Context, Render, SharedString, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowOptions, div, px, size,
 };
 use uuid::Uuid;
@@ -238,7 +238,7 @@ fn format_progress_error(error: UpdateCoreError) -> String {
 /// Runs the UI process and returns a process exit code suitable for `main`.
 pub fn run(args: AgentArgs) -> i32 {
     let progress_path = args.progress_path;
-    let app = Application::new();
+    let app = gpui_platform::application();
     let exit_code = Arc::new(AtomicI32::new(0));
     let exit_code_for_app = exit_code.clone();
     app.run(move |cx: &mut App| {

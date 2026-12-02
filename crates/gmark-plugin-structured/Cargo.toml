@@ -1,0 +1,65 @@
+# @author kongweiguang
+
+[package]
+name = "gmark-plugin-structured"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = [
+    "code-highlight-core",
+    "code-highlight-official",
+    "code-highlight-config",
+    "code-highlight-extra",
+]
+code-highlight-core = [
+    "gmark-plugin-source/code-highlight-core",
+    "gmark-ui/code-highlight-core",
+]
+code-highlight-official = [
+    "code-highlight-core",
+    "gmark-plugin-source/code-highlight-official",
+    "gmark-ui/code-highlight-official",
+]
+code-highlight-config = [
+    "code-highlight-core",
+    "gmark-plugin-source/code-highlight-config",
+    "gmark-ui/code-highlight-config",
+]
+code-highlight-extra = [
+    "code-highlight-core",
+    "gmark-plugin-source/code-highlight-extra",
+    "gmark-ui/code-highlight-extra",
+]
+
+[dependencies]
+anyhow.workspace = true
+csv.workspace = true
+gmark-application = { path = "../gmark-application" }
+gmark-config = { path = "../gmark-config" }
+gmark-document-core = { path = "../gmark-document-core" }
+gmark-document-runtime = { path = "../gmark-document-runtime" }
+gmark-json-graph = { path = "../gmark-json-graph" }
+gmark-paged-document = { path = "../gmark-paged-document" }
+gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
+gmark-plugin-source = { path = "../gmark-plugin-source", default-features = false }
+gmark-ui = { path = "../gmark-ui", default-features = false }
+gpui = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+encoding_rs.workspace = true
+gmark-workbench = { path = "../gmark-workbench" }
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

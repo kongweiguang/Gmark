@@ -3,6 +3,8 @@
 //! 文档格式、打开策略、事务与视图的后端无关契约。
 
 mod errors;
+mod format;
+mod mode;
 mod policy;
 mod recovery;
 mod snapshot;
@@ -10,6 +12,11 @@ mod transaction;
 mod view;
 
 pub use errors::{OpenError, PersistenceError, ProjectionError};
+pub use format::{
+    DocumentCapabilities, FormatDescriptor, FormatId, FormatRegistry, FormatRegistryError,
+    StorageClass,
+};
+pub use mode::{DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentModeSet};
 pub use policy::{
     DEFAULT_LOADING_LIMITS, DocumentBackendKind, DocumentFormat, DocumentProfile, LoadingLimits,
     LoadingPolicy, OpenPlan, OpenPolicy, OpenPolicyResolver, OpenReason, TextEncoding,

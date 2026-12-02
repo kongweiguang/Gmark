@@ -1,0 +1,462 @@
+// @author kongweiguang
+use super::*;
+/// The render method builds the full element tree for a block:
+/// - Common wrapper: key_context, track_focus, action handlers, mouse events.
+/// - Kind-specific styling: headings get size/weight/border, list items get
+///   a flex row with marker + content, everything else renders as plain text.
+/// - The [`BlockTextElement`] handles text layout, selection, and cursor.
+impl Render for Block {
+    /// 渲染焦点与原生输入共用句柄；浮层使用缓存句柄，避免提交时重入读取其实体。
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let math_structure_focused =
+            !self.is_read_only() && self.math_structure_focus_handle.is_focused(window);
+        let math_source_focused =
+            !self.is_read_only() && self.math_source_focus_handle.is_focused(window);
+        let focused = !self.is_read_only()
+            && (self.text_input_focus_handle().is_focused(window)
+                || math_structure_focused
+                || math_source_focused);
+        let code_language_focused =
+            !self.is_read_only() && self.code_language_focus_handle.is_focused(window);
+        let window_active = window.is_window_active();
+        let selection_link_focused = self
+            .selection_toolbar_link_focus
+            .as_ref()
+            .is_some_and(|focus| focus.is_focused(window));
+        let contextual_editing_focused = focused || selection_link_focused;
+        if self.sync_math_edit_focus(focused, window, cx) {
+            // Cancellation emits Changed so the editor-level source projection
+            // is brought back to the exact pre-edit formula bytes.
+            cx.notify();
+        }
+        if !code_language_focused {
+            self.code_language_menu_open = false;
+        }
+        let input_active = window_active && (focused || code_language_focused);
+        if contextual_editing_focused {
+            self.refresh_slash_menu(cx);
+            self.refresh_selection_toolbar();
+        } else {
+            self.slash_menu = None;
+            self.slash_menu_dismissed_query = None;
+            self.selection_toolbar_dismissed_range = None;
+            self.selection_toolbar_overflow_open = false;
+            self.selection_toolbar_type_menu_open = false;
+            self.selection_toolbar_link_input = None;
+            self.selection_toolbar_link_focus = None;
+            self.selection_toolbar_link_range = None;
+            self.selection_toolbar_link_had_target = false;
+        }
+        if self.sync_image_focus_state(focused) {
+            cx.notify();
+        }
+
+        let showing_rendered_image = self.showing_rendered_image();
+        // Inline math stays in the projected view while focused (its `$...$`
+        // source shows as editable text), so links and other styling in the same
+        // block keep their attributes instead of collapsing to raw Markdown, the
+        // same way script spans already behave.
+        self.sync_inline_projection_for_focus(
+            contextual_editing_focused && !showing_rendered_image,
+        );
+
+        if input_active && self.cursor_blink_task.is_none() {
+            self.start_cursor_blink(cx);
+        } else if !input_active && self.cursor_blink_task.is_some() {
+            self.cursor_blink_task = None;
+        }
+        if !input_active {
+            self.reset_code_language_input_layout();
+        }
+
+        let block_id = ElementId::Name(format!("block-{}", self.record.id).into());
+        let is_placeholder =
+            self.display_text().is_empty() && self.marked_range.is_none() && focused;
+
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let strings = cx.global::<I18nManager>().strings_arc();
+        let c = &theme.colors;
+        let wb = &c.workbench;
+        let d = &theme.dimensions;
+        let ms = &theme.markdown_style;
+        let ms_typo = &ms.typography;
+        let ms_layout = &ms.layout;
+        let ms_blocks = &ms.blocks;
+        let grouped_surface = self.callout_anchor.is_some() || self.footnote_anchor.is_some();
+        let (depth_padding, content_inset) = block_content_insets(
+            rendered_content_inset(d),
+            ms_layout.nested_block_indent,
+            self.render_depth,
+            grouped_surface,
+        );
+
+        if self.is_table_cell() {
+            let cell_position = self.table_cell_position();
+            let is_header = cell_position
+                .map(|position| position.is_header())
+                .unwrap_or(false);
+            let is_striped_body_row = cell_position
+                .and_then(|position| position.body_row_index())
+                .is_some_and(|row| row % 2 == 1);
+            // The header row is only styled distinctly (shaded background, medium
+            // weight) when the show-table-headers preference is enabled.
+            let style_as_header =
+                is_header && crate::settings::MarkdownEditorSettings::show_table_headers(cx);
+            let header_weight = ms_typo.table_header_weight.to_font_weight();
+            let highlight = self.table_axis_highlight;
+            let base_bg = if style_as_header {
+                c.table_header_bg
+            } else if is_striped_body_row {
+                c.table_cell_bg.blend(c.table_header_bg.opacity(0.32))
+            } else {
+                c.table_cell_bg
+            };
+            let bg = match highlight {
+                TableAxisHighlight::None => base_bg,
+                TableAxisHighlight::Preview => c.table_axis_preview_bg,
+                TableAxisHighlight::Selected => c.table_axis_selected_bg,
+            };
+            let border_color = if focused {
+                wb.focus_ring
+            } else {
+                match highlight {
+                    TableAxisHighlight::None => c.table_border,
+                    TableAxisHighlight::Preview => c.table_axis_preview_bg,
+                    TableAxisHighlight::Selected => c.table_axis_selected_bg,
+                }
+            };
+            let cell_base = self
+                .render_shell(
+                    block_id,
+                    false,
+                    if showing_rendered_image {
+                        CursorStyle::PointingHand
+                    } else {
+                        CursorStyle::IBeam
+                    },
+                    (0.0, 0.0),
+                    d,
+                    cx,
+                )
+                .w_full()
+                .h_full()
+                .min_h(px(ms_blocks.table_cell_min_height))
+                .px(px(ms_blocks.table_cell_padding_x))
+                .py(px(ms_blocks.table_cell_padding_y))
+                .rounded(px(2.0))
+                .border(px(ms_blocks.table_border_width))
+                .border_color(border_color)
+                .bg(bg)
+                .text_size(px(ms_typo.text_size))
+                .text_color(c.text_default)
+                .line_height(rems(ms_typo.text_line_height));
+
+            let cell_base = if style_as_header {
+                cell_base.font_weight(header_weight)
+            } else {
+                cell_base
+            };
+
+            if showing_rendered_image && let Some(mut runtime) = self.image_runtime().cloned() {
+                let width_percent = self.current_image_width_percent();
+                let explicit_width = self.has_explicit_image_width();
+                runtime.width_percent = width_percent;
+                return cell_base
+                    .child(self.render_image_content(
+                        runtime,
+                        ImageBoxLayout {
+                            max_width: Length::Definite(relative(f32::from(width_percent) / 100.0)),
+                            explicit_width,
+                            max_height: px(ms_blocks.image_cell_max_height),
+                            placeholder_height: px(d.image_cell_placeholder_height),
+                            resize_basis_width: f32::from(
+                                window.viewport_size().width.max(px(1.0)),
+                            ),
+                            allow_resize: true,
+                        },
+                        BlockRenderEnv {
+                            theme: &theme,
+                            strings: &strings,
+                        },
+                        cx,
+                    ))
+                    .into_any_element();
+            }
+
+            if !focused
+                && let Some(inline_images) = self.render_table_cell_inline_images(
+                    &theme,
+                    &strings,
+                    if style_as_header {
+                        header_weight
+                    } else {
+                        FontWeight::NORMAL
+                    },
+                    cx,
+                )
+            {
+                return cell_base.child(inline_images).into_any_element();
+            }
+
+            return cell_base
+                .child(self.render_text_or_mixed_inline_visuals(
+                    &theme,
+                    focused,
+                    is_placeholder,
+                    None,
+                    InlineTextStyle {
+                        base_color: c.text_default,
+                        font_size: ms_typo.text_size,
+                        font_weight: if style_as_header {
+                            header_weight
+                        } else {
+                            FontWeight::NORMAL
+                        },
+                    },
+                    cx,
+                ))
+                .into_any_element();
+        }
+        // Frontmatter 在 Live/Preview 投影里虽沿用 RawMarkdown 的保真编辑能力，
+        // 但失焦时仍需走专用元数据视觉；Source/Split 左栏是单一 Paragraph，不受影响。
+        let rendered_frontmatter = self.record.is_yaml_frontmatter();
+        let rendered_comment = self.kind() == BlockKind::Comment;
+        if !focused && self.has_mixed_inline_visuals() {
+            self.last_layout = None;
+            self.last_bounds = None;
+        }
+
+        // Source-mode rendering: raw text with no formatting.
+        if self.is_source_raw_mode()
+            && (!rendered_frontmatter || focused)
+            && !rendered_comment
+            // Mermaid 的局部工作台始终由下方专用分支渲染；焦点不再隐式决定源码/预览。
+            && self.kind() != BlockKind::MermaidBlock
+            && (focused
+                || !matches!(
+                    self.kind(),
+                    BlockKind::HtmlBlock | BlockKind::MathBlock | BlockKind::MermaidBlock
+                ))
+        {
+            if window_active && focused && self.cursor_blink_task.is_none() {
+                self.start_cursor_blink(cx);
+            } else if (!window_active || !focused) && self.cursor_blink_task.is_some() {
+                self.cursor_blink_task = None;
+            }
+            let source_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx)
+                .unwrap_or_else(|| {
+                    ms_typo
+                        .code_font_family
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|family| !family.is_empty())
+                        .map(|family| SharedString::from(family.to_owned()))
+                        .unwrap_or_else(|| {
+                            gmark_ui::text::source_layout::source_monospace_font_family().into()
+                        })
+                });
+            let source_base = self
+                .render_shell(
+                    block_id.clone(),
+                    true,
+                    CursorStyle::IBeam,
+                    (d.block_padding_x, d.block_padding_x),
+                    d,
+                    cx,
+                )
+                .font_family(source_font)
+                .text_size(px(ms_typo.text_size))
+                .text_color(c.text_default)
+                .line_height(rems(ms_typo.text_line_height));
+
+            let source_base = if self.kind() == BlockKind::Comment {
+                source_base.bg(c.comment_bg).rounded_sm()
+            } else {
+                source_base
+            };
+
+            let text = BlockTextElement::new(cx.entity(), is_placeholder);
+            let source_editor = source_base.child(text);
+            if focused && self.kind() == BlockKind::MathBlock {
+                return self.render_math_visual_editor(&theme, window.viewport_size(), cx);
+            }
+            return source_editor.into_any_element();
+        }
+
+        let focused_base = self
+            .render_shell(
+                block_id.clone(),
+                false,
+                if showing_rendered_image {
+                    CursorStyle::PointingHand
+                } else {
+                    CursorStyle::IBeam
+                },
+                (depth_padding, content_inset),
+                d,
+                cx,
+            )
+            // 分组外壳已经承担纵向留白，内部行保持编辑命中面积但不再撑出大块空白。
+            .when(grouped_surface, |base| {
+                base.min_h(px(ms_typo.text_size * ms_typo.text_line_height + 2.0))
+                    .py(px(1.0))
+            });
+
+        if self.kind() == BlockKind::Paragraph
+            && crate::markdown::toc::is_toc_marker(self.display_text())
+            && !focused
+        {
+            let entries = self.toc_entries.clone();
+            let rows = entries.iter().enumerate().map(|(index, entry)| {
+                let target = entry.target;
+                div()
+                    .id(("toc-entry", index))
+                    .w_full()
+                    .pl(px(12.0 * f32::from(entry.level.saturating_sub(1))))
+                    .py(px(2.0))
+                    .cursor_pointer()
+                    .text_color(wb.accent)
+                    .hover(|this| this.bg(wb.control_hover))
+                    .child(entry.title.clone())
+                    .on_click(cx.listener(move |_block, _event, _window, cx| {
+                        cx.emit(BlockEvent::RequestJumpToTocHeading { target });
+                        cx.notify();
+                    }))
+            });
+            let toc_surface = div()
+                .debug_selector(|| "document-toc".to_owned())
+                .w_full()
+                .min_w(px(0.0))
+                .py(px(8.0))
+                .border_l(px(2.0))
+                .border_color(wb.accent)
+                .flex()
+                .flex_col()
+                .children(rows);
+            return focused_base.child(toc_surface).into_any_element();
+        }
+
+        let env = BlockRenderEnv {
+            theme: &theme,
+            strings: &strings,
+        };
+        if showing_rendered_image && self.kind() == BlockKind::Paragraph {
+            let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
+            let resize_basis_width = effective_image_width(self, viewport_width, d);
+            if let Some(mut runtime) = self.image_runtime().cloned() {
+                let width_percent = self.current_image_width_percent();
+                let explicit_width = self.has_explicit_image_width();
+                runtime.width_percent = width_percent;
+                // 相对父内容列定宽，工作区侧栏打开时也不会按整个窗口宽度溢出。
+                let max_width = Length::Definite(relative(f32::from(width_percent) / 100.0));
+                return focused_base
+                    .child(self.render_image_content(
+                        runtime,
+                        ImageBoxLayout {
+                            max_width,
+                            explicit_width,
+                            max_height: px(ms_blocks.image_root_max_height),
+                            placeholder_height: px(d.image_root_placeholder_height),
+                            resize_basis_width,
+                            allow_resize: true,
+                        },
+                        env,
+                        cx,
+                    ))
+                    .into_any_element();
+            }
+        }
+        // A card owns focus after a single click so it can expose selection,
+        // Enter/Space and double-click actions. Keep the card rendered while
+        // selected; the context-menu "编辑标题" action clears this flag to
+        // intentionally enter the normal Markdown editor for that block.
+        if self.record.resource.is_some()
+            && self.kind() == BlockKind::Paragraph
+            && (!focused || self.resource_selected)
+        {
+            return focused_base
+                .child(self.render_resource_content(&theme, cx))
+                .into_any_element();
+        }
+        let content = self.render_block_kind_content(
+            focused_base,
+            view_content::BlockKindRenderArgs {
+                focused,
+                is_placeholder,
+                showing_rendered_image,
+                block_id: &block_id,
+                padding_x: (depth_padding, content_inset),
+                rendered_frontmatter,
+            },
+            env,
+            window,
+            cx,
+        );
+        let content = if focused && self.math_edit_inline_range.is_some() {
+            self.render_active_inline_math_editor(content, &theme, window.viewport_size(), cx)
+        } else {
+            content
+        };
+        let content =
+            wrap_with_quote_guides(content, visible_quote_guides(self), grouped_surface, &theme);
+        let viewport = window.viewport_size();
+        let selection_toolbar = contextual_editing_focused
+            .then(|| self.render_selection_toolbar(&theme, viewport, cx))
+            .flatten();
+        let slash_menu = focused
+            .then(|| self.render_slash_menu(&theme, &strings, viewport, cx))
+            .flatten();
+        let block_group: SharedString = format!("block-context-{}", self.record.id).into();
+        let block_gutter =
+            self.render_block_gutter(focused, block_group.clone(), &theme, &strings, cx);
+        let drop_target = cx.entity().downgrade();
+        let drop_border = wb.accent;
+        let drop_placement = self.block_drop_placement;
+        if selection_toolbar.is_some() || slash_menu.is_some() || block_gutter.is_some() {
+            div()
+                .group(block_group)
+                .relative()
+                .w_full()
+                .drag_over::<BlockDragPayload>(move |style, _payload, _window, _cx| {
+                    match drop_placement {
+                        BlockDropPlacement::Before => style.border_t(px(2.0)),
+                        BlockDropPlacement::After => style.border_b(px(2.0)),
+                    }
+                    .border_color(drop_border)
+                })
+                .on_mouse_move(cx.listener(|block, event: &MouseMoveEvent, _window, cx| {
+                    if !event.dragging() {
+                        return;
+                    }
+                    let Some(bounds) = block.last_bounds else {
+                        return;
+                    };
+                    let placement = if event.position.y < bounds.center().y {
+                        BlockDropPlacement::Before
+                    } else {
+                        BlockDropPlacement::After
+                    };
+                    if block.block_drop_placement != placement {
+                        block.block_drop_placement = placement;
+                        cx.notify();
+                    }
+                }))
+                .on_drop(move |payload: &BlockDragPayload, _window, cx| {
+                    let source = payload.source;
+                    let _ = drop_target.update(cx, |block, cx| {
+                        cx.emit(BlockEvent::RequestMoveBlock {
+                            source,
+                            placement: block.block_drop_placement,
+                        });
+                    });
+                })
+                .child(content)
+                .children(block_gutter)
+                .children(selection_toolbar)
+                .children(slash_menu)
+                .into_any_element()
+        } else {
+            content
+        }
+    }
+}

@@ -1,13 +1,18 @@
 // @author kongweiguang
 
-//! Standard-Markdown resource-card recognition and side-effect-free URL classification.
+//! Standard-Markdown resource-link parsing, silent legacy compatibility, and side-effect-free URL classification.
 
 use std::path::{Path, PathBuf};
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use url::Url;
 
-/// Link-title marker used by Gmark resource cards.
+use crate::standard_media::{
+    StandardMediaKind, classify_standard_link_kind, infer_media_kind,
+    parse_standalone_inline_element,
+};
+
+/// Legacy link-title marker retained strictly for silent backward-compatible reading of
+/// historical GMark documents. Write paths must never emit this marker.
 pub const RESOURCE_MARKER: &str = "gmark:resource";
 
 /// The visual resource-card kind after automatic classification.
@@ -15,12 +20,12 @@ pub const RESOURCE_MARKER: &str = "gmark:resource";
 pub enum ResourceKind {
     /// Generic file or unsupported media.
     File,
-    /// Video media recognized from its extension or explicit type.
+    /// Video media recognized from its extension or explicit legacy type.
     Video,
 }
 
 impl ResourceKind {
-    /// Returns the canonical title parameter value.
+    /// Returns the canonical legacy title parameter value.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::File => "file",
@@ -63,16 +68,16 @@ pub enum ResourceStatus {
     OpenFailed,
 }
 
-/// Pure, serializable resource-card description.
+/// Pure, serializable resource-link description.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceRecord {
     /// Visible label without Markdown delimiters.
     pub label: String,
     /// Original link destination as authored.
     pub destination: String,
-    /// Effective card kind after explicit override or extension inference.
+    /// Effective card kind after explicit legacy override or extension inference.
     pub kind: ResourceKind,
-    /// Explicit `type=file|video`; `None` uses automatic classification.
+    /// Explicit legacy `type=file|video`; `None` uses automatic classification.
     pub explicit_kind: Option<ResourceKind>,
     /// Lexically classified destination.
     pub location: ResourceLocation,
@@ -81,7 +86,8 @@ pub struct ResourceRecord {
 }
 
 impl ResourceRecord {
-    /// Parses one standalone inline resource link.
+    /// Parses one standalone inline resource link, accepting both standard CommonMark
+    /// media/local-file links and legacy `"gmark:resource*"` links silently.
     pub fn parse(markdown: &str, base_dir: Option<&Path>) -> Option<Self> {
         let parsed = parse_resource_parts(markdown)?;
         let mut record = Self::from_parts(
@@ -94,7 +100,7 @@ impl ResourceRecord {
         Some(record)
     }
 
-    /// Creates a new resource card from already separated values.
+    /// Creates a new resource record from already separated values.
     pub fn from_parts(
         label: String,
         destination: String,
@@ -103,11 +109,7 @@ impl ResourceRecord {
     ) -> Self {
         let location = classify_location(&destination, base_dir);
         let kind = explicit_kind.unwrap_or_else(|| infer_kind(&destination, &location));
-        let label = if label.trim().is_empty() {
-            fallback_label(&destination, &location)
-        } else {
-            label
-        };
+        let label = resolve_label(label, &destination, &location);
         Self {
             label,
             destination,
@@ -118,7 +120,7 @@ impl ResourceRecord {
         }
     }
 
-    /// Returns parsed source when available, otherwise canonical Markdown.
+    /// Returns parsed source when available, otherwise canonical standard Markdown.
     pub fn source_or_canonical_markdown(&self) -> String {
         self.source_markdown
             .clone()
@@ -137,14 +139,13 @@ impl ResourceRecord {
         record
     }
 
-    /// Returns canonical Gmark Markdown for a newly created or edited card.
+    /// Returns clean standard CommonMark link syntax without any proprietary GMark title marker.
+    ///
+    /// Historical `"gmark:resource*"` markers are never emitted here so newly inserted or
+    /// edited links remain 100% portable across CommonMark/GFM tools.
     pub fn to_markdown(&self) -> String {
-        let marker = match self.explicit_kind {
-            Some(kind) => format!("{RESOURCE_MARKER};type={}", kind.as_str()),
-            None => RESOURCE_MARKER.to_owned(),
-        };
         format!(
-            "[{}]({} \"{marker}\")",
+            "[{}]({})",
             escape_label(&self.label),
             escape_destination(&self.destination)
         )
@@ -165,17 +166,11 @@ impl ResourceRecord {
 
     /// Returns whether URL policy should block opening this target by default.
     pub fn is_unsafe_url(&self) -> bool {
-        match &self.location {
-            ResourceLocation::Local(_) => false,
-            ResourceLocation::Url(url) => matches!(
-                url.scheme().to_ascii_lowercase().as_str(),
-                "javascript" | "data" | "blob"
-            ),
-        }
+        is_unsafe_location(&self.location)
     }
 }
 
-/// Parsed components of one standalone Gmark resource link.
+/// Parsed components of one standalone resource link.
 ///
 /// This stays separate from [`ResourceRecord`] so syntax validation does not
 /// need to choose a filesystem base directory.
@@ -186,78 +181,52 @@ pub struct ParsedResource {
     explicit_kind: Option<ResourceKind>,
 }
 
+impl ParsedResource {
+    /// Returns the decoded visible link label.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Returns the link destination as authored.
+    pub fn destination(&self) -> &str {
+        &self.destination
+    }
+
+    /// Returns any explicit legacy type override (`file` or `video`).
+    pub const fn explicit_kind(&self) -> Option<ResourceKind> {
+        self.explicit_kind
+    }
+}
+
 /// Parses one standalone resource link without performing filesystem I/O.
+///
+/// Accepts both legacy `[label](dest "gmark:resource...")` links (silently stripping the
+/// proprietary title marker) and standard CommonMark media/local-file links such as
+/// `[clip](video.mp4)`, `[track](audio.mp3)`, and `[spec](./doc.pdf)`. Image syntax
+/// (`![alt](img.png)`) returns `None`; use [`crate::parse_standard_media_link`] for images.
 pub fn parse_resource_parts(markdown: &str) -> Option<ParsedResource> {
-    if markdown.contains('\n') || markdown.contains('\r') {
+    let raw = parse_standalone_inline_element(markdown)?;
+    if raw.is_image {
         return None;
     }
-    let mut link: Option<(String, String, LinkType)> = None;
-    let mut link_depth = 0usize;
-    let mut label = String::new();
-    let mut outside_text = String::new();
-    let mut saw_paragraph = false;
-    let mut saw_link_end = false;
-
-    for event in Parser::new_ext(markdown, Options::all()) {
-        match event {
-            Event::Start(Tag::Paragraph) => {
-                if saw_paragraph || link_depth != 0 {
-                    return None;
-                }
-                saw_paragraph = true;
-            }
-            Event::End(TagEnd::Paragraph) => {}
-            Event::Start(Tag::Link {
-                link_type,
-                dest_url,
-                title,
-                ..
-            }) => {
-                if link.is_some() || link_depth != 0 || link_type != LinkType::Inline {
-                    return None;
-                }
-                link = Some((dest_url.into_string(), title.into_string(), link_type));
-                link_depth = 1;
-            }
-            Event::End(TagEnd::Link) => {
-                if link_depth == 0 {
-                    return None;
-                }
-                link_depth -= 1;
-                saw_link_end = true;
-            }
-            Event::Start(_) if link_depth > 0 => link_depth += 1,
-            Event::End(_) if link_depth > 0 => link_depth = link_depth.saturating_sub(1),
-            Event::Text(text) | Event::Code(text) if link_depth > 0 => label.push_str(&text),
-            Event::Text(text) | Event::Code(text) => outside_text.push_str(&text),
-            Event::SoftBreak | Event::HardBreak => {
-                if link_depth > 0 {
-                    label.push(' ');
-                } else {
-                    outside_text.push(' ');
-                }
-            }
-            Event::Html(_) | Event::InlineHtml(_) | Event::FootnoteReference(_) => return None,
-            _ if link_depth > 0 => {}
-            _ => return None,
-        }
+    if let Some(explicit_kind) = parse_legacy_resource_title(&raw.title) {
+        return Some(ParsedResource {
+            label: raw.label,
+            destination: raw.destination,
+            explicit_kind,
+        });
     }
-
-    if !saw_paragraph || link_depth != 0 || !saw_link_end || !outside_text.trim().is_empty() {
-        return None;
-    }
-    let (destination, title, link_type) = link?;
-    if link_type != LinkType::Inline {
-        return None;
-    }
+    let location = classify_location(&raw.destination, None);
+    classify_standard_link_kind(&raw.destination, &location)?;
     Some(ParsedResource {
-        label,
-        destination,
-        explicit_kind: parse_resource_title(&title)?,
+        label: raw.label,
+        destination: raw.destination,
+        explicit_kind: None,
     })
 }
 
-fn parse_resource_title(title: &str) -> Option<Option<ResourceKind>> {
+/// Parses legacy `"gmark:resource"` or `"gmark:resource;type=file|video|auto"` titles.
+pub(crate) fn parse_legacy_resource_title(title: &str) -> Option<Option<ResourceKind>> {
     let mut parts = title.split(';').map(str::trim);
     if parts.next()? != RESOURCE_MARKER || title.trim().is_empty() {
         return None;
@@ -279,27 +248,77 @@ fn parse_resource_title(title: &str) -> Option<Option<ResourceKind>> {
     Some(explicit.flatten())
 }
 
-fn classify_location(destination: &str, base_dir: Option<&Path>) -> ResourceLocation {
-    if is_windows_drive_path(destination) || !has_url_scheme(destination) {
-        let path = Path::new(destination);
-        let path = if path.is_absolute() {
-            path.to_path_buf()
-        } else if let Some(base_dir) = base_dir {
-            base_dir.join(path)
-        } else {
-            path.to_path_buf()
-        };
-        return ResourceLocation::Local(path);
+fn infer_kind(destination: &str, location: &ResourceLocation) -> ResourceKind {
+    match infer_media_kind(destination, location) {
+        Some(StandardMediaKind::Video) => ResourceKind::Video,
+        _ => ResourceKind::File,
     }
-    if let Ok(url) = Url::parse(destination) {
-        if url.scheme().eq_ignore_ascii_case("file")
-            && let Ok(path) = url.to_file_path()
-        {
-            return ResourceLocation::Local(path);
+}
+
+/// Classifies a Markdown link destination lexically without performing filesystem or network I/O.
+///
+/// ASCII whitespace and control characters are stripped before scheme detection so smuggled
+/// schemes like `< javascript:alert(1)>` or `<java&#x09;script:alert(1)>` are classified as
+/// URLs rather than falling back to `ResourceLocation::Local`.
+pub(crate) fn classify_location(destination: &str, base_dir: Option<&Path>) -> ResourceLocation {
+    let trimmed = destination.trim();
+    if is_windows_drive_path(trimmed) {
+        return ResourceLocation::Local(PathBuf::from(trimmed));
+    }
+    let normalized = normalize_scheme_probe(destination);
+    if has_url_scheme(&normalized) {
+        if let Ok(url) = Url::parse(trimmed).or_else(|_| Url::parse(&normalized)) {
+            if url.scheme().eq_ignore_ascii_case("file")
+                && let Ok(path) = url.to_file_path()
+            {
+                return ResourceLocation::Local(path);
+            }
+            return ResourceLocation::Url(url);
         }
-        return ResourceLocation::Url(url);
+        if let Some((scheme, _)) = normalized.split_once(':')
+            && let Ok(url) = Url::parse(&format!("{scheme}:invalid"))
+        {
+            return ResourceLocation::Url(url);
+        }
     }
-    ResourceLocation::Local(PathBuf::from(destination))
+    let path = Path::new(destination);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(base_dir) = base_dir {
+        base_dir.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    ResourceLocation::Local(path)
+}
+
+fn normalize_scheme_probe(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace() && !character.is_control())
+        .collect()
+}
+
+pub(crate) fn is_unsafe_location(location: &ResourceLocation) -> bool {
+    match location {
+        ResourceLocation::Local(_) => false,
+        ResourceLocation::Url(url) => matches!(
+            url.scheme().to_ascii_lowercase().as_str(),
+            "javascript" | "data" | "blob"
+        ),
+    }
+}
+
+pub(crate) fn resolve_label(
+    label: String,
+    destination: &str,
+    location: &ResourceLocation,
+) -> String {
+    if label.trim().is_empty() {
+        fallback_label(destination, location)
+    } else {
+        label
+    }
 }
 
 fn fallback_label(destination: &str, location: &ResourceLocation) -> String {
@@ -319,56 +338,14 @@ fn fallback_label(destination: &str, location: &ResourceLocation) -> String {
         .unwrap_or_else(|| "resource".to_owned())
 }
 
-fn has_url_scheme(value: &str) -> bool {
-    let Some((scheme, _)) = value.split_once(':') else {
-        return false;
-    };
-    !scheme.is_empty()
-        && scheme.bytes().enumerate().all(|(index, byte)| {
-            byte.is_ascii_alphabetic()
-                || (index > 0 && byte.is_ascii_digit())
-                || matches!(byte, b'+' | b'-' | b'.')
-        })
-}
-
-fn infer_kind(destination: &str, location: &ResourceLocation) -> ResourceKind {
-    let path = match location {
-        ResourceLocation::Local(path) => path.as_path(),
-        ResourceLocation::Url(url) => Path::new(url.path()),
-    };
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .or_else(|| {
-            destination
-                .rsplit_once('.')
-                .map(|(_, extension)| extension.split(['?', '#']).next().unwrap_or(extension))
-        })
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if matches!(
-        extension.as_str(),
-        "avi" | "m4v" | "mkv" | "mov" | "mp4" | "mpeg" | "mpg" | "ogv" | "webm" | "wmv"
-    ) {
-        ResourceKind::Video
-    } else {
-        ResourceKind::File
-    }
-}
-
-fn is_windows_drive_path(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-}
-
-fn escape_label(value: &str) -> String {
+pub(crate) fn escape_label(value: &str) -> String {
     value
         .replace('\\', "\\\\")
         .replace('[', "\\[")
         .replace(']', "\\]")
 }
 
-fn escape_destination(value: &str) -> String {
+pub(crate) fn escape_destination(value: &str) -> String {
     if value
         .chars()
         .any(|character| character.is_whitespace() || matches!(character, '(' | ')' | '"'))
@@ -388,4 +365,21 @@ fn escape_destination(value: &str) -> String {
             .replace('<', "\\<")
             .replace('>', "\\>")
     }
+}
+
+fn has_url_scheme(value: &str) -> bool {
+    let Some((scheme, _)) = value.split_once(':') else {
+        return false;
+    };
+    !scheme.is_empty()
+        && scheme.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphabetic()
+                || (index > 0 && byte.is_ascii_digit())
+                || matches!(byte, b'+' | b'-' | b'.')
+        })
+}
+
+fn is_windows_drive_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }

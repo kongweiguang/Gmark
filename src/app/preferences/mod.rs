@@ -1,105 +1,32 @@
 // @author kongweiguang
 
-//! Persistent app preferences and the preferences window.
+//! Persistent app preferences, live runtime synchronization, settings tab wiring,
+//! and hot-reload watching for user theme/style packs.
+//!
+//! Pure editor settings state and normalizers are delegated to
+//! `gmark_application::settings` so lower layers never depend back on the root crate.
 
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::components::{
-    Block, BlockEvent, BlockRecord, ShortcutCategory, ShortcutCommand, ShortcutDefinition,
-    install_keybindings, normalize_shortcut_config, normalize_shortcut_keys,
-    resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions, switch::Switch,
+use crate::i18n::{I18nManager, language_id_for_locale_preferences};
+use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
+use gmark_application::settings::EditorSettingsState;
+use gmark_ui::{
+    actions::{install_keybindings, normalize_shortcut_config},
+    visual_preferences::VisualPreferencesManager,
 };
-use crate::i18n::{I18nManager, LanguageCatalogEntry, language_id_for_locale_preferences};
-use crate::theme::{Theme, ThemeAppearance, ThemeManager, ThemePalette};
-use crate::window_chrome::{custom_titlebar_height, gmark_window_options, render_custom_titlebar};
 
+#[cfg(test)]
 pub(crate) use gmark_config::{
-    AppPreferences, AutoSavePreference, DocumentLoadingPreferences, ImagePasteBehavior,
-    ResourceInsertBehavior, StartupOpenPreference, StatusBarButton, StatusBarPreferences,
-    VisualAccessibilityPreferences,
+    DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior, StatusBarPreferences,
 };
+pub(crate) use gmark_config::{AppPreferences, AutoSavePreference, StartupOpenPreference};
 
-const DEFAULT_LANGUAGE_ID: &str = gmark_config::DEFAULT_LANGUAGE_ID;
-#[cfg(test)]
-const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
-#[cfg(test)]
-const DEFAULT_EDITOR_LINE_HEIGHT_PERCENT: u16 = 160;
-const MIN_EDITOR_FONT_SIZE: u8 = 12;
-const MAX_EDITOR_FONT_SIZE: u8 = 24;
-const MIN_EDITOR_LINE_HEIGHT_PERCENT: u16 = 120;
-const MAX_EDITOR_LINE_HEIGHT_PERCENT: u16 = 200;
-const EDITOR_LINE_HEIGHT_STEP: u16 = 5;
-#[cfg(test)]
-const DEFAULT_EDITOR_CONTENT_WIDTH: u16 = 1200;
-const MIN_EDITOR_CONTENT_WIDTH: u16 = 680;
-const MAX_EDITOR_CONTENT_WIDTH: u16 = 1600;
-const EDITOR_CONTENT_WIDTH_STEP: u16 = 40;
-const MAX_EDITOR_FONT_FAMILY_CHARS: usize = 80;
-
-fn normalize_editor_line_height_percent(value: u16) -> u16 {
-    let clamped = value.clamp(
-        MIN_EDITOR_LINE_HEIGHT_PERCENT,
-        MAX_EDITOR_LINE_HEIGHT_PERCENT,
-    );
-    ((clamped + EDITOR_LINE_HEIGHT_STEP / 2) / EDITOR_LINE_HEIGHT_STEP * EDITOR_LINE_HEIGHT_STEP)
-        .clamp(
-            MIN_EDITOR_LINE_HEIGHT_PERCENT,
-            MAX_EDITOR_LINE_HEIGHT_PERCENT,
-        )
-}
-
-fn normalize_editor_content_width(value: u16) -> u16 {
-    let clamped = value.clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH);
-    ((clamped + EDITOR_CONTENT_WIDTH_STEP / 2) / EDITOR_CONTENT_WIDTH_STEP
-        * EDITOR_CONTENT_WIDTH_STEP)
-        .clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH)
-}
-
-fn normalize_editor_font_family(value: &str) -> String {
-    value
-        .trim()
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(MAX_EDITOR_FONT_FAMILY_CHARS)
-        .collect()
-}
-const PREFERENCES_NAV_WIDTH: f32 = 200.0;
-const PREFERENCES_FORM_WIDTH: f32 = 560.0;
-const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
-const CHECK_ICON: &str = "icon/ui/check.svg";
-const SEARCH_ICON: &str = "icon/ui/search.svg";
-const CLOSE_ICON: &str = "icon/ui/close.svg";
-const MINUS_ICON: &str = "icon/ui/minus.svg";
-const PLUS_ICON: &str = "icon/ui/plus.svg";
-
-/// Status Bar Settings
-#[derive(Clone)]
-struct StatusBarSettings {
-    status_bar_enabled: bool,
-    status_bar_show_word_count: bool,
-    status_bar_show_cursor_position: bool,
-    status_bar_show_sidebar_toggle: bool,
-    status_bar_show_mode_switch: bool,
-    custom_buttons: Vec<StatusBarButton>,
-}
-
-/// Runtime-accessible editor settings mirrored from [`AppPreferences`] so the
-/// render path can read them without touching disk. Toggling persists the new
-/// value back to the preferences file.
+/// Runtime-accessible editor settings mirrored from [`AppPreferences`] via
+/// `gmark_application::EditorSettingsState` so the render path never touches disk.
 #[derive(Clone)]
 pub struct EditorSettings {
-    show_table_headers: bool,
-    show_hidden_files: bool,
-    auto_save: AutoSavePreference,
-    spell_check: bool,
-    auto_pair_brackets: bool,
-    auto_pair_markdown: bool,
-    code_folding: bool,
-    format_on_save: bool,
-    editor_font_family: String,
-    show_tab_bar_actions: bool,
-    status_bar_settings: StatusBarSettings,
+    state: EditorSettingsState,
 }
 
 impl Global for EditorSettings {}
@@ -107,24 +34,7 @@ impl Global for EditorSettings {}
 impl EditorSettings {
     fn from_preferences(preferences: &AppPreferences) -> Self {
         Self {
-            show_table_headers: preferences.show_table_headers,
-            show_hidden_files: preferences.show_hidden_files,
-            auto_save: preferences.auto_save,
-            spell_check: preferences.spell_check,
-            auto_pair_brackets: preferences.auto_pair_brackets,
-            auto_pair_markdown: preferences.auto_pair_markdown,
-            code_folding: preferences.code_folding,
-            format_on_save: preferences.format_on_save,
-            editor_font_family: normalize_editor_font_family(&preferences.editor_font_family),
-            show_tab_bar_actions: preferences.show_tab_bar_actions,
-            status_bar_settings: StatusBarSettings {
-                status_bar_enabled: preferences.status_bar.enabled,
-                status_bar_show_word_count: preferences.status_bar.show_word_count,
-                status_bar_show_cursor_position: preferences.status_bar.show_cursor_position,
-                status_bar_show_sidebar_toggle: preferences.status_bar.show_sidebar_toggle,
-                status_bar_show_mode_switch: preferences.status_bar.show_mode_switch,
-                custom_buttons: preferences.status_bar.custom_buttons.clone(),
-            },
+            state: EditorSettingsState::from_preferences(preferences),
         }
     }
 
@@ -147,159 +57,194 @@ impl EditorSettings {
 
     /// 从已加载的权威偏好一次性初始化运行态与排版参数，避免重复读取磁盘配置并防止漏字段。
     pub fn init_from_preferences(cx: &mut App, preferences: &AppPreferences) {
-        cx.set_global(Self::from_preferences(preferences));
+        let settings = Self::from_preferences(preferences);
+        gmark_plugin_markdown::MarkdownEditorSettings::set_with_image_paste_behavior(
+            settings.state.clone(),
+            preferences.image_paste_behavior,
+            cx,
+        );
+        gmark_plugin_source::SourceEditorSettings::set(settings.state.clone(), cx);
+        gmark_workbench::GlobalEditorSettings::set(settings.state.clone(), cx);
+        if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
+            composition
+                .open_router()
+                .set_default_view_modes(settings.state.default_view_modes.clone());
+        }
+        cx.set_global(settings);
         if cx.try_global::<ThemeManager>().is_some() {
             cx.update_global::<ThemeManager, _>(|theme_manager, _cx| {
+                if let Some(custom_id) = preferences.custom_theme_id.as_deref() {
+                    let _ = theme_manager.set_theme_by_id(custom_id, preferences.theme_appearance);
+                }
+                if theme_manager.current_markdown_style_id() != preferences.markdown_style_id {
+                    let _ = theme_manager.set_markdown_style_by_id(&preferences.markdown_style_id);
+                }
                 theme_manager.set_editor_typography(
                     preferences.editor_font_size,
                     preferences.editor_line_height_percent,
                 );
                 theme_manager.set_editor_content_width(preferences.editor_content_width);
             });
+            sync_current_gpui_kit_theme(cx);
         }
     }
 
-    /// Whether table top rows are styled as headers. Defaults to `true` when
-    /// the global has not been installed (e.g. in unit tests).
-    pub fn show_table_headers(cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .map(|settings| settings.show_table_headers)
-            .unwrap_or(true)
+    /// 用最新保存的偏好全量刷新运行态与各插件共享的全局设置镜像。
+    pub(crate) fn sync_from_preferences(cx: &mut App, preferences: &AppPreferences) {
+        let next_state = EditorSettingsState::from_preferences(preferences);
+        if cx.try_global::<Self>().is_some() {
+            cx.update_global::<Self, _>(|settings, _cx| {
+                settings.state = next_state.clone();
+            });
+        } else {
+            cx.set_global(Self {
+                state: next_state.clone(),
+            });
+        }
+        gmark_plugin_markdown::MarkdownEditorSettings::set(next_state.clone(), cx);
+        gmark_plugin_markdown::MarkdownEditorSettings::set_image_paste_behavior(
+            preferences.image_paste_behavior,
+            cx,
+        );
+        gmark_plugin_source::SourceEditorSettings::set(next_state.clone(), cx);
+        gmark_workbench::GlobalEditorSettings::set(next_state.clone(), cx);
+        if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
+            composition
+                .open_router()
+                .set_default_view_modes(next_state.default_view_modes);
+        }
     }
 
-    /// 工作区是否加载隐藏文件和隐藏目录；未初始化全局设置时默认返回 `false`。
+    /// 返回运行态是否在工作区文件树展示隐藏文件。
+    #[must_use]
     pub(crate) fn show_hidden_files(cx: &App) -> bool {
         cx.try_global::<Self>()
-            .is_some_and(|settings| settings.show_hidden_files)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_show_hidden_files_for_test(cx: &mut App, show: bool) {
-        if cx.try_global::<Self>().is_some() {
-            cx.update_global::<Self, _>(|settings, _cx| {
-                settings.show_hidden_files = show;
-            });
-        } else {
-            let mut settings = Self::from_preferences(&AppPreferences::default());
-            settings.show_hidden_files = show;
-            cx.set_global(settings);
-        }
-    }
-
-    pub fn set_show_table_headers(cx: &mut App, show_table_headers: bool) {
-        // 原地更新已有全局状态，避免新增运行态设置项时在重建路径中被静默重置为默认值。
-        if cx.try_global::<Self>().is_some() {
-            cx.update_global::<Self, _>(|settings, _cx| {
-                settings.show_table_headers = show_table_headers;
-            });
-        } else {
-            let mut settings = Self::from_preferences(&AppPreferences::default());
-            settings.show_table_headers = show_table_headers;
-            cx.set_global(settings);
-        }
-        match read_app_preferences() {
-            Ok(mut preferences) => {
-                preferences.show_table_headers = show_table_headers;
-                if let Err(err) = save_app_preferences(&preferences) {
-                    eprintln!("failed to save table header preference: {err}");
-                }
-            }
-            Err(err) => eprintln!("failed to read table header preference: {err}"),
-        }
-    }
-
-    pub fn status_bar_preferences(cx: &App) -> StatusBarPreferences {
-        cx.try_global::<Self>()
-            .map(|s| StatusBarPreferences {
-                enabled: s.status_bar_settings.status_bar_enabled,
-                show_word_count: s.status_bar_settings.status_bar_show_word_count,
-                show_cursor_position: s.status_bar_settings.status_bar_show_cursor_position,
-                show_sidebar_toggle: s.status_bar_settings.status_bar_show_sidebar_toggle,
-                show_mode_switch: s.status_bar_settings.status_bar_show_mode_switch,
-                custom_buttons: s.status_bar_settings.custom_buttons.clone(),
-            })
-            .unwrap_or_default()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_status_bar_preferences_for_test(
-        cx: &mut App,
-        preferences: StatusBarPreferences,
-    ) {
-        cx.update_global::<Self, _>(|settings, _cx| {
-            settings.status_bar_settings = StatusBarSettings {
-                status_bar_enabled: preferences.enabled,
-                status_bar_show_word_count: preferences.show_word_count,
-                status_bar_show_cursor_position: preferences.show_cursor_position,
-                status_bar_show_sidebar_toggle: preferences.show_sidebar_toggle,
-                status_bar_show_mode_switch: preferences.show_mode_switch,
-                custom_buttons: preferences.custom_buttons,
-            };
-        });
-    }
-
-    pub(crate) fn auto_save(cx: &App) -> AutoSavePreference {
-        cx.try_global::<Self>()
-            .map(|settings| settings.auto_save)
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn spell_check(cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .map(|settings| settings.spell_check)
+            .map(|settings| settings.state.show_hidden_files)
             .unwrap_or(false)
     }
 
-    pub(crate) fn auto_pair_brackets(cx: &App) -> bool {
+    /// 返回运行态自动保存偏好设置。
+    #[must_use]
+    pub(crate) fn auto_save(cx: &App) -> AutoSavePreference {
         cx.try_global::<Self>()
-            .map(|settings| settings.auto_pair_brackets)
-            .unwrap_or(true)
+            .map(|settings| settings.state.auto_save)
+            .unwrap_or(AutoSavePreference::Off)
     }
 
-    pub(crate) fn auto_pair_markdown(cx: &App) -> bool {
+    /// 返回运行态状态栏显隐与分段设置快照。
+    #[must_use]
+    pub(crate) fn status_bar_settings(
+        cx: &App,
+    ) -> gmark_application::settings::StatusBarSettingsState {
         cx.try_global::<Self>()
-            .map(|settings| settings.auto_pair_markdown)
-            .unwrap_or(true)
-    }
-
-    pub(crate) fn code_folding(cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .map(|settings| settings.code_folding)
-            .unwrap_or(true)
-    }
-
-    pub(crate) fn format_on_save(cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .is_some_and(|settings| settings.format_on_save)
-    }
-
-    pub(crate) fn editor_font_family(cx: &App) -> String {
-        cx.try_global::<Self>()
-            .map(|settings| settings.editor_font_family.clone())
+            .map(|settings| settings.state.status_bar.clone())
             .unwrap_or_default()
     }
 
+    /// 返回是否在标签栏右侧展示额外快捷动作按钮（默认 `false`）。
+    #[must_use]
     pub(crate) fn show_tab_bar_actions(cx: &App) -> bool {
         cx.try_global::<Self>()
-            .is_some_and(|settings| settings.show_tab_bar_actions)
+            .map(|settings| settings.state.show_tab_bar_actions)
+            .unwrap_or(false)
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_show_tab_bar_actions_for_test(cx: &mut App, show: bool) {
-        cx.update_global::<Self, _>(|settings, _cx| {
-            settings.show_tab_bar_actions = show;
-        });
+    /// 返回运行态媒体与附件展示偏好快照，供 HTML 导出与渲染共享。
+    #[must_use]
+    pub(crate) fn media_display(cx: &App) -> gmark_config::MediaDisplayPreferences {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.media_display)
+            .unwrap_or_default()
+    }
+
+    /// 返回运行态各文档格式默认打开模式偏好快照。
+    #[must_use]
+    pub(crate) fn default_view_modes(cx: &App) -> gmark_config::FormatDefaultModes {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.default_view_modes.clone())
+            .unwrap_or_default()
     }
 }
+
+/// 立即将最新偏好应用到全部运行态全局服务（语言、视觉无障碍、主题/样式、编辑器设置、隐藏文件与快捷键）并刷新全部窗口。
+pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App) {
+    let mut language_changed = false;
+    if cx.try_global::<I18nManager>().is_some() {
+        language_changed = cx.update_global::<I18nManager, _>(|manager, _cx| {
+            manager.set_language_by_id(&preferences.default_language_id)
+        });
+    }
+    if cx.try_global::<VisualPreferencesManager>().is_some() {
+        cx.update_global::<VisualPreferencesManager, _>(|manager, _cx| {
+            let _ = manager.set_preferences(preferences.visual_accessibility);
+        });
+    }
+    if cx.try_global::<ThemeManager>().is_some() {
+        let platform_appearance = cx.window_appearance();
+        cx.update_global::<ThemeManager, _>(|manager, _cx| {
+            if let Some(custom_id) = preferences.custom_theme_id.as_deref() {
+                if manager
+                    .set_theme_by_id(custom_id, preferences.theme_appearance)
+                    .is_err()
+                {
+                    manager.set_theme_preference(
+                        preferences.theme_appearance,
+                        preferences.theme_palette,
+                        platform_appearance,
+                    );
+                }
+            } else {
+                manager.set_theme_preference(
+                    preferences.theme_appearance,
+                    preferences.theme_palette,
+                    platform_appearance,
+                );
+            }
+            let _ = manager.set_markdown_style_by_id(&preferences.markdown_style_id);
+            manager.set_editor_typography(
+                preferences.editor_font_size,
+                preferences.editor_line_height_percent,
+            );
+            manager.set_editor_content_width(preferences.editor_content_width);
+        });
+        sync_current_gpui_kit_theme(cx);
+    }
+
+    EditorSettings::sync_from_preferences(cx, preferences);
+    if cx.try_global::<crate::updater::UpdateCoordinator>().is_some() {
+        crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
+    }
+    crate::composition::DesktopComposition::sync_show_hidden_files_to_all_windows(
+        preferences.show_hidden_files,
+        cx,
+    );
+    install_keybindings(cx, &preferences.keybindings);
+    if language_changed {
+        crate::app_menu::install_menus(cx);
+    }
+    cx.refresh_windows();
+}
+
+mod pack_watch;
+mod settings_tab;
 mod storage;
-use storage::PreferencesNav;
+
+pub(crate) use pack_watch::install_theme_pack_watcher;
 #[cfg(test)]
-use storage::*;
+pub(crate) use pack_watch::{install_theme_pack_watcher_for_dirs, start_pack_dirs_watch};
+#[cfg(test)]
+pub(crate) use settings_tab::build_settings_host_hooks;
+pub(crate) use settings_tab::{open_settings_tab, open_settings_tab_in_workbench};
+#[cfg(test)]
+use storage::{
+    load_or_create_app_preferences_with_dirs_and_locales, read_app_preferences_with_dirs,
+    save_app_preferences_with_dirs,
+};
 pub(crate) use storage::{
-    apply_configured_language, first_existing_recent_markdown_file,
-    import_language_config_and_select, load_or_create_app_preferences, read_app_preferences,
-    save_app_preferences, save_preferences_from_window,
+    apply_configured_language, import_language_config_and_select, load_or_create_app_preferences,
+    read_app_preferences, save_app_preferences,
 };
 
-mod window;
-pub(crate) use window::{localized_shortcut_command_label, open_preferences_window};
+#[cfg(test)]
+#[path = "../../../tests/unit/config/preferences.rs"]
+mod tests;

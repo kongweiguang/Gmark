@@ -2,25 +2,22 @@
 
 use super::{
     AppPreferences, AutoSavePreference, DocumentLoadingPreferences, EditorSettings,
-    PreferencesAccessibilityControl,
-    ImagePasteBehavior, PreferencesDropdown, PreferencesNav, PreferencesNumericInput,
-    PreferencesStepperControl, PreferencesSwitch, ResourceInsertBehavior,
-    StartupOpenPreference, StatusBarButton, StatusBarPreferences,
-    load_or_create_app_preferences_with_dirs_and_locales, open_preferences_window_with_state,
-    parse_numeric_input, read_app_preferences_with_dirs, save_app_preferences_with_dirs,
-    save_preferences_from_window_with_dirs,
+    ImagePasteBehavior, ResourceInsertBehavior, StartupOpenPreference, StatusBarPreferences,
+    apply_preferences_live, build_settings_host_hooks, install_theme_pack_watcher_for_dirs,
+    load_or_create_app_preferences_with_dirs_and_locales, open_settings_tab_in_workbench,
+    read_app_preferences_with_dirs, save_app_preferences_with_dirs, start_pack_dirs_watch,
 };
 use crate::config::AppDirs;
 use crate::i18n::I18nManager;
 use crate::theme::{ThemeAppearance, ThemeManager, ThemePalette};
-use gpui::{KeyDownEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{BorrowAppContext as _, TestAppContext};
 use std::collections::BTreeMap;
 
 fn init_preferences_test_app(cx: &mut TestAppContext) {
     cx.update(|cx| {
         I18nManager::init_with_language_id(cx, "en-US");
         ThemeManager::init_with_preference(cx, ThemeAppearance::System, ThemePalette::Xcode);
-        crate::components::init(cx);
+        gmark_ui::actions::init(cx);
         EditorSettings::init(cx, true, AutoSavePreference::Off, true);
     });
 }
@@ -325,10 +322,13 @@ fn saves_and_reads_preferences() {
         default_language_id: "zh-CN".into(),
         theme_appearance: ThemeAppearance::Light,
         theme_palette: ThemePalette::Xcode,
+        custom_theme_id: None,
+        markdown_style_id: gmark_config::DEFAULT_MARKDOWN_STYLE_ID.into(),
         visual_accessibility: Default::default(),
         show_table_headers: false,
         show_hidden_files: true,
         image_paste_behavior: ImagePasteBehavior::CopyToAssetsFolder,
+        media_display: gmark_config::MediaDisplayPreferences::default(),
         auto_save: AutoSavePreference::AfterDelay,
         spell_check: false,
         auto_pair_brackets: false,
@@ -346,6 +346,7 @@ fn saves_and_reads_preferences() {
         document_loading: DocumentLoadingPreferences {
             max_resident_mib: Some(32),
         },
+        default_view_modes: gmark_config::FormatDefaultModes::default(),
     };
 
     save_app_preferences_with_dirs(&preferences, &dirs)

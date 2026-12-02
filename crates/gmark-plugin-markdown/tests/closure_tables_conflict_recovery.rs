@@ -1,0 +1,487 @@
+// @author kongweiguang
+
+//! Markdown 闭环回归测试（三）：表格行列增删对齐、单元格跨格导航、碎片合并、
+//! 外部冲突、SaveAs、崩溃恢复真实落盘、块命令与工作区联动。
+
+use std::sync::Arc;
+
+use gmark_application::OpenEntryPoint;
+use gmark_document_core::{DocumentRevision, FormatId};
+use gmark_document_runtime::{DocumentEvent, DocumentId, FileIdentity};
+use gmark_plugin_markdown::{
+    BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
+    MarkdownView, MermaidSvgExportRequest, SharedMarkdownViewState, SharedRenderAssetManager,
+    events_include_external_conflict, merge_markdown_table_fragments,
+};
+use gmark_ui::i18n::I18nManager;
+use gmark_ui::theme::ThemeManager;
+use gmark_ui::visual_preferences::VisualPreferencesManager;
+use gmark_workbench::overlay::ModalDialogState;
+use gmark_workbench::workspace::{
+    build_jump_line_command, build_path_deleted_command, build_path_renamed_command,
+};
+use gmark_workbench::{
+    CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemEventSink,
+    PluginFactoryRegistry, Workbench,
+};
+use gpui::{App, TestAppContext};
+use tempfile::TempDir;
+
+fn init_globals(cx: &mut App) {
+    cx.set_global(ThemeManager::default());
+    cx.set_global(I18nManager::new_with_language_id("zh-CN"));
+    VisualPreferencesManager::init(cx, Default::default());
+    cx.set_global(MarkdownEditorSettings::default());
+    cx.set_global(SharedRenderAssetManager::default());
+    cx.set_global(SharedMarkdownViewState::default());
+}
+
+fn open_md_in_workbench<'a>(
+    content: &str,
+    with_recovery: bool,
+    cx: &'a mut TestAppContext,
+) -> (
+    TempDir,
+    std::path::PathBuf,
+    Option<std::path::PathBuf>,
+    gpui::Entity<Workbench>,
+    gpui::Entity<MarkdownView>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let dir = TempDir::new().expect("tempdir");
+    let md_path = dir.path().join("doc.md");
+    std::fs::write(&md_path, content).expect("write md");
+    let recovery_dir = with_recovery.then(|| dir.path().join("recovery"));
+    let rec_clone = recovery_dir.clone();
+
+    cx.update(init_globals);
+    let (workbench, vcx) = cx.add_window_view(move |_window, cx| {
+        let weak_wb = cx.entity().downgrade();
+        let event_sink: PaneItemEventSink = Arc::new(move |event, window, cx| {
+            Workbench::enqueue_item_event(weak_wb.clone(), event, window, cx);
+        });
+        let opts = MarkdownOpenOptions {
+            recovery_dir: rec_clone,
+            event_sink: Some(event_sink),
+            ..MarkdownOpenOptions::default()
+        };
+        let mut registry = PluginFactoryRegistry::new();
+        registry
+            .register(MarkdownPluginFactory::new(opts).into_arc())
+            .expect("register markdown factory");
+        Workbench::with_factories(Arc::new(registry), cx)
+    });
+
+    let md_view = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_document(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    md_path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                None,
+                window,
+                cx,
+            )
+            .expect("open md");
+            wb.focused_item()
+                .expect("focused")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("markdown view")
+        })
+    });
+    (dir, md_path, recovery_dir, workbench, md_view, vcx)
+}
+
+/// 表格行列增删对齐、单元格跨格导航、表格碎片合并与 `markdown:insert_table` / `insert_resource_with_title`。
+#[gpui::test]
+fn table_axis_operations_and_cell_navigation_and_fragment_merge(cx: &mut TestAppContext) {
+    let (_dir, _, _, workbench, md_view, vcx) = open_md_in_workbench(
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n| 3 | 4 |\n",
+        false,
+        cx,
+    );
+
+    let merged =
+        merge_markdown_table_fragments("| A | B |\n| --- | --- |\n| 1 | 2 |\n\n| 3 | 4 |\n")
+            .expect("should merge fragments");
+    assert!(merged.contains("| 3 | 4 |"));
+    assert!(!merged.contains("\n\n| 3"));
+
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            for cmd in [
+                "markdown:merge_table_fragments",
+                "markdown:table_row:insert_below:1",
+                "markdown:table_col:insert_right:0",
+                "markdown:table_col:align_center:1",
+                "markdown:table_row:delete:1",
+                "markdown:table_col:delete:2",
+                "markdown:insert_table:2x2",
+                "markdown:insert_resource_with_title:SpecDoc",
+            ] {
+                assert_eq!(
+                    wb.dispatch_document_command(
+                        DocumentCommand::Custom(cmd.to_owned()),
+                        window,
+                        cx,
+                    ),
+                    CommandDispatchResult::Handled,
+                    "command must be handled: {cmd}"
+                );
+            }
+        });
+    });
+
+    vcx.read(|cx| {
+        let text = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            text.contains(":---:"),
+            "center alignment must serialize: {text}"
+        );
+        assert!(
+            text.contains("Column 1"),
+            "insert_table must append GFM table: {text}"
+        );
+        assert!(
+            text.contains("[SpecDoc]"),
+            "insert_resource_with_title must append link: {text}"
+        );
+    });
+
+    let (c00, c01, c10) = vcx.read(|cx| {
+        let table = md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|v| v.entity.read(cx).kind() == BlockKind::Table)
+            .expect("table block")
+            .entity
+            .clone();
+        let runtime = table.read(cx).table_runtime.clone().expect("runtime");
+        (
+            runtime.header[0].clone(),
+            runtime.header[1].clone(),
+            runtime.rows[0][0].clone(),
+        )
+    });
+
+    vcx.update(|_window, cx| {
+        c00.update(cx, |_, cx| {
+            cx.emit(BlockEvent::RequestTableCellMoveHorizontal { delta: 1 });
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(md_view.read(cx).active_block_id(), Some(c01.entity_id()));
+    });
+
+    vcx.update(|_window, cx| {
+        c00.update(cx, |_, cx| {
+            cx.emit(BlockEvent::RequestTableCellMoveVertical { delta: 1 });
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(md_view.read(cx).active_block_id(), Some(c10.entity_id()));
+    });
+}
+
+/// 外部冲突、SaveAs、崩溃恢复真实落盘与清理、块命令/专注/打字机/大纲、Mermaid SVG 导出与工作区联动命令。
+#[gpui::test]
+fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut TestAppContext) {
+    let (dir, md_path, recovery_dir, workbench, md_view, vcx) =
+        open_md_in_workbench("Line 1\n\nLine 3\n", true, cx);
+    let recovery_dir = recovery_dir.expect("recovery_dir");
+
+    let doc_id = DocumentId::new();
+    let conflict_events = vec![DocumentEvent::ExternalConflict {
+        document_id: doc_id,
+        sequence: 1,
+        revision: DocumentRevision(1),
+        identity: FileIdentity {
+            canonical_path: md_path.clone(),
+            len: 10,
+            modified_nanos: None,
+            platform_id: None,
+        },
+    }];
+    assert!(events_include_external_conflict(&conflict_events, doc_id));
+
+    vcx.update(|window, cx| {
+        md_view.update(cx, |view, cx| view.notify_external_conflict(cx));
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(md_view.read(cx).has_external_conflict());
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::ExternalConflict(_))
+        ));
+    });
+
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:set_block:h2".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:toggle_focus_mode".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:toggle_typewriter_mode".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+            assert!(matches!(
+                wb.dispatch_document_command(DocumentCommand::ShowDocumentOutline, window, cx),
+                CommandDispatchResult::Unsupported(_)
+            ));
+        });
+        let written = md_view
+            .update(cx, |view, cx| view.flush_recovery_checkpoint_now(cx))
+            .expect("flush recovery");
+        assert!(written, "dirty edit must persist recovery journal to disk");
+    });
+
+    vcx.read(|cx| {
+        let view = md_view.read(cx);
+        assert!(view.is_focus_mode());
+        assert!(view.is_typewriter_mode());
+        assert!(
+            view.outline_contribution(cx)
+                .entries
+                .iter()
+                .any(|entry| entry.title.as_ref() == "Line 1"),
+            "outline_contribution must expose heading entries for shell sidebar"
+        );
+        assert!(view.markdown_source_snapshot(cx).starts_with("## Line 1"));
+        let journal = view
+            .document()
+            .recovery_state()
+            .journal_path()
+            .expect("journal path");
+        assert!(journal.starts_with(&recovery_dir));
+        assert!(journal.exists(), "recovery journal file must exist on disk");
+    });
+
+    let save_as_path = dir.path().join("saved_copy.md");
+    let renamed_path = dir.path().join("renamed.md");
+    let mermaid_out = dir.path().join("diagram.svg");
+    vcx.update(|window, cx| {
+        let first_block = md_view.read(cx).tree().visible_blocks()[0].entity.clone();
+        first_block.update(cx, |_, cx| {
+            cx.emit(BlockEvent::RequestExportMermaidSvg(
+                MermaidSvgExportRequest {
+                    svg: "<svg><rect/></svg>".to_owned(),
+                    window: window.window_handle(),
+                },
+            ));
+        });
+    });
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom(format!(
+                        "document:save_as_path:{}",
+                        save_as_path.display()
+                    )),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom(format!(
+                        "document:export_mermaid_svg:{}",
+                        mermaid_out.display()
+                    )),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                wb.dispatch_document_command(
+                    build_path_renamed_command(&save_as_path, &renamed_path),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                wb.dispatch_document_command(build_jump_line_command(3), window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                wb.dispatch_document_command(build_path_deleted_command(&renamed_path), window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+
+    assert!(save_as_path.exists());
+    assert_eq!(
+        std::fs::read_to_string(&mermaid_out).expect("read svg"),
+        "<svg><rect/></svg>"
+    );
+    vcx.read(|cx| {
+        let view = md_view.read(cx);
+        assert_eq!(view.file_path().as_deref(), Some(renamed_path.as_path()));
+        assert!(view.has_external_conflict());
+        assert_eq!(view.cursor_line_and_column().0, 3);
+        let journal = view
+            .document()
+            .recovery_state()
+            .journal_path()
+            .expect("journal path");
+        assert!(
+            !journal.exists(),
+            "recovery journal must be cleaned up after successful save"
+        );
+    });
+}
+
+/// 回归验证：`workspace:outline_jump:` 双前缀兼容，以及外部冲突 / 非 UTF-8 编码保存门禁触发确认弹窗。
+#[gpui::test]
+fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestAppContext) {
+    let content = "# Intro\n\nBody A\n\n## Section B\n\nBody B\n";
+    let (_dir, _path, _rec, workbench, md_view, vcx) = open_md_in_workbench(content, false, cx);
+
+    // 1. workspace:outline_jump:<line>:<id> 与 workspace:outline_jump:<line> 均能跳转定位。
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("workspace:outline_jump:5:section-b".into()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(md_view.read(cx).cursor_line_and_column().0, 5);
+    });
+
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("workspace:outline_jump:1".into()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(md_view.read(cx).cursor_line_and_column().0, 1);
+    });
+
+    // 2. 外部冲突时按 Ctrl+S（DocumentCommand::Save）重新请求 external_conflict 模态弹窗。
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, cx| {
+            let _ = view
+                .document()
+                .replace_range(0..0, " ")
+                .expect("dirty conflict doc");
+            view.notify_external_conflict(cx);
+        });
+    });
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.dismiss_escape(window, cx);
+            assert!(wb.overlays().modal().is_none(), "modal should be dismissed");
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Save, window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::ExternalConflict(_))
+        ));
+    });
+
+    // 3. 非 UTF-8 文档在脏态按 Save 时请求 encoding_conversion 模态弹窗。
+    let dir_enc = TempDir::new().expect("tempdir");
+    let gbk_path = dir_enc.path().join("gbk.md");
+    // GB18030 编码的 "# 标题\n\n中文内容\n"，避免依赖外部 crate。
+    let gbk_bytes: &[u8] = &[
+        b'#', b' ', 0xB1, 0xEA, 0xCC, 0xE2, b'\n', b'\n', 0xD6, 0xD0, 0xCE, 0xC4, 0xC4, 0xDA,
+        0xC8, 0xDD, b'\n',
+    ];
+    std::fs::write(&gbk_path, gbk_bytes).expect("write gbk");
+    let gbk_view = vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.dismiss_escape(window, cx);
+            wb.open_document(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    gbk_path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                None,
+                window,
+                cx,
+            )
+            .expect("open gbk");
+            wb.focused_item()
+                .expect("focused")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("gbk md view")
+        })
+    });
+    vcx.update(|window, cx| {
+        gbk_view.update(cx, |view, cx| {
+            let _ = view
+                .document()
+                .replace_range(0..0, " ")
+                .expect("dirty non-utf8");
+            cx.notify();
+        });
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Save, window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(matches!(
+            workbench.read(cx).overlays().modal(),
+            Some(ModalDialogState::EncodingConversion(_))
+        ));
+    });
+}

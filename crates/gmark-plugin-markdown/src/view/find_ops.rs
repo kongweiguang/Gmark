@@ -1,0 +1,468 @@
+// @author kongweiguang
+
+//! `MarkdownView` 查找替换操作、Go-To-Line 跳转、大纲导航历史与 GFM 表格插入。
+
+use std::collections::HashMap;
+
+use gmark_document::Revision;
+use gmark_document_core::{SourceAffinity, SourceSelection};
+use gpui::{App, Context, EntityId, Focusable as _, SharedString, Window};
+
+use crate::find_replace::{MarkdownFindOptions, apply_replace_all, apply_replace_single};
+use crate::projection::ProjectionRegionKind;
+
+use super::mode::MarkdownNavigationEntry;
+use super::{CrossBlockSelection, MarkdownView, MarkdownViewEvent};
+
+const MAX_NAVIGATION_HISTORY: usize = 32;
+
+impl MarkdownView {
+    /// 打开查找栏（可选展开替换行，只读态下自动抑制替换行）并将焦点置于查找 `TextInput`。
+    pub fn open_find(&mut self, with_replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_visible = false;
+        self.find_state.sync_localized_placeholders(cx);
+        self.find_state
+            .open(with_replace && !self.is_editing_blocked());
+        if self.is_editing_blocked() {
+            self.find_state.replace_visible = false;
+        }
+        let focus = self.find_state.query_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.recompute_find_highlights(cx);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 关闭查找与替换栏，清理高亮并将焦点还给主文档视图。
+    pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_state.close();
+        self.clear_find_highlights(cx);
+        window.focus(&self.focus_handle, cx);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 切换查找选项（大小写 / 全词 / 正则）并即时重算高亮。
+    pub fn toggle_find_option(
+        &mut self,
+        mutate: impl FnOnce(&mut MarkdownFindOptions),
+        cx: &mut Context<Self>,
+    ) {
+        mutate(&mut self.find_state.options);
+        self.recompute_find_highlights(cx);
+        cx.notify();
+    }
+
+    /// 跳转到下一条或上一条查找命中，同步更新共享文档选区与高亮。
+    pub fn step_find(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let Some(hit) = self.find_state.step(forward).cloned() else {
+            return false;
+        };
+        let selection = SourceSelection::from_range(
+            (hit.byte_range.start as u64)..(hit.byte_range.end as u64),
+            false,
+        );
+        let _ = self.document.set_selection(selection);
+        self.active_source_line = hit.line;
+        self.live_cursor_position = None;
+        self.live_selection_chars = None;
+        self.sync_find_highlights_to_surfaces(cx);
+        self.request_typewriter_scroll();
+        cx.notify();
+        true
+    }
+
+    /// 替换当前激活查找命中并同步共享文档与兄弟窗格。
+    pub fn replace_current_match(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_editing_blocked() {
+            return false;
+        }
+        let text = self.document.text();
+        let replacement = self.find_state.replacement(cx);
+        let Some((updated, caret)) = apply_replace_single(
+            &text,
+            &self.find_state.matches,
+            self.find_state.active_index,
+            &replacement,
+        ) else {
+            return false;
+        };
+        self.commit_replaced_text(&updated, caret, cx)
+    }
+
+    /// 一次性替换全部查找命中，返回替换次数。
+    pub fn replace_all_matches(&mut self, cx: &mut Context<Self>) -> usize {
+        if self.is_editing_blocked() {
+            return 0;
+        }
+        let text = self.document.text();
+        let replacement = self.find_state.replacement(cx);
+        let Some((updated, count)) =
+            apply_replace_all(&text, &self.find_state.matches, &replacement)
+        else {
+            return 0;
+        };
+        if self.commit_replaced_text(&updated, 0, cx) {
+            count
+        } else {
+            0
+        }
+    }
+
+    /// 打开 Go-To-Line 浮动输入栏并聚焦其 `TextInput`。
+    pub fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_state.close();
+        self.go_to_visible = true;
+        let placeholder = SharedString::from(crate::i18n::markdown_strings(cx).go_to_line_placeholder);
+        self.go_to_input.update(cx, |input, cx| {
+            if input.options().placeholder != placeholder {
+                input.set_placeholder(placeholder, cx);
+            }
+        });
+        let focus = self.go_to_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 跳转到指定 0-based 源码行并记录导航历史（供大纲跳转与 Go-To-Line 共用）。
+    ///
+    /// 同时驱动源码列（`source_scroll_handle`）按源码行号居中滚动与渲染列（`rendered_scroll_handle`）
+    /// 按目标块对应的可见渲染行索引滚入视野，确保 `Live` / `Preview` / `Split` / `Source` 四种模式均真实滚动。
+    pub fn jump_to_source_line(
+        &mut self,
+        zero_based_line: usize,
+        heading_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (prev_line, prev_col) = self.cursor_line_and_column();
+        self.push_back_history(MarkdownNavigationEntry {
+            line: prev_line,
+            column: prev_col,
+            heading_id: None,
+        });
+        let clamped_line =
+            zero_based_line.min(self.document.line_count().saturating_sub(1) as usize);
+        self.active_source_line = clamped_line;
+        if let Some(range) = self.document.line_range(clamped_line as u64) {
+            let selection = SourceSelection::collapsed(range.start, SourceAffinity::Before);
+            let _ = self.document.set_selection(selection);
+        }
+        let heading_entity = heading_id.as_deref().and_then(|target_id| {
+            self.tree
+                .visible_blocks()
+                .iter()
+                .find(|visible| {
+                    visible
+                        .entity
+                        .read(cx)
+                        .presentation_fold_key
+                        .as_ref()
+                        .map(gpui::SharedString::as_ref)
+                        == Some(target_id)
+                })
+                .map(|visible| visible.entity.entity_id())
+        });
+        let target_entity =
+            heading_entity.or_else(|| self.block_entity_for_source_line(clamped_line, cx));
+        if let Some(entity_id) = target_entity {
+            self.active_block_id = Some(entity_id);
+            if heading_entity.is_some() {
+                self.sync_live_cursor_and_selection(cx);
+            } else {
+                // GoToLine / 行号跳转允许落到多行块内部，保留共享文档精确行号而非回退到块首行。
+                self.live_cursor_position = None;
+                self.live_selection_chars = None;
+            }
+            self.pending_rendered_scroll_target = Some(entity_id);
+        } else {
+            self.live_cursor_position = None;
+            self.live_selection_chars = None;
+            self.pending_rendered_scroll_target = None;
+        }
+        self.source_surface.update(cx, |source, cx| {
+            source.navigate_to_line_and_column(clamped_line, 0, cx);
+        });
+        self.request_typewriter_scroll();
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
+    /// 将 0-based 源码行号解析到所属 `DocumentTree` 块实体，优先使用当前修订的 `PreparedSplitProjection`
+    /// 区域行区间，缺失或过期时回退至块首行二分扫描。
+    pub(super) fn block_entity_for_source_line(
+        &self,
+        zero_based_line: usize,
+        cx: &App,
+    ) -> Option<EntityId> {
+        if let Some(projection) = self.prepared_projection.as_ref()
+            && projection.revision == Revision::from_u64(self.document.revision())
+        {
+            let roots = self.tree.root_blocks();
+            let mut root_cursor = 0usize;
+            let mut best_root: Option<EntityId> = None;
+            for (region, slot) in projection.regions.iter().zip(projection.nodes.iter()) {
+                let produced = if let Some(nodes) = slot {
+                    nodes.len()
+                } else if region.kind != ProjectionRegionKind::Blank {
+                    1
+                } else {
+                    0
+                };
+                if produced == 0 {
+                    continue;
+                }
+                let range_end = (root_cursor + produced).min(roots.len());
+                if root_cursor < range_end {
+                    let first_entity = roots[root_cursor].entity_id();
+                    if region.lines.start <= zero_based_line && zero_based_line < region.lines.end {
+                        if produced > 1 {
+                            let span = region.lines.end.saturating_sub(region.lines.start).max(1);
+                            let rel = zero_based_line.saturating_sub(region.lines.start);
+                            let offset = (rel * produced / span).min(produced - 1);
+                            return roots
+                                .get(root_cursor + offset)
+                                .map(|entity| entity.entity_id())
+                                .or(Some(first_entity));
+                        }
+                        return Some(first_entity);
+                    }
+                    if region.lines.start <= zero_based_line {
+                        best_root = roots
+                            .get(range_end.saturating_sub(1))
+                            .map(|entity| entity.entity_id());
+                    } else if best_root.is_none() {
+                        return Some(first_entity);
+                    } else {
+                        break;
+                    }
+                }
+                root_cursor += produced;
+            }
+            if best_root.is_some() {
+                return best_root;
+            }
+        }
+
+        let visible = self.tree.visible_blocks();
+        let mut best: Option<EntityId> = None;
+        for item in visible {
+            let entity_id = item.entity.entity_id();
+            let start_line = self.block_start_line_zero_based(entity_id, cx);
+            if start_line <= zero_based_line {
+                best = Some(entity_id);
+            } else {
+                break;
+            }
+        }
+        best.or_else(|| visible.first().map(|item| item.entity.entity_id()))
+    }
+
+    /// 将目标块实体解析为当前帧 `render_grouped_document_rows` 中的真实可见行索引；
+    /// 若目标位于折叠区或被省略的空段落代理内，则回退到最近的上游可见父/邻近行以保持折叠不变量。
+    pub(super) fn resolve_rendered_row_index(
+        &self,
+        target_entity: EntityId,
+        row_index_by_entity: &HashMap<EntityId, usize>,
+    ) -> Option<usize> {
+        if let Some(&row_index) = row_index_by_entity.get(&target_entity) {
+            return Some(row_index);
+        }
+        let all_blocks = self.tree.visible_blocks();
+        let target_pos = self.tree.visible_index_for_entity_id(target_entity)?;
+        for item in all_blocks[..target_pos].iter().rev() {
+            if let Some(&row_index) = row_index_by_entity.get(&item.entity.entity_id()) {
+                return Some(row_index);
+            }
+        }
+        for item in &all_blocks[target_pos + 1..] {
+            if let Some(&row_index) = row_index_by_entity.get(&item.entity.entity_id()) {
+                return Some(row_index);
+            }
+        }
+        None
+    }
+
+    /// 在文档末尾插入指定行列数的 GFM 表格并提交到共享文档。
+    pub fn insert_gfm_table(
+        &mut self,
+        rows: usize,
+        columns: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.is_editing_blocked() {
+            return false;
+        }
+        let rows = rows.max(1);
+        let columns = columns.max(1);
+        let header = (1..=columns)
+            .map(|idx| format!("Column {idx}"))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let divider = vec!["---"; columns].join(" | ");
+        let mut lines = vec![format!("| {header} |"), format!("| {divider} |")];
+        for _ in 0..rows {
+            let cells = vec![" "; columns].join(" | ");
+            lines.push(format!("| {cells} |"));
+        }
+        let table_md = lines.join("\n");
+        let current = self.document.text();
+        let next = if current.trim().is_empty() {
+            format!("{table_md}\n")
+        } else if current.ends_with("\n\n") {
+            format!("{current}{table_md}\n")
+        } else if current.ends_with('\n') {
+            format!("{current}\n{table_md}\n")
+        } else {
+            format!("{current}\n\n{table_md}\n")
+        };
+        self.commit_replaced_text(&next, next.len(), cx)
+    }
+
+    pub(super) fn commit_replaced_text(
+        &mut self,
+        updated: &str,
+        caret: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Ok(Some((revision, _))) = self.document.commit_minimal_text_change(updated) else {
+            return false;
+        };
+        self.last_observed_revision = revision.0;
+        let selection = SourceSelection::collapsed(caret as u64, SourceAffinity::After);
+        let _ = self.document.set_selection(selection);
+        self.sync_source_surface_from_shared(cx);
+        self.rebuild_projection_from_document(cx);
+        self.recompute_find_highlights(cx);
+        self.schedule_recovery_persist(cx);
+        self.bump_accessibility_revision();
+        cx.emit(MarkdownViewEvent::ContentChanged {
+            revision: revision.0,
+            dirty: self.document.is_dirty(),
+        });
+        cx.notify();
+        true
+    }
+
+    /// 返回完整 Markdown 规范源码快照，供桌面宿主导出 HTML / PDF / PNG 直接读取。
+    #[must_use]
+    pub fn markdown_source_snapshot(&self, _cx: &App) -> String {
+        self.document.text()
+    }
+
+    /// 返回当前选中范围对应的 Markdown 片段（支持单块选区、跨块选区与源码选区），供导出选区使用。
+    #[must_use]
+    pub fn selected_markdown_snapshot(&self, cx: &App) -> Option<String> {
+        if let Some(cross) = &self.cross_block_selection {
+            let selected = self.collect_cross_block_selected_markdown(cross, cx);
+            if !selected.is_empty() {
+                return Some(selected);
+            }
+        }
+        if self.view_mode == super::MarkdownViewMode::Source
+            && let Some(selected) = self.source_surface.read(cx).selected_text_snapshot(cx)
+        {
+            return Some(selected);
+        }
+        if let Some(active_id) = self.active_block_id
+            && let Some(block) = self.tree.block_entity_by_id(active_id)
+        {
+            let blk = block.read(cx);
+            let range = blk.selected_range.clone();
+            if !range.is_empty() {
+                let text = blk.selectable_display_text();
+                let start = range.start.min(text.len());
+                let end = range.end.min(text.len()).max(start);
+                if text.is_char_boundary(start) && text.is_char_boundary(end) && end > start {
+                    return Some(text[start..end].to_owned());
+                }
+            }
+        }
+        let source_range = self.document.selection().range();
+        if source_range.end > source_range.start {
+            let full = self.document.text();
+            let start = (source_range.start as usize).min(full.len());
+            let end = (source_range.end as usize).min(full.len()).max(start);
+            if full.is_char_boundary(start) && full.is_char_boundary(end) && end > start {
+                return Some(full[start..end].to_owned());
+            }
+        }
+        None
+    }
+
+    fn collect_cross_block_selected_markdown(
+        &self,
+        selection: &CrossBlockSelection,
+        cx: &App,
+    ) -> String {
+        let visible = self.visible_blocks_after_folds(cx);
+        let Some(anchor_idx) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == selection.anchor_block)
+        else {
+            return String::new();
+        };
+        let Some(head_idx) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == selection.head_block)
+        else {
+            return String::new();
+        };
+        let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
+            (
+                anchor_idx,
+                selection.anchor_offset,
+                head_idx,
+                selection.head_offset,
+            )
+        } else {
+            (
+                head_idx,
+                selection.head_offset,
+                anchor_idx,
+                selection.anchor_offset,
+            )
+        };
+        let mut parts = Vec::new();
+        for (idx, item) in visible
+            .iter()
+            .enumerate()
+            .skip(start_idx)
+            .take(end_idx - start_idx + 1)
+        {
+            let text = item.entity.read(cx).selectable_clean_text().to_owned();
+            let slice = if idx == start_idx && idx == end_idx {
+                safe_utf8_slice(&text, start_off, end_off)
+            } else if idx == start_idx {
+                safe_utf8_slice(&text, start_off, text.len())
+            } else if idx == end_idx {
+                safe_utf8_slice(&text, 0, end_off)
+            } else {
+                text.as_str()
+            };
+            parts.push(slice.to_owned());
+        }
+        parts.join("\n")
+    }
+
+    fn push_back_history(&mut self, entry: MarkdownNavigationEntry) {
+        self.back_history.push(entry);
+        if self.back_history.len() > MAX_NAVIGATION_HISTORY {
+            let excess = self.back_history.len() - MAX_NAVIGATION_HISTORY;
+            self.back_history.drain(0..excess);
+        }
+        self.forward_history.clear();
+    }
+}
+
+fn safe_utf8_slice(text: &str, start: usize, end: usize) -> &str {
+    let mut s = start.min(text.len());
+    while s > 0 && !text.is_char_boundary(s) {
+        s -= 1;
+    }
+    let mut e = end.min(text.len()).max(s);
+    while e < text.len() && !text.is_char_boundary(e) {
+        e += 1;
+    }
+    &text[s..e]
+}

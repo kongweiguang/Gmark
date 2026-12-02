@@ -1,0 +1,25 @@
+// @author kongweiguang
+
+//! Shared GPUI design system, themes, localization, actions, and shell controls.
+
+pub mod accessibility;
+pub mod actions;
+pub mod code_highlight;
+pub mod controls;
+pub mod i18n;
+pub mod motion;
+pub mod text;
+pub mod text_editing;
+pub mod theme;
+pub mod transparency_backdrop;
+pub mod visual_preferences;
+
+pub use controls::{centered_column_ratio, centered_column_width, ui_tooltip};
+pub use text::{
+    HighlightCancellation, ImeCompositionOwner, ImeCompositionState, LineEdit, LineOperation,
+    SourceLayoutCacheKey, SourceLayoutIdentity, SourceLayoutMeasurement, SourceLine,
+    SourceLineDecorationCache, SourceLineEvent, SourceLineHostAction, TextInput, TextInputEvent,
+    TextInputHostAction, TextInputOptions, TextInputSlot, decorate_source_line,
+    plan_line_operation, source_line_decorations, source_line_number_digits_width, text_input_host,
+};
+pub use transparency_backdrop::transparency_backdrop_canvas;

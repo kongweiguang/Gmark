@@ -133,18 +133,6 @@ pub fn run_v2(plan_path: &Path) -> Result<(), V2RunError> {
     }
 }
 
-/// Compatibility spelling for callers that used the helper's original `run`
-/// entry point.  It now always enforces the schema-2 transaction contract.
-pub fn run(plan_path: &Path) -> Result<(), V2RunError> {
-    run_v2(plan_path)
-}
-
-/// Executes a plan that was already validated by the caller while retaining
-/// the same lock, verification, and terminal-result guarantees as `run_v2`.
-pub fn run_validated_plan(plan_path: &Path, plan: &ApplyPlanV2) -> Result<(), V2Failure> {
-    execute_v2(plan_path, plan)
-}
-
 /// Owns the helper transaction from lifecycle-lock acquisition through the
 /// durable result so a committed installation is never silently undone.
 fn execute_v2(plan_path: &Path, plan: &ApplyPlanV2) -> Result<(), V2Failure> {

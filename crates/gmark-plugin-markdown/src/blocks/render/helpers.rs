@@ -1,0 +1,449 @@
+// @author kongweiguang
+
+//! 块级渲染共享样式、占位符、引用引导线、宽度预算、序号格式与 HTML 计算样式辅助。
+
+use gmark_ui::i18n::I18nStrings;
+use gmark_ui::theme::{Theme, ThemeDimensions};
+
+use super::*;
+use crate::blocks::{Block, ImageRuntime};
+use crate::markdown::html::HtmlCssColor;
+#[cfg(feature = "native-html-render")]
+use crate::markdown::html::HtmlNode;
+pub(super) fn render_image_placeholder(
+    runtime: &ImageRuntime,
+    width: Length,
+    height: Pixels,
+    theme: &Theme,
+    strings: &I18nStrings,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    let wb = &c.workbench;
+    let d = &theme.dimensions;
+    let ms = &theme.markdown_style;
+    div()
+        .id("image-load-placeholder")
+        .w(width)
+        .h(height)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(ms.blocks.image_radius))
+        .border(px(1.0))
+        .border_color(wb.border_subtle)
+        .bg(wb.elevated_surface)
+        .px(px(d.block_padding_x))
+        .text_center()
+        .text_size(px(ms.typography.text_size))
+        .text_color(wb.text_secondary)
+        .child(fallback_image_label(&runtime.alt, strings))
+}
+
+pub(super) fn render_image_placeholder_with_retry(
+    runtime: &ImageRuntime,
+    width: Length,
+    height: Pixels,
+    theme: &Theme,
+    strings: &I18nStrings,
+    block: WeakEntity<Block>,
+) -> AnyElement {
+    render_image_placeholder(runtime, width, height, theme, strings)
+        .on_click(move |_event, _window, cx| {
+            let _ = block.update(cx, |block, cx| block.request_image_retry(cx));
+        })
+        .into_any_element()
+}
+
+pub(super) fn render_loading_placeholder(
+    runtime: &ImageRuntime,
+    width: Length,
+    height: Pixels,
+    theme: &Theme,
+    strings: &I18nStrings,
+) -> AnyElement {
+    let c = &theme.colors;
+    let wb = &c.workbench;
+    let d = &theme.dimensions;
+    let ms = &theme.markdown_style;
+    div()
+        .w(width)
+        .h(height)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(ms.blocks.image_radius))
+        .border(px(1.0))
+        .border_color(wb.border_subtle)
+        .bg(wb.elevated_surface)
+        .px(px(d.block_padding_x))
+        .text_center()
+        .text_size(px(ms.typography.code_size))
+        .text_color(wb.text_secondary)
+        .child(if runtime.alt.trim().is_empty() {
+            SharedString::from(strings.image_loading_without_alt.clone())
+        } else {
+            SharedString::from(
+                strings
+                    .image_loading_with_alt_template
+                    .replace("{alt}", &runtime.alt),
+            )
+        })
+        .into_any_element()
+}
+
+/// 为引用块及其子块包裹逐层左边框引导线；位于 Callout/脚注分组壳内时外层已提供内容列 inset，
+/// 因此不再重复累加 `rendered_content_inset`，确保引用线始终紧贴容器正文起点。
+pub(super) fn wrap_with_quote_guides(
+    content: AnyElement,
+    quote_depth: usize,
+    grouped_surface: bool,
+    theme: &Theme,
+) -> AnyElement {
+    if quote_depth == 0 {
+        return content;
+    }
+
+    let c = &theme.colors;
+    let d = &theme.dimensions;
+    let blocks = &theme.markdown_style.blocks;
+    let guide_offset = blocks.quote_padding_left;
+    let total_padding = guide_offset * quote_depth as f32;
+    let gutter_inset = if grouped_surface {
+        0.0
+    } else {
+        rendered_content_inset(d)
+    };
+
+    div()
+        .w_full()
+        .relative()
+        .pl(px(total_padding))
+        .py(px(blocks.quote_padding_y))
+        .child(content)
+        .children((0..quote_depth).map(|level| {
+            div()
+                .debug_selector(move || format!("quote-guide-{level}"))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                // 引用线从统一块入口之后开始，单一“…”不会遮挡引用语义，也无需改变 X 轴。
+                .left(px(gutter_inset + guide_offset * level as f32))
+                .w(px(blocks.quote_border_width))
+                .rounded(px(blocks.quote_border_width / 2.0))
+                .bg(c.border_quote)
+        }))
+        .into_any_element()
+}
+
+/// 统一从 `ThemeColors` 的 Callout 语义令牌读取强调色与底色，与导出及壳层分组保持单一事实源，
+/// 避免 `Note` / `Important` 在蓝强调主题下因复用 `workbench.accent` 而撞色。
+pub(super) fn callout_accent_and_background(
+    variant: crate::blocks::CalloutVariant,
+    theme: &Theme,
+) -> (Hsla, Hsla) {
+    let c = &theme.colors;
+    match variant {
+        crate::blocks::CalloutVariant::Note => (c.callout_note_border, c.callout_note_bg),
+        crate::blocks::CalloutVariant::Tip => (c.callout_tip_border, c.callout_tip_bg),
+        crate::blocks::CalloutVariant::Important => {
+            (c.callout_important_border, c.callout_important_bg)
+        }
+        crate::blocks::CalloutVariant::Warning => (c.callout_warning_border, c.callout_warning_bg),
+        crate::blocks::CalloutVariant::Caution => (c.callout_caution_border, c.callout_caution_bg),
+    }
+}
+
+pub(super) fn visible_quote_guides(block: &Block) -> usize {
+    block.visible_quote_depth
+}
+
+/// 根级可见 surface 的统一左右 inset：交互 gutter 属于 shell，不得改变表格、
+/// 代码、引用线等内容实体的边界。
+pub fn rendered_content_inset(d: &ThemeDimensions) -> f32 {
+    d.block_padding_x + crate::blocks::slash_command::BLOCK_GUTTER_TEXT_RESERVE
+}
+
+pub(super) fn block_content_insets(
+    rendered_inset: f32,
+    nested_indent: f32,
+    render_depth: usize,
+    grouped_surface: bool,
+) -> (f32, f32) {
+    // Callout/脚注外壳已经提供水平留白，内部块只保留语义层级缩进，避免双重 padding。
+    let surface_inset = if grouped_surface { 0.0 } else { rendered_inset };
+    (
+        surface_inset + nested_indent * render_depth as f32,
+        surface_inset,
+    )
+}
+
+pub(super) fn effective_table_width(
+    block: &Block,
+    viewport_width: f32,
+    d: &ThemeDimensions,
+) -> f32 {
+    container_image_width_budget(block, viewport_width, d)
+        .max((d.table_cell_padding_x * 2.0 + 80.0).max(120.0))
+}
+
+pub(super) fn container_image_width_budget(
+    block: &Block,
+    viewport_width: f32,
+    d: &ThemeDimensions,
+) -> f32 {
+    let centered_width = gmark_ui::centered_column_width(viewport_width, d);
+    let visible_quote_guides = visible_quote_guides(block);
+    let quote_inset = d.quote_padding_left * visible_quote_guides as f32;
+    let callout_inset = if block.callout_depth > 0 {
+        d.callout_padding_x * 2.0 + d.callout_border_width
+    } else {
+        0.0
+    };
+
+    centered_width
+        - rendered_content_inset(d) * 2.0
+        - d.nested_block_indent * block.render_depth as f32
+        - quote_inset
+        - callout_inset
+}
+
+pub(super) fn effective_image_width(
+    block: &Block,
+    viewport_width: f32,
+    d: &ThemeDimensions,
+) -> f32 {
+    container_image_width_budget(block, viewport_width, d).max(160.0)
+}
+
+pub(super) fn effective_list_item_image_width(
+    block: &Block,
+    viewport_width: f32,
+    d: &ThemeDimensions,
+) -> f32 {
+    let marker_width = match block.kind() {
+        BlockKind::BulletedListItem => d.list_marker_width,
+        BlockKind::TaskListItem { .. } => d.list_marker_width.max(d.task_checkbox_size),
+        BlockKind::NumberedListItem => d.ordered_list_marker_width,
+        _ => 0.0,
+    };
+    (container_image_width_budget(block, viewport_width, d) - marker_width - d.list_marker_gap)
+        .max(160.0)
+}
+
+/// Returns a human-readable list ordinal: numbers at depth 0, lowercase
+/// letters at depth 1, and unicode roman numerals at depth 2+.
+pub(super) fn numbered_list_marker(depth: usize, ordinal: usize) -> String {
+    match depth {
+        0 => format!("{ordinal}."),
+        1 => format!("{}.", alphabetic_list_marker(ordinal)),
+        _ => format!("{}.", roman_list_marker(ordinal)),
+    }
+}
+
+/// Expands beyond 26 by wrapping: a...z, a1...z1, a2...z2, ...
+pub(super) fn alphabetic_list_marker(ordinal: usize) -> String {
+    const ALPHABET: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
+
+    let ordinal = ordinal.max(1);
+    if ordinal <= ALPHABET.len() {
+        return char::from(ALPHABET[ordinal - 1]).to_string();
+    }
+
+    let wrapped = ordinal - (ALPHABET.len() + 1);
+    let letter = char::from(ALPHABET[wrapped % ALPHABET.len()]);
+    let suffix = wrapped + 1;
+    format!("{letter}{suffix}")
+}
+
+/// Converts an ASCII roman numeral string to its unicode ligature equivalents
+/// where possible (for example, "III" to a single roman numeral glyph).
+pub(super) fn roman_list_marker(ordinal: usize) -> String {
+    let ascii = ascii_roman_numeral(ordinal.max(1));
+    let mut index = 0;
+    let mut marker = String::new();
+
+    while index < ascii.len() {
+        let remaining = &ascii[index..];
+        if let Some((token_len, token)) = roman_unicode_token(remaining) {
+            marker.push_str(token);
+            index += token_len;
+        } else {
+            break;
+        }
+    }
+
+    marker
+}
+
+pub(super) fn ascii_roman_numeral(mut ordinal: usize) -> String {
+    const MAP: &[(usize, &str)] = &[
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+
+    let mut result = String::new();
+    for (value, symbol) in MAP {
+        while ordinal >= *value {
+            result.push_str(symbol);
+            ordinal -= *value;
+        }
+    }
+    result
+}
+
+pub(super) fn roman_unicode_token(remaining: &str) -> Option<(usize, &'static str)> {
+    const TOKENS: &[(&str, &str)] = &[
+        ("XII", "\u{216B}"),
+        ("XI", "\u{216A}"),
+        ("IX", "\u{2168}"),
+        ("VIII", "\u{2167}"),
+        ("VII", "\u{2166}"),
+        ("VI", "\u{2165}"),
+        ("IV", "\u{2163}"),
+        ("III", "\u{2162}"),
+        ("II", "\u{2161}"),
+        ("I", "\u{2160}"),
+        ("V", "\u{2164}"),
+        ("X", "\u{2169}"),
+        ("L", "\u{216C}"),
+        ("C", "\u{216D}"),
+        ("D", "\u{216E}"),
+        ("M", "\u{216F}"),
+    ];
+
+    TOKENS.iter().find_map(|(ascii, unicode)| {
+        remaining
+            .starts_with(ascii)
+            .then_some((ascii.len(), *unicode))
+    })
+}
+
+#[cfg(feature = "native-html-render")]
+pub(super) fn html_children_text(node: &HtmlNode) -> String {
+    if node.children.is_empty() {
+        return node.raw_source.clone();
+    }
+
+    let mut text = String::new();
+    for child in &node.children {
+        if child.tag_name == "br" {
+            text.push('\n');
+        } else {
+            text.push_str(&html_children_text(child));
+        }
+    }
+    text
+}
+
+#[cfg(feature = "native-html-render")]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HtmlComputedStyle {
+    pub(super) color: Hsla,
+    pub(super) font_size: f32,
+    pub(super) root_font_size: f32,
+}
+
+#[cfg(feature = "native-html-render")]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HtmlNodeVisualStyle {
+    pub(super) computed: HtmlComputedStyle,
+    pub(super) background: Option<Hsla>,
+}
+
+#[cfg(feature = "native-html-render")]
+impl HtmlComputedStyle {
+    pub(super) fn root(theme: &Theme) -> Self {
+        Self {
+            color: theme.colors.text_default,
+            font_size: theme.typography.text_size,
+            root_font_size: theme.typography.text_size,
+        }
+    }
+}
+
+pub(super) fn html_css_color_to_hsla(color: HtmlCssColor, current_color: Hsla) -> Hsla {
+    match color {
+        HtmlCssColor::CurrentColor => current_color,
+        HtmlCssColor::Rgba(color) => Hsla::from(Rgba {
+            r: color.red as f32 / 255.0,
+            g: color.green as f32 / 255.0,
+            b: color.blue as f32 / 255.0,
+            a: color.alpha.clamp(0.0, 1.0),
+        }),
+    }
+}
+
+#[cfg(feature = "native-html-render")]
+pub(super) fn html_node_visual_style(
+    node: &HtmlNode,
+    parent: HtmlComputedStyle,
+    theme: &Theme,
+) -> HtmlNodeVisualStyle {
+    let c = &theme.colors;
+    let typo = &theme.markdown_style.typography;
+    let mut computed = parent;
+    let mut background = None;
+
+    match node.tag_name.as_str() {
+        "a" => computed.color = c.text_link,
+        "blockquote" => computed.color = c.text_quote,
+        "code" | "kbd" => {
+            computed.color = c.inline_code_text;
+            computed.font_size = typo.code_size;
+            background = Some(c.inline_code_bg);
+        }
+        "pre" => {
+            computed.color = c.code_text;
+            computed.font_size = typo.code_size;
+            background = Some(c.code_bg);
+        }
+        "mark" => background = Some(c.highlight_bg),
+        "figcaption" => {
+            computed.color = c.image_caption_text;
+            computed.font_size = typo.code_size;
+        }
+        "small" | "sup" | "sub" => {
+            computed.font_size = (computed.font_size * typo.script_scale).max(8.0);
+        }
+        "th" => background = Some(c.table_header_bg),
+        "td" => background = Some(c.table_cell_bg),
+        _ => {}
+    }
+
+    let inline_style = style_for_node(node);
+    if let Some(color) = inline_style.color {
+        computed.color = html_css_color_to_hsla(color, computed.color);
+    }
+    if let Some(font_size) = inline_style.font_size {
+        computed.font_size = font_size.resolve(computed.font_size, computed.root_font_size);
+    }
+    if let Some(color) = inline_style.background_color {
+        background = Some(html_css_color_to_hsla(color, computed.color));
+    }
+
+    HtmlNodeVisualStyle {
+        computed,
+        background,
+    }
+}
+
+pub(super) fn inline_word_chunks(text: &str, code: bool, has_background: bool) -> Vec<&str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if code || has_background {
+        return vec![text];
+    }
+    text.split_inclusive(char::is_whitespace).collect()
+}

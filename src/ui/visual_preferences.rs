@@ -1,55 +1,35 @@
 // @author kongweiguang
 
-//! Runtime bridge from persisted accessibility overrides to resolved values.
+//! Thin root-package facade forwarding visual preferences state to `gmark_ui::visual_preferences`
+//! and bridging OS accessibility probes from `crate::platform::visual_preferences`.
 
-use gmark_config::{
-    ResolvedVisualPreferences, SystemVisualPreferences, VisualAccessibilityPreferences,
+use std::sync::Arc;
+
+use gmark_config::{SystemVisualPreferences, VisualAccessibilityPreferences};
+use gpui::App;
+
+pub(crate) use gmark_ui::visual_preferences::{
+    SystemVisualPreferencesProvider, VisualPreferencesManager,
 };
-use gpui::{App, Global};
 
-/// Single global source of truth for material and motion accessibility.
-pub(crate) struct VisualPreferencesManager {
-    preferences: VisualAccessibilityPreferences,
-    system: SystemVisualPreferences,
-    resolved: ResolvedVisualPreferences,
+/// Platform-backed provider reading Windows/macOS/Linux system visual accessibility settings.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PlatformSystemVisualPreferencesProvider;
+
+impl SystemVisualPreferencesProvider for PlatformSystemVisualPreferencesProvider {
+    fn read(&self) -> SystemVisualPreferences {
+        crate::platform::visual_preferences::read_system_visual_preferences()
+    }
 }
 
-impl Global for VisualPreferencesManager {}
-
-impl VisualPreferencesManager {
-    pub(crate) fn init(cx: &mut App, preferences: VisualAccessibilityPreferences) {
-        let system = crate::platform::visual_preferences::read_system_visual_preferences();
-        let resolved = preferences.resolve(system);
-        cx.set_global(Self {
-            preferences,
-            system,
-            resolved,
-        });
-    }
-
-    #[must_use]
-    pub(crate) const fn current(&self) -> ResolvedVisualPreferences {
-        self.resolved
-    }
-
-    // Reason: TASK-008 consumes this setter; remove after its System/On/Off controls land.
-    #[allow(dead_code)]
-    pub(crate) fn set_preferences(&mut self, preferences: VisualAccessibilityPreferences) -> bool {
-        self.preferences = preferences;
-        self.recompute()
-    }
-
-    pub(crate) fn refresh_system(&mut self) -> bool {
-        self.system = crate::platform::visual_preferences::read_system_visual_preferences();
-        self.recompute()
-    }
-
-    fn recompute(&mut self) -> bool {
-        let resolved = self.preferences.resolve(self.system);
-        if resolved == self.resolved {
-            return false;
-        }
-        self.resolved = resolved;
-        true
-    }
+/// Initializes [`VisualPreferencesManager`] with the host OS accessibility provider.
+///
+/// 生产应用启动期必须走该入口注入平台回调，确保 `init` 与后续 `refresh_system()` 真实读取系统设置，
+/// 同时保持 `crates/gmark-ui` 对平台层零反向依赖。
+pub(crate) fn init_platform(cx: &mut App, preferences: VisualAccessibilityPreferences) {
+    VisualPreferencesManager::init_with_provider(
+        cx,
+        preferences,
+        Arc::new(PlatformSystemVisualPreferencesProvider),
+    );
 }

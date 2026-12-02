@@ -3,22 +3,31 @@
 //! Transaction claims, process-lifetime locks, capabilities, and install roots.
 
 use super::*;
+#[cfg(test)]
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::Write as _,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Mutex, OnceLock},
 };
+use std::{fs, path::PathBuf};
+#[cfg(test)]
 use tempfile::NamedTempFile;
+#[cfg(test)]
 use uuid::Uuid;
 
+#[cfg(test)]
 const CLAIM_FILE_NAME: &str = "apply.claim";
+#[cfg(test)]
 const ACK_CAPABILITY_FILE_PREFIX: &str = "startup-ack-capability-";
 
+#[cfg(test)]
 static LIFETIME_LOCKS: OnceLock<Mutex<HashMap<Uuid, File>>> = OnceLock::new();
+#[cfg(test)]
 static TRANSACTION_CLAIMS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
+#[cfg(test)]
 pub(crate) fn create_transaction_directory(transaction_dir: &Path) -> Result<(), String> {
     let transactions_dir = transaction_dir
         .parent()
@@ -56,16 +65,19 @@ pub(crate) fn create_transaction_directory(transaction_dir: &Path) -> Result<(),
     }
 }
 
+#[cfg(test)]
 fn lifetime_locks() -> &'static Mutex<HashMap<Uuid, File>> {
     LIFETIME_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(test)]
 fn transaction_claims() -> &'static Mutex<HashSet<PathBuf>> {
     TRANSACTION_CLAIMS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 /// Claims only a newly-created real transaction directory.  The marker is a
 /// second process boundary: create-new rejects stale objects and symlinks.
+#[cfg(test)]
 pub(crate) fn claim_transaction(transaction_dir: &Path) -> Result<bool, String> {
     let metadata = fs::symlink_metadata(transaction_dir)
         .map_err(|error| format!("failed to inspect update transaction directory: {error}"))?;
@@ -107,6 +119,7 @@ pub(crate) fn claim_transaction(transaction_dir: &Path) -> Result<bool, String> 
     }
 }
 
+#[cfg(test)]
 pub(crate) fn release_transaction_claim(transaction_dir: &Path) {
     if let Ok(mut claims) = transaction_claims().lock() {
         claims.remove(transaction_dir);
@@ -116,6 +129,7 @@ pub(crate) fn release_transaction_claim(transaction_dir: &Path) {
 
 /// Holds the OS lock in a process-static map until the helper has a terminal
 /// result, cancellation is committed, or the app process exits.
+#[cfg(test)]
 pub(crate) fn register_lifecycle_lock(plan: &gmark_update_core::ApplyPlanV2) -> Result<(), String> {
     let parent = plan
         .lifetime_lock_path
@@ -167,6 +181,7 @@ pub(crate) fn register_lifecycle_lock(plan: &gmark_update_core::ApplyPlanV2) -> 
     }
 }
 
+#[cfg(test)]
 pub(crate) fn release_lifecycle_lock(transaction_id: Uuid) -> Result<(), String> {
     let mut locks = lifetime_locks()
         .lock()
@@ -178,8 +193,7 @@ pub(crate) fn release_lifecycle_lock(transaction_id: Uuid) -> Result<(), String>
         .map_err(|error| format!("failed to release update lifetime lock: {error}"))
 }
 
-// 原因：回归测试需要观察进程内锁登记状态；当测试改用公开生命周期快照后移除。
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn lifecycle_lock_is_registered(transaction_id: Uuid) -> bool {
     lifetime_locks()
         .lock()
@@ -187,6 +201,7 @@ pub(crate) fn lifecycle_lock_is_registered(transaction_id: Uuid) -> bool {
         .is_some_and(|locks| locks.contains_key(&transaction_id))
 }
 
+#[cfg(test)]
 pub(crate) fn acknowledgement_capability_path(transaction_dir: &Path, capability: &str) -> PathBuf {
     transaction_dir.join(format!("{ACK_CAPABILITY_FILE_PREFIX}{capability}"))
 }
@@ -194,6 +209,7 @@ pub(crate) fn acknowledgement_capability_path(transaction_dir: &Path, capability
 /// The capability is independent from the transaction UUID exposed in paths
 /// and process arguments. Its body binds both values so a copied capability
 /// file cannot acknowledge another transaction.
+#[cfg(test)]
 pub(crate) fn create_acknowledgement_capability(transaction_dir: &Path) -> Result<String, String> {
     harden_transaction_directory(transaction_dir)?;
     let transaction_id = transaction_dir
@@ -220,58 +236,7 @@ pub(crate) fn create_acknowledgement_capability(transaction_dir: &Path) -> Resul
     Ok(capability)
 }
 
-pub(crate) fn write_cancellation_marker(path: &Path) -> Result<(), String> {
-    if existing_cancellation_marker(path)? {
-        return Ok(());
-    }
-    let parent = path
-        .parent()
-        .ok_or_else(|| "update cancellation path has no parent directory".to_owned())?;
-    let parent_metadata = fs::symlink_metadata(parent)
-        .map_err(|error| format!("failed to inspect cancellation directory: {error}"))?;
-    if !is_real_directory(&parent_metadata) {
-        return Err("update cancellation directory is not a real directory".to_owned());
-    }
-    let mut temporary = NamedTempFile::new_in(parent)
-        .map_err(|error| format!("failed to create cancellation marker: {error}"))?;
-    temporary
-        .write_all(CancellationV1::MARKER_BYTES)
-        .and_then(|()| temporary.as_file().sync_all())
-        .map_err(|error| format!("failed to persist cancellation marker: {error}"))?;
-    set_private_file_permissions(temporary.as_file())?;
-    match temporary.persist_noclobber(path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-            existing_cancellation_marker(path).and_then(|present| {
-                present
-                    .then_some(())
-                    .ok_or_else(|| "cancellation marker has unexpected contents".to_owned())
-            })
-        }
-        Err(error) => Err(format!(
-            "failed to commit cancellation marker: {}",
-            error.error
-        )),
-    }
-}
-
-fn existing_cancellation_marker(path: &Path) -> Result<bool, String> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(format!("failed to inspect cancellation marker: {error}")),
-    };
-    if !is_real_regular_file(&metadata) {
-        return Err("cancellation marker is not a regular file".to_owned());
-    }
-    let marker = read_bounded_cache_file(
-        path,
-        CancellationV1::MARKER_BYTES.len(),
-        "cancellation marker",
-    )?;
-    Ok(marker == CancellationV1::MARKER_BYTES)
-}
-
+#[cfg(test)]
 fn harden_transaction_directory(transaction_dir: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(transaction_dir)
         .map_err(|error| format!("failed to inspect update transaction directory: {error}"))?;
@@ -287,14 +252,14 @@ fn harden_transaction_directory(transaction_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn set_private_file_permissions(file: &File) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     file.set_permissions(fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("failed to secure update acknowledgement capability: {error}"))
 }
 
-#[cfg(not(unix))]
+#[cfg(all(test, not(unix)))]
 fn set_private_file_permissions(_file: &File) -> Result<(), String> {
     Ok(())
 }
@@ -410,32 +375,4 @@ fn windows_install_location() -> Result<Option<PathBuf>, String> {
         (!value.is_empty()).then_some(value)
     });
     Ok(value.map(PathBuf::from))
-}
-
-pub(crate) fn current_relaunch_path(target: &Path) -> PathBuf {
-    #[cfg(target_os = "macos")]
-    return target.join("Contents/MacOS/gmark");
-    #[cfg(not(target_os = "macos"))]
-    target.to_path_buf()
-}
-
-pub(crate) fn sibling_backup_path(target: &Path) -> PathBuf {
-    let name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("gmark");
-    target.with_file_name(format!("{name}.gmark-update-backup"))
-}
-
-// 原因：V1 回滚测试仍校验旧备份命名；当 V1 兼容测试退役后移除。
-#[allow(dead_code)]
-pub(crate) fn transaction_backup_path(target: &Path, transaction_id: Uuid) -> PathBuf {
-    let name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("gmark");
-    target.with_file_name(format!(
-        "{name}.gmark-update-backup-{}",
-        transaction_id.hyphenated()
-    ))
 }

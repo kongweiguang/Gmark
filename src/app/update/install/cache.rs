@@ -12,10 +12,12 @@ use std::{
 };
 
 pub(crate) const MAX_CACHED_RESULT_BYTES: usize = 64 * 1024;
+#[cfg(test)]
 pub(crate) const MAX_DISPLAYED_RESULT_BYTES: usize = 128;
 
 /// Restores one terminal result and decorates failures with recovery paths so
 /// the next process can diagnose an installer that ran after the old app quit.
+#[cfg(test)]
 pub(crate) fn restored_startup_state(updates_root: &Path) -> Option<UpdateState> {
     let mut v2_results = Vec::new();
     collect_v2_result_paths(updates_root, &mut v2_results);
@@ -96,12 +98,14 @@ pub(crate) fn restored_transaction_state(transaction_dir: &Path) -> Option<Updat
         .then(|| state_from_v2_result_with_diagnostics(&result, Some(&result_path)))
 }
 
+#[cfg(test)]
 fn result_fingerprint(bytes: &[u8]) -> String {
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(bytes);
     format!("{:08x}\n", hasher.finalize())
 }
 
+#[cfg(test)]
 fn write_display_fingerprint(path: &Path, fingerprint: &str) {
     let existing = match fs::symlink_metadata(path) {
         Ok(metadata) if is_real_regular_file(&metadata) => true,
@@ -119,6 +123,7 @@ fn write_display_fingerprint(path: &Path, fingerprint: &str) {
     }
 }
 
+#[cfg(test)]
 fn collect_v2_result_paths(root: &Path, paths: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -177,6 +182,7 @@ fn result_matches_transaction_directory(
         .is_some_and(|name| name == result.transaction_id.hyphenated().to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn state_from_v2_result(result: &gmark_update_core::ApplyResultV2) -> UpdateState {
     state_from_v2_result_with_diagnostics(result, None)
 }
@@ -220,12 +226,6 @@ pub(crate) fn state_from_v2_result_with_diagnostics(
         message: format_v2_failure_with_diagnostics(result, &helper_log, &installer_log),
         retryable,
     }
-}
-
-pub(crate) fn format_v2_failure(result: &gmark_update_core::ApplyResultV2) -> String {
-    let helper_log = PathBuf::from("<transaction>/helper.log");
-    let installer_log = PathBuf::from("<transaction>/installer.log");
-    format_v2_failure_with_diagnostics(result, &helper_log, &installer_log)
 }
 
 fn format_v2_failure_with_diagnostics(

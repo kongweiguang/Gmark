@@ -1,0 +1,422 @@
+// @author kongweiguang
+
+//! Unified structured document view composing `SourceSurfaceView` with format-specific subdomains.
+//!
+//! Supports lossless in-tab switching across four modes (`Live`, `Source`, `Split`, `Preview`)
+//! over a single shared `SharedSourceDocument` (`DocumentController` + single `DocumentLease`),
+//! reusing `gmark_plugin_sdk::SplitViewState` / `render_split_container` for Split mode.
+
+mod actions;
+mod commands;
+mod context_menu;
+mod contributions;
+mod inspector;
+mod keyboard;
+mod mode;
+mod render;
+mod subscriptions;
+
+pub use mode::StructuredViewMode;
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+use gmark_document_core::{DocumentBackendKind, DocumentFormat, FormatId};
+use gmark_json_graph::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
+use gmark_paged_document::{FileIdentity, OpenProbe, OpenStrategy, ProbeOptions};
+use gmark_plugin_sdk::{
+    PaneItemEventSink, PaneItemId, SPLIT_VIEW_DIVIDER_WIDTH, SPLIT_VIEW_MAX_RATIO,
+    SPLIT_VIEW_MIN_RATIO, SplitViewState,
+};
+use gmark_plugin_source::{SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceView};
+use gmark_ui::i18n::I18nManager;
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription};
+
+use self::subscriptions::wire_subscriptions;
+
+use crate::json_graph::JsonGraphState;
+use crate::json_graph::layout::MIN_ZOOM;
+use crate::json_lines::JsonLinesState;
+use crate::tabular::TabularState;
+
+/// Default left-pane ratio in Split mode (`0.45` source / `0.55` structure).
+pub const DEFAULT_SPLIT_RATIO: f32 = 0.45;
+/// Minimum allowed left-pane ratio in Split mode (`0.25`, aligned with `SplitViewHost`).
+pub const MIN_SPLIT_RATIO: f32 = SPLIT_VIEW_MIN_RATIO;
+/// Maximum allowed left-pane ratio in Split mode (`0.75`, aligned with `SplitViewHost`).
+pub const MAX_SPLIT_RATIO: f32 = SPLIT_VIEW_MAX_RATIO;
+/// Width in pixels of the interactive draggable Split divider (`7px`).
+pub const SPLIT_DIVIDER_WIDTH: f32 = SPLIT_VIEW_DIVIDER_WIDTH;
+
+/// Format-specific subdomain state owned by [`StructuredSurfaceView`].
+pub enum StructuredDomain {
+    JsonGraph(JsonGraphState),
+    Tabular(TabularState),
+    JsonLines(JsonLinesState),
+}
+
+impl StructuredDomain {
+    /// Returns `true` when any structured `TextInput` inside this subdomain has active IME state.
+    #[must_use]
+    pub fn has_active_ime_composition(&self, cx: &App) -> bool {
+        match self {
+            Self::JsonGraph(state) => state.has_active_ime_composition(cx),
+            Self::Tabular(state) => state.has_active_ime_composition(cx),
+            Self::JsonLines(state) => state.has_active_ime_composition(cx),
+        }
+    }
+
+    /// Returns a human-readable structure mode label for the bottom status bar.
+    #[must_use]
+    pub const fn structure_label(&self) -> &'static str {
+        match self {
+            Self::JsonGraph(_) => "JSON Graph",
+            Self::Tabular(_) => "Table",
+            Self::JsonLines(_) => "JSONL",
+        }
+    }
+}
+
+/// Configuration passed when instantiating a [`StructuredSurfaceView`].
+#[derive(Clone)]
+pub struct StructuredSurfaceConfig {
+    pub item_id: PaneItemId,
+    pub initial_mode: StructuredViewMode,
+    pub split_ratio: f32,
+    pub recovery_dir: Option<PathBuf>,
+    pub event_sink: Option<PaneItemEventSink>,
+}
+
+impl Default for StructuredSurfaceConfig {
+    fn default() -> Self {
+        Self {
+            item_id: PaneItemId::new(),
+            initial_mode: StructuredViewMode::Live,
+            split_ratio: DEFAULT_SPLIT_RATIO,
+            recovery_dir: None,
+            event_sink: None,
+        }
+    }
+}
+
+/// Unified GPUI view hosting `SourceSurfaceView` + a structured subdomain over one shared document.
+pub struct StructuredSurfaceView {
+    pub(crate) item_id: PaneItemId,
+    pub(crate) format_id: FormatId,
+    pub(crate) source_surface: Entity<SourceSurfaceView>,
+    pub(crate) domain: StructuredDomain,
+    pub(crate) mode: StructuredViewMode,
+    pub(crate) split_state: SplitViewState,
+    pub(crate) inspector_open: bool,
+    pub(crate) document_epoch: u64,
+    pub(crate) last_projected_revision: Option<u64>,
+    pub(crate) event_sink: Option<PaneItemEventSink>,
+    pub(crate) pending_focus_restore: bool,
+    pub(crate) focus_handle: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for StructuredSurfaceView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self.mode {
+            StructuredViewMode::Source => self.source_surface.read(cx).focus_handle(cx),
+            StructuredViewMode::Live | StructuredViewMode::Split | StructuredViewMode::Preview => {
+                self.focus_handle.clone()
+            }
+        }
+    }
+}
+
+impl StructuredSurfaceView {
+    /// Creates a [`StructuredSurfaceView`] wrapping an existing [`SharedSourceDocument`].
+    pub fn new_from_shared(
+        document: SharedSourceDocument,
+        probe: OpenProbe,
+        format_id: FormatId,
+        file_path: Option<PathBuf>,
+        config: StructuredSurfaceConfig,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let source_config = SourceSurfaceConfig {
+            item_id: config.item_id,
+            recovery_dir: config.recovery_dir.clone(),
+            embedded_in_split: true,
+            event_sink: config.event_sink.clone(),
+            ..SourceSurfaceConfig::default()
+        };
+        let source_format_id = format_id.clone();
+        let source_surface = cx.new(|cx| {
+            SourceSurfaceView::new_from_shared(
+                document,
+                probe,
+                source_format_id,
+                file_path,
+                source_config,
+                cx,
+            )
+        });
+        Self::from_source_surface(source_surface, format_id, config, cx)
+    }
+
+    /// Forks a sibling [`StructuredSurfaceView`] sharing the same `DocumentController` with a fresh
+    /// `DocumentLease` and independent `DocumentViewInstanceId`.
+    pub fn fork_from_existing(
+        source_entity: &Entity<SourceSurfaceView>,
+        format_id: FormatId,
+        config: StructuredSurfaceConfig,
+        cx: &mut App,
+    ) -> Result<Entity<Self>> {
+        let source_config = SourceSurfaceConfig {
+            item_id: config.item_id,
+            recovery_dir: config.recovery_dir.clone(),
+            embedded_in_split: true,
+            event_sink: config.event_sink.clone(),
+            ..SourceSurfaceConfig::default()
+        };
+        let (forked_doc, file_path, has_conflict, probe) = {
+            let src = source_entity.read(cx);
+            let forked_doc = src.document().fork_view_instance()?;
+            let file_path = src.file_path();
+            let has_conflict = src.has_external_conflict();
+            let strategy = match forked_doc.backend_kind() {
+                DocumentBackendKind::Resident => OpenStrategy::Resident,
+                DocumentBackendKind::Paged => OpenStrategy::Paged,
+            };
+            let probe = OpenProbe {
+                len: forked_doc.len(),
+                identity: FileIdentity {
+                    path: file_path.clone().unwrap_or_default(),
+                    len: forked_doc.len(),
+                    modified_nanos: None,
+                    os_file_id: None,
+                },
+                options: ProbeOptions::default(),
+                format: format_id
+                    .to_legacy_document_format()
+                    .unwrap_or(DocumentFormat::PlainText),
+                encoding: forked_doc.encoding(),
+                strategy,
+                force_safe_source: strategy == OpenStrategy::Paged,
+                estimated_lines: forked_doc.line_count(),
+                estimated_structural_units: 0,
+            };
+            (forked_doc, file_path, has_conflict, probe)
+        };
+        let source_format_id = format_id.clone();
+        let forked_source = cx.new(|inner_cx| {
+            let mut view = SourceSurfaceView::new_from_shared(
+                forked_doc,
+                probe,
+                source_format_id,
+                file_path,
+                source_config,
+                inner_cx,
+            );
+            view.set_external_conflict(has_conflict, inner_cx);
+            view
+        });
+        Ok(cx.new(|cx| Self::from_source_surface(forked_source, format_id, config, cx)))
+    }
+
+    fn from_source_surface(
+        source_surface: Entity<SourceSurfaceView>,
+        format_id: FormatId,
+        config: StructuredSurfaceConfig,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let domain = build_domain_for_format(&format_id, cx);
+        let mut subscriptions = wire_subscriptions(&source_surface, &domain, cx);
+        subscriptions.push(cx.observe_global::<I18nManager>(|this, cx| {
+            this.sync_localized_placeholders(cx);
+            cx.notify();
+        }));
+        let mut view = Self {
+            item_id: config.item_id,
+            format_id,
+            source_surface,
+            domain,
+            mode: config.initial_mode,
+            split_state: SplitViewState::new(config.split_ratio),
+            inspector_open: false,
+            document_epoch: 1,
+            last_projected_revision: None,
+            event_sink: config.event_sink,
+            pending_focus_restore: false,
+            focus_handle: cx.focus_handle(),
+            _subscriptions: subscriptions,
+        };
+        if view.mode == StructuredViewMode::Split
+            && let StructuredDomain::JsonGraph(graph) = &mut view.domain
+        {
+            graph.request_auto_fit(MIN_ZOOM);
+        }
+        view.rebuild_projection(cx);
+        view
+    }
+
+    /// Returns this structured view's stable [`PaneItemId`].
+    #[must_use]
+    pub const fn item_id(&self) -> PaneItemId {
+        self.item_id
+    }
+
+    /// Returns the structured [`FormatId`] hosted by this view.
+    #[must_use]
+    pub fn format_id(&self) -> FormatId {
+        self.format_id.clone()
+    }
+
+    /// Returns the embedded reusable [`SourceSurfaceView`] entity.
+    #[must_use]
+    pub fn source_surface(&self) -> &Entity<SourceSurfaceView> {
+        &self.source_surface
+    }
+
+    /// Returns the active per-view presentation mode (`Live` / `Source` / `Split` / `Preview`).
+    #[must_use]
+    pub const fn view_mode(&self) -> StructuredViewMode {
+        self.mode
+    }
+
+    /// Returns `true` when edits are blocked by either `Preview` mode or underlying source read-only state.
+    #[must_use]
+    pub fn is_read_only_effective(&self, cx: &App) -> bool {
+        self.mode.is_read_only_projection() || self.source_surface.read(cx).is_read_only()
+    }
+
+    /// Switches view mode losslessly within this tab without affecting sibling views or Undo stack.
+    pub fn set_view_mode(&mut self, mode: StructuredViewMode, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        let previous = self.mode;
+        self.mode = mode;
+        if mode.is_read_only_projection() {
+            self.cancel_any_active_edit();
+        }
+        self.ensure_projection_current(cx);
+        self.prepare_camera_after_mode_switch(previous, mode);
+        cx.notify();
+    }
+
+    fn cancel_any_active_edit(&mut self) {
+        match &mut self.domain {
+            StructuredDomain::JsonGraph(graph) => {
+                crate::json_graph::editing::cancel_edit(graph);
+                graph.context_menu = None;
+            }
+            StructuredDomain::Tabular(tabular) => {
+                tabular.cancel_cell_edit();
+            }
+            StructuredDomain::JsonLines(jsonl) => {
+                jsonl.cancel_record_edit();
+            }
+        }
+    }
+
+    /// Returns whether the structured inspector panel is currently open.
+    #[must_use]
+    pub const fn is_inspector_open(&self) -> bool {
+        self.inspector_open
+    }
+
+    /// Returns the current Split left-pane ratio in `[0.25, 0.75]`.
+    #[must_use]
+    pub const fn split_ratio(&self) -> f32 {
+        self.split_state.ratio()
+    }
+
+    /// Updates the Split divider ratio clamped to `[MIN_SPLIT_RATIO, MAX_SPLIT_RATIO]`.
+    pub fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
+        if self.split_state.set_ratio(ratio) {
+            cx.notify();
+        }
+    }
+
+    /// Returns read-only access to the active [`StructuredDomain`].
+    #[must_use]
+    pub fn domain(&self) -> &StructuredDomain {
+        &self.domain
+    }
+
+    /// Returns read-only access to [`TabularState`] when hosting CSV/TSV.
+    #[must_use]
+    pub fn tabular_state(&self) -> Option<&TabularState> {
+        match &self.domain {
+            StructuredDomain::Tabular(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// Returns read-only access to [`JsonLinesState`] when hosting JSONL.
+    #[must_use]
+    pub fn json_lines_state(&self) -> Option<&JsonLinesState> {
+        match &self.domain {
+            StructuredDomain::JsonLines(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// Returns read-only access to [`JsonGraphState`] when hosting JSON.
+    #[must_use]
+    pub fn json_graph_state(&self) -> Option<&JsonGraphState> {
+        match &self.domain {
+            StructuredDomain::JsonGraph(state) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// Rebuilds the active subdomain projection if the shared document revision advanced.
+    pub fn ensure_projection_current(&mut self, cx: &mut Context<Self>) {
+        let current_rev = self.source_surface.read(cx).document().revision();
+        if self.last_projected_revision != Some(current_rev) {
+            self.rebuild_projection(cx);
+        }
+    }
+
+    /// Forces a projection rebuild from the current shared document snapshot.
+    pub fn rebuild_projection(&mut self, cx: &mut Context<Self>) {
+        let doc = self.source_surface.read(cx).document().clone();
+        let revision = doc.revision();
+        match &mut self.domain {
+            StructuredDomain::JsonGraph(graph) => {
+                if let Ok(snapshot) = doc.snapshot() {
+                    graph.rebuild_from_snapshot(
+                        snapshot.as_ref(),
+                        self.document_epoch,
+                        DEFAULT_JSON_GRAPH_ITEM_LIMIT,
+                    );
+                }
+            }
+            StructuredDomain::Tabular(tabular) => {
+                tabular.rebuild_from_document(&doc);
+            }
+            StructuredDomain::JsonLines(jsonl) => {
+                if let Ok(snapshot) = doc.snapshot() {
+                    jsonl.rebuild_from_snapshot(snapshot.as_ref(), self.document_epoch);
+                }
+            }
+        }
+        self.last_projected_revision = Some(revision);
+    }
+
+    pub(crate) fn sync_after_structured_mutation(&mut self, cx: &mut Context<Self>) {
+        self.source_surface.update(cx, |source, cx| {
+            source.sync_from_shared_document(cx);
+        });
+        self.rebuild_projection(cx);
+        cx.notify();
+    }
+}
+
+fn build_domain_for_format(format_id: &FormatId, cx: &mut App) -> StructuredDomain {
+    if *format_id == FormatId::JSON {
+        StructuredDomain::JsonGraph(JsonGraphState::new(cx))
+    } else if *format_id == FormatId::JSON_LINES {
+        StructuredDomain::JsonLines(JsonLinesState::new(cx))
+    } else if *format_id == FormatId::TSV {
+        StructuredDomain::Tabular(TabularState::new(b'\t', cx))
+    } else {
+        StructuredDomain::Tabular(TabularState::new(b',', cx))
+    }
+}

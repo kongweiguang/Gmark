@@ -1,74 +1,87 @@
 // @author kongweiguang
 
-//! Application and editor menu action dispatch.
+//! Application and workbench menu action dispatch + idempotent multi-window quit coordination.
 
 use super::*;
 
-fn is_editor_scoped_menu_action(action: &dyn Action) -> bool {
-    is_editor_dispatch_action(action)
-        || action.as_any().is::<SaveDocument>()
-        || action.as_any().is::<SaveDocumentAs>()
-        || action.as_any().is::<ExportHtml>()
-        || action.as_any().is::<ExportImage>()
-        || action.as_any().is::<ExportPdf>()
-        || action.as_any().is::<ExportSelection>()
-        || action.as_any().is::<ShowDocumentInfo>()
-        || action.as_any().is::<ShowDocumentOutline>()
-        || action.as_any().is::<ShowStructureView>()
-        || action.as_any().is::<ShowStructuredInspector>()
-        || action.as_any().is::<FocusStructuredFilter>()
-        || action.as_any().is::<FocusStructuredColumns>()
-        || action.as_any().is::<NormalizeLineEndingsLf>()
-        || action.as_any().is::<NormalizeLineEndingsCrLf>()
-        || action.as_any().is::<NormalizeLineEndingsCr>()
-        || action.as_any().is::<QuitApplication>()
-        || action.as_any().is::<CloseWindow>()
-        || action.as_any().is::<NewTab>()
-        || action.as_any().is::<CloseTab>()
-        || action.as_any().is::<ReopenClosedTab>()
-        || action.as_any().is::<CheckForUpdates>()
-        || action.as_any().is::<ShowAbout>()
-        || action.as_any().is::<InstallCliTool>()
-        || action.as_any().is::<UninstallCliTool>()
-        || action.as_any().is::<ToggleWorkspace>()
-        || action.as_any().is::<ToggleDocumentSidebar>()
-        || action.as_any().is::<OpenFolder>()
-        || action.as_any().is::<InsertResource>()
-        || action.as_any().is::<ToggleFocusMode>()
-        || action.as_any().is::<ToggleTypewriterMode>()
+use gmark_application::OpenEntryPoint;
+use gmark_document_core::FormatId;
+use gmark_document_runtime::DocumentId;
+use gmark_workbench::{
+    CloseRequestOutcome, CommandDispatchResult, DocumentOpenRequest, ModalDialogState, NoticeLevel,
+    workspace::WorkspacePathOpen,
+};
+
+use crate::composition::DesktopComposition;
+
+#[cfg(test)]
+fn is_workbench_scoped_menu_action(action: &dyn Action) -> bool {
+    let any = action.as_any();
+    is_focused_window_dispatch_action(action)
+        || any.is::<SaveDocument>()
+        || any.is::<SaveDocumentAs>()
+        || any.is::<ExportHtml>()
+        || any.is::<ExportImage>()
+        || any.is::<ExportPdf>()
+        || any.is::<ExportSelection>()
+        || any.is::<ShowDocumentInfo>()
+        || any.is::<ShowDocumentOutline>()
+        || any.is::<ShowStructureView>()
+        || any.is::<ShowStructuredInspector>()
+        || any.is::<FocusStructuredFilter>()
+        || any.is::<FocusStructuredColumns>()
+        || any.is::<NormalizeLineEndingsLf>()
+        || any.is::<NormalizeLineEndingsCrLf>()
+        || any.is::<NormalizeLineEndingsCr>()
+        || any.is::<QuitApplication>()
+        || any.is::<CloseWindow>()
+        || any.is::<NewTab>()
+        || any.is::<CloseTab>()
+        || any.is::<ReopenClosedTab>()
+        || any.is::<CheckForUpdates>()
+        || any.is::<ShowAbout>()
+        || any.is::<InstallCliTool>()
+        || any.is::<UninstallCliTool>()
+        || any.is::<ToggleWorkspace>()
+        || any.is::<ToggleDocumentSidebar>()
+        || any.is::<OpenFolder>()
+        || any.is::<InsertResource>()
+        || any.is::<ToggleFocusMode>()
+        || any.is::<ToggleTypewriterMode>()
 }
 
-/// 这些 action 必须沿窗口焦点路径分发，才能由当前 Block 或 Editor 处理。
-/// 全局菜单与 Windows/Linux 自绘菜单共用同一判定，避免两条入口能力漂移。
-fn is_editor_dispatch_action(action: &dyn Action) -> bool {
-    action.as_any().is::<Undo>()
-        || action.as_any().is::<Redo>()
-        || action.as_any().is::<Cut>()
-        || action.as_any().is::<Copy>()
-        || action.as_any().is::<CopyAsMarkdown>()
-        || action.as_any().is::<Paste>()
-        || action.as_any().is::<PasteAsPlainText>()
-        || action.as_any().is::<SelectAll>()
-        || action.as_any().is::<DuplicateLine>()
-        || action.as_any().is::<DeleteLine>()
-        || action.as_any().is::<MoveLineUp>()
-        || action.as_any().is::<MoveLineDown>()
-        || action.as_any().is::<FindInDocument>()
-        || action.as_any().is::<ReplaceInDocument>()
-        || action.as_any().is::<FindNext>()
-        || action.as_any().is::<FindPrevious>()
-        || action.as_any().is::<BoldSelection>()
-        || action.as_any().is::<ItalicSelection>()
-        || action.as_any().is::<StrikethroughSelection>()
-        || action.as_any().is::<UnderlineSelection>()
-        || action.as_any().is::<HighlightSelection>()
-        || action.as_any().is::<SuperscriptSelection>()
-        || action.as_any().is::<SubscriptSelection>()
-        || action.as_any().is::<InlineMathSelection>()
-        || action.as_any().is::<CodeSelection>()
-        || action.as_any().is::<LinkSelection>()
+/// 这些 action 必须沿窗口焦点路径分发，才能由当前焦点文档视图或输入框处理。
+fn is_focused_window_dispatch_action(action: &dyn Action) -> bool {
+    let any = action.as_any();
+    any.is::<Undo>()
+        || any.is::<Redo>()
+        || any.is::<Cut>()
+        || any.is::<Copy>()
+        || any.is::<CopyAsMarkdown>()
+        || any.is::<Paste>()
+        || any.is::<PasteAsPlainText>()
+        || any.is::<SelectAll>()
+        || any.is::<DuplicateLine>()
+        || any.is::<DeleteLine>()
+        || any.is::<MoveLineUp>()
+        || any.is::<MoveLineDown>()
+        || any.is::<FindInDocument>()
+        || any.is::<ReplaceInDocument>()
+        || any.is::<FindNext>()
+        || any.is::<FindPrevious>()
+        || any.is::<BoldSelection>()
+        || any.is::<ItalicSelection>()
+        || any.is::<StrikethroughSelection>()
+        || any.is::<UnderlineSelection>()
+        || any.is::<HighlightSelection>()
+        || any.is::<SuperscriptSelection>()
+        || any.is::<SubscriptSelection>()
+        || any.is::<InlineMathSelection>()
+        || any.is::<CodeSelection>()
+        || any.is::<LinkSelection>()
 }
 
+#[cfg(test)]
 pub(super) fn is_window_context_menu_action(action: &dyn Action) -> bool {
     action.as_any().is::<NewWindow>()
         || action.as_any().is::<OpenFile>()
@@ -81,7 +94,7 @@ pub(super) fn is_window_context_menu_action(action: &dyn Action) -> bool {
         || action.as_any().is::<UninstallCliTool>()
         || action.as_any().is::<OpenCrashReports>()
         || action.as_any().is::<OpenPrivacyPolicy>()
-        || is_editor_scoped_menu_action(action)
+        || is_workbench_scoped_menu_action(action)
 }
 
 pub(super) fn current_window_candidates(cx: &mut App) -> Vec<AnyWindowHandle> {
@@ -110,19 +123,21 @@ pub(super) fn current_window_candidates(cx: &mut App) -> Vec<AnyWindowHandle> {
     candidates
 }
 
-fn request_close_editor_window(window: AnyWindowHandle, cx: &mut App) -> bool {
-    let Some(window) = window.downcast::<Editor>() else {
+fn request_close_workbench_window(window: AnyWindowHandle, cx: &mut App) -> bool {
+    let Some(window) = window.downcast::<Workbench>() else {
         return false;
     };
 
     window
-        .update(cx, |editor, window, cx| {
-            editor.request_close_current_window(window, cx);
+        .update(cx, |workbench, window, cx| {
+            // 关闭完成统一由 `WorkbenchEvent::WindowCloseCompleted` 订阅器单点执行 `window.remove_window()`，
+            // 此处不再二次销毁窗口。
+            let _ = workbench.request_close_window(window, cx);
         })
         .is_ok()
 }
 
-fn request_close_current_editor_window(cx: &mut App) {
+fn request_close_current_workbench_window(cx: &mut App) {
     let candidates = current_window_candidates(cx);
     if candidates.is_empty() {
         cx.quit();
@@ -130,19 +145,18 @@ fn request_close_current_editor_window(cx: &mut App) {
     }
 
     for window in candidates {
-        if request_close_editor_window(window, cx) {
+        if request_close_workbench_window(window, cx) {
             return;
         }
     }
 }
 
+/// 发起用户主动退出流程；实际窗口检查延后至下一 GPUI 回合，避免在实体回调中持锁重入。
 pub(crate) fn request_quit_application(cx: &mut App) -> QuitRequestOutcome {
     request_quit_with_intent(QuitIntent::UserQuit, cx)
 }
 
-/// Starts the update restart quit flow.  Installation is deliberately not
-/// prepared here: this function only records the intent and defers the window
-/// veto checks until the current editor callback has returned to GPUI.
+/// 发起更新重启退出流程；仅记录意图并延后检查所有窗口，所有脏文档批准后才移交安装器。
 pub(crate) fn request_update_quit_application(cx: &mut App) -> QuitRequestOutcome {
     request_quit_with_intent(QuitIntent::ApplyUpdate, cx)
 }
@@ -155,21 +169,85 @@ fn request_quit_with_intent(intent: QuitIntent, cx: &mut App) -> QuitRequestOutc
     outcome
 }
 
-/// Re-runs a previously vetoed request after an unsaved dialog saves/discards
-/// its document or after a window is removed.  The second scheduling boundary
-/// is intentional: the close button itself is an editor callback and may have
-/// just removed that callback's window.
+/// 在未保存确认弹窗完成保存/丢弃或窗口关闭后继续评估剩余窗口的退出批准状态。
 pub(crate) fn continue_pending_quit(cx: &mut App) {
     if QuitCoordinator::schedule_continuation(cx) {
         cx.defer(evaluate_quit_application);
     }
 }
 
-/// Cancels the current intent when the user keeps editing, a save fails, or an
-/// external-file conflict remains unresolved.  Calling this for a normal close
-/// is harmless because the coordinator is idle.
+/// 在用户取消关闭、保存失败或存在未解决外部冲突时中止当前退出流程。
 pub(crate) fn abort_pending_quit(cx: &mut App) {
     let _ = QuitCoordinator::abort(cx);
+}
+
+enum WindowQuitCheck {
+    Approved,
+    Vetoed(Vec<DocumentId>),
+    AbortedExternalConflict,
+}
+
+/// 在单扇 `Workbench` 窗口上检查退出前置条件：
+/// - 干净窗口直接批准且不提前销毁窗口（防止后续脏窗口取消时误关干净窗口）；
+/// - 存在未解决外部冲突模态时立即中止整次退出；
+/// - 存在未处理脏文档或不可分离项时委托 `Workbench::request_close_window` 弹出唯一模态。
+fn check_workbench_for_quit(
+    window: WindowHandle<Workbench>,
+    cx: &mut App,
+) -> Option<WindowQuitCheck> {
+    window
+        .update(cx, |workbench, window, cx| {
+            if matches!(
+                workbench.overlays().modal(),
+                Some(ModalDialogState::ExternalConflict(_))
+            ) {
+                return WindowQuitCheck::AbortedExternalConflict;
+            }
+            if matches!(
+                workbench.overlays().modal(),
+                Some(ModalDialogState::UnsavedChanges(_))
+            ) {
+                window.activate_window();
+                return WindowQuitCheck::Vetoed(Vec::new());
+            }
+
+            let mut blocked = false;
+            let mut unhandled_dirty_docs = Vec::new();
+            for (_, entry) in workbench.pane_tree().all_tabs() {
+                if !entry.item.can_detach(cx).is_allowed() {
+                    blocked = true;
+                }
+                if entry.item.is_dirty(cx) {
+                    let doc_id = entry
+                        .item
+                        .shared_document_id(cx)
+                        .unwrap_or_else(|| DocumentId::from_uuid(entry.tab_id.as_uuid()));
+                    if !QuitCoordinator::is_document_handled(cx, doc_id)
+                        && !unhandled_dirty_docs.contains(&doc_id)
+                    {
+                        unhandled_dirty_docs.push(doc_id);
+                    }
+                }
+            }
+
+            if !blocked && unhandled_dirty_docs.is_empty() {
+                return WindowQuitCheck::Approved;
+            }
+
+            match workbench.request_close_window(window, cx) {
+                CloseRequestOutcome::ClosedImmediately => WindowQuitCheck::Approved,
+                CloseRequestOutcome::PromptingUser { .. } => {
+                    window.activate_window();
+                    WindowQuitCheck::Vetoed(unhandled_dirty_docs)
+                }
+                CloseRequestOutcome::Blocked(_) => {
+                    window.activate_window();
+                    WindowQuitCheck::Vetoed(Vec::new())
+                }
+                CloseRequestOutcome::NotFound => WindowQuitCheck::Approved,
+            }
+        })
+        .ok()
 }
 
 fn evaluate_quit_application(cx: &mut App) {
@@ -179,22 +257,22 @@ fn evaluate_quit_application(cx: &mut App) {
 
     let mut vetoed = false;
     for candidate in current_window_candidates(cx) {
-        let Some(window) = candidate.downcast::<Editor>() else {
+        let Some(window) = candidate.downcast::<Workbench>() else {
             continue;
         };
-
-        // A window may disappear between collecting handles and evaluating it
-        // (for example, a discard-and-close action).  A stale handle is not a
-        // veto; treating it as one was the source of the old indefinite wait.
-        match window.update(cx, |editor, window, cx| {
-            editor.on_window_should_close_for_quit(window, cx)
-        }) {
-            Ok(true) => {}
-            Ok(false) => {
+        match check_workbench_for_quit(window, cx) {
+            Some(WindowQuitCheck::Approved) | None => {}
+            Some(WindowQuitCheck::AbortedExternalConflict) => {
+                QuitCoordinator::abort(cx);
+                return;
+            }
+            Some(WindowQuitCheck::Vetoed(pending_docs)) => {
+                for doc_id in pending_docs {
+                    let _ = QuitCoordinator::mark_document_pending(cx, doc_id);
+                }
                 vetoed = true;
                 break;
             }
-            Err(_) => {}
         }
     }
 
@@ -214,139 +292,123 @@ fn evaluate_quit_application(cx: &mut App) {
                 QuitCoordinator::complete(cx);
                 cx.quit();
             } else {
-                // No helper/plan is left behind when the handoff cannot be
-                // prepared; the verified artifact remains ready for retry.
                 QuitCoordinator::abort(cx);
             }
         }
     }
 }
 
-fn menu_block_kind(action: &dyn Action) -> Option<BlockKind> {
-    if action.as_any().is::<SetHeading1>() {
-        Some(BlockKind::Heading { level: 1 })
-    } else if action.as_any().is::<SetHeading2>() {
-        Some(BlockKind::Heading { level: 2 })
-    } else if action.as_any().is::<SetHeading3>() {
-        Some(BlockKind::Heading { level: 3 })
-    } else if action.as_any().is::<SetHeading4>() {
-        Some(BlockKind::Heading { level: 4 })
-    } else if action.as_any().is::<SetHeading5>() {
-        Some(BlockKind::Heading { level: 5 })
-    } else if action.as_any().is::<SetHeading6>() {
-        Some(BlockKind::Heading { level: 6 })
-    } else if action.as_any().is::<SetParagraph>() {
-        Some(BlockKind::Paragraph)
-    } else if action.as_any().is::<SetBulletedList>() {
-        Some(BlockKind::BulletedListItem)
-    } else if action.as_any().is::<SetNumberedList>() {
-        Some(BlockKind::NumberedListItem)
-    } else if action.as_any().is::<SetTaskList>() {
-        Some(BlockKind::TaskListItem { checked: false })
-    } else if action.as_any().is::<SetQuote>() {
-        Some(BlockKind::Quote)
-    } else if action.as_any().is::<SetCodeBlock>() {
-        Some(BlockKind::CodeBlock { language: None })
-    } else {
-        None
-    }
+fn reopen_closed_tab_on_active_workbench(cx: &mut App) {
+    let router = DesktopComposition::ensure(cx).open_router();
+    let policy = windows::default_loading_policy();
+    let _ = with_active_workbench(cx, move |wb, window, cx| {
+        let Some(record) = wb.pop_closed_tab() else {
+            return;
+        };
+        let target_pane = wb
+            .pane_tree()
+            .pane(record.original_pane)
+            .map(|_| record.original_pane);
+        if let Some(path) = record.path {
+            if let Err(error) = wb.open_path_via_router(
+                WorkspacePathOpen::new(
+                    path.clone(),
+                    target_pane,
+                    OpenEntryPoint::ReopenClosedTab,
+                    policy,
+                ),
+                router.as_ref(),
+                window,
+                cx,
+            ) {
+                eprintln!(
+                    "failed to reopen closed tab '{}': {error:#}",
+                    path.display()
+                );
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
+        } else {
+            let mut request = DocumentOpenRequest::new_untitled(record.format_id);
+            request.recovery_id = record.recovery_id;
+            request.view_state = Some(record.view_state);
+            request.entry_point = OpenEntryPoint::ReopenClosedTab;
+            if let Err(error) = wb.open_document(request, target_pane, window, cx) {
+                eprintln!("failed to reopen untitled tab: {error:#}");
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
+        }
+    });
 }
 
 /// Executes one of the app-menu actions against the current application state.
 pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
     if action.as_any().is::<NewWindow>() {
         if let Err(error) = open_editor_window(cx, String::new(), None) {
-            eprintln!("failed to open editor window: {error}");
+            eprintln!("failed to open workbench window: {error}");
         }
     } else if action.as_any().is::<NewTab>() {
-        let _ = with_active_editor(cx, |editor, _window, cx| {
-            editor.new_untitled_tab(cx);
+        let _ = with_active_workbench(cx, |wb, window, cx| {
+            if let Err(error) = wb.open_document(
+                DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
+                None,
+                window,
+                cx,
+            ) {
+                eprintln!("failed to open new untitled tab: {error:#}");
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
+                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+            }
         });
     } else if action.as_any().is::<OpenFile>() {
         prompt_and_open_files(cx);
     } else if action.as_any().is::<OpenSafeSource>() {
         prompt_and_open_safe_source(cx);
     } else if action.as_any().is::<OpenFolder>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_open_folder_action(&OpenFolder, window, cx);
-        });
+        if let Some(window) = cx.active_window() {
+            prompt_open_folder_in_window(window.window_id(), cx);
+        }
     } else if action.as_any().is::<OpenPreferences>() {
-        if let Err(error) = open_preferences_window(cx) {
-            eprintln!("failed to open preferences: {error}");
+        if let Err(error) = open_settings_tab(cx) {
+            eprintln!("failed to open settings tab: {error}");
         }
     } else if let Some(action) = action.as_any().downcast_ref::<OpenRecentFile>() {
         open_recent_file(cx, PathBuf::from(&action.path));
     } else if action.as_any().is::<NoRecentFiles>() {
     } else if action.as_any().is::<AddLanguageConfig>() {
         prompt_and_import_language_config(cx);
-    } else if action.as_any().is::<InsertResource>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_insert_resource_action(&InsertResource, window, cx);
-        });
-    } else if is_editor_dispatch_action(action) {
+    } else if is_focused_window_dispatch_action(action) {
         let action = action.boxed_clone();
-        let _ = with_active_editor(cx, |_editor, window, cx| {
+        let _ = with_active_workbench(cx, |_wb, window, cx| {
             window.dispatch_action(action, cx);
         });
-    } else if let Some(kind) = menu_block_kind(action) {
-        let _ = with_active_editor(cx, |editor, _window, cx| {
-            editor.set_active_block_kind(kind, cx)
-        });
-    } else if action.as_any().is::<SaveDocument>() {
-        let _ = with_active_editor(cx, |editor, window, cx| editor.save_document(window, cx));
-    } else if action.as_any().is::<SaveDocumentAs>() {
-        let _ = with_active_editor(cx, |editor, window, cx| editor.save_document_as(window, cx));
-    } else if action.as_any().is::<ExportHtml>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.export_document_via_prompt(ExportFormat::Html, window, cx)
-        });
-    } else if action.as_any().is::<ExportImage>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.export_document_via_prompt(ExportFormat::Png, window, cx)
-        });
-    } else if action.as_any().is::<ExportPdf>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.export_document_via_prompt(ExportFormat::Pdf, window, cx)
-        });
-    } else if action.as_any().is::<ExportSelection>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_export_selection_action(&ExportSelection, window, cx)
-        });
-    } else if action.as_any().is::<ShowDocumentInfo>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_show_document_info(&ShowDocumentInfo, window, cx)
-        });
-    } else if action.as_any().is::<ShowDocumentOutline>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_show_document_outline(&ShowDocumentOutline, window, cx)
-        });
-    } else if action.as_any().is::<ShowStructureView>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_show_structure_view(&ShowStructureView, window, cx)
-        });
-    } else if action.as_any().is::<ShowStructuredInspector>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_show_structured_inspector(&ShowStructuredInspector, window, cx)
-        });
-    } else if action.as_any().is::<FocusStructuredFilter>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_focus_structured_filter(&FocusStructuredFilter, window, cx)
-        });
-    } else if action.as_any().is::<FocusStructuredColumns>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_focus_structured_columns(&FocusStructuredColumns, window, cx)
-        });
-    } else if action.as_any().is::<NormalizeLineEndingsLf>() {
-        let _ = with_active_editor(cx, |editor, _window, cx| {
-            editor.normalize_line_endings(gmark_document::LineEnding::Lf, cx);
-        });
-    } else if action.as_any().is::<NormalizeLineEndingsCrLf>() {
-        let _ = with_active_editor(cx, |editor, _window, cx| {
-            editor.normalize_line_endings(gmark_document::LineEnding::CrLf, cx);
-        });
-    } else if action.as_any().is::<NormalizeLineEndingsCr>() {
-        let _ = with_active_editor(cx, |editor, _window, cx| {
-            editor.normalize_line_endings(gmark_document::LineEnding::Cr, cx);
+    } else if let Some(command) = action_to_document_command(action) {
+        let _ = with_active_workbench(cx, move |wb, window, cx| {
+            if let CommandDispatchResult::Unsupported(reason) =
+                wb.dispatch_document_command(command, window, cx)
+            {
+                eprintln!("document command unsupported: {reason}");
+                let msg = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .shell
+                    .command_unsupported_template
+                    .replace("{detail}", &reason);
+                wb.show_notice(NoticeLevel::Warning, msg, cx);
+            }
         });
     } else if let Some(action) = action.as_any().downcast_ref::<SelectLanguage>() {
         match apply_configured_language(cx, &action.language_id) {
@@ -366,199 +428,57 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
             }
         }
     } else if action.as_any().is::<CheckForUpdates>() {
-        request_update_check_on_active_editor(cx);
+        request_update_check_on_active_workbench(cx);
     } else if action.as_any().is::<OpenCrashReports>() {
         open_crash_reports(cx);
     } else if action.as_any().is::<OpenPrivacyPolicy>() {
         cx.open_url(PRIVACY_POLICY_URL);
     } else if action.as_any().is::<ShowAbout>() {
-        show_info_dialog_on_active_editor(cx, InfoDialogKind::About);
+        show_about_dialog_on_active_workbench(cx);
     } else if action.as_any().is::<InstallCliTool>() {
         install_cli_tool(cx);
     } else if action.as_any().is::<UninstallCliTool>() {
         uninstall_cli_tool(cx);
     } else if action.as_any().is::<ToggleWorkspace>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.toggle_workspace_drawer(window, cx);
-        });
+        if let Some(window) = cx.active_window() {
+            toggle_workspace_sidebar_for_window(window.window_id(), cx);
+            cx.refresh_windows();
+        }
     } else if action.as_any().is::<ToggleDocumentSidebar>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.toggle_document_sidebar_drawer(window, cx);
-        });
-    } else if action.as_any().is::<ToggleFocusMode>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_toggle_focus_mode_action(&ToggleFocusMode, window, cx);
-        });
-    } else if action.as_any().is::<ToggleTypewriterMode>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_toggle_typewriter_mode_action(&ToggleTypewriterMode, window, cx);
-        });
+        if let Some(window) = cx.active_window() {
+            toggle_document_sidebar_for_window(window.window_id(), cx);
+            cx.refresh_windows();
+        }
+    } else if action.as_any().is::<CommandPalette>() {
+        if let Some(window) = cx.active_window() {
+            let window_id = window.window_id();
+            let _ = window.update(cx, |_view, window, cx| {
+                let _ = DesktopComposition::open_command_palette_for_window(window_id, window, cx);
+            });
+        }
+    } else if action.as_any().is::<QuickOpen>() {
+        if let Some(window) = cx.active_window() {
+            let window_id = window.window_id();
+            let _ = window.update(cx, |_view, window, cx| {
+                let _ = DesktopComposition::open_quick_open_for_window(window_id, window, cx);
+            });
+        }
     } else if action.as_any().is::<CloseTab>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_close_tab_action(&CloseTab, window, cx);
+        let _ = with_active_workbench(cx, |wb, window, cx| {
+            let pane_id = wb.focused_pane_id();
+            if let Some(tab_id) = wb
+                .pane_tree()
+                .pane(pane_id)
+                .and_then(|leaf| leaf.active_tab_id())
+            {
+                let _ = wb.request_close_tab(pane_id, tab_id, window, cx);
+            }
         });
     } else if action.as_any().is::<ReopenClosedTab>() {
-        let _ = with_active_editor(cx, |editor, window, cx| {
-            editor.on_reopen_closed_tab_action(&ReopenClosedTab, window, cx);
-        });
+        reopen_closed_tab_on_active_workbench(cx);
     } else if action.as_any().is::<QuitApplication>() {
         request_quit_application(cx);
     } else if action.as_any().is::<CloseWindow>() {
-        request_close_current_editor_window(cx);
-    }
-}
-
-/// Executes a menu action against a specific editor when the action is
-/// editor-scoped, falling back to app-wide behavior for global actions.
-pub(crate) fn dispatch_menu_action_for_editor(
-    action: &dyn Action,
-    target: &WeakEntity<Editor>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if !is_window_context_menu_action(action) {
-        let deferred_action = action.boxed_clone();
-        cx.defer(move |cx| {
-            dispatch_menu_action(deferred_action.as_ref(), cx);
-        });
-        return;
-    }
-
-    window.activate_window();
-    let current_window = Some(window.window_handle());
-
-    if action.as_any().is::<NewWindow>() {
-        if let Err(error) = open_editor_window(cx, String::new(), None) {
-            eprintln!("failed to open editor window: {error}");
-        }
-    } else if action.as_any().is::<NewTab>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.new_untitled_tab(cx);
-        });
-    } else if action.as_any().is::<OpenFile>() {
-        prompt_and_open_files_with_error_window(cx, current_window);
-    } else if action.as_any().is::<OpenSafeSource>() {
-        prompt_and_open_safe_source_with_error_window(cx, current_window);
-    } else if action.as_any().is::<OpenFolder>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_open_folder_action(&OpenFolder, window, cx);
-        });
-    } else if action.as_any().is::<OpenPreferences>() {
-        if let Err(error) = open_preferences_window(cx) {
-            eprintln!("failed to open preferences: {error}");
-        }
-    } else if let Some(action) = action.as_any().downcast_ref::<OpenRecentFile>() {
-        open_recent_file_with_error_window(cx, PathBuf::from(&action.path), current_window);
-    } else if action.as_any().is::<NoRecentFiles>() {
-    } else if action.as_any().is::<AddLanguageConfig>() {
-        prompt_and_import_language_config_with_error_window(cx, current_window);
-    } else if action.as_any().is::<InsertResource>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_insert_resource_action(&InsertResource, window, cx);
-        });
-    } else if is_editor_dispatch_action(action) {
-        window.dispatch_action(action.boxed_clone(), cx);
-    } else if action.as_any().is::<SaveDocument>() {
-        let _ = target.update(cx, |editor, cx| editor.request_save_document(cx));
-    } else if action.as_any().is::<SaveDocumentAs>() {
-        let _ = target.update(cx, |editor, cx| editor.request_save_document_as(cx));
-    } else if action.as_any().is::<ExportHtml>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.export_document_via_prompt(ExportFormat::Html, window, cx);
-        });
-    } else if action.as_any().is::<ExportImage>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.export_document_via_prompt(ExportFormat::Png, window, cx);
-        });
-    } else if action.as_any().is::<ExportPdf>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.export_document_via_prompt(ExportFormat::Pdf, window, cx);
-        });
-    } else if action.as_any().is::<ExportSelection>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_export_selection_action(&ExportSelection, window, cx);
-        });
-    } else if action.as_any().is::<ShowDocumentInfo>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_show_document_info(&ShowDocumentInfo, window, cx);
-        });
-    } else if action.as_any().is::<ShowDocumentOutline>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_show_document_outline(&ShowDocumentOutline, window, cx);
-        });
-    } else if action.as_any().is::<ShowStructureView>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_show_structure_view(&ShowStructureView, window, cx);
-        });
-    } else if action.as_any().is::<ShowStructuredInspector>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_show_structured_inspector(&ShowStructuredInspector, window, cx);
-        });
-    } else if action.as_any().is::<FocusStructuredFilter>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_focus_structured_filter(&FocusStructuredFilter, window, cx);
-        });
-    } else if action.as_any().is::<FocusStructuredColumns>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_focus_structured_columns(&FocusStructuredColumns, window, cx);
-        });
-    } else if action.as_any().is::<NormalizeLineEndingsLf>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.normalize_line_endings(gmark_document::LineEnding::Lf, cx);
-        });
-    } else if action.as_any().is::<NormalizeLineEndingsCrLf>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.normalize_line_endings(gmark_document::LineEnding::CrLf, cx);
-        });
-    } else if action.as_any().is::<NormalizeLineEndingsCr>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.normalize_line_endings(gmark_document::LineEnding::Cr, cx);
-        });
-    } else if action.as_any().is::<QuitApplication>() {
-        request_quit_application(cx);
-    } else if action.as_any().is::<CloseWindow>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.request_close_current_window(window, cx);
-        });
-    } else if action.as_any().is::<CloseTab>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_close_tab_action(&CloseTab, window, cx);
-        });
-    } else if action.as_any().is::<ReopenClosedTab>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_reopen_closed_tab_action(&ReopenClosedTab, window, cx);
-        });
-    } else if action.as_any().is::<CheckForUpdates>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.request_check_updates(window, cx);
-        });
-    } else if action.as_any().is::<OpenCrashReports>() {
-        open_crash_reports(cx);
-    } else if action.as_any().is::<OpenPrivacyPolicy>() {
-        cx.open_url(PRIVACY_POLICY_URL);
-    } else if action.as_any().is::<ShowAbout>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.show_info_dialog(InfoDialogKind::About, cx)
-        });
-    } else if action.as_any().is::<InstallCliTool>() {
-        install_cli_tool(cx);
-    } else if action.as_any().is::<UninstallCliTool>() {
-        uninstall_cli_tool(cx);
-    } else if action.as_any().is::<ToggleWorkspace>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.toggle_workspace_drawer(window, cx);
-        });
-    } else if action.as_any().is::<ToggleDocumentSidebar>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.toggle_document_sidebar_drawer(window, cx);
-        });
-    } else if action.as_any().is::<ToggleFocusMode>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_toggle_focus_mode_action(&ToggleFocusMode, window, cx);
-        });
-    } else if action.as_any().is::<ToggleTypewriterMode>() {
-        let _ = target.update(cx, |editor, cx| {
-            editor.on_toggle_typewriter_mode_action(&ToggleTypewriterMode, window, cx);
-        });
+        request_close_current_workbench_window(cx);
     }
 }

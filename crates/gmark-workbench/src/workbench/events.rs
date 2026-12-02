@@ -1,0 +1,270 @@
+// @author kongweiguang
+
+//! `Workbench` 的防重入子视图事件通道、浮层控制转发与无障碍快照桥接。
+
+use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityAction};
+use gpui::{App, Context, WeakEntity, Window};
+
+use crate::contracts::{AnyPaneItem, OverlayRequest, PaneItemEvent};
+use crate::overlay::{
+    ContextMenuOverlay, ExportProgressModal, InfoModal, ModalDialogState, OverlayDismissOutcome,
+    TransientOverlayState,
+};
+use crate::pane_tree::{PaneError, PaneId, TabId};
+
+use super::{Workbench, WorkbenchEvent};
+
+impl Workbench {
+    /// 原地替换指定窗格标签持有的视图项（如 SVG 预览 <-> 源码切换），保留 `TabId` 与共享租约连续性。
+    pub fn replace_tab_item(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        item: AnyPaneItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<AnyPaneItem, PaneError> {
+        let focus_target = item.focus_handle(cx);
+        let previous = self.pane_tree.replace_tab_item(pane_id, tab_id, item)?;
+        let is_focused_active = self.pane_tree.focused_pane() == pane_id
+            && self
+                .pane_tree
+                .pane(pane_id)
+                .and_then(|leaf| leaf.active_tab_id())
+                == Some(tab_id);
+        if is_focused_active {
+            window.focus(&focus_target, cx);
+        }
+        cx.notify();
+        Ok(previous)
+    }
+
+    /// 汇总窗口级无障碍快照：聚焦项 `PaneAccessibilitySnapshot` + 窗口模态动作列表。
+    #[must_use]
+    pub fn accessibility_snapshot(&self, cx: &App) -> EditorAccessibilitySnapshot {
+        let pane_snapshot = self
+            .pane_tree
+            .focused_item()
+            .map(|item| item.accessibility_snapshot(cx).bounded())
+            .unwrap_or_default();
+        let close_actions = self
+            .overlays
+            .modal()
+            .map(ModalDialogState::accessibility_actions)
+            .unwrap_or_default();
+        pane_snapshot.into_editor_snapshot(Vec::new(), close_actions)
+    }
+
+    /// 将无障碍语义动作路由至当前焦点窗格项。
+    pub fn dispatch_accessibility_action(
+        &mut self,
+        action: PaneAccessibilityAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(item) = self.pane_tree.focused_item() else {
+            return false;
+        };
+        let handled = item.dispatch_accessibility_action(action, window, cx);
+        if handled {
+            cx.notify();
+        }
+        handled
+    }
+
+    /// 打开窗口级互斥模态弹窗，自动收起瞬态浮层并保存当前聚焦句柄。
+    pub fn open_modal(&mut self, modal: ModalDialogState, cx: &mut Context<Self>) {
+        self.prepare_modal_aux_state(&modal, cx);
+        let restore = self.current_restore_focus(cx);
+        self.overlays.open_modal(modal, restore);
+        cx.notify();
+    }
+
+    /// 打开窗口级互斥瞬态浮层；若当前有模态弹窗打开则返回 `false`。
+    pub fn open_transient(
+        &mut self,
+        transient: TransientOverlayState,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let restore = self.current_restore_focus(cx);
+        let opened = self.overlays.open_transient(transient, restore);
+        if opened {
+            cx.notify();
+        }
+        opened
+    }
+
+    /// 响应 Escape 收起顶层浮层或可取消模态，并在浮层栈清空时恢复原焦点。
+    pub fn dismiss_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> OverlayDismissOutcome {
+        let was_export_progress = matches!(
+            self.overlays.modal(),
+            Some(ModalDialogState::ExportProgress(_))
+        );
+        let outcome = self.overlays.dismiss_escape(window, cx);
+        if outcome == OverlayDismissOutcome::DismissedModal {
+            if was_export_progress {
+                self.modal_aux.cancel_export();
+            }
+            self.modal_aux.clear();
+            if was_export_progress {
+                let strings = crate::i18n::current_i18n(cx);
+                self.push_notice(
+                    crate::contracts::NoticeLevel::Info,
+                    gpui::SharedString::from(strings.export_cancelled.clone()),
+                    cx,
+                );
+            }
+            if let Some(mut workflow) = self.active_close.take() {
+                let is_window = workflow.state.scope()
+                    == gmark_application::workflows::CloseTargetScope::Window;
+                let _ = workflow.state.choose_cancel();
+                if is_window {
+                    cx.emit(WorkbenchEvent::WindowCloseAborted);
+                }
+            }
+        }
+        if outcome == OverlayDismissOutcome::NoneOpen
+            && self.responsive_layout(window).drawer_scrim_visible
+            && self.dismiss_compact_drawers(cx)
+        {
+            return OverlayDismissOutcome::DismissedTransient;
+        }
+        if outcome != OverlayDismissOutcome::NoneOpen {
+            cx.notify();
+        }
+        outcome
+    }
+
+    /// 失焦时自动收起瞬态浮层（保留模态弹窗）。
+    pub fn dismiss_on_blur(&mut self, cx: &mut Context<Self>) -> bool {
+        let dismissed = self.overlays.dismiss_on_blur();
+        if dismissed {
+            cx.notify();
+        }
+        dismissed
+    }
+
+    /// 供插件子视图投递 `PaneItemEvent` 的防重入入口：强制通过 `window.defer` 延后到下一微任务执行。
+    pub fn enqueue_item_event(
+        workbench: WeakEntity<Self>,
+        event: PaneItemEvent,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.defer(cx, move |window, cx| {
+            let _ = workbench.update(cx, |this, cx| {
+                this.handle_item_event(event, window, cx);
+            });
+        });
+    }
+
+    /// 消费已由 `window.defer` 解耦的 `PaneItemEvent`。
+    pub fn handle_item_event(
+        &mut self,
+        event: PaneItemEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PaneItemEvent::DirtyChanged { .. }
+            | PaneItemEvent::TitleChanged { .. }
+            | PaneItemEvent::AccessibilityChanged { .. } => {
+                cx.notify();
+            }
+            PaneItemEvent::ExportProgress {
+                label,
+                progress,
+                finished,
+                ..
+            } => {
+                if finished {
+                    let _ = self.overlays.close_modal(window, cx);
+                } else {
+                    self.open_modal(
+                        ModalDialogState::ExportProgress(ExportProgressModal {
+                            label,
+                            progress,
+                            cancellable: true,
+                        }),
+                        cx,
+                    );
+                }
+                cx.notify();
+            }
+            PaneItemEvent::RequestOverlay { request, .. } => {
+                self.apply_overlay_request(request, window, cx);
+            }
+            PaneItemEvent::RequestSplit {
+                item_id,
+                direction,
+                fork_current,
+            } => {
+                if let Some((pane_id, tab_id)) = self.pane_tree.find_item(item_id) {
+                    let _ = self.set_active_tab(pane_id, tab_id, window, cx);
+                    let _ = self.split_focused(direction, fork_current, None, window, cx);
+                }
+            }
+            PaneItemEvent::RequestClose { item_id } => {
+                if let Some((pane_id, tab_id)) = self.pane_tree.find_item(item_id) {
+                    let _ = self.request_close_tab(pane_id, tab_id, window, cx);
+                }
+            }
+            PaneItemEvent::Notice { level, message, .. } => {
+                self.push_notice(level, message, cx);
+            }
+        }
+    }
+
+    fn apply_overlay_request(
+        &mut self,
+        request: OverlayRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match request {
+            OverlayRequest::OpenContextMenu {
+                title,
+                anchor_x,
+                anchor_y,
+                items,
+            } => {
+                let _ = self.open_transient(
+                    TransientOverlayState::ContextMenu(ContextMenuOverlay {
+                        title,
+                        anchor_x,
+                        anchor_y,
+                        items,
+                    }),
+                    cx,
+                );
+            }
+            OverlayRequest::OpenInfoModal { title, body } => {
+                self.open_modal(
+                    ModalDialogState::Info(InfoModal {
+                        title,
+                        body,
+                        warning: false,
+                    }),
+                    cx,
+                );
+            }
+            OverlayRequest::OpenCustomModal {
+                kind,
+                title,
+                detail,
+            } => {
+                let modal = self.normalize_custom_modal(kind, title, detail, cx);
+                self.open_modal(modal, cx);
+            }
+            OverlayRequest::DismissTransient => {
+                if self.overlays.close_transient(window, cx) {
+                    cx.notify();
+                }
+            }
+        }
+    }
+}

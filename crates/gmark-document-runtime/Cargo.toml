@@ -14,18 +14,18 @@ publish = false
 workspace = true
 
 [dependencies]
-anyhow = "1"
-crc32fast = "1"
+anyhow.workspace = true
+crc32fast.workspace = true
 gmark-document = { path = "../gmark-document" }
 gmark-document-core = { path = "../gmark-document-core" }
-gmark-paged-document = { package = "gmark-paged-document", path = "../gmark-paged-document" }
+gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-recovery-codec = { path = "../gmark-recovery-codec" }
-encoding_rs = "0.8"
-regex = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
-uuid = { version = "1.23", features = ["v4", "serde"] }
+encoding_rs.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
-tempfile = "=3.27.0"
+tempfile.workspace = true

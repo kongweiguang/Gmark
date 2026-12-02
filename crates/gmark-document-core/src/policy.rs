@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use crate::{DocumentViewId, ViewDescriptor};
+use crate::{DocumentViewId, FormatDescriptor, FormatId, ViewDescriptor};
 
 pub const MIB: u64 = 1024 * 1024;
 
@@ -11,6 +11,20 @@ pub enum DocumentFormat {
     Json,
     JsonLines,
     Delimited { delimiter: u8 },
+}
+
+impl DocumentFormat {
+    /// 将既有格式枚举桥接到开放 `FormatId`，确保未迁移调用方零破坏接入新格式契约。
+    pub const fn format_id(&self) -> FormatId {
+        match self {
+            Self::PlainText => FormatId::PLAIN_TEXT,
+            Self::Markdown => FormatId::MARKDOWN,
+            Self::Json => FormatId::JSON,
+            Self::JsonLines => FormatId::JSON_LINES,
+            Self::Delimited { delimiter: b'\t' } => FormatId::TSV,
+            Self::Delimited { .. } => FormatId::CSV,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +126,109 @@ pub struct OpenPolicyResolver;
 impl OpenPolicyResolver {
     pub fn resolve(self, policy: OpenPolicy, profile: &DocumentProfile) -> OpenPlan {
         policy.resolve(profile)
+    }
+
+    /// 按开放格式描述解析打开计划：不支持分页降级的格式始终保持 `Resident` 并使用自身默认视图，
+    /// 支持分页降级的格式沿用 `force_safe_source` 与 `max_resident_bytes` 边界切换到 `Paged` 源码视图。
+    pub fn resolve_for_format(
+        self,
+        policy: OpenPolicy,
+        profile: &DocumentProfile,
+        descriptor: &FormatDescriptor,
+    ) -> OpenPlan {
+        let limits = policy.effective_limits();
+        if descriptor.supports_paged_fallback {
+            let reason = if policy.force_safe_source {
+                Some(OpenReason::ForcedSafeSource)
+            } else {
+                limits.exceeded_reason(profile)
+            };
+
+            if let Some(reason) = reason {
+                return OpenPlan {
+                    backend: DocumentBackendKind::Paged,
+                    initial_view: DocumentViewId::source(),
+                    allowed_views: vec![ViewDescriptor::source()],
+                    reason,
+                    limits,
+                };
+            }
+        }
+
+        OpenPlan {
+            backend: DocumentBackendKind::Resident,
+            initial_view: descriptor.default_view.clone(),
+            allowed_views: descriptor.allowed_views.clone(),
+            reason: OpenReason::WithinResidentLimits,
+            limits,
+        }
+    }
+
+    /// 将用户配置的默认模式字符串（`"live" | "source" | "split" | "preview"`）映射为指定格式的规范视图 ID。
+    ///
+    /// - `FormatId::SVG` 严禁 `"live"`，非法值安全回退 `DocumentViewId::svg_preview()`；
+    /// - `FormatId::IMAGE` 固定 `image_preview()`，`FormatId::PLAIN_TEXT` 固定 `source()`；
+    /// - 未知格式返回 `None` 以保持格式描述自带默认视图。
+    #[must_use]
+    pub fn view_id_for_default_mode(
+        self,
+        format_id: &FormatId,
+        default_mode: &str,
+    ) -> Option<DocumentViewId> {
+        let normalized = default_mode.trim().to_ascii_lowercase();
+        match format_id.as_str() {
+            "markdown" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::markdown_split(),
+                "preview" => DocumentViewId::markdown_preview(),
+                _ => DocumentViewId::markdown_live(),
+            }),
+            "json" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                "preview" => DocumentViewId::preview(),
+                _ => DocumentViewId::json_graph(),
+            }),
+            "json_lines" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                "preview" => DocumentViewId::preview(),
+                _ => DocumentViewId::json_structure(),
+            }),
+            "csv" | "tsv" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                "preview" => DocumentViewId::preview(),
+                _ => DocumentViewId::delimited_table(),
+            }),
+            "svg" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "split" => DocumentViewId::split(),
+                _ => DocumentViewId::svg_preview(),
+            }),
+            "image" => Some(DocumentViewId::image_preview()),
+            "plain_text" => Some(DocumentViewId::source()),
+            _ => None,
+        }
+    }
+
+    /// 在不破坏 `Paged` 安全降级与 `force_safe_source` 的前提下，将用户默认模式偏好写入 `OpenPlan.initial_view`。
+    #[must_use]
+    pub fn apply_default_mode(
+        self,
+        mut plan: OpenPlan,
+        format_id: &FormatId,
+        default_mode: &str,
+    ) -> OpenPlan {
+        if plan.backend != DocumentBackendKind::Resident
+            || plan.reason != OpenReason::WithinResidentLimits
+        {
+            return plan;
+        }
+        if let Some(view_id) = self.view_id_for_default_mode(format_id, default_mode) {
+            plan.initial_view = view_id;
+        }
+        plan
     }
 }
 

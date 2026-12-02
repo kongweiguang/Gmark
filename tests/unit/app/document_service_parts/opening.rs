@@ -52,6 +52,7 @@ fn resident_disk_open_keeps_runtime_identity_for_first_save() -> TestResult {
     Ok(())
 }
 
+#[test]
 fn concurrent_file_open_runs_loader_once_and_shares_handle_and_leases() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = write_fixture(root.path())?;
@@ -138,6 +139,7 @@ fn concurrent_file_open_runs_loader_once_and_shares_handle_and_leases() -> TestR
     Ok(())
 }
 
+#[test]
 fn failed_open_wakes_waiters_and_allows_a_retry() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = write_fixture(root.path())?;
@@ -224,6 +226,7 @@ fn failed_open_wakes_waiters_and_allows_a_retry() -> TestResult {
     Ok(())
 }
 
+#[test]
 fn concurrent_probe_and_body_open_each_run_one_opening_owner() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = write_fixture(root.path())?;
@@ -312,6 +315,7 @@ fn concurrent_probe_and_body_open_each_run_one_opening_owner() -> TestResult {
     ));
     Ok(())
 }
+#[test]
 fn concurrent_paged_host_open_runs_preparation_once_and_shares_controller() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().join("records.txt");
@@ -404,6 +408,7 @@ fn concurrent_paged_host_open_runs_preparation_once_and_shares_controller() -> T
     Ok(())
 }
 
+#[test]
 fn resident_format_host_open_uses_shared_resident_controller() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().join("records.json");

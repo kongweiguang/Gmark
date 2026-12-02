@@ -1,0 +1,462 @@
+// @author kongweiguang
+
+//! 纯净 `MarkdownView` 视图渲染器（Live / Source / Preview / Split）。
+//!
+//! 约束：
+//! - 零裸色：全部表面背景、分隔线、焦点色与查找高亮消费 `ThemeColors` 与 `WorkbenchThemeTokens::material(...)`；
+//! - 零自绘全屏弹窗：所有模态与上下文浮层由 `overlays.rs` 经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 承载；
+//! - 全部 `svg()` 显式 `.text_color(...)`；单行输入全部使用 `gmark_ui::text::TextInput` + `text_input_host`。
+
+use std::rc::Rc;
+
+use gmark_plugin_sdk::NoticeLevel;
+use gmark_ui::actions::{Copy, CopyAsMarkdown, Cut, DismissTransientUi, SelectAll};
+use gmark_ui::text::text_input_host;
+use gmark_ui::theme::{SurfaceKind, ThemeManager};
+use gmark_ui::visual_preferences::VisualPreferencesManager;
+use gpui::{
+    AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled, Window,
+    div, prelude::*, px, relative,
+};
+
+use crate::find_replace::{FindReplaceBarCallbacks, render_find_replace_bar};
+
+use super::shared_doc::markdown_encoding_label;
+use super::{MarkdownView, MarkdownViewMode};
+
+impl MarkdownView {
+    /// 渲染 `MarkdownView` 顶层正文容器，并在渲染入口刷新待投递的 `OverlayStack` 请求队列。
+    pub(super) fn render_markdown_surface(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.flush_pending_overlay_requests(window, cx);
+        if self.source_surface.read(cx).has_pending_pane_events() {
+            self.source_surface.update(cx, |source, cx| {
+                source.flush_pending_pane_events(window, cx);
+            });
+        }
+        if crate::settings::MarkdownEditorSettings::spell_check(cx) != self.last_spell_check_enabled
+        {
+            self.sync_spellcheck_state(cx);
+        }
+        if matches!(
+            self.view_mode,
+            MarkdownViewMode::Live | MarkdownViewMode::Preview | MarkdownViewMode::Split
+        ) {
+            self.sync_render_asset_lifecycle(window, cx);
+        }
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let wb = &theme.colors.workbench;
+
+        let banner = self.render_top_banner(cx);
+        let find_bar = self.render_find_bar(cx);
+        let go_to_bar = self.render_go_to_bar(cx);
+        let body = match self.view_mode {
+            MarkdownViewMode::Live => {
+                self.render_rendered_column("markdown-live-surface", window, cx)
+            }
+            MarkdownViewMode::Preview => {
+                self.render_rendered_column("markdown-preview-surface", window, cx)
+            }
+            MarkdownViewMode::Source => div()
+                .id("markdown-source-surface")
+                .debug_selector(|| "markdown-source-surface".to_owned())
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .flex_1()
+                .child(self.source_surface.clone())
+                .into_any_element(),
+            MarkdownViewMode::Split => div()
+                .id("markdown-split-surface")
+                .debug_selector(|| "markdown-split-surface".to_owned())
+                .size_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .flex_1()
+                .child(self.split_host.clone())
+                .into_any_element(),
+        };
+
+        let view_id_key = self.item_id.as_uuid().as_u128() as u64;
+        div()
+            .id(("markdown-view", view_id_key))
+            .debug_selector(|| format!("markdown-view-{}", self.view_mode.as_session_str()))
+            .track_focus(&self.focus_handle)
+            .relative()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(wb.editor_surface)
+            .text_color(wb.text_primary)
+            .children(banner)
+            .child(
+                // 保持 Flex 列而非默认 Display::Block：Taffy 0.9.0 在 Block 测宽阶段会缓存
+                // `known_dimensions.width = None` 下的布局，导致代码块/公式/Mermaid 塌缩为固有窄宽。
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(body)
+                    .children(find_bar)
+                    .children(go_to_bar),
+            )
+            .into_any_element()
+    }
+
+    fn render_top_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let wb = &theme.colors.workbench;
+        let ui = crate::i18n::markdown_strings(cx);
+        if self.encoding_read_only_locked {
+            let label = markdown_encoding_label(&self.encoding());
+            return Some(
+                div()
+                    .id("markdown-encoding-banner")
+                    .debug_selector(|| "markdown-encoding-banner".to_owned())
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .bg(wb.elevated_surface)
+                    .border_b(px(1.0))
+                    .border_color(wb.warning)
+                    .text_size(px(12.0))
+                    .text_color(wb.text_primary)
+                    .child(ui.format_encoding_banner(&label))
+                    .child(
+                        div()
+                            .id("markdown-convert-utf8-btn")
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(4.0))
+                            .bg(wb.accent)
+                            .text_color(wb.text_inverse)
+                            .cursor_pointer()
+                            .child(ui.convert_to_utf8)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                match this.unlock_encoding_convert_to_utf8(cx) {
+                                    Ok(()) => {
+                                        this.emit_pane_event(
+                                            gmark_plugin_sdk::PaneItemEvent::DirtyChanged {
+                                                item_id: this.item_id,
+                                                dirty: this.is_dirty(),
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                    Err(error) => {
+                                        this.error = Some(error.to_string().into());
+                                        this.emit_notice_deferred(
+                                            NoticeLevel::Error,
+                                            error.to_string(),
+                                            window,
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    }
+                                }
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if let Some(error) = &self.error {
+            return Some(
+                div()
+                    .id("markdown-error-banner")
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(5.0))
+                    .bg(wb.elevated_surface)
+                    .border_b(px(1.0))
+                    .border_color(wb.danger)
+                    .text_size(px(12.0))
+                    .text_color(wb.danger)
+                    .child(error.clone())
+                    .into_any_element(),
+            );
+        }
+        None
+    }
+
+    fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let weak = cx.entity().downgrade();
+        let callbacks = FindReplaceBarCallbacks {
+            on_toggle_case: {
+                let weak = weak.clone();
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.toggle_find_option(
+                            |opts| opts.case_sensitive = !opts.case_sensitive,
+                            cx,
+                        );
+                    });
+                })
+            },
+            on_toggle_word: {
+                let weak = weak.clone();
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.toggle_find_option(|opts| opts.whole_word = !opts.whole_word, cx);
+                    });
+                })
+            },
+            on_toggle_regex: {
+                let weak = weak.clone();
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.toggle_find_option(|opts| opts.regex = !opts.regex, cx);
+                    });
+                })
+            },
+            on_find_prev: {
+                let weak = weak.clone();
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ = this.step_find(false, cx);
+                    });
+                })
+            },
+            on_find_next: {
+                let weak = weak.clone();
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ = this.step_find(true, cx);
+                    });
+                })
+            },
+            on_replace_one: {
+                let weak = weak.clone();
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ = this.replace_current_match(cx);
+                    });
+                })
+            },
+            on_replace_all: {
+                let weak = weak.clone();
+                Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ = this.replace_all_matches(cx);
+                    });
+                })
+            },
+            on_close: Rc::new(move |window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.close_find(window, cx);
+                });
+            }),
+        };
+        render_find_replace_bar(&self.find_state, self.is_editing_blocked(), callbacks, cx)
+    }
+
+    fn render_go_to_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.go_to_visible {
+            return None;
+        }
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let wb = &theme.colors.workbench;
+        let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+        let panel_mat = wb.material(SurfaceKind::Elevated, visual_prefs);
+
+        Some(
+            div()
+                .id("markdown-goto-panel")
+                .debug_selector(|| "markdown-goto-panel".to_owned())
+                .absolute()
+                .top(px(8.0))
+                .right(px(12.0))
+                .w(px(260.0))
+                .max_w(relative(0.9))
+                .p(px(6.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .occlude()
+                .bg(panel_mat.background)
+                .border(px(1.0))
+                .border_color(panel_mat.border)
+                .rounded(px(7.0))
+                .shadow_md()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .child(text_input_host(&self.go_to_input)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn render_rendered_column(
+        &mut self,
+        id: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let ms_layout = &theme.markdown_style.layout;
+        let ms_typo = &theme.markdown_style.typography;
+        let visible_blocks = self.visible_blocks_after_folds(cx);
+        let max_width = ms_layout.content_max_width.max(360.0);
+        let is_preview = self.is_rendered_read_only();
+        let focused_entity_id = visible_blocks
+            .iter()
+            .find(|visible| visible.entity.read(cx).focus_handle.is_focused(window))
+            .map(|visible| visible.entity.entity_id());
+        let active_entity_id = focused_entity_id.or(self.active_block_id);
+        let scroll_bounds = self.rendered_scroll_handle.bounds();
+        let toolbar_viewport = (f32::from(scroll_bounds.size.width) > 1.0
+            && f32::from(scroll_bounds.size.height) > 1.0)
+            .then_some(scroll_bounds);
+        for visible in &visible_blocks {
+            if visible.entity.read(cx).selection_toolbar_viewport != toolbar_viewport {
+                visible.entity.update(cx, |block, _| {
+                    block.set_selection_toolbar_viewport(toolbar_viewport);
+                });
+            }
+        }
+        let viewport_height = if f32::from(scroll_bounds.size.height) > 1.0 {
+            f32::from(scroll_bounds.size.height)
+        } else {
+            f32::from(window.viewport_size().height)
+        };
+        let (top_padding, bottom_padding) =
+            self.rendered_vertical_padding_px(viewport_height, ms_layout.editor_padding);
+        let _ = self.ensure_typewriter_caret_centered(window, cx);
+        let editor_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx).or_else(
+            || {
+                ms_typo
+                    .body_font_family
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|family| !family.is_empty())
+                    .map(|family| gpui::SharedString::from(family.to_owned()))
+            },
+        );
+        let rendered = super::render_rows::render_grouped_document_rows(
+            &visible_blocks,
+            &super::render_rows::RenderedRowsLayout {
+                is_preview,
+                focus_mode: self.focus_mode,
+                focused_entity_id,
+                active_entity_id,
+                max_width,
+                theme: &theme,
+            },
+            cx,
+        );
+        if let Some(target_entity) = self.pending_rendered_scroll_target.take()
+            && let Some(row_index) =
+                self.resolve_rendered_row_index(target_entity, &rendered.row_index_by_entity)
+        {
+            if row_index == 0 {
+                self.rendered_scroll_handle
+                    .set_offset(gpui::point(px(0.0), px(0.0)));
+            } else {
+                self.rendered_scroll_handle.scroll_to_top_of_item(row_index);
+            }
+        }
+
+        div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.rendered_scroll_handle)
+            .px(px(40.0))
+            .pt(px(top_padding))
+            .pb(px(bottom_padding))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(0.0))
+            .when_some(editor_font, |this, family| this.font_family(family))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                if this.cross_block_selection.is_some() {
+                    let _ = this.execute_context_copy(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyAsMarkdown, _, cx| {
+                if this.cross_block_selection.is_some() {
+                    let _ = this.execute_context_copy_markdown(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Cut, window, cx| {
+                if this.cross_block_selection.is_some() {
+                    let _ = this.execute_context_cut(window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                if !this.select_all_rendered_blocks(cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                if this.cross_block_selection.is_some() {
+                    this.clear_cross_block_selection(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.handle_rendered_pointer_down(event, window, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.handle_rendered_pointer_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    this.handle_rendered_pointer_up();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    this.handle_rendered_pointer_up();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_editor_context_menu(
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .children(rendered.rows)
+            .into_any_element()
+    }
+}

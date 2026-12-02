@@ -17,7 +17,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 #[cfg(target_os = "windows")]
 use gpui::Global;
-use gpui::{App, Application, BorrowAppContext};
+use gpui::{App, BorrowAppContext};
 
 #[cfg(target_os = "macos")]
 use crate::file_url::parse_file_url;
@@ -29,12 +29,12 @@ use crate::{
         self, init as init_app_menu, open_editor_window, open_prepared_paged_recovery_window,
         open_workspace_session_window, prepare_paged_recovery, prepare_recovered_document,
     },
-    components::init_with_keybindings as init_editor,
-    config, crash_report, editor,
+    composition::DesktopComposition,
+    config, crash_report,
     i18n::I18nManager,
     net, recovery,
     theme::ThemeManager,
-    ui::visual_preferences::VisualPreferencesManager,
+    ui::{actions::init_with_keybindings, visual_preferences::VisualPreferencesManager},
     updater,
 };
 

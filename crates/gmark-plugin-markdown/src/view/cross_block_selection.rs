@@ -1,0 +1,384 @@
+// @author kongweiguang
+
+//! Markdown 渲染列（Live / Preview）完整鼠标跨块拖拽选区与视觉高亮投影（RC6）。
+//!
+//! 设计约束：
+//! - 跨块选区统一以各块稳定 `selectable_clean_text()` 字节偏移建模，避免聚焦块展开 `**`/`[]()` 时偏移漂移；
+//! - 每次跨块选区变化（鼠标跨块拖拽或 `Ctrl+A`）都会实时投影到各可见块的 `editor_selection_range`，
+//!   保证视觉高亮、状态栏字符统计与 `Ctrl+C`/`CopyAsMarkdown` 复制内容严格一致；
+//! - 单击新位置或按 `Escape` 时干净清空跨块选区与全部块级投影。
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use gpui::{App, Context, Entity, EntityId, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window};
+
+use crate::blocks::{Block, BlockKind, PointerSelectionGranularity};
+
+use super::status_metrics::clamp_char_boundary;
+use super::{CrossBlockSelection, MarkdownView};
+
+/// 渲染列跨块拖拽的粒度模式（单击按字符、双击按词、三击按块）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PointerDragGranularity {
+    Char,
+    Word,
+    Block,
+}
+
+/// 渲染列鼠标跨块拖拽会话状态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PointerBlockDragSession {
+    pub(crate) anchor_block: EntityId,
+    pub(crate) anchor_clean_offset: usize,
+    pub(crate) anchor_unit: Range<usize>,
+    pub(crate) granularity: PointerDragGranularity,
+    pub(crate) crossed_blocks: bool,
+}
+
+impl MarkdownView {
+    /// 将当前 `cross_block_selection` 实时投影到全部块的 `editor_selection_range` 以驱动视觉高亮。
+    pub(super) fn sync_cross_block_selection_projection(&mut self, cx: &mut Context<Self>) {
+        let mut projected: HashMap<EntityId, Range<usize>> = HashMap::new();
+        if let Some(selection) = self.cross_block_selection.as_ref() {
+            let visible = self.visible_blocks_after_folds(cx);
+            if let (Some(anchor_idx), Some(head_idx)) = (
+                visible
+                    .iter()
+                    .position(|item| item.entity.entity_id() == selection.anchor_block),
+                visible
+                    .iter()
+                    .position(|item| item.entity.entity_id() == selection.head_block),
+            ) {
+                let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
+                    (
+                        anchor_idx,
+                        selection.anchor_offset,
+                        head_idx,
+                        selection.head_offset,
+                    )
+                } else {
+                    (
+                        head_idx,
+                        selection.head_offset,
+                        anchor_idx,
+                        selection.anchor_offset,
+                    )
+                };
+                for (idx, item) in visible
+                    .iter()
+                    .enumerate()
+                    .take(end_idx + 1)
+                    .skip(start_idx)
+                {
+                    let blk = item.entity.read(cx);
+                    let clean_text = blk.selectable_clean_text();
+                    let clean_len = clean_text.len();
+                    let clean_range = if idx == start_idx && idx == end_idx {
+                        let lo = clamp_char_boundary(clean_text, start_off.min(end_off));
+                        let hi = clamp_char_boundary(clean_text, start_off.max(end_off));
+                        lo..hi
+                    } else if idx == start_idx {
+                        clamp_char_boundary(clean_text, start_off)..clean_len
+                    } else if idx == end_idx {
+                        0..clamp_char_boundary(clean_text, end_off)
+                    } else {
+                        0..clean_len
+                    };
+                    let display_range = if blk.uses_rendered_html_selection() {
+                        clean_range
+                    } else {
+                        blk.clean_to_current_range(clean_range)
+                    };
+                    if !display_range.is_empty() {
+                        projected.insert(item.entity.entity_id(), display_range);
+                    }
+                }
+            }
+        }
+
+        let all_blocks: Vec<Entity<Block>> = self
+            .tree
+            .visible_blocks()
+            .iter()
+            .map(|item| item.entity.clone())
+            .collect();
+        for block in all_blocks {
+            let target = projected.get(&block.entity_id()).cloned();
+            if block.read(cx).editor_selection_range != target {
+                block.update(cx, |blk, cx| {
+                    blk.editor_selection_range = target;
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    /// 清空跨块选区、拖拽会话及所有块的投影选区高亮。
+    pub fn clear_cross_block_selection(&mut self, cx: &mut Context<Self>) {
+        let had_cross = self.cross_block_selection.take().is_some();
+        self.pointer_block_drag = None;
+        self.sync_cross_block_selection_projection(cx);
+        if had_cross {
+            self.sync_live_cursor_and_selection(cx);
+            cx.notify();
+        }
+    }
+
+    /// 全选当前可见渲染列中的所有块并立即投影视觉高亮（供 `Ctrl+A` 与右键全选复用）。
+    pub(super) fn select_all_rendered_blocks(&mut self, cx: &mut Context<Self>) -> bool {
+        let visible = self.visible_blocks_after_folds(cx);
+        let (Some(first), Some(last)) = (visible.first(), visible.last()) else {
+            return false;
+        };
+        let last_len = last.entity.read(cx).selectable_clean_text().len();
+        self.pointer_block_drag = None;
+        self.set_cross_block_selection(
+            Some(CrossBlockSelection {
+                anchor_block: first.entity.entity_id(),
+                anchor_offset: 0,
+                head_block: last.entity.entity_id(),
+                head_offset: last_len,
+            }),
+            cx,
+        );
+        true
+    }
+
+    /// 渲染列左键按下：清除旧跨块选区，确保点击块获得焦点并在非表格文本块上记录跨块拖拽锚点。
+    pub(super) fn handle_rendered_pointer_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.modifiers.secondary(cx) {
+            return;
+        }
+        self.clear_cross_block_selection(cx);
+
+        let Some((_, target_entity, clean_offset)) =
+            self.resolve_rendered_pointer_target(event.position, cx)
+        else {
+            return;
+        };
+        if target_entity.read(cx).kind() == BlockKind::Table {
+            return;
+        }
+
+        let target_id = target_entity.entity_id();
+        self.active_block_id = Some(target_id);
+        let focus_handle = target_entity.read(cx).focus_handle.clone();
+        if !focus_handle.is_focused(window) {
+            window.focus(&focus_handle, cx);
+        }
+        self.clear_other_blocks_local_selection(target_id, cx);
+
+        let (granularity, anchor_unit) = {
+            let blk = target_entity.read(cx);
+            match event.click_count {
+                2 => (
+                    PointerDragGranularity::Word,
+                    blk.pointer_selection_unit_range(
+                        clean_offset,
+                        PointerSelectionGranularity::Word,
+                    ),
+                ),
+                3.. => (
+                    PointerDragGranularity::Block,
+                    0..blk.selectable_clean_text().len(),
+                ),
+                _ => (PointerDragGranularity::Char, clean_offset..clean_offset),
+            }
+        };
+        self.pointer_block_drag = Some(PointerBlockDragSession {
+            anchor_block: target_id,
+            anchor_clean_offset: clean_offset,
+            anchor_unit,
+            granularity,
+            crossed_blocks: false,
+        });
+    }
+
+    /// 渲染列鼠标拖拽移动：一旦指针越出锚点块，即实时生成并投影双向跨块选区。
+    pub(super) fn handle_rendered_pointer_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pointer_block_drag.is_none() {
+            return;
+        }
+        if !event.dragging() {
+            self.pointer_block_drag = None;
+            return;
+        }
+        self.update_cross_block_drag_at(event.position, cx);
+    }
+
+    /// 根据当前窗口坐标更新跨块拖拽选区（同时暴露给集成测试验证几何跨块选区链路）。
+    pub fn update_cross_block_drag_at(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut session) = self.pointer_block_drag.clone() else {
+            return;
+        };
+        let Some((head_idx, head_entity, head_clean_offset)) =
+            self.resolve_rendered_pointer_target(position, cx)
+        else {
+            return;
+        };
+        let head_id = head_entity.entity_id();
+        if head_id == session.anchor_block && !session.crossed_blocks {
+            return;
+        }
+        session.crossed_blocks = true;
+        self.pointer_block_drag = Some(session.clone());
+
+        if let Some(anchor_block) = self.tree.block_entity_by_id(session.anchor_block) {
+            anchor_block.update(cx, |blk, _| {
+                blk.end_pointer_selection_session();
+            });
+        }
+
+        let visible = self.visible_blocks_after_folds(cx);
+        let Some(anchor_idx) = visible
+            .iter()
+            .position(|item| item.entity.entity_id() == session.anchor_block)
+        else {
+            self.pointer_block_drag = None;
+            return;
+        };
+
+        let (anchor_offset, head_offset) = match session.granularity {
+            PointerDragGranularity::Char => (session.anchor_clean_offset, head_clean_offset),
+            PointerDragGranularity::Word => {
+                let head_unit = head_entity.read(cx).pointer_selection_unit_range(
+                    head_clean_offset,
+                    PointerSelectionGranularity::Word,
+                );
+                if head_idx > anchor_idx
+                    || (head_idx == anchor_idx && head_clean_offset >= session.anchor_unit.end)
+                {
+                    (session.anchor_unit.start, head_unit.end)
+                } else if head_idx < anchor_idx
+                    || (head_idx == anchor_idx && head_clean_offset < session.anchor_unit.start)
+                {
+                    (session.anchor_unit.end, head_unit.start)
+                } else {
+                    (session.anchor_unit.start, session.anchor_unit.end)
+                }
+            }
+            PointerDragGranularity::Block => {
+                let head_len = head_entity.read(cx).selectable_clean_text().len();
+                if head_idx >= anchor_idx {
+                    (0, head_len)
+                } else {
+                    (session.anchor_unit.end, 0)
+                }
+            }
+        };
+
+        self.set_cross_block_selection(
+            Some(CrossBlockSelection {
+                anchor_block: session.anchor_block,
+                anchor_offset,
+                head_block: head_id,
+                head_offset,
+            }),
+            cx,
+        );
+    }
+
+    /// 结束渲染列跨块鼠标拖拽会话。
+    pub(super) fn handle_rendered_pointer_up(&mut self) {
+        self.pointer_block_drag = None;
+    }
+
+    /// 清除非当前点击块的局部单块选区，避免 Preview 模式下切换点击后残留多个孤立高亮块。
+    fn clear_other_blocks_local_selection(
+        &self,
+        keep_block: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let blocks: Vec<Entity<Block>> = self
+            .tree
+            .visible_blocks()
+            .iter()
+            .map(|item| item.entity.clone())
+            .collect();
+        for block in blocks {
+            if block.entity_id() == keep_block {
+                continue;
+            }
+            if !block.read(cx).selected_range.is_empty() {
+                block.update(cx, |blk, cx| {
+                    let caret = blk.cursor_offset();
+                    blk.selected_range = caret..caret;
+                    blk.selection_reversed = false;
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    /// 将窗口鼠标坐标命中到渲染列中的最近可见块及其稳定 clean 字节偏移。
+    fn resolve_rendered_pointer_target(
+        &self,
+        position: Point<Pixels>,
+        cx: &App,
+    ) -> Option<(usize, Entity<Block>, usize)> {
+        let visible = self.visible_blocks_after_folds(cx);
+        let mut bounded = Vec::with_capacity(visible.len());
+        for (idx, item) in visible.iter().enumerate() {
+            if let Some(bounds) = item.entity.read(cx).visual_bounds() {
+                bounded.push((idx, item.entity.clone(), bounds));
+            }
+        }
+        let first = bounded.first()?;
+        if position.y < first.2.top() {
+            return Some((first.0, first.1.clone(), 0));
+        }
+        let last = bounded.last()?;
+        if position.y > last.2.bottom() {
+            let len = last.1.read(cx).selectable_clean_text().len();
+            return Some((last.0, last.1.clone(), len));
+        }
+
+        if let Some((idx, entity, _)) = bounded
+            .iter()
+            .find(|(_, _, bounds)| position.y >= bounds.top() && position.y <= bounds.bottom())
+        {
+            let blk = entity.read(cx);
+            let display_off = blk.index_for_mouse_position(position);
+            let clean_off = blk.pointer_clean_offset(display_off);
+            return Some((*idx, entity.clone(), clean_off));
+        }
+
+        // 落在两个相邻块之间的纵向间距内：按垂直距离就近归属至上方块尾或下方块首。
+        let nearest = bounded.iter().min_by(|a, b| {
+            let da = vertical_distance(position.y, a.2.top(), a.2.bottom());
+            let db = vertical_distance(position.y, b.2.top(), b.2.bottom());
+            da.total_cmp(&db)
+        })?;
+        let blk = nearest.1.read(cx);
+        let offset = if position.y >= nearest.2.bottom() {
+            blk.selectable_clean_text().len()
+        } else {
+            0
+        };
+        Some((nearest.0, nearest.1.clone(), offset))
+    }
+}
+
+fn vertical_distance(y: Pixels, top: Pixels, bottom: Pixels) -> f32 {
+    if y < top {
+        f32::from(top - y)
+    } else if y > bottom {
+        f32::from(y - bottom)
+    } else {
+        0.0
+    }
+}

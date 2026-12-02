@@ -1,0 +1,425 @@
+// @author kongweiguang
+
+//! 后台线程安全的 Markdown 区域到 [PreparedBlockNode] 解析器。
+
+use rayon::prelude::*;
+use std::sync::Arc;
+
+use gpui::SharedString;
+
+use super::block_rules::*;
+use super::region_rules::*;
+use super::scanner::*;
+use super::{PreparedBlockNode, ProjectionRegion, ProjectionRegionKind};
+use crate::blocks::{BlockKind, BlockRecord, CalloutVariant};
+use crate::markdown::footnote::parse_footnote_definition_head;
+use crate::markdown::html::{HtmlSafetyClass, parse_html_document};
+use crate::markdown::image::parse_standalone_image;
+use crate::markdown::inline::InlineTextTree;
+use crate::markdown::resource::ResourceRecord;
+use crate::markdown::table::is_root_table_candidate_line;
+use crate::render::latex::parse_display_math_source;
+use crate::render::mermaid::is_mermaid_info_string;
+pub fn prepare_projection_nodes(
+    lines: &[String],
+    regions: &[ProjectionRegion],
+) -> Vec<Option<Arc<[PreparedBlockNode]>>> {
+    prepare_projection_nodes_internal(lines, regions, true)
+}
+
+pub fn prepare_projection_nodes_internal(
+    lines: &[String],
+    regions: &[ProjectionRegion],
+    allow_root_footnote_definitions: bool,
+) -> Vec<Option<Arc<[PreparedBlockNode]>>> {
+    if regions.len() >= 1024 {
+        regions
+            .par_iter()
+            .map(|region| prepare_projection_region(lines, region, allow_root_footnote_definitions))
+            .collect()
+    } else {
+        regions
+            .iter()
+            .map(|region| prepare_projection_region(lines, region, allow_root_footnote_definitions))
+            .collect()
+    }
+}
+
+pub fn prepare_projection_region(
+    lines: &[String],
+    region: &ProjectionRegion,
+    allow_root_footnote_definitions: bool,
+) -> Option<Arc<[PreparedBlockNode]>> {
+    let region_lines = lines.get(region.lines.clone())?;
+    let markdown = || region_lines.join("\n");
+    let records = match region.kind {
+        ProjectionRegionKind::Blank => return None,
+        ProjectionRegionKind::Frontmatter => vec![BlockRecord::raw_markdown(markdown())],
+        ProjectionRegionKind::FootnoteDefinition => {
+            if allow_root_footnote_definitions
+                && let Some(node) = prepare_footnote_node(region_lines)
+            {
+                return Some(Arc::from(vec![node].into_boxed_slice()));
+            }
+            vec![BlockRecord::raw_markdown(markdown())]
+        }
+        ProjectionRegionKind::List => {
+            let nodes = prepare_simple_list_nodes(region_lines)
+                .unwrap_or_else(|| super::fallback_list::collect_list_nodes(region_lines, 0).0);
+            return Some(Arc::from(nodes.into_boxed_slice()));
+        }
+        ProjectionRegionKind::Quote => {
+            let node = prepare_simple_quote_node(region_lines)
+                .unwrap_or_else(|| super::fallback_quote::collect_quote_node(region_lines, 0).0);
+            return Some(Arc::from(vec![node].into_boxed_slice()));
+        }
+        ProjectionRegionKind::FencedCode => {
+            vec![
+                collect_fenced_code_record(region_lines, 0)
+                    .map(|(record, _)| record)
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
+        }
+        ProjectionRegionKind::Comment => vec![BlockRecord::comment(markdown())],
+        ProjectionRegionKind::Html => vec![html_or_raw_record(markdown())],
+        ProjectionRegionKind::ReferenceDefinition => {
+            vec![BlockRecord::raw_markdown(markdown())]
+        }
+        ProjectionRegionKind::SetextHeading => {
+            let level = region_lines
+                .get(1)
+                .and_then(|line| BlockKind::parse_setext_underline(line));
+            if let (Some(level), Some(title)) = (level, region_lines.first()) {
+                vec![native_record(
+                    BlockKind::Heading { level },
+                    title.trim_end().to_string(),
+                )]
+            } else {
+                vec![native_record(BlockKind::Paragraph, markdown())]
+            }
+        }
+        ProjectionRegionKind::StandaloneImage => {
+            vec![BlockRecord::paragraph(markdown().trim().to_string())]
+        }
+        ProjectionRegionKind::StandaloneResource => {
+            vec![
+                record_from_markdown_value(markdown().trim())
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
+        }
+        ProjectionRegionKind::IndentedCode => {
+            vec![
+                collect_indented_code_record(region_lines, 0)
+                    .map(|(record, _)| record)
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
+        }
+        ProjectionRegionKind::AtxHeading => {
+            if let Some((level, content)) = region_lines
+                .first()
+                .and_then(|line| BlockKind::parse_atx_heading_line(line))
+            {
+                vec![native_record(BlockKind::Heading { level }, content)]
+            } else {
+                vec![native_record(BlockKind::Paragraph, markdown())]
+            }
+        }
+        ProjectionRegionKind::Separator => vec![BlockRecord::new(
+            BlockKind::Separator,
+            InlineTextTree::plain(String::new()),
+        )],
+        ProjectionRegionKind::RootTableCandidate => {
+            if let Some(record) = record_from_markdown_value(&markdown())
+                .filter(|record| record.kind == BlockKind::Table)
+            {
+                vec![record]
+            } else {
+                region_lines
+                    .iter()
+                    .cloned()
+                    .map(BlockRecord::paragraph)
+                    .collect()
+            }
+        }
+        ProjectionRegionKind::PipelessTable => {
+            vec![
+                record_from_markdown_value(&markdown())
+                    .unwrap_or_else(|| native_record(BlockKind::Paragraph, markdown())),
+            ]
+        }
+        ProjectionRegionKind::DisplayMath => vec![math_or_raw_record(markdown())],
+        ProjectionRegionKind::Paragraph => {
+            vec![native_record(BlockKind::Paragraph, markdown())]
+        }
+    };
+    Some(Arc::from(
+        records
+            .into_iter()
+            .map(PreparedBlockNode::leaf)
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    ))
+}
+
+fn record_from_markdown_value(markdown: &str) -> Option<BlockRecord> {
+    let document = parse_markdown_value(markdown);
+    let [block] = document.blocks.as_slice() else {
+        return None;
+    };
+    BlockRecord::from_markdown_value(block)
+}
+
+/// 后台快速投影也携带源码编号，确保简单列表和复杂 importer 的语义一致。
+pub fn prepare_simple_list_nodes(lines: &[String]) -> Option<Vec<PreparedBlockNode>> {
+    let mut nodes = Vec::new();
+    let mut index = 0usize;
+    while index < lines.len() {
+        let marker = parse_list_marker(&lines[index])?;
+        let item_end = collect_list_item_region(lines, index, marker.indent_columns);
+        let mut node = PreparedBlockNode::leaf(native_record(marker.kind, marker.text));
+        node.record.ordered_list_start = marker.ordered_start;
+        if item_end > index + 1 {
+            let body = &lines[index + 1..item_end];
+            if body.iter().any(|line| line.trim().is_empty()) {
+                return None;
+            }
+            let (indent, _) = leading_indent_columns_and_bytes(body.first()?);
+            if indent <= marker.indent_columns {
+                return None;
+            }
+            let nested = dedent_lines(body, indent);
+            parse_list_marker(nested.first()?)?;
+            node.children = prepare_simple_list_nodes(&nested)?;
+        }
+        nodes.push(node);
+        index = item_end;
+    }
+    (!nodes.is_empty()).then_some(nodes)
+}
+
+pub fn prepare_simple_quote_node(lines: &[String]) -> Option<PreparedBlockNode> {
+    let mut dequoted = Vec::with_capacity(lines.len());
+    for line in lines {
+        let content = strip_one_quote_level(line)?;
+        if content.trim().is_empty() {
+            return None;
+        }
+        dequoted.push(content);
+    }
+
+    let is_nested = |index: usize| {
+        let line = &dequoted[index];
+        parse_list_marker(line).is_some()
+            || is_quote_start(line)
+            || parse_opening_fence(line).is_some()
+            || strip_indented_code_prefix(line).is_some()
+            || quote_content_starts_unsupported(&dequoted, index)
+            || parse_standalone_image(line).is_some()
+    };
+    if (0..dequoted.len()).any(is_nested) {
+        return None;
+    }
+
+    if let Some((variant, title)) = dequoted
+        .first()
+        .and_then(|line| CalloutVariant::parse_header_line(line))
+    {
+        let children = if dequoted.len() > 1 {
+            vec![PreparedBlockNode::leaf(native_record(
+                BlockKind::Paragraph,
+                dequoted[1..].join("\n"),
+            ))]
+        } else {
+            Vec::new()
+        };
+        return Some(PreparedBlockNode {
+            record: native_record(BlockKind::Callout(variant), title),
+            children,
+        });
+    }
+
+    Some(PreparedBlockNode::leaf(native_record(
+        BlockKind::Quote,
+        dequoted.join("\n"),
+    )))
+}
+
+pub fn prepare_footnote_node(lines: &[String]) -> Option<PreparedBlockNode> {
+    let (id, first_line) = parse_footnote_definition_head(lines.first()?)?;
+    let mut body_lines = Vec::new();
+    if !first_line.is_empty() {
+        body_lines.push(first_line);
+    }
+    for line in lines.iter().skip(1) {
+        if line.trim().is_empty() {
+            body_lines.push(String::new());
+        } else {
+            body_lines.push(
+                strip_leading_columns(line, 4)
+                    .unwrap_or(line.as_str())
+                    .to_string(),
+            );
+        }
+    }
+
+    let children = prepare_complete_nodes(&body_lines, false)?;
+    Some(PreparedBlockNode {
+        record: BlockRecord::new(BlockKind::FootnoteDefinition, InlineTextTree::plain(id)),
+        children,
+    })
+}
+
+pub fn prepare_complete_nodes(
+    lines: &[String],
+    allow_root_footnote_definitions: bool,
+) -> Option<Vec<PreparedBlockNode>> {
+    let regions = scan_projection_regions(lines);
+    let prepared =
+        prepare_projection_nodes_internal(lines, &regions, allow_root_footnote_definitions);
+    let mut roots: Vec<PreparedBlockNode> = Vec::new();
+    for (index, (region, nodes)) in regions.iter().zip(prepared).enumerate() {
+        if region.kind == ProjectionRegionKind::Blank {
+            let previous_is_list = roots
+                .last()
+                .is_some_and(|node| node.record.kind.is_list_item());
+            let next_is_list = regions
+                .get(index + 1)
+                .is_some_and(|next| next.kind == ProjectionRegionKind::List);
+            let blank_count = region.lines.len();
+            let preserved = if roots.is_empty() || (previous_is_list && next_is_list) {
+                blank_count
+            } else {
+                blank_count.saturating_sub(1)
+            };
+            roots.extend(
+                (0..preserved).map(|_| PreparedBlockNode::leaf(BlockRecord::source_blank())),
+            );
+        } else {
+            roots.extend(nodes?.iter().cloned());
+        }
+    }
+    Some(roots)
+}
+
+pub fn code_block_record(language: Option<SharedString>, content: String) -> BlockRecord {
+    BlockRecord::new(
+        BlockKind::CodeBlock { language },
+        InlineTextTree::plain(content),
+    )
+}
+
+pub fn collect_fenced_code_record(lines: &[String], start: usize) -> Option<(BlockRecord, usize)> {
+    let fence = parse_opening_fence(&lines[start])?;
+    let closing_index = find_matching_closing_fence(lines, start, &fence)?;
+    if is_mermaid_info_string(fence.language.as_ref().map(|language| language.as_ref())) {
+        return Some((
+            BlockRecord::mermaid(lines[start..=closing_index].join("\n")),
+            closing_index + 1,
+        ));
+    }
+
+    let content = lines[start + 1..closing_index].join("\n");
+    Some((
+        code_block_record(fence.language.clone(), content),
+        closing_index + 1,
+    ))
+}
+
+pub fn collect_indented_code_record(
+    lines: &[String],
+    start: usize,
+) -> Option<(BlockRecord, usize)> {
+    let stripped = strip_indented_code_prefix(&lines[start])?;
+    let mut code_lines = vec![stripped.to_string()];
+    let mut code_index = start + 1;
+    while code_index < lines.len() {
+        if let Some(stripped) = strip_indented_code_prefix(&lines[code_index]) {
+            code_lines.push(stripped.to_string());
+            code_index += 1;
+        } else if lines[code_index].trim().is_empty() {
+            code_lines.push(String::new());
+            code_index += 1;
+        } else {
+            break;
+        }
+    }
+    Some((code_block_record(None, code_lines.join("\n")), code_index))
+}
+
+pub fn html_or_raw_record(markdown: String) -> BlockRecord {
+    let document = parse_html_document(&markdown);
+    if document.safety == HtmlSafetyClass::Semantic
+        && !should_keep_unclosed_html_projection_raw(&markdown)
+    {
+        // 复用已经分类完成的 HtmlDocument，避免 BlockRecord::html 再解析一次。
+        let mut record = BlockRecord::with_plain_text(BlockKind::HtmlBlock, markdown.clone());
+        record.html = Some(document);
+        record.raw_fallback = Some(markdown);
+        record
+    } else {
+        BlockRecord::raw_markdown(markdown)
+    }
+}
+
+/// 保留编辑器对未闭合块 HTML 的历史源码回退语义。
+///
+/// 领域层仍使用 html5ever 的 HTML5 自动修复能力；这里只限制 Markdown
+/// projection，避免一个未闭合的行首标签吸收后续文本后再以可视 HTML 形式
+/// 脱离原始编辑边界。完整闭合的片段和领域测试不受影响。
+fn should_keep_unclosed_html_projection_raw(markdown: &str) -> bool {
+    let first_line = markdown.lines().next().unwrap_or_default();
+    let Some(HtmlBlockStart::Tag {
+        name,
+        self_closing,
+        closes_same_line,
+    }) = parse_html_block_start(first_line)
+    else {
+        return false;
+    };
+    if self_closing || closes_same_line {
+        return false;
+    }
+
+    let lower = markdown.to_ascii_lowercase();
+    !lower.contains(&format!("</{}", name.to_ascii_lowercase()))
+}
+
+pub fn math_or_raw_record(markdown: String) -> BlockRecord {
+    if parse_display_math_source(&markdown).is_some() {
+        BlockRecord::math(markdown)
+    } else {
+        BlockRecord::raw_markdown(markdown)
+    }
+}
+
+pub fn native_record(kind: BlockKind, markdown: String) -> BlockRecord {
+    if kind == BlockKind::Paragraph
+        && let Some(resource) = ResourceRecord::parse(&markdown, None)
+    {
+        return BlockRecord::resource(resource);
+    }
+    BlockRecord::new(kind, InlineTextTree::from_markdown(&markdown))
+}
+
+pub fn is_standalone_image_paragraph(lines: &[String]) -> bool {
+    lines.len() == 1 && parse_standalone_image(&lines[0]).is_some()
+}
+
+pub fn starts_with_standalone_image_child_paragraph(lines: &[String]) -> bool {
+    if lines.is_empty() || !is_standalone_image_paragraph(&lines[..1]) {
+        return false;
+    }
+
+    lines.get(1).is_none_or(|next| {
+        next.trim().is_empty()
+            || parse_list_marker(next).is_some()
+            || is_quote_start(next)
+            || parse_opening_fence(next).is_some()
+            || strip_indented_code_prefix(next).is_some()
+            || is_block_html_start(next)
+            || is_footnote_definition_start(next)
+            || is_reference_definition_start(next)
+            || is_root_table_candidate_line(next)
+            || is_display_math_start(next)
+    })
+}

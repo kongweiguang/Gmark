@@ -1,0 +1,439 @@
+// @author kongweiguang
+
+//! 富文本 `BlockEvent` 订阅路由：结构编辑提交、折叠切换、表格列宽、导航与 `OverlayStack` 请求转发。
+//!
+//! 约束：严禁使用 `_ => {}` 静默吞事件；所有 `BlockEvent` 变体均须显式匹配并完成业务闭环。
+
+use gmark_plugin_sdk::NoticeLevel;
+use gpui::{AppContext as _, Context, Entity, EntityId, Window};
+
+use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
+use crate::markdown::table::TableAxisKind;
+use crate::view_state::SharedMarkdownViewState;
+
+use super::MarkdownView;
+use super::overlays::build_table_axis_context_menu_request;
+
+impl MarkdownView {
+    /// 为 `DocumentTree` 中所有可见块与表格单元格重新建立 `BlockEvent` 订阅。
+    pub(super) fn resubscribe_blocks(&mut self, cx: &mut Context<Self>) {
+        self.block_subscriptions.clear();
+        let mut blocks: Vec<Entity<Block>> = self
+            .tree
+            .visible_blocks()
+            .iter()
+            .map(|visible| visible.entity.clone())
+            .collect();
+        blocks.extend(
+            self.table_cells
+                .values()
+                .map(|binding| binding.cell.clone()),
+        );
+        for block in blocks {
+            let entity_id = block.entity_id();
+            let sub = cx.subscribe(&block, move |this, block, event, cx| {
+                this.handle_block_event(entity_id, block, event, cx);
+            });
+            self.block_subscriptions.push(sub);
+        }
+    }
+
+    /// 消费单个块（含表格单元格）发射的全部 `BlockEvent`，并将变更回写共享文档或更新视图状态。
+    fn handle_block_event(
+        &mut self,
+        entity_id: EntityId,
+        block: Entity<Block>,
+        event: &BlockEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            // Undo 边界由 `SharedMarkdownDocument` 的事务提交统一记录，此处显式确认不吞未知事件。
+            BlockEvent::PrepareUndo { .. } | BlockEvent::PrepareUndoFromSourceSnapshot { .. } => {}
+            BlockEvent::Changed => {
+                self.active_block_id = Some(entity_id);
+                if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+                    self.sync_table_record_from_runtime(&binding.table_block, cx);
+                }
+                self.refresh_workspace_link_completion(&block, cx);
+                self.commit_tree_to_shared_document(cx);
+                self.sync_live_cursor_and_selection(cx);
+                self.sync_spellcheck_state(cx);
+                self.request_typewriter_scroll();
+            }
+            BlockEvent::SelectionChanged => {
+                self.active_block_id = Some(entity_id);
+                if self.pointer_block_drag.is_none() && self.cross_block_selection.is_some() {
+                    self.clear_cross_block_selection(cx);
+                }
+                self.refresh_workspace_link_completion(&block, cx);
+                self.sync_live_cursor_and_selection(cx);
+                self.sync_spellcheck_state(cx);
+                self.request_typewriter_scroll();
+                self.bump_accessibility_revision();
+                cx.notify();
+            }
+            BlockEvent::RequestFocus => {
+                self.active_block_id = Some(entity_id);
+                self.pending_focus_block = Some(entity_id);
+                self.refresh_workspace_link_completion(&block, cx);
+                self.sync_live_cursor_and_selection(cx);
+                self.sync_spellcheck_state(cx);
+                self.request_typewriter_scroll();
+                self.bump_accessibility_revision();
+                cx.notify();
+            }
+            BlockEvent::RequestImeInteraction { interaction } => {
+                self.active_block_id = Some(entity_id);
+                self.pending_ime_interactions
+                    .push((block, interaction.clone()));
+                cx.notify();
+            }
+            BlockEvent::RequestClipboardFailure => {
+                let msg = if crate::i18n::is_chinese(cx) {
+                    "访问系统剪贴板失败，请重试。"
+                } else {
+                    "System clipboard operation failed; please try again."
+                };
+                self.queue_notice(NoticeLevel::Warning, msg, cx);
+            }
+            BlockEvent::ImeCompositionStarted => {
+                self.active_block_id = Some(entity_id);
+                self.bump_accessibility_revision();
+                cx.notify();
+            }
+            BlockEvent::ImeCompositionEnded { committed } => {
+                if *committed {
+                    if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+                        self.sync_table_record_from_runtime(&binding.table_block, cx);
+                    }
+                    self.commit_tree_to_shared_document(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            BlockEvent::ImeCompositionFinishFailed => {
+                cx.notify();
+            }
+            BlockEvent::ToggleTaskChecked => {
+                if !self.is_rendered_read_only() {
+                    block.update(cx, |blk, cx| {
+                        if let BlockKind::TaskListItem { checked } = &mut blk.record.kind {
+                            *checked = !*checked;
+                            cx.notify();
+                        }
+                    });
+                    self.commit_tree_to_shared_document(cx);
+                }
+            }
+            BlockEvent::RequestToggleCollapse { key, heading } => {
+                self.toggle_rendered_collapse(key, *heading, cx);
+            }
+            BlockEvent::TableColumnLayoutChanged { key, fractions } => {
+                self.view_state
+                    .table_column_widths
+                    .insert(key.clone(), fractions.clone());
+                if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+                    shared.set_table_layout(self.tab_state_id, key.clone(), fractions.clone());
+                }
+                cx.notify();
+            }
+            BlockEvent::ResetTableColumnLayout { key } => {
+                self.view_state.table_column_widths.remove(key);
+                if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+                    shared.remove_table_layout(self.tab_state_id, key);
+                }
+                self.apply_presentation_state_to_blocks(cx);
+                cx.notify();
+            }
+            BlockEvent::RequestNewline {
+                trailing,
+                insert_before,
+                ..
+            } => {
+                if !self.is_rendered_read_only() {
+                    self.insert_sibling_after_block(entity_id, trailing.clone(), *insert_before, cx);
+                }
+            }
+            BlockEvent::RequestEnterCalloutBody => {
+                self.enter_callout_body(entity_id, cx);
+            }
+            BlockEvent::RequestQuoteBreak => {
+                self.insert_quote_break(entity_id, cx);
+            }
+            BlockEvent::RequestCalloutBreak => {
+                self.insert_callout_break(entity_id, cx);
+            }
+            BlockEvent::RequestMergeIntoPrev { content } => {
+                self.merge_block_into_previous(entity_id, content.clone(), cx);
+            }
+            BlockEvent::RequestPasteMultiline {
+                leading,
+                lines,
+                trailing,
+                split_physical_lines,
+            } => {
+                self.paste_multiline_into_block(
+                    entity_id,
+                    leading.clone(),
+                    lines,
+                    trailing.clone(),
+                    *split_physical_lines,
+                    cx,
+                );
+            }
+            BlockEvent::RequestPasteImage {
+                leading,
+                source,
+                trailing,
+            } => {
+                self.paste_image_into_block(
+                    entity_id,
+                    leading.clone(),
+                    source,
+                    trailing.clone(),
+                    cx,
+                );
+            }
+            BlockEvent::RequestSlashCommand {
+                command,
+                trigger_range,
+            } => {
+                self.execute_slash_command(
+                    entity_id,
+                    &block,
+                    *command,
+                    trigger_range.clone(),
+                    cx,
+                );
+            }
+            BlockEvent::RequestEditingCommand { command } => {
+                self.execute_editing_command(entity_id, &block, *command, cx);
+            }
+            BlockEvent::RequestInsertBlockBelowWithSlashMenu => {
+                if !self.is_rendered_read_only() {
+                    self.insert_paragraph_below_and_open_slash_menu(entity_id, cx);
+                }
+            }
+            BlockEvent::RequestMoveBlock { source, placement } => {
+                self.move_block_relative(*source, entity_id, *placement, cx);
+            }
+            BlockEvent::RequestReplaceCrossBlockSelection { text, .. } => {
+                self.replace_cross_block_selection(text, cx);
+            }
+            BlockEvent::RequestIndent => {
+                self.indent_block(entity_id, cx);
+            }
+            BlockEvent::RequestOutdent => {
+                self.outdent_block(entity_id, cx);
+            }
+            BlockEvent::RequestDowngradeNestedListItemToChildParagraph => {
+                self.downgrade_nested_list_item(entity_id, cx);
+            }
+            BlockEvent::RequestDelete => {
+                if !self.is_rendered_read_only() && self.tree.root_count() > 1 {
+                    let prev_focus = self
+                        .tree
+                        .visible_index_for_entity_id(entity_id)
+                        .and_then(|idx| idx.checked_sub(1))
+                        .and_then(|prev| self.tree.visible_blocks().get(prev))
+                        .map(|visible| visible.entity.entity_id());
+                    let _ = self.tree.remove_block_by_id_raw(entity_id, cx);
+                    self.tree.rebuild_metadata_and_snapshot(cx);
+                    self.resubscribe_blocks(cx);
+                    if let Some(target_id) = prev_focus {
+                        self.focus_block_on_next_frame(target_id, cx);
+                    }
+                    self.commit_tree_to_shared_document(cx);
+                }
+            }
+            BlockEvent::RequestRenderedSelectAll => {
+                self.select_all_rendered_blocks(cx);
+            }
+            BlockEvent::RequestOpenLink {
+                prompt_target,
+                open_target,
+            } => {
+                self.open_rendered_link_target(prompt_target, open_target, cx);
+            }
+            BlockEvent::RequestOpenMermaidOverlay {
+                preview_key,
+                rendered,
+            } => {
+                self.open_mermaid_overlay(*preview_key, rendered, cx);
+            }
+            BlockEvent::RequestExportMermaidSvg(request) => {
+                self.handle_export_mermaid_svg(request, cx);
+            }
+            BlockEvent::RequestJumpToTocHeading { target } => {
+                self.focus_block_on_next_frame(*target, cx);
+            }
+            BlockEvent::RequestJumpToFootnoteDefinition { id } => {
+                self.jump_to_footnote_definition(id, cx);
+            }
+            BlockEvent::RequestJumpToFootnoteBackref { id } => {
+                self.jump_to_footnote_backref(id, cx);
+            }
+            BlockEvent::RequestTableCellMoveHorizontal { delta } => {
+                self.move_table_cell_horizontal(entity_id, *delta, cx);
+            }
+            BlockEvent::RequestTableCellMoveVertical { delta } => {
+                self.move_table_cell_vertical(entity_id, *delta, cx);
+            }
+            BlockEvent::RequestAppendTableColumn => {
+                self.append_table_column(&block, cx);
+            }
+            BlockEvent::RequestAppendTableRow => {
+                self.append_table_row(&block, cx);
+            }
+            BlockEvent::RequestTableAxisPreview {
+                kind,
+                index,
+                hovered,
+            } => {
+                self.preview_table_axis(entity_id, *kind, *index, *hovered, cx);
+            }
+            BlockEvent::RequestOpenTableAxisMenu {
+                kind,
+                index,
+                position,
+            } => {
+                self.select_table_axis(entity_id, *kind, *index, cx);
+                let request = build_table_axis_context_menu_request(
+                    *kind,
+                    *index,
+                    f32::from(position.x),
+                    f32::from(position.y),
+                    self.is_editing_blocked(),
+                    cx,
+                );
+                self.queue_overlay_request(request);
+                cx.notify();
+            }
+            BlockEvent::RequestFocusPrev { preferred_x } => {
+                self.focus_adjacent_block(entity_id, false, *preferred_x, false, cx);
+            }
+            BlockEvent::RequestFocusNext { preferred_x } => {
+                self.focus_adjacent_block(entity_id, true, *preferred_x, false, cx);
+            }
+            BlockEvent::RequestBlockUp => {
+                self.focus_adjacent_block(entity_id, false, None, true, cx);
+            }
+            BlockEvent::RequestBlockDown => {
+                self.focus_adjacent_block(entity_id, true, None, true, cx);
+            }
+        }
+    }
+
+    /// 切换指定标题或 Callout 的仅渲染态折叠状态（绝不回写 Markdown 源码）。
+    pub fn toggle_rendered_collapse(
+        &mut self,
+        key: &str,
+        heading: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let next = if heading {
+            let entry = self
+                .view_state
+                .collapsed_headings
+                .entry(key.to_owned())
+                .or_insert(false);
+            *entry = !*entry;
+            *entry
+        } else {
+            let entry = self
+                .view_state
+                .collapsed_callouts
+                .entry(key.to_owned())
+                .or_insert(false);
+            *entry = !*entry;
+            *entry
+        };
+        if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+            if heading {
+                shared.set_heading_collapsed(self.tab_state_id, key.to_owned(), next);
+            } else {
+                shared.set_callout_collapsed(self.tab_state_id, key.to_owned(), next);
+            }
+        }
+        self.apply_presentation_state_to_blocks(cx);
+        self.bump_accessibility_revision();
+        cx.notify();
+        next
+    }
+
+    /// 在指定窗口坐标请求 `Workbench` `OverlayStack` 展示表格轴右键菜单。
+    pub fn open_table_axis_context_menu(
+        &self,
+        kind: TableAxisKind,
+        index: usize,
+        anchor_x: f32,
+        anchor_y: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = build_table_axis_context_menu_request(
+            kind,
+            index,
+            anchor_x,
+            anchor_y,
+            self.is_editing_blocked(),
+            cx,
+        );
+        self.emit_pane_event(
+            gmark_plugin_sdk::PaneItemEvent::RequestOverlay {
+                item_id: self.item_id,
+                request,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn insert_sibling_after_block(
+        &mut self,
+        entity_id: EntityId,
+        trailing: crate::markdown::inline::InlineTextTree,
+        insert_before: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(location) = self.tree.find_block_location(entity_id) else {
+            return;
+        };
+        let next_kind = self
+            .tree
+            .block_entity_by_id(entity_id)
+            .map(|blk| blk.read(cx).kind().newline_sibling_kind())
+            .unwrap_or(BlockKind::Paragraph);
+        let new_block = cx.new(|cx| Block::with_record(cx, BlockRecord::new(next_kind, trailing)));
+        let new_id = new_block.entity_id();
+        let insert_idx = if insert_before {
+            location.index
+        } else {
+            location.index + 1
+        };
+        self.tree
+            .insert_blocks_at(location.parent, insert_idx, vec![new_block], cx);
+        self.resubscribe_blocks(cx);
+        self.focus_block_on_next_frame(new_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+
+    /// 飞书风格左 Gutter `+` 动作：在当前块下方插入一个空段落并立即展开 `/` 斜杠命令菜单。
+    fn insert_paragraph_below_and_open_slash_menu(
+        &mut self,
+        entity_id: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(location) = self.tree.find_block_location(entity_id) else {
+            return;
+        };
+        let new_block = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("")));
+        let new_id = new_block.entity_id();
+        self.tree
+            .insert_blocks_at(location.parent, location.index + 1, vec![new_block], cx);
+        self.resubscribe_blocks(cx);
+        self.pending_open_slash_menu_block = Some(new_id);
+        self.focus_block_on_next_frame(new_id, cx);
+        self.commit_tree_to_shared_document(cx);
+    }
+}

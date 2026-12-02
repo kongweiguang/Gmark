@@ -132,6 +132,18 @@ impl AppDirs {
         self.config_root.join("languages")
     }
 
+    /// 用户扩展主题包目录。
+    #[must_use]
+    pub fn themes_dir(&self) -> PathBuf {
+        self.config_root.join("themes")
+    }
+
+    /// 用户扩展 Markdown 样式包目录。
+    #[must_use]
+    pub fn styles_dir(&self) -> PathBuf {
+        self.config_root.join("styles")
+    }
+
     /// 最近文件历史状态文件。
     #[must_use]
     pub fn history_file(&self) -> PathBuf {

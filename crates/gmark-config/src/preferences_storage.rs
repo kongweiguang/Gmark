@@ -3,17 +3,22 @@
 //! 偏好的兼容 TOML 编解码与文件边界。
 
 use anyhow::{Context as _, Result};
-use serde::Serialize;
 
 use crate::{
     AppDirs,
+    default_modes::FormatDefaultModes,
+    media_and_theme::{
+        AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences,
+        normalize_markdown_style_id, normalize_optional_pack_id,
+    },
     persistence::atomic_write,
     preferences::{
         AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
-        DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior, ShortcutConfig,
+        DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior,
         StartupOpenPreference, StatusBarButton, StatusBarPreferences, ThemeAppearance,
         ThemePalette, VisualAccessibilityPreferences,
     },
+    preferences_toml::PreferencesFile,
 };
 
 const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
@@ -28,160 +33,6 @@ const MIN_EDITOR_CONTENT_WIDTH: u16 = 680;
 const MAX_EDITOR_CONTENT_WIDTH: u16 = 1600;
 const EDITOR_CONTENT_WIDTH_STEP: u16 = 40;
 const MAX_EDITOR_FONT_FAMILY_CHARS: usize = 80;
-
-#[derive(Serialize)]
-struct PreferencesFile {
-    startup: StartupPreferencesFile,
-    updates: UpdatesPreferencesFile,
-    language: LanguagePreferencesFile,
-    theme: ThemePreferencesFile,
-    accessibility: AccessibilityPreferencesFile,
-    editor: EditorPreferencesFile,
-    status_bar: StatusBarPreferencesFile,
-    workspace: WorkspacePreferencesFile,
-    documents: DocumentsPreferencesFile,
-    keybindings: ShortcutConfig,
-}
-
-#[derive(Serialize)]
-struct StartupPreferencesFile {
-    open: String,
-}
-
-#[derive(Serialize)]
-struct UpdatesPreferencesFile {
-    auto_check: bool,
-}
-
-#[derive(Serialize)]
-struct LanguagePreferencesFile {
-    default_language_id: String,
-}
-
-#[derive(Serialize)]
-struct ThemePreferencesFile {
-    appearance: String,
-    palette: String,
-}
-
-#[derive(Serialize)]
-struct AccessibilityPreferencesFile {
-    reduced_motion: String,
-    reduced_transparency: String,
-    high_contrast: String,
-}
-
-#[derive(Serialize)]
-struct EditorPreferencesFile {
-    show_table_headers: bool,
-    resource_insert_behavior: String,
-    image_paste_behavior: String,
-    auto_save: String,
-    spell_check: bool,
-    auto_pair_brackets: bool,
-    auto_pair_markdown: bool,
-    code_folding: bool,
-    format_on_save: bool,
-    font_size: u8,
-    line_height_percent: u16,
-    content_width: u16,
-    show_tab_bar_actions: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    recent_editing_commands: Vec<String>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    font_family: String,
-}
-
-#[derive(Serialize)]
-struct StatusBarPreferencesFile {
-    enabled: bool,
-    show_word_count: bool,
-    show_cursor_position: bool,
-    show_sidebar_toggle: bool,
-    show_mode_switch: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    custom_buttons: Vec<StatusBarButton>,
-}
-
-#[derive(Serialize)]
-struct WorkspacePreferencesFile {
-    show_hidden_files: bool,
-}
-
-#[derive(Serialize)]
-struct DocumentsPreferencesFile {
-    loading: DocumentLoadingPreferencesFile,
-}
-
-#[derive(Serialize)]
-struct DocumentLoadingPreferencesFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_resident_mib: Option<u64>,
-}
-
-impl From<&AppPreferences> for PreferencesFile {
-    fn from(value: &AppPreferences) -> Self {
-        Self {
-            startup: StartupPreferencesFile {
-                open: value.startup_open.as_str().into(),
-            },
-            updates: UpdatesPreferencesFile {
-                auto_check: value.auto_check_updates,
-            },
-            language: LanguagePreferencesFile {
-                default_language_id: value.default_language_id.clone(),
-            },
-            theme: ThemePreferencesFile {
-                appearance: value.theme_appearance.as_str().into(),
-                palette: value.theme_palette.as_str().into(),
-            },
-            accessibility: AccessibilityPreferencesFile {
-                reduced_motion: value.visual_accessibility.reduced_motion.as_str().into(),
-                reduced_transparency: value
-                    .visual_accessibility
-                    .reduced_transparency
-                    .as_str()
-                    .into(),
-                high_contrast: value.visual_accessibility.high_contrast.as_str().into(),
-            },
-            editor: EditorPreferencesFile {
-                show_table_headers: value.show_table_headers,
-                resource_insert_behavior: value.resource_insert_behavior().as_str().into(),
-                // 一个兼容版本内双写旧键，保障旧版 Gmark 降级时仍读取相同行为。
-                image_paste_behavior: value.image_paste_behavior.as_str().into(),
-                auto_save: value.auto_save.as_str().into(),
-                spell_check: value.spell_check,
-                auto_pair_brackets: value.auto_pair_brackets,
-                auto_pair_markdown: value.auto_pair_markdown,
-                code_folding: value.code_folding,
-                format_on_save: value.format_on_save,
-                font_size: value.editor_font_size,
-                line_height_percent: value.editor_line_height_percent,
-                content_width: value.editor_content_width,
-                show_tab_bar_actions: value.show_tab_bar_actions,
-                recent_editing_commands: value.recent_editing_commands.clone(),
-                font_family: value.editor_font_family.clone(),
-            },
-            status_bar: StatusBarPreferencesFile {
-                enabled: value.status_bar.enabled,
-                show_word_count: value.status_bar.show_word_count,
-                show_cursor_position: value.status_bar.show_cursor_position,
-                show_sidebar_toggle: value.status_bar.show_sidebar_toggle,
-                show_mode_switch: value.status_bar.show_mode_switch,
-                custom_buttons: value.status_bar.custom_buttons.clone(),
-            },
-            workspace: WorkspacePreferencesFile {
-                show_hidden_files: value.show_hidden_files,
-            },
-            documents: DocumentsPreferencesFile {
-                loading: DocumentLoadingPreferencesFile {
-                    max_resident_mib: value.document_loading.max_resident_mib,
-                },
-            },
-            keybindings: value.keybindings.clone(),
-        }
-    }
-}
 
 /// 从系统配置目录读取偏好；损坏 TOML 按既有语义回退默认值。
 pub fn read_app_preferences() -> Result<AppPreferences> {
@@ -287,6 +138,11 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         (Some(appearance), Some(palette)) => (appearance, palette),
         _ => (ThemeAppearance::System, ThemePalette::Paper),
     };
+    let custom_theme_id =
+        string_value(value, "theme", "custom_theme_id").and_then(normalize_optional_pack_id);
+    let markdown_style_id = string_value(value, "theme", "markdown_style_id")
+        .map(normalize_markdown_style_id)
+        .unwrap_or_else(|| crate::DEFAULT_MARKDOWN_STYLE_ID.to_owned());
     let keybindings = value
         .get("keybindings")
         .and_then(toml::Value::as_table)
@@ -315,6 +171,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
     let image_paste_behavior = string_value(value, "editor", "resource_insert_behavior")
         .map(ResourceInsertBehavior::parse)
         .unwrap_or(legacy_image_paste_behavior);
+    let media_display = media_display_from_toml(value);
 
     AppPreferences {
         startup_open,
@@ -322,10 +179,13 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         default_language_id,
         theme_appearance,
         theme_palette,
+        custom_theme_id,
+        markdown_style_id,
         visual_accessibility,
         show_table_headers: bool_value(value, "editor", "show_table_headers").unwrap_or(true),
         show_hidden_files: bool_value(value, "workspace", "show_hidden_files").unwrap_or(false),
         image_paste_behavior,
+        media_display,
         auto_save: string_value(value, "editor", "auto_save")
             .map(AutoSavePreference::parse)
             .unwrap_or_default(),
@@ -374,6 +234,45 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
                 .and_then(toml::Value::as_integer)
                 .and_then(|number| u64::try_from(number).ok()),
         },
+        default_view_modes: default_view_modes_from_toml(value),
+    }
+}
+
+/// 读取 `[default_view_modes]` 节，缺失或非法字段各自独立安全回退以兼容历史配置文件。
+fn default_view_modes_from_toml(value: &toml::Value) -> FormatDefaultModes {
+    let defaults = FormatDefaultModes::default();
+    FormatDefaultModes {
+        markdown: string_value(value, "default_view_modes", "markdown")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.markdown),
+        json: string_value(value, "default_view_modes", "json")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.json),
+        jsonl: string_value(value, "default_view_modes", "jsonl")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.jsonl),
+        csv_tsv: string_value(value, "default_view_modes", "csv_tsv")
+            .map(|raw| FormatDefaultModes::normalize_four_mode(raw).to_owned())
+            .unwrap_or(defaults.csv_tsv),
+        svg: string_value(value, "default_view_modes", "svg")
+            .map(|raw| FormatDefaultModes::normalize_svg_mode(raw).to_owned())
+            .unwrap_or(defaults.svg),
+    }
+}
+
+/// 读取 `[media_display]` 节，缺失或非法字段各自独立回退默认值以保证旧配置兼容。
+fn media_display_from_toml(value: &toml::Value) -> MediaDisplayPreferences {
+    let defaults = MediaDisplayPreferences::default();
+    MediaDisplayPreferences {
+        image_mode: string_value(value, "media_display", "image_mode")
+            .and_then(ImageDisplayMode::parse)
+            .unwrap_or(defaults.image_mode),
+        video_audio_mode: string_value(value, "media_display", "video_audio_mode")
+            .and_then(AttachmentDisplayMode::parse)
+            .unwrap_or(defaults.video_audio_mode),
+        file_mode: string_value(value, "media_display", "file_mode")
+            .and_then(AttachmentDisplayMode::parse)
+            .unwrap_or(defaults.file_mode),
     }
 }
 

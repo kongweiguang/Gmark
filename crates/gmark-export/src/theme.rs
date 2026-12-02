@@ -381,6 +381,10 @@ hr {{ border: 0; border-top: 1px solid var(--vlt-border); }}
 .gmark-resource-main strong, .gmark-resource-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gmark-resource-main small, .gmark-resource-status { color: var(--vlt-muted); }
 .gmark-resource-status { flex: 0 0 auto; font-size: 0.86em; }
+.gmark-media-inline { margin: 1rem 0; }
+.gmark-media-inline video { max-width: 100%; height: auto; border-radius: 0.45rem; display: block; }
+.gmark-media-inline audio { width: 100%; display: block; }
+.gmark-media-inline figcaption { margin-top: 0.35rem; color: var(--vlt-muted); font-size: 0.88em; }
 "#,
     );
     css

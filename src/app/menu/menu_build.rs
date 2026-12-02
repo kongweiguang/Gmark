@@ -11,9 +11,8 @@ pub(super) fn build_menus(
     recent_files: &[PathBuf],
 ) -> Vec<Menu> {
     let strings = i18n_manager.strings().clone();
-    let chinese = i18n_manager.current_language_id().starts_with("zh");
-    let folding_label = if chinese { "折叠" } else { "Folding" };
-    let format_label = if chinese { "格式化" } else { "Format" };
+    let folding_label = strings.shell.menu_folding.clone();
+    let format_label = strings.menu_format.clone();
 
     let recent_items = if recent_files.is_empty() {
         vec![MenuItem::action(
@@ -41,7 +40,8 @@ pub(super) fn build_menus(
         // match standard macOS conventions.
         vec![
             Menu {
-                name: "Gmark".into(),
+                name: "GMark".into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
                     MenuItem::separator(),
@@ -50,6 +50,7 @@ pub(super) fn build_menus(
             },
             Menu {
                 name: strings.menu_file.into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_new_tab.clone(), NewTab),
                     MenuItem::action(strings.menu_new_window.clone(), NewWindow),
@@ -61,6 +62,7 @@ pub(super) fn build_menus(
                     MenuItem::action(strings.menu_open_folder.clone(), OpenFolder),
                     MenuItem::submenu(Menu {
                         name: strings.menu_open_recent_file.clone().into(),
+                        disabled: false,
                         items: recent_items,
                     }),
                     MenuItem::separator(),
@@ -76,7 +78,8 @@ pub(super) fn build_menus(
         vec![
             // 客户端标题栏把这个应用菜单渲染为图标；名称只作平台菜单契约，不显示在界面上。
             Menu {
-                name: "Gmark".into(),
+                name: "GMark".into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
                     MenuItem::separator(),
@@ -88,6 +91,7 @@ pub(super) fn build_menus(
             },
             Menu {
                 name: strings.menu_file.into(),
+                disabled: false,
                 items: vec![
                     MenuItem::action(strings.menu_new_tab.clone(), NewTab),
                     MenuItem::action(strings.menu_new_window.clone(), NewWindow),
@@ -99,6 +103,7 @@ pub(super) fn build_menus(
                     MenuItem::action(strings.menu_open_folder.clone(), OpenFolder),
                     MenuItem::submenu(Menu {
                         name: strings.menu_open_recent_file.clone().into(),
+                        disabled: false,
                         items: recent_items,
                     }),
                     MenuItem::separator(),
@@ -154,6 +159,7 @@ pub(super) fn build_menus(
     menus.extend([
         Menu {
             name: strings.menu_edit.clone().into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(strings.preferences_shortcut_undo.clone(), Undo),
                 MenuItem::action(strings.preferences_shortcut_redo.clone(), Redo),
@@ -167,7 +173,8 @@ pub(super) fn build_menus(
                 ),
                 MenuItem::action(strings.preferences_shortcut_select_all.clone(), SelectAll),
                 MenuItem::submenu(Menu {
-                    name: if chinese { "行操作" } else { "Lines" }.into(),
+                    name: strings.shell.menu_lines.clone().into(),
+                    disabled: false,
                     items: vec![
                         MenuItem::action(
                             strings.preferences_shortcut_duplicate_line.clone(),
@@ -205,66 +212,34 @@ pub(super) fn build_menus(
                 MenuItem::separator(),
                 MenuItem::submenu(Menu {
                     name: folding_label.into(),
+                    disabled: false,
                     items: vec![
+                        MenuItem::action(strings.shell.menu_collapse_fold.clone(), CollapseFold),
+                        MenuItem::action(strings.shell.menu_expand_fold.clone(), ExpandFold),
                         MenuItem::action(
-                            if chinese {
-                                "折叠当前区域"
-                            } else {
-                                "Collapse Fold"
-                            },
-                            CollapseFold,
-                        ),
-                        MenuItem::action(
-                            if chinese {
-                                "展开当前区域"
-                            } else {
-                                "Expand Fold"
-                            },
-                            ExpandFold,
-                        ),
-                        MenuItem::action(
-                            if chinese {
-                                "全部折叠"
-                            } else {
-                                "Collapse All"
-                            },
+                            strings.shell.menu_collapse_all_folds.clone(),
                             CollapseAllFolds,
                         ),
                         MenuItem::action(
-                            if chinese {
-                                "全部展开"
-                            } else {
-                                "Expand All"
-                            },
+                            strings.shell.menu_expand_all_folds.clone(),
                             ExpandAllFolds,
                         ),
                     ],
                 }),
                 MenuItem::submenu(Menu {
                     name: format_label.into(),
+                    disabled: false,
                     items: vec![
                         MenuItem::action(
-                            if chinese {
-                                "格式化文档"
-                            } else {
-                                "Format Document"
-                            },
+                            strings.shell.menu_format_document.clone(),
                             FormatDocument,
                         ),
                         MenuItem::action(
-                            if chinese {
-                                "格式化选区"
-                            } else {
-                                "Format Selection"
-                            },
+                            strings.shell.menu_format_selection.clone(),
                             FormatSelection,
                         ),
                         MenuItem::action(
-                            if chinese {
-                                "取消格式化"
-                            } else {
-                                "Cancel Formatting"
-                            },
+                            strings.shell.menu_cancel_formatting.clone(),
                             CancelFormatting,
                         ),
                     ],
@@ -273,6 +248,7 @@ pub(super) fn build_menus(
         },
         Menu {
             name: strings.menu_view.into(),
+            disabled: false,
             items: vec![
                 MenuItem::action(strings.menu_toggle_workspace.clone(), ToggleWorkspace),
                 MenuItem::action(
@@ -289,6 +265,7 @@ pub(super) fn build_menus(
         },
         Menu {
             name: strings.menu_help.into(),
+            disabled: false,
             items: help_items,
         },
     ]);
@@ -310,49 +287,10 @@ pub(crate) fn install_menus_with_recent_files(cx: &mut App, recent_files: Vec<Pa
         cx.set_global(AppMenuState::default());
     }
     cx.global_mut::<AppMenuState>().recent_files = recent_files.clone();
-    #[cfg(target_os = "macos")]
-    let active_document_menu = cx.active_window().and_then(|window| {
-        let editor = window.downcast::<Editor>()?;
-        editor
-            .update(cx, |editor, _window, cx| {
-                Some((
-                    editor.build_document_menu(cx),
-                    editor.build_document_menu(cx),
-                ))
-            })
-            .ok()
-            .flatten()
-    });
-    // 原因: 仅 macOS 会插入动态文档菜单，其他平台保留同一构造顺序时变量不会被修改；移除条件: 平台菜单组装收敛为无条件的共享插入步骤。
-    #[allow(unused_mut)]
-    let mut owned = build_menus(
-        cx.global::<ThemeManager>(),
-        cx.global::<I18nManager>(),
-        &recent_files,
-    )
-    .into_iter()
-    .map(Menu::owned)
-    .collect::<Vec<_>>();
-    // 原因: 仅 macOS 会插入动态文档菜单，其他平台保留同一构造顺序时变量不会被修改；移除条件: 平台菜单组装收敛为无条件的共享插入步骤。
-    #[allow(unused_mut)]
-    let mut menus = build_menus(
+    let menus = build_menus(
         cx.global::<ThemeManager>(),
         cx.global::<I18nManager>(),
         &recent_files,
     );
-    #[cfg(target_os = "macos")]
-    if let Some((owned_dynamic, dynamic)) = active_document_menu {
-        let owned_index = owned
-            .iter()
-            .position(|menu| matches!(menu.name.as_ref(), "Help" | "帮助"))
-            .unwrap_or(owned.len());
-        owned.insert(owned_index, owned_dynamic.owned());
-        let menu_index = menus
-            .iter()
-            .position(|menu| matches!(menu.name.as_ref(), "Help" | "帮助"))
-            .unwrap_or(menus.len());
-        menus.insert(menu_index, dynamic);
-    }
-    cx.global_mut::<AppMenuState>().in_window_menus = owned;
     cx.set_menus(menus);
 }

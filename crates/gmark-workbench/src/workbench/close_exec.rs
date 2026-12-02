@@ -1,0 +1,316 @@
+// @author kongweiguang
+
+//! 关闭工作流的步骤执行器：保存、丢弃、恢复检查点通知与最终目标卸载。
+
+use gmark_application::workflows::{CloseTargetScope, CloseWorkflowStep, DirtyDocumentTask};
+use gmark_document_runtime::DocumentId;
+use gpui::{Context, SharedString, Window};
+
+use crate::contracts::{AnyPaneItem, DiscardOutcome, NoticeLevel};
+use crate::i18n::current_i18n;
+use crate::overlay::{EncodingConversionModal, ExternalConflictModal, ModalDialogState};
+use crate::pane_tree::{PaneId, PaneTabEntry, TabId};
+
+use super::close::{ActiveCloseWorkflow, CloseStepOutcome};
+use super::{Workbench, WorkbenchEvent};
+
+impl Workbench {
+    pub(super) fn drive_close_step(
+        &mut self,
+        mut workflow: ActiveCloseWorkflow,
+        mut step: CloseWorkflowStep,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseStepOutcome {
+        let is_window = workflow.state.scope() == CloseTargetScope::Window;
+        loop {
+            match step {
+                CloseWorkflowStep::ExecuteSave {
+                    document_id,
+                    target_path,
+                    convert_to_utf8,
+                } => {
+                    let Some(item) =
+                        self.find_representative_item(document_id, workflow.single_target, cx)
+                    else {
+                        let _ = workflow
+                            .state
+                            .mark_current_failed("document handle missing");
+                        return self.abort_close_modal(
+                            is_window,
+                            "document handle missing",
+                            window,
+                            cx,
+                        );
+                    };
+                    match item.execute_save(&target_path, convert_to_utf8, window, cx) {
+                        Ok(()) => match workflow.state.mark_current_saved() {
+                            Ok(next) => step = next,
+                            Err(error) => {
+                                return self.abort_close_modal(
+                                    is_window,
+                                    &error.to_string(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        },
+                        Err(error) => {
+                            let msg = error.to_string();
+                            let _ = workflow.state.mark_current_failed(&msg);
+                            self.push_notice(
+                                NoticeLevel::Error,
+                                SharedString::from(msg.clone()),
+                                cx,
+                            );
+                            return self.abort_close_modal(is_window, &msg, window, cx);
+                        }
+                    }
+                }
+                CloseWorkflowStep::ExecuteDiscard { documents } => {
+                    if let Err(reason) =
+                        self.execute_discard_tasks(&documents, workflow.single_target, cx)
+                    {
+                        self.push_notice(
+                            NoticeLevel::Error,
+                            SharedString::from(reason.clone()),
+                            cx,
+                        );
+                        return self.abort_close_modal(is_window, &reason, window, cx);
+                    }
+                    self.complete_close_target(
+                        workflow.state.scope(),
+                        workflow.single_target,
+                        workflow.pane_target,
+                        window,
+                        cx,
+                    );
+                    return CloseStepOutcome::Completed;
+                }
+                CloseWorkflowStep::CloseReady => {
+                    self.complete_close_target(
+                        workflow.state.scope(),
+                        workflow.single_target,
+                        workflow.pane_target,
+                        window,
+                        cx,
+                    );
+                    return CloseStepOutcome::Completed;
+                }
+                CloseWorkflowStep::PromptSaveAs { document_id, .. } => {
+                    self.active_close = Some(workflow);
+                    if self.trigger_host_save_as(true, Some(document_id), window, cx) {
+                        let _ = self.overlays.close_modal(window, cx);
+                    }
+                    cx.notify();
+                    return CloseStepOutcome::AwaitingUserInput;
+                }
+                CloseWorkflowStep::PromptUser { .. } => {
+                    self.active_close = Some(workflow);
+                    cx.notify();
+                    return CloseStepOutcome::AwaitingUserInput;
+                }
+                CloseWorkflowStep::PromptExternalConflict {
+                    document_id,
+                    target_path,
+                } => {
+                    let strings = current_i18n(cx);
+                    let message = strings
+                        .shell
+                        .external_change_disk_modified_template
+                        .replace("{path}", &target_path.display().to_string());
+                    self.active_close = Some(workflow);
+                    self.open_modal(
+                        ModalDialogState::ExternalConflict(ExternalConflictModal {
+                            document_id,
+                            message: SharedString::from(message),
+                            target_path,
+                        }),
+                        cx,
+                    );
+                    return CloseStepOutcome::AwaitingUserInput;
+                }
+                CloseWorkflowStep::PromptEncodingConversion {
+                    document_id,
+                    target_path,
+                    encoding,
+                } => {
+                    self.active_close = Some(workflow);
+                    self.open_modal(
+                        ModalDialogState::EncodingConversion(EncodingConversionModal {
+                            document_id,
+                            target_path,
+                            encoding,
+                        }),
+                        cx,
+                    );
+                    return CloseStepOutcome::AwaitingUserInput;
+                }
+                CloseWorkflowStep::Aborted { reason } => {
+                    return self.abort_close_modal(is_window, &reason, window, cx);
+                }
+            }
+        }
+    }
+
+    fn abort_close_modal(
+        &mut self,
+        is_window: bool,
+        reason: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseStepOutcome {
+        let _ = self.overlays.close_modal(window, cx);
+        if is_window {
+            cx.emit(WorkbenchEvent::WindowCloseAborted);
+        }
+        cx.notify();
+        CloseStepOutcome::Aborted(reason.to_owned())
+    }
+
+    fn execute_discard_tasks(
+        &self,
+        documents: &[DirtyDocumentTask],
+        single_target: Option<(PaneId, TabId)>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        for task in documents {
+            if !task.can_discard_safely() {
+                continue;
+            }
+            let Some(item) = self.find_representative_item(task.document_id, single_target, cx)
+            else {
+                return Err(format!(
+                    "cannot discard missing document {:?}",
+                    task.document_id
+                ));
+            };
+            match item.discard_unsaved(task.owned_leases, cx) {
+                Ok(DiscardOutcome::LeaseMismatch {
+                    expected_owned_leases,
+                    actual_total_leases,
+                }) => {
+                    return Err(format!(
+                        "lease mismatch while discarding {:?}: expected {expected_owned_leases}, actual {actual_total_leases}",
+                        task.document_id
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) => return Err(error.to_string()),
+            }
+
+            let related = self.pane_tree.items_for_document(task.document_id, cx);
+            if related.is_empty() {
+                item.checkpoint_discarded_recovery(cx)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                for (_, _, view_item) in related {
+                    view_item
+                        .checkpoint_discarded_recovery(cx)
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn find_representative_item(
+        &self,
+        document_id: DocumentId,
+        single_target: Option<(PaneId, TabId)>,
+        cx: &Context<Self>,
+    ) -> Option<AnyPaneItem> {
+        if let Some(entry) = single_target.and_then(|(pid, tid)| self.pane_tree.tab(pid, tid))
+            && Self::effective_document_id(entry, cx) == document_id
+        {
+            return Some(entry.item.clone());
+        }
+
+        self.pane_tree
+            .all_tabs()
+            .into_iter()
+            .find(|(_, entry)| Self::effective_document_id(entry, cx) == document_id)
+            .map(|(_, entry)| entry.item.clone())
+    }
+
+    fn effective_document_id(entry: &PaneTabEntry, cx: &Context<Self>) -> DocumentId {
+        entry
+            .item
+            .shared_document_id(cx)
+            .unwrap_or_else(|| DocumentId::from_uuid(entry.tab_id.as_uuid()))
+    }
+
+    pub(super) fn complete_close_target(
+        &mut self,
+        scope: CloseTargetScope,
+        single_target: Option<(PaneId, TabId)>,
+        pane_target: Option<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.overlays.close_modal(window, cx);
+        match scope {
+            CloseTargetScope::SingleTab { .. } => {
+                if let Some((pane_id, tab_id)) = single_target {
+                    self.finish_close_single_tab(pane_id, tab_id, cx);
+                }
+            }
+            CloseTargetScope::Pane { .. } => {
+                if let Some(pane_id) = pane_target {
+                    self.finish_close_pane_tabs(pane_id, cx);
+                }
+            }
+            CloseTargetScope::Window => {
+                self.window_close_completed = true;
+                cx.emit(WorkbenchEvent::WindowCloseCompleted);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 关闭指定窗格内的全部标签（逐条记录关闭历史），空非根叶子随后自动折叠至兄弟边界。
+    pub(super) fn finish_close_pane_tabs(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
+        let tab_ids: Vec<TabId> = self
+            .pane_tree
+            .pane(pane_id)
+            .map(|leaf| leaf.tabs().iter().map(|entry| entry.tab_id).collect())
+            .unwrap_or_default();
+        if tab_ids.is_empty() {
+            let _ = self.pane_tree.close_pane(pane_id);
+        } else {
+            for tab_id in tab_ids {
+                if let Ok(removed) = self.pane_tree.close_tab_entry(pane_id, tab_id) {
+                    self.record_closed_tab(pane_id, &removed, cx);
+                }
+            }
+        }
+        if self.pane_tree.pane_count() == 1
+            && self.pane_tree.all_tabs().is_empty()
+            && !self.window_close_completed
+        {
+            self.window_close_completed = true;
+            cx.emit(WorkbenchEvent::WindowCloseCompleted);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn finish_close_single_tab(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Ok(removed) = self.pane_tree.close_tab_entry(pane_id, tab_id) {
+            self.record_closed_tab(pane_id, &removed, cx);
+        }
+        // 关闭单窗格最后一个标签后不再遗留空白无 Tab 僵死窗口，直接触发单点窗口关闭完成事件。
+        if self.pane_tree.pane_count() == 1
+            && self.pane_tree.all_tabs().is_empty()
+            && !self.window_close_completed
+        {
+            self.window_close_completed = true;
+            cx.emit(WorkbenchEvent::WindowCloseCompleted);
+        }
+        cx.notify();
+    }
+}

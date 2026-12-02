@@ -1,0 +1,251 @@
+// @author kongweiguang
+
+//! QuickOpen 材质解析与 GPUI 渲染实现。
+
+use gmark_config::ResolvedVisualPreferences;
+use gmark_ui::{
+    controls::ui_tooltip,
+    text::text_input_host,
+    theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
+    visual_preferences::VisualPreferencesManager,
+};
+use gpui::{prelude::FluentBuilder, *};
+
+use crate::chrome::quick_open::QuickOpenView;
+use crate::i18n::current_i18n;
+
+const CLOSE_ICON: &str = "icon/ui/close.svg";
+const SEARCH_ICON: &str = "icon/ui/search.svg";
+const FILE_ICON: &str = "icon/ui/files.svg";
+
+/// QuickOpen 解析后的表面材质与高对比度回退令牌。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuickOpenSurfaceStyle {
+    pub overlay_material: MaterialStyle,
+    pub input_material: MaterialStyle,
+    pub scrim: Hsla,
+    pub selection_bg: Hsla,
+    pub hover_bg: Hsla,
+    pub text_primary: Hsla,
+    pub text_secondary: Hsla,
+    pub icon: Hsla,
+    pub show_shadow: bool,
+}
+
+/// 经 `WorkbenchThemeTokens::material` 解析 QuickOpen 浮层表面与高对比度样式。
+#[must_use]
+pub fn quick_open_surface_style(
+    theme: &Theme,
+    visual_preferences: ResolvedVisualPreferences,
+) -> QuickOpenSurfaceStyle {
+    let wb = &theme.colors.workbench;
+    let overlay_material = wb.material(SurfaceKind::GlassStrong, visual_preferences);
+    let input_material = wb.material(SurfaceKind::Solid, visual_preferences);
+    QuickOpenSurfaceStyle {
+        overlay_material,
+        input_material,
+        scrim: wb.overlay_scrim,
+        selection_bg: wb.selection,
+        hover_bg: wb.control_hover,
+        text_primary: wb.text_primary,
+        text_secondary: wb.text_secondary,
+        icon: wb.icon,
+        show_shadow: !visual_preferences.high_contrast && overlay_material.shadow.a > 0.0,
+    }
+}
+
+impl Render for QuickOpenView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open || !self.owns_active_overlay(cx) {
+            return div().id("wb-quick-open-hidden").into_any_element();
+        }
+
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let visual_prefs = VisualPreferencesManager::resolved_in(cx);
+        let strings = current_i18n(cx);
+        let style = quick_open_surface_style(&theme, visual_prefs);
+        let d = &theme.dimensions;
+        let t = &theme.typography;
+        let transparent = style.overlay_material.background.opacity(0.0);
+        let close_tooltip: SharedString = strings.ui_close.clone().into();
+        let empty_text = if self.input.read(cx).text().trim().is_empty() {
+            strings.workspace_empty_files.clone()
+        } else {
+            strings.quick_open_no_results.clone()
+        };
+
+        div()
+            .id("wb-quick-open-overlay")
+            .debug_selector(|| "wb-quick-open-overlay".to_owned())
+            .track_focus(&self.focus_handle)
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(76.0))
+            .bg(style.scrim)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    let _ = this.close(window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .id("wb-quick-open-dialog")
+                    .debug_selector(|| "wb-quick-open-dialog".to_owned())
+                    .w(px(560.0))
+                    .max_w(relative(0.92))
+                    .max_h(relative(0.72))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded(px(d.dialog_radius.clamp(12.0, 20.0)))
+                    .border(px(d.dialog_border_width))
+                    .border_color(style.overlay_material.border)
+                    .bg(style.overlay_material.background)
+                    .when(style.show_shadow, |this| this.shadow_lg())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .h(px(38.0))
+                            .px(px(14.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(t.dialog_title_size))
+                                    .font_weight(t.dialog_title_weight.to_font_weight())
+                                    .text_color(style.text_primary)
+                                    .child(strings.quick_open_title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id("wb-quick-open-close")
+                                    .debug_selector(|| "wb-quick-open-close".to_owned())
+                                    .size(px(28.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.0))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(style.hover_bg))
+                                    .tooltip(move |_window, cx| {
+                                        ui_tooltip(close_tooltip.clone(), cx)
+                                    })
+                                    .child(
+                                        svg()
+                                            .path(CLOSE_ICON)
+                                            .size(px(14.0))
+                                            .text_color(style.icon),
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let _ = this.close(window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("wb-quick-open-input-row")
+                            .debug_selector(|| "wb-quick-open-input-row".to_owned())
+                            .mx(px(12.0))
+                            .mb(px(10.0))
+                            .min_h(px(38.0))
+                            .px(px(10.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .rounded(px(6.0))
+                            .border(px(d.dialog_border_width))
+                            .border_color(style.input_material.border)
+                            .bg(style.input_material.background)
+                            .child(
+                                svg()
+                                    .path(SEARCH_ICON)
+                                    .size(px(15.0))
+                                    .text_color(style.icon),
+                            )
+                            .child(text_input_host(&self.input)),
+                    )
+                    .child(
+                        div()
+                            .id("wb-quick-open-results")
+                            .debug_selector(|| "wb-quick-open-results".to_owned())
+                            .flex_1()
+                            .min_h(px(48.0))
+                            .overflow_y_scroll()
+                            .px(px(8.0))
+                            .pb(px(8.0))
+                            .when(self.filtered.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .px(px(10.0))
+                                        .py(px(12.0))
+                                        .text_size(px(t.dialog_body_size))
+                                        .text_color(style.text_secondary)
+                                        .child(empty_text),
+                                )
+                            })
+                            .children(self.filtered.iter().enumerate().filter_map(
+                                |(row, candidate_index)| {
+                                    let item = self.candidates.get(*candidate_index)?;
+                                    let highlighted = row == self.selected;
+                                    let target_index = *candidate_index;
+                                    Some(
+                                        div()
+                                            .id(("wb-quick-open-item", row))
+                                            .debug_selector(move || {
+                                                format!("wb-quick-open-item-{row}")
+                                            })
+                                            .w_full()
+                                            .h(px(34.0))
+                                            .px(px(10.0))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .rounded(px(5.0))
+                                            .bg(if highlighted {
+                                                style.selection_bg
+                                            } else {
+                                                transparent
+                                            })
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(style.hover_bg))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                let _ = this.confirm_candidate_index(
+                                                    target_index,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(
+                                                svg()
+                                                    .path(FILE_ICON)
+                                                    .size(px(15.0))
+                                                    .text_color(style.icon),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .line_clamp(1)
+                                                    .text_size(px(t.dialog_body_size))
+                                                    .text_color(style.text_primary)
+                                                    .child(item.relative_path.clone()),
+                                            ),
+                                    )
+                                },
+                            )),
+                    ),
+            )
+            .into_any_element()
+    }
+}

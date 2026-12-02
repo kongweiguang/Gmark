@@ -1,0 +1,215 @@
+// @author kongweiguang
+
+//! 命令面板与自绘菜单共用的能力门禁、命令目录与模糊过滤算法。
+//!
+//! 命令可用性 100% 由当前焦点 `PaneItemHandle::capabilities(cx)` 决定，
+//! 不读取根壳空状态，从而从根源消除多窗格下命令面板错误禁用或误启用的问题（BUG-06）。
+
+use gmark_document_core::DocumentCapabilities;
+use gpui::SharedString;
+
+use crate::contracts::{DocumentCommand, OverlayMenuEntry};
+
+const MAX_PALETTE_RESULTS: usize = 100;
+
+/// 命令面板与菜单项的能力前置条件，严格映射到 `DocumentCapabilities`。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandCapabilityRequirement {
+    /// 始终可用（如壳层窗口/平衡窗格/快速打开/检查更新等动作）。
+    #[default]
+    Always,
+    /// 需要焦点项支持编辑且未强制只读。
+    Editable,
+    /// 需要焦点项支持保存且未强制只读。
+    Saveable,
+    /// 需要焦点项支持查找。
+    Searchable,
+    /// 需要焦点项支持替换且未强制只读。
+    Replaceable,
+    /// 需要焦点项支持跳转行。
+    GoToLine,
+    /// 需要焦点项支持文档大纲。
+    Outline,
+    /// 需要焦点项支持导出。
+    Exportable,
+    /// 需要焦点项支持同文档拆分视图。
+    CanSplitSameDocument,
+    /// 需要焦点项支持多视图模式切换。
+    SupportsViewModes,
+    /// 需要焦点项支持拼写检查。
+    SupportsSpellcheck,
+    /// 需要焦点项支持文档/选区格式化且未强制只读。
+    SupportsFormatting,
+    /// 需要焦点项支持代码/标题折叠。
+    SupportsFolding,
+    /// 始终不可用（供插件显式声明禁用态菜单条目）。
+    Never,
+}
+
+impl CommandCapabilityRequirement {
+    /// 依据当前焦点 `PaneItemHandle::capabilities(cx)` 动态判定命令是否可用。
+    #[must_use]
+    pub const fn is_satisfied_by(self, capabilities: DocumentCapabilities) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Never => false,
+            Self::Editable => capabilities.editable && !capabilities.read_only_forced,
+            Self::Saveable => capabilities.saveable && !capabilities.read_only_forced,
+            Self::Searchable => capabilities.searchable,
+            Self::Replaceable => capabilities.replaceable && !capabilities.read_only_forced,
+            Self::GoToLine => capabilities.go_to_line,
+            Self::Outline => capabilities.outline,
+            Self::Exportable => capabilities.exportable,
+            Self::CanSplitSameDocument => capabilities.can_split_same_document,
+            Self::SupportsViewModes => capabilities.supports_view_modes,
+            Self::SupportsSpellcheck => capabilities.supports_spellcheck,
+            Self::SupportsFormatting => {
+                capabilities.supports_formatting && !capabilities.read_only_forced
+            }
+            Self::SupportsFolding => capabilities.supports_folding,
+        }
+    }
+}
+
+/// 窗口级壳层动作（非单文档语义命令）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShellChromeAction {
+    SplitRight,
+    SplitDown,
+    BalancePanes,
+    ToggleWorkspaceSidebar,
+    ToggleDocumentSidebar,
+    OpenQuickOpen,
+    OpenPreferences,
+    CheckUpdates,
+    Custom(SharedString),
+}
+
+/// 命令面板条目触发的目标动作：文档命令或窗口壳层动作。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaletteAction {
+    Document(DocumentCommand),
+    Shell(ShellChromeAction),
+}
+
+/// 单条命令面板静态描述符。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteCommandDescriptor {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub description: SharedString,
+    pub keywords: SharedString,
+    pub shortcut: Option<SharedString>,
+    pub icon: &'static str,
+    pub requirement: CommandCapabilityRequirement,
+    pub action: PaletteAction,
+    pub danger: bool,
+}
+
+/// 结合焦点项能力解析后的运行时命令条目。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedPaletteCommand {
+    pub descriptor: PaletteCommandDescriptor,
+    pub enabled: bool,
+}
+
+impl ResolvedPaletteCommand {
+    /// 转换为 `OverlayStack` 可承载的 `OverlayMenuEntry` 快照。
+    #[must_use]
+    pub fn to_overlay_entry(&self) -> OverlayMenuEntry {
+        OverlayMenuEntry {
+            id: self.descriptor.id.clone(),
+            label: self.descriptor.label.clone(),
+            shortcut: self.descriptor.shortcut.clone(),
+            disabled: !self.enabled,
+            danger: self.descriptor.danger,
+            command: match &self.descriptor.action {
+                PaletteAction::Document(cmd) => Some(cmd.clone()),
+                PaletteAction::Shell(_) => None,
+            },
+        }
+    }
+}
+
+/// 依据焦点 `DocumentCapabilities` 解析整份命令目录的启用/禁用状态。
+#[must_use]
+pub fn resolve_palette_commands(
+    catalog: &[PaletteCommandDescriptor],
+    capabilities: DocumentCapabilities,
+) -> Vec<ResolvedPaletteCommand> {
+    catalog
+        .iter()
+        .cloned()
+        .map(|descriptor| {
+            let enabled = descriptor.requirement.is_satisfied_by(capabilities);
+            ResolvedPaletteCommand {
+                descriptor,
+                enabled,
+            }
+        })
+        .collect()
+}
+
+/// 对已解析命令执行不区分大小写的前缀/子串/子序列打分过滤，可用项优先于同分禁用项。
+#[must_use]
+pub fn filter_resolved_commands(commands: &[ResolvedPaletteCommand], query: &str) -> Vec<usize> {
+    let trimmed = query.trim();
+    let mut matches = commands
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let search_haystack = format!(
+                "{} {} {}",
+                entry.descriptor.label, entry.descriptor.description, entry.descriptor.keywords
+            );
+            let base_score = fuzzy_match_score(&search_haystack, trimmed)?;
+            let availability_bonus = if entry.enabled { 500 } else { 0 };
+            Some((index, base_score + availability_bonus))
+        })
+        .collect::<Vec<_>>();
+    matches.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    matches.truncate(MAX_PALETTE_RESULTS);
+    matches.into_iter().map(|(index, _)| index).collect()
+}
+
+/// 通用大小写不敏感模糊匹配打分，供命令面板与 QuickOpen 共用。
+#[must_use]
+pub fn fuzzy_match_score(haystack: &str, query: &str) -> Option<i64> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let query_lower = query.to_lowercase();
+    let haystack_lower = haystack.to_lowercase();
+    let len_penalty = i64::try_from(haystack_lower.len()).unwrap_or(i64::MAX / 4);
+    if haystack_lower.starts_with(&query_lower) {
+        return Some(10_000 - len_penalty);
+    }
+    if let Some(pos) = haystack_lower.find(&query_lower) {
+        let pos_penalty = i64::try_from(pos).unwrap_or(i64::MAX / 4);
+        return Some(7_500 - pos_penalty - len_penalty);
+    }
+    let mut wanted_iter = query_lower.chars();
+    let mut wanted = wanted_iter.next()?;
+    let mut score = 0_i64;
+    let mut previous = None;
+    for (index, ch) in haystack_lower.chars().enumerate() {
+        if ch != wanted {
+            continue;
+        }
+        score += 100;
+        if previous == Some(index.saturating_sub(1)) {
+            score += 60;
+        }
+        previous = Some(index);
+        if let Some(next) = wanted_iter.next() {
+            wanted = next;
+        } else {
+            return Some(score - len_penalty);
+        }
+    }
+    None
+}
+
+pub use crate::chrome::command_palette_defaults::{
+    default_command_palette_catalog, default_command_palette_catalog_localized,
+};

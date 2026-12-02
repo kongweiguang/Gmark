@@ -11,4 +11,4 @@ publish = false
 workspace = true
 
 [dependencies]
-semver = "1"
+semver.workspace = true

@@ -28,7 +28,7 @@ pub(crate) fn load_recent_files_in_background(cx: &mut App) {
         };
         match result {
             Ok(recent_files) => {
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     install_menus_with_recent_files(cx, recent_files);
                     cx.refresh_windows();
                 });
@@ -58,7 +58,7 @@ pub(crate) fn record_recent_file_and_refresh(path: &Path, cx: &mut App) {
         };
         match result {
             Ok(recent_files) => {
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     install_menus_with_recent_files(cx, recent_files);
                     cx.refresh_windows();
                 });
@@ -88,7 +88,7 @@ pub(crate) fn remove_recent_file_and_refresh(path: &Path, cx: &mut App) {
         };
         match result {
             Ok(recent_files) => {
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     install_menus_with_recent_files(cx, recent_files);
                     cx.refresh_windows();
                 });

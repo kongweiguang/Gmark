@@ -1,0 +1,355 @@
+// @author kongweiguang
+
+//! 桌面设置标签页（`SettingsView`）的宿主装配与单实例打开路由。
+//!
+//! 将 `Ctrl+,`、应用菜单「偏好设置」与命令面板「打开设置」全部收口到
+//! `Workbench::open_or_focus_singleton_item("settings", ...)`，彻底取代旧独立弹窗。
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result};
+use gmark_plugin_settings::{
+    SETTINGS_SINGLETON_KEY, SettingsHostHooks, SettingsPluginMetadata, SettingsView,
+    create_settings_pane_item,
+};
+use gmark_ui::theme::{ThemeAppearance, ThemePackAppearance};
+use gmark_workbench::{NoticeLevel, Workbench};
+use gpui::{App, BorrowAppContext as _, Context, PathPromptOptions, SharedString, WeakEntity, Window};
+
+use crate::composition::DesktopComposition;
+use crate::config::AppDirs;
+use crate::net::update_v2::CheckOrigin;
+use crate::preferences::{apply_preferences_live, read_app_preferences, save_app_preferences};
+use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
+use crate::updater::UpdateCoordinator;
+
+/// 在指定工作台窗口中打开或聚焦唯一的「设置」单实例标签页。
+pub(crate) fn open_settings_tab_in_workbench(
+    wb: &mut Workbench,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) -> Result<()> {
+    let weak_wb = cx.entity().downgrade();
+    let hooks = build_settings_host_hooks(weak_wb, cx);
+    let initial_preferences = read_app_preferences().unwrap_or_default();
+    wb.open_or_focus_singleton_item(
+        SETTINGS_SINGLETON_KEY,
+        move |window, cx| {
+            let (_view, item) = create_settings_pane_item(initial_preferences, hooks, window, cx)?;
+            Ok(item)
+        },
+        window,
+        cx,
+    )?;
+    Ok(())
+}
+
+/// 在当前活动工作台窗口（若无任何窗口则先新建空白工作台窗口）中打开或聚焦设置标签页。
+pub(crate) fn open_settings_tab(cx: &mut App) -> Result<()> {
+    let target = cx
+        .active_window()
+        .and_then(|window| window.downcast::<Workbench>())
+        .or_else(|| {
+            cx.windows()
+                .into_iter()
+                .find_map(|window| window.downcast::<Workbench>())
+        });
+
+    if let Some(window) = target {
+        match window.update(cx, |wb, window, cx| {
+            window.activate_window();
+            open_settings_tab_in_workbench(wb, window, cx)
+        }) {
+            Ok(result) => return result,
+            Err(_) => {
+                // `Ctrl+,` 从窗口焦点树冒泡到全局 `cx.on_action` 时，当前窗口仍在调用栈借用中；
+                // 经 `cx.defer` 延后至退栈后立即在原工作台打开或聚焦单实例设置标签页。
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |wb, window, cx| {
+                        window.activate_window();
+                        if let Err(error) = open_settings_tab_in_workbench(wb, window, cx) {
+                            eprintln!("failed to open settings tab: {error}");
+                        }
+                    });
+                });
+                return Ok(());
+            }
+        }
+    }
+
+    let handle = crate::app_menu::open_editor_window(cx, String::new(), None)?;
+    handle
+        .update(cx, |wb, window, cx| {
+            window.activate_window();
+            open_settings_tab_in_workbench(wb, window, cx)
+        })
+        .context("failed to open settings tab in new workbench window")??;
+    Ok(())
+}
+
+/// 为设置页视图构造完整的桌面宿主回调集合（即时生效、原子落盘、主题/样式导入导出与插件目录）。
+pub(crate) fn build_settings_host_hooks(
+    weak_wb: WeakEntity<Workbench>,
+    cx: &App,
+) -> SettingsHostHooks {
+    let themes_dir = AppDirs::from_system().ok().map(|dirs| dirs.themes_dir());
+    let plugins = cx
+        .try_global::<DesktopComposition>()
+        .map(|comp| SettingsPluginMetadata::from_registry(comp.plugins()))
+        .unwrap_or_else(|| {
+            SettingsPluginMetadata::from_registry(&crate::builtin_plugins::builtin_plugin_registry())
+        });
+
+    let wb_import_theme = weak_wb.clone();
+    let wb_export_theme = weak_wb.clone();
+    let wb_import_style = weak_wb.clone();
+    let wb_export_style = weak_wb.clone();
+
+    SettingsHostHooks {
+        apply_preferences: Arc::new(apply_preferences_live),
+        persist_preferences: Arc::new(|prefs| save_app_preferences(&prefs)),
+        themes_dir,
+        import_theme: Some(Arc::new(move |weak_view, _window, cx| {
+            prompt_import_theme(wb_import_theme.clone(), weak_view, cx);
+        })),
+        export_theme: Some(Arc::new(move |_window, cx| {
+            prompt_export_theme(wb_export_theme.clone(), cx);
+        })),
+        open_themes_dir: Some(Arc::new(|_window, _cx| {
+            let dirs = AppDirs::from_system()?;
+            let dir = dirs.themes_dir();
+            dirs.ensure_config_parent(&dir.join(".gmark-themes-root"))?;
+            open_folder_in_explorer(&dir)
+        })),
+        reload_packs: Some(Arc::new(|cx| {
+            if cx.try_global::<ThemeManager>().is_none() {
+                return Ok(false);
+            }
+            let changed =
+                cx.update_global::<ThemeManager, _>(|manager, _cx| manager.reload_user_packs());
+            sync_current_gpui_kit_theme(cx);
+            cx.refresh_windows();
+            Ok(changed)
+        })),
+        import_style: Some(Arc::new(move |weak_view, _window, cx| {
+            prompt_import_style(wb_import_style.clone(), weak_view, cx);
+        })),
+        export_style: Some(Arc::new(move |_window, cx| {
+            prompt_export_style(wb_export_style.clone(), cx);
+        })),
+        open_styles_dir: Some(Arc::new(|_window, _cx| {
+            let dirs = AppDirs::from_system()?;
+            let dir = dirs.styles_dir();
+            dirs.ensure_config_parent(&dir.join(".gmark-styles-root"))?;
+            open_folder_in_explorer(&dir)
+        })),
+        import_language: Some(Arc::new(|_window, cx| {
+            crate::app_menu::prompt_and_import_language_config_public(cx);
+        })),
+        check_updates: Some(Arc::new(|_window, cx| {
+            if cx.try_global::<UpdateCoordinator>().is_some() {
+                UpdateCoordinator::check(CheckOrigin::Manual, cx);
+            }
+        })),
+        open_crash_reports: Some(Arc::new(|_window, _cx| {
+            crate::crash_report::open_reports_directory()
+        })),
+        app_version: SharedString::from(env!("CARGO_PKG_VERSION")),
+        plugins,
+        event_sink: Some(Arc::new(move |event, window, cx| {
+            Workbench::enqueue_item_event(weak_wb.clone(), event, window, cx);
+        })),
+        ..SettingsHostHooks::default()
+    }
+}
+
+fn prompt_import_theme(
+    weak_wb: WeakEntity<Workbench>,
+    weak_view: WeakEntity<SettingsView>,
+    cx: &mut App,
+) {
+    let prompt = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(SharedString::from("Import Theme Pack (.json / .toml)")),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = prompt.await
+            && let Some(src) = paths.into_iter().next()
+        {
+            cx.update(move |cx| {
+                let result = AppDirs::from_system().and_then(|dirs| {
+                    let themes_dir = dirs.themes_dir();
+                    dirs.ensure_config_parent(&themes_dir.join(".gmark-themes-root"))?;
+                    // 优先经已打开的 SettingsView 导入，统一更新内存偏好、色板缓存、极性与防抖落盘，
+                    // 防止后续修改其他设置项时用旧快照静默回滚刚导入的主题。
+                    if let Some(view) = weak_view.upgrade() {
+                        let summary = view.update(cx, |settings, cx| {
+                            settings.import_theme_from_path(&src, &themes_dir, cx)
+                        })?;
+                        return Ok(summary.name);
+                    }
+                    let summary = cx.update_global::<ThemeManager, _>(|manager, _cx| {
+                        manager.import_theme_file(&src, &themes_dir)
+                    })?;
+                    let mut prefs = read_app_preferences().unwrap_or_default();
+                    prefs.custom_theme_id = Some(summary.id.clone());
+                    prefs.theme_appearance = match summary.appearance {
+                        ThemePackAppearance::Light => ThemeAppearance::Light,
+                        ThemePackAppearance::Dark => ThemeAppearance::Dark,
+                    };
+                    apply_preferences_live(&prefs, cx);
+                    save_app_preferences(&prefs)?;
+                    Ok(summary.name)
+                });
+                notify_workbench(&weak_wb, result, "Imported theme", cx);
+            });
+        }
+    })
+    .detach();
+}
+
+fn prompt_export_theme(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
+    let Ok(default_dir) = AppDirs::from_system().map(|dirs| dirs.themes_dir()) else {
+        return;
+    };
+    let _ = fs::create_dir_all(&default_dir);
+    let suggested = cx
+        .try_global::<ThemeManager>()
+        .map(|m| format!("{}.json", m.current_theme_id()))
+        .unwrap_or_else(|| "gmark-theme.json".to_owned());
+    let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(dest))) = prompt.await {
+            cx.update(move |cx| {
+                let result = cx
+                    .global::<ThemeManager>()
+                    .export_active_theme_json()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|json| {
+                        fs::write(&dest, json)
+                            .with_context(|| format!("failed to write '{}'", dest.display()))?;
+                        Ok(dest.display().to_string())
+                    });
+                notify_workbench(&weak_wb, result, "Exported theme", cx);
+            });
+        }
+    })
+    .detach();
+}
+
+fn prompt_import_style(
+    weak_wb: WeakEntity<Workbench>,
+    weak_view: WeakEntity<SettingsView>,
+    cx: &mut App,
+) {
+    let prompt = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(SharedString::from("Import Markdown Style (.json / .toml)")),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = prompt.await
+            && let Some(src) = paths.into_iter().next()
+        {
+            cx.update(move |cx| {
+                let result = AppDirs::from_system().and_then(|dirs| {
+                    let styles_dir = dirs.styles_dir();
+                    dirs.ensure_config_parent(&styles_dir.join(".gmark-styles-root"))?;
+                    // 优先回写已打开的 SettingsView，避免与防抖自动落盘快照失步。
+                    if let Some(view) = weak_view.upgrade() {
+                        let summary = view.update(cx, |settings, cx| {
+                            settings.import_style_from_path(&src, &styles_dir, cx)
+                        })?;
+                        return Ok(summary.name);
+                    }
+                    let summary = cx.update_global::<ThemeManager, _>(|manager, _cx| {
+                        manager.import_style_file(&src, &styles_dir)
+                    })?;
+                    let mut prefs = read_app_preferences().unwrap_or_default();
+                    prefs.markdown_style_id = summary.id.clone();
+                    apply_preferences_live(&prefs, cx);
+                    save_app_preferences(&prefs)?;
+                    Ok(summary.name)
+                });
+                notify_workbench(&weak_wb, result, "Imported style", cx);
+            });
+        }
+    })
+    .detach();
+}
+
+fn prompt_export_style(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
+    let Ok(default_dir) = AppDirs::from_system().map(|dirs| dirs.styles_dir()) else {
+        return;
+    };
+    let _ = fs::create_dir_all(&default_dir);
+    let suggested = cx
+        .try_global::<ThemeManager>()
+        .map(|m| format!("{}-style.json", m.current_markdown_style_id()))
+        .unwrap_or_else(|| "gmark-style.json".to_owned());
+    let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(dest))) = prompt.await {
+            cx.update(move |cx| {
+                let result = cx
+                    .global::<ThemeManager>()
+                    .export_active_style_json()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|json| {
+                        fs::write(&dest, json)
+                            .with_context(|| format!("failed to write '{}'", dest.display()))?;
+                        Ok(dest.display().to_string())
+                    });
+                notify_workbench(&weak_wb, result, "Exported style", cx);
+            });
+        }
+    })
+    .detach();
+}
+
+fn notify_workbench(
+    weak_wb: &WeakEntity<Workbench>,
+    result: Result<String>,
+    ok_prefix: &str,
+    cx: &mut App,
+) {
+    let (level, msg) = match result {
+        Ok(detail) => (NoticeLevel::Info, format!("{ok_prefix}: {detail}")),
+        Err(error) => (NoticeLevel::Error, error.to_string()),
+    };
+    let _ = weak_wb.update(cx, |wb, cx| {
+        wb.show_notice(level, msg, cx);
+    });
+}
+
+fn open_folder_in_explorer(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)
+        .with_context(|| format!("failed to create directory '{}'", dir.display()))?;
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut cmd = std::process::Command::new("explorer");
+        cmd.arg(dir);
+        cmd
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut cmd = std::process::Command::new("open");
+        cmd.arg(dir);
+        cmd
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(dir);
+        cmd
+    };
+    command
+        .spawn()
+        .with_context(|| format!("failed to open directory '{}'", dir.display()))?;
+    Ok(())
+}

@@ -106,30 +106,6 @@ pub enum ApplyFailureCode {
 }
 
 impl ApplyFailureCode {
-    /// Associated aliases keep older callers source-compatible while the wire
-    /// value remains the canonical snake_case spelling.
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const ParentExitTimeout: Self = Self::WaitingForExitTimeout;
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const TimeoutWaitingForExit: Self = Self::WaitingForExitTimeout;
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const InstallFailed: Self = Self::InstallerFailed;
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const InstallationFailed: Self = Self::InstallerFailed;
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const StartupTimeout: Self = Self::StartupConfirmationTimeout;
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const StartupConfirmationFailed: Self = Self::StartupConfirmationTimeout;
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const DiskSpace: Self = Self::DiskSpaceInsufficient;
-
     #[must_use]
     pub const fn recommended_recovery(self) -> RecoveryAction {
         match self {
@@ -164,15 +140,6 @@ pub enum RecoveryAction {
     Recheck,
     #[serde(alias = "Manual", alias = "manual_install", alias = "manual-install")]
     Manual,
-}
-
-impl RecoveryAction {
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const RetryInstall: Self = Self::ReattemptInstall;
-    // 原因：旧调用方仍使用该驼峰常量名；当兼容窗口结束并迁移全部调用方后移除。
-    #[allow(non_upper_case_globals)]
-    pub const RetryDownload: Self = Self::Redownload;
 }
 
 /// A v2 plan extends the established v1 fields without changing their wire
