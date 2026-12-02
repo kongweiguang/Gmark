@@ -2,13 +2,24 @@
 
 //! 命令面板默认内置命令目录（按 `I18nStrings` 本地化标题与说明，并保留中英双语检索关键词）。
 
-use gmark_ui::i18n::I18nStrings;
+use std::collections::BTreeMap;
+
+use gmark_ui::{
+    actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
+    i18n::I18nStrings,
+};
 
 use crate::chrome::command_palette_catalog::{
     CommandCapabilityRequirement, PaletteAction, PaletteCommandDescriptor, ShellChromeAction,
 };
 use crate::contracts::DocumentCommand;
 use crate::i18n::is_chinese_strings;
+
+fn shortcut_label(command: ShortcutCommand) -> Option<String> {
+    resolved_shortcut_keys(&BTreeMap::new(), command)
+        .first()
+        .map(|raw| format_shortcut_for_display(raw))
+}
 
 /// 使用英文默认语言包构造工作台内置命令目录（供无头测试与默认调用保持兼容）。
 #[must_use]
@@ -36,7 +47,7 @@ pub fn default_command_palette_catalog_localized(
                     "Search text in the focused pane",
                 ),
                 keywords: "search find 查找 搜索",
-                shortcut: Some("Ctrl+F"),
+                shortcut: shortcut_label(ShortcutCommand::FindInDocument),
                 icon: "icon/ui/search.svg",
             },
             CommandCapabilityRequirement::Searchable,
@@ -51,7 +62,7 @@ pub fn default_command_palette_catalog_localized(
                     "Find and replace text in the focused pane",
                 ),
                 keywords: "replace search edit 替换 查找",
-                shortcut: Some("Ctrl+H"),
+                shortcut: shortcut_label(ShortcutCommand::ReplaceInDocument),
                 icon: "icon/ui/search.svg",
             },
             CommandCapabilityRequirement::Replaceable,
@@ -63,7 +74,7 @@ pub fn default_command_palette_catalog_localized(
                 label: strings.preferences_shortcut_go_to_line.clone(),
                 description: pick("将光标跳转到指定行号", "Jump cursor to a line number"),
                 keywords: "jump line goto 跳转 行",
-                shortcut: Some("Ctrl+G"),
+                shortcut: shortcut_label(ShortcutCommand::GoToLine),
                 icon: "icon/ui/type.svg",
             },
             CommandCapabilityRequirement::GoToLine,
@@ -78,7 +89,7 @@ pub fn default_command_palette_catalog_localized(
                     "Save changes in the focused document",
                 ),
                 keywords: "save write disk 保存 文档",
-                shortcut: Some("Ctrl+S"),
+                shortcut: shortcut_label(ShortcutCommand::SaveDocument),
                 icon: "icon/ui/save.svg",
             },
             CommandCapabilityRequirement::Saveable,
@@ -93,7 +104,7 @@ pub fn default_command_palette_catalog_localized(
                     "Save the focused document to a new path",
                 ),
                 keywords: "save as copy 另存为",
-                shortcut: Some("Ctrl+Shift+S"),
+                shortcut: shortcut_label(ShortcutCommand::SaveDocumentAs),
                 icon: "icon/ui/save.svg",
             },
             CommandCapabilityRequirement::Saveable,
@@ -108,7 +119,7 @@ pub fn default_command_palette_catalog_localized(
                     "Undo last edit in the focused pane",
                 ),
                 keywords: "undo revert 撤销",
-                shortcut: Some("Ctrl+Z"),
+                shortcut: shortcut_label(ShortcutCommand::Undo),
                 icon: "icon/ui/undo.svg",
             },
             CommandCapabilityRequirement::Editable,
@@ -123,7 +134,7 @@ pub fn default_command_palette_catalog_localized(
                     "Redo undone edit in the focused pane",
                 ),
                 keywords: "redo repeat 重做",
-                shortcut: Some("Ctrl+Y"),
+                shortcut: shortcut_label(ShortcutCommand::Redo),
                 icon: "icon/ui/redo.svg",
             },
             CommandCapabilityRequirement::Editable,
@@ -142,7 +153,7 @@ pub fn default_command_palette_catalog_localized(
                     "Format the focused document content",
                 ),
                 keywords: "format document prettify lint 格式化 文档",
-                shortcut: None,
+                shortcut: shortcut_label(ShortcutCommand::FormatDocument),
                 icon: "icon/ui/code.svg",
             },
             CommandCapabilityRequirement::SupportsFormatting,
@@ -157,7 +168,7 @@ pub fn default_command_palette_catalog_localized(
                     "Switch between live, source, and preview modes",
                 ),
                 keywords: "mode view live source preview 视图 模式 切换",
-                shortcut: Some("Ctrl+/"),
+                shortcut: shortcut_label(ShortcutCommand::ToggleViewMode),
                 icon: "icon/ui/live.svg",
             },
             CommandCapabilityRequirement::SupportsViewModes,
@@ -354,7 +365,7 @@ pub fn default_command_palette_catalog_localized(
                     "Filter and open a file from the workspace",
                 ),
                 keywords: "quick open file search 快速 打开 文件",
-                shortcut: Some("Ctrl+P"),
+                shortcut: shortcut_label(ShortcutCommand::QuickOpen),
                 icon: "icon/ui/files.svg",
             },
             CommandCapabilityRequirement::Always,
@@ -383,7 +394,7 @@ struct CommandMeta {
     label: String,
     description: String,
     keywords: &'static str,
-    shortcut: Option<&'static str>,
+    shortcut: Option<String>,
     icon: &'static str,
 }
 

@@ -93,7 +93,7 @@ pub(super) const DEFINITIONS: &[ShortcutDefinition] = &[
         command: ShortcutCommand::QuitApplication,
         id: "quit_application",
         category: ShortcutCategory::File,
-        default_keys: ShortcutDefaults::platform(&[], &["cmd-q"]),
+        default_keys: ShortcutDefaults::three_platforms(&[], &["cmd-q"], &["ctrl-q"]),
         context: None,
     },
     ShortcutDefinition {
@@ -149,7 +149,7 @@ pub(super) const DEFINITIONS: &[ShortcutDefinition] = &[
         command: ShortcutCommand::ToggleWorkspace,
         id: "toggle_workspace",
         category: ShortcutCategory::Navigation,
-        default_keys: ShortcutDefaults::platform(&["alt-1"], &["cmd-1"]),
+        default_keys: ShortcutDefaults::platform(&["alt-1"], &["cmd-alt-1"]),
         context: None,
     },
     ShortcutDefinition {

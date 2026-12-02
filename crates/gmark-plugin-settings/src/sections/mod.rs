@@ -24,16 +24,19 @@ use crate::state::SettingsView;
 
 pub(crate) use plugins::localized_plugin_display;
 
-/// 渲染可选的页头右侧操作按钮组（如外观页的主题包导入/导出/重载、Markdown 页的样式导入/导出）。
+/// 渲染可选的页头右侧操作按钮组（如外观页的主题包导入/导出/重载、Markdown 页的样式导入/导出、快捷键页平台切换器）。
 pub(crate) fn render_page_actions(
     view: &SettingsView,
     section: SettingsSection,
+    theme: &Theme,
+    visual_prefs: ResolvedVisualPreferences,
     i18n: &SettingsI18n,
     cx: &Context<SettingsView>,
 ) -> Option<AnyElement> {
     match section {
         SettingsSection::Appearance => appearance::render_page_actions(view, i18n, cx),
         SettingsSection::MarkdownMedia => markdown_media::render_page_actions(view, i18n, cx),
+        SettingsSection::Shortcuts => shortcuts::render_page_actions(view, theme, visual_prefs, cx),
         _ => None,
     }
 }

@@ -8,7 +8,10 @@
 use std::collections::BTreeMap;
 
 use gmark_ui::{
-    actions::{format_shortcut_for_display, resolved_shortcut_keys, shortcut_definitions},
+    actions::{
+        ShortcutPlatform, format_shortcut_for_platform, resolved_shortcut_keys_for_platform,
+        shortcut_definitions,
+    },
     i18n::I18nStrings,
     theme::{Theme, ThemePackAppearance, ThemePackRegistry, ThemeSummary},
 };
@@ -242,6 +245,7 @@ pub(crate) fn collect_matching_sections(
     themes: &[ThemeSummary],
     plugins: &[SettingsPluginMetadata],
     keybindings: &BTreeMap<String, Vec<String>>,
+    shortcut_platform: ShortcutPlatform,
     i18n: &SettingsI18n,
 ) -> BTreeMap<SettingsSection, usize> {
     let mut counts = BTreeMap::new();
@@ -270,14 +274,14 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配快捷键命令与键位显示。
+    // 动态匹配快捷键命令与所选平台键位显示。
     let ui: &I18nStrings = i18n.ui();
     for def in shortcut_definitions() {
         let label = shortcut_command_label(def.command, ui);
         let cat = shortcut_category_label(def.category, ui);
-        let keys = resolved_shortcut_keys(keybindings, def.command)
+        let keys = resolved_shortcut_keys_for_platform(keybindings, def.command, shortcut_platform)
             .into_iter()
-            .map(|k| format_shortcut_for_display(&k))
+            .map(|k| format_shortcut_for_platform(&k, shortcut_platform))
             .collect::<Vec<_>>()
             .join(" ");
         if matches_query(trimmed, &[&label, &cat, def.id, &keys]) {

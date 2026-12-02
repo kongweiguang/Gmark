@@ -1,10 +1,13 @@
 // @author kongweiguang
 
-//! 8. 快捷键（Shortcuts）分区：只读核心快捷键分组速查表，随顶部搜索实时过滤。
+//! 8. 快捷键（Shortcuts）分区：支持 Windows / macOS / Linux 三平台切换的快捷键分组速查表，随顶部搜索实时过滤。
+
+use std::rc::Rc;
 
 use gmark_ui::{
     actions::{
-        ShortcutCategory, format_shortcut_for_display, resolved_shortcut_keys, shortcut_definitions,
+        ShortcutCategory, ShortcutPlatform, format_shortcut_for_platform,
+        resolved_shortcut_keys_for_platform, shortcut_definitions,
     },
     theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences},
 };
@@ -13,7 +16,7 @@ use gpui::*;
 use crate::i18n::{SettingsI18n, shortcut_category_label, shortcut_command_label};
 use crate::model::matches_query;
 use crate::state::SettingsView;
-use crate::ui::settings_block;
+use crate::ui::{SegmentedOption, segmented_selector, settings_block};
 
 const CATEGORIES: [ShortcutCategory; 6] = [
     ShortcutCategory::File,
@@ -24,7 +27,37 @@ const CATEGORIES: [ShortcutCategory; 6] = [
     ShortcutCategory::Other,
 ];
 
-/// 渲染「快捷键」只读速查分区。
+/// 渲染「快捷键」页头右侧的 `Windows | macOS | Linux` 平台分段切换器。
+pub(crate) fn render_page_actions(
+    view: &SettingsView,
+    theme: &Theme,
+    visual_prefs: ResolvedVisualPreferences,
+    cx: &Context<SettingsView>,
+) -> Option<AnyElement> {
+    let weak = cx.entity().downgrade();
+    let options = ShortcutPlatform::all()
+        .into_iter()
+        .map(|platform| SegmentedOption {
+            value: platform,
+            label: platform.display_name().into(),
+            slug: platform.slug(),
+        })
+        .collect();
+    Some(segmented_selector(
+        "settings-shortcuts-platform",
+        options,
+        view.shortcut_platform,
+        Rc::new(move |next, _window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.set_shortcut_platform(next, cx);
+            });
+        }),
+        theme,
+        visual_prefs,
+    ))
+}
+
+/// 渲染「快捷键」只读速查分区（按所选平台解析键位并格式化展示）。
 pub(crate) fn render(
     view: &SettingsView,
     query: &str,
@@ -35,6 +68,7 @@ pub(crate) fn render(
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let ui = i18n.ui();
+    let platform = view.shortcut_platform;
     let unbound_label = i18n.text("shortcuts_unbound");
     let mut blocks = Vec::new();
 
@@ -47,10 +81,11 @@ pub(crate) fn render(
             .filter(|def| def.category == category)
         {
             let cmd_label = shortcut_command_label(def.command, ui);
-            let keys = resolved_shortcut_keys(&view.preferences.keybindings, def.command);
+            let keys =
+                resolved_shortcut_keys_for_platform(&view.preferences.keybindings, def.command, platform);
             let formatted_keys: Vec<String> = keys
                 .iter()
-                .map(|raw| format_shortcut_for_display(raw))
+                .map(|raw| format_shortcut_for_platform(raw, platform))
                 .collect();
             let joined_keys = formatted_keys.join(" ");
 

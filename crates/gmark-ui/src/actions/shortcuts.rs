@@ -4,18 +4,7 @@ use super::*;
 
 /// 返回当前编译目标对应的 GPUI `OperatingSystem`，供动态快捷键解析与格式化使用。
 pub fn host_operating_system() -> gpui::OperatingSystem {
-    #[cfg(target_os = "macos")]
-    {
-        gpui::OperatingSystem::Mac
-    }
-    #[cfg(target_os = "windows")]
-    {
-        gpui::OperatingSystem::Windows
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        gpui::OperatingSystem::Linux
-    }
+    ShortcutPlatform::current().operating_system()
 }
 
 pub fn shortcut_definitions() -> &'static [ShortcutDefinition] {
@@ -46,22 +35,52 @@ pub fn normalize_shortcut_keys(keys: &[String]) -> Option<Vec<String>> {
 /// candidate and falls back to the original candidate when GPUI cannot parse
 /// it, so a malformed preference still has a readable representation.
 pub fn format_shortcut_for_display(raw: &str) -> String {
+    format_shortcut_for_platform(raw, ShortcutPlatform::current())
+}
+
+/// 按指定目标平台规范格式化快捷键展示文案：
+/// - macOS：遵循 Apple HIG 紧凑符号顺序 `⌃⌥⇧⌘` + 键名；
+/// - Windows：`Ctrl+Alt+Shift+Win+Key`；
+/// - Linux：`Ctrl+Alt+Shift+Super+Key`。
+#[must_use]
+pub fn format_shortcut_for_platform(raw: &str, platform: ShortcutPlatform) -> String {
     if raw.trim().is_empty() {
         return raw.to_owned();
     }
 
     raw.split_whitespace()
-        .map(format_single_shortcut_for_display)
+        .map(|token| format_single_shortcut_for_platform(token, platform))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn format_single_shortcut_for_display(raw: &str) -> String {
-    let Ok(keystroke) = Keystroke::parse_with_os(raw, host_operating_system()) else {
+fn format_single_shortcut_for_platform(raw: &str, platform: ShortcutPlatform) -> String {
+    let Ok(keystroke) = Keystroke::parse_with_os(raw, platform.operating_system()) else {
         return raw.to_owned();
     };
 
     let modifiers = keystroke.modifiers;
+    if platform == ShortcutPlatform::Mac {
+        let mut out = String::with_capacity(12);
+        if modifiers.control {
+            out.push('⌃');
+        }
+        if modifiers.alt {
+            out.push('⌥');
+        }
+        if modifiers.shift {
+            out.push('⇧');
+        }
+        if modifiers.platform {
+            out.push('⌘');
+        }
+        if modifiers.function {
+            out.push_str("fn");
+        }
+        out.push_str(&display_mac_shortcut_key(&keystroke.key));
+        return out;
+    }
+
     let mut parts = Vec::with_capacity(6);
     if modifiers.control {
         parts.push("Ctrl".to_owned());
@@ -73,7 +92,12 @@ fn format_single_shortcut_for_display(raw: &str) -> String {
         parts.push("Shift".to_owned());
     }
     if modifiers.platform {
-        parts.push(platform_modifier_label().to_owned());
+        let label = match platform {
+            ShortcutPlatform::Windows => "Win",
+            ShortcutPlatform::Linux => "Super",
+            ShortcutPlatform::Mac => "Cmd",
+        };
+        parts.push(label.to_owned());
     }
     if modifiers.function {
         parts.push("Fn".to_owned());
@@ -82,18 +106,23 @@ fn format_single_shortcut_for_display(raw: &str) -> String {
     parts.join("+")
 }
 
-fn platform_modifier_label() -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        "Cmd"
-    }
-    #[cfg(target_os = "windows")]
-    {
-        "Win"
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        "Super"
+fn display_mac_shortcut_key(key: &str) -> String {
+    match key {
+        "backspace" => "⌫".to_owned(),
+        "delete" => "⌦".to_owned(),
+        "escape" => "⎋".to_owned(),
+        "enter" => "↩".to_owned(),
+        "space" => "Space".to_owned(),
+        "tab" => "⇥".to_owned(),
+        "pageup" => "⇞".to_owned(),
+        "pagedown" => "⇟".to_owned(),
+        "left" => "←".to_owned(),
+        "right" => "→".to_owned(),
+        "up" => "↑".to_owned(),
+        "down" => "↓".to_owned(),
+        "home" => "↖".to_owned(),
+        "end" => "↘".to_owned(),
+        other => display_shortcut_key(other),
     }
 }
 
@@ -236,6 +265,30 @@ pub fn resolved_shortcut_keys(
         .get(definition.id)
         .cloned()
         .unwrap_or_else(|| default_keys(*definition))
+}
+
+/// 按指定目标平台解析命令的快捷键列表：本机平台优先包含用户自定义覆盖，跨平台预览返回该平台内置默认键位。
+#[must_use]
+pub fn resolved_shortcut_keys_for_platform(
+    config: &BTreeMap<String, Vec<String>>,
+    command: ShortcutCommand,
+    platform: ShortcutPlatform,
+) -> Vec<String> {
+    if platform == ShortcutPlatform::current() {
+        return resolved_shortcut_keys(config, command);
+    }
+    shortcut_definitions()
+        .iter()
+        .find(|definition| definition.command == command)
+        .map(|definition| {
+            definition
+                .default_keys
+                .for_platform(platform)
+                .iter()
+                .map(|key| (*key).to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn shortcut_conflict_for(
