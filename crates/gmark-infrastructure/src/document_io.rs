@@ -286,20 +286,6 @@ pub fn probe_document_with_policy(path: &Path, loading: LoadingPolicy) -> Result
     probe_document_plan(path, loading).map(|(probe, _, _)| probe)
 }
 
-/// Reads a resident Markdown file after confirming it stays within default resident limits.
-pub fn read_markdown_file(path: &Path) -> Result<OpenedMarkdown> {
-    let probe = gmark_paged_document::probe_file(path, ProbeOptions::default())
-        .map_err(|error| wrap_paged_io_error("inspect", path, error))?;
-    if probe.strategy == OpenStrategy::Paged {
-        bail!(
-            "'{}' is {:.1} MiB and must be opened in Paged Source mode",
-            path.display(),
-            probe.len as f64 / (1024.0 * 1024.0)
-        );
-    }
-    read_resident_text_from_probe(path, &probe, LoadingPolicy::default().effective_limits())
-}
-
 /// Reads the exact byte range inspected by `probe`, rejecting concurrent file replacement
 /// both before and after reading so decode results match the probed identity.
 pub fn read_resident_text_from_probe(

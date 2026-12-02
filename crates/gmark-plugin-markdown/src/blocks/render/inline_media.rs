@@ -264,10 +264,6 @@ impl Block {
                 .on_action(cx.listener(Self::on_host_jump_to_bottom))
                 .on_action(cx.listener(Self::on_host_dismiss))
         });
-        let base = base.when(self.host_submit_enabled(), |base| {
-            base.on_action(cx.listener(Self::on_host_submit))
-        });
-
         if source_mode {
             base
         } else {

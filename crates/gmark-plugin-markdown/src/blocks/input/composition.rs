@@ -57,51 +57,6 @@ impl Block {
         self.ime_awaiting_end || self.ime_composition.is_some() || self.ime_reject_until_end
     }
 
-    /// Drops staged Source preedit on a shared-range conflict while rejecting native results until their terminal event.
-    pub fn reject_source_ime_conflict(&mut self, cx: &mut Context<Self>) {
-        if !self.has_ime_composition() {
-            return;
-        }
-        self.reject_stale_ime_composition();
-        cx.notify();
-    }
-
-    /// Transfers only an uncommitted preedit to shared rebase; terminal-pending commits stay pinned.
-    pub fn take_ime_composition(&mut self) -> Option<BlockImeComposition> {
-        if self
-            .ime_composition
-            .as_ref()
-            .is_some_and(|composition| composition.result_committed)
-        {
-            return None;
-        }
-        self.ime_composition.take()
-    }
-
-    /// Restores a rebased session only when its original text still matches.
-    pub fn restore_ime_composition(
-        &mut self,
-        mut composition: BlockImeComposition,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if matches!(
-            &composition.owner,
-            BlockImeCompositionOwner::MathSource | BlockImeCompositionOwner::MathSlot(_)
-        ) && composition.base_revision != self.document_revision
-        {
-            return false;
-        }
-        if !self.ime_baseline_matches(&composition) {
-            return false;
-        }
-        composition.base_revision = self.document_revision;
-        self.ime_reject_until_end = false;
-        self.ime_awaiting_end = true;
-        self.ime_composition = Some(composition);
-        cx.notify();
-        true
-    }
-
     /// Captures the owner and replacement baseline at native START, including result-only IMEs.
     pub(super) fn begin_ime_composition(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.ime_reject_until_end || self.is_read_only() {

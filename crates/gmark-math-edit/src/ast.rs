@@ -326,25 +326,7 @@ pub enum MathDelimiterPair {
     Ceil,
 }
 
-// Reason: compatibility spellings are associated constants; remove after the pre-1.0 host API window closes.
-#[allow(non_upper_case_globals)]
 impl MathDelimiterPair {
-    pub const Parenthesis: Self = Self::Parentheses;
-    pub const Paren: Self = Self::Parentheses;
-    pub const Round: Self = Self::Parentheses;
-    pub const SquareBrackets: Self = Self::Brackets;
-    pub const Bracket: Self = Self::Brackets;
-    pub const CurlyBraces: Self = Self::Braces;
-    pub const Brace: Self = Self::Braces;
-    pub const Absolute: Self = Self::AbsoluteValue;
-    pub const Bars: Self = Self::AbsoluteValue;
-    pub const VerticalBars: Self = Self::AbsoluteValue;
-    pub const AbsoluteBars: Self = Self::AbsoluteValue;
-    pub const DoubleBars: Self = Self::Norm;
-    pub const DoubleVerticalBars: Self = Self::Norm;
-    pub const AngleBrackets: Self = Self::Angle;
-    pub const Ceiling: Self = Self::Ceil;
-
     /// Return the LaTeX tokens used after `\left` and `\right`.
     #[must_use]
     pub const fn tokens(self) -> (&'static str, &'static str) {

@@ -67,19 +67,13 @@ impl Block {
         self.ime_selection_snapshot_with_text_len(owner, text_len)
     }
 
-    /// Reuses the resolved input length; compact Source rows take their visible shared-selection overlay as the IME range.
+    /// Reuses the resolved input length when capturing the owning surface's IME range.
     pub(super) fn ime_selection_snapshot_with_text_len(
         &self,
         owner: &BlockImeCompositionOwner,
         text_len: usize,
     ) -> Option<BlockImeOriginalSelection> {
         let (range, reversed) = match owner {
-            BlockImeCompositionOwner::BlockText if self.compact_source_host() => (
-                self.editor_selection_range
-                    .clone()
-                    .unwrap_or_else(|| self.selected_range.clone()),
-                self.selection_reversed,
-            ),
             BlockImeCompositionOwner::BlockText => {
                 (self.selected_range.clone(), self.selection_reversed)
             }

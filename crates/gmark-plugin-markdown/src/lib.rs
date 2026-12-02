@@ -143,10 +143,7 @@ pub use source_mapping::{
     build_source_target_mappings_with_block_ranges_for_roots, minimal_projection_edit,
 };
 pub use table::{TableCellBinding, TableCellRectangle, parse_tsv_matrix};
-pub use tree::{
-    BlockLocation, DocumentTree, ResidentSourceRegionChange, ResidentSourceRegionPlan,
-    VisibleBlock, VisibleTreeSnapshot,
-};
+pub use tree::{BlockLocation, DocumentTree, VisibleBlock, VisibleTreeSnapshot};
 pub use view::{
     CrossBlockSelection, DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
     MarkdownNavigationEntry, MarkdownRecoveryCheckpointState, MarkdownView, MarkdownViewConfig,

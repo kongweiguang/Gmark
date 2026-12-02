@@ -23,9 +23,6 @@ impl Block {
         if self.ime_composition.is_some() && self.commit_ime_result(new_text, cx) {
             return;
         }
-        if !self.source_host_input_is_focused(_window) {
-            return;
-        }
         if self.is_read_only() {
             return;
         }
@@ -197,9 +194,6 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         if self.ime_reject_until_end {
-            return;
-        }
-        if !self.source_host_input_is_focused(_window) && !self.has_ime_composition() {
             return;
         }
         #[cfg(target_os = "windows")]

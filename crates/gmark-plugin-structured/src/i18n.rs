@@ -276,12 +276,6 @@ pub fn json_graph_fit(cx: &App) -> SharedString {
     pick(cx, "适配视图", "Fit")
 }
 
-/// Localized zero-matches label in JSON Graph toolbar.
-#[must_use]
-pub fn json_graph_zero_matches(cx: &App) -> SharedString {
-    pick(cx, "0 个匹配", "0 matches")
-}
-
 /// Localized node count label in JSON Graph toolbar & status bar.
 #[must_use]
 pub fn json_graph_nodes_count(cx: &App, count: usize) -> SharedString {

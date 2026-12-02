@@ -12,17 +12,8 @@ use gmark_paged_document::OpenProbe;
 pub(crate) use gmark_infrastructure::document_io::DocumentEncoding;
 #[cfg(test)]
 pub(crate) use gmark_infrastructure::document_io::{
-    DocumentOpenPolicy, OpenedDocument, OpenedMarkdown, decode_markdown_bytes,
-    document_open_policy, is_image_path, is_svg_path, open_document_with_policy,
-    read_resident_text_from_probe,
+    OpenedMarkdown, read_resident_text_from_probe,
 };
-
-/// Opens a document using configured preferences (or defaults in root unit tests).
-#[cfg(test)]
-pub(crate) fn open_document(path: &Path) -> Result<OpenedDocument> {
-    let loading = LoadingPolicy::default();
-    open_document_with_policy(path, loading)
-}
 
 /// Probes a document via `gmark-infrastructure` and emits the root perf trace.
 pub(crate) fn probe_document_with_policy(path: &Path, loading: LoadingPolicy) -> Result<OpenProbe> {
@@ -42,7 +33,3 @@ pub(crate) fn probe_document_with_policy(path: &Path, loading: LoadingPolicy) ->
     }
     Ok(probe)
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/document_io.rs"]
-mod tests;

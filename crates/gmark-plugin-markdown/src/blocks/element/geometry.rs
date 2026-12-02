@@ -53,35 +53,6 @@ pub fn cursor_bounds_for_offset(
     )
 }
 
-/// 视口外的光标无须绘制，复用硬行的字节与纵坐标避免每次闪烁重扫全文。
-pub(super) fn visible_cursor_bounds(
-    lines: &[WrappedLine],
-    visible: &[VisibleHardLine],
-    bounds: Bounds<Pixels>,
-    line_height: Pixels,
-    offset: usize,
-    align: TextAlign,
-    cursor_width: Pixels,
-) -> Option<Bounds<Pixels>> {
-    for row in visible {
-        let layout = lines.get(row.index)?;
-        if let Some(local) = offset.checked_sub(row.byte_start)
-            && local <= layout.text.len()
-        {
-            return cursor_bounds_in_hard_line(
-                layout,
-                bounds,
-                line_height,
-                row.top,
-                local,
-                align,
-                cursor_width,
-            );
-        }
-    }
-    None
-}
-
 /// 屏幕绘制与 IME 几何共用软换行边界和对齐规则。
 fn cursor_bounds_in_hard_line(
     layout: &WrappedLine,
@@ -186,48 +157,6 @@ fn extend_range_segments_for_hard_line(
             point(origin_x + end_x, y + line_height),
         ));
     }
-}
-
-/// 描绘选区只需要当前视口，保留完整字节选区供编辑、复制与辅助功能读取。
-pub(super) fn visible_selection_bounds(
-    lines: &[WrappedLine],
-    visible: &[VisibleHardLine],
-    bounds: Bounds<Pixels>,
-    line_height: Pixels,
-    range: Range<usize>,
-    align: TextAlign,
-    viewport: Range<Pixels>,
-) -> Vec<Bounds<Pixels>> {
-    if visible.is_empty() || range.is_empty() {
-        return Vec::new();
-    }
-
-    let mut segments = Vec::new();
-    for row in visible {
-        let Some(line) = lines.get(row.index) else {
-            break;
-        };
-        let start = range.start.max(row.byte_start);
-        let end = range.end.min(row.byte_start + line.text.len());
-        if start < end {
-            let start_row = ((viewport.start - row.top) / line_height).floor().max(0.0) as usize;
-            let end_row = (((viewport.end - row.top) / line_height).ceil().max(0.0) as usize)
-                .min(line.wrap_boundaries().len() + 1);
-            extend_range_segments_for_hard_line(
-                &mut segments,
-                line,
-                HardLineSegmentLayout {
-                    bounds,
-                    line_height,
-                    line_top: row.top,
-                    align,
-                },
-                start - row.byte_start..end - row.byte_start,
-                start_row..end_row,
-            );
-        }
-    }
-    segments
 }
 
 /// 输入法等调用方仍可取得完整几何，连续硬行共用累计行高以控制大选区开销。

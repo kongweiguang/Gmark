@@ -1,7 +1,6 @@
 // @author kongweiguang
 
 use super::Block;
-use crate::blocks::BlockEvent;
 use crate::blocks::BlockImeComposition;
 use crate::blocks::BlockImeCompositionOwner;
 use crate::blocks::BlockImeInteraction;
@@ -24,38 +23,14 @@ pub enum BlockImeInteractionRebase {
 }
 
 impl Block {
-    /// Marks blocks whose focus-changing interactions must pass through Editor's IME queue.
-    pub fn set_ime_interactions_managed(&mut self, managed: bool) {
-        self.ime_interactions_managed = managed;
-    }
-
-    /// Keeps the composition owner available to rebase a parent surface's cross-block drag.
-    pub fn set_ime_surface_selection_pending(&mut self, pending: bool) {
-        self.ime_surface_selection_pending = pending;
-    }
-
-    /// Routes an interaction through Editor only when that owner can serialize its IME lifecycle.
+    /// Applies a block-local IME interaction directly on the owning block.
     pub fn request_ime_interaction(
         &mut self,
         interaction: BlockImeInteraction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ime_interactions_managed {
-            match &interaction {
-                BlockImeInteraction::PointerSelection { .. } => {
-                    self.ime_pointer_selection_pending = true;
-                }
-                BlockImeInteraction::PointerSelectionEnd => {}
-                BlockImeInteraction::PointerSelectionMove { .. } => {}
-                BlockImeInteraction::MathPaletteCommand(_) => {}
-                BlockImeInteraction::InputCommand { .. } => {}
-                BlockImeInteraction::InlineCommand { .. } => {}
-            }
-            cx.emit(BlockEvent::RequestImeInteraction { interaction });
-        } else {
-            self.apply_ime_interaction(interaction, window, cx);
-        }
+        self.apply_ime_interaction(interaction, window, cx);
     }
 
     /// Replays a stable intent after composition resolution without revisiting pointer hit testing.
@@ -84,7 +59,6 @@ impl Block {
                 }
             }
             BlockImeInteraction::PointerSelectionEnd => {
-                self.ime_pointer_selection_pending = false;
                 self.clear_ime_interaction_rebase_if_idle();
                 self.is_selecting = false;
                 self.pointer_selection = None;
@@ -124,7 +98,7 @@ impl Block {
     pub fn defer_inline_command_if_composing(
         &mut self,
         command: super::super::EditingCommandId,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> bool {
         if !self.has_ime_composition() {
             return false;
@@ -136,11 +110,7 @@ impl Block {
             base_revision: self.document_revision,
         };
         self.ime_input_command_pending = self.ime_input_command_pending.saturating_add(1);
-        if self.ime_interactions_managed {
-            cx.emit(BlockEvent::RequestImeInteraction { interaction });
-        } else {
-            self.ime_unmanaged_input_commands.push_back(interaction);
-        }
+        self.ime_unmanaged_input_commands.push_back(interaction);
         true
     }
 
@@ -186,7 +156,7 @@ impl Block {
     pub fn defer_input_command_if_composing(
         &mut self,
         command: BlockInputCommand,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> bool {
         if !self.has_ime_composition() {
             return false;
@@ -199,17 +169,13 @@ impl Block {
             base_revision: self.document_revision,
         };
         self.ime_input_command_pending = self.ime_input_command_pending.saturating_add(1);
-        if self.ime_interactions_managed {
-            cx.emit(BlockEvent::RequestImeInteraction { interaction });
-        } else {
-            self.ime_unmanaged_input_commands.push_back(interaction);
-        }
+        self.ime_unmanaged_input_commands.push_back(interaction);
         true
     }
 
     /// Replays one local command and defers the next until its Changed event reaches the host.
     pub fn replay_unmanaged_input_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ime_interactions_managed || self.has_ime_composition() {
+        if self.has_ime_composition() {
             return;
         }
         let Some(interaction) = self.ime_unmanaged_input_commands.pop_front() else {
@@ -221,7 +187,7 @@ impl Block {
             let block = cx.entity().downgrade();
             window.defer(cx, move |window, cx| {
                 let _ = block.update(cx, |block, cx| {
-                    if block.ime_interactions_managed || block.has_ime_composition() {
+                    if block.has_ime_composition() {
                         return;
                     }
                     block.update_unmanaged_input_command_snapshots();
@@ -326,38 +292,9 @@ impl Block {
         true
     }
 
-    /// Refreshes only command snapshots that the owner-local FIFO is about to execute next.
-    pub fn refresh_ime_command_snapshot(&self, interaction: &mut BlockImeInteraction) {
-        let selection = self.current_to_clean_range(self.selected_range.clone());
-        let reversed = self.selection_reversed;
-        let base_revision = self.document_revision;
-        match interaction {
-            BlockImeInteraction::InputCommand {
-                selection: pending_selection,
-                reversed: pending_reversed,
-                base_revision: pending_revision,
-                ..
-            }
-            | BlockImeInteraction::InlineCommand {
-                selection: pending_selection,
-                reversed: pending_reversed,
-                base_revision: pending_revision,
-                ..
-            } => {
-                *pending_selection = selection;
-                *pending_reversed = reversed;
-                *pending_revision = base_revision;
-            }
-            _ => {}
-        }
-    }
-
-    /// Keeps the one-shot map until every queued command and pointer intent has finished replaying.
+    /// Keeps the one-shot map until every queued command has finished replaying.
     pub fn clear_ime_interaction_rebase_if_idle(&mut self) {
-        if self.ime_input_command_pending == 0
-            && !self.ime_pointer_selection_pending
-            && !self.ime_surface_selection_pending
-        {
+        if self.ime_input_command_pending == 0 {
             self.ime_interaction_rebase = None;
         }
     }
@@ -369,11 +306,7 @@ impl Block {
         committed: bool,
     ) {
         self.ime_interaction_rebase = None;
-        if !(self.ime_pointer_selection_pending
-            || self.ime_surface_selection_pending
-            || self.ime_input_command_pending > 0)
-            || !committed
-        {
+        if self.ime_input_command_pending == 0 || !committed {
             return;
         }
         if composition.replace_cross_block {
@@ -423,18 +356,5 @@ impl Block {
             }
             None => Some(clean_offset),
         }
-    }
-
-    /// Distinguishes a captured local text replacement from both no map and an unsafe cross-block commit.
-    pub fn has_local_pointer_interaction_rebase(&self) -> bool {
-        matches!(
-            self.ime_interaction_rebase.as_ref(),
-            Some(BlockImeInteractionRebase::LocalReplacement { .. })
-        )
-    }
-
-    /// Lets a host record movement while its queued mouse-down has not rendered yet.
-    pub fn ime_pointer_selection_pending(&self) -> bool {
-        self.ime_pointer_selection_pending
     }
 }

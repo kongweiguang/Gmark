@@ -95,42 +95,8 @@ pub(super) fn paint_block_text(
             .ok();
     }
 
-    let theme = cx.global::<ThemeManager>().current_arc();
-    let decorated_lines = prepaint
-        .source_paint_only_syntax
-        .then(|| {
-            let input = element.input.read(cx);
-            let marked_range = input
-                .ime_marked_range(&super::BlockImeCompositionOwner::BlockText)
-                .or_else(|| input.marked_range.clone());
-            input.code_highlight_result().map(|highlight| {
-                prepaint
-                    .visible_lines
-                    .iter()
-                    .map(|visible| {
-                        decorate_source_line(
-                            &lines[visible.index],
-                            visible.byte_start,
-                            highlight,
-                            input,
-                            &SourceLineDecorationStyle {
-                                base: prepaint.source_text_color,
-                                colors: &theme.colors,
-                                marked_range: marked_range.as_ref(),
-                                underline_thickness: px(theme.dimensions.underline_thickness),
-                            },
-                        )
-                    })
-                    .collect::<SmallVec<[_; 4]>>()
-            })
-        })
-        .flatten();
-    for (index, visible) in prepaint.visible_lines.iter().enumerate() {
+    for visible in &prepaint.visible_lines {
         let line = &lines[visible.index];
-        let line = decorated_lines
-            .as_ref()
-            .and_then(|decorations| decorations[index].as_ref())
-            .unwrap_or(line);
         let origin_x = aligned_line_left(line, text_bounds, text_align);
         line.paint(
             point(origin_x, visible.top),
@@ -160,19 +126,7 @@ pub(super) fn paint_block_text(
 
     element.input.update(cx, |input, _cx| {
         input.last_layout = Some(lines);
-        input.source_layout_cache_key = prepaint.source_layout_cache_key.clone();
-        input.source_layout_cache_size = prepaint.source_layout_cache_size;
-        input.source_layout_measurements = std::mem::take(&mut prepaint.source_layout_measurements);
-        if prepaint.source_layout_cache_key.is_some() {
-            if prepaint.source_layout_cache_hit {
-                input.source_layout_cache_hits = input.source_layout_cache_hits.saturating_add(1);
-            } else {
-                input.source_layout_cache_misses =
-                    input.source_layout_cache_misses.saturating_add(1);
-            }
-        }
         input.last_bounds = Some(text_bounds);
-        input.source_horizontal_offset = prepaint.source_horizontal_offset;
         input.last_line_height = line_height;
     });
 }

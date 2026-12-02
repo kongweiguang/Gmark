@@ -102,53 +102,11 @@ impl PreparedSplitProjection {
         }
     }
 
-    /// 大文档只准备区域边界；离屏语义节点在 viewport 挂载时按区域解析。
-    pub fn from_snapshot_adaptive(
-        snapshot: DocumentSnapshot,
-        virtual_region_threshold: usize,
-    ) -> Self {
-        let revision = snapshot.revision();
-        let source = snapshot.text();
-        let lines = source
-            .split('\n')
-            .map(ToOwned::to_owned)
-            .collect::<Vec<_>>();
-        let regions = scan_projection_regions(&lines);
-        let nodes = if regions.len() >= virtual_region_threshold {
-            vec![None; regions.len()]
-        } else {
-            prepare_projection_nodes(&lines, &regions)
-        };
-        Self {
-            revision,
-            source,
-            lines,
-            regions,
-            nodes,
-            reused_prefix_regions: 0,
-        }
-    }
-
-    pub fn from_snapshot_incremental_regions_only(
-        snapshot: DocumentSnapshot,
-        previous: &Self,
-    ) -> Self {
-        Self::from_snapshot_incremental_internal(snapshot, previous, false)
-    }
-
     /// 复用未变化的区域前缀，并从受影响区域的前一个边界重新扫描到文末。
     ///
     /// Markdown 块可能受后续闭合标记影响，因此不尝试复用后缀。该策略在保证
     /// 闭合语义正确的前提下，优化长文档后半段的连续编辑。
     pub fn from_snapshot_incremental(snapshot: DocumentSnapshot, previous: &Self) -> Self {
-        Self::from_snapshot_incremental_internal(snapshot, previous, true)
-    }
-
-    fn from_snapshot_incremental_internal(
-        snapshot: DocumentSnapshot,
-        previous: &Self,
-        prepare_nodes: bool,
-    ) -> Self {
         let revision = snapshot.revision();
         let source = snapshot.text();
         let lines = source
@@ -158,11 +116,7 @@ impl PreparedSplitProjection {
 
         if previous.regions.is_empty() {
             let regions = scan_projection_regions(&lines);
-            let nodes = if prepare_nodes {
-                prepare_projection_nodes(&lines, &regions)
-            } else {
-                vec![None; regions.len()]
-            };
+            let nodes = prepare_projection_nodes(&lines, &regions);
             return Self {
                 revision,
                 source,
@@ -188,11 +142,7 @@ impl PreparedSplitProjection {
             || rescan_line > lines.len()
         {
             let regions = scan_projection_regions(&lines);
-            let nodes = if prepare_nodes {
-                prepare_projection_nodes(&lines, &regions)
-            } else {
-                vec![None; regions.len()]
-            };
+            let nodes = prepare_projection_nodes(&lines, &regions);
             return Self {
                 revision,
                 source,
@@ -204,11 +154,7 @@ impl PreparedSplitProjection {
         }
 
         let mut regions = previous.regions[..rescan_region].to_vec();
-        let mut nodes = if prepare_nodes {
-            previous.nodes[..rescan_region].to_vec()
-        } else {
-            vec![None; rescan_region]
-        };
+        let mut nodes = previous.nodes[..rescan_region].to_vec();
         let mut rescanned =
             scanner::scan_projection_regions_from_offset(&lines[rescan_line..], rescan_line == 0);
         for region in &mut rescanned {
@@ -217,11 +163,7 @@ impl PreparedSplitProjection {
             region.bytes.start += rescan_byte;
             region.bytes.end += rescan_byte;
         }
-        let rescanned_nodes = if prepare_nodes {
-            prepare_projection_nodes(&lines, &rescanned)
-        } else {
-            vec![None; rescanned.len()]
-        };
+        let rescanned_nodes = prepare_projection_nodes(&lines, &rescanned);
         regions.extend(rescanned);
         nodes.extend(rescanned_nodes);
 

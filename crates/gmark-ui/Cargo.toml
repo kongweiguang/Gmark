@@ -39,7 +39,6 @@ anyhow.workspace = true
 gmark-config = { path = "../gmark-config" }
 gmark-export = { path = "../gmark-export", default-features = false }
 gmark-i18n = { path = "../gmark-i18n" }
-gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gpui = { workspace = true }
 gpui_kit.workspace = true

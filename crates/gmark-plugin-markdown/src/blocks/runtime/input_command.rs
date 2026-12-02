@@ -17,7 +17,7 @@ impl Block {
         if !self.defer_input_command_if_composing(command, cx) {
             return false;
         }
-        if !self.ime_interactions_managed && !matches!(window.finish_ime_composition(), Ok(true)) {
+        if !matches!(window.finish_ime_composition(), Ok(true)) {
             cx.emit(BlockEvent::ImeCompositionFinishFailed);
         }
         true

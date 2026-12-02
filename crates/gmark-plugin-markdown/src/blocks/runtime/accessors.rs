@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{Context, FocusHandle, Pixels, SharedString, Window};
+use gpui::{Context, FocusHandle, Pixels, SharedString};
 
 use super::*;
 use crate::markdown::footnote::FootnoteRegistry;
@@ -51,10 +51,6 @@ impl Block {
             self.editor_selection_range = None;
             self.editor_selection_supports_inline_commands = false;
         }
-    }
-
-    pub fn show_source_line_numbers(&self) -> bool {
-        self.show_source_line_numbers
     }
 
     pub fn take_quote_reparse_requested(&mut self) -> bool {
@@ -118,83 +114,14 @@ impl Block {
         self.edit_mode.uses_raw_text_editing()
     }
 
-    pub fn set_source_raw_mode(&mut self) {
-        self.clear_inline_projection();
-        self.edit_mode = EditMode::SourceRaw;
-        self.show_source_line_numbers = false;
-        self.compact_source_host = false;
-    }
-
-    pub fn set_compact_source_host(&mut self) {
-        self.set_source_raw_mode();
-        self.compact_source_host = true;
-    }
-
-    /// 原生输入桥只绑定当前挂载的 Source 行，快捷键继续由 Host 持有焦点。
-    pub fn set_source_host_input_focus_handle(
-        &mut self,
-        focus_handle: Option<FocusHandle>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.compact_source_host
-            || self.source_host_input_focus_handle.is_some() == focus_handle.is_some()
-        {
-            return;
-        }
-        self.source_host_input_focus_handle = focus_handle;
-        cx.notify();
-    }
-
-    /// Source 通过 Host 桥接原生输入，其它 Block 仍使用自身焦点，避免影响独立字段。
+    /// 返回当前块原生文本输入绑定的焦点句柄。
     pub fn text_input_focus_handle(&self) -> &FocusHandle {
-        self.source_host_input_focus_handle
-            .as_ref()
-            .unwrap_or(&self.focus_handle)
-    }
-
-    /// 校验 Source 原生输入回调的 Host 焦点；无桥接标记的普通 Block 沿用自身输入路由。
-    pub fn source_host_input_is_focused(&self, window: &Window) -> bool {
-        self.source_host_input_focus_handle
-            .as_ref()
-            .is_none_or(|focus_handle| focus_handle.is_focused(window))
-    }
-
-    pub fn set_host_text_size(&mut self, text_size: f32) {
-        self.host_text_size = Some(text_size.max(1.0));
-    }
-
-    pub fn host_text_size(&self) -> Option<f32> {
-        self.host_text_size
-    }
-
-    pub fn set_source_layout_identity(&mut self, identity: SourceLayoutIdentity) {
-        if self.source_layout_identity.as_ref() == Some(&identity) {
-            return;
-        }
-        self.source_layout_identity = Some(identity);
-        self.source_layout_cache_key = None;
-    }
-
-    pub fn compact_source_host(&self) -> bool {
-        self.compact_source_host
-    }
-
-    pub fn set_source_document_mode(&mut self) {
-        self.set_source_document_mode_with_language(Some("markdown"));
-    }
-
-    /// Source 的单实体承载完整原文，不参与 Live 资源和图片的语义推断。
-    pub fn set_source_document_mode_with_language(&mut self, language: Option<&'static str>) {
-        self.set_source_raw_mode();
-        self.record.mark_source_document();
-        self.show_source_line_numbers = true;
-        self.set_source_syntax_language(language);
+        &self.focus_handle
     }
 
     pub fn sync_edit_mode_from_kind(&mut self) {
         if self.table_cell_position.is_some() {
             self.edit_mode = EditMode::RenderedRich;
-            self.show_source_line_numbers = false;
             return;
         }
         if self.edit_mode != EditMode::SourceRaw {
@@ -202,7 +129,6 @@ impl Block {
                 self.clear_inline_projection();
             }
             self.edit_mode = EditMode::for_kind(&self.record.kind);
-            self.show_source_line_numbers = false;
         }
     }
 
@@ -242,10 +168,6 @@ impl Block {
         self.cached_display_text.clone()
     }
 
-    pub fn set_input_placeholder(&mut self, placeholder: impl Into<SharedString>) {
-        self.input_placeholder = Some(placeholder.into());
-    }
-
     /// 大文件活动行仍是普通 Block 输入面，但窗口级命令必须回到宿主文档处理，
     /// 否则聚焦行编辑后 Ctrl+F/Ctrl+G/保存/历史与翻页都会失去路由。
     pub fn set_host_action_handler(
@@ -259,20 +181,8 @@ impl Block {
         self.host_action_handler.is_some()
     }
 
-    pub fn set_host_submit_enabled(&mut self, enabled: bool) {
-        self.host_submit_enabled = enabled;
-    }
-
-    pub fn host_submit_enabled(&self) -> bool {
-        self.host_submit_enabled
-    }
-
     pub fn host_action_handler(&self) -> Option<HostActionHandler> {
         self.host_action_handler.clone()
-    }
-
-    pub fn input_placeholder(&self) -> Option<SharedString> {
-        self.input_placeholder.clone()
     }
 
     pub(crate) fn refresh_cached_display_text(&mut self) {

@@ -212,36 +212,6 @@ pub struct ThemeColors {
     pub find_match_bg: Hsla,
     /// Higher-emphasis background highlight for the active/focused find match.
     pub find_match_active_bg: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_backdrop: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_surface: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_border: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_title: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_body: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_muted: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_primary_button_bg: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_primary_button_hover: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_primary_button_text: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_secondary_button_bg: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_secondary_button_hover: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_secondary_button_text: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_danger_button_bg: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_danger_button_hover: Hsla,
-    /// Legacy dialog token retained only for backward-compatible JSON deserialization.
-    pub dialog_danger_button_text: Hsla,
     /// Background of the editor status bar.
     pub status_bar_background: Hsla,
     /// Primary text colour in the status bar.

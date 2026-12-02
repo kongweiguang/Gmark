@@ -188,20 +188,6 @@ impl TableData {
         true
     }
 
-    /// Duplicates one visual row immediately after itself.
-    pub fn duplicate_visual_row(&mut self, visual_index: usize) -> bool {
-        self.normalize_shape();
-        let row = if visual_index == 0 {
-            self.header.clone()
-        } else if let Some(row) = self.rows.get(visual_index - 1) {
-            row.clone()
-        } else {
-            return false;
-        };
-        self.rows.insert(visual_index, row);
-        true
-    }
-
     pub fn insert_empty_column(&mut self, column: usize, alignment: TableColumnAlignment) -> bool {
         self.normalize_shape();
         if column > self.column_count() {
@@ -216,89 +202,11 @@ impl TableData {
         true
     }
 
-    /// Duplicates one column immediately to its right, including alignment.
-    pub fn duplicate_column(&mut self, column: usize) -> bool {
-        self.normalize_shape();
-        if column >= self.column_count() {
-            return false;
-        }
-        self.header.insert(column + 1, self.header[column].clone());
-        self.alignments.insert(column + 1, self.alignments[column]);
-        for row in &mut self.rows {
-            row.insert(column + 1, row[column].clone());
-        }
-        true
-    }
-
-    /// Clears a rectangular visual-cell selection without changing table shape.
-    pub fn clear_cell_rectangle(
-        &mut self,
-        rows: std::ops::RangeInclusive<usize>,
-        columns: std::ops::RangeInclusive<usize>,
-    ) -> bool {
-        self.normalize_shape();
-        let (row_start, row_end) = (*rows.start(), *rows.end());
-        let (column_start, column_end) = (*columns.start(), *columns.end());
-        if row_start > row_end
-            || column_start > column_end
-            || row_end > self.rows.len()
-            || column_end >= self.column_count()
-        {
-            return false;
-        }
-        let mut changed = false;
-        for visual_row in row_start..=row_end {
-            let row = if visual_row == 0 {
-                &mut self.header
-            } else {
-                &mut self.rows[visual_row - 1]
-            };
-            for cell in &mut row[column_start..=column_end] {
-                changed |= !cell.visible_text().is_empty();
-                *cell = InlineTextTree::plain(String::new());
-            }
-        }
-        changed
-    }
-
     /// Sets the alignment of one column if it exists.
     pub fn set_column_alignment(&mut self, column: usize, alignment: TableColumnAlignment) {
         self.normalize_shape();
         if let Some(slot) = self.alignments.get_mut(column) {
             *slot = alignment;
-        }
-    }
-
-    /// Swaps two rows addressed by their visual index, where row `0` is the
-    /// header and rows `1..=rows.len()` are the body rows. Swapping the header
-    /// with the first body row exchanges header and body content, mirroring how
-    /// the row handles treat the header as just another movable row.
-    pub fn swap_visual_rows(&mut self, row_a: usize, row_b: usize) {
-        self.normalize_shape();
-        let total = self.rows.len() + 1;
-        if row_a >= total || row_b >= total || row_a == row_b {
-            return;
-        }
-        match (row_a, row_b) {
-            (0, other) | (other, 0) => {
-                std::mem::swap(&mut self.header, &mut self.rows[other - 1]);
-            }
-            (a, b) => self.rows.swap(a - 1, b - 1),
-        }
-    }
-
-    /// Swaps two columns across header, body, and alignment vectors.
-    pub fn swap_columns(&mut self, col_a: usize, col_b: usize) {
-        self.normalize_shape();
-        let columns = self.column_count();
-        if col_a >= columns || col_b >= columns || col_a == col_b {
-            return;
-        }
-
-        self.header.swap(col_a, col_b);
-        self.alignments.swap(col_a, col_b);
-        for row in &mut self.rows {
-            row.swap(col_a, col_b);
         }
     }
 

@@ -18,7 +18,7 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{
     RecoveredResidentDocument, ResidentFileFingerprint, ResidentRecoveryJournal,
-    ResidentRecoveryReadStatus, fingerprint_resident_file, load_resident_recovery_journals,
+    ResidentRecoveryReadStatus, load_resident_recovery_journals,
     replay_resident_recovery_journal_with_metadata,
 };
 use serde::{Deserialize, Serialize};
@@ -324,18 +324,6 @@ pub fn replay_journal(path: &Path) -> anyhow::Result<RecoveredDocument> {
         journal.anchor_affinity,
         journal.head_affinity,
     ))
-}
-
-/// Keep the editor's save baseline stable when a successful-save event replaces
-/// the user's path spelling with the canonical path returned by the file writer.
-pub fn fingerprint_file(path: &Path) -> anyhow::Result<FileFingerprint> {
-    let mut fingerprint: FileFingerprint = fingerprint_resident_file(path)?.into();
-    fingerprint.path = path
-        .canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .into_owned();
-    Ok(fingerprint)
 }
 
 /// Builds a [`FileFingerprint`] from on-disk metadata paired with already-read bytes.

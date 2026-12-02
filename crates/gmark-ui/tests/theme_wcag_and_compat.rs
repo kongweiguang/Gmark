@@ -283,20 +283,25 @@ fn legacy_serialized_theme_derives_workbench_and_new_tokens_without_required_fie
         colors.remove(field);
     }
 
+    let legacy_accent = gpui::Hsla::from(gpui::rgba(0x0a84ffff));
+    let legacy_backdrop = gpui::Hsla::from(gpui::rgba(0x000000b8));
+    colors.insert(
+        "dialog_primary_button_bg".into(),
+        serde_json::to_value(legacy_accent).expect("hsla should serialize"),
+    );
+    colors.insert(
+        "dialog_backdrop".into(),
+        serde_json::to_value(legacy_backdrop).expect("hsla should serialize"),
+    );
+
     let restored: Theme = serde_json::from_value(value)
         .expect("legacy theme without newer tokens should deserialize");
     assert_eq!(
         restored.colors.workbench.editor_surface,
         restored.colors.editor_background
     );
-    assert_eq!(
-        restored.colors.workbench.accent,
-        restored.colors.dialog_primary_button_bg
-    );
-    assert_eq!(
-        restored.colors.workbench.overlay_scrim,
-        restored.colors.dialog_backdrop
-    );
+    assert_eq!(restored.colors.workbench.accent, legacy_accent);
+    assert_eq!(restored.colors.workbench.overlay_scrim, legacy_backdrop);
     assert_eq!(restored.colors.inline_code_bg, restored.colors.code_bg);
     assert_eq!(restored.colors.inline_code_text, restored.colors.code_text);
     assert_ne!(

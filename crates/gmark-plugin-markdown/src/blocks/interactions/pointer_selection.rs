@@ -267,7 +267,7 @@ impl Block {
         };
 
         self.begin_text_pointer_selection_at_clean_offset(event, clean_offset, window, cx);
-        if !was_focused && !self.ime_pointer_selection_pending() {
+        if !was_focused {
             cx.emit(BlockEvent::RequestFocus);
         }
     }
@@ -311,13 +311,9 @@ impl Block {
     pub fn on_read_only_mouse_up(
         &mut self,
         event: &MouseUpEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ime_pointer_selection_pending() {
-            self.request_ime_interaction(BlockImeInteraction::PointerSelectionEnd, window, cx);
-            return;
-        }
         let was_selecting = self.is_selecting;
         self.is_selecting = false;
         self.pointer_selection = None;
@@ -372,15 +368,11 @@ impl Block {
     pub fn on_mouse_up(
         &mut self,
         event: &MouseUpEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.finish_image_resize(cx) {
             cx.stop_propagation();
-            return;
-        }
-        if self.ime_pointer_selection_pending() {
-            self.request_ime_interaction(BlockImeInteraction::PointerSelectionEnd, window, cx);
             return;
         }
         self.is_selecting = false;
@@ -447,7 +439,7 @@ impl Block {
     pub fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.image_resize_session.is_some() {
@@ -457,20 +449,6 @@ impl Block {
                 self.finish_image_resize(cx);
             }
             cx.stop_propagation();
-            return;
-        }
-        if self.ime_pointer_selection_pending() {
-            if event.dragging() {
-                let offset = self.index_for_mouse_position(event.position);
-                let clean_offset = self.pointer_clean_offset(offset);
-                self.request_ime_interaction(
-                    BlockImeInteraction::PointerSelectionMove { clean_offset },
-                    window,
-                    cx,
-                );
-            } else {
-                self.request_ime_interaction(BlockImeInteraction::PointerSelectionEnd, window, cx);
-            }
             return;
         }
         if self.is_selecting {

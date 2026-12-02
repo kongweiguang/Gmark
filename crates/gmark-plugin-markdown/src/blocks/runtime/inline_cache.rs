@@ -14,34 +14,6 @@ impl Block {
         self.current_cache().spans()
     }
 
-    #[cfg(test)]
-    pub fn inline_style_at(&self, offset: usize) -> InlineStyle {
-        self.current_cache().style_at(offset)
-    }
-
-    #[cfg(test)]
-    pub fn inline_html_style_at(
-        &self,
-        offset: usize,
-    ) -> Option<crate::markdown::html::HtmlInlineStyle> {
-        self.current_cache().html_style_at(offset)
-    }
-
-    #[cfg(test)]
-    pub fn inline_link_at(&self, offset: usize) -> Option<&str> {
-        self.current_cache().link_at(offset)
-    }
-
-    #[cfg(test)]
-    pub fn inline_link_hit_at(&self, offset: usize) -> Option<&InlineLinkHit> {
-        self.current_cache().link_hit_at(offset)
-    }
-
-    #[cfg(test)]
-    pub fn inline_footnote_hit_at(&self, offset: usize) -> Option<&InlineFootnoteHit> {
-        self.current_cache().footnote_hit_at(offset)
-    }
-
     pub fn has_mixed_inline_visuals(&self) -> bool {
         self.record.title.has_mixed_inline_visuals()
     }
@@ -65,25 +37,6 @@ impl Block {
                 .and_then(|binding| binding.first_reference.as_ref())
                 .is_some()
         })
-    }
-
-    pub fn current_range_for_footnote_occurrence(
-        &self,
-        occurrence_index: usize,
-    ) -> Option<Range<usize>> {
-        let mut clean_offset = 0usize;
-        for fragment in &self.record.title.fragments {
-            let len = fragment.text.len();
-            if fragment
-                .footnote
-                .as_ref()
-                .is_some_and(|footnote| footnote.occurrence_index == occurrence_index)
-            {
-                return Some(self.clean_to_current_range(clean_offset..clean_offset + len));
-            }
-            clean_offset += len;
-        }
-        None
     }
 
     pub fn is_empty(&self) -> bool {

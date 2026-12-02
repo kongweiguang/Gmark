@@ -14,8 +14,6 @@ mod builtin_plugins;
 mod composition;
 mod net;
 mod platform;
-#[cfg(test)]
-mod spellcheck;
 mod ui;
 
 pub(crate) use adapters::{document_io, recovery};

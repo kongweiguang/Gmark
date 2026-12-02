@@ -120,14 +120,8 @@ impl DocumentTree {
         None
     }
 
-    /// Source 和 Split 左侧直接读取原始正文，无需为整篇文档构造富文本 Markdown 序列化缓存。
+    /// 重建根块级 Markdown 序列化缓存，供定位与状态指标查询复用。
     pub fn rebuild_root_markdown_cache(&mut self, cx: &App) {
-        if let [root] = self.roots.as_slice()
-            && root.read(cx).show_source_line_numbers()
-        {
-            self.root_markdown_cache.clear();
-            return;
-        }
         self.root_markdown_cache = self
             .roots
             .iter()
@@ -146,65 +140,6 @@ impl DocumentTree {
             is_empty_paragraph,
             is_list_item: block.kind().is_list_item(),
         }
-    }
-
-    pub(crate) fn markdown_text_from_root_cache(&self) -> String {
-        let estimated_bytes = self
-            .root_markdown_cache
-            .iter()
-            .flat_map(|root| root.lines.iter())
-            .map(|line| line.len() + 1)
-            .sum();
-        let mut markdown = String::with_capacity(estimated_bytes);
-        let mut line_count = 0usize;
-        let mut pending_empty_roots = 0usize;
-        let mut wrote_non_empty_root = false;
-        let mut previous_was_list_item = false;
-
-        let push_line = |markdown: &mut String, line_count: &mut usize, line: &str| {
-            if *line_count > 0 {
-                markdown.push('\n');
-            }
-            markdown.push_str(line);
-            *line_count += 1;
-        };
-
-        for root in &self.root_markdown_cache {
-            if root.is_empty_paragraph {
-                pending_empty_roots += 1;
-                continue;
-            }
-            let separator_count = if wrote_non_empty_root {
-                if previous_was_list_item && root.is_list_item {
-                    pending_empty_roots
-                } else {
-                    pending_empty_roots + 1
-                }
-            } else {
-                pending_empty_roots
-            };
-            for _ in 0..separator_count {
-                push_line(&mut markdown, &mut line_count, "");
-            }
-            for line in &root.lines {
-                push_line(&mut markdown, &mut line_count, line);
-            }
-            wrote_non_empty_root = true;
-            pending_empty_roots = 0;
-            previous_was_list_item = root.is_list_item;
-        }
-
-        let trailing_empty_lines = if wrote_non_empty_root && pending_empty_roots > 0 {
-            pending_empty_roots + 1
-        } else if !wrote_non_empty_root && pending_empty_roots > 1 {
-            pending_empty_roots
-        } else {
-            0
-        };
-        for _ in 0..trailing_empty_lines {
-            push_line(&mut markdown, &mut line_count, "");
-        }
-        markdown
     }
 
     pub fn take_children(block: &Entity<Block>, cx: &mut App) -> Vec<Entity<Block>> {
@@ -439,9 +374,7 @@ impl DocumentTree {
                 block.list_group_separator_candidate = list_group_separator_candidate;
             });
 
-            let last_descendant_id = if children.is_empty() {
-                entity_id
-            } else {
+            if !children.is_empty() {
                 Self::sync_block_list(
                     &children,
                     SyncBlockListContext {
@@ -459,22 +392,8 @@ impl DocumentTree {
                     cx,
                     snapshot,
                 );
-                children
-                    .last()
-                    .map(|last| {
-                        let last_id = last.entity_id();
-                        snapshot
-                            .last_visible_descendant_by_entity
-                            .get(&last_id)
-                            .copied()
-                            .unwrap_or(last_id)
-                    })
-                    .unwrap_or(entity_id)
-            };
+            }
 
-            snapshot
-                .last_visible_descendant_by_entity
-                .insert(entity_id, last_descendant_id);
             previous_was_list_item = kind.is_list_item();
         }
     }
