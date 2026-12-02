@@ -84,6 +84,8 @@ impl EditorSettings {
                     preferences.editor_line_height_percent,
                 );
                 theme_manager.set_editor_content_width(preferences.editor_content_width);
+                theme_manager
+                    .set_editor_content_width_unlimited(preferences.editor_content_width_unlimited);
             });
             sync_current_gpui_kit_theme(cx);
         }
@@ -211,6 +213,7 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
                 preferences.editor_line_height_percent,
             );
             manager.set_editor_content_width(preferences.editor_content_width);
+            manager.set_editor_content_width_unlimited(preferences.editor_content_width_unlimited);
         });
     }
     if (theme_needs_update || visual_changed) && cx.try_global::<ThemeManager>().is_some() {

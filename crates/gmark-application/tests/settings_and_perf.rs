@@ -41,17 +41,25 @@ fn snapshot(
 
 #[test]
 fn settings_normalizers_clamp_step_and_strip_control_chars() {
+    assert_eq!(MIN_EDITOR_FONT_SIZE, 10);
+    assert_eq!(MAX_EDITOR_FONT_SIZE, 40);
+    assert_eq!(MIN_EDITOR_LINE_HEIGHT_PERCENT, 100);
+    assert_eq!(MAX_EDITOR_LINE_HEIGHT_PERCENT, 300);
+    assert_eq!(MIN_EDITOR_CONTENT_WIDTH, 480);
+    assert_eq!(MAX_EDITOR_CONTENT_WIDTH, 2400);
+
     assert_eq!(normalize_editor_font_size(4), MIN_EDITOR_FONT_SIZE);
     assert_eq!(normalize_editor_font_size(99), MAX_EDITOR_FONT_SIZE);
-    assert_eq!(normalize_editor_font_size(18), 18);
+    assert_eq!(normalize_editor_font_size(32), 32);
 
     assert_eq!(
         normalize_editor_line_height_percent(80),
         MIN_EDITOR_LINE_HEIGHT_PERCENT
     );
     assert_eq!(normalize_editor_line_height_percent(153), 155);
+    assert_eq!(normalize_editor_line_height_percent(260), 260);
     assert_eq!(
-        normalize_editor_line_height_percent(260),
+        normalize_editor_line_height_percent(360),
         MAX_EDITOR_LINE_HEIGHT_PERCENT
     );
 
@@ -60,6 +68,7 @@ fn settings_normalizers_clamp_step_and_strip_control_chars() {
         MIN_EDITOR_CONTENT_WIDTH
     );
     assert_eq!(normalize_editor_content_width(905), 920);
+    assert_eq!(normalize_editor_content_width(2000), 2000);
     assert_eq!(
         normalize_editor_content_width(4000),
         MAX_EDITOR_CONTENT_WIDTH

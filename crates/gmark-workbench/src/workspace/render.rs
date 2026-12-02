@@ -206,13 +206,14 @@ impl WorkspaceSidebarView {
         let strings = current_i18n(cx);
         let rows = self.visible_rows(cx);
 
+        let shell_text_size = t.dialog_body_size.clamp(12.0, 14.0);
         let tree_content: AnyElement = match &self.scan_state {
             WorkspaceScanState::Failed { error, .. } => render_status_message(
                 "wb-workspace-scan-error",
                 WARNING_ICON,
                 error,
                 wb.danger,
-                t.text_size,
+                shell_text_size,
             ),
             WorkspaceScanState::Scanning { .. } if self.file_tree.is_none() => {
                 render_status_message(
@@ -220,7 +221,7 @@ impl WorkspaceSidebarView {
                     REFRESH_ICON,
                     &strings.workspace_scanning_files,
                     wb.text_secondary,
-                    t.text_size,
+                    shell_text_size,
                 )
             }
             _ if self.root.is_none() => render_empty_workspace_state(theme, cx),
@@ -229,7 +230,7 @@ impl WorkspaceSidebarView {
                 FILES_TAB_ICON,
                 &strings.workspace_empty_files,
                 wb.text_tertiary,
-                t.text_size,
+                shell_text_size,
             ),
             _ => {
                 let mut list = div().w_full().flex().flex_col().gap(px(1.0));
@@ -261,7 +262,7 @@ impl WorkspaceSidebarView {
                             WARNING_ICON,
                             error,
                             wb.danger,
-                            t.text_size * 0.85,
+                            (shell_text_size - 1.0).clamp(12.0, 13.0),
                         )),
                 )
             })
@@ -391,7 +392,7 @@ impl WorkspaceSidebarView {
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .truncate()
-                    .text_size(px(t.text_size * 0.88))
+                    .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
                     .text_color(if is_selected || is_focused_doc {
                         wb.text_primary
                     } else {

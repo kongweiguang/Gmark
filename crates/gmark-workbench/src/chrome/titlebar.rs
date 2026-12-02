@@ -91,6 +91,7 @@ pub struct TitleBarCallbacks {
     pub on_check_updates: Option<TitleBarCallback>,
     pub on_open_settings: Option<TitleBarCallback>,
     pub has_pending_update: bool,
+    pub update_tooltip: Option<SharedString>,
 }
 
 /// 标题栏解析后的表面材质与语义色彩。
@@ -247,7 +248,7 @@ pub fn render_titlebar(
     Some(root.into_any_element())
 }
 
-/// 渲染标题栏右侧紧邻窗口三键左侧的「检查更新」与「设置」紧凑图标按钮（不参与窗口拖拽命中）。
+/// 渲染标题栏右侧紧邻窗口三键左侧的按需「更新」与常驻「设置」紧凑图标按钮（不参与窗口拖拽命中）。
 fn render_right_utility_actions(
     callbacks: &TitleBarCallbacks,
     style: TitleBarSurfaceStyle,
@@ -256,33 +257,13 @@ fn render_right_utility_actions(
 ) -> AnyElement {
     let strings = current_i18n(cx);
     let zh = is_chinese_strings(&strings);
-    let update_tip: SharedString = if zh { "检查更新" } else { "Check for Updates" }.into();
     let shortcut = if cfg!(target_os = "macos") { "Cmd+," } else { "Ctrl+," };
-    let settings_tip: SharedString = if zh {
-        format!("设置 ({shortcut})")
-    } else {
-        format!("Settings ({shortcut})")
-    }
-    .into();
-    let on_updates = callbacks.on_check_updates.clone();
-    let on_settings = callbacks.on_open_settings.clone();
-
-    let update_btn = titlebar_action_button(
-        "wb-titlebar-updates",
-        TITLEBAR_UPDATE_ICON,
-        update_tip,
-        callbacks.has_pending_update,
-        on_updates,
-        style,
-    );
-    let settings_btn = titlebar_action_button(
-        "wb-titlebar-settings",
-        TITLEBAR_SETTINGS_ICON,
-        settings_tip,
-        false,
-        on_settings,
-        style,
-    );
+    let settings_tip: SharedString = if zh { format!("设置 ({shortcut})") } else { format!("Settings ({shortcut})") }.into();
+    let update_btn = callbacks.has_pending_update.then(|| {
+        let tip = callbacks.update_tooltip.clone().unwrap_or_else(|| strings.update_available_title.clone().into());
+        titlebar_action_button("wb-titlebar-updates", TITLEBAR_UPDATE_ICON, tip, true, callbacks.on_check_updates.clone(), style)
+    });
+    let settings_btn = titlebar_action_button("wb-titlebar-settings", TITLEBAR_SETTINGS_ICON, settings_tip, false, callbacks.on_open_settings.clone(), style);
 
     div()
         .id("wb-titlebar-actions")
@@ -294,7 +275,7 @@ fn render_right_utility_actions(
         .items_center()
         .gap(px(2.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(update_btn)
+        .when_some(update_btn, |this, btn| this.child(btn))
         .child(settings_btn)
         .when(show_trailing_divider, |this| {
             this.child(div().w(px(1.0)).h(px(14.0)).mx(px(4.0)).bg(style.material.border))

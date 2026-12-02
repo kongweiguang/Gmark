@@ -184,6 +184,23 @@ impl UpdatePanelView {
         self.secondary_focus_handle.clone()
     }
 
+    /// 聚焦当前可见的更新浮层主操作按钮（无主按钮时回退至次操作按钮）。
+    pub fn focus_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.state.is_visible() {
+            return false;
+        }
+        let (has_secondary, has_primary) = self.state.button_slots();
+        if has_primary {
+            window.focus(&self.primary_focus_handle, cx);
+            true
+        } else if has_secondary {
+            window.focus(&self.secondary_focus_handle, cx);
+            true
+        } else {
+            false
+        }
+    }
+
     /// 在当前可见的主次按钮槽位之间按 Tab / Shift+Tab 切换焦点。
     pub fn cycle_focus(&self, backwards: bool, window: &mut Window, cx: &mut App) -> bool {
         if !self.state.is_visible() {
@@ -428,8 +445,8 @@ impl Render for UpdatePanelView {
                     .max_h(px(200.0))
                     .overflow_y_scroll()
                     .whitespace_normal()
-                    .text_size(px(t.dialog_body_size))
-                    .line_height(rems(t.text_line_height))
+                    .text_size(px(t.dialog_body_size.clamp(12.0, 15.0)))
+                    .line_height(relative(1.45))
                     .text_color(style.text_secondary)
                     .children(
                         presentation

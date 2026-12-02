@@ -17,7 +17,7 @@ use gmark_workbench::{ExternalFolderDropHandler, GlobalLoadingPolicy, NoticeLeve
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
 use crate::i18n::I18nManager;
-use crate::net::update_v2::{CheckOrigin, SystemTrust};
+use crate::net::update_v2::SystemTrust;
 use crate::updater::{UpdateCoordinator, UpdateState};
 
 static LIVE_LOADING_POLICY: OnceLock<RwLock<Option<LoadingPolicy>>> = OnceLock::new();
@@ -289,11 +289,8 @@ pub(super) fn build_titlebar_callbacks(
                 let _ = wb.update(cx, |wb, cx| wb.request_close_window(window, cx));
             }
         })),
-        on_check_updates: Some(Rc::new(move |_window, cx| {
-            if cx.try_global::<UpdateCoordinator>().is_some() {
-                UpdateCoordinator::check(CheckOrigin::Manual, cx);
-                sync_update_panel(&update_panel, cx);
-            }
+        on_check_updates: Some(Rc::new(move |window, cx| {
+            activate_titlebar_update_button(&update_panel, window, cx);
         })),
         on_open_settings: Some(Rc::new(move |window, cx| {
             let wb = settings_wb.clone();
@@ -308,7 +305,34 @@ pub(super) fn build_titlebar_callbacks(
             });
         })),
         has_pending_update: false,
+        update_tooltip: None,
     }
+}
+
+/// 响应顶栏更新图标点击：仅打开/聚焦现有更新面板（仅在可重试失败态触发 retry），绝不以 `check(Manual)` 覆盖已有 Available/Ready 状态。
+pub(super) fn activate_titlebar_update_button(
+    update_panel: &Entity<UpdatePanelView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if cx.try_global::<UpdateCoordinator>().is_some() {
+        let current = UpdateCoordinator::state(cx);
+        if matches!(current, UpdateState::Failed { retryable: true, .. }) {
+            UpdateCoordinator::retry(cx);
+        }
+        sync_update_panel(update_panel, cx);
+    } else if matches!(
+        update_panel.read(cx).state(),
+        UpdatePanelState::Failed {
+            retryable: true,
+            ..
+        }
+    ) {
+        update_panel.update(cx, |view, cx| {
+            view.trigger_action(UpdatePanelAction::Retry, window, cx);
+        });
+    }
+    let _ = update_panel.update(cx, |view, cx| view.focus_panel(window, cx));
 }
 
 /// 构造 SVG 共享租约获取回调，使 `MediaPluginFactory::create_item` 动态读取最新 `LoadingPolicy`。

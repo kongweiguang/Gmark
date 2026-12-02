@@ -258,8 +258,10 @@ pub use markdown_style::{
 
 #[path = "parts/pack_colors.rs"]
 mod pack_colors;
+#[path = "parts/pack_families.rs"]
+mod pack_families;
 pub mod pack;
-pub use pack::{ThemePack, ThemePackAppearance, ThemePackRegistry, ThemeSummary};
+pub use pack::{ThemeFamily, ThemePack, ThemePackAppearance, ThemePackRegistry, ThemeSummary};
 pub use pack_colors::ThemePackColors;
 
 #[path = "parts/model.rs"]

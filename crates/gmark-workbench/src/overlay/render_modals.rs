@@ -27,7 +27,7 @@ pub(super) fn render_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let dismiss = callbacks.on_dismiss_modal.take();
 
     match modal {
@@ -120,7 +120,7 @@ fn render_unsaved_changes_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let mut footer = DialogFooter::new();
     if let Some(on_cancel) = dismiss {
         footer = footer.child(
@@ -169,7 +169,7 @@ fn render_external_conflict_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let mut footer = DialogFooter::new();
     if let Some(on_cancel) = dismiss {
         footer = footer.child(
@@ -237,7 +237,7 @@ fn render_encoding_conversion_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let encoding_label = format_text_encoding_label(&data.encoding);
     let message = strings
         .encoding_conversion_message_template
@@ -301,7 +301,7 @@ fn render_drop_replace_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let message = strings
         .shell
         .drop_replace_confirm_template
@@ -355,7 +355,7 @@ fn render_export_progress_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let progress_text = match data.progress {
         Some(pct) => strings
             .shell
@@ -429,7 +429,7 @@ fn render_simple_close_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let mut footer = DialogFooter::new();
     if let Some(on_close) = dismiss {
         footer = footer.child(

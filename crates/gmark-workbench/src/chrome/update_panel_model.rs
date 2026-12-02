@@ -99,6 +99,92 @@ impl UpdatePanelState {
         )
     }
 
+    /// 返回顶栏右侧是否应按需渲染更新快捷图标。
+    ///
+    /// 仅在存在可用更新、下载/校验/安装阶段或可重试/可手动下载的失败态时显示；
+    /// 空闲、后台检查中、已是最新或不可操作的错误态一律隐藏，避免顶栏常驻噪点。
+    #[must_use]
+    pub const fn shows_titlebar_button(&self) -> bool {
+        matches!(
+            self,
+            Self::Available { .. }
+                | Self::Downloading { .. }
+                | Self::Paused { .. }
+                | Self::Verifying { .. }
+                | Self::Ready { .. }
+                | Self::StagingInstall { .. }
+                | Self::Failed {
+                    retryable: true,
+                    ..
+                }
+                | Self::Failed {
+                    has_manual_download: true,
+                    ..
+                }
+        )
+    }
+
+    /// 返回顶栏更新按钮的语义化悬停提示文案；隐藏态返回 `None`。
+    #[must_use]
+    pub fn titlebar_tooltip(&self, strings: &I18nStrings) -> Option<SharedString> {
+        let sh = &strings.shell;
+        match self {
+            Self::Available { version, .. } => {
+                Some(format!("{} (v{version})", strings.update_available_title).into())
+            }
+            Self::Downloading {
+                version,
+                downloaded_bytes,
+                total_bytes,
+                ..
+            } => {
+                let pct = (compute_fraction(*downloaded_bytes, *total_bytes) * 100.0).round();
+                Some(
+                    format!(
+                        "{} ({pct:.0}%)",
+                        sh.update_panel_downloading_template
+                            .replace("{version}", version.as_ref())
+                    )
+                    .into(),
+                )
+            }
+            Self::Paused { version, .. } => Some(
+                sh.update_panel_paused_template
+                    .replace("{version}", version.as_ref())
+                    .into(),
+            ),
+            Self::Verifying { version } => Some(
+                sh.update_panel_verifying_template
+                    .replace("{version}", version.as_ref())
+                    .into(),
+            ),
+            Self::Ready { version, .. } => Some(
+                sh.update_panel_ready_template
+                    .replace("{version}", version.as_ref())
+                    .into(),
+            ),
+            Self::StagingInstall { version } => Some(
+                sh.update_panel_staging_template
+                    .replace("{version}", version.as_ref())
+                    .into(),
+            ),
+            Self::Failed {
+                retryable: true, ..
+            }
+            | Self::Failed {
+                has_manual_download: true,
+                ..
+            } => Some(sh.update_panel_failed_title.clone().into()),
+            Self::Hidden
+            | Self::Restoring
+            | Self::Checking
+            | Self::UpToDate { .. }
+            | Self::Succeeded { .. }
+            | Self::UnconfiguredDevBuild
+            | Self::Failed { .. } => None,
+        }
+    }
+
     /// 返回当前状态的按钮槽位可用性 `(has_secondary, has_primary)`。
     #[must_use]
     pub const fn button_slots(&self) -> (bool, bool) {

@@ -83,9 +83,10 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         auto_pair_markdown: false,
         code_folding: false,
         format_on_save: true,
-        editor_font_size: 18,
-        editor_line_height_percent: 165,
-        editor_content_width: 1240,
+        editor_font_size: 28,
+        editor_line_height_percent: 225,
+        editor_content_width: 1840,
+        editor_content_width_unlimited: true,
         editor_font_family: "Iosevka".into(),
         show_tab_bar_actions: true,
         recent_editing_commands: vec!["table.insert".into()],
@@ -111,6 +112,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     save_app_preferences_with_dirs(&preferences, &dirs)?;
     assert_eq!(read_app_preferences_with_dirs(&dirs)?, preferences);
     let toml = fs::read_to_string(dirs.app_config_file())?;
+    assert!(toml.contains("content_width_unlimited = true"));
     assert!(toml.contains("resource_insert_behavior = \"copy_to_named_assets_folder\""));
     assert!(toml.contains("image_paste_behavior = \"copy_to_named_assets_folder\""));
     assert!(toml.contains("[keybindings]"));
@@ -287,9 +289,10 @@ max_resident_mib = 0
         preferences.image_paste_behavior,
         ResourceInsertBehavior::CopyToAssetsFolder
     );
-    assert_eq!(preferences.editor_font_size, 24);
+    assert_eq!(preferences.editor_font_size, 40);
     assert_eq!(preferences.editor_line_height_percent, 120);
     assert_eq!(preferences.editor_content_width, 1600);
+    assert!(!preferences.editor_content_width_unlimited);
     assert_eq!(preferences.editor_font_family, "IosevkaTerm");
     assert_eq!(preferences.recent_editing_commands.len(), 5);
     assert!(preferences.document_loading.has_invalid_override());

@@ -11,7 +11,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gmark_application::DocumentPluginRegistry;
-use gmark_config::AppPreferences;
+use gmark_config::{
+    AppPreferences, normalize_editor_content_width, normalize_editor_font_size,
+    normalize_editor_line_height_percent,
+};
 use gmark_plugin_sdk::PaneItemEventSink;
 use gmark_ui::{
     i18n::I18nManager,
@@ -149,14 +152,17 @@ pub fn theme_manager_needs_update(
     preferences: &AppPreferences,
     platform_appearance: WindowAppearance,
 ) -> bool {
-    let target_font_size = f32::from(preferences.editor_font_size.clamp(12, 24));
+    let target_font_size = f32::from(normalize_editor_font_size(preferences.editor_font_size));
     let target_line_height =
-        f32::from(preferences.editor_line_height_percent.clamp(120, 200)) / 100.0;
-    let target_content_width = f32::from(preferences.editor_content_width.clamp(680, 1600));
+        f32::from(normalize_editor_line_height_percent(preferences.editor_line_height_percent))
+            / 100.0;
+    let target_content_width =
+        f32::from(normalize_editor_content_width(preferences.editor_content_width));
     let current = manager.current();
     if (current.typography.text_size - target_font_size).abs() > f32::EPSILON
         || (current.typography.text_line_height - target_line_height).abs() > 1e-4
         || (current.dimensions.centered_max_width - target_content_width).abs() > f32::EPSILON
+        || current.dimensions.content_width_unlimited != preferences.editor_content_width_unlimited
     {
         return true;
     }
@@ -165,9 +171,20 @@ pub fn theme_manager_needs_update(
     }
     match preferences.custom_theme_id.as_deref().map(str::trim) {
         Some(custom_id) if !custom_id.is_empty() => {
+            let expected_concrete = manager.preview_resolved_theme_id(
+                custom_id,
+                preferences.theme_appearance,
+                platform_appearance,
+            );
+            let matches_concrete = expected_concrete
+                .as_deref()
+                .is_some_and(|expected| manager.current_theme_id() == expected);
             let matches_custom = manager.custom_theme_id() == Some(custom_id)
-                || manager.current_theme_id() == custom_id;
-            !(matches_custom && manager.selected_appearance() == preferences.theme_appearance)
+                || manager.current_theme_id() == custom_id
+                || matches_concrete;
+            !(matches_custom
+                && matches_concrete
+                && manager.selected_appearance() == preferences.theme_appearance)
         }
         _ => {
             let expected_id = resolved_theme_id(
@@ -227,6 +244,7 @@ pub fn default_apply_preferences(preferences: &AppPreferences, cx: &mut App) {
                 preferences.editor_line_height_percent,
             );
             manager.set_editor_content_width(preferences.editor_content_width);
+            manager.set_editor_content_width_unlimited(preferences.editor_content_width_unlimited);
         });
     }
     if (theme_needs_update || visual_changed) && cx.try_global::<ThemeManager>().is_some() {

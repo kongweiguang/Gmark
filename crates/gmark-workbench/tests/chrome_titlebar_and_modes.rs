@@ -26,7 +26,10 @@ use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{
     Workbench,
-    chrome::{StandardChromeSlot, TitleBarConfig, open_view_mode_picker},
+    chrome::{
+        StandardChromeSlot, TitleBarConfig, UpdatePanelState, UpdatePanelView,
+        open_view_mode_picker,
+    },
 };
 use gpui::{
     AnyView, App, AppContext as _, EmptyView, Entity, FocusHandle, Focusable as _, Modifiers,
@@ -443,4 +446,53 @@ fn canonical_four_mode_picker_skips_disabled_options_on_keyboard_and_blocks_disa
         img_cmds.lock().expect("lock").as_slice(),
         &[DocumentCommand::SetViewMode("preview".to_owned())]
     );
+}
+
+#[gpui::test]
+fn titlebar_update_button_is_on_demand_and_click_preserves_ready_state(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    cx.update(|cx| I18nManager::init_with_language_id(cx, "zh-CN"));
+
+    // 1. 纯模型真值：无更新/信息态隐藏，可用/进行中/就绪/可操作失败态显示。
+    for hidden in [
+        UpdatePanelState::Hidden, UpdatePanelState::Restoring, UpdatePanelState::Checking,
+        UpdatePanelState::UpToDate { current_version: "1.0".into(), latest_version: "1.0".into() },
+        UpdatePanelState::Succeeded { version: "1.1".into(), message: "ok".into() },
+        UpdatePanelState::UnconfiguredDevBuild,
+        UpdatePanelState::Failed { message: "err".into(), retryable: false, has_manual_download: false },
+    ] { assert!(!hidden.shows_titlebar_button(), "expected hidden for {hidden:?}"); }
+    for visible in [
+        UpdatePanelState::Available { version: "1.2".into(), notes: "".into(), can_self_install: true, unsigned: false },
+        UpdatePanelState::Downloading { version: "1.2".into(), downloaded_bytes: 50, total_bytes: 100, bytes_per_second: 10 },
+        UpdatePanelState::Paused { version: "1.2".into(), downloaded_bytes: 50, total_bytes: 100 },
+        UpdatePanelState::Verifying { version: "1.2".into() },
+        UpdatePanelState::Ready { version: "1.2".into(), unsigned: false },
+        UpdatePanelState::StagingInstall { version: "1.2".into() },
+        UpdatePanelState::Failed { message: "net".into(), retryable: true, has_manual_download: false },
+        UpdatePanelState::Failed { message: "sig".into(), retryable: false, has_manual_download: true },
+    ] { assert!(visible.shows_titlebar_button(), "expected visible for {visible:?}"); }
+
+    // 2. 真实顶栏渲染：Hidden 隐藏按钮、Ready 显示按钮，点击聚焦面板且绝不覆盖 Ready 状态。
+    let mut panel_out = None;
+    let (_wb, vcx) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let panel = cx.new(UpdatePanelView::new);
+        let panel_cb = panel.clone();
+        let mut slot = StandardChromeSlot::for_workbench(cx.entity().downgrade()).with_update_panel(panel.clone());
+        slot.titlebar_config = TitleBarConfig { enabled: true, app_name: "GMark".into(), show_window_controls: true };
+        slot.titlebar_callbacks.on_check_updates = Some(Rc::new(move |w, cx| { let _ = panel_cb.update(cx, |v, cx| v.focus_panel(w, cx)); }));
+        wb.set_chrome_slot(Box::new(slot), cx);
+        panel_out = Some(panel);
+        wb
+    });
+    let panel = panel_out.expect("update panel");
+    vcx.simulate_resize(size(px(1200.0), px(720.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("wb-titlebar-updates").is_none() && vcx.debug_bounds("wb-titlebar-settings").is_some());
+    let ready = UpdatePanelState::Ready { version: "1.2.0".into(), unsigned: false };
+    vcx.update(|w, cx| { panel.update(cx, |v, cx| v.set_state(ready.clone(), cx)); w.draw(cx).clear(cx); });
+    let btn = vcx.debug_bounds("wb-titlebar-updates").expect("update button visible in Ready");
+    vcx.simulate_click(btn.center(), Modifiers::none());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(panel.read_with(vcx, |v, _| v.state().clone()), ready);
 }

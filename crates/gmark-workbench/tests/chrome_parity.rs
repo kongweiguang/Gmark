@@ -281,19 +281,19 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
         );
     }
 
-    // 校验极简标题栏几何：高度 34px、右侧更新/设置图标按钮、46px 窗口三键、中间留白无多余标题/徽标。
+    // 校验极简标题栏几何：高度 34px、无更新时仅留设置齿轮按钮、46px 窗口三键、中间留白无多余标题/徽标。
     let titlebar_bounds = vcx.debug_bounds("wb-titlebar").expect("titlebar bounds");
     assert_eq!(titlebar_bounds.size.height, px(WORKBENCH_TITLEBAR_HEIGHT));
     assert!(vcx.debug_bounds("wb-titlebar-drag").is_some());
     assert!(vcx.debug_bounds("wb-titlebar-caption").is_none());
     assert!(vcx.debug_bounds("wb-titlebar-format-badge").is_none());
-    let updates_bounds = vcx
-        .debug_bounds("wb-titlebar-updates")
-        .expect("titlebar updates icon button bounds");
+    assert!(
+        vcx.debug_bounds("wb-titlebar-updates").is_none(),
+        "titlebar updates icon must be hidden when no update is available"
+    );
     let settings_bounds = vcx
         .debug_bounds("wb-titlebar-settings")
         .expect("titlebar settings icon button bounds");
-    assert!(updates_bounds.right() <= settings_bounds.left() + px(1.0));
     if cfg!(not(target_os = "macos")) {
         let close_bounds = vcx
             .debug_bounds("wb-titlebar-close")

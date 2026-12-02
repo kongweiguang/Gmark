@@ -10,57 +10,14 @@ use gmark_config::{
     ImagePasteBehavior, MediaDisplayPreferences, StatusBarButton, StatusBarPreferences,
 };
 
-pub const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
-pub const MIN_EDITOR_FONT_SIZE: u8 = 12;
-pub const MAX_EDITOR_FONT_SIZE: u8 = 24;
-
-pub const DEFAULT_EDITOR_LINE_HEIGHT_PERCENT: u16 = 160;
-pub const MIN_EDITOR_LINE_HEIGHT_PERCENT: u16 = 120;
-pub const MAX_EDITOR_LINE_HEIGHT_PERCENT: u16 = 200;
-pub const EDITOR_LINE_HEIGHT_STEP: u16 = 5;
-
-pub const DEFAULT_EDITOR_CONTENT_WIDTH: u16 = 1200;
-pub const MIN_EDITOR_CONTENT_WIDTH: u16 = 680;
-pub const MAX_EDITOR_CONTENT_WIDTH: u16 = 1600;
-pub const EDITOR_CONTENT_WIDTH_STEP: u16 = 40;
-
-pub const MAX_EDITOR_FONT_FAMILY_CHARS: usize = 80;
-
-/// 将字号钳制在受支持的可读区间内。
-pub fn normalize_editor_font_size(value: u8) -> u8 {
-    value.clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE)
-}
-
-/// 将行高百分比按步进四舍五入并钳制在合法区间内，保证 UI 步进器与配置落盘一致。
-pub fn normalize_editor_line_height_percent(value: u16) -> u16 {
-    let clamped = value.clamp(
-        MIN_EDITOR_LINE_HEIGHT_PERCENT,
-        MAX_EDITOR_LINE_HEIGHT_PERCENT,
-    );
-    ((clamped + EDITOR_LINE_HEIGHT_STEP / 2) / EDITOR_LINE_HEIGHT_STEP * EDITOR_LINE_HEIGHT_STEP)
-        .clamp(
-            MIN_EDITOR_LINE_HEIGHT_PERCENT,
-            MAX_EDITOR_LINE_HEIGHT_PERCENT,
-        )
-}
-
-/// 将正文最大宽度按 40px 步进对齐并钳制在合法区间内。
-pub fn normalize_editor_content_width(value: u16) -> u16 {
-    let clamped = value.clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH);
-    ((clamped + EDITOR_CONTENT_WIDTH_STEP / 2) / EDITOR_CONTENT_WIDTH_STEP
-        * EDITOR_CONTENT_WIDTH_STEP)
-        .clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH)
-}
-
-/// 清理字体族输入中的首尾空白与控制字符并限制最大字符数，防止异常配置破坏排版。
-pub fn normalize_editor_font_family(value: &str) -> String {
-    value
-        .trim()
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(MAX_EDITOR_FONT_FAMILY_CHARS)
-        .collect()
-}
+pub use gmark_config::{
+    DEFAULT_EDITOR_CONTENT_WIDTH, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
+    EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP,
+    MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_FAMILY_CHARS, MAX_EDITOR_FONT_SIZE,
+    MAX_EDITOR_LINE_HEIGHT_PERCENT, MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE,
+    MIN_EDITOR_LINE_HEIGHT_PERCENT, normalize_editor_content_width, normalize_editor_font_family,
+    normalize_editor_font_size, normalize_editor_line_height_percent,
+};
 
 /// 清理 Markdown 样式包标识输入，空值安全回退到内置 `"default"` 预设。
 pub fn normalize_markdown_style_id(value: &str) -> String {

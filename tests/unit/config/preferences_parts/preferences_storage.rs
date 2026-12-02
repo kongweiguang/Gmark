@@ -288,9 +288,10 @@ fn editor_typography_preferences_are_bounded_and_quantized() {
     .expect("preferences should be written");
 
     let preferences = read_app_preferences_with_dirs(&dirs).expect("preferences should load");
-    assert_eq!(preferences.editor_font_size, 24);
+    assert_eq!(preferences.editor_font_size, 40);
     assert_eq!(preferences.editor_line_height_percent, 165);
     assert_eq!(preferences.editor_content_width, 920);
+    assert!(!preferences.editor_content_width_unlimited);
     assert_eq!(preferences.editor_font_family, "Georgia");
     let _ = std::fs::remove_dir_all(root);
 }
@@ -338,6 +339,7 @@ fn saves_and_reads_preferences() {
         editor_font_size: 19,
         editor_line_height_percent: 170,
         editor_content_width: 920,
+        editor_content_width_unlimited: false,
         editor_font_family: "Georgia".into(),
         show_tab_bar_actions: true,
         recent_editing_commands: Vec::new(),

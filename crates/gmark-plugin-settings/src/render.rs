@@ -411,7 +411,14 @@ impl SettingsView {
 
         let section_title = i18n.text(self.active_section.nav_label_key());
         let section_desc = i18n.text(self.active_section.page_desc_key());
-        let page_actions = sections::render_page_actions(self, self.active_section, i18n, cx);
+        let page_actions = sections::render_page_actions(
+            self,
+            self.active_section,
+            theme,
+            visual_prefs,
+            i18n,
+            cx,
+        );
         inner = inner.child(settings_page_header(
             section_title,
             Some(section_desc.into()),

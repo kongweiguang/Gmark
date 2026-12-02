@@ -19,20 +19,12 @@ use crate::{
         ThemePalette, VisualAccessibilityPreferences,
     },
     preferences_toml::PreferencesFile,
+    typography::{
+        DEFAULT_EDITOR_CONTENT_WIDTH, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
+        normalize_editor_content_width, normalize_editor_font_family, normalize_editor_font_size,
+        normalize_editor_line_height_percent,
+    },
 };
-
-const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
-const DEFAULT_EDITOR_LINE_HEIGHT_PERCENT: u16 = 160;
-const MIN_EDITOR_FONT_SIZE: u8 = 12;
-const MAX_EDITOR_FONT_SIZE: u8 = 24;
-const MIN_EDITOR_LINE_HEIGHT_PERCENT: u16 = 120;
-const MAX_EDITOR_LINE_HEIGHT_PERCENT: u16 = 200;
-const EDITOR_LINE_HEIGHT_STEP: u16 = 5;
-const DEFAULT_EDITOR_CONTENT_WIDTH: u16 = 1200;
-const MIN_EDITOR_CONTENT_WIDTH: u16 = 680;
-const MAX_EDITOR_CONTENT_WIDTH: u16 = 1600;
-const EDITOR_CONTENT_WIDTH_STEP: u16 = 40;
-const MAX_EDITOR_FONT_FAMILY_CHARS: usize = 80;
 
 /// 从系统配置目录读取偏好；损坏 TOML 按既有语义回退默认值。
 pub fn read_app_preferences() -> Result<AppPreferences> {
@@ -194,10 +186,11 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         auto_pair_markdown: bool_value(value, "editor", "auto_pair_markdown").unwrap_or(true),
         code_folding: bool_value(value, "editor", "code_folding").unwrap_or(true),
         format_on_save: bool_value(value, "editor", "format_on_save").unwrap_or(false),
-        editor_font_size: integer_value(value, "editor", "font_size")
-            .and_then(|number| u8::try_from(number).ok())
-            .unwrap_or(DEFAULT_EDITOR_FONT_SIZE)
-            .clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE),
+        editor_font_size: normalize_editor_font_size(
+            integer_value(value, "editor", "font_size")
+                .and_then(|number| u8::try_from(number).ok())
+                .unwrap_or(DEFAULT_EDITOR_FONT_SIZE),
+        ),
         editor_line_height_percent: normalize_editor_line_height_percent(
             integer_value(value, "editor", "line_height_percent")
                 .and_then(|number| u16::try_from(number).ok())
@@ -208,6 +201,8 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
                 .and_then(|number| u16::try_from(number).ok())
                 .unwrap_or(DEFAULT_EDITOR_CONTENT_WIDTH),
         ),
+        editor_content_width_unlimited: bool_value(value, "editor", "content_width_unlimited")
+            .unwrap_or(false),
         editor_font_family: string_value(value, "editor", "font_family")
             .map(normalize_editor_font_family)
             .unwrap_or_default(),
@@ -351,32 +346,4 @@ fn status_bar_from_toml(value: &toml::Value) -> Option<StatusBarPreferences> {
             .unwrap_or(true),
         custom_buttons,
     })
-}
-
-fn normalize_editor_line_height_percent(value: u16) -> u16 {
-    let clamped = value.clamp(
-        MIN_EDITOR_LINE_HEIGHT_PERCENT,
-        MAX_EDITOR_LINE_HEIGHT_PERCENT,
-    );
-    ((clamped + EDITOR_LINE_HEIGHT_STEP / 2) / EDITOR_LINE_HEIGHT_STEP * EDITOR_LINE_HEIGHT_STEP)
-        .clamp(
-            MIN_EDITOR_LINE_HEIGHT_PERCENT,
-            MAX_EDITOR_LINE_HEIGHT_PERCENT,
-        )
-}
-
-fn normalize_editor_content_width(value: u16) -> u16 {
-    let clamped = value.clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH);
-    ((clamped + EDITOR_CONTENT_WIDTH_STEP / 2) / EDITOR_CONTENT_WIDTH_STEP
-        * EDITOR_CONTENT_WIDTH_STEP)
-        .clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH)
-}
-
-fn normalize_editor_font_family(value: &str) -> String {
-    value
-        .trim()
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(MAX_EDITOR_FONT_FAMILY_CHARS)
-        .collect()
 }

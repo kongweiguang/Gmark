@@ -321,23 +321,90 @@ pub struct ShortcutDefinition {
     pub context: Option<&'static str>,
 }
 
+/// 支持独立键位映射与平台风格展示的三大桌面平台。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ShortcutPlatform {
+    Windows,
+    Mac,
+    Linux,
+}
+
+impl ShortcutPlatform {
+    /// 返回当前编译目标对应的桌面平台。
+    #[must_use]
+    pub const fn current() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self::Mac
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Self::Windows
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Self::Linux
+        }
+    }
+
+    /// 返回按界面分段切换顺序排列的全部三大平台。
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::Windows, Self::Mac, Self::Linux]
+    }
+
+    /// 映射为 GPUI `OperatingSystem`，供跨平台键位解析与格式化复用。
+    #[must_use]
+    pub const fn operating_system(self) -> gpui::OperatingSystem {
+        match self {
+            Self::Windows => gpui::OperatingSystem::Windows,
+            Self::Mac => gpui::OperatingSystem::Mac,
+            Self::Linux => gpui::OperatingSystem::Linux,
+        }
+    }
+
+    /// 返回面向用户界面展示的规范平台名称。
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Windows => "Windows",
+            Self::Mac => "macOS",
+            Self::Linux => "Linux",
+        }
+    }
+
+    /// 返回稳定选择器后缀。
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::Mac => "macos",
+            Self::Linux => "linux",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ShortcutDefaults {
     pub windows_linux: &'static [&'static str],
+    pub windows: &'static [&'static str],
+    pub linux: &'static [&'static str],
     pub macos: &'static [&'static str],
 }
 
 impl ShortcutDefaults {
-    /// 复用无平台差异的键位，避免把相同数组在两套默认映射中重复维护。
+    /// 复用无平台差异的键位，避免把相同数组在三套默认映射中重复维护。
     #[must_use]
     pub const fn shared(keys: &'static [&'static str]) -> Self {
         Self {
             windows_linux: keys,
+            windows: keys,
+            linux: keys,
             macos: keys,
         }
     }
 
-    /// 显式保存两套平台键位，使 Windows 不会注册 Cmd/Win 组合，macOS 也不会误收 Ctrl 备选键。
+    /// 显式保存 Windows/Linux 共享键位与 macOS 键位。
     #[must_use]
     pub const fn platform(
         windows_linux: &'static [&'static str],
@@ -345,21 +412,41 @@ impl ShortcutDefaults {
     ) -> Self {
         Self {
             windows_linux,
+            windows: windows_linux,
+            linux: windows_linux,
             macos,
+        }
+    }
+
+    /// 显式为 Windows、macOS、Linux 三平台分别配置默认键位。
+    #[must_use]
+    pub const fn three_platforms(
+        windows: &'static [&'static str],
+        macos: &'static [&'static str],
+        linux: &'static [&'static str],
+    ) -> Self {
+        Self {
+            windows_linux: windows,
+            windows,
+            linux,
+            macos,
+        }
+    }
+
+    /// 按指定目标平台返回默认键位切片。
+    #[must_use]
+    pub const fn for_platform(self, platform: ShortcutPlatform) -> &'static [&'static str] {
+        match platform {
+            ShortcutPlatform::Windows => self.windows,
+            ShortcutPlatform::Mac => self.macos,
+            ShortcutPlatform::Linux => self.linux,
         }
     }
 
     /// 只暴露当前构建目标的默认键，配置覆盖与冲突检测因此使用同一套平台事实。
     #[must_use]
     pub const fn current(self) -> &'static [&'static str] {
-        #[cfg(target_os = "macos")]
-        {
-            self.macos
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.windows_linux
-        }
+        self.for_platform(ShortcutPlatform::current())
     }
 }
 
@@ -379,7 +466,8 @@ pub fn init(cx: &mut App) {
 }
 
 pub use shortcuts::{
-    format_shortcut_for_display, host_operating_system, init_with_keybindings, install_keybindings,
-    normalize_shortcut_config, normalize_shortcut_keys, resolved_keybindings,
-    resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions,
+    format_shortcut_for_display, format_shortcut_for_platform, host_operating_system,
+    init_with_keybindings, install_keybindings, normalize_shortcut_config, normalize_shortcut_keys,
+    resolved_keybindings, resolved_shortcut_keys, resolved_shortcut_keys_for_platform,
+    shortcut_conflict_for, shortcut_definitions,
 };

@@ -166,7 +166,7 @@ pub(super) fn render_operation_dialog_layer(
             .gap(px(8.0))
             .child(
                 div()
-                    .text_size(px(t.text_size * 0.9))
+                    .text_size(px(t.dialog_body_size.clamp(12.0, 14.0)))
                     .text_color(wb.text_secondary)
                     .child(delete_prompt),
             )
@@ -185,7 +185,7 @@ pub(super) fn render_operation_dialog_layer(
                     .items_center()
                     .overflow_hidden()
                     .truncate()
-                    .text_size(px(t.text_size * 0.88))
+                    .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
                     .text_color(wb.text_primary)
                     .child(dialog.source_path.display().to_string()),
             )
@@ -204,14 +204,14 @@ pub(super) fn render_operation_dialog_layer(
     let status_el = if dialog.running {
         Some(
             div()
-                .text_size(px(t.text_size * 0.85))
+                .text_size(px((t.dialog_body_size - 1.0).clamp(12.0, 13.0)))
                 .text_color(wb.accent)
                 .child(strings.workspace_operation_busy.clone()),
         )
     } else {
         dialog.error.as_ref().map(|err| {
             div()
-                .text_size(px(t.text_size * 0.85))
+                .text_size(px((t.dialog_body_size - 1.0).clamp(12.0, 13.0)))
                 .text_color(wb.danger)
                 .child(err.clone())
         })
@@ -298,13 +298,13 @@ pub(super) fn render_empty_workspace_state(
         )
         .child(
             div()
-                .text_size(px(t.text_size * 0.9))
+                .text_size(px(t.dialog_body_size.clamp(12.0, 14.0)))
                 .text_color(wb.text_secondary)
                 .child(strings.workspace_no_file_title.clone()),
         )
         .child(
             div()
-                .text_size(px(t.text_size * 0.8))
+                .text_size(px((t.dialog_body_size - 1.5).clamp(12.0, 13.0)))
                 .text_color(wb.text_tertiary)
                 .text_center()
                 .child(strings.workspace_no_file_message.clone()),

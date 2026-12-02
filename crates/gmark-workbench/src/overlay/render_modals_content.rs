@@ -27,7 +27,7 @@ pub(super) fn render_table_insert_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let rows = data.rows.clamp(MIN_TABLE_DIM, MAX_TABLE_DIM);
     let cols = data.columns.clamp(MIN_TABLE_DIM, MAX_TABLE_DIM);
     let on_adjust = callbacks.on_table_insert_adjust.take().map(std::rc::Rc::new);
@@ -154,7 +154,7 @@ pub(super) fn render_table_merge_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let summary = if data.summary.trim().is_empty() {
         strings.shell.table_fragment_merge_summary.clone().into()
     } else {
@@ -202,7 +202,7 @@ pub(super) fn render_resource_title_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let mut footer = DialogFooter::new();
     if let Some(on_cancel) = dismiss {
         footer = footer.child(
@@ -271,7 +271,7 @@ pub(super) fn render_diagram_modal(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let body_size = theme.typography.text_size * 0.92;
+    let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let zoom = callbacks.diagram_zoom.clamp(0.25, 4.0);
     let zoom_pct = format!("{}%", (zoom * 100.0).round() as u32);
     let svg_path: Option<PathBuf> = callbacks.diagram_svg_path.take();

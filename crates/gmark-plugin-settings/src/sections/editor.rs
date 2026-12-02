@@ -8,9 +8,9 @@
 use std::rc::Rc;
 
 use gmark_application::settings::{
-    EDITOR_CONTENT_WIDTH_STEP, EDITOR_LINE_HEIGHT_STEP, MAX_EDITOR_CONTENT_WIDTH,
-    MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT, MIN_EDITOR_CONTENT_WIDTH,
-    MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT,
+    EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP,
+    MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT,
+    MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT,
 };
 use gmark_ui::theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences};
 use gpui::*;
@@ -19,9 +19,12 @@ use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
 use crate::ui::{
-    StepperSpec, four_mode_selector, settings_block, settings_row, settings_switch_row,
-    stepper_control, svg_mode_selector,
+    PresetPill, StepperSpec, four_mode_selector, settings_block, settings_row, settings_switch_row,
+    stepper_with_presets, svg_mode_selector,
 };
+
+const COARSE_STEP_MULTIPLIER_U8: u8 = 5;
+const COARSE_STEP_MULTIPLIER_U16: u16 = 5;
 
 /// 渲染「编辑器与默认模式」设置分区。
 pub(crate) fn render(
@@ -84,29 +87,45 @@ pub(crate) fn render(
     let desc_size = i18n.text("desc_font_size");
     if matches_query(query, &[&label_size, &desc_size, "font size 字号"]) {
         let current = prefs.editor_font_size;
+        let presets = [(14u8, "14"), (16, "16"), (18, "18"), (22, "22")]
+            .into_iter()
+            .map(|(size, slug)| {
+                let weak = cx.entity().downgrade();
+                PresetPill {
+                    label: format!("{size}").into(),
+                    slug,
+                    active: current == size,
+                    on_select: Rc::new(move |_, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.mutate_preferences(|p| p.editor_font_size = size, cx);
+                        });
+                    }),
+                }
+            })
+            .collect();
+        let step_u8 = |event: &ClickEvent| {
+            EDITOR_FONT_SIZE_STEP * if event.modifiers().shift { COARSE_STEP_MULTIPLIER_U8 } else { 1 }
+        };
         typo_rows.push(settings_row(
             "settings-row-font-size",
             Some("icon/ui/heading-1.svg"),
             label_size,
             Some(desc_size.into()),
-            stepper_control(
+            stepper_with_presets(
                 StepperSpec {
                     id_prefix: "settings-font-size",
                     value_text: format!("{current} px").into(),
                     can_decrease: current > MIN_EDITOR_FONT_SIZE,
                     can_increase: current < MAX_EDITOR_FONT_SIZE,
                 },
-                cx.listener(|this, _, _window, cx| {
-                    this.mutate_preferences(
-                        |p| p.editor_font_size = p.editor_font_size.saturating_sub(1),
-                        cx,
-                    );
+                presets,
+                cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    let s = step_u8(e);
+                    this.mutate_preferences(|p| p.editor_font_size = p.editor_font_size.saturating_sub(s), cx);
                 }),
-                cx.listener(|this, _, _window, cx| {
-                    this.mutate_preferences(
-                        |p| p.editor_font_size = p.editor_font_size.saturating_add(1),
-                        cx,
-                    );
+                cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    let s = step_u8(e);
+                    this.mutate_preferences(|p| p.editor_font_size = p.editor_font_size.saturating_add(s), cx);
                 }),
                 theme,
                 visual_prefs,
@@ -119,37 +138,45 @@ pub(crate) fn render(
     let desc_lh = i18n.text("desc_line_height");
     if matches_query(query, &[&label_lh, &desc_lh, "line height 行高"]) {
         let current = prefs.editor_line_height_percent;
+        let presets = [(140u16, "140"), (160, "160"), (180, "180"), (200, "200")]
+            .into_iter()
+            .map(|(pct, slug)| {
+                let weak = cx.entity().downgrade();
+                PresetPill {
+                    label: format!("{pct}%").into(),
+                    slug,
+                    active: current == pct,
+                    on_select: Rc::new(move |_, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.mutate_preferences(|p| p.editor_line_height_percent = pct, cx);
+                        });
+                    }),
+                }
+            })
+            .collect();
+        let step_lh = |event: &ClickEvent| {
+            EDITOR_LINE_HEIGHT_STEP * if event.modifiers().shift { COARSE_STEP_MULTIPLIER_U16 } else { 1 }
+        };
         typo_rows.push(settings_row(
             "settings-row-line-height",
             Some("icon/ui/align-left.svg"),
             label_lh,
             Some(desc_lh.into()),
-            stepper_control(
+            stepper_with_presets(
                 StepperSpec {
                     id_prefix: "settings-line-height",
                     value_text: format!("{current}%").into(),
                     can_decrease: current > MIN_EDITOR_LINE_HEIGHT_PERCENT,
                     can_increase: current < MAX_EDITOR_LINE_HEIGHT_PERCENT,
                 },
-                cx.listener(|this, _, _window, cx| {
-                    this.mutate_preferences(
-                        |p| {
-                            p.editor_line_height_percent = p
-                                .editor_line_height_percent
-                                .saturating_sub(EDITOR_LINE_HEIGHT_STEP);
-                        },
-                        cx,
-                    );
+                presets,
+                cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    let s = step_lh(e);
+                    this.mutate_preferences(|p| p.editor_line_height_percent = p.editor_line_height_percent.saturating_sub(s), cx);
                 }),
-                cx.listener(|this, _, _window, cx| {
-                    this.mutate_preferences(
-                        |p| {
-                            p.editor_line_height_percent = p
-                                .editor_line_height_percent
-                                .saturating_add(EDITOR_LINE_HEIGHT_STEP);
-                        },
-                        cx,
-                    );
+                cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    let s = step_lh(e);
+                    this.mutate_preferences(|p| p.editor_line_height_percent = p.editor_line_height_percent.saturating_add(s), cx);
                 }),
                 theme,
                 visual_prefs,
@@ -160,43 +187,80 @@ pub(crate) fn render(
 
     let label_width = i18n.text("label_content_width");
     let desc_width = i18n.text("desc_content_width");
-    if matches_query(query, &[&label_width, &desc_width, "width column 宽度 栏宽"]) {
+    let label_unlimited = i18n.text("label_content_width_unlimited");
+    let desc_unlimited = i18n.text("desc_content_width_unlimited");
+    if matches_query(
+        query,
+        &[&label_width, &desc_width, &label_unlimited, "width column unlimited full 宽度 栏宽 铺满"],
+    ) {
         let current = prefs.editor_content_width;
+        let unlimited = prefs.editor_content_width_unlimited;
+        let full_label = i18n.text("preset_full_width");
+        let mut presets: Vec<PresetPill> = [(720u16, "720"), (960, "960"), (1200, "1200"), (1600, "1600")]
+            .into_iter()
+            .map(|(w, slug)| {
+                let weak = cx.entity().downgrade();
+                PresetPill {
+                    label: format!("{w}").into(),
+                    slug,
+                    active: !unlimited && current == w,
+                    on_select: Rc::new(move |_, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.mutate_preferences(|p| { p.editor_content_width = w; p.editor_content_width_unlimited = false; }, cx);
+                        });
+                    }),
+                }
+            })
+            .collect();
+        let weak_full = cx.entity().downgrade();
+        presets.push(PresetPill {
+            label: full_label.clone().into(),
+            slug: "full",
+            active: unlimited,
+            on_select: Rc::new(move |_, cx| {
+                let _ = weak_full.update(cx, |this, cx| {
+                    this.mutate_preferences(|p| p.editor_content_width_unlimited = true, cx);
+                });
+            }),
+        });
+        let step_w = |event: &ClickEvent| {
+            EDITOR_CONTENT_WIDTH_STEP * if event.modifiers().shift { COARSE_STEP_MULTIPLIER_U16 } else { 1 }
+        };
         typo_rows.push(settings_row(
             "settings-row-content-width",
             Some("icon/ui/expand.svg"),
             label_width,
             Some(desc_width.into()),
-            stepper_control(
+            stepper_with_presets(
                 StepperSpec {
                     id_prefix: "settings-content-width",
-                    value_text: format!("{current} px").into(),
-                    can_decrease: current > MIN_EDITOR_CONTENT_WIDTH,
-                    can_increase: current < MAX_EDITOR_CONTENT_WIDTH,
+                    value_text: if unlimited { full_label.into() } else { format!("{current} px").into() },
+                    can_decrease: !unlimited && current > MIN_EDITOR_CONTENT_WIDTH,
+                    can_increase: !unlimited && current < MAX_EDITOR_CONTENT_WIDTH,
                 },
-                cx.listener(|this, _, _window, cx| {
-                    this.mutate_preferences(
-                        |p| {
-                            p.editor_content_width = p
-                                .editor_content_width
-                                .saturating_sub(EDITOR_CONTENT_WIDTH_STEP);
-                        },
-                        cx,
-                    );
+                presets,
+                cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    let s = step_w(e);
+                    this.mutate_preferences(|p| { p.editor_content_width_unlimited = false; p.editor_content_width = p.editor_content_width.saturating_sub(s); }, cx);
                 }),
-                cx.listener(|this, _, _window, cx| {
-                    this.mutate_preferences(
-                        |p| {
-                            p.editor_content_width = p
-                                .editor_content_width
-                                .saturating_add(EDITOR_CONTENT_WIDTH_STEP);
-                        },
-                        cx,
-                    );
+                cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    let s = step_w(e);
+                    this.mutate_preferences(|p| { p.editor_content_width_unlimited = false; p.editor_content_width = p.editor_content_width.saturating_add(s); }, cx);
                 }),
                 theme,
                 visual_prefs,
             ),
+            theme,
+        ));
+        typo_rows.push(settings_switch_row(
+            "settings-content-width-unlimited",
+            Some("icon/ui/expand.svg"),
+            label_unlimited,
+            desc_unlimited,
+            unlimited,
+            cx.listener(|this, _, _window, cx| {
+                this.mutate_preferences(|p| p.editor_content_width_unlimited = !p.editor_content_width_unlimited, cx);
+            }),
             theme,
         ));
     }

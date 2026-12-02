@@ -142,7 +142,7 @@ fn render_transient(
                 .child(
                     div()
                         .pb(px(6.0))
-                        .text_size(px(theme.typography.text_size * 0.9))
+                        .text_size(px(theme.typography.dialog_body_size.clamp(12.0, 14.0)))
                         .text_color(wb.text_secondary)
                         .child(if palette.query.is_empty() {
                             SharedString::from(strings.command_palette_title.clone())
@@ -248,7 +248,7 @@ fn render_transient(
                             .width(480.0)
                             .child(
                                 div()
-                                    .text_size(px(theme.typography.text_size * 0.9))
+                                    .text_size(px(theme.typography.dialog_body_size.clamp(12.0, 14.0)))
                                     .text_color(wb.text_primary)
                                     .child(if quick_open.query.is_empty() {
                                         SharedString::from(strings.quick_open_title.clone())
@@ -276,7 +276,7 @@ fn render_transient(
                                 .width(320.0)
                                 .child(
                                     div()
-                                        .text_size(px(theme.typography.text_size * 0.9))
+                                        .text_size(px(theme.typography.dialog_body_size.clamp(12.0, 14.0)))
                                         .text_color(wb.text_primary)
                                         .child(other.kind_name()),
                                 ),
