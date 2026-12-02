@@ -3,10 +3,11 @@
 //! Visual-line navigation, vertical focus entry, line operations, and pointer hit-testing for [`SourceLine`].
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::{
-    Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Render, Styled, Window, div, point, prelude::*, px,
+    App, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Render, Styled, Window, div, point, prelude::*, px,
 };
 
 use super::ime::clamp_ime_range;
@@ -18,6 +19,7 @@ use super::source_geometry::{
 use super::source_layout::source_monospace_font_family;
 use super::source_line::SourceLine;
 use super::source_line_element::SourceLineElement;
+use crate::text_editing::{MultiClickDragState, SelectionGranularity};
 use crate::theme::ThemeManager;
 
 /// Cross-line, clipboard, or undo/redo actions delegated by [`SourceLine`] to its owning host.
@@ -76,6 +78,29 @@ pub enum SourceLineEvent {
     ImeCompositionEnded { committed: bool },
     /// Native IME rejected a finish request while keeping staged preedit intact.
     ImeCompositionFinishFailed,
+}
+
+/// Pointer-drag lifecycle notification forwarded by [`SourceLine`] to a multi-line host surface.
+///
+/// Delivered through a deferred callback instead of extending [`SourceLineEvent`] so existing
+/// exhaustive subscribers remain source-compatible while `SourceSurfaceView` can track cross-line drags.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SourceLinePointerDrag {
+    /// Mouse down started a selection drag on this line with its resolved unit and granularity.
+    Start {
+        position: Point<Pixels>,
+        offset: usize,
+        anchor_unit: Range<usize>,
+        granularity: SelectionGranularity,
+        shift: bool,
+    },
+    /// Pointer moved while dragging; carries window coordinates and active granularity.
+    Move {
+        position: Point<Pixels>,
+        granularity: SelectionGranularity,
+    },
+    /// Pointer drag ended via `mouse_up`, `mouse_up_out`, or released button state.
+    End,
 }
 
 impl SourceLine {
@@ -242,6 +267,28 @@ impl SourceLine {
         }
     }
 
+    /// Registers a deferred pointer-drag callback so multi-line hosts can extend selections across rows.
+    ///
+    /// Callbacks run via `window.defer` to avoid GPUI `Entity` re-entrancy panics when the host updates rows.
+    pub fn set_pointer_drag_handler(
+        &mut self,
+        handler: impl Fn(SourceLinePointerDrag, &mut Window, &mut App) + 'static,
+    ) {
+        self.pointer_drag_handler = Some(Arc::new(handler));
+    }
+
+    /// Returns `true` while a pointer selection drag is active on this line.
+    #[must_use]
+    pub fn is_selecting(&self) -> bool {
+        self.is_selecting
+    }
+
+    /// Returns the active multi-click drag state (`Word` or `Line`), if any.
+    #[must_use]
+    pub fn multi_click_drag_state(&self) -> Option<&MultiClickDragState> {
+        self.multi_click_drag.as_ref()
+    }
+
     pub(super) fn dispatch_host_action(
         &self,
         action: SourceLineHostAction,
@@ -255,6 +302,20 @@ impl SourceLine {
             handler(action, window, cx);
         });
         true
+    }
+
+    pub(super) fn dispatch_pointer_drag(
+        &self,
+        event: SourceLinePointerDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(handler) = self.pointer_drag_handler.clone() else {
+            return;
+        };
+        window.defer(cx, move |window, cx| {
+            handler(event, window, cx);
+        });
     }
 
     pub(super) fn index_for_point(&self, pt: Point<Pixels>) -> usize {
@@ -308,13 +369,19 @@ impl Render for SourceLine {
                 this.handle_mouse_down(event, window, cx);
             }),
         )
-        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-            this.handle_mouse_move(event, cx);
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            this.handle_mouse_move(event, window, cx);
         }))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                this.handle_mouse_up(event, cx);
+            cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                this.handle_mouse_up(event, window, cx);
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                this.handle_mouse_up(event, window, cx);
             }),
         )
         .on_action(cx.listener(Self::on_move_left))

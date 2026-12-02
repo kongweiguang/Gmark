@@ -8,7 +8,9 @@ use gpui::{ClipboardItem, Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
 
 use super::ime::clamp_ime_range;
 use super::input::{TextInput, TextInputEvent, TextInputSnapshot};
-use crate::text_editing::word_range_at;
+use crate::text_editing::{
+    MultiClickDragState, SelectionGranularity, extend_unit_selection, word_range_at,
+};
 
 impl TextInput {
     /// Replaces `range` with `replacement` while enforcing read-only, newline sanitization, and `max_len`.
@@ -169,27 +171,48 @@ impl TextInput {
         clamp_ime_range(&self.text, index..index).start
     }
 
+    /// Clears active pointer-drag state after mouse release, blur, or a dropped drag sequence.
+    pub(super) fn clear_pointer_drag_state(&mut self) {
+        self.is_selecting = false;
+        self.drag_anchor = None;
+        self.multi_click_drag = None;
+    }
+
+    /// Handles left-button clicks, stops propagation so parent containers cannot steal or reset
+    /// the selection, and initiates word/all multi-click drags for double and triple clicks.
     pub(super) fn handle_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        cx.stop_propagation();
         self.focus_handle.focus(window, cx);
         if self.ime.has_active_ime_composition() {
             return;
         }
         let offset = self.index_for_x(event.position.x);
         if event.click_count >= 3 {
-            self.select_all(cx);
-            self.is_selecting = false;
-            self.drag_anchor = None;
+            let full = 0..self.text.len();
+            self.selected_range = full.clone();
+            self.selection_reversed = false;
+            self.is_selecting = true;
+            self.drag_anchor = Some(0);
+            self.multi_click_drag = Some(MultiClickDragState {
+                anchor_unit: full,
+                granularity: SelectionGranularity::Line,
+            });
+            cx.notify();
         } else if event.click_count == 2 {
             let word = word_range_at(&self.text, offset);
-            self.selected_range = word;
+            self.selected_range = word.clone();
             self.selection_reversed = false;
-            self.is_selecting = false;
-            self.drag_anchor = None;
+            self.is_selecting = true;
+            self.drag_anchor = Some(word.start);
+            self.multi_click_drag = Some(MultiClickDragState {
+                anchor_unit: word,
+                granularity: SelectionGranularity::Word,
+            });
             cx.notify();
         } else if event.modifiers.shift {
             self.move_cursor_to(offset, true, cx);
@@ -199,35 +222,52 @@ impl TextInput {
             } else {
                 self.selected_range.start
             });
+            self.multi_click_drag = None;
         } else {
             self.selected_range = offset..offset;
             self.selection_reversed = false;
             self.is_selecting = true;
             self.drag_anchor = Some(offset);
+            self.multi_click_drag = None;
             cx.notify();
         }
     }
 
+    /// Extends the active character or multi-click word/line selection while the pointer drags.
     pub(super) fn handle_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.is_selecting || !event.dragging() {
+        if !self.is_selecting {
             return;
         }
-        let Some(anchor) = self.drag_anchor else {
+        if !event.dragging() {
+            self.clear_pointer_drag_state();
             return;
-        };
+        }
         let focus = self.index_for_x(event.position.x);
-        if focus < anchor {
-            self.selected_range = focus..anchor;
-            self.selection_reversed = true;
+        if let Some(drag_state) = self.multi_click_drag.as_ref() {
+            let (range, reversed) = extend_unit_selection(
+                &self.text,
+                drag_state.anchor_unit.clone(),
+                focus,
+                drag_state.granularity,
+            );
+            self.selected_range = range;
+            self.selection_reversed = reversed;
+        } else if let Some(anchor) = self.drag_anchor {
+            if focus < anchor {
+                self.selected_range = focus..anchor;
+                self.selection_reversed = true;
+            } else {
+                self.selected_range = anchor..focus;
+                self.selection_reversed = false;
+            }
         } else {
-            self.selected_range = anchor..focus;
-            self.selection_reversed = false;
+            return;
         }
         cx.notify();
     }
 
+    /// Ends an active pointer drag on either `mouse_up` or `mouse_up_out`.
     pub(super) fn handle_mouse_up(&mut self, _event: &MouseUpEvent, _cx: &mut Context<Self>) {
-        self.is_selecting = false;
-        self.drag_anchor = None;
+        self.clear_pointer_drag_state();
     }
 }

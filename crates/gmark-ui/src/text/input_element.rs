@@ -301,8 +301,7 @@ impl TextInput {
             cx.notify();
         });
         let on_blur = cx.on_blur(&handle, window, |this, _window, cx| {
-            this.is_selecting = false;
-            this.drag_anchor = None;
+            this.clear_pointer_drag_state();
             cx.emit(TextInputEvent::FocusLost);
             cx.notify();
         });
@@ -392,6 +391,12 @@ impl Render for TextInput {
                 this.handle_mouse_move(event, cx);
             }))
             .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                    this.handle_mouse_up(event, cx);
+                }),
+            )
+            .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _window, cx| {
                     this.handle_mouse_up(event, cx);

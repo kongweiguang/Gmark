@@ -14,10 +14,12 @@ use super::ime::{ImeCompositionState, clamp_ime_range};
 use super::source_layout::{
     SourceLayoutCacheKey, SourceLayoutIdentity, SourceLayoutMeasurement, SourceLineDecorationCache,
 };
-pub use super::source_line_nav::{SourceLineEvent, SourceLineHostAction};
+pub use super::source_line_nav::{SourceLineEvent, SourceLineHostAction, SourceLinePointerDrag};
 use crate::code_highlight::{CodeHighlightResult, SourceSyntaxContext};
+use crate::text_editing::MultiClickDragState;
 
 type HostActionHandler = Arc<dyn Fn(SourceLineHostAction, &mut Window, &mut App)>;
+pub(super) type PointerDragHandler = Arc<dyn Fn(SourceLinePointerDrag, &mut Window, &mut App)>;
 
 /// Reusable source-code line view with zero-reshape syntax recoloring, search highlight de-overlap, and IME safety.
 pub struct SourceLine {
@@ -41,6 +43,7 @@ pub struct SourceLine {
     pub(super) active_search_highlight: Option<usize>,
     pub(super) ime: ImeCompositionState,
     pub(super) host_action_handler: Option<HostActionHandler>,
+    pub(super) pointer_drag_handler: Option<PointerDragHandler>,
     pub(super) last_layout: Option<Arc<Vec<WrappedLine>>>,
     pub(super) layout_cache_key: Option<SourceLayoutCacheKey>,
     pub(super) layout_cache_size: Option<gpui::Size<Pixels>>,
@@ -55,6 +58,7 @@ pub struct SourceLine {
     pub(super) last_painted_find_quads: usize,
     pub(super) is_selecting: bool,
     pub(super) drag_anchor: Option<usize>,
+    pub(super) multi_click_drag: Option<MultiClickDragState>,
 }
 
 impl EventEmitter<SourceLineEvent> for SourceLine {}
@@ -91,6 +95,7 @@ impl SourceLine {
             active_search_highlight: None,
             ime: ImeCompositionState::new(),
             host_action_handler: None,
+            pointer_drag_handler: None,
             last_layout: None,
             layout_cache_key: None,
             layout_cache_size: None,
@@ -105,6 +110,7 @@ impl SourceLine {
             last_painted_find_quads: 0,
             is_selecting: false,
             drag_anchor: None,
+            multi_click_drag: None,
         }
     }
 

@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::ime::{ImeCompositionState, clamp_ime_range, sanitize_single_line_text};
+use crate::text_editing::MultiClickDragState;
 
 const MAX_UNDO_HISTORY: usize = 128;
 
@@ -118,6 +119,7 @@ pub struct TextInput {
     pub(super) horizontal_offset: Pixels,
     pub(super) is_selecting: bool,
     pub(super) drag_anchor: Option<usize>,
+    pub(super) multi_click_drag: Option<MultiClickDragState>,
     pub(super) focus_subscriptions: Vec<Subscription>,
 }
 
@@ -152,6 +154,7 @@ impl TextInput {
             horizontal_offset: px(0.0),
             is_selecting: false,
             drag_anchor: None,
+            multi_click_drag: None,
             focus_subscriptions: Vec::new(),
         }
     }
@@ -302,6 +305,18 @@ impl TextInput {
     #[must_use]
     pub fn horizontal_offset(&self) -> Pixels {
         self.horizontal_offset
+    }
+
+    /// Returns `true` while a pointer selection drag is active on this input.
+    #[must_use]
+    pub fn is_selecting(&self) -> bool {
+        self.is_selecting
+    }
+
+    /// Returns the active multi-click drag state (`Word` or `Line`), if any.
+    #[must_use]
+    pub fn multi_click_drag_state(&self) -> Option<&MultiClickDragState> {
+        self.multi_click_drag.as_ref()
     }
 
     pub(super) fn normalize_value(&self, raw: String) -> String {
