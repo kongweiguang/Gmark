@@ -133,7 +133,12 @@ impl DerivedProjectionProvider for DelimitedTableProjectionProvider {
     ) -> Result<Arc<dyn DerivedProjectionSnapshot>, ProjectionError> {
         let range = validate_projection_request(document, request, cancellation)?;
         let (bytes, bytes_truncated) = read_bounded_bytes(document, range.clone(), cancellation)?;
-        let snapshot_bytes: Arc<[u8]> = bytes.into();
+        let (snapshot_bytes, bom_offset): (Arc<[u8]>, u64) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            (Arc::from(&bytes[3..]), 3)
+        } else {
+            (bytes.into(), 0)
+        };
+        let content_start = range.start.saturating_add(bom_offset);
         let options = DelimitedIndexOptions {
             delimiter: self.delimiter,
             ..DelimitedIndexOptions::default()
@@ -175,15 +180,15 @@ impl DerivedProjectionProvider for DelimitedTableProjectionProvider {
 
         if let Ok(Some(header_rec)) = index.read_header() {
             locators.push(SourceLocator::new(
-                range.start.saturating_add(header_rec.byte_range.start)
-                    ..range.start.saturating_add(header_rec.byte_range.end),
+                content_start.saturating_add(header_rec.byte_range.start)
+                    ..content_start.saturating_add(header_rec.byte_range.end),
             ));
         }
 
         for rec in &records {
             let rec_locator = SourceLocator::new(
-                range.start.saturating_add(rec.byte_range.start)
-                    ..range.start.saturating_add(rec.byte_range.end),
+                content_start.saturating_add(rec.byte_range.start)
+                    ..content_start.saturating_add(rec.byte_range.end),
             );
             locators.push(rec_locator.clone());
             for (col_idx, value) in rec.fields.iter().enumerate() {

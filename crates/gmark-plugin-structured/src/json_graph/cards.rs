@@ -12,16 +12,17 @@ use std::collections::HashMap;
 use gmark_json_graph::{
     JsonGraphEdge, JsonGraphField, JsonGraphNode, JsonGraphProjection, JsonValueKind,
 };
-use gpui::{AnyElement, App, Context, Div, MouseButton, Stateful, Styled, div, prelude::*, px, svg};
+use gpui::{
+    AnyElement, App, Context, Div, MouseButton, SharedString, Stateful, Styled, div, prelude::*,
+    px, svg,
+};
 
 use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
 use super::camera::node_intersects_viewport;
 pub use super::context_menu::{ContextMenuStyle, render_context_menu};
-use super::layout::{
-    CARD_HEADER_HEIGHT, CARD_ROW_HEIGHT, CardRowKind, GraphLayout, PositionedGraphNode,
-};
+use super::layout::{CardRowKind, CardTypographyMetrics, GraphLayout, PositionedGraphNode};
 use super::palette::JsonGraphPalette;
 use super::state::JsonGraphState;
 
@@ -34,6 +35,7 @@ struct CardRenderContext<'a> {
     projection: &'a JsonGraphProjection,
     layout: &'a GraphLayout,
     palette: JsonGraphPalette,
+    font_family: SharedString,
     node_by_id: HashMap<&'a str, usize>,
     branch_by_index: HashMap<usize, Option<usize>>,
 }
@@ -44,10 +46,11 @@ pub fn render_visible_cards(
     projection: &JsonGraphProjection,
     layout: &GraphLayout,
     palette: JsonGraphPalette,
-    viewport_w: f32,
-    viewport_h: f32,
+    font_family: SharedString,
+    viewport_size: (f32, f32),
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Vec<Stateful<Div>> {
+    let (viewport_w, viewport_h) = viewport_size;
     let node_by_id = projection
         .nodes
         .iter()
@@ -64,6 +67,7 @@ pub fn render_visible_cards(
         projection,
         layout,
         palette,
+        font_family,
         node_by_id,
         branch_by_index,
     };
@@ -96,6 +100,7 @@ fn render_card(
 ) -> Stateful<Div> {
     let state = render_ctx.state;
     let palette = render_ctx.palette;
+    let metrics = render_ctx.layout.metrics;
     let zoom = state.zoom;
     let left = state.camera_x + pos.x * zoom;
     let top = state.camera_y + pos.y * zoom;
@@ -110,6 +115,7 @@ fn render_card(
     };
     let card_idx = pos.index;
     let node_id_click = node.id.clone();
+    let node_id_edit = node.id.clone();
     let node_id_toggle = node.id.clone();
     let node_id_menu = node.id.clone();
 
@@ -120,20 +126,22 @@ fn render_card(
         .copied()
         .enumerate()
         .filter_map(|(row_idx, row_kind)| match row_kind {
-            CardRowKind::Field(field_index) => node
-                .fields
-                .get(field_index)
-                .map(|field| render_field_row(state, palette, pos.index, row_idx, field, cx)),
+            CardRowKind::Field(field_index) => node.fields.get(field_index).map(|field| {
+                render_field_row(state, metrics, palette, pos.index, row_idx, field, cx)
+            }),
             CardRowKind::ChildEdge(edge_index) => render_ctx
                 .projection
                 .edges
                 .get(edge_index)
                 .map(|edge| render_child_edge_row(render_ctx, pos, edge_index, edge, cx)),
-            CardRowKind::EmptyPlaceholder => Some(render_empty_row(node.kind, zoom, palette, cx)),
+            CardRowKind::EmptyPlaceholder => {
+                Some(render_empty_row(node.kind, metrics, zoom, palette, cx))
+            }
             CardRowKind::Overflow { hidden_count } => Some(render_overflow_row(
                 pos.index,
                 &node.id,
                 hidden_count,
+                metrics,
                 zoom,
                 palette,
                 cx,
@@ -159,7 +167,9 @@ fn render_card(
             palette.card_border
         })
         .bg(palette.card_bg)
+        .font_family(render_ctx.font_family.clone())
         .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -177,7 +187,7 @@ fn render_card(
                 .id(("json-node-header", pos.index))
                 // 外层卡片 `border_1()` 占用顶部 1px；标题高度扣除该 1px，确保后续行与
                 // `geometry::card_row_center_y` 锚点精确对齐且不随 Taffy 像素对齐累积漂移。
-                .h(px((CARD_HEADER_HEIGHT * zoom - 1.0).max(1.0)))
+                .h(px((metrics.header_height * zoom - 1.0).max(1.0)))
                 .flex_shrink_0()
                 .px(px(8.0))
                 .flex()
@@ -188,14 +198,20 @@ fn render_card(
                 .border_b_1()
                 .border_color(palette.card_border)
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.select_json_graph_item(node_id_click.clone(), cx);
-                }))
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&this.focus_handle, cx);
+                        this.select_json_graph_item(node_id_click.clone(), cx);
+                        if event.click_count() >= 2 {
+                            this.begin_json_graph_edit_for(&node_id_edit, Some(window), cx);
+                        }
+                    }),
+                )
                 .child(
                     div()
                         .min_w(px(0.0))
-                        .text_size(px((12.0 * zoom).clamp(9.5, 15.0)))
+                        .text_size(px((metrics.header_font_size * zoom).clamp(9.5, 36.0)))
                         .text_color(palette.text_primary)
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -229,6 +245,7 @@ fn render_card(
 
 fn render_field_row(
     state: &JsonGraphState,
+    metrics: CardTypographyMetrics,
     palette: JsonGraphPalette,
     node_index: usize,
     row_idx: usize,
@@ -238,28 +255,48 @@ fn render_field_row(
     let zoom = state.zoom;
     let field_id = field.id.clone();
     let field_id_edit = field.id.clone();
+    let field_id_menu = field.id.clone();
+    let is_selected = state.selected_item.as_ref() == Some(&field.id);
     let field_bg = match state.match_highlight(&field.id) {
         Some(true) => Some(palette.find_match_active_bg),
         Some(false) => Some(palette.find_match_bg),
+        None if is_selected => Some(palette.accent.opacity(0.14)),
         None => None,
     };
     let mut row = div()
         .id(("json-field", node_index * 1024 + row_idx))
-        .h(px(CARD_ROW_HEIGHT * zoom))
+        .h(px(metrics.row_height * zoom))
         .flex_shrink_0()
         .px(px(8.0))
         .flex()
         .items_center()
         .justify_between()
         .gap(px(6.0))
-        .text_size(px((11.5 * zoom).clamp(9.0, 14.0)))
+        .text_size(px((metrics.row_font_size * zoom).clamp(9.0, 34.0)))
         .cursor_pointer()
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            window.focus(&this.focus_handle, cx);
-            this.select_json_graph_item(field_id.clone(), cx);
-            this.begin_json_graph_edit_for(&field_id_edit, Some(window), cx);
-        }))
+        .hover(|s| s.bg(palette.accent.opacity(0.07)))
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&this.focus_handle, cx);
+                this.select_json_graph_item(field_id.clone(), cx);
+                if event.click_count() >= 2 {
+                    this.begin_json_graph_edit_for(&field_id_edit, Some(window), cx);
+                }
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_json_context_menu(
+                    field_id_menu.clone(),
+                    f32::from(event.position.x),
+                    f32::from(event.position.y),
+                    cx,
+                );
+            }),
+        )
         .child(
             div()
                 .min_w(px(0.0))
@@ -291,6 +328,7 @@ fn render_child_edge_row(
 ) -> AnyElement {
     let state = render_ctx.state;
     let palette = render_ctx.palette;
+    let metrics = render_ctx.layout.metrics;
     let zoom = state.zoom;
     let target_index = render_ctx.node_by_id.get(edge.to.as_str()).copied();
     let target_node = target_index.and_then(|idx| render_ctx.projection.nodes.get(idx));
@@ -311,6 +349,7 @@ fn render_child_edge_row(
     let port_color = palette.branch_color(branch);
     let child_id = edge.to.clone();
     let child_id_edit = edge.to.clone();
+    let child_id_menu = edge.to.clone();
     let row_bg = match state.match_highlight(&edge.to) {
         Some(true) => Some(palette.find_match_active_bg),
         Some(false) => Some(palette.find_match_bg),
@@ -323,7 +362,7 @@ fn render_child_edge_row(
     let mut row = div()
         .id(("json-child-row", edge_index))
         .debug_selector(move || format!("json-child-row-{edge_index}"))
-        .h(px(CARD_ROW_HEIGHT * zoom))
+        .h(px(metrics.row_height * zoom))
         .flex_shrink_0()
         .pl(px(8.0))
         .pr(px(6.0))
@@ -331,15 +370,29 @@ fn render_child_edge_row(
         .items_center()
         .justify_between()
         .gap(px(6.0))
-        .text_size(px((11.5 * zoom).clamp(9.0, 14.0)))
+        .text_size(px((metrics.row_font_size * zoom).clamp(9.0, 34.0)))
         .cursor_pointer()
+        .hover(|s| s.bg(palette.accent.opacity(0.07)))
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
+                window.focus(&this.focus_handle, cx);
                 this.select_json_graph_item(child_id.clone(), cx);
                 if event.click_count() >= 2 {
                     this.begin_json_graph_edit_for(&child_id_edit, Some(window), cx);
                 }
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_json_context_menu(
+                    child_id_menu.clone(),
+                    f32::from(event.position.x),
+                    f32::from(event.position.y),
+                    cx,
+                );
             }),
         )
         .child(
@@ -377,6 +430,7 @@ fn render_child_edge_row(
 
 fn render_empty_row(
     kind: JsonValueKind,
+    metrics: CardTypographyMetrics,
     zoom: f32,
     palette: JsonGraphPalette,
     cx: &App,
@@ -387,12 +441,12 @@ fn render_empty_row(
         _ => i18n::json_graph_empty_value(cx),
     };
     div()
-        .h(px(CARD_ROW_HEIGHT * zoom))
+        .h(px(metrics.row_height * zoom))
         .flex_shrink_0()
         .px(px(8.0))
         .flex()
         .items_center()
-        .text_size(px((11.0 * zoom).clamp(9.0, 13.5)))
+        .text_size(px((metrics.row_font_size * zoom).clamp(9.0, 32.0)))
         .text_color(palette.text_muted)
         .whitespace_nowrap()
         .child(label)
@@ -403,6 +457,7 @@ fn render_overflow_row(
     node_index: usize,
     node_id: &gmark_json_graph::JsonGraphItemId,
     hidden_count: usize,
+    metrics: CardTypographyMetrics,
     zoom: f32,
     palette: JsonGraphPalette,
     cx: &mut Context<StructuredSurfaceView>,
@@ -410,13 +465,13 @@ fn render_overflow_row(
     let node_id_more = node_id.clone();
     div()
         .id(("json-node-more", node_index))
-        .h(px(CARD_ROW_HEIGHT * zoom))
+        .h(px(metrics.row_height * zoom))
         .flex_shrink_0()
         .px(px(8.0))
         .flex()
         .items_center()
         .cursor_pointer()
-        .text_size(px((11.0 * zoom).clamp(9.0, 13.5)))
+        .text_size(px((metrics.row_font_size * zoom).clamp(9.0, 32.0)))
         .text_color(palette.accent)
         .whitespace_nowrap()
         .child(i18n::json_graph_more_rows(cx, hidden_count))

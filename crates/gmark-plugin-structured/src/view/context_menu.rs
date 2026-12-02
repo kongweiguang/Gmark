@@ -76,7 +76,11 @@ impl StructuredSurfaceView {
         cx: &App,
     ) -> Vec<OverlayMenuEntry> {
         let zh = i18n::is_chinese(cx);
-        let read_only = self.is_read_only_effective(cx);
+        let has_headers = matches!(
+            &self.domain,
+            StructuredDomain::Tabular(t) if t.model.has_headers
+        );
+        let edit_disabled = self.is_read_only_effective(cx) || (coord.record.is_none() && !has_headers);
         let row_token = encode_tabular_row(coord.record);
         let col = coord.column;
         let edit_label = match (zh, coord.record.is_none()) {
@@ -96,7 +100,7 @@ impl StructuredSurfaceView {
                 id: "tabular-ctx-edit".into(),
                 label: SharedString::from(edit_label),
                 shortcut: Some("Enter".into()),
-                disabled: read_only,
+                disabled: edit_disabled,
                 danger: false,
                 command: Some(DocumentCommand::Custom(format!(
                     "{TABULAR_EDIT_PREFIX}{row_token}:{col}"
@@ -352,7 +356,7 @@ impl StructuredSurfaceView {
         }
     }
 
-    fn tabular_source_line_for_record(&self, record: Option<u64>, cx: &App) -> usize {
+    pub(super) fn tabular_source_line_for_record(&self, record: Option<u64>, cx: &App) -> usize {
         let Some(rec) = record else {
             return 0;
         };
@@ -380,7 +384,16 @@ impl StructuredSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.mode.is_full_structured() {
+        if self.mode == StructuredViewMode::Preview {
+            // Preserve read-only Preview boundary: sync underlying source cursor without switching
+            // into writable Split mode.
+            self.source_surface.update(cx, |source, cx| {
+                source.navigate_to_line_and_column(zero_based_line, 0, cx);
+            });
+            cx.notify();
+            return;
+        }
+        if self.mode == StructuredViewMode::Live {
             self.set_view_mode(StructuredViewMode::Split, cx);
         }
         self.source_surface.update(cx, |source, cx| {

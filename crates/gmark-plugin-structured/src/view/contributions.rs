@@ -104,12 +104,19 @@ impl StructuredSurfaceView {
         if let Some(ratio) = state.split_ratio {
             let _ = self.split_state.set_ratio(ratio);
         }
+        let mut needs_rebuild = false;
         if let Some(layout) = &state.table_layout
             && let StructuredDomain::Tabular(tabular) = &mut self.domain
         {
+            let prev_headers = tabular.model.has_headers;
             tabular.model.restore_layout(layout);
+            needs_rebuild = prev_headers != tabular.model.has_headers;
         }
-        self.ensure_projection_current(cx);
+        if needs_rebuild {
+            self.rebuild_projection(cx);
+        } else {
+            self.ensure_projection_current(cx);
+        }
         cx.notify();
     }
 
@@ -178,6 +185,7 @@ impl StructuredSurfaceView {
                 }
             }
             StructuredDomain::Tabular(tabular) => {
+                let has_headers = tabular.model.has_headers;
                 for (col, header) in tabular
                     .model
                     .headers()
@@ -189,9 +197,14 @@ impl StructuredSurfaceView {
                     if tabular.selected_cell.is_some_and(|c| c.column == col) {
                         active_entry_id = Some(id.clone());
                     }
+                    let title = if !has_headers || header.trim().is_empty() {
+                        i18n::tabular_column_fallback(cx, col + 1)
+                    } else {
+                        header
+                    };
                     entries.push(OutlineEntryContribution {
                         id,
-                        title: SharedString::from(header),
+                        title: SharedString::from(title),
                         level: 1,
                         source_line: 0,
                     });

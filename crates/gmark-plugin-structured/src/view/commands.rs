@@ -137,10 +137,14 @@ impl StructuredSurfaceView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::Undo | DocumentCommand::Redo => {
+                self.cancel_any_active_edit();
                 let res = self.source_surface.update(cx, |source, cx| {
                     source.dispatch_document_command(cmd, window, cx)
                 });
                 self.rebuild_projection(cx);
+                if self.mode.is_full_structured() {
+                    window.focus(&self.focus_handle, cx);
+                }
                 cx.notify();
                 res
             }
@@ -294,17 +298,37 @@ impl StructuredSurfaceView {
                 }
             }
             StructuredDomain::Tabular(tabular) => {
-                let record_idx = one_based_line.saturating_sub(2) as u64;
-                if record_idx < tabular.model.total_record_count() {
+                let resolved = line_start_offset
+                    .and_then(|offset| tabular.model.record_for_byte_offset(offset))
+                    .or_else(|| {
+                        if tabular.model.has_headers && one_based_line <= 1 {
+                            Some(None)
+                        } else {
+                            let idx = one_based_line
+                                .saturating_sub(if tabular.model.has_headers { 2 } else { 1 })
+                                as u64;
+                            (idx < tabular.model.total_record_count()).then_some(Some(idx))
+                        }
+                    });
+                if let Some(target_record) = resolved {
                     let col = tabular.selected_cell.map_or(0, |c| c.column);
                     tabular.selected_cell = Some(TabularCellCoord {
-                        record: Some(record_idx),
+                        record: target_record,
                         column: col,
                     });
-                    if let Some(display_row) = tabular.model.display_row_for_record(record_idx) {
-                        tabular
-                            .scroll_handle
-                            .scroll_to_item(display_row, ScrollStrategy::Center);
+                    match target_record {
+                        Some(record_idx) => {
+                            if let Some(display_row) =
+                                tabular.model.display_row_for_record(record_idx)
+                            {
+                                tabular
+                                    .scroll_handle
+                                    .scroll_to_item(display_row, ScrollStrategy::Center);
+                            }
+                        }
+                        None => {
+                            tabular.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                        }
                     }
                 }
             }

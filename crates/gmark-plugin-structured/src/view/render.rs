@@ -4,26 +4,43 @@
 //!
 //! Dispatches directly to `SourceSurfaceView`, the format-specific structured view (`Live` or
 //! read-only `Preview`), or a shared `gmark_plugin_sdk::render_split_container` Split host,
-//! plus an optional right-side Structured Inspector panel.
+//! plus an optional right-side Structured Inspector panel, applying deferred focus transfers
+//! and flushing queued `PaneItemEvent`s.
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_plugin_sdk::{SplitContainerTheme, render_split_container};
-use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeManager};
+use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeManager, ThemeTypography};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gpui::{AnyElement, Context, IntoElement, Render, Styled, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Focusable as _, IntoElement, Render, SharedString, Styled, Window, div,
+    prelude::*, px,
+};
 
-use crate::json_graph::render::render_json_graph_panel;
+use crate::json_graph::render::{JsonGraphRenderStyle, render_json_graph_panel};
 use crate::json_lines::render::render_json_lines_panel;
 use crate::tabular::render::render_tabular_panel;
 
-use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
+use super::{PendingFocusTarget, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 
 impl Render for StructuredSurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.pending_focus_restore {
-            self.pending_focus_restore = false;
-            window.focus(&self.focus_handle, cx);
+        if let Some(target) = self.pending_focus.take() {
+            let handle = match target {
+                PendingFocusTarget::Surface => Some(self.focus_handle.clone()),
+                PendingFocusTarget::TabularCellInput => match &self.domain {
+                    StructuredDomain::Tabular(t) => Some(t.cell_input.read(cx).focus_handle(cx)),
+                    _ => Some(self.focus_handle.clone()),
+                },
+                PendingFocusTarget::JsonLinesEditInput => match &self.domain {
+                    StructuredDomain::JsonLines(j) => Some(j.edit_input.read(cx).focus_handle(cx)),
+                    _ => Some(self.focus_handle.clone()),
+                },
+            };
+            if let Some(handle) = handle {
+                window.focus(&handle, cx);
+            }
         }
+        self.flush_pending_pane_events(window, cx);
         if self.source_surface.read(cx).has_pending_pane_events() {
             self.source_surface.update(cx, |source, cx| {
                 source.flush_pending_pane_events(window, cx);
@@ -32,6 +49,8 @@ impl Render for StructuredSurfaceView {
         self.ensure_projection_current(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let colors = &theme.colors;
+        let typography = &theme.typography;
+        let font_family = self.source_surface.read(cx).resolved_font_family();
         let prefs = cx
             .try_global::<VisualPreferencesManager>()
             .map(VisualPreferencesManager::current)
@@ -51,7 +70,14 @@ impl Render for StructuredSurfaceView {
                 .child(self.source_surface.clone())
                 .into_any_element(),
             StructuredViewMode::Live | StructuredViewMode::Preview => {
-                let structured_el = self.render_structured_subdomain(colors, prefs, window, cx);
+                let structured_el = self.render_structured_subdomain(
+                    colors,
+                    typography,
+                    font_family,
+                    prefs,
+                    window,
+                    cx,
+                );
                 let id = if self.mode == StructuredViewMode::Preview {
                     "structured-mode-body-preview"
                 } else {
@@ -77,7 +103,8 @@ impl Render for StructuredSurfaceView {
                     .into_any_element()
             }
             StructuredViewMode::Split => {
-                let split_el = self.render_split_body(colors, prefs, window, cx);
+                let split_el =
+                    self.render_split_body(colors, typography, font_family, prefs, window, cx);
                 div()
                     .id("structured-mode-body-split")
                     .flex_1()
@@ -110,21 +137,34 @@ impl StructuredSurfaceView {
     fn render_structured_subdomain(
         &mut self,
         colors: &ThemeColors,
+        typography: &ThemeTypography,
+        font_family: SharedString,
         prefs: ResolvedVisualPreferences,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let read_only = self.is_read_only_effective(cx);
         match &mut self.domain {
-            StructuredDomain::JsonGraph(graph) => {
-                render_json_graph_panel(graph, read_only, colors, prefs, window, cx)
+            StructuredDomain::JsonGraph(graph) => render_json_graph_panel(
+                graph,
+                JsonGraphRenderStyle {
+                    read_only,
+                    colors,
+                    typography,
+                    font_family,
+                    prefs,
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
+            StructuredDomain::Tabular(tabular) => {
+                render_tabular_panel(tabular, colors, typography, font_family, prefs, cx)
                     .into_any_element()
             }
-            StructuredDomain::Tabular(tabular) => {
-                render_tabular_panel(tabular, colors, prefs, cx).into_any_element()
-            }
             StructuredDomain::JsonLines(jsonl) => {
-                render_json_lines_panel(jsonl, colors, prefs, cx).into_any_element()
+                render_json_lines_panel(jsonl, colors, typography, font_family, prefs, cx)
+                    .into_any_element()
             }
         }
     }
@@ -132,11 +172,20 @@ impl StructuredSurfaceView {
     fn render_split_body(
         &mut self,
         colors: &ThemeColors,
+        typography: &ThemeTypography,
+        font_family: SharedString,
         prefs: ResolvedVisualPreferences,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let structured_el = self.render_structured_subdomain(colors, prefs, window, cx);
+        let structured_el = self.render_structured_subdomain(
+            colors,
+            typography,
+            font_family,
+            prefs,
+            window,
+            cx,
+        );
         let left_el = self.source_surface.clone().into_any_element();
         let state_snapshot = self.split_state.clone();
         render_split_container(

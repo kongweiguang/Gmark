@@ -167,6 +167,27 @@ impl StructuredSurfaceView {
                 }
                 false
             }
+            "space" | " " => {
+                let toggle_id = match &self.domain {
+                    StructuredDomain::JsonGraph(graph) => graph
+                        .selected_item
+                        .as_ref()
+                        .and_then(|sel| {
+                            graph
+                                .nodes()
+                                .iter()
+                                .find(|node| &node.id == sel && node.child_count > 0)
+                        })
+                        .map(|node| node.id.as_str().to_owned()),
+                    _ => None,
+                };
+                if let Some(id) = toggle_id {
+                    self.toggle_json_graph_collapse(&id, cx);
+                    true
+                } else {
+                    false
+                }
+            }
             "+" | "=" => {
                 self.json_graph_adjust_zoom(0.1, cx);
                 true

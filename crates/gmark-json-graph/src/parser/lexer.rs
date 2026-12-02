@@ -48,14 +48,20 @@ impl<'a> GraphParser<'a> {
     }
 
     fn read_string(&mut self, start: u64) -> Result<StringToken, JsonGraphError> {
+        let max_raw_bytes = DISPLAY_TEXT_BYTES * 4;
         let mut raw = vec![b'"'];
+        let mut truncated = false;
         let mut escaped = false;
         loop {
             let Some(byte) = self.cursor.bump()? else {
                 return Err(self.invalid(start, "unterminated string"));
             };
-            if raw.len() <= DISPLAY_TEXT_BYTES * 4 {
-                raw.push(byte);
+            if !truncated {
+                if raw.len() < max_raw_bytes {
+                    raw.push(byte);
+                } else {
+                    truncated = true;
+                }
             }
             if escaped {
                 if byte == b'u' {
@@ -68,8 +74,12 @@ impl<'a> GraphParser<'a> {
                                 self.invalid(self.cursor.position() - 1, "invalid unicode escape")
                             );
                         }
-                        if raw.len() <= DISPLAY_TEXT_BYTES * 4 {
-                            raw.push(hex);
+                        if !truncated {
+                            if raw.len() < max_raw_bytes {
+                                raw.push(hex);
+                            } else {
+                                truncated = true;
+                            }
                         }
                     }
                 } else if !matches!(byte, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') {
@@ -89,7 +99,7 @@ impl<'a> GraphParser<'a> {
                 _ => {}
             }
         }
-        let display = decode_bounded_string_prefix(raw)
+        let display = decode_bounded_string_prefix(raw, truncated)
             .ok_or_else(|| self.invalid(start, "invalid Unicode string escape"))?;
         Ok(StringToken {
             start,
@@ -231,8 +241,7 @@ fn truncate_display(mut value: String) -> String {
 
 /// 长字符串不物化完整值；给有界 JSON 前缀补上引号，并退到最后一个完整的
 /// UTF-8/escape 边界后再解码，避免把半个 `\uXXXX` 或多字节字符显示成乱码。
-fn decode_bounded_string_prefix(mut raw: Vec<u8>) -> Option<String> {
-    let truncated = raw.last() != Some(&b'"');
+fn decode_bounded_string_prefix(mut raw: Vec<u8>, truncated: bool) -> Option<String> {
     if !truncated {
         return serde_json::from_slice::<String>(&raw)
             .ok()

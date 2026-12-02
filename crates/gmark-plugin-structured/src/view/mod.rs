@@ -15,6 +15,7 @@ mod keyboard;
 mod mode;
 mod render;
 mod subscriptions;
+mod tabular_jsonl_actions;
 
 pub use mode::StructuredViewMode;
 
@@ -25,12 +26,15 @@ use gmark_document_core::{DocumentBackendKind, DocumentFormat, FormatId};
 use gmark_json_graph::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use gmark_paged_document::{FileIdentity, OpenProbe, OpenStrategy, ProbeOptions};
 use gmark_plugin_sdk::{
-    PaneItemEventSink, PaneItemId, SPLIT_VIEW_DIVIDER_WIDTH, SPLIT_VIEW_MAX_RATIO,
+    PaneItemEvent, PaneItemEventSink, PaneItemId, SPLIT_VIEW_DIVIDER_WIDTH, SPLIT_VIEW_MAX_RATIO,
     SPLIT_VIEW_MIN_RATIO, SplitViewState,
 };
-use gmark_plugin_source::{SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceView};
+use gmark_plugin_source::{
+    SharedSourceDocument, SourceEditorSettings, SourceSurfaceConfig, SourceSurfaceView,
+};
 use gmark_ui::i18n::I18nManager;
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription};
+use gmark_ui::theme::ThemeManager;
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window};
 
 use self::subscriptions::wire_subscriptions;
 
@@ -47,6 +51,14 @@ pub const MIN_SPLIT_RATIO: f32 = SPLIT_VIEW_MIN_RATIO;
 pub const MAX_SPLIT_RATIO: f32 = SPLIT_VIEW_MAX_RATIO;
 /// Width in pixels of the interactive draggable Split divider (`7px`).
 pub const SPLIT_DIVIDER_WIDTH: f32 = SPLIT_VIEW_DIVIDER_WIDTH;
+
+/// Deferred focus transfer target applied on the next `Render` pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PendingFocusTarget {
+    Surface,
+    TabularCellInput,
+    JsonLinesEditInput,
+}
 
 /// Format-specific subdomain state owned by [`StructuredSurfaceView`].
 pub enum StructuredDomain {
@@ -110,8 +122,10 @@ pub struct StructuredSurfaceView {
     pub(crate) inspector_open: bool,
     pub(crate) document_epoch: u64,
     pub(crate) last_projected_revision: Option<u64>,
+    pub(crate) last_reported_dirty: bool,
+    pub(crate) pending_pane_events: Vec<PaneItemEvent>,
     pub(crate) event_sink: Option<PaneItemEventSink>,
-    pub(crate) pending_focus_restore: bool,
+    pub(crate) pending_focus: Option<PendingFocusTarget>,
     pub(crate) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -225,9 +239,16 @@ impl StructuredSurfaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let domain = build_domain_for_format(&format_id, cx);
+        let initial_dirty = source_surface.read(cx).is_dirty();
         let mut subscriptions = wire_subscriptions(&source_surface, &domain, cx);
         subscriptions.push(cx.observe_global::<I18nManager>(|this, cx| {
             this.sync_localized_placeholders(cx);
+            cx.notify();
+        }));
+        subscriptions.push(cx.observe_global::<SourceEditorSettings>(|_this, cx| {
+            cx.notify();
+        }));
+        subscriptions.push(cx.observe_global::<ThemeManager>(|_this, cx| {
             cx.notify();
         }));
         let mut view = Self {
@@ -240,8 +261,10 @@ impl StructuredSurfaceView {
             inspector_open: false,
             document_epoch: 1,
             last_projected_revision: None,
+            last_reported_dirty: initial_dirty,
+            pending_pane_events: Vec::new(),
             event_sink: config.event_sink,
-            pending_focus_restore: false,
+            pending_focus: None,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -285,21 +308,26 @@ impl StructuredSurfaceView {
     }
 
     /// Switches view mode losslessly within this tab without affecting sibling views or Undo stack.
+    ///
+    /// Commits or cancels any active inline structured edit before leaving `Live`/`Split` so
+    /// keyboard focus and IME state never linger across mode transitions.
     pub fn set_view_mode(&mut self, mode: StructuredViewMode, cx: &mut Context<Self>) {
         if self.mode == mode {
             return;
         }
         let previous = self.mode;
-        self.mode = mode;
         if mode.is_read_only_projection() {
             self.cancel_any_active_edit();
+        } else {
+            self.finish_or_cancel_any_active_edit(cx);
         }
+        self.mode = mode;
         self.ensure_projection_current(cx);
         self.prepare_camera_after_mode_switch(previous, mode);
         cx.notify();
     }
 
-    fn cancel_any_active_edit(&mut self) {
+    pub(crate) fn cancel_any_active_edit(&mut self) {
         match &mut self.domain {
             StructuredDomain::JsonGraph(graph) => {
                 crate::json_graph::editing::cancel_edit(graph);
@@ -310,6 +338,25 @@ impl StructuredSurfaceView {
             }
             StructuredDomain::JsonLines(jsonl) => {
                 jsonl.cancel_record_edit();
+            }
+        }
+    }
+
+    pub(crate) fn finish_or_cancel_any_active_edit(&mut self, cx: &mut Context<Self>) {
+        match &self.domain {
+            StructuredDomain::JsonGraph(graph) if graph.edit_target.is_some() => {
+                self.cancel_any_active_edit();
+            }
+            StructuredDomain::Tabular(tabular) if tabular.editing_cell.is_some() => {
+                self.commit_or_cancel_tabular_edit_on_blur(cx);
+            }
+            StructuredDomain::JsonLines(jsonl) if jsonl.editing_record.is_some() => {
+                self.commit_or_cancel_jsonl_edit_on_blur(cx);
+            }
+            _ => {
+                if let StructuredDomain::JsonGraph(graph) = &mut self.domain {
+                    graph.context_menu = None;
+                }
             }
         }
     }
@@ -366,6 +413,30 @@ impl StructuredSurfaceView {
         }
     }
 
+    /// Queues `PaneItemEvent::DirtyChanged` whenever the shared document's dirty state flips.
+    pub(crate) fn notify_dirty_if_changed(&mut self, cx: &mut Context<Self>) {
+        let dirty = self.source_surface.read(cx).is_dirty();
+        if dirty != self.last_reported_dirty {
+            self.last_reported_dirty = dirty;
+            self.pending_pane_events.push(PaneItemEvent::DirtyChanged {
+                item_id: self.item_id,
+                dirty,
+            });
+            cx.notify();
+        }
+    }
+
+    /// Drains queued `PaneItemEvent`s (such as `DirtyChanged`) to the host workbench sink.
+    pub fn flush_pending_pane_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_pane_events.is_empty() {
+            return;
+        }
+        let events = std::mem::take(&mut self.pending_pane_events);
+        for event in events {
+            self.emit_pane_event(event, window, cx);
+        }
+    }
+
     /// Rebuilds the active subdomain projection if the shared document revision advanced.
     pub fn ensure_projection_current(&mut self, cx: &mut Context<Self>) {
         let current_rev = self.source_surface.read(cx).document().revision();
@@ -398,14 +469,7 @@ impl StructuredSurfaceView {
             }
         }
         self.last_projected_revision = Some(revision);
-    }
-
-    pub(crate) fn sync_after_structured_mutation(&mut self, cx: &mut Context<Self>) {
-        self.source_surface.update(cx, |source, cx| {
-            source.sync_from_shared_document(cx);
-        });
-        self.rebuild_projection(cx);
-        cx.notify();
+        self.notify_dirty_if_changed(cx);
     }
 }
 

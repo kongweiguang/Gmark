@@ -53,6 +53,23 @@ impl<'a> SnapshotCursor<'a> {
         Ok(byte)
     }
 
+    pub(super) fn skip_utf8_bom(&mut self) -> Result<(), JsonGraphError> {
+        if self.position != self.range.start || self.range.end.saturating_sub(self.position) < 3 {
+            return Ok(());
+        }
+        let start = self.position;
+        if self.peek()? != Some(0xEF) {
+            return Ok(());
+        }
+        let b0 = self.bump()?;
+        let b1 = self.bump()?;
+        let b2 = self.bump()?;
+        if (b0, b1, b2) != (Some(0xEF), Some(0xBB), Some(0xBF)) {
+            self.position = start;
+        }
+        Ok(())
+    }
+
     pub(super) fn skip_whitespace(&mut self) -> Result<(), JsonGraphError> {
         while self.peek()?.is_some_and(|byte| byte.is_ascii_whitespace()) {
             self.position += 1;
