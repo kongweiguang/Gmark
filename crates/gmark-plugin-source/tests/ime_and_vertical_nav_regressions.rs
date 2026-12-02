@@ -1,0 +1,184 @@
+// @author kongweiguang
+
+//! Regression tests for `SourceSurfaceView` typing-transaction Undo coalescing,
+//! persistent vertical `preferred_visual_x` navigation, and IME Undo/Redo guards.
+
+mod common;
+
+use gmark_document_core::FormatId;
+use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
+use gmark_ui::actions::{FocusNext, FocusPrev, MoveLeft};
+use gmark_workbench::{CommandDispatchResult, DocumentCommand};
+use gpui::{AppContext as _, CompositionEnd, EntityInputHandler, Focusable as _, TestAppContext};
+
+#[gpui::test]
+async fn source_surface_coalesces_continuous_typing_and_breaks_on_newline(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let (view, visual) = cx.add_window_view(|_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "start",
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .unwrap_or_else(|err| panic!("failed to create SourceSurfaceView: {err}"))
+    });
+    visual.run_until_parked();
+
+    view.update(visual, |surface, cx| {
+        assert!(surface.replace_document_range_typing(5..5, "a", cx));
+        assert!(surface.replace_document_range_typing(6..6, "b", cx));
+        assert!(surface.replace_document_range_typing(7..7, "c", cx));
+        // Newline breaks the typing group.
+        assert!(surface.replace_document_range_typing(8..8, "\n", cx));
+        assert!(surface.replace_document_range_typing(9..9, "x", cx));
+        assert!(surface.replace_document_range_typing(10..10, "y", cx));
+    });
+
+    let read_all = |surface: &SourceSurfaceView| {
+        let bytes = surface
+            .document()
+            .read_range(0..surface.document().len())
+            .unwrap_or_default();
+        String::from_utf8(bytes).unwrap_or_default()
+    };
+
+    view.read_with(visual, |surface, _| {
+        assert_eq!(read_all(surface), "startabc\nxy");
+    });
+
+    // Undo 1 reverts coalesced "xy".
+    view.update(visual, |surface, cx| {
+        assert!(surface.perform_undo(cx));
+        assert_eq!(read_all(surface), "startabc\n");
+    });
+    // Undo 2 reverts newline.
+    view.update(visual, |surface, cx| {
+        assert!(surface.perform_undo(cx));
+        assert_eq!(read_all(surface), "startabc");
+    });
+    // Undo 3 reverts coalesced "abc" in one step.
+    view.update(visual, |surface, cx| {
+        assert!(surface.perform_undo(cx));
+        assert_eq!(read_all(surface), "start");
+    });
+}
+
+#[gpui::test]
+async fn source_surface_preserves_preferred_visual_x_across_empty_line_and_clears_on_horizontal_move(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let (view, visual) = cx.add_window_view(|_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "0123456789\n\nabcdefghij",
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .unwrap_or_else(|err| panic!("failed to create SourceSurfaceView: {err}"))
+    });
+    visual.run_until_parked();
+
+    // Focus line 0 at column 6.
+    view.update_in(visual, |surface, window, cx| {
+        window.activate_window();
+        surface.focus_line_at(0, 6, window, cx);
+    });
+    visual.run_until_parked();
+
+    // Press Down -> lands on empty line 1 (col 0).
+    visual.dispatch_action(FocusNext);
+    visual.run_until_parked();
+    view.read_with(visual, |surface, _| {
+        assert_eq!(surface.active_line(), 1);
+    });
+
+    // Press Down again -> lands on line 2 near column 6, NOT column 0!
+    visual.dispatch_action(FocusNext);
+    visual.run_until_parked();
+    let col_on_line2 = view.read_with(visual, |surface, _| {
+        assert_eq!(surface.active_line(), 2);
+        let row_start = surface.document().line_range(2).map_or(0, |r| r.start);
+        surface
+            .document()
+            .selection()
+            .head
+            .byte_offset
+            .saturating_sub(row_start)
+    });
+    assert!(
+        col_on_line2 >= 4,
+        "vertical Down across empty line must preserve desired X column, got col {col_on_line2}"
+    );
+
+    // Move horizontally Left -> resets preferred_visual_x, then Up twice lands near the new column.
+    visual.dispatch_action(MoveLeft);
+    visual.run_until_parked();
+    let col_after_left = view.read_with(visual, |surface, _| {
+        let row_start = surface.document().line_range(2).map_or(0, |r| r.start);
+        surface
+            .document()
+            .selection()
+            .head
+            .byte_offset
+            .saturating_sub(row_start)
+    });
+    assert_eq!(col_after_left, col_on_line2.saturating_sub(1));
+
+    visual.dispatch_action(FocusPrev);
+    visual.run_until_parked();
+    visual.dispatch_action(FocusPrev);
+    visual.run_until_parked();
+    view.read_with(visual, |surface, _| {
+        assert_eq!(surface.active_line(), 0);
+        let col_on_line0 = surface.document().selection().head.byte_offset;
+        assert!(
+            col_on_line0 >= 3,
+            "vertical Up across empty line must preserve horizontal column, got col {col_on_line0}"
+        );
+    });
+}
+
+#[gpui::test]
+async fn source_surface_guards_undo_during_active_ime_composition(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let (view, visual) = cx.add_window_view(|_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "base",
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .unwrap_or_else(|err| panic!("failed to create SourceSurfaceView: {err}"))
+    });
+    visual.run_until_parked();
+
+    view.update_in(visual, |surface, window, cx| {
+        window.activate_window();
+        assert!(surface.replace_document_range(4..4, "_edited", cx));
+        surface.focus_line_at(0, 11, window, cx);
+        assert!(!surface.has_active_ime_composition(cx));
+
+        let line_entity = cx.new(|cx| gmark_ui::text::SourceLine::new("base_edited".to_owned(), cx));
+        line_entity.update(cx, |src, cx| {
+            src.focus_handle(cx).focus(window, cx);
+            src.composition_started(window, cx);
+            src.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+            assert!(src.has_ime_composition());
+            src.composition_ended(CompositionEnd::Cancelled, window, cx);
+        });
+        assert_eq!(
+            surface.dispatch_document_command(DocumentCommand::Undo, window, cx),
+            CommandDispatchResult::Handled
+        );
+    });
+    visual.run_until_parked();
+    view.read_with(visual, |surface, _| {
+        let bytes = surface
+            .document()
+            .read_range(0..surface.document().len())
+            .unwrap_or_default();
+        assert_eq!(String::from_utf8(bytes).unwrap_or_default(), "base");
+    });
+}

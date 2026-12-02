@@ -10,7 +10,7 @@ use gmark_paged_document::{
 };
 use gmark_ui::text::SourceLineEvent;
 use gmark_ui::text_editing::clamp_grapheme_boundary;
-use gpui::{ClipboardItem, Context, Focusable as _, ScrollStrategy, Window};
+use gpui::{ClipboardItem, Context, Focusable as _, Pixels, ScrollStrategy, Window};
 
 use crate::i18n;
 
@@ -55,6 +55,8 @@ impl SourceSurfaceView {
                 }
             };
 
+        self.typing_group = None;
+        self.preferred_visual_x = None;
         self.last_observed_revision = revision_after.0;
         self.fold_projection
             .apply_source_edit(range.clone(), start_line, end_line, replacement);
@@ -68,6 +70,8 @@ impl SourceSurfaceView {
         if self.is_read_only() {
             return false;
         }
+        self.typing_group = None;
+        self.preferred_visual_x = None;
         let changed = match self.document.undo() {
             Ok(changed) => changed,
             Err(error) => {
@@ -90,6 +94,8 @@ impl SourceSurfaceView {
         if self.is_read_only() {
             return false;
         }
+        self.typing_group = None;
+        self.preferred_visual_x = None;
         let changed = match self.document.redo() {
             Ok(changed) => changed,
             Err(error) => {
@@ -250,7 +256,21 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.focus_line_at_with_preferred_x(line, local_offset, None, window, cx);
+    }
+
+    /// Focuses logical `line` at `local_offset` while optionally preserving vertical navigation `preferred_x`.
+    pub(super) fn focus_line_at_with_preferred_x(
+        &mut self,
+        line: usize,
+        local_offset: usize,
+        preferred_x: Option<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.finish_pointer_drag(cx);
+        self.typing_group = None;
+        self.preferred_visual_x = preferred_x;
         let clamped_line = line.min(self.line_count().saturating_sub(1));
         self.fold_projection.ensure_line_visible(clamped_line);
         self.clear_cross_line_selection(Some(clamped_line), cx);
@@ -271,7 +291,7 @@ impl SourceSurfaceView {
         if let Some(entity) = self.ensure_row_line(clamped_line, cx) {
             self.suppress_line_edit_sync = true;
             entity.update(cx, |source_line, cx| {
-                source_line.move_to_with_preferred_x(clamped_local, None, cx);
+                source_line.move_to_with_preferred_x(clamped_local, preferred_x, cx);
                 let handle = source_line.focus_handle(cx);
                 window.focus(&handle, cx);
             });
@@ -315,14 +335,24 @@ impl SourceSurfaceView {
                     return;
                 }
                 let content_range = row_win.content_range.clone();
-                if self.replace_document_range(content_range.clone(), text, cx) {
+                let Some((local_range, inserted)) =
+                    super::typing_and_vertical::minimal_line_diff(row_win.text.as_ref(), text.as_str())
+                else {
+                    return;
+                };
+                let doc_range = content_range
+                    .start
+                    .saturating_add(local_range.start as u64)
+                    ..content_range.start.saturating_add(local_range.end as u64);
+                if self.replace_document_range_typing(doc_range, inserted, cx) {
                     let caret = content_range
                         .start
                         .saturating_add(selection.end as u64)
                         .min(self.document.len());
-                    let _ = self
-                        .document
-                        .set_selection(SourceSelection::collapsed(caret, SourceAffinity::After));
+                    let target_sel = SourceSelection::collapsed(caret, SourceAffinity::After);
+                    if self.document.selection() != target_sel {
+                        let _ = self.document.set_selection(target_sel);
+                    }
                     self.active_line = line;
                 }
             }
@@ -330,6 +360,8 @@ impl SourceSurfaceView {
                 if self.is_pointer_drag_active() {
                     return;
                 }
+                self.typing_group = None;
+                self.preferred_visual_x = None;
                 self.pending_shift_anchor = Some(self.current_selection_anchor_point());
                 self.clear_cross_line_selection(Some(line), cx);
                 self.active_line = line;
