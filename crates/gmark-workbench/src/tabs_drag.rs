@@ -37,7 +37,7 @@ impl Render for TabDragPreview {
             .border(px(1.0))
             .border_color(material.border)
             .bg(material.background)
-            .text_size(px(theme.typography.text_size * 0.86))
+            .text_size(px(theme.typography.dialog_body_size.clamp(12.0, 13.5)))
             .text_color(wb.text_primary)
             .overflow_hidden()
             .text_ellipsis()

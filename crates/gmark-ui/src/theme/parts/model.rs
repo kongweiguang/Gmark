@@ -71,6 +71,8 @@ struct ThemeDimensionsDe {
     centered_shrink_end: f32,
     centered_min_ratio: f32,
     centered_max_width: Option<f32>,
+    #[serde(default)]
+    content_width_unlimited: bool,
     dialog_width: f32,
     dialog_padding: f32,
     dialog_gap: f32,
@@ -195,6 +197,7 @@ impl<'de> Deserialize<'de> for ThemeDimensions {
             centered_shrink_end: raw.centered_shrink_end,
             centered_min_ratio: raw.centered_min_ratio,
             centered_max_width: raw.centered_max_width.unwrap_or(1200.0),
+            content_width_unlimited: raw.content_width_unlimited,
             dialog_width: raw.dialog_width,
             dialog_padding: raw.dialog_padding,
             dialog_gap: raw.dialog_gap,

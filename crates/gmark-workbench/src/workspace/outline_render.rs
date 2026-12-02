@@ -109,7 +109,7 @@ fn render_sidebar_with_header(
             )
             .child(
                 div()
-                    .text_size(px(t.text_size * 0.88))
+                    .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
                     .text_color(wb.text_tertiary)
                     .child(strings.document_sidebar_empty.clone()),
             )
@@ -129,7 +129,7 @@ fn render_sidebar_with_header(
                         .px(px(8.0))
                         .py(px(6.0))
                         .rounded(px(6.0))
-                        .text_size(px(t.text_size * 0.86))
+                        .text_size(px(t.dialog_body_size.clamp(12.0, 13.0)))
                         .text_color(if row.entry.id.as_ref() == "info:name" {
                             wb.text_primary
                         } else {
@@ -198,7 +198,7 @@ fn render_sidebar_with_header(
                         .min_w(px(0.0))
                         .overflow_hidden()
                         .truncate()
-                        .text_size(px(t.text_size * 0.88))
+                        .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
                         .text_color(if is_active {
                             wb.text_primary
                         } else {
@@ -248,7 +248,7 @@ fn render_sidebar_with_header(
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(t.text_size * 0.92))
+                        .text_size(px(t.dialog_body_size.clamp(12.0, 14.0)))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(wb.text_primary)
                         .child(header.title.clone()),

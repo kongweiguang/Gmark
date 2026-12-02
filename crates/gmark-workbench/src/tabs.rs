@@ -127,7 +127,7 @@ pub fn render_pane_tab_strip(
     let style = tab_strip_style(&theme, visual_prefs);
     let active_index = leaf.active_index().unwrap_or(0);
     let inactive_height = (WORKBENCH_TAB_STRIP_HEIGHT - 6.0).max(24.0);
-    let text_size = theme.typography.text_size * 0.88;
+    let text_size = theme.typography.dialog_body_size.clamp(12.0, 13.5);
     let strip_selector = format!("wb-pane-tabs-{}", pane_id.as_uuid());
     let strip_id = SharedString::from(strip_selector.clone());
     let scroll_selector = format!("ui-tabs-scroll-{}", pane_id.as_uuid());

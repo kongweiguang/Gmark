@@ -56,13 +56,14 @@ pub(super) fn render_search_body(
             }))
     };
 
+    let shell_text_size = t.dialog_body_size.clamp(12.0, 13.5);
     let results_view: AnyElement = if view.search_running {
         render_search_status(
             "wb-search-running",
             REFRESH_ICON,
             &strings.workspace_search_running,
             wb.accent,
-            t.text_size * 0.88,
+            shell_text_size,
         )
     } else if let Some(error) = view.search_error.as_ref() {
         render_search_status(
@@ -70,7 +71,7 @@ pub(super) fn render_search_body(
             WARNING_ICON,
             error,
             wb.danger,
-            t.text_size * 0.88,
+            shell_text_size,
         )
     } else if view.search_results.is_empty() {
         let msg = if view.search_input.read(cx).text().is_empty() {
@@ -83,7 +84,7 @@ pub(super) fn render_search_body(
             SEARCH_TAB_ICON,
             msg,
             wb.text_tertiary,
-            t.text_size * 0.88,
+            shell_text_size,
         )
     } else {
         let mut list = div().w_full().flex().flex_col().gap(px(4.0));
@@ -108,7 +109,7 @@ pub(super) fn render_search_body(
                             .items_center()
                             .justify_between()
                             .gap(px(4.0))
-                            .text_size(px(t.text_size * 0.78))
+                            .text_size(px((shell_text_size - 1.5).clamp(12.0, 12.5)))
                             .text_color(wb.text_secondary)
                             .child(
                                 div()
@@ -123,7 +124,7 @@ pub(super) fn render_search_body(
                         div()
                             .overflow_hidden()
                             .truncate()
-                            .text_size(px(t.text_size * 0.85))
+                            .text_size(px(shell_text_size.clamp(12.0, 13.0)))
                             .text_color(wb.text_primary)
                             .child(item.preview.clone()),
                     )

@@ -17,8 +17,8 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 pub(crate) use crate::ui_controls::{
-    SegmentedOption, StepperSpec, four_mode_selector, notice_banner, segmented_selector,
-    stepper_control, svg_mode_selector,
+    PresetPill, SegmentedOption, StepperSpec, four_mode_selector, notice_banner,
+    segmented_selector, stepper_with_presets, svg_mode_selector,
 };
 
 /// 左侧全高导航栏宽度（兼顾中文多文件类型分组标题与紧凑搜索框不裁切）。

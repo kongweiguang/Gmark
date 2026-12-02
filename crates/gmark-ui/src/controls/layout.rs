@@ -20,6 +20,9 @@ pub fn centered_column_ratio(viewport_width: f32, dimensions: &ThemeDimensions) 
 #[must_use]
 pub fn centered_column_width(viewport_width: f32, dimensions: &ThemeDimensions) -> f32 {
     let available_content_width = (viewport_width - dimensions.editor_padding * 2.0).max(1.0);
+    if dimensions.content_width_unlimited {
+        return available_content_width;
+    }
     let centered_ratio = centered_column_ratio(viewport_width, dimensions);
     (available_content_width * centered_ratio)
         .max(320.0)

@@ -178,6 +178,89 @@ pub(crate) struct StepperSpec {
     pub(crate) can_increase: bool,
 }
 
+/// 快捷档位胶囊点击回调别名。
+pub(crate) type PresetSelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// 步进器下方的常用快捷档位胶囊条目。
+pub(crate) struct PresetPill {
+    pub(crate) label: SharedString,
+    pub(crate) slug: &'static str,
+    pub(crate) active: bool,
+    pub(crate) on_select: PresetSelectHandler,
+}
+
+/// 渲染「步进器 + 常用快捷档位胶囊」复合控件（支持单步/Shift×5 粗步进与一键切档）。
+pub(crate) fn stepper_with_presets(
+    spec: StepperSpec,
+    presets: Vec<PresetPill>,
+    on_decrease: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_increase: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+    visual_prefs: ResolvedVisualPreferences,
+) -> AnyElement {
+    let wb = &theme.colors.workbench;
+    let solid = wb.material(SurfaceKind::Solid, visual_prefs);
+    let prefix = spec.id_prefix;
+    let stepper = stepper_control(spec, on_decrease, on_increase, theme, visual_prefs);
+
+    let mut pills = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(px(4.0));
+    for pill in presets {
+        let elem_id = format!("{prefix}-preset-{}", pill.slug);
+        let selector = elem_id.clone();
+        let on_select = pill.on_select;
+        let active = pill.active;
+        pills = pills.child(
+            div()
+                .id(SharedString::from(elem_id))
+                .debug_selector(move || selector.clone())
+                .px(px(7.0))
+                .py(px(2.0))
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(if active { wb.accent } else { solid.border })
+                .bg(if active {
+                    wb.accent_soft
+                } else {
+                    wb.control_surface
+                })
+                .text_xs()
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    wb.accent
+                } else {
+                    wb.text_secondary
+                })
+                .cursor_pointer()
+                .when(!active, |this| {
+                    this.hover(move |s| s.bg(wb.control_hover).text_color(wb.text_primary))
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    on_select(window, cx);
+                    cx.stop_propagation();
+                })
+                .child(pill.label),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(6.0))
+        .child(stepper)
+        .child(pills)
+        .into_any_element()
+}
+
 /// 渲染带 `-` / 数值显示 / `+` 的紧凑步进器（用于字号、行高、页面宽度）。
 pub(crate) fn stepper_control(
     spec: StepperSpec,

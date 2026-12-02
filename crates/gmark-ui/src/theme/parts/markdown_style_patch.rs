@@ -61,6 +61,8 @@ pub struct HeadingStylePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_height: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<FontWeightDef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub margin_top: Option<f32>,
@@ -74,6 +76,7 @@ impl HeadingStylePatch {
     fn from_token(token: &HeadingStyleToken) -> Self {
         Self {
             size: Some(token.size),
+            line_height: Some(token.line_height),
             weight: Some(token.weight.clone()),
             margin_top: Some(token.margin_top),
             margin_bottom: Some(token.margin_bottom),
@@ -82,14 +85,13 @@ impl HeadingStylePatch {
     }
 
     fn apply_to(&self, target: &mut HeadingStyleToken) {
-        copy_some_fields!(self, target, [size, margin_top, margin_bottom, bottom_border]);
-        if let Some(ref v) = self.weight {
-            target.weight = v.clone();
-        }
+        copy_some_fields!(self, target, [size, line_height, margin_top, margin_bottom, bottom_border]);
+        if let Some(ref v) = self.weight { target.weight = v.clone(); }
     }
 
     fn validate(&self, prefix: &str) -> Result<(), PackError> {
         validate_positive_f32(&format!("{prefix}.size"), self.size)?;
+        validate_positive_f32(&format!("{prefix}.line_height"), self.line_height)?;
         validate_non_negative_f32(&format!("{prefix}.margin_top"), self.margin_top)?;
         validate_non_negative_f32(&format!("{prefix}.margin_bottom"), self.margin_bottom)?;
         Ok(())
@@ -187,30 +189,14 @@ impl MarkdownTypographyPatch {
                 script_offset,
             ]
         );
-        if let Some(ref p) = self.h1 {
-            p.apply_to(&mut target.h1);
-        }
-        if let Some(ref p) = self.h2 {
-            p.apply_to(&mut target.h2);
-        }
-        if let Some(ref p) = self.h3 {
-            p.apply_to(&mut target.h3);
-        }
-        if let Some(ref p) = self.h4 {
-            p.apply_to(&mut target.h4);
-        }
-        if let Some(ref p) = self.h5 {
-            p.apply_to(&mut target.h5);
-        }
-        if let Some(ref p) = self.h6 {
-            p.apply_to(&mut target.h6);
-        }
-        if let Some(ref v) = self.table_header_weight {
-            target.table_header_weight = v.clone();
-        }
-        if let Some(ref v) = self.callout_title_weight {
-            target.callout_title_weight = v.clone();
-        }
+        if let Some(ref p) = self.h1 { p.apply_to(&mut target.h1); }
+        if let Some(ref p) = self.h2 { p.apply_to(&mut target.h2); }
+        if let Some(ref p) = self.h3 { p.apply_to(&mut target.h3); }
+        if let Some(ref p) = self.h4 { p.apply_to(&mut target.h4); }
+        if let Some(ref p) = self.h5 { p.apply_to(&mut target.h5); }
+        if let Some(ref p) = self.h6 { p.apply_to(&mut target.h6); }
+        if let Some(ref v) = self.table_header_weight { target.table_header_weight = v.clone(); }
+        if let Some(ref v) = self.callout_title_weight { target.callout_title_weight = v.clone(); }
     }
 
     /// 校验排版补丁中的所有浮点字号、行高与标题间距均为有限合法值。

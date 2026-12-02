@@ -71,6 +71,7 @@ struct EditorPreferencesFile {
     font_size: u8,
     line_height_percent: u16,
     content_width: u16,
+    content_width_unlimited: bool,
     show_tab_bar_actions: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     recent_editing_commands: Vec<String>,
@@ -156,6 +157,7 @@ impl From<&AppPreferences> for PreferencesFile {
                 font_size: value.editor_font_size,
                 line_height_percent: value.editor_line_height_percent,
                 content_width: value.editor_content_width,
+                content_width_unlimited: value.editor_content_width_unlimited,
                 show_tab_bar_actions: value.show_tab_bar_actions,
                 recent_editing_commands: value.recent_editing_commands.clone(),
                 font_family: value.editor_font_family.clone(),

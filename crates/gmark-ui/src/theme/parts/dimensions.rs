@@ -137,6 +137,8 @@ pub struct ThemeDimensions {
     pub centered_min_ratio: f32,
     /// Maximum content-column width after responsive centering.
     pub centered_max_width: f32,
+    /// When true, the content column expands to fill the editor viewport without a max-width cap.
+    pub content_width_unlimited: bool,
     /// Width of the unsaved-changes dialog.
     pub dialog_width: f32,
     /// Padding inside the unsaved-changes dialog.

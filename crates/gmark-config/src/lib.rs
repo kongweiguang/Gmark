@@ -13,6 +13,7 @@ mod preferences;
 mod preferences_storage;
 mod preferences_toml;
 mod recent_files;
+mod typography;
 mod workspace_codec;
 mod workspace_session;
 
@@ -40,6 +41,14 @@ pub use recent_files::{
     RECENT_FILES_LIMIT, RECENT_FILES_MAX_BYTES, read_recent_files, read_recent_files_with_dirs,
     record_recent_file, record_recent_file_with_dirs, remove_recent_file,
     remove_recent_file_with_dirs,
+};
+pub use typography::{
+    DEFAULT_EDITOR_CONTENT_WIDTH, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
+    EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP,
+    MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_FAMILY_CHARS, MAX_EDITOR_FONT_SIZE,
+    MAX_EDITOR_LINE_HEIGHT_PERCENT, MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE,
+    MIN_EDITOR_LINE_HEIGHT_PERCENT, normalize_editor_content_width, normalize_editor_font_family,
+    normalize_editor_font_size, normalize_editor_line_height_percent,
 };
 pub use workspace_session::{
     SessionAnchor, SessionSelection, WORKSPACE_SESSION_VERSION, WorkspaceSession,

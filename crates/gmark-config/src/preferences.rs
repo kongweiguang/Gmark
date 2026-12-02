@@ -402,6 +402,8 @@ pub struct AppPreferences {
     pub editor_line_height_percent: u16,
     /// 编辑器内容宽度。
     pub editor_content_width: u16,
+    /// 是否取消最大列宽限制，使正文随窗口宽度铺满。
+    pub editor_content_width_unlimited: bool,
     /// 编辑器字体族。
     pub editor_font_family: String,
     /// 是否显示标签栏操作。
@@ -442,9 +444,10 @@ impl Default for AppPreferences {
             auto_pair_markdown: true,
             code_folding: true,
             format_on_save: false,
-            editor_font_size: 16,
-            editor_line_height_percent: 160,
-            editor_content_width: 1200,
+            editor_font_size: crate::DEFAULT_EDITOR_FONT_SIZE,
+            editor_line_height_percent: crate::DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
+            editor_content_width: crate::DEFAULT_EDITOR_CONTENT_WIDTH,
+            editor_content_width_unlimited: false,
             editor_font_family: String::new(),
             show_tab_bar_actions: false,
             recent_editing_commands: Vec::new(),

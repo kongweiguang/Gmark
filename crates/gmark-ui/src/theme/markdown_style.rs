@@ -20,11 +20,18 @@ pub use patch::{
     MarkdownTypographyPatch,
 };
 
+const fn default_heading_line_height() -> f32 {
+    1.4
+}
+
 /// 单级标题（H1–H6）的排版与间距令牌。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeadingStyleToken {
     /// 标题字号（px）。
     pub size: f32,
+    /// 标题行高倍率（缺省回退至 1.4）。
+    #[serde(default = "default_heading_line_height")]
+    pub line_height: f32,
     /// 标题字重。
     pub weight: FontWeightDef,
     /// 标题上外边距（px）。
@@ -89,49 +96,55 @@ impl Default for MarkdownTypographyTokens {
             code_font_family: None,
             mermaid_font_family: None,
             text_size: 16.0,
-            text_line_height: 1.6,
-            heading_line_height: 1.3,
+            text_line_height: 1.625,
+            heading_line_height: 1.4,
             code_size: 15.0,
             h1: HeadingStyleToken {
-                size: 32.0,
+                size: 26.0,
+                line_height: 1.35,
                 weight: FontWeightDef::Bold,
-                margin_top: 20.0,
+                margin_top: 26.0,
                 margin_bottom: 10.0,
-                bottom_border: true,
+                bottom_border: false,
             },
             h2: HeadingStyleToken {
-                size: 24.0,
+                size: 22.0,
+                line_height: 1.38,
                 weight: FontWeightDef::Bold,
-                margin_top: 16.0,
+                margin_top: 22.0,
                 margin_bottom: 8.0,
-                bottom_border: true,
+                bottom_border: false,
             },
             h3: HeadingStyleToken {
                 size: 20.0,
+                line_height: 1.4,
                 weight: FontWeightDef::Semibold,
-                margin_top: 14.0,
-                margin_bottom: 6.0,
+                margin_top: 20.0,
+                margin_bottom: 8.0,
                 bottom_border: false,
             },
             h4: HeadingStyleToken {
                 size: 18.0,
+                line_height: 1.4,
                 weight: FontWeightDef::Semibold,
-                margin_top: 12.0,
-                margin_bottom: 4.0,
+                margin_top: 18.0,
+                margin_bottom: 8.0,
                 bottom_border: false,
             },
             h5: HeadingStyleToken {
                 size: 16.0,
+                line_height: 1.45,
                 weight: FontWeightDef::Semibold,
-                margin_top: 10.0,
-                margin_bottom: 4.0,
+                margin_top: 16.0,
+                margin_bottom: 6.0,
                 bottom_border: false,
             },
             h6: HeadingStyleToken {
-                size: 14.0,
+                size: 15.0,
+                line_height: 1.45,
                 weight: FontWeightDef::Semibold,
-                margin_top: 8.0,
-                margin_bottom: 4.0,
+                margin_top: 14.0,
+                margin_bottom: 6.0,
                 bottom_border: false,
             },
             table_header_weight: FontWeightDef::Semibold,
