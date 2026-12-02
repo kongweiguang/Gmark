@@ -82,7 +82,7 @@ impl MarkdownView {
         self.view_mode
     }
 
-    /// 切换本窗格独立的视图模式，并同步块的只读态、替换栏可见性与无障碍修订号。
+    /// 切换本窗格独立的视图模式，并同步块的只读态、替换栏可见性、源码表面与无障碍修订号。
     pub fn set_view_mode(&mut self, mode: MarkdownViewMode, cx: &mut Context<Self>) {
         if self.view_mode == mode {
             return;
@@ -90,6 +90,15 @@ impl MarkdownView {
         self.view_mode = mode;
         if mode.is_read_only_projection() {
             self.find_state.replace_visible = false;
+        }
+        if mode.shows_source() {
+            self.sync_source_surface_from_shared(cx);
+            if self.find_state.visible {
+                self.sync_source_surface_search_highlights(cx);
+            }
+        }
+        if mode == MarkdownViewMode::Source {
+            self.clear_cross_block_selection(cx);
         }
         let read_only = self.is_editing_blocked();
         self.set_all_blocks_read_only(read_only, cx);
@@ -106,9 +115,11 @@ impl MarkdownView {
         self.split_ratio
     }
 
-    /// 更新本窗格独立的 Split 分割比例。
+    /// 更新本窗格独立的 Split 分割比例，并同步内嵌 `SplitViewHost`。
     pub fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
         let clamped = clamp_split_ratio(ratio);
+        self.split_host
+            .update(cx, |host, cx| host.set_ratio(clamped, cx));
         if (self.split_ratio - clamped).abs() < f32::EPSILON {
             return;
         }
@@ -170,12 +181,6 @@ impl MarkdownView {
         &self.rendered_scroll_handle
     }
 
-    /// 返回源码列（Source / Split 左侧）虚拟列表滚动句柄，供测试核验源码行同步滚动。
-    #[must_use]
-    pub fn source_scroll_handle(&self) -> &gpui::UniformListScrollHandle {
-        &self.source_scroll_handle
-    }
-
     /// 返回当前查找与替换状态机引用。
     #[must_use]
     pub fn find_state(&self) -> &MarkdownFindState {
@@ -233,13 +238,14 @@ impl MarkdownView {
         self.cross_block_selection.as_ref()
     }
 
-    /// 设置或清空当前跨块选区。
+    /// 设置或清空当前跨块选区，并同步投影到各可见块的视觉高亮。
     pub fn set_cross_block_selection(
         &mut self,
         selection: Option<CrossBlockSelection>,
         cx: &mut Context<Self>,
     ) {
         self.cross_block_selection = selection;
+        self.sync_cross_block_selection_projection(cx);
         self.sync_live_cursor_and_selection(cx);
         cx.notify();
     }
@@ -268,17 +274,13 @@ impl MarkdownView {
         self.recovery_dir.as_deref()
     }
 
-    /// 检查全部可见 `Block`、已挂载 `SourceLine` 及查找/替换/跳转 `TextInput` 是否存在活跃 IME 组合。
+    /// 检查全部可见 `Block`、内嵌 `SourceSurfaceView` 及查找/替换/跳转 `TextInput` 是否存在活跃 IME 组合。
     #[must_use]
     pub fn has_active_ime_composition(&self, cx: &App) -> bool {
         if self.find_state.has_active_ime(cx) || self.go_to_input.read(cx).has_ime_composition() {
             return true;
         }
-        if self
-            .source_line_views
-            .values()
-            .any(|line| line.read(cx).has_ime_composition())
-        {
+        if self.source_surface.read(cx).has_active_ime_composition(cx) {
             return true;
         }
         if self

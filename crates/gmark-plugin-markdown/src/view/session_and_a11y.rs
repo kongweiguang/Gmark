@@ -270,6 +270,9 @@ impl MarkdownView {
         }
         if let Some(ratio) = state.split_ratio {
             self.split_ratio = clamp_split_ratio(ratio);
+            let ratio_clamped = self.split_ratio;
+            self.split_host
+                .update(cx, |host, cx| host.set_ratio(ratio_clamped, cx));
         }
         if let Some(selection) = &state.selection {
             let len = self.document.len().min(usize::MAX as u64) as usize;

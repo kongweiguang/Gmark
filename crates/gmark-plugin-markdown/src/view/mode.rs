@@ -8,18 +8,21 @@
 use std::path::PathBuf;
 
 use gmark_document_core::{DocumentMode, DocumentViewId, TextEncoding};
+use gmark_plugin_sdk::{
+    PaneItemEventSink, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO, SPLIT_VIEW_MAX_RATIO,
+    SPLIT_VIEW_MIN_RATIO,
+};
 use gmark_ui::accessibility::AccessibilityMode;
-use gmark_plugin_sdk::{PaneItemEventSink, PaneItemId};
 use serde::{Deserialize, Serialize};
 
 use crate::link_completion::WorkspaceMarkdownProvider;
 
-/// Split 模式默认源码/预览列比例。
-pub const DEFAULT_SPLIT_RATIO: f32 = 0.5;
-/// Split 比例允许的最小下限。
-pub const MIN_SPLIT_RATIO: f32 = 0.2;
-/// Split 比例允许的最大上限。
-pub const MAX_SPLIT_RATIO: f32 = 0.8;
+/// Split 模式默认源码/预览列比例（与 `SplitViewHost` 保持一致）。
+pub const DEFAULT_SPLIT_RATIO: f32 = SPLIT_VIEW_DEFAULT_RATIO;
+/// Split 比例允许的最小下限（与 `SplitViewHost` 一致，防止窄分栏塌陷）。
+pub const MIN_SPLIT_RATIO: f32 = SPLIT_VIEW_MIN_RATIO;
+/// Split 比例允许的最大上限（与 `SplitViewHost` 一致）。
+pub const MAX_SPLIT_RATIO: f32 = SPLIT_VIEW_MAX_RATIO;
 
 /// 通过 `OverlayRequest::OpenCustomModal` 提交给 `Workbench` `OverlayStack` 的模态类别常量。
 pub mod overlay_kind {

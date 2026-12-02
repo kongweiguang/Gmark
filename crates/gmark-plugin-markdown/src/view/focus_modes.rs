@@ -101,13 +101,6 @@ impl MarkdownView {
     pub(super) fn request_typewriter_scroll(&mut self) {
         if self.typewriter_mode {
             self.pending_typewriter_scroll = true;
-            if matches!(
-                self.view_mode,
-                MarkdownViewMode::Source | MarkdownViewMode::Split
-            ) {
-                self.source_scroll_handle
-                    .scroll_to_item(self.active_source_line, gpui::ScrollStrategy::Center);
-            }
         }
     }
 

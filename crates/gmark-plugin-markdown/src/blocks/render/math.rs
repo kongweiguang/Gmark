@@ -375,4 +375,111 @@ impl Block {
                 .into_any_element(),
         }
     }
+
+    /// 渲染混合行内段落中的行内公式片段，同步记录几何边界并在选中时绘制选区高亮。
+    pub(super) fn render_inline_math_segment(
+        &self,
+        math: &crate::markdown::inline::InlineMath,
+        span: &crate::markdown::inline::InlineSpan,
+        find_highlight: MixedInlineFindHighlight,
+        run_ctx: &super::inline_runs::InlineRunRenderCtx<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = run_ctx.theme;
+        let base_color = run_ctx.style.base_color;
+        let font_size = run_ctx.style.font_size;
+        let mut color = base_color;
+        if let Some(style) = span.html_style
+            && let Some(html_color) = style.color
+        {
+            color = html_css_color_to_hsla(html_color, color);
+        }
+        let math_size = crate::render::latex::inline_math_font_size(font_size);
+        let max_height = math_size * 1.65;
+        let selected = run_ctx
+            .selection
+            .as_ref()
+            .is_some_and(|sel| sel.start < span.range.end && sel.end > span.range.start);
+        let rendered = match crate::render::latex::render_inline_math_svg(&math.body, color, math_size)
+        {
+            Ok(rendered) => {
+                let image = match crate::render::latex::fit_inline_math_display_size(
+                    &rendered.svg,
+                    max_height,
+                ) {
+                    Some((width, height)) => img(rendered.path)
+                        .w(px(width))
+                        .h(px(height))
+                        .object_fit(ObjectFit::Contain),
+                    None => img(rendered.path)
+                        .max_h(px(max_height))
+                        .object_fit(ObjectFit::Contain),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(max_height))
+                    .child(image)
+                    .into_any_element()
+            }
+            Err(_) => self.render_inline_text_segment(
+                &math.source,
+                span,
+                super::inline_runs::InlineTextSegmentOpts {
+                    find_highlight,
+                    selected,
+                    probe_range: None,
+                },
+                theme,
+                InlineTextStyle {
+                    base_color,
+                    font_size,
+                    font_weight: FontWeight::NORMAL,
+                },
+                cx,
+            ),
+        };
+        let block = cx.entity().downgrade();
+        let source = math.source.clone();
+        let range = span.range.clone();
+        let mut container = div()
+            .id(ElementId::Name(
+                format!("inline-math-{}-{}", self.record.id, range.start).into(),
+            ))
+            .relative()
+            .debug_selector(|| "inline-math-editor-target".to_owned())
+            .cursor(CursorStyle::PointingHand)
+            .on_click(move |_event, window, cx| {
+                let _ = block.update(cx, |block, cx| {
+                    if !block.is_read_only() {
+                        block.begin_inline_math_edit(&source, range.clone(), window, cx);
+                    }
+                });
+            });
+        match find_highlight {
+            MixedInlineFindHighlight::None => {}
+            MixedInlineFindHighlight::Match => {
+                container = container.rounded(px(2.0)).bg(theme.colors.find_match_bg);
+            }
+            MixedInlineFindHighlight::ActiveMatch => {
+                let mut active_border = theme.colors.find_match_active_bg;
+                active_border.a = (active_border.a * 1.9).clamp(0.65, 0.92);
+                container = container
+                    .rounded(px(2.5))
+                    .border(px(1.0))
+                    .border_color(active_border)
+                    .bg(theme.colors.find_match_active_bg);
+            }
+        }
+        if selected {
+            container = container.rounded(px(2.0)).bg(theme.colors.workbench.selection);
+        }
+        if run_ctx.track_segments {
+            container = container.child(super::selectable_elements::segment_bounds_probe_canvas(
+                span.range.clone(),
+                std::sync::Arc::clone(&self.mixed_inline_segment_bounds),
+            ));
+        }
+        container.child(rendered).into_any_element()
+    }
 }

@@ -3,6 +3,9 @@
 use super::*;
 use crate::blocks::state::UndoCaptureKind;
 use gmark_ui::actions::*;
+use gmark_ui::text_editing::{
+    MultiClickDragState, SelectionGranularity, extend_unit_selection, word_range_at,
+};
 
 #[derive(Clone)]
 pub struct MathPaletteDrag;
@@ -160,6 +163,7 @@ impl Block {
         true
     }
 
+    /// 公式 LaTeX 源码输入框鼠标按下：支持 Shift 扩选、双击按词选中与三击全选（RC4）。
     pub fn on_math_source_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -169,8 +173,25 @@ impl Block {
         self.math_source_focus_handle.focus(window, cx);
         let offset = self.math_source_index_for_point(event.position);
         if event.modifiers.shift {
+            self.math_source_drag_state = None;
             self.select_math_source_to(offset);
+        } else if event.click_count >= 3 {
+            let len = self.math_source_text().len();
+            self.math_source_drag_state = Some(MultiClickDragState {
+                anchor_unit: 0..len,
+                granularity: SelectionGranularity::Line,
+            });
+            self.set_math_source_selection(0..len, false);
+        } else if event.click_count == 2 {
+            let text = self.math_source_text();
+            let word = word_range_at(&text, offset);
+            self.math_source_drag_state = Some(MultiClickDragState {
+                anchor_unit: word.clone(),
+                granularity: SelectionGranularity::Word,
+            });
+            self.set_math_source_selection(word, false);
         } else {
+            self.math_source_drag_state = None;
             self.set_math_source_selection(offset..offset, false);
         }
         self.math_source_is_selecting = true;
@@ -185,6 +206,7 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         self.math_source_is_selecting = false;
+        self.math_source_drag_state = None;
         cx.stop_propagation();
     }
 
@@ -196,8 +218,9 @@ impl Block {
     ) {
         // GPUI dispatches mouse_up_out during capture. Leave propagation intact
         // so the control under the pointer can still synthesize its click.
-        if self.math_source_is_selecting {
+        if self.math_source_is_selecting || self.math_source_drag_state.is_some() {
             self.math_source_is_selecting = false;
+            self.math_source_drag_state = None;
             cx.notify();
         }
     }
@@ -215,11 +238,20 @@ impl Block {
         // selection. Only an active left-button drag changes the input range.
         if !event.dragging() {
             self.math_source_is_selecting = false;
+            self.math_source_drag_state = None;
             cx.notify();
             return;
         }
         cx.stop_propagation();
-        self.select_math_source_to(self.math_source_index_for_point(event.position));
+        let offset = self.math_source_index_for_point(event.position);
+        if let Some(drag) = self.math_source_drag_state.clone() {
+            let text = self.math_source_text();
+            let (range, reversed) =
+                extend_unit_selection(&text, drag.anchor_unit, offset, drag.granularity);
+            self.set_math_source_selection(range, reversed);
+        } else {
+            self.select_math_source_to(offset);
+        }
         cx.notify();
     }
 

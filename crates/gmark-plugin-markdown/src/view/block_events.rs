@@ -60,8 +60,21 @@ impl MarkdownView {
                 self.sync_spellcheck_state(cx);
                 self.request_typewriter_scroll();
             }
-            BlockEvent::SelectionChanged | BlockEvent::RequestFocus => {
+            BlockEvent::SelectionChanged => {
                 self.active_block_id = Some(entity_id);
+                if self.pointer_block_drag.is_none() && self.cross_block_selection.is_some() {
+                    self.clear_cross_block_selection(cx);
+                }
+                self.refresh_workspace_link_completion(&block, cx);
+                self.sync_live_cursor_and_selection(cx);
+                self.sync_spellcheck_state(cx);
+                self.request_typewriter_scroll();
+                self.bump_accessibility_revision();
+                cx.notify();
+            }
+            BlockEvent::RequestFocus => {
+                self.active_block_id = Some(entity_id);
+                self.pending_focus_block = Some(entity_id);
                 self.refresh_workspace_link_completion(&block, cx);
                 self.sync_live_cursor_and_selection(cx);
                 self.sync_spellcheck_state(cx);
@@ -229,18 +242,7 @@ impl MarkdownView {
                 }
             }
             BlockEvent::RequestRenderedSelectAll => {
-                let visible = self.visible_blocks_after_folds(cx);
-                if let (Some(first), Some(last)) = (visible.first(), visible.last()) {
-                    let last_len = last.entity.read(cx).display_text().len();
-                    self.cross_block_selection = Some(super::CrossBlockSelection {
-                        anchor_block: first.entity.entity_id(),
-                        anchor_offset: 0,
-                        head_block: last.entity.entity_id(),
-                        head_offset: last_len,
-                    });
-                    self.sync_live_cursor_and_selection(cx);
-                    cx.notify();
-                }
+                self.select_all_rendered_blocks(cx);
             }
             BlockEvent::RequestOpenLink {
                 prompt_target,

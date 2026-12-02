@@ -216,10 +216,14 @@ impl Render for Block {
         // 但失焦时仍需走专用元数据视觉；Source/Split 左栏是单一 Paragraph，不受影响。
         let rendered_frontmatter = self.record.is_yaml_frontmatter();
         let rendered_comment = self.kind() == BlockKind::Comment;
+        if !focused && self.has_mixed_inline_visuals() {
+            self.last_layout = None;
+            self.last_bounds = None;
+        }
 
         // Source-mode rendering: raw text with no formatting.
         if self.is_source_raw_mode()
-            && !rendered_frontmatter
+            && (!rendered_frontmatter || focused)
             && !rendered_comment
             // Mermaid 的局部工作台始终由下方专用分支渲染；焦点不再隐式决定源码/预览。
             && self.kind() != BlockKind::MermaidBlock

@@ -34,14 +34,32 @@ impl Block {
                 return focused_base.child(raw_text).into_any_element();
             };
             self.sync_html_details_state(&html.raw_source);
+            self.last_layout = None;
+            self.last_bounds = None;
+            if let Ok(mut guard) = self.html_flow_segments.lock() {
+                guard.clear();
+            }
+            if let Ok(mut buf) = self.html_rendered_text_buffer.lock() {
+                buf.clear();
+            }
+            let rendered_doc = self.render_html_document(&html, theme, cx);
+            if let Ok(buf) = self.html_rendered_text_buffer.lock() {
+                self.html_rendered_text = buf.clone();
+            }
+            let bounds_probe =
+                super::selectable_elements::bounds_probe_canvas(std::sync::Arc::clone(
+                    &self.visual_fallback_bounds,
+                ));
             let html_surface = div()
                 .debug_selector(|| "rendered-html-surface".to_owned())
+                .relative()
                 .w_full()
                 .min_w(px(0.0))
                 .text_size(px(_text_size))
                 .text_color(c.text_default)
                 .line_height(rems(theme.typography.text_line_height))
-                .child(self.render_html_document(&html, theme, cx));
+                .child(bounds_probe)
+                .child(rendered_doc);
             focused_base.child(html_surface).into_any_element()
         }
         #[cfg(not(feature = "native-html-render"))]
@@ -162,11 +180,28 @@ impl Block {
         for node in nodes {
             append_html_flow_node(node, initial_style, theme, &mut text, &mut runs, &mut links);
         }
+        let flow_offset = self
+            .html_rendered_text_buffer
+            .lock()
+            .ok()
+            .map_or(0, |mut buf| {
+                if !buf.is_empty() && !text.is_empty() {
+                    buf.push('\n');
+                }
+                let start = buf.len();
+                buf.push_str(&text);
+                start
+            });
         let flow = HtmlTextFlowElement::new(
             SharedString::from(text),
             runs,
             inherited_style.font_size,
             theme.typography.text_line_height,
+        )
+        .with_selection_tracking(
+            flow_offset,
+            self.active_visual_selection_range(),
+            std::sync::Arc::clone(&self.html_flow_segments),
         );
         if links.is_empty() {
             return flow.into_any_element();
@@ -332,76 +367,6 @@ impl Block {
         } else {
             content
         }
-    }
-
-    pub(super) fn render_html_table(
-        &self,
-        node: &HtmlNode,
-        theme: &Theme,
-        node_style: HtmlNodeVisualStyle,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let column_count = node
-            .children
-            .iter()
-            .flat_map(|section| section.children.iter())
-            .filter(|row| row.tag_name == "tr")
-            .map(|row| {
-                row.children
-                    .iter()
-                    .filter(|cell| matches!(cell.tag_name.as_str(), "td" | "th"))
-                    .map(|cell| {
-                        attr_value(cell, "colspan")
-                            .and_then(|value| value.parse::<usize>().ok())
-                            .filter(|span| *span > 0)
-                            .unwrap_or(1)
-                    })
-                    .sum::<usize>()
-            })
-            .max()
-            .unwrap_or(1)
-            .min(16);
-        let min_width = (column_count as f32 * 112.0).clamp(240.0, 1_792.0);
-        let mut table = div()
-            .min_w(px(min_width))
-            .border(px(1.0))
-            .border_color(theme.colors.workbench.border_subtle)
-            .text_size(px(node_style.computed.font_size))
-            .text_color(node_style.computed.color)
-            .children(self.render_html_children(&node.children, theme, node_style.computed, cx));
-        if let Some(bg) = node_style.background {
-            table = table.bg(bg);
-        }
-        let mut scroll = div()
-            .id(SharedString::from(format!(
-                "html-table-scroll-{}",
-                self.record.id
-            )))
-            .w_full()
-            .min_w(px(0.0))
-            .overflow_x_scroll()
-            .child(table);
-        scroll.style().restrict_scroll_to_axis = Some(true);
-        scroll.into_any_element()
-    }
-
-    pub(super) fn render_html_table_row(
-        &self,
-        node: &HtmlNode,
-        theme: &Theme,
-        node_style: HtmlNodeVisualStyle,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut element = div()
-            .w_full()
-            .flex()
-            .text_size(px(node_style.computed.font_size))
-            .text_color(node_style.computed.color)
-            .children(self.render_html_children(&node.children, theme, node_style.computed, cx));
-        if let Some(bg) = node_style.background {
-            element = element.bg(bg);
-        }
-        element.into_any_element()
     }
 
     pub(super) fn render_html_details(

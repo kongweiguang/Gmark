@@ -67,7 +67,19 @@ impl MarkdownView {
         }
         if self.view_mode == MarkdownViewMode::Preview {
             self.live_cursor_position = None;
-            self.live_selection_chars = self.cross_block_selection_char_count(cx);
+            let single_block_chars = self.active_editable_block(cx).and_then(|block| {
+                let blk = block.read(cx);
+                if blk.selected_range.is_empty() {
+                    return None;
+                }
+                let text = blk.selectable_display_text();
+                let lo = clamp_char_boundary(text, blk.selected_range.start.min(blk.selected_range.end));
+                let hi = clamp_char_boundary(text, blk.selected_range.start.max(blk.selected_range.end));
+                (hi > lo).then(|| count_characters(&text[lo..hi]))
+            });
+            self.live_selection_chars = self
+                .cross_block_selection_char_count(cx)
+                .or(single_block_chars);
             return;
         }
         let Some(active_id) = self.active_block_id else {
@@ -130,34 +142,6 @@ impl MarkdownView {
         }
     }
 
-    /// 供 `SourceLine` 光标/选区变更时将行内范围映射回共享文档字节选区与活动源码行。
-    pub(super) fn sync_source_line_selection(
-        &mut self,
-        line_index: usize,
-        range: std::ops::Range<usize>,
-        reversed: bool,
-    ) {
-        self.active_source_line = line_index;
-        self.live_cursor_position = None;
-        self.live_selection_chars = None;
-        let Some(line_range) = self.document.line_range(line_index as u64) else {
-            return;
-        };
-        let max_line_len = line_range.end.saturating_sub(line_range.start);
-        let start = line_range
-            .start
-            .saturating_add((range.start as u64).min(max_line_len));
-        let end = line_range
-            .start
-            .saturating_add((range.end as u64).min(max_line_len));
-        let selection = if end > start {
-            SourceSelection::from_range(start..end, reversed)
-        } else {
-            SourceSelection::collapsed(start, SourceAffinity::After)
-        };
-        let _ = self.document.set_selection(selection);
-    }
-
     /// 计算共享文档选区文本的 Unicode 字素簇数量（按局部范围读取，绝不使用 UTF-8 字节差）。
     #[must_use]
     pub(super) fn source_selection_character_count(&self) -> Option<usize> {
@@ -212,7 +196,7 @@ impl MarkdownView {
         {
             let blk = block.read(cx);
             if !blk.selected_range.is_empty() {
-                let display = blk.display_text();
+                let display = blk.selectable_display_text();
                 let start = clamp_char_boundary(display, blk.selected_range.start);
                 let end = clamp_char_boundary(display, blk.selected_range.end);
                 let lo = start.min(end);
@@ -221,6 +205,17 @@ impl MarkdownView {
                     return Some(display[lo..hi].to_owned());
                 }
             }
+        }
+        if self.view_mode == MarkdownViewMode::Source
+            && let Some(selected) = self.source_surface.read(cx).selected_text_snapshot(cx)
+        {
+            return Some(selected);
+        }
+        if self.view_mode == MarkdownViewMode::Split
+            && self.live_cursor_position.is_none()
+            && let Some(selected) = self.source_surface.read(cx).selected_text_snapshot(cx)
+        {
+            return Some(selected);
         }
         let range = self.document.selection().range();
         if range.end > range.start {
@@ -284,7 +279,11 @@ impl MarkdownView {
             )
         };
         if start_idx == end_idx {
-            let text = visible[start_idx].entity.read(cx).display_text().to_owned();
+            let text = visible[start_idx]
+                .entity
+                .read(cx)
+                .selectable_clean_text()
+                .to_owned();
             let lo = clamp_char_boundary(&text, start_off.min(end_off));
             let hi = clamp_char_boundary(&text, start_off.max(end_off));
             return (hi > lo).then(|| text[lo..hi].to_owned());
@@ -299,7 +298,7 @@ impl MarkdownView {
             if idx > start_idx {
                 out.push('\n');
             }
-            let text = item.entity.read(cx).display_text();
+            let text = item.entity.read(cx).selectable_clean_text();
             if idx == start_idx {
                 let start = clamp_char_boundary(text, start_off);
                 out.push_str(&text[start..]);

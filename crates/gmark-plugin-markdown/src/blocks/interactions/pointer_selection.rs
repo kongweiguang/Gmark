@@ -1,10 +1,16 @@
 // @author kongweiguang
 
 use std::ops::Range;
+use std::time::Instant;
 
 use super::super::pointer_selection::PointerSelectionSession;
 use super::*;
 use crate::blocks::BlockImeInteraction;
+
+/// 未聚焦块双击防抖窗口（毫秒）：首击展开行内标记导致 X 偏移时，复用首击稳定字节偏移。
+const UNFOCUSED_DOUBLE_CLICK_MAX_MS: u128 = 400;
+/// 未聚焦块双击允许的最大指针抖动距离（像素）。
+const UNFOCUSED_DOUBLE_CLICK_MAX_DISTANCE_PX: f32 = 4.0;
 
 impl Block {
     /// Preserve the pointer hit before focus or IME completion can rebuild its rich-text projection.
@@ -16,6 +22,16 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         let clean_offset = self.pointer_clean_offset(offset);
+        self.begin_text_pointer_selection_at_clean_offset(event, clean_offset, window, cx);
+    }
+
+    fn begin_text_pointer_selection_at_clean_offset(
+        &mut self,
+        event: &MouseDownEvent,
+        clean_offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.is_selecting = true;
         self.request_ime_interaction(
             BlockImeInteraction::PointerSelection {
@@ -26,6 +42,20 @@ impl Block {
             window,
             cx,
         );
+    }
+
+    /// 当双击在 400ms 且 ≤ 4px 内紧随未聚焦首击到达时，返回首击稳定的 `clean_byte_offset`。
+    fn take_matching_unfocused_click_clean_offset(
+        &mut self,
+        event: &MouseDownEvent,
+    ) -> Option<usize> {
+        let (clicked_at, clicked_pos, clean_offset) = self.last_unfocused_click.take()?;
+        if clicked_at.elapsed().as_millis() > UNFOCUSED_DOUBLE_CLICK_MAX_MS {
+            return None;
+        }
+        let dx = f32::from(event.position.x - clicked_pos.x);
+        let dy = f32::from(event.position.y - clicked_pos.y);
+        (dx.hypot(dy) <= UNFOCUSED_DOUBLE_CLICK_MAX_DISTANCE_PX).then_some(clean_offset)
     }
 
     /// Applies a pointer intent after IME resolution without re-entering the mouse event route.
@@ -52,6 +82,17 @@ impl Block {
             self.move_to(current_offset, cx);
             return;
         };
+        if granularity == super::super::PointerSelectionGranularity::Word && self.projection.is_some()
+        {
+            let word = gmark_ui::text_editing::word_range_at(self.display_text(), current_offset);
+            let clean = self.current_to_clean_range(word.clone());
+            self.pointer_selection = Some(PointerSelectionSession::new(clean, granularity));
+            self.move_to(word.start, cx);
+            if word.end != word.start {
+                self.select_to(word.end, cx);
+            }
+            return;
+        }
         let range = self.pointer_selection_unit_range(clean_offset, granularity);
 
         self.pointer_selection = Some(PointerSelectionSession::new(range.clone(), granularity));
@@ -113,7 +154,7 @@ impl Block {
             return false;
         };
         let (range, reversed) = {
-            let clean_text = self.render_cache.visible_text();
+            let clean_text = self.selectable_clean_text();
             session.selection_for_offset(clean_text, clean_offset)
         };
         self.apply_pointer_clean_selection(range, reversed, cx);
@@ -153,9 +194,7 @@ impl Block {
             }
         }
 
-        // Resource cards are rendered inside the same block shell as editable
-        // Markdown. Claim their pointer gesture before the text handler can
-        // move the caret and switch the projection back to source text.
+        // Resource cards claim their own pointer gesture before text selection.
         let resource_card_visible = self.record.resource.is_some()
             && (!self.focus_handle.is_focused(window) || self.resource_selected);
         if resource_card_visible {
@@ -198,19 +237,36 @@ impl Block {
             return;
         }
 
-        let offset = self.index_for_mouse_position(event.position);
         let was_focused = self.focus_handle.is_focused(window);
 
-        // Ctrl+click follows a rendered link; an unmodified double click stays
-        // in the text path so the label can be selected as an ordinary word.
+        // Ctrl+click follows a rendered link; plain double-click selects the word.
         if event.modifiers.secondary(cx) && self.pointer_link_hit(event.position).is_some() {
             self.is_selecting = false;
             self.pointer_selection = None;
+            self.last_unfocused_click = None;
             cx.stop_propagation();
             return;
         }
 
-        self.begin_text_pointer_selection(event, offset, window, cx);
+        let clean_offset = if event.click_count == 2 && !event.modifiers.shift {
+            if let Some(cached) = self.take_matching_unfocused_click_clean_offset(event) {
+                cached
+            } else {
+                let offset = self.index_for_mouse_position(event.position);
+                self.pointer_clean_offset(offset)
+            }
+        } else {
+            let offset = self.index_for_mouse_position(event.position);
+            let clean = self.pointer_clean_offset(offset);
+            if !was_focused && event.click_count == 1 && !event.modifiers.shift {
+                self.last_unfocused_click = Some((Instant::now(), event.position, clean));
+            } else {
+                self.last_unfocused_click = None;
+            }
+            clean
+        };
+
+        self.begin_text_pointer_selection_at_clean_offset(event, clean_offset, window, cx);
         if !was_focused && !self.ime_pointer_selection_pending() {
             cx.emit(BlockEvent::RequestFocus);
         }
@@ -235,8 +291,18 @@ impl Block {
             return;
         }
 
-        let offset = self.index_for_mouse_position(event.position);
         self.focus_handle.focus(window, cx);
+        if self.kind() == BlockKind::MathBlock && event.click_count >= 2 {
+            let len = self.visible_len();
+            self.is_selecting = false;
+            self.pointer_selection = None;
+            self.move_to(0, cx);
+            if len > 0 {
+                self.select_to(len, cx);
+            }
+            return;
+        }
+        let offset = self.index_for_mouse_position(event.position);
         self.begin_text_pointer_selection(event, offset, window, cx);
     }
 
@@ -280,17 +346,14 @@ impl Block {
             .cloned()
     }
 
-    /// Handle mouse-down on a rendered inline link (in a mixed inline-visual
-    /// block). A Cmd/Ctrl+click is claimed here so it follows the link instead
-    /// of focusing the block; the destination opens on the matching mouse-up.
+    /// Handle mouse-down on a rendered inline link in mixed inline-visual blocks.
     pub fn on_rendered_link_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Only Cmd/Ctrl+click follows the link; a plain click falls through so
-        // the block focuses for editing like any other inline text.
+        // Only Cmd/Ctrl+click follows the link.
         if event.modifiers.secondary(cx) {
             cx.stop_propagation();
         }
@@ -323,8 +386,7 @@ impl Block {
         self.is_selecting = false;
         self.pointer_selection = None;
 
-        // Only an explicit Ctrl+click follows a rendered link. Plain double
-        // clicks are reserved for selecting the word under the pointer.
+        // Only an explicit Ctrl+click follows a rendered link.
         if event.modifiers.secondary(cx)
             && let Some(link) = self.pointer_link_hit(event.position)
         {

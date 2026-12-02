@@ -4,7 +4,7 @@
 
 use gmark_document::LineEnding;
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
-use gpui::{Context, PathPromptOptions, SharedString, Window};
+use gpui::{Context, Focusable as _, PathPromptOptions, SharedString, Window};
 
 use crate::i18n::markdown_strings;
 
@@ -104,6 +104,10 @@ impl MarkdownView {
             DocumentCommand::ToggleViewMode => {
                 let next = self.view_mode.next_toggle();
                 self.set_view_mode(next, cx);
+                if next == MarkdownViewMode::Source {
+                    let handle = self.source_surface.read(cx).focus_handle(cx);
+                    window.focus(&handle, cx);
+                }
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
             }
@@ -114,10 +118,19 @@ impl MarkdownView {
                     ));
                 };
                 self.set_view_mode(mode, cx);
+                if mode == MarkdownViewMode::Source {
+                    let handle = self.source_surface.read(cx).focus_handle(cx);
+                    window.focus(&handle, cx);
+                }
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::CollapseFold => {
+                if self.view_mode == MarkdownViewMode::Source {
+                    return self.source_surface.update(cx, |source, cx| {
+                        source.dispatch_document_command(DocumentCommand::CollapseFold, window, cx)
+                    });
+                }
                 if self.set_active_fold_collapsed(true, cx) {
                     self.emit_accessibility_changed_deferred(window, cx);
                     CommandDispatchResult::Handled
@@ -126,6 +139,11 @@ impl MarkdownView {
                 }
             }
             DocumentCommand::ExpandFold => {
+                if self.view_mode == MarkdownViewMode::Source {
+                    return self.source_surface.update(cx, |source, cx| {
+                        source.dispatch_document_command(DocumentCommand::ExpandFold, window, cx)
+                    });
+                }
                 if self.set_active_fold_collapsed(false, cx) {
                     self.emit_accessibility_changed_deferred(window, cx);
                     CommandDispatchResult::Handled
@@ -134,11 +152,29 @@ impl MarkdownView {
                 }
             }
             DocumentCommand::CollapseAllFolds => {
+                if self.view_mode == MarkdownViewMode::Source {
+                    return self.source_surface.update(cx, |source, cx| {
+                        source.dispatch_document_command(
+                            DocumentCommand::CollapseAllFolds,
+                            window,
+                            cx,
+                        )
+                    });
+                }
                 self.set_all_folds_collapsed(true, cx);
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
             }
             DocumentCommand::ExpandAllFolds => {
+                if self.view_mode == MarkdownViewMode::Source {
+                    return self.source_surface.update(cx, |source, cx| {
+                        source.dispatch_document_command(
+                            DocumentCommand::ExpandAllFolds,
+                            window,
+                            cx,
+                        )
+                    });
+                }
                 self.set_all_folds_collapsed(false, cx);
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
@@ -160,6 +196,7 @@ impl MarkdownView {
                 match self.document.normalize_line_endings(ending) {
                     Ok(_) => {
                         self.last_observed_revision = self.document.revision();
+                        self.sync_source_surface_from_shared(cx);
                         self.emit_dirty_changed(window, cx);
                         cx.notify();
                         CommandDispatchResult::Handled

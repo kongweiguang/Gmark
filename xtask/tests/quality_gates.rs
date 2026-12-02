@@ -276,6 +276,10 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             "gmark-plugin-media",
             &["gmark-plugin-sdk", "gmark-plugin-source"],
         ),
+        (
+            "gmark-plugin-markdown",
+            &["gmark-plugin-sdk", "gmark-plugin-source"],
+        ),
     ]);
     accepted.write_authored(
         "crates/gmark-infrastructure/src/lib.rs",
@@ -302,7 +306,7 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             &["gmark-workbench", "gmark-plugin-structured", "gmark"],
         ),
         ("gmark-plugin-structured", &[]),
-        ("gmark-plugin-markdown", &["gmark-plugin-source"]),
+        ("gmark-plugin-markdown", &["gmark-plugin-structured"]),
     ]);
     rejected.write_authored(
         "crates/gmark-application/src/lib.rs",
@@ -330,7 +334,7 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             "plugin crate 'gmark-plugin-source' must not depend on 'gmark-workbench'",
             "plugin crate 'gmark-plugin-source' must not depend on main application package 'gmark'",
             "plugin crate 'gmark-plugin-source' must not depend on sibling plugin 'gmark-plugin-structured'",
-            "plugin crate 'gmark-plugin-markdown' must not depend on sibling plugin 'gmark-plugin-source'",
+            "plugin crate 'gmark-plugin-markdown' must not depend on sibling plugin 'gmark-plugin-structured'",
         ],
     );
 }

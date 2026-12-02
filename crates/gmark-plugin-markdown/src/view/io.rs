@@ -73,28 +73,25 @@ impl MarkdownView {
         Ok(written)
     }
 
-    /// 显式将非 UTF-8 文档转为 UTF-8 并解除只读保护门禁，同时刷新所有已挂载块与源码行。
+    /// 显式将非 UTF-8 文档转为 UTF-8 并解除只读保护门禁，同时刷新所有已挂载块与统一源码表面。
     pub fn unlock_encoding_convert_to_utf8(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let target = TextEncoding::Utf8 { bom: false };
-        let revision = self.document.set_encoding(target.clone())?;
-        self.last_observed_revision = revision.0;
+        self.source_surface
+            .update(cx, |source, cx| source.unlock_encoding_convert_to_utf8(cx))?;
+        let revision = self.document.revision();
+        self.last_observed_revision = revision;
         self.encoding_read_only_locked = false;
         self.error = None;
         self.status_message = Some(markdown_strings(cx).encoding_converted_status.into());
 
         let block_read_only = self.is_rendered_read_only();
         self.set_all_blocks_read_only(block_read_only, cx);
-        for line in self.source_line_views.values() {
-            line.update(cx, |source_line, _| {
-                source_line.set_read_only(false);
-            });
-        }
 
         self.schedule_recovery_persist(cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::EncodingChanged(target));
         cx.emit(MarkdownViewEvent::ContentChanged {
-            revision: revision.0,
+            revision,
             dirty: self.document.is_dirty(),
         });
         cx.notify();
@@ -213,6 +210,10 @@ impl MarkdownView {
         self.error = None;
         self.file_path = Some(target_path.to_path_buf());
         self.last_observed_revision = self.document.revision();
+        self.source_surface.update(cx, |source, cx| {
+            source.set_external_conflict(false, cx);
+            source.sync_from_shared_document(cx);
+        });
         let clean_source = self.document.text();
         self.recovery_base_source = clean_source.clone();
         self.recovery_debounce_task = None;
@@ -417,8 +418,7 @@ impl MarkdownView {
             ) {
                 eprintln!("markdown crash recovery cleanup after reload failed: {error}");
             }
-            self.source_line_views.clear();
-            self.source_line_subscriptions.clear();
+            self.sync_source_surface_from_shared(cx);
             self.rebuild_projection_from_document(cx);
             self.recompute_find_highlights(cx);
             self.bump_accessibility_revision();

@@ -281,14 +281,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
         let view = md_view.read(cx);
         assert_eq!(view.view_mode(), MarkdownViewMode::Split);
         let scroll_y = f32::from(view.rendered_scroll_handle().offset().y);
-        let source_scroll_y = f32::from(
-            view.source_scroll_handle()
-                .0
-                .borrow()
-                .base_handle
-                .offset()
-                .y,
-        );
+        let source_scroll_y = view.source_scroll_offset_y(cx);
         assert!(
             scroll_y < -200.0,
             "Split outline jump must scroll right rendered column, got offset.y={scroll_y}"
@@ -331,17 +324,10 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
         let view = md_view.read(cx);
         assert_eq!(view.view_mode(), MarkdownViewMode::Source);
         assert_eq!(view.cursor_line_and_column().0, target_entry.source_line);
-        let source_scroll_y = f32::from(
-            view.source_scroll_handle()
-                .0
-                .borrow()
-                .base_handle
-                .offset()
-                .y,
-        );
+        let source_scroll_y = view.source_scroll_offset_y(cx);
         assert!(
             source_scroll_y < -200.0,
-            "Source jump_line must scroll source_scroll_handle, got source offset.y={source_scroll_y}"
+            "Source jump_line must scroll SourceSurfaceView, got source offset.y={source_scroll_y}"
         );
     });
 

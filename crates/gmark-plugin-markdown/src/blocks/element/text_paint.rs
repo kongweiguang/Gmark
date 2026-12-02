@@ -42,7 +42,8 @@ pub(super) fn paint_block_text(
         }
     }
 
-    if focus_handle.is_focused(window) {
+    let is_read_only = element.input.read(cx).is_read_only();
+    if focus_handle.is_focused(window) && !is_read_only {
         let text_bounds = prepaint.text_bounds;
         window.handle_input(
             &focus_handle,
@@ -151,6 +152,7 @@ pub(super) fn paint_block_text(
     }
 
     if focus_handle.is_focused(window)
+        && !is_read_only
         && let Some(cursor) = prepaint.cursor.take()
     {
         window.paint_quad(cursor);

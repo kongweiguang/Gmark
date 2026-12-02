@@ -194,6 +194,7 @@ pub struct Block {
     pub code_language_last_layout: Option<ShapedLine>,
     pub code_language_last_bounds: Option<Bounds<Pixels>>,
     pub code_language_is_selecting: bool,
+    pub code_language_drag_state: Option<gmark_ui::text_editing::MultiClickDragState>,
     pub code_language_menu_open: bool,
     pub code_language_menu_selected: usize,
     /// Dedicated keyboard focus target for the copy action so activating it
@@ -269,6 +270,16 @@ pub struct Block {
     pub list_ordinal: Option<usize>,
     pub is_selecting: bool,
     pub pointer_selection: Option<super::pointer_selection::PointerSelectionSession>,
+    /// 未聚焦块首击缓存 `(时间戳, 窗口坐标, clean_byte_offset)`，防止 Live 展开行内语法导致双击偏移错位（RC5）。
+    pub last_unfocused_click: Option<(Instant, Point<Pixels>, usize)>,
+    /// 混合行内块与非 `BlockTextElement` 块的几何及文本命中缓存（RC3）。
+    pub mixed_inline_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    pub mixed_inline_segment_bounds:
+        crate::blocks::render::selectable_elements::MixedInlineSegmentBounds,
+    pub html_rendered_text: String,
+    pub html_rendered_text_buffer: Arc<Mutex<String>>,
+    pub html_flow_segments: Arc<Mutex<Vec<super::render::HtmlFlowHitSegment>>>,
+    pub visual_fallback_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     pub cursor_blink_epoch: Instant,
     pub vertical_motion_x: Option<Pixels>,
     pub(super) cursor_blink_task: Option<Task<()>>,
@@ -352,6 +363,7 @@ pub struct Block {
     pub math_source_last_layout: Option<ShapedLine>,
     pub math_source_last_bounds: Option<Bounds<Pixels>>,
     pub math_source_is_selecting: bool,
+    pub math_source_drag_state: Option<gmark_ui::text_editing::MultiClickDragState>,
     pub math_visual_scroll_handle: ScrollHandle,
     /// Visible command page in the compact floating formula palette.
     pub math_palette_page: MathPalettePage,

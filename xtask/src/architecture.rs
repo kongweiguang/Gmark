@@ -113,7 +113,8 @@ fn check_domain_dependencies(
 /// - `gmark-plugin-sdk` 禁依赖 `gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
 /// - `gmark-workbench` 禁依赖 `gmark-plugin-*` 与 `gmark`（允许依赖 `gmark-plugin-sdk`）；
 /// - `gmark-plugin-*` 禁依赖 `gmark` 与 `gmark-workbench`（生产依赖与源码均禁止），
-///   插件间仅允许 `gmark-plugin-structured -> gmark-plugin-source` 与 `gmark-plugin-media -> gmark-plugin-source`。
+///   插件间仅允许 `gmark-plugin-markdown`、`gmark-plugin-structured` 与 `gmark-plugin-media`
+///   复用统一源码编辑器核 `gmark-plugin-source`。
 fn check_layered_crate_dependencies(
     root: &Path,
     metadata: &WorkspaceMetadata,
@@ -174,12 +175,13 @@ fn check_layered_crate_dependencies(
             } else if is_plugin_crate(dependency)
                 && !matches!(
                     (package.name.as_str(), dependency.as_str()),
-                    ("gmark-plugin-structured", "gmark-plugin-source")
+                    ("gmark-plugin-markdown", "gmark-plugin-source")
+                        | ("gmark-plugin-structured", "gmark-plugin-source")
                         | ("gmark-plugin-media", "gmark-plugin-source")
                 )
             {
                 violations.push(format!(
-                    "{manifest}: plugin crate '{}' must not depend on sibling plugin '{dependency}' (only gmark-plugin-structured / gmark-plugin-media -> gmark-plugin-source are allowed)",
+                    "{manifest}: plugin crate '{}' must not depend on sibling plugin '{dependency}' (only gmark-plugin-markdown / gmark-plugin-structured / gmark-plugin-media -> gmark-plugin-source are allowed)",
                     package.name
                 ));
             }

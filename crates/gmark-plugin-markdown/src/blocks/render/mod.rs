@@ -375,6 +375,8 @@ mod math_toolbar;
 mod math_visual;
 mod mermaid;
 mod resource;
+pub(crate) mod rich_selection;
+pub(crate) mod selectable_elements;
 mod table;
 mod table_rows;
 mod task;
@@ -417,3 +419,4 @@ pub use inline_find::{
 pub use math::{
     MathPalettePlacement, math_caret_scroll_offset, math_palette_placement, math_palette_radius,
 };
+pub use rich_selection::HtmlFlowHitSegment;

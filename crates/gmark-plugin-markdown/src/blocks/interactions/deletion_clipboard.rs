@@ -20,6 +20,10 @@ fn accept_native_cut_clipboard(text: &str) -> bool {
 impl Block {
     /// Treats native clipboard acceptance as a precondition so a failed Cut never loses selected text.
     pub fn on_cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor_selection_range.is_some() {
+            cx.propagate();
+            return;
+        }
         if self.guard_input_command(crate::blocks::BlockInputCommand::Cut, window, cx) {
             return;
         }

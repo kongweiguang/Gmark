@@ -1,16 +1,14 @@
 // @author kongweiguang
 
-//! `SharedMarkdownDocument` 与 `DocumentTree` / `SourceLine` 之间的双向同步、折叠可见性与查找高亮投影。
+//! `SharedMarkdownDocument` 与 `DocumentTree` / `SourceSurfaceView` 之间的双向同步、折叠可见性与查找高亮投影。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gmark_document::Revision;
-use gmark_ui::text::{SourceLine, SourceLineEvent};
 use gpui::{App, AppContext as _, Context, Entity, SharedString};
 
 use crate::blocks::{Block, BlockKind};
-use crate::find_replace::project_matches_to_lines;
 use crate::markdown::image::parse_image_reference_definitions;
 use crate::markdown::link::parse_link_reference_definitions;
 use crate::markdown::table::TableColumnLayout;
@@ -266,8 +264,7 @@ impl MarkdownView {
         let serialized = self.tree.markdown_text(cx);
         if let Ok(Some((revision, _))) = self.document.commit_minimal_text_change(&serialized) {
             self.last_observed_revision = revision.0;
-            self.source_line_views.clear();
-            self.source_line_subscriptions.clear();
+            self.sync_source_surface_from_shared(cx);
             self.recompute_find_highlights(cx);
             self.schedule_recovery_persist(cx);
             self.bump_accessibility_revision();
@@ -279,95 +276,14 @@ impl MarkdownView {
         }
     }
 
-    /// 确保源码模式的第 `line_index` 行拥有对应的 `Entity<SourceLine>` 并已同步查找高亮。
-    pub(super) fn ensure_source_line(
-        &mut self,
-        line_index: usize,
-        line_text: &str,
-        cx: &mut Context<Self>,
-    ) -> Entity<SourceLine> {
-        let read_only = self.is_read_only();
-        if let Some(existing) = self.source_line_views.get(&line_index).cloned() {
-            existing.update(cx, |line, cx| {
-                line.set_read_only(read_only);
-                if line.text() != line_text {
-                    let existing_len = line.text().len();
-                    line.replace_text_in_visible_range(0..existing_len, line_text, None, false, cx);
-                }
-            });
-            return existing;
-        }
-        let line_entity = cx.new(|cx| {
-            let mut line = SourceLine::new(line_text.to_owned(), cx);
-            line.set_read_only(read_only);
-            line.set_syntax_highlight(Some("markdown"), None, None, cx);
-            line
-        });
-        let sub = cx.subscribe(&line_entity, move |this, _, event, cx| match event {
-            SourceLineEvent::Edited { text, .. } => {
-                this.commit_source_line_edit(line_index, text, cx);
-            }
-            SourceLineEvent::SelectionChanged { range, reversed } => {
-                this.sync_source_line_selection(line_index, range.clone(), *reversed);
-                this.request_typewriter_scroll();
-                cx.notify();
-            }
-            SourceLineEvent::ImeCompositionEnded { .. }
-            | SourceLineEvent::ImeCompositionFinishFailed => {
-                cx.notify();
-            }
-        });
-        self.source_line_views
-            .insert(line_index, line_entity.clone());
-        self.source_line_subscriptions.insert(line_index, sub);
-        self.apply_find_highlight_to_source_line(line_index, &line_entity, cx);
-        line_entity
-    }
-
-    /// 将源码行编辑提交到 `SharedMarkdownDocument`，自动同步渲染树与兄弟窗格。
-    fn commit_source_line_edit(
-        &mut self,
-        line_index: usize,
-        new_line_text: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_read_only() {
-            return;
-        }
-        let Some(range) = self.document.line_range(line_index as u64) else {
-            return;
-        };
-        let current_text = self.document.text();
-        let mut end = range.end as usize;
-        if end > range.start as usize && current_text.as_bytes().get(end - 1) == Some(&b'\n') {
-            end -= 1;
-        }
-        let replace_range = range.start..(end as u64);
-        if let Ok((revision, _)) = self
-            .document
-            .replace_range(replace_range, new_line_text.to_owned())
-        {
-            self.last_observed_revision = revision.0;
-            self.rebuild_projection_from_document(cx);
-            self.recompute_find_highlights(cx);
-            self.schedule_recovery_persist(cx);
-            self.bump_accessibility_revision();
-            cx.emit(MarkdownViewEvent::ContentChanged {
-                revision: revision.0,
-                dirty: self.document.is_dirty(),
-            });
-            cx.notify();
-        }
-    }
-
-    /// 重新计算查找命中并投影到全部可见 `Block::find_match_ranges` 与已挂载 `SourceLine`。
+    /// 重新计算查找命中并投影到全部可见 `Block::find_match_ranges` 与内嵌 `SourceSurfaceView`。
     pub(super) fn recompute_find_highlights(&mut self, cx: &mut Context<Self>) {
         let text = self.document.text();
         self.find_state.recompute(&text, cx);
         self.sync_find_highlights_to_surfaces(cx);
     }
 
-    /// 清空全部块（含表格单元格）与源码行上的查找高亮区间。
+    /// 清空全部块（含表格单元格）与源码表面上的查找高亮区间。
     pub(super) fn clear_find_highlights(&mut self, cx: &mut Context<Self>) {
         for visible in self.tree.visible_blocks() {
             visible.entity.update(cx, |block, cx| {
@@ -378,28 +294,19 @@ impl MarkdownView {
             });
         }
         self.clear_table_cell_find_highlights(cx);
-        for line in self.source_line_views.values() {
-            line.update(cx, |source_line, cx| {
-                source_line.set_search_highlights(Vec::new(), None, cx);
-            });
-        }
+        self.source_surface.update(cx, |source, cx| {
+            source.set_search_query("", cx);
+        });
     }
 
-    /// 将当前 `find_state` 的命中投影到全部 `Block`（消费 `find_match_bg`/`find_match_active_bg`）和 `SourceLine`。
+    /// 将当前 `find_state` 的命中投影到全部 `Block`（消费 `find_match_bg`/`find_match_active_bg`）和 `SourceSurfaceView`。
     pub(super) fn sync_find_highlights_to_surfaces(&mut self, cx: &mut Context<Self>) {
         if !self.find_state.visible || self.find_state.matches.is_empty() {
             self.clear_find_highlights(cx);
             return;
         }
 
-        let by_line =
-            project_matches_to_lines(&self.find_state.matches, self.find_state.active_index);
-        for (&line_idx, line_entity) in &self.source_line_views {
-            let (ranges, active) = by_line.get(&line_idx).cloned().unwrap_or_default();
-            line_entity.update(cx, |source_line, cx| {
-                source_line.set_search_highlights(ranges, active, cx);
-            });
-        }
+        self.sync_source_surface_search_highlights(cx);
 
         let query = self.find_state.query(cx);
         let options = self.find_state.options;
@@ -432,24 +339,6 @@ impl MarkdownView {
                     block.find_match_ranges = ranges;
                     cx.notify();
                 }
-            });
-        }
-    }
-
-    fn apply_find_highlight_to_source_line(
-        &self,
-        line_index: usize,
-        line_entity: &Entity<SourceLine>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.find_state.visible || self.find_state.matches.is_empty() {
-            return;
-        }
-        let by_line =
-            project_matches_to_lines(&self.find_state.matches, self.find_state.active_index);
-        if let Some((ranges, active)) = by_line.get(&line_index).cloned() {
-            line_entity.update(cx, |source_line, cx| {
-                source_line.set_search_highlights(ranges, active, cx);
             });
         }
     }

@@ -95,3 +95,29 @@ fn architecture_rejects_root_crate_downcasting_concrete_plugin_views() {
         "{err}"
     );
 }
+
+#[test]
+fn architecture_allows_markdown_plugin_to_reuse_source_plugin_only() {
+    let fixture = ArchFixture::new();
+    fixture.write_crate("gmark-plugin-source", &[], "pub fn src() {}");
+    fixture.write_crate(
+        "gmark-plugin-markdown",
+        &["gmark-plugin-source"],
+        "pub fn md() { gmark_plugin_source::src(); }",
+    );
+    fixture.write_workspace(&["gmark-plugin-source", "gmark-plugin-markdown"]);
+    assert!(
+        xtask::run_at(&fixture.root, "architecture").is_ok(),
+        "gmark-plugin-markdown -> gmark-plugin-source must be whitelisted"
+    );
+
+    // Sibling plugins outside the source-kernel whitelist remain forbidden.
+    fixture.write_crate("gmark-plugin-media", &["gmark-plugin-markdown"], "pub fn media() {}");
+    fixture.write_workspace(&[
+        "gmark-plugin-source",
+        "gmark-plugin-markdown",
+        "gmark-plugin-media",
+    ]);
+    let err = xtask::run_at(&fixture.root, "architecture").unwrap_err();
+    assert!(err.contains("must not depend on sibling plugin"), "{err}");
+}

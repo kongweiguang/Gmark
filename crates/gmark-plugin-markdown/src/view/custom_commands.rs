@@ -11,6 +11,9 @@ use gmark_plugin_sdk::workspace_commands::{
     parse_path_renamed_command,
 };
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
+use gmark_plugin_source::{
+    SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
+};
 use gpui::{Context, Window};
 
 use crate::i18n::markdown_strings;
@@ -69,6 +72,21 @@ impl MarkdownView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
+        if matches!(
+            custom,
+            SOURCE_COPY_COMMAND
+                | SOURCE_CUT_COMMAND
+                | SOURCE_PASTE_COMMAND
+                | SOURCE_SELECT_ALL_COMMAND
+        ) {
+            return self.source_surface.update(cx, |source, cx| {
+                source.dispatch_document_command(
+                    DocumentCommand::Custom(custom.to_owned()),
+                    window,
+                    cx,
+                )
+            });
+        }
         let wrapped = DocumentCommand::Custom(custom.to_owned());
         if let Some((source_line, entry_id)) = self.resolve_outline_jump_target(custom, cx) {
             self.jump_to_source_line(source_line.saturating_sub(1), entry_id, cx);
@@ -80,6 +98,9 @@ impl MarkdownView {
         }
         if let Some((_old_path, new_path)) = parse_path_renamed_command(&wrapped) {
             self.file_path = Some(new_path.clone());
+            let _ = self.source_surface.update(cx, |source, cx| {
+                source.dispatch_document_command(wrapped.clone(), window, cx)
+            });
             if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
                 let _ = shared.rekey_tab(
                     self.tab_state_id,

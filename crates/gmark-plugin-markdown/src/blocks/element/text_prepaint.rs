@@ -35,6 +35,7 @@ pub(super) fn prepaint_block_text(
         .unwrap_or_else(|| input.cursor_offset());
     let line_height = window.line_height();
     let focused = input.text_input_focus_handle().is_focused(window);
+    let read_only = input.is_read_only();
     let show_inline_code_backgrounds = !input.is_source_raw_mode();
     let show_source_line_numbers = input.show_source_line_numbers() || input.kind().is_code_block();
     let style = window.text_style();
@@ -111,7 +112,7 @@ pub(super) fn prepaint_block_text(
     let resident_source = input.is_source_raw_mode() && input.show_source_line_numbers();
     let source_paint_only_syntax =
         resident_source && shared_source_paint_syntax(display_text.len());
-    let caret_bounds = (focused || editor_selection_range.is_some())
+    let caret_bounds = (!read_only && (focused || editor_selection_range.is_some()))
         .then(|| {
             if resident_source {
                 visible_cursor_bounds(
@@ -148,63 +149,64 @@ pub(super) fn prepaint_block_text(
                     == selected_range
         });
 
-    let (selection_quads, cursor_quad) =
-        if (focused || editor_selection_range.is_some()) && !lines.is_empty() {
-            if is_placeholder {
-                // Placeholder: cursor after the placeholder text
+    let show_selection_or_caret =
+        focused || editor_selection_range.is_some() || (read_only && !selected_range.is_empty());
+    let (selection_quads, cursor_quad) = if show_selection_or_caret && !lines.is_empty() {
+        if is_placeholder {
+            // 只读 Preview 严禁绘制可编辑闪烁光标（RC7）。
+            let caret = (!read_only && focused).then(|| {
                 let layout = &lines[0];
                 let origin_x = aligned_line_left(layout, text_bounds, text_align);
                 let cursor_pos = layout
                     .position_for_index(0, line_height)
                     .unwrap_or_default();
-                (
-                    vec![],
-                    Some(fill(
-                        Bounds::new(
-                            point(origin_x + cursor_pos.x, text_bounds.top() + cursor_pos.y),
-                            size(px(cursor_width), line_height),
-                        ),
-                        cursor_color,
-                    )),
+                fill(
+                    Bounds::new(
+                        point(origin_x + cursor_pos.x, text_bounds.top() + cursor_pos.y),
+                        size(px(cursor_width), line_height),
+                    ),
+                    cursor_color,
                 )
-            } else if selected_range.is_empty() {
-                // No selection: just draw the cursor
-                (
-                    vec![],
-                    caret_bounds.map(|bounds| fill(bounds, cursor_color)),
-                )
-            } else if selection_matches_active_find {
-                (vec![], None)
-            } else {
-                let segments = if resident_source {
-                    visible_selection_bounds(
-                        &lines,
-                        &visible_lines,
-                        text_bounds,
-                        line_height,
-                        selected_range,
-                        text_align,
-                        clip.top().max(px(0.0))..clip.bottom().min(viewport_bottom),
-                    )
-                } else {
-                    range_segment_bounds(
-                        &lines,
-                        text_bounds,
-                        line_height,
-                        display_text.as_ref(),
-                        selected_range,
-                        text_align,
-                    )
-                };
-                let quads = segments
-                    .into_iter()
-                    .map(|bounds| fill(bounds, selection_color))
-                    .collect();
-                (quads, None)
-            }
-        } else {
+            });
+            (vec![], caret)
+        } else if selected_range.is_empty() {
+            // 无选区时：可编辑态画光标，只读 Preview 态保持零闪烁光标。
+            let caret = (!read_only && focused)
+                .then(|| caret_bounds.map(|bounds| fill(bounds, cursor_color)))
+                .flatten();
+            (vec![], caret)
+        } else if selection_matches_active_find {
             (vec![], None)
-        };
+        } else {
+            let segments = if resident_source {
+                visible_selection_bounds(
+                    &lines,
+                    &visible_lines,
+                    text_bounds,
+                    line_height,
+                    selected_range,
+                    text_align,
+                    clip.top().max(px(0.0))..clip.bottom().min(viewport_bottom),
+                )
+            } else {
+                range_segment_bounds(
+                    &lines,
+                    text_bounds,
+                    line_height,
+                    display_text.as_ref(),
+                    selected_range,
+                    text_align,
+                )
+            };
+            let quads = segments
+                .into_iter()
+                .map(|bounds| fill(bounds, selection_color))
+                .collect();
+            (quads, None)
+        }
+    } else {
+        (vec![], None)
+    };
 
     // Compute find-match quads (ordinary matches + higher-emphasis active match).
     // 大文档常驻源码按当前可见硬行二分裁剪，确保万级命中下每帧仍保持亚毫秒级绘制。
