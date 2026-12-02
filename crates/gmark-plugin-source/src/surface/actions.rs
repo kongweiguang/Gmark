@@ -133,24 +133,34 @@ impl SourceSurfaceView {
 
     /// Copies the active document selection to the clipboard via bounded chunked reads.
     pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        let _ = self.copy_selection_inner(cx);
+    }
+
+    /// Writes the active selection to the clipboard, returning `true` only when writing succeeded.
+    ///
+    /// Preserves `self.error` when the selection exceeds clipboard limits or fails to read so
+    /// [`Self::cut_selection`] never silently deletes uncopied text.
+    fn copy_selection_inner(&mut self, cx: &mut Context<Self>) -> bool {
         let range = self.document.selection().range();
         if range.is_empty() {
-            return;
+            return false;
         }
         let byte_len = range.end.saturating_sub(range.start);
         if selection_transfer_for_len(byte_len) == SelectionTransfer::ExportFile {
             self.error = Some(i18n::selection_clipboard_limit_error(cx));
             cx.notify();
-            return;
+            return false;
         }
         if let Some(text) = self.read_bounded_selection_text(range, MAX_SYSTEM_CLIPBOARD_BYTES) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.error = None;
             cx.notify();
+            return true;
         }
+        false
     }
 
-    /// Cuts the active selection to the clipboard and deletes it from the shared document.
+    /// Cuts the active selection to the clipboard and deletes it only if copying succeeded.
     pub fn cut_selection(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() {
             return;
@@ -159,8 +169,9 @@ impl SourceSurfaceView {
         if range.is_empty() {
             return;
         }
-        self.copy_selection(cx);
-        let _ = self.replace_document_range(range, "", cx);
+        if self.copy_selection_inner(cx) {
+            let _ = self.replace_document_range(range, "", cx);
+        }
     }
 
     /// Pastes clipboard text into the active selection with oversized-payload protection.

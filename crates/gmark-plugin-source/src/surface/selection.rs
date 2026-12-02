@@ -317,6 +317,10 @@ impl SourceSurfaceView {
     }
 
     /// Reads `range` from Resident or Paged storage in bounded 256 KiB chunks capped at `max_bytes`.
+    ///
+    /// Aligns chunk endpoints backward by up to 3 bytes when `read_range` rejects a mid-UTF-8
+    /// boundary (required by `ResidentDocument`), ensuring multi-byte CJK/emoji selections across
+    /// 256 KiB chunk boundaries or `max_bytes` caps never fail silently.
     #[must_use]
     pub(super) fn read_bounded_selection_text(
         &self,
@@ -331,17 +335,46 @@ impl SourceSurfaceView {
         }
         let clamped_len = raw_end.saturating_sub(start).min(max_bytes);
         let end = start.saturating_add(clamped_len);
+        let truncated_by_cap = end < raw_end;
         let capacity = usize::try_from(clamped_len).unwrap_or(usize::MAX);
         let mut buffer = Vec::with_capacity(capacity.min(1024 * 1024));
         let mut cursor = start;
         while cursor < end {
             let chunk_end = cursor.saturating_add(SELECTION_READ_CHUNK_BYTES).min(end);
-            let bytes = self.document.read_range(cursor..chunk_end).ok()?;
+            let mut read_chunk = None;
+            for backoff in 0_u64..=3 {
+                let candidate = chunk_end.saturating_sub(backoff);
+                if candidate <= cursor {
+                    break;
+                }
+                if let Ok(bytes) = self.document.read_range(cursor..candidate) {
+                    read_chunk = Some((candidate, backoff, bytes));
+                    break;
+                }
+            }
+            let Some((next_cursor, backoff, bytes)) = read_chunk else {
+                if truncated_by_cap && end.saturating_sub(cursor) <= 3 && !buffer.is_empty() {
+                    break;
+                }
+                return None;
+            };
             if bytes.is_empty() {
                 break;
             }
             buffer.extend_from_slice(&bytes);
-            cursor = chunk_end;
+            cursor = next_cursor;
+            if chunk_end == end && backoff > 0 {
+                break;
+            }
+        }
+        if buffer.is_empty() {
+            return None;
+        }
+        if truncated_by_cap
+            && let Err(err) = std::str::from_utf8(&buffer)
+            && err.error_len().is_none()
+        {
+            buffer.truncate(err.valid_up_to());
         }
         Some(match String::from_utf8(buffer) {
             Ok(text) => text,
