@@ -7,6 +7,8 @@
 //! tooltips, status bar metadata, accessibility summaries, and persistence notices
 //! without modifying `crates/gmark-i18n`.
 
+mod controls;
+
 use std::path::Path;
 use std::sync::Arc;
 

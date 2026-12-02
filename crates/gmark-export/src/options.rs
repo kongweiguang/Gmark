@@ -74,6 +74,56 @@ impl ExportMediaDisplay {
     }
 }
 
+/// Language used for exported resource status badges (`Ready` / `就绪`, etc.).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExportLocale {
+    /// Simplified Chinese status badges (historical default).
+    #[default]
+    ZhCn,
+    /// English status badges.
+    EnUs,
+}
+
+impl ExportLocale {
+    /// Resolves an [`ExportLocale`] from a BCP-47 language tag (e.g. `"zh-CN"`, `"en-US"`).
+    #[must_use]
+    pub fn from_language_id(language_id: &str) -> Self {
+        if language_id.trim().to_ascii_lowercase().starts_with("zh") {
+            Self::ZhCn
+        } else {
+            Self::EnUs
+        }
+    }
+
+    pub(crate) const fn status_ready(self) -> &'static str {
+        match self {
+            Self::ZhCn => "就绪",
+            Self::EnUs => "Ready",
+        }
+    }
+
+    pub(crate) const fn status_missing(self) -> &'static str {
+        match self {
+            Self::ZhCn => "文件不存在",
+            Self::EnUs => "Missing",
+        }
+    }
+
+    pub(crate) const fn status_unsupported_protocol(self) -> &'static str {
+        match self {
+            Self::ZhCn => "协议不支持",
+            Self::EnUs => "Unsupported protocol",
+        }
+    }
+
+    pub(crate) const fn status_online(self) -> &'static str {
+        match self {
+            Self::ZhCn => "在线",
+            Self::EnUs => "Online",
+        }
+    }
+}
+
 /// Export options accepted by `render_*_with_options` and `prepare_html_resources_with_options`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExportOptions {

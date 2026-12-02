@@ -189,15 +189,19 @@ impl DesktopComposition {
         current_live_loading_policy(cx)
     }
 
-    /// 为指定窗口构造完整的 `MediaHostHooks`（含系统打开/文件管理器、共享文档服务、防重入事件通道、SVG 租约复用与失败重试）。
-    pub(crate) fn media_hooks_for(
-        &self,
-        workbench: WeakEntity<Workbench>,
-        loading_policy: LoadingPolicy,
-    ) -> MediaHostHooks {
-        let on_open_failure_retry =
-            build_open_failure_retry_hook(workbench.clone(), Arc::clone(&self.open_router));
+    /// 构造完整的 `MediaHostHooks`（含系统动作、文档服务、事件通道、SVG 租约/切源码与失败重试）。
+    pub(crate) fn media_hooks_for(&self, workbench: WeakEntity<Workbench>, loading_policy: LoadingPolicy) -> MediaHostHooks {
+        let on_open_failure_retry = build_open_failure_retry_hook(workbench.clone(), Arc::clone(&self.open_router));
         let on_acquire_svg_lease = build_svg_lease_acquire_hook(Arc::clone(&self.open_router));
+        let switch_wb = workbench.clone();
+        let on_svg_switch_to_source = Arc::new(move |req: gmark_plugin_media::SvgSourceSwitchRequest, window: &mut Window, cx: &mut App| {
+            let Some(path) = req.path else { return };
+            let _ = switch_wb.update(cx, |wb, cx| {
+                let mut open = gmark_workbench::DocumentOpenRequest::for_path(gmark_document_core::FormatId::PLAIN_TEXT, path, gmark_application::OpenEntryPoint::WorkspaceTree);
+                open.initial_view = Some(gmark_document_core::DocumentViewId::source());
+                let _ = wb.open_document(open, None, window, cx);
+            });
+        });
         MediaHostHooks {
             system_actions: Arc::new(StdSystemActionPort),
             document_service: Some(self.document_service.inner().clone()),
@@ -205,34 +209,22 @@ impl DesktopComposition {
             recovery_dir: self.recovery_dir.clone(),
             event_sink: Some(self.event_sink_for(workbench)),
             on_acquire_svg_lease: Some(on_acquire_svg_lease),
-            on_svg_switch_to_source: None,
+            on_svg_switch_to_source: Some(on_svg_switch_to_source),
             on_open_failure_retry: Some(on_open_failure_retry),
         }
     }
 
-    /// 为直建或恢复 Markdown 视图构造带完整 `service`/`recovery_dir`/`event_sink`/`workspace_markdown_provider` 的打开选项。
-    pub(crate) fn markdown_open_options_for(
-        &self,
-        workbench: WeakEntity<Workbench>,
-        loading_policy: LoadingPolicy,
-    ) -> MarkdownOpenOptions {
+    pub(crate) fn markdown_open_options_for(&self, workbench: WeakEntity<Workbench>, loading_policy: LoadingPolicy) -> MarkdownOpenOptions {
         MarkdownOpenOptions {
             service: Some(self.document_service.inner().clone()),
             loading_policy,
             recovery_dir: self.recovery_dir.clone(),
             event_sink: Some(self.event_sink_for(workbench)),
-            workspace_markdown_provider: Some(build_workspace_markdown_provider(Arc::clone(
-                &self.latest_workspace_markdown,
-            ))),
+            workspace_markdown_provider: Some(build_workspace_markdown_provider(Arc::clone(&self.latest_workspace_markdown))),
         }
     }
 
-    /// 为直建或分页恢复源码视图构造带完整 `service`/`loading_policy`/`recovery_dir`/`event_sink` 的打开选项。
-    pub(crate) fn source_open_options_for(
-        &self,
-        workbench: WeakEntity<Workbench>,
-        loading_policy: LoadingPolicy,
-    ) -> SourceOpenOptions {
+    pub(crate) fn source_open_options_for(&self, workbench: WeakEntity<Workbench>, loading_policy: LoadingPolicy) -> SourceOpenOptions {
         SourceOpenOptions {
             service: Some(self.document_service.inner().clone()),
             loading_policy,

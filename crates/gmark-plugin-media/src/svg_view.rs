@@ -8,6 +8,7 @@
 //! `OpenRouter`; if a standalone view encounters >16 MiB bytes on disk it rejects
 //! them without unbounded memory reads and offers switching to source mode.
 
+mod async_raster;
 mod persistence;
 mod render;
 mod sync;
@@ -16,17 +17,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
+use gmark_document_runtime::{
+    DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
+};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gpui::*;
 
 use crate::actions::{MediaHostHooks, SvgSourceSwitchRequest};
 use crate::i18n::MediaStrings;
+use crate::media_controls::{MediaBackdropMode, MediaDragPanState};
 use crate::svg_raster::{
     SvgPreviewAsset, SvgRasterCache, SvgRasterCacheKey, read_bounded_svg_bytes,
 };
 use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
-use crate::zoom::{MediaZoomAction, media_zoom_for_action};
+use crate::zoom::{
+    MEDIA_MIN_ZOOM, MediaZoomAction, media_max_zoom_for_fit_scale, media_zoom_for_action,
+};
 
 /// Standalone SVG source snapshot `(bytes_or_error, revision)` cloned during `fork_view`.
 pub type StandaloneSvgSource = (std::result::Result<Arc<[u8]>, String>, u64);
@@ -63,17 +69,29 @@ impl SvgSourceBacking {
     }
 }
 
-/// GPUI view rendering a resident SVG with `(path, revision)` raster caching and zoom.
+/// GPUI view rendering a resident SVG with async debounced `(path, revision, tier)` caching and zoom.
 pub struct SvgPreviewView {
     item_id: PaneItemId,
     path: Option<PathBuf>,
     backing: SvgSourceBacking,
     cache: SvgRasterCache,
+    pub(super) active_asset: Option<Arc<SvgPreviewAsset>>,
+    pub(super) last_valid_asset: Option<Arc<SvgPreviewAsset>>,
+    pub(super) active_render_key: Option<(SvgRasterCacheKey, u8)>,
+    pub(super) pending_render_key: Option<(SvgRasterCacheKey, u8)>,
+    pub(super) raster_generation: u64,
+    pub(super) raster_task: Option<Task<()>>,
+    pub(super) controller_events: Option<DocumentEventSubscription>,
+    pub(super) controller_event_task: Task<()>,
     pub(super) zoom: f32,
+    pub(super) backdrop_mode: MediaBackdropMode,
+    pub(super) drag_pan: MediaDragPanState,
+    pub(super) embedded_in_split: bool,
     pub(super) scroll_handle: ScrollHandle,
     pub(super) pending_scroll_restore: Option<Point<Pixels>>,
     pub(super) focus_handle: FocusHandle,
     pub(super) toolbar_focus_handles: [FocusHandle; 4],
+    pub(super) backdrop_focus_handle: FocusHandle,
     pub(super) source_switch_focus_handle: FocusHandle,
     hooks: MediaHostHooks,
     pub(super) last_dimensions: Option<(u32, u32)>,
@@ -188,16 +206,28 @@ impl SvgPreviewView {
             MediaViewState::from_session_view_state(MediaViewKind::SvgPreview, initial_state);
         let pending_scroll_restore = (restored.scroll_x != 0.0 || restored.scroll_y != 0.0)
             .then_some(point(px(restored.scroll_x), px(restored.scroll_y)));
-        Self {
+        let mut view = Self {
             item_id,
             path,
             backing,
             cache: SvgRasterCache::new(),
+            active_asset: None,
+            last_valid_asset: None,
+            active_render_key: None,
+            pending_render_key: None,
+            raster_generation: 0,
+            raster_task: None,
+            controller_events: None,
+            controller_event_task: Task::ready(()),
             zoom: sanitize_zoom(restored.zoom),
+            backdrop_mode: MediaBackdropMode::AutoChecker,
+            drag_pan: MediaDragPanState::default(),
+            embedded_in_split: false,
             scroll_handle: ScrollHandle::new(),
             pending_scroll_restore,
             focus_handle: cx.focus_handle(),
             toolbar_focus_handles: std::array::from_fn(|_| cx.focus_handle()),
+            backdrop_focus_handle: cx.focus_handle(),
             source_switch_focus_handle: cx.focus_handle(),
             hooks,
             last_dimensions: None,
@@ -209,7 +239,10 @@ impl SvgPreviewView {
             observed_viewport: Arc::new(Mutex::new(None)),
             last_notified_status: None,
             source_switch_requested_count: 0,
-        }
+        };
+        view.start_shared_controller_subscription(cx);
+        view.schedule_raster_if_needed(2, false, cx);
+        view
     }
 
     /// Returns the stable `PaneItemId` bound to this SVG preview.
@@ -251,7 +284,32 @@ impl SvgPreviewView {
     pub(crate) fn sync_path_from_host(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.path = path;
         self.deleted_from_disk = false;
-        self.cache.clear();
+        self.invalidate_raster_cache(cx);
+    }
+
+    /// Sets whether this preview is currently embedded in the right pane of `SvgDocumentView::Split`.
+    pub(crate) fn set_embedded_in_split(&mut self, in_split: bool, cx: &mut Context<Self>) {
+        if self.embedded_in_split != in_split {
+            self.embedded_in_split = in_split;
+            cx.notify();
+        }
+    }
+
+    /// Returns whether this preview is currently embedded inside a Split layout.
+    #[must_use]
+    pub const fn is_embedded_in_split(&self) -> bool {
+        self.embedded_in_split
+    }
+
+    /// Returns the active canvas backdrop mode (`AutoChecker` / `Light` / `Dark`).
+    #[must_use]
+    pub const fn backdrop_mode(&self) -> MediaBackdropMode {
+        self.backdrop_mode
+    }
+
+    /// Cycles the canvas backdrop (`AutoChecker -> Light -> Dark -> AutoChecker`).
+    pub fn cycle_backdrop_mode(&mut self, cx: &mut Context<Self>) {
+        self.backdrop_mode = self.backdrop_mode.next();
         cx.notify();
     }
 
@@ -359,7 +417,12 @@ impl SvgPreviewView {
 
     /// Sets the independent zoom factor for this SVG preview.
     pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
-        self.zoom = sanitize_zoom(zoom);
+        let max_zoom = media_max_zoom_for_fit_scale(self.last_fit_scale);
+        self.zoom = if zoom.is_finite() {
+            zoom.clamp(MEDIA_MIN_ZOOM, max_zoom)
+        } else {
+            1.0
+        };
         self.last_actual_scale = self.last_fit_scale * self.zoom;
         cx.notify();
     }
@@ -426,39 +489,6 @@ impl SvgPreviewView {
             .unwrap_or_else(|| self.scroll_handle.offset());
         MediaViewState::svg(self.zoom, f32::from(offset.x), f32::from(offset.y))
             .to_session_view_state()
-    }
-
-    /// Resolves the current `(path, revision)` key and rasterized asset through `self.cache`.
-    pub fn resolve_cached_asset(&mut self) -> std::result::Result<Arc<SvgPreviewAsset>, String> {
-        let (revision, bytes) = self.read_current_source()?;
-        let key = SvgRasterCacheKey {
-            path: self.path.clone(),
-            revision,
-        };
-        self.cache.get_or_rasterize(key, &bytes)
-    }
-
-    fn read_current_source(&self) -> std::result::Result<(u64, Arc<[u8]>), String> {
-        if let Some((handle, _)) = self.backing.shared_handle() {
-            let controller = handle
-                .lock()
-                .map_err(|error| format!("SVG document lock failed: {error}"))?;
-            let session = controller.session();
-            let revision = session.store.revision().0;
-            let snapshot = session.store.snapshot();
-            let bytes = snapshot
-                .read_range(0..snapshot.len())
-                .map_err(|error| format!("failed to read SVG snapshot: {error}"))?;
-            return Ok((revision, Arc::from(bytes)));
-        }
-        match &self.backing {
-            SvgSourceBacking::Standalone { bytes, revision } => {
-                bytes.clone().map(|data| (*revision, data))
-            }
-            SvgSourceBacking::SharedLease { .. } | SvgSourceBacking::BorrowedHandle { .. } => {
-                unreachable!("handled by shared_handle branch")
-            }
-        }
     }
 }
 

@@ -2,26 +2,33 @@
 
 //! Tiled canvas and status message rendering helpers for [`ImagePreviewView`].
 
-use gmark_ui::{theme::Theme, transparency_backdrop_canvas};
-use gpui::{prelude::FluentBuilder as _, *};
+use gmark_ui::theme::Theme;
+use gpui::*;
 
 use crate::image_decode::{
     ImagePreviewAsset, ImagePreviewContent, ImagePreviewTileLoader, visible_tile_row_window,
 };
+use crate::media_controls::{MediaBackdropMode, render_media_backdrop};
 use crate::zoom::MEDIA_PREVIEW_PADDING;
 
-/// Renders the viewport-windowed tile stack and optional transparency checkerboard backdrop.
+/// Renders the viewport-windowed tile stack and optional backdrop (checkerboard / light / dark).
+///
+/// Deliberately does NOT call `cx.remove_asset` during `render`, because two split panes viewing
+/// the same image share tile cache entries; eviction happens deterministically through reference
+/// counting when views reload or drop.
+// 原因: 画布渲染需接收资产、几何尺寸、滚动窗口、底纹模式与主题；移除条件: 聚合为 CanvasRenderProps。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_tiled_image_canvas(
     asset: &ImagePreviewAsset,
     canvas_width: f32,
     scale: f32,
     scroll_y: f32,
     viewport_height: f32,
+    backdrop_mode: MediaBackdropMode,
     theme: &Theme,
-    cx: &mut App,
 ) -> AnyElement {
     let dimensions_id = (u64::from(asset.width) << 32) | u64::from(asset.height);
-    let c = &theme.colors;
+    let backdrop = render_media_backdrop(backdrop_mode, asset.has_transparency, theme, None);
     let canvas = div()
         .id(("image-preview-canvas", dimensions_id))
         .debug_selector(|| "image-preview-canvas".to_owned())
@@ -31,28 +38,13 @@ pub(super) fn render_tiled_image_canvas(
         .flex_shrink_0()
         .flex()
         .flex_col()
-        .when(asset.has_transparency, |this| {
-            this.child(transparency_backdrop_canvas(
-                c.media_backdrop_light,
-                c.media_backdrop_dark,
-                c.media_backdrop_border,
-                None,
-            ))
-        });
+        .children(backdrop);
 
     let content =
         match &asset.content {
             ImagePreviewContent::Tiled(rows) => {
                 let (visible, top_spacer, bottom_spacer) =
                     visible_tile_row_window(rows, scale, scroll_y, viewport_height);
-                for (row_index, row) in rows.iter().enumerate() {
-                    if visible.contains(&row_index) {
-                        continue;
-                    }
-                    for tile in row.tiles.iter() {
-                        cx.remove_asset::<ImagePreviewTileLoader>(&tile.source);
-                    }
-                }
                 canvas
                     .children((top_spacer > 0.5).then(|| {
                         div()

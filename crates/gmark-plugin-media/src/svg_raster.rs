@@ -67,19 +67,35 @@ pub struct SvgRasterCacheKey {
     pub revision: u64,
 }
 
-/// Bounded per-view raster cache keyed by `(path, revision)` with hit/miss counters.
+/// Bounded per-view raster cache keyed by `(path, revision, quality_tier)` with hit/miss counters.
 ///
 /// Keeping the cache bounded to a small entry count prevents retained GPU textures from
 /// accumulating across repeated edits while guaranteeing zero re-rasterization when the
-/// same `(path, revision)` is rendered across frames or zoom changes.
+/// same `(path, revision, quality_tier)` is rendered across frames or within a zoom tier.
 #[derive(Default)]
 pub struct SvgRasterCache {
-    entries: HashMap<SvgRasterCacheKey, std::result::Result<Arc<SvgPreviewAsset>, String>>,
+    entries: HashMap<(SvgRasterCacheKey, u8), std::result::Result<Arc<SvgPreviewAsset>, String>>,
     rasterize_count: usize,
     hit_count: usize,
 }
 
-const MAX_SVG_CACHE_ENTRIES: usize = 4;
+const MAX_SVG_CACHE_ENTRIES: usize = 8;
+
+/// Chooses the discrete rasterization quality tier (`1x` / `2x` / `4x` / `8x`) for a rendered scale.
+///
+/// Actual pixel dimensions remain hard-capped by `SVG_PREVIEW_MAX_EDGE` and `SVG_PREVIEW_MAX_PIXELS`.
+#[must_use]
+pub fn svg_raster_quality_tier(actual_scale: f32) -> u8 {
+    if !actual_scale.is_finite() || actual_scale <= 0.6 {
+        1
+    } else if actual_scale <= 2.0 {
+        2
+    } else if actual_scale <= 4.0 {
+        4
+    } else {
+        8
+    }
+}
 
 impl SvgRasterCache {
     /// Creates an empty `(path, revision)` SVG raster cache.
@@ -88,24 +104,59 @@ impl SvgRasterCache {
         Self::default()
     }
 
-    /// Returns the cached rasterized asset for `key`, rasterizing `source` on a miss.
+    /// Looks up a previously rasterized result for `(key, tier)` without blocking or rasterizing.
+    pub fn get_cached(
+        &mut self,
+        key: &SvgRasterCacheKey,
+        tier: u8,
+    ) -> Option<std::result::Result<Arc<SvgPreviewAsset>, String>> {
+        let entry = self.entries.get(&(key.clone(), tier)).cloned()?;
+        self.hit_count = self.hit_count.saturating_add(1);
+        Some(entry)
+    }
+
+    /// Records a fast-path hit when the view already holds the active asset for `(key, tier)`.
+    pub(crate) fn record_hit(&mut self) {
+        self.hit_count = self.hit_count.saturating_add(1);
+    }
+
+    /// Stores an externally completed (async background) rasterization result for `(key, tier)`.
+    pub fn insert_rasterized(
+        &mut self,
+        key: SvgRasterCacheKey,
+        tier: u8,
+        outcome: std::result::Result<Arc<SvgPreviewAsset>, String>,
+    ) {
+        if self.entries.len() >= MAX_SVG_CACHE_ENTRIES {
+            self.entries.clear();
+        }
+        self.rasterize_count = self.rasterize_count.saturating_add(1);
+        self.entries.insert((key, tier), outcome);
+    }
+
+    /// Returns the cached rasterized asset for `key` at default 2x quality, rasterizing on a miss.
     pub fn get_or_rasterize(
         &mut self,
         key: SvgRasterCacheKey,
         source: &[u8],
     ) -> std::result::Result<Arc<SvgPreviewAsset>, String> {
-        if let Some(entry) = self.entries.get(&key) {
-            self.hit_count = self.hit_count.saturating_add(1);
-            return entry.clone();
+        self.get_or_rasterize_at_tier(key, 2, source)
+    }
+
+    /// Returns the cached rasterized asset for `(key, tier)`, rasterizing `source` on a miss.
+    pub fn get_or_rasterize_at_tier(
+        &mut self,
+        key: SvgRasterCacheKey,
+        tier: u8,
+        source: &[u8],
+    ) -> std::result::Result<Arc<SvgPreviewAsset>, String> {
+        if let Some(entry) = self.get_cached(&key, tier) {
+            return entry;
         }
-        if self.entries.len() >= MAX_SVG_CACHE_ENTRIES {
-            self.entries.clear();
-        }
-        self.rasterize_count = self.rasterize_count.saturating_add(1);
-        let outcome = rasterize_svg_preview(source)
+        let outcome = rasterize_svg_preview_at_scale(source, f64::from(tier.max(1)))
             .map(Arc::new)
             .map_err(|error| error.to_string());
-        self.entries.insert(key, outcome.clone());
+        self.insert_rasterized(key, tier, outcome.clone());
         outcome
     }
 
@@ -126,10 +177,10 @@ impl SvgRasterCache {
         self.hit_count
     }
 
-    /// Returns whether `key` is currently cached.
+    /// Returns whether any quality tier for `key` is currently cached.
     #[must_use]
     pub fn contains(&self, key: &SvgRasterCacheKey) -> bool {
-        self.entries.contains_key(key)
+        self.entries.keys().any(|(cached, _)| cached == key)
     }
 }
 
@@ -152,6 +203,17 @@ pub fn read_bounded_svg_bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+static SVG_FONT_DB: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
+    let mut database = resvg::usvg::fontdb::Database::new();
+    database.load_system_fonts();
+    Arc::new(database)
+});
+
+/// Initializes the shared SVG system font database (intended to be called from background threads).
+pub fn warm_svg_font_db() {
+    let _ = LazyLock::force(&SVG_FONT_DB);
+}
+
 /// Parses an SVG byte slice with filesystem/network image loading disabled and embedded
 /// raster dimensions strictly bounded.
 pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
@@ -162,12 +224,6 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
             MAX_SVG_SOURCE_BYTES
         );
     }
-
-    static FONT_DB: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
-        let mut database = resvg::usvg::fontdb::Database::new();
-        database.load_system_fonts();
-        Arc::new(database)
-    });
 
     let violation = Arc::new(AtomicU8::new(RESOURCE_VIOLATION_NONE));
     let data_violation = Arc::clone(&violation);
@@ -200,7 +256,7 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
     let options = resvg::usvg::Options {
         resources_dir: None,
         image_href_resolver,
-        fontdb: Arc::clone(&FONT_DB),
+        fontdb: Arc::clone(&SVG_FONT_DB),
         ..resvg::usvg::Options::default()
     };
     let parsed = resvg::usvg::Tree::from_data(source, &options);
@@ -225,14 +281,25 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
     }
 }
 
-/// Parses and rasterizes an SVG document into an unpremultiplied BGRA GPUI `RenderImage`,
-/// accurately detecting whether any pixel has `alpha < 255`.
+/// Parses and rasterizes an SVG document into an unpremultiplied BGRA GPUI `RenderImage` at
+/// default 2x quality, accurately detecting whether any pixel has `alpha < 255`.
 pub fn rasterize_svg_preview(source: &[u8]) -> Result<SvgPreviewAsset> {
+    rasterize_svg_preview_at_scale(source, f64::from(SVG_PREVIEW_QUALITY_SCALE))
+}
+
+/// Parses and rasterizes an SVG document at `requested_scale` (bounded by edge and pixel budgets).
+pub fn rasterize_svg_preview_at_scale(source: &[u8], requested_scale: f64) -> Result<SvgPreviewAsset> {
     let tree = parse_restricted_svg(source).context("failed to parse SVG preview")?;
     let size = tree.size();
     let logical_width = size.width().round().max(1.0) as u32;
     let logical_height = size.height().round().max(1.0) as u32;
-    let raster_size = svg_preview_raster_size(size.width(), size.height())?;
+    let raster_size = bounded_svg_raster_size(
+        size.width(),
+        size.height(),
+        requested_scale,
+        SVG_PREVIEW_MAX_EDGE,
+        SVG_PREVIEW_MAX_PIXELS,
+    )?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(raster_size.width, raster_size.height)
         .context("SVG preview dimensions exceed the renderer limit")?;
     resvg::render(

@@ -52,7 +52,7 @@ impl SvgPreviewView {
                     self.path = Some(target_path.to_path_buf());
                     self.deleted_from_disk = false;
                     self.last_error = None;
-                    self.cache.clear();
+                    self.invalidate_raster_cache(cx);
                     self.emit_pane_event(
                         PaneItemEvent::TitleChanged {
                             item_id: self.item_id,
@@ -108,7 +108,7 @@ impl SvgPreviewView {
     ) {
         self.path = Some(new_path);
         self.deleted_from_disk = false;
-        self.cache.clear();
+        self.invalidate_raster_cache(cx);
         let title = self.title();
         self.emit_pane_event(
             PaneItemEvent::TitleChanged {

@@ -2,22 +2,24 @@
 
 //! 桌面组合根的另存为（Save As / 关闭 `PromptSaveAs`）与 HTML/PDF/PNG/选区导出接线。
 
-use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
+use gmark_export::ExportLocale;
 use gmark_workbench::{
-    AnyPaneItem, CloseStepOutcome, CommandDispatchResult, DocumentCommand, ExportCommandHandler,
+    AnyPaneItem, CloseStepOutcome, DocumentCommand, ExportCommandHandler,
     ExportPayload as SdkExportPayload, NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest,
     Workbench,
 };
 use gpui::{App, AppContext as _, WeakEntity, Window};
+use tempfile::NamedTempFile;
 
 use crate::i18n::I18nManager;
-use crate::theme::ThemeManager;
+use crate::theme::{ThemeManager, export_theme};
 
 /// 构造桌面宿主另存为回调：支持常规 SaveAs、未命名 Save 与关闭流程 `CloseWorkflowStep::PromptSaveAs`。
 pub(super) fn build_save_as_prompt_handler(
@@ -91,10 +93,12 @@ fn apply_selected_save_as_path(
                 let outcome = this.provide_close_save_as_path(path.clone(), window, cx);
                 return !matches!(outcome, CloseStepOutcome::Aborted(_));
             }
-            let cmd = DocumentCommand::Custom(format!("document:save_as_path:{}", path.display()));
-            let dispatched = this.dispatch_document_command(cmd, window, cx);
-            match dispatched {
-                CommandDispatchResult::Handled => {
+            let Some(item) = this.focused_item() else {
+                return false;
+            };
+            // 统一经 `execute_save` 获取真实落盘 Result，由宿主单点弹窗并记录最近文件，杜绝失败误报与成功双弹窗。
+            match item.execute_save(&path, false, window, cx) {
+                Ok(()) => {
                     let msg = strings
                         .shell
                         .save_as_completed_template
@@ -102,29 +106,14 @@ fn apply_selected_save_as_path(
                     this.show_notice(NoticeLevel::Info, msg, cx);
                     true
                 }
-                CommandDispatchResult::Unsupported(_) | CommandDispatchResult::Ignored => {
-                    let Some(item) = this.focused_item() else {
-                        return false;
-                    };
-                    match item.execute_save(&path, false, window, cx) {
-                        Ok(()) => {
-                            let msg = strings
-                                .shell
-                                .save_as_completed_template
-                                .replace("{path}", &path.display().to_string());
-                            this.show_notice(NoticeLevel::Info, msg, cx);
-                            true
-                        }
-                        Err(error) => {
-                            eprintln!("save-as fallback failed for '{}': {error:#}", path.display());
-                            let msg = strings
-                                .shell
-                                .save_as_failed_template
-                                .replace("{error}", &error.to_string());
-                            this.show_notice(NoticeLevel::Error, msg, cx);
-                            false
-                        }
-                    }
+                Err(error) => {
+                    eprintln!("save-as failed for '{}': {error:#}", path.display());
+                    let msg = strings
+                        .shell
+                        .save_as_failed_template
+                        .replace("{error}", &error.to_string());
+                    this.show_notice(NoticeLevel::Error, msg, cx);
+                    false
                 }
             }
         })
@@ -245,7 +234,9 @@ pub(super) fn build_export_command_handler(
             let export_options = crate::adapters::export::export_options_from_media_display(
                 crate::config::EditorSettings::media_display(cx),
             );
-            let strings = cx.global::<I18nManager>().strings().clone();
+            let i18n = cx.global::<I18nManager>();
+            let export_locale = ExportLocale::from_language_id(i18n.current_language_id());
+            let strings = i18n.strings().clone();
             let progress_label = kind.progress_label(&strings);
             let wb = workbench.clone();
             let window_handle = window.window_handle();
@@ -273,7 +264,7 @@ pub(super) fn build_export_command_handler(
                         } else {
                             ExportContent::Markdown(&payload_text)
                         };
-                        run_export_task(
+                        run_export_task_with_locale(
                             kind,
                             content,
                             &theme,
@@ -281,6 +272,7 @@ pub(super) fn build_export_command_handler(
                             worker_base.as_deref(),
                             &worker_path,
                             &worker_options,
+                            export_locale,
                             &worker_cancel,
                         )
                     })
@@ -336,6 +328,7 @@ enum ExportContent<'a> {
 }
 
 /// 在后台线程落盘导出载荷：非 Markdown 选区直接写入 UTF-8 纯文本，Markdown 走既定渲染/导出管道。
+#[cfg(test)]
 // 原因: 导出后台任务需要同时接收载荷、主题、路径、媒体展示选项与取消标志；移除条件: 引入统一的 ExportTaskRequest 结构体。
 #[allow(clippy::too_many_arguments)]
 fn run_export_task(
@@ -348,16 +341,34 @@ fn run_export_task(
     options: &crate::adapters::export::ExportOptions,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<()> {
+    run_export_task_with_locale(kind, content, theme, title, base_path, target_path, options, ExportLocale::ZhCn, cancelled)
+}
+
+// 原因: 导出后台任务需要同时接收载荷、主题、路径、媒体展示选项、本地化与取消标志；移除条件: 引入统一的 ExportTaskRequest 结构体。
+#[allow(clippy::too_many_arguments)]
+fn run_export_task_with_locale(
+    kind: ExportKind,
+    content: ExportContent<'_>,
+    theme: &crate::theme::Theme,
+    title: &str,
+    base_path: Option<&Path>,
+    target_path: &Path,
+    options: &crate::adapters::export::ExportOptions,
+    locale: ExportLocale,
+    cancelled: &AtomicBool,
+) -> anyhow::Result<()> {
     if cancelled.load(Ordering::Acquire) {
         anyhow::bail!("export cancelled");
     }
     let payload = match content {
         ExportContent::PlainText(text) => {
-            fs::write(target_path, text.as_bytes())?;
+            write_file_atomic(target_path, text.as_bytes())?;
             return Ok(());
         }
         ExportContent::Markdown(markdown) => markdown,
     };
+    let base_dir = gmark_export::normalize_export_base_dir(base_path);
+    let rendered_theme = export_theme(theme);
     match kind {
         ExportKind::Html | ExportKind::Selection => {
             if kind == ExportKind::Selection
@@ -366,43 +377,73 @@ fn run_export_task(
                     .and_then(|ext| ext.to_str())
                     .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
             {
-                fs::write(target_path, payload.as_bytes())?;
+                write_file_atomic(target_path, payload.as_bytes())?;
             } else {
-                let base_dir = base_path.and_then(|path| {
-                    if path.is_dir() {
-                        Some(path)
-                    } else {
-                        path.parent()
-                    }
-                });
-                let html = crate::adapters::export::render_html_with_options(
-                    payload, theme, title, base_dir, options,
-                );
-                fs::write(target_path, html.as_bytes())?;
+                let prepared = gmark_export::prepare_html_resources_with_locale(
+                    payload, base_dir, target_path, cancelled, None, options, locale,
+                )?;
+                if cancelled.load(Ordering::Acquire) {
+                    prepared.cleanup_created();
+                    anyhow::bail!("export cancelled");
+                }
+                let html = if locale == ExportLocale::ZhCn {
+                    crate::adapters::export::render_html_with_options(
+                        &prepared.markdown, theme, title, base_dir, options,
+                    )
+                } else {
+                    gmark_export::render_html_with_locale(
+                        &prepared.markdown, &rendered_theme, title, base_dir, options, locale,
+                    )
+                };
+                if let Err(error) = write_file_atomic(target_path, html.as_bytes()) {
+                    prepared.cleanup_created();
+                    return Err(error);
+                }
             }
             Ok(())
         }
         ExportKind::Pdf => {
-            let pdf_bytes = crate::adapters::export::render_pdf_cancellable(
-                payload, theme, title, base_path, cancelled,
-            )?;
+            let pdf_bytes = if *options == crate::adapters::export::ExportOptions::default() {
+                crate::adapters::export::render_pdf_cancellable(payload, theme, title, base_dir, cancelled)?
+            } else {
+                gmark_export::render_pdf_cancellable_with_options(
+                    payload, &rendered_theme, title, base_dir, options, cancelled,
+                )?
+            };
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }
-            fs::write(target_path, pdf_bytes)?;
-            Ok(())
+            write_file_atomic(target_path, &pdf_bytes)
         }
         ExportKind::Image => {
-            let png_bytes = crate::adapters::export::render_png_cancellable(
-                payload, theme, title, base_path, cancelled,
-            )?;
+            let png_bytes = if *options == crate::adapters::export::ExportOptions::default() {
+                crate::adapters::export::render_png_cancellable(payload, theme, title, base_dir, cancelled)?
+            } else {
+                gmark_export::render_png_cancellable_with_options(
+                    payload, &rendered_theme, title, base_dir, options, cancelled,
+                )?
+            };
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }
-            fs::write(target_path, png_bytes)?;
-            Ok(())
+            write_file_atomic(target_path, &png_bytes)
         }
     }
+}
+
+/// 通过同目录临时文件落盘并原子替换目标路径，避免写入中断遗留半截导出文件。
+fn write_file_atomic(target_path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let parent = target_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let mut temp = NamedTempFile::new_in(parent)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(target_path)
+        .map_err(|error| anyhow::anyhow!("failed to persist '{}': {}", target_path.display(), error.error))?;
+    Ok(())
 }
 
 /// 导出内容提取结果，严格区分 Markdown 载荷、纯文本选区、无选区与不支持导出的文档类型。

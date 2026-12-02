@@ -129,6 +129,7 @@ async fn transparent_svg_shows_checkerboard_and_opaque_svg_hides_it(cx: &mut Tes
         )
     });
     transparent_visual.simulate_resize(size(px(800.0), px(600.0)));
+    transparent_visual.run_until_parked();
     transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
 
     assert_eq!(
@@ -160,10 +161,15 @@ async fn transparent_svg_shows_checkerboard_and_opaque_svg_hides_it(cx: &mut Tes
         transparent_view.read_with(transparent_visual, |v, _| v.raster_cache().hit_count()) >= 1
     );
 
-    // Updating revision switches to opaque SVG, invalidating the cache and removing the backdrop.
+    // Updating revision switches to opaque SVG after the 120ms debounce, invalidating cache and removing backdrop.
     transparent_view.update(transparent_visual, |v, cx| {
         v.update_standalone_source(common::opaque_svg_bytes(), 2, cx);
     });
+    transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
+    transparent_visual
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(150));
+    transparent_visual.run_until_parked();
     transparent_visual.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(
         transparent_view.read_with(transparent_visual, |v, _| v.has_transparency()),

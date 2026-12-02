@@ -74,7 +74,7 @@ pub struct ZoomToolbarProps<'a> {
     pub theme: &'a Theme,
     pub strings: &'a I18nStrings,
     pub on_zoom: ZoomActionCallback,
-    pub extra_action: Option<ZoomToolbarExtraAction>,
+    pub extra_actions: Vec<ZoomToolbarExtraAction>,
 }
 
 /// Renders the floating zoom toolbar in stable keyboard focus order:
@@ -98,6 +98,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
             .id(id)
             .debug_selector(move || id.to_owned())
             .size(px(30.0))
+            .flex_shrink_0()
             .tab_index(0)
             .track_focus(&focus)
             .flex()
@@ -136,8 +137,9 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
         .id(actual_id)
         .debug_selector(move || actual_id.to_owned())
         .h(px(30.0))
-        .min_w(px(52.0))
-        .px(px(8.0))
+        .min_w(px(46.0))
+        .px(px(6.0))
+        .flex_shrink_0()
         .tab_index(0)
         .track_focus(&actual_focus)
         .flex()
@@ -165,7 +167,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
             }
         });
 
-    let extra_element = props.extra_action.map(|extra| {
+    let extra_elements = props.extra_actions.into_iter().map(|extra| {
         let focus = extra.focus_handle;
         let pointer_focus = focus.clone();
         let click_cb = Arc::clone(&extra.on_activate);
@@ -176,6 +178,7 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
             .id(id)
             .debug_selector(move || id.to_owned())
             .size(px(30.0))
+            .flex_shrink_0()
             .tab_index(0)
             .track_focus(&focus)
             .flex()
@@ -208,10 +211,13 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
         .id(toolbar_id)
         .debug_selector(move || toolbar_id.to_owned())
         .h(px(38.0))
+        .min_w(px(0.0))
+        .max_w_full()
         .px(px(4.0))
         .flex()
         .items_center()
         .gap(px(2.0))
+        .overflow_hidden()
         .rounded(px(10.0))
         .border(px(1.0))
         .border_color(style.material.border)
@@ -243,17 +249,19 @@ pub fn render_zoom_toolbar(props: ZoomToolbarProps<'_>, cx: &App) -> AnyElement 
             props.strings.json_graph_fit.clone().into(),
             props.on_zoom,
         ))
-        .children(extra_element);
+        .children(extra_elements);
 
     // Reserve a dedicated, seamless top safe band above the scroll viewport so
     // the toolbar pill never overlaps SVG or raster canvas content in any zoom mode.
     div()
         .w_full()
+        .min_w(px(0.0))
         .h(px(MEDIA_TOOLBAR_SAFE_HEIGHT))
         .flex_shrink_0()
         .px(px(16.0))
         .pt(px(10.0))
         .pb(px(4.0))
+        .overflow_hidden()
         .flex()
         .items_center()
         .justify_end()

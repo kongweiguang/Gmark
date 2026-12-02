@@ -12,7 +12,9 @@ use anyhow::anyhow;
 use gmark_markdown::{ResourceLocation, StandardMediaKind};
 
 use crate::markup::{is_closing_fence, opening_fence};
-use crate::{ExportCancellation, ExportMediaDisplay, ExportMediaMode, ExportOptions};
+use crate::{
+    ExportCancellation, ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions,
+};
 
 use assets::{
     cleanup_created_resources, ensure_export_asset_directory, public_export_asset_path,
@@ -99,6 +101,27 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
     completed: Option<&AtomicUsize>,
     options: &ExportOptions,
 ) -> anyhow::Result<PreparedHtmlResources> {
+    prepare_html_resources_with_locale(
+        markdown,
+        source_base_dir,
+        export_path,
+        cancelled,
+        completed,
+        options,
+        ExportLocale::ZhCn,
+    )
+}
+
+/// Copies local standalone media/file targets beside `export_path` using explicit `options` and `locale`.
+pub fn prepare_html_resources_with_locale<C: ExportCancellation + ?Sized>(
+    markdown: &str,
+    source_base_dir: Option<&Path>,
+    export_path: &Path,
+    cancelled: &C,
+    completed: Option<&AtomicUsize>,
+    options: &ExportOptions,
+    locale: ExportLocale,
+) -> anyhow::Result<PreparedHtmlResources> {
     let export_directory = export_path
         .parent()
         .ok_or_else(|| anyhow!("HTML export path has no parent directory"))?;
@@ -157,7 +180,7 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
             );
             let (href, status) = match &link.location {
                 ResourceLocation::Local(_) if is_file_uri_destination(&link.destination) => {
-                    (None, "协议不支持")
+                    (None, locale.status_unsupported_protocol())
                 }
                 ResourceLocation::Local(path) if path.is_file() => {
                     let asset_directory = ensure_export_asset_directory(
@@ -192,15 +215,15 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
                             .and_then(|name| name.to_str())
                             .unwrap_or("resource"),
                     );
-                    (Some(href), "就绪")
+                    (Some(href), locale.status_ready())
                 }
-                ResourceLocation::Local(_) => (None, "文件不存在"),
+                ResourceLocation::Local(_) => (None, locale.status_missing()),
                 ResourceLocation::Url(url)
                     if link.is_unsafe_url() || !is_safe_export_url(url.as_str(), allow_mailto) =>
                 {
-                    (None, "协议不支持")
+                    (None, locale.status_unsupported_protocol())
                 }
-                ResourceLocation::Url(url) => (Some(url.to_string()), "在线"),
+                ResourceLocation::Url(url) => (Some(url.to_string()), locale.status_online()),
             };
             if matches!(link.location, ResourceLocation::Local(_))
                 && !is_file_uri_destination(&link.destination)
@@ -224,11 +247,15 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
                 }
                 (_, ExportMediaMode::Link) => match href.as_deref() {
                     Some(target_href) => render_standard_link_markdown(&link, target_href, true),
-                    None if status == "协议不支持" => {
+                    None if status == locale.status_unsupported_protocol() => {
                         render_resource_card_html(&link, None, status)
                     }
                     None if !is_safe_export_url(&link.destination, true) => {
-                        render_resource_card_html(&link, None, "协议不支持")
+                        render_resource_card_html(
+                            &link,
+                            None,
+                            locale.status_unsupported_protocol(),
+                        )
                     }
                     None => render_standard_link_markdown(&link, &link.destination, true),
                 },
@@ -297,6 +324,7 @@ pub(crate) fn rewrite_standalone_media_blocks(
     markdown: &str,
     base_dir: Option<&Path>,
     media_display: &ExportMediaDisplay,
+    locale: ExportLocale,
 ) -> String {
     let mut active_fence = None;
     let mut rewritten = Vec::with_capacity(markdown.lines().count());
@@ -326,31 +354,43 @@ pub(crate) fn rewrite_standalone_media_blocks(
                 ) => {
                     let (href, status) = match &link.location {
                         ResourceLocation::Local(_) if is_file_uri_destination(&link.destination) => {
-                            (None, "协议不支持")
+                            (None, locale.status_unsupported_protocol())
                         }
-                        ResourceLocation::Local(path) if path.is_file() => (None, "就绪"),
-                        ResourceLocation::Local(_) => (None, "文件不存在"),
+                        ResourceLocation::Local(path) if path.is_file() => {
+                            (None, locale.status_ready())
+                        }
+                        ResourceLocation::Local(_) => (None, locale.status_missing()),
                         ResourceLocation::Url(url)
                             if link.is_unsafe_url() || !is_safe_export_url(url.as_str(), true) =>
                         {
-                            (None, "协议不支持")
+                            (None, locale.status_unsupported_protocol())
                         }
-                        ResourceLocation::Url(url) => (Some(url.to_string()), "在线"),
+                        ResourceLocation::Url(url) => {
+                            (Some(url.to_string()), locale.status_online())
+                        }
                     };
                     render_resource_card_html(&link, href.as_deref(), status)
                 }
                 (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
                     if link.is_unsafe_url() || !is_safe_export_url(&link.destination, false) {
-                        render_resource_card_html(&link, None, "协议不支持")
+                        render_resource_card_html(
+                            &link,
+                            None,
+                            locale.status_unsupported_protocol(),
+                        )
                     } else {
-                        render_inline_media_html(&link, &link.destination)
+                        render_inline_media_html(&link, &link.destination, locale)
                     }
                 }
                 (_, ExportMediaMode::Link) => {
                     if link.is_unsafe_url() || !is_safe_export_url(&link.destination, true) {
-                        render_resource_card_html(&link, None, "协议不支持")
+                        render_resource_card_html(
+                            &link,
+                            None,
+                            locale.status_unsupported_protocol(),
+                        )
                     } else if link.is_image_syntax {
-                        render_standard_link_html(&link, &link.destination)
+                        render_standard_link_html(&link, &link.destination, locale)
                     } else if link.is_legacy_resource_marker {
                         render_standard_link_markdown(&link, &link.destination, false)
                     } else {

@@ -65,11 +65,14 @@ impl MediaSystemActionPort for StdSystemActionPort {
     fn reveal_in_file_manager(&self, path: &Path) -> Result<()> {
         #[cfg(target_os = "windows")]
         let mut command = {
+            use std::os::windows::process::CommandExt as _;
             let mut command = Command::new("explorer.exe");
+            let normalized = normalize_windows_shell_path(path);
             if path.is_dir() {
-                command.arg(path);
+                command.arg(normalized);
             } else {
-                command.arg("/select,").arg(path);
+                // `explorer.exe /select,"<path>"` 必须以单一参数传入且不能包含 `\\?\` 前缀或正斜杠。
+                command.raw_arg(format_windows_explorer_select_arg(path));
             }
             command
         };
@@ -94,6 +97,27 @@ impl MediaSystemActionPort for StdSystemActionPort {
             .with_context(|| format!("failed to reveal '{}'", path.display()))?;
         Ok(())
     }
+}
+
+/// Normalizes a filesystem path for Windows shell launchers (`explorer.exe`):
+/// strips `\\?\` / `\\?\UNC\` verbatim prefixes and converts `/` to `\`.
+#[must_use]
+pub fn normalize_windows_shell_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = raw
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| raw.into_owned());
+    stripped.replace('/', "\\")
+}
+
+/// Formats the Windows `explorer.exe` `/select,"<path>"` raw argument string safely
+/// for paths containing spaces, commas, forward slashes, or verbatim `\\?\` prefixes.
+#[must_use]
+pub fn format_windows_explorer_select_arg(path: &Path) -> String {
+    let normalized = normalize_windows_shell_path(path).replace('"', "");
+    format!("/select,\"{normalized}\"")
 }
 
 /// Payload emitted when an `SvgPreviewView` requests switching to its source editor.

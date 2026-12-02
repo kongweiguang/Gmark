@@ -8,11 +8,13 @@
 
 mod tiles;
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, Asset, RenderImage};
@@ -40,7 +42,7 @@ pub struct ImagePreviewAsset {
     pub content: ImagePreviewContent,
 }
 
-/// Maps a decoded [`ImageFormat`] to its canonical uppercase display label (`PNG`/`JPEG`/`WEBP`/`GIF`/`BMP`).
+/// Maps a decoded [`ImageFormat`] to its canonical uppercase display label (`PNG`/`JPEG`/`WEBP`/`GIF`/`BMP`/`ICO`).
 #[must_use]
 pub const fn image_format_label(format: ImageFormat) -> Option<&'static str> {
     match format {
@@ -49,6 +51,7 @@ pub const fn image_format_label(format: ImageFormat) -> Option<&'static str> {
         ImageFormat::WebP => Some("WEBP"),
         ImageFormat::Gif => Some("GIF"),
         ImageFormat::Bmp => Some("BMP"),
+        ImageFormat::Ico => Some("ICO"),
         _ => None,
     }
 }
@@ -63,8 +66,91 @@ pub fn image_format_label_from_path(path: &Path) -> Option<&'static str> {
         "webp" => Some("WEBP"),
         "gif" => Some("GIF"),
         "bmp" => Some("BMP"),
+        "ico" => Some("ICO"),
         _ => None,
     }
+}
+
+/// Composite GPUI cache key binding a decoded image strictly to `(path, mtime, len, reload_gen, rotation)`.
+///
+/// Prevents stale cache hits after external file modifications and isolates rotated views cleanly.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ImageAssetKey {
+    pub path: PathBuf,
+    pub modified_nanos: Option<u128>,
+    pub file_len: Option<u64>,
+    pub reload_gen: u64,
+    pub rotation_quarters: u8,
+}
+
+impl ImageAssetKey {
+    /// Captures current disk `(mtime, len)` metadata for `path` alongside `reload_gen` and `rotation_quarters`.
+    #[must_use]
+    pub fn for_path(path: PathBuf, reload_gen: u64, rotation_quarters: u8) -> Self {
+        let metadata = std::fs::metadata(&path).ok();
+        let file_len = metadata.as_ref().map(std::fs::Metadata::len);
+        let modified_nanos = metadata
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos());
+        Self {
+            path,
+            modified_nanos,
+            file_len,
+            reload_gen,
+            rotation_quarters: rotation_quarters % 4,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ImageAssetRefEntry {
+    ref_count: usize,
+    tile_ids: Vec<u64>,
+}
+
+static IMAGE_ASSET_REFS: LazyLock<Mutex<HashMap<ImageAssetKey, ImageAssetRefEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Increments the active view reference count for `key`.
+pub fn acquire_image_asset_key(key: &ImageAssetKey) {
+    if let Ok(mut guard) = IMAGE_ASSET_REFS.lock() {
+        let entry = guard.entry(key.clone()).or_default();
+        entry.ref_count = entry.ref_count.saturating_add(1);
+    }
+}
+
+/// Records the tile cache IDs produced for `key` so they are evicted when the final reference drops.
+pub fn register_image_asset_tiles(key: &ImageAssetKey, tile_ids: &[u64]) {
+    if let Ok(mut guard) = IMAGE_ASSET_REFS.lock()
+        && let Some(entry) = guard.get_mut(key)
+        && entry.tile_ids.is_empty()
+    {
+        entry.tile_ids.extend_from_slice(tile_ids);
+    }
+}
+
+/// Decrements the reference count for `key`, returning its owned tile IDs when the final holder drops.
+#[must_use]
+pub fn release_image_asset_key(key: &ImageAssetKey) -> Option<Vec<u64>> {
+    let mut guard = IMAGE_ASSET_REFS.lock().ok()?;
+    let entry = guard.get_mut(key)?;
+    if entry.ref_count > 1 {
+        entry.ref_count -= 1;
+        return None;
+    }
+    guard.remove(key).map(|removed| removed.tile_ids)
+}
+
+/// Returns the current active reference count for `key` (used by lifecycle regression tests).
+#[must_use]
+pub fn image_asset_ref_count(key: &ImageAssetKey) -> usize {
+    IMAGE_ASSET_REFS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(key).map(|entry| entry.ref_count))
+        .unwrap_or(0)
 }
 
 impl ImagePreviewAsset {
@@ -132,7 +218,7 @@ pub enum ImagePreviewAssetLoader {}
 pub enum ImagePreviewTileLoader {}
 
 impl Asset for ImagePreviewAssetLoader {
-    type Source = PathBuf;
+    type Source = ImageAssetKey;
     type Output = std::result::Result<Arc<ImagePreviewAsset>, Arc<anyhow::Error>>;
 
     // reason: GPUI 的 Asset trait 固定要求返回 impl Future；remove when: trait 接受 async fn 或该 lint 不再触发。
@@ -142,7 +228,7 @@ impl Asset for ImagePreviewAssetLoader {
         _cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         async move {
-            load_image_preview_asset(&source)
+            load_image_preview_asset_with_rotation(&source.path, source.rotation_quarters)
                 .map(Arc::new)
                 .map_err(Arc::new)
         }
@@ -174,9 +260,17 @@ impl Asset for ImagePreviewTileLoader {
     }
 }
 
-/// Decodes a supported local raster image (PNG/JPG/JPEG/GIF/WEBP/BMP) within strict pixel
-/// and memory budgets, recording whether any decoded pixel has `alpha < 255`.
+/// Decodes a supported local raster image (PNG/JPG/JPEG/GIF/WEBP/BMP/ICO) within strict pixel
+/// and memory budgets, applying EXIF orientation and recording whether any pixel has `alpha < 255`.
 pub fn load_image_preview_asset(path: &Path) -> Result<ImagePreviewAsset> {
+    load_image_preview_asset_with_rotation(path, 0)
+}
+
+/// Decodes a supported local raster image with EXIF orientation plus `rotation_quarters * 90°` CW rotation.
+pub fn load_image_preview_asset_with_rotation(
+    path: &Path,
+    rotation_quarters: u8,
+) -> Result<ImagePreviewAsset> {
     let reader = ImageReader::open(path)
         .with_context(|| format!("failed to open image '{}'", path.display()))?
         .with_guessed_format()
@@ -190,6 +284,7 @@ pub fn load_image_preview_asset(path: &Path) -> Result<ImagePreviewAsset> {
                 | ImageFormat::Gif
                 | ImageFormat::WebP
                 | ImageFormat::Bmp
+                | ImageFormat::Ico
         )
     ) {
         bail!("unsupported raster image format for '{}'", path.display());
@@ -200,17 +295,20 @@ pub fn load_image_preview_asset(path: &Path) -> Result<ImagePreviewAsset> {
     if width == 0 || height == 0 {
         bail!("image dimensions must be non-zero");
     }
+    let rotation_quarters = rotation_quarters % 4;
     let mut tile_budget = TileBudget::default();
-    let (rows, has_transparency) = if format == Some(ImageFormat::Png) {
-        validate_image_preview_tiled_dimensions(width, height)?;
-        load_png_tiles(path, width, height, &mut tile_budget)?
-    } else {
-        validate_image_preview_dimensions(width, height)?;
-        load_generic_tiles(path, width, height, &mut tile_budget)?
-    };
+    let (rows, has_transparency, final_width, final_height) =
+        if format == Some(ImageFormat::Png) && rotation_quarters == 0 {
+            validate_image_preview_tiled_dimensions(width, height)?;
+            let (rows, has_transparency) = load_png_tiles(path, width, height, &mut tile_budget)?;
+            (rows, has_transparency, width, height)
+        } else {
+            validate_image_preview_dimensions(width, height)?;
+            load_generic_tiles(path, width, height, rotation_quarters, &mut tile_budget)?
+        };
     Ok(ImagePreviewAsset {
-        width,
-        height,
+        width: final_width,
+        height: final_height,
         has_transparency,
         format_label: format.and_then(image_format_label),
         content: ImagePreviewContent::Tiled(rows.into()),

@@ -338,13 +338,16 @@ impl PaneItemHandle for MediaPaneItemHandle {
         cx: &mut App,
     ) -> Result<()> {
         match &self.kind {
+            MediaPaneItemKind::Image(view) => view.update(cx, |v, cx| {
+                v.execute_save_as_copy(target_path, window, cx)
+            }),
             MediaPaneItemKind::Svg(view) => view.update(cx, |v, cx| {
                 v.execute_save(target_path, convert_to_utf8, window, cx)
             }),
             MediaPaneItemKind::SvgDocument { document, .. } => document.update(cx, |doc, cx| {
                 doc.execute_save(target_path, convert_to_utf8, window, cx)
             }),
-            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
+            MediaPaneItemKind::OpenFailure(_) => {
                 Err(anyhow::anyhow!("read-only media view cannot be saved"))
             }
         }
