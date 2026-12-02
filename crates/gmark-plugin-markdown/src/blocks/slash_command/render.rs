@@ -164,8 +164,12 @@ impl Block {
             });
 
         let viewport_w = f32::from(viewport.width).max(320.0);
-        let max_width = theme.markdown_style.layout.content_max_width.max(360.0);
-        let fallback_column_left = ((viewport_w - max_width) / 2.0).max(40.0);
+        let fallback_column_left = if d.content_width_unlimited {
+            40.0
+        } else {
+            ((viewport_w - theme.markdown_style.layout.content_max_width.max(360.0)) / 2.0)
+                .max(40.0)
+        };
         let (block_root_left_win, block_root_top_win) = match self.last_bounds {
             Some(bounds) => {
                 let text_inset_x = if self.callout_anchor.is_some() {

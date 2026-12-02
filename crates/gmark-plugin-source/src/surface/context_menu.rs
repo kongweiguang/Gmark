@@ -6,13 +6,23 @@
 //! so `Workbench` renders and positions the popup menu without coupling `gmark-plugin-source`
 //! to shell overlay internals.
 
-use gmark_source_tools::SourceLanguage;
+use std::collections::BTreeMap;
+
 use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, OverlayRequest, PaneItemEvent};
+use gmark_source_tools::SourceLanguage;
+use gmark_ui::actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys};
 use gpui::{App, Context, Pixels, Point, SharedString, Window};
 
 use crate::i18n;
 
 use super::SourceSurfaceView;
+
+/// 从 `gmark-ui` 唯一快捷键真值派生源码右键菜单展示文案，根治平台差异与错标。
+fn shortcut_label(command: ShortcutCommand) -> Option<SharedString> {
+    resolved_shortcut_keys(&BTreeMap::new(), command)
+        .first()
+        .map(|raw| SharedString::from(format_shortcut_for_display(raw)))
+}
 
 /// Custom command ID for cutting the active source selection via context menu.
 pub const SOURCE_CUT_COMMAND: &str = "source:cut";
@@ -43,7 +53,7 @@ impl SourceSurfaceView {
             OverlayMenuEntry {
                 id: "source-ctx-undo".into(),
                 label: SharedString::from(if zh { "撤销" } else { "Undo" }),
-                shortcut: Some("Ctrl+Z".into()),
+                shortcut: shortcut_label(ShortcutCommand::Undo),
                 disabled: read_only,
                 danger: false,
                 command: Some(DocumentCommand::Undo),
@@ -51,7 +61,7 @@ impl SourceSurfaceView {
             OverlayMenuEntry {
                 id: "source-ctx-redo".into(),
                 label: SharedString::from(if zh { "重做" } else { "Redo" }),
-                shortcut: Some("Ctrl+Y".into()),
+                shortcut: shortcut_label(ShortcutCommand::Redo),
                 disabled: read_only,
                 danger: false,
                 command: Some(DocumentCommand::Redo),
@@ -59,7 +69,7 @@ impl SourceSurfaceView {
             OverlayMenuEntry {
                 id: "source-ctx-cut".into(),
                 label: SharedString::from(if zh { "剪切" } else { "Cut" }),
-                shortcut: Some("Ctrl+X".into()),
+                shortcut: shortcut_label(ShortcutCommand::Cut),
                 disabled: read_only || !has_selection,
                 danger: false,
                 command: Some(DocumentCommand::Custom(SOURCE_CUT_COMMAND.to_owned())),
@@ -67,7 +77,7 @@ impl SourceSurfaceView {
             OverlayMenuEntry {
                 id: "source-ctx-copy".into(),
                 label: SharedString::from(if zh { "复制" } else { "Copy" }),
-                shortcut: Some("Ctrl+C".into()),
+                shortcut: shortcut_label(ShortcutCommand::Copy),
                 disabled: !has_selection,
                 danger: false,
                 command: Some(DocumentCommand::Custom(SOURCE_COPY_COMMAND.to_owned())),
@@ -75,7 +85,7 @@ impl SourceSurfaceView {
             OverlayMenuEntry {
                 id: "source-ctx-paste".into(),
                 label: SharedString::from(if zh { "粘贴" } else { "Paste" }),
-                shortcut: Some("Ctrl+V".into()),
+                shortcut: shortcut_label(ShortcutCommand::Paste),
                 disabled: read_only,
                 danger: false,
                 command: Some(DocumentCommand::Custom(SOURCE_PASTE_COMMAND.to_owned())),
@@ -83,7 +93,7 @@ impl SourceSurfaceView {
             OverlayMenuEntry {
                 id: "source-ctx-select-all".into(),
                 label: SharedString::from(if zh { "全选" } else { "Select All" }),
-                shortcut: Some("Ctrl+A".into()),
+                shortcut: shortcut_label(ShortcutCommand::SelectAll),
                 disabled: false,
                 danger: false,
                 command: Some(DocumentCommand::Custom(
@@ -97,7 +107,7 @@ impl SourceSurfaceView {
                 } else {
                     "Format Document"
                 }),
-                shortcut: Some("Shift+Alt+F".into()),
+                shortcut: shortcut_label(ShortcutCommand::FormatDocument),
                 disabled: !can_format,
                 danger: false,
                 command: Some(DocumentCommand::FormatDocument),
@@ -105,7 +115,7 @@ impl SourceSurfaceView {
             OverlayMenuEntry {
                 id: "source-ctx-go-to-line".into(),
                 label: SharedString::from(if zh { "跳至行…" } else { "Go to Line…" }),
-                shortcut: Some("Ctrl+G".into()),
+                shortcut: shortcut_label(ShortcutCommand::GoToLine),
                 disabled: false,
                 danger: false,
                 command: Some(DocumentCommand::GoToLine),

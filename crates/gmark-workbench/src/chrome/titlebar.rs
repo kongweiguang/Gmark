@@ -11,10 +11,12 @@
 //! - Windows/macOS 使用 `WindowControlArea` 平台原生命中（兼容 Win11 Snap Layouts 且不双派发），
 //!   Linux 客户端装饰使用显式 `start_window_move()` 与应用回调。
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
+    actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
     controls::ui_tooltip,
     theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
@@ -257,7 +259,10 @@ fn render_right_utility_actions(
 ) -> AnyElement {
     let strings = current_i18n(cx);
     let zh = is_chinese_strings(&strings);
-    let shortcut = if cfg!(target_os = "macos") { "Cmd+," } else { "Ctrl+," };
+    let shortcut = resolved_shortcut_keys(&BTreeMap::new(), ShortcutCommand::OpenPreferences)
+        .first()
+        .map(|raw| format_shortcut_for_display(raw))
+        .unwrap_or_else(|| format_shortcut_for_display("secondary-,"));
     let settings_tip: SharedString = if zh { format!("设置 ({shortcut})") } else { format!("Settings ({shortcut})") }.into();
     let update_btn = callbacks.has_pending_update.then(|| {
         let tip = callbacks.update_tooltip.clone().unwrap_or_else(|| strings.update_available_title.clone().into());

@@ -47,8 +47,11 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            // Undo 边界由 `SharedMarkdownDocument` 的事务提交统一记录，此处显式确认不吞未知事件。
-            BlockEvent::PrepareUndo { .. } | BlockEvent::PrepareUndoFromSourceSnapshot { .. } => {}
+            // 将块级撤销断组信号同步到共享文档合并状态机，避免 IME 提交与结构化编辑误合入连续打字组。
+            BlockEvent::PrepareUndo { kind }
+            | BlockEvent::PrepareUndoFromSourceSnapshot { kind, .. } => {
+                self.document.record_undo_capture_kind(*kind);
+            }
             BlockEvent::Changed => {
                 self.active_block_id = Some(entity_id);
                 if let Some(binding) = self.table_cells.get(&entity_id).cloned() {

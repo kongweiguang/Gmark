@@ -332,13 +332,16 @@ fn table_has_unbreakable_content(table: &TableData) -> bool {
         .any(|text| text.split_whitespace().any(|token| token.len() > 32))
 }
 
-/// 计算当前表格在渲染正文居中列内允许占用的最大内容宽度，避免 GPUI 局部重绘与全量重绘之间出现宽度振荡。
+/// 计算当前表格在渲染正文列内允许占用的最大内容宽度；开启「铺满窗口」时按窗口可用宽度预算，
+/// 避免 GPUI 局部重绘与全量重绘之间出现宽度振荡。
 fn max_table_column_budget(block: &Block, window_width: f32, d: &ThemeDimensions) -> f32 {
     const RENDERED_COLUMN_HORIZONTAL_PADDING: f32 = 80.0;
-    let column_outer = d
-        .centered_max_width
-        .max(360.0)
-        .min((window_width - RENDERED_COLUMN_HORIZONTAL_PADDING).max(1.0));
+    let available_width = (window_width - RENDERED_COLUMN_HORIZONTAL_PADDING).max(1.0);
+    let column_outer = if d.content_width_unlimited {
+        available_width
+    } else {
+        d.centered_max_width.max(360.0).min(available_width)
+    };
     let quote_inset = d.quote_padding_left * visible_quote_guides(block) as f32;
     let callout_inset = if block.callout_depth > 0 {
         (d.callout_padding_x + 2.0) * 2.0 + 2.0

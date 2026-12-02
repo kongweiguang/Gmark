@@ -39,8 +39,18 @@ impl MarkdownView {
             .map(recommended_decode_concurrency)
             .unwrap_or(1);
         let theme = cx.global::<ThemeManager>().current_arc();
+        // 铺满窗口时保持有限逻辑解码宽度上限，绝不向光栅/SVG 解码器传入 INFINITY。
+        const UNLIMITED_IMAGE_DECODE_LOGICAL_WIDTH: f32 = 2400.0;
+        let logical_width = if theme.dimensions.content_width_unlimited {
+            UNLIMITED_IMAGE_DECODE_LOGICAL_WIDTH
+        } else {
+            theme
+                .dimensions
+                .centered_max_width
+                .clamp(768.0, UNLIMITED_IMAGE_DECODE_LOGICAL_WIDTH)
+        };
         let default_logical = (
-            theme.dimensions.centered_max_width.max(768.0),
+            logical_width,
             theme.dimensions.image_root_max_height.max(512.0),
         );
         let scale_factor = window.scale_factor();

@@ -234,8 +234,34 @@ async fn context_menu_emits_localized_overlay_and_executes_commands(cx: &mut Tes
     assert!(ids.contains(&"source-ctx-select-all"));
     assert!(ids.contains(&"source-ctx-format-document"));
     assert!(ids.contains(&"source-ctx-go-to-line"));
-    // Localized Chinese labels.
+    // Localized Chinese labels and unified shortcut truth (no stale Ctrl+Y / Shift+Alt+F).
     assert!(menu_items.iter().any(|i| i.label.as_ref() == "格式化文档"));
+    let expected_redo = gmark_ui::actions::resolved_shortcut_keys(
+        &std::collections::BTreeMap::new(),
+        gmark_ui::actions::ShortcutCommand::Redo,
+    )
+    .first()
+    .map(|raw| gmark_ui::actions::format_shortcut_for_display(raw));
+    let expected_format = gmark_ui::actions::resolved_shortcut_keys(
+        &std::collections::BTreeMap::new(),
+        gmark_ui::actions::ShortcutCommand::FormatDocument,
+    )
+    .first()
+    .map(|raw| gmark_ui::actions::format_shortcut_for_display(raw));
+    assert_eq!(
+        menu_items
+            .iter()
+            .find(|i| i.id.as_ref() == "source-ctx-redo")
+            .and_then(|i| i.shortcut.as_ref().map(|s| s.to_string())),
+        expected_redo
+    );
+    assert_eq!(
+        menu_items
+            .iter()
+            .find(|i| i.id.as_ref() == "source-ctx-format-document")
+            .and_then(|i| i.shortcut.as_ref().map(|s| s.to_string())),
+        expected_format
+    );
     // Cut and Copy disabled when selection is empty.
     assert!(menu_items.iter().find(|i| i.id.as_ref() == "source-ctx-cut").unwrap().disabled);
     assert!(menu_items.iter().find(|i| i.id.as_ref() == "source-ctx-copy").unwrap().disabled);

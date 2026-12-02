@@ -226,7 +226,7 @@ pub(super) struct RenderedRowsLayout<'a> {
     pub(super) focus_mode: bool,
     pub(super) focused_entity_id: Option<EntityId>,
     pub(super) active_entity_id: Option<EntityId>,
-    pub(super) max_width: f32,
+    pub(super) max_width: Option<f32>,
     pub(super) theme: &'a Theme,
 }
 
@@ -337,7 +337,7 @@ pub(super) fn render_grouped_document_rows(
             rows.push(
                 div()
                     .w_full()
-                    .max_w(px(max_width))
+                    .when_some(max_width, |this, width| this.max_w(px(width)))
                     .flex_shrink_0()
                     .opacity(group_opacity)
                     .mt(px(top_gap))
@@ -399,7 +399,7 @@ pub(super) fn render_grouped_document_rows(
             rows.push(
                 div()
                     .w_full()
-                    .max_w(px(max_width))
+                    .when_some(max_width, |this, width| this.max_w(px(width)))
                     .flex_shrink_0()
                     .opacity(group_opacity)
                     .mt(px(top_gap))
@@ -484,11 +484,11 @@ fn wrap_top_level_row(
     entity: Entity<Block>,
     top_gap: f32,
     opacity: f32,
-    max_width: f32,
+    max_width: Option<f32>,
 ) -> AnyElement {
     div()
         .w_full()
-        .max_w(px(max_width))
+        .when_some(max_width, |this, width| this.max_w(px(width)))
         .flex_shrink_0()
         .opacity(opacity)
         .mt(px(top_gap))

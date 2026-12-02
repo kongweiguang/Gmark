@@ -322,7 +322,8 @@ impl MarkdownView {
         let ms_layout = &theme.markdown_style.layout;
         let ms_typo = &theme.markdown_style.typography;
         let visible_blocks = self.visible_blocks_after_folds(cx);
-        let max_width = ms_layout.content_max_width.max(360.0);
+        let max_width = (!theme.dimensions.content_width_unlimited)
+            .then(|| ms_layout.content_max_width.max(360.0));
         let is_preview = self.is_rendered_read_only();
         let focused_entity_id = visible_blocks
             .iter()
