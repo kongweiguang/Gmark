@@ -10,6 +10,8 @@ mod formatting;
 mod highlight;
 #[cfg(feature = "code-highlight-core")]
 mod highlight_configs;
+#[cfg(feature = "code-highlight-core")]
+mod highlight_registry;
 mod incremental;
 mod language;
 mod range;

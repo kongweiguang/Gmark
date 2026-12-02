@@ -111,7 +111,7 @@ pub fn is_image_path(path: &Path) -> bool {
         .is_some_and(|extension| {
             matches!(
                 extension.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico"
             )
         })
 }
@@ -146,7 +146,6 @@ pub fn is_known_unsupported_document(path: &Path) -> bool {
                     | "flac"
                     | "gif"
                     | "gz"
-                    | "ico"
                     | "iso"
                     | "jar"
                     | "jpeg"
@@ -307,7 +306,6 @@ pub fn read_resident_text_from_probe(
     let mut opened = decode_markdown_bytes(&bytes)
         .with_context(|| format!("failed to decode '{}'", path.display()))?;
     opened.loading_limits = loading_limits;
-    opened.text_encoding = probe.encoding.clone();
     opened.file_identity = Some(probe.identity.clone());
     Ok(opened)
 }
@@ -316,6 +314,9 @@ pub fn read_resident_text_from_probe(
 /// rejecting malformed encodings and binary control-byte payloads.
 pub fn decode_markdown_bytes(bytes: &[u8]) -> Result<OpenedMarkdown> {
     if let Ok(text) = std::str::from_utf8(bytes) {
+        if !looks_like_text(text) {
+            bail!("file is binary or contains unsupported control characters");
+        }
         return Ok(OpenedMarkdown {
             text: text.to_owned(),
             encoding: DocumentEncoding::Utf8,
@@ -383,6 +384,9 @@ fn decode_utf16(bytes: &[u8], little_endian: bool, label: &str) -> Result<Opened
 }
 
 fn looks_like_text(text: &str) -> bool {
+    if text.contains('\0') {
+        return false;
+    }
     let controls = text
         .chars()
         .filter(|ch| ch.is_control() && !matches!(*ch, '\n' | '\r' | '\t'))

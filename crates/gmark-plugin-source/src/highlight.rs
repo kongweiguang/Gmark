@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicUsize;
 use gmark_source_tools::{SourceLanguage, detect_language};
 use gmark_ui::code_highlight::{
     CodeHighlightResult, SourceSyntaxContext, build_source_syntax_contexts,
-    highlight_code_block_cancellable,
+    highlight_code_block_cancellable, project_highlight_result,
 };
 use gmark_ui::text::HighlightCancellation;
 use gpui::Task;
@@ -68,6 +68,9 @@ pub fn compute_highlight_batch(
             spans: BTreeMap::new(),
         });
     }
+    if cancellation.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        return None;
+    }
     let contexts = build_source_syntax_contexts(
         Some(language),
         rows.iter().map(|(line, text)| (*line, text.as_str())),
@@ -80,7 +83,12 @@ pub fn compute_highlight_batch(
         if text.is_empty() {
             continue;
         }
-        if let Some(result) = highlight_code_block_cancellable(Some(language), text, cancellation) {
+        let result = if let Some(context) = contexts.get(line) {
+            Some(project_highlight_result(context.highlight(text)))
+        } else {
+            highlight_code_block_cancellable(Some(language), text, cancellation)
+        };
+        if let Some(result) = result {
             spans.insert(*line, Arc::new(result));
         }
     }

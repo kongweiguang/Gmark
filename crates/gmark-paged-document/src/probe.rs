@@ -146,6 +146,9 @@ fn detect_encoding(
     head_is_prefix: bool,
 ) -> Result<TextEncoding, PagedDocumentError> {
     if head.starts_with(&[0xef, 0xbb, 0xbf]) {
+        if !looks_like_text_sample(&head[3..], tail) {
+            return Err(PagedDocumentError::Binary);
+        }
         return Ok(TextEncoding::Utf8 { bom: true });
     }
     if head.starts_with(&[0xff, 0xfe]) {

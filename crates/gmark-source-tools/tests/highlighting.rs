@@ -73,6 +73,48 @@ fn official_grammar_bundle_produces_semantic_rust_spans() {
 
 #[cfg(feature = "code-highlight-official")]
 #[test]
+fn extended_tree_sitter_captures_map_to_semantic_token_classes() {
+    let rust_src =
+        "struct Item { count: f64 }\nfn run(flag: bool, item: Item) { if flag { let _ = ('x', item.count, true); } }\n";
+    let rust_hl = highlight_source(SourceLanguage::Rust, rust_src);
+    assert_eq!(rust_hl.engine, HighlightEngine::TreeSitter);
+    let has_rust = |class, text: &str| {
+        rust_hl
+            .spans
+            .iter()
+            .any(|span| span.class == class && span.range.slice(rust_src).ok() == Some(text))
+    };
+    assert!(has_rust(TokenClass::Constant, "true"));
+    assert!(has_rust(TokenClass::String, "'x'"));
+    assert!(has_rust(TokenClass::Property, "count"));
+    assert!(has_rust(TokenClass::Keyword, "if"));
+
+    let py_src = "def run(flag):\n    if flag:\n        return 3.14\n    return True\n";
+    let py_hl = highlight_source(SourceLanguage::Python, py_src);
+    assert_eq!(py_hl.engine, HighlightEngine::TreeSitter);
+    let has_py = |class, text: &str| {
+        py_hl
+            .spans
+            .iter()
+            .any(|span| span.class == class && span.range.slice(py_src).ok() == Some(text))
+    };
+    assert!(has_py(TokenClass::Number, "3.14"));
+    assert!(has_py(TokenClass::Constant, "True"));
+    assert!(has_py(TokenClass::Keyword, "if"));
+
+    let c_src = "#include <stdio.h>\nstatic int calc(int n) {\n    for (int i = 0; i < n; i++) {}\n    return 0;\n}\n";
+    let c_hl = highlight_source(SourceLanguage::C, c_src);
+    assert_eq!(c_hl.engine, HighlightEngine::TreeSitter);
+    assert!(
+        c_hl.spans
+            .iter()
+            .any(|span| span.class == TokenClass::Keyword
+                && span.range.slice(c_src).ok() == Some("#include"))
+    );
+}
+
+#[cfg(feature = "code-highlight-official")]
+#[test]
 fn markdown_source_highlights_structure_inline_syntax_and_fenced_code() {
     let source = "# 标题\n\n- [x] **重要** 与 *强调* [链接](https://example.com) `let x = 1`\n\n> 引用\n\n---\n\n```rust\nfn answer() -> u8 { 42 }\n```\n";
     let highlighted = highlight_source(SourceLanguage::Markdown, source);

@@ -16,6 +16,15 @@ pub(super) enum DelimitedSource {
 }
 
 impl DelimitedSource {
+    pub(super) fn utf8_bom_len(&self) -> Result<u64, PagedDocumentError> {
+        let len = self.len()?;
+        if len < 3 {
+            return Ok(0);
+        }
+        let prefix = self.read_range(0, 3)?;
+        Ok(if prefix == [0xef, 0xbb, 0xbf] { 3 } else { 0 })
+    }
+
     pub(super) fn reader(
         &self,
         options: DelimitedIndexOptions,
@@ -29,6 +38,20 @@ impl DelimitedSource {
             .has_headers(false)
             .flexible(true)
             .from_reader(reader))
+    }
+
+    pub(super) fn reader_skipping_bom(
+        &self,
+        options: DelimitedIndexOptions,
+    ) -> Result<csv::Reader<DelimitedReader>, PagedDocumentError> {
+        let mut reader = self.reader(options)?;
+        let bom_len = self.utf8_bom_len()?;
+        if bom_len > 0 {
+            let mut start = Position::new();
+            start.set_byte(bom_len).set_line(1).set_record(0);
+            reader.seek(start).map_err(|error| self.csv_error(error))?;
+        }
+        Ok(reader)
     }
 
     pub(super) fn len(&self) -> Result<u64, PagedDocumentError> {
@@ -117,16 +140,32 @@ impl Seek for DelimitedReader {
     }
 }
 
+pub(super) fn file_utf8_bom_len(source: &FileSource) -> Result<u64, PagedDocumentError> {
+    let len = source.identity()?.len;
+    if len < 3 {
+        return Ok(0);
+    }
+    let prefix = source.read_range(0, 3)?;
+    Ok(if prefix == [0xef, 0xbb, 0xbf] { 3 } else { 0 })
+}
+
 pub(super) fn reader(
     source: &FileSource,
     options: DelimitedIndexOptions,
 ) -> Result<csv::Reader<std::fs::File>, PagedDocumentError> {
-    ReaderBuilder::new()
+    let mut rdr = ReaderBuilder::new()
         .delimiter(options.delimiter)
         .has_headers(false)
         .flexible(true)
         .from_path(source.path())
-        .map_err(|error| csv_error(source, error))
+        .map_err(|error| csv_error(source, error))?;
+    let bom_len = file_utf8_bom_len(source)?;
+    if bom_len > 0 {
+        let mut start = Position::new();
+        start.set_byte(bom_len).set_line(1).set_record(0);
+        rdr.seek(start).map_err(|error| csv_error(source, error))?;
+    }
+    Ok(rdr)
 }
 
 pub(super) fn csv_error(source: &FileSource, error: csv::Error) -> PagedDocumentError {

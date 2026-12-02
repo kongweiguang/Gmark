@@ -75,21 +75,29 @@ pub fn format_source(
     })
 }
 
+const MAX_JSON_NESTING_DEPTH: usize = 1_024;
+
 /// 格式化完整 JSON，但保持 key 顺序、数字文本和字符串转义的原始词法。
 pub fn format_json(source: &str) -> Result<String, FormatterError> {
-    let tokens = parse_json(source).map_err(|error| json_error(source, error))?;
-    Ok(render_tokens(source, &tokens, false))
+    let body = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let tokens = parse_json(body).map_err(|error| json_error(body, error))?;
+    Ok(render_tokens(body, &tokens, false))
 }
 
-/// 格式化 JSON Lines：每条非空记录保持一行，空行不被吞并。
+/// 格式化 JSON Lines：每条非空记录保持一行，保留原行尾（CRLF/LF）且不吞末尾空行。
 pub fn format_json_lines(source: &str) -> Result<String, FormatterError> {
-    let trailing_newline = source.ends_with('\n');
-    let mut output = String::new();
-    for (index, line) in source.lines().enumerate() {
-        if index > 0 {
-            output.push('\n');
-        }
+    let body = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut output = String::with_capacity(body.len());
+    for (index, raw_line) in body.split_inclusive('\n').enumerate() {
+        let (line, ending) = if let Some(stripped) = raw_line.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = raw_line.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (raw_line, "")
+        };
         if line.trim().is_empty() {
+            output.push_str(ending);
             continue;
         }
         let tokens = parse_json(line).map_err(|error| FormatterError::InvalidJsonLine {
@@ -98,9 +106,7 @@ pub fn format_json_lines(source: &str) -> Result<String, FormatterError> {
             message: error.message.to_owned(),
         })?;
         output.push_str(&render_tokens(line, &tokens, true));
-    }
-    if trailing_newline && !output.ends_with('\n') {
-        output.push('\n');
+        output.push_str(ending);
     }
     Ok(output)
 }
@@ -125,6 +131,7 @@ struct JsonSyntaxError {
 struct JsonParser<'source> {
     source: &'source str,
     position: usize,
+    depth: usize,
     tokens: Vec<JsonToken>,
 }
 
@@ -156,6 +163,16 @@ impl<'source> JsonParser<'source> {
     }
 
     fn parse_object(&mut self) -> Result<(), JsonSyntaxError> {
+        if self.depth >= MAX_JSON_NESTING_DEPTH {
+            return Err(self.error("JSON 嵌套层级超过上限"));
+        }
+        self.depth += 1;
+        let result = self.parse_object_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn parse_object_body(&mut self) -> Result<(), JsonSyntaxError> {
         self.position += 1;
         self.tokens.push(JsonToken::OpenObject);
         self.skip_whitespace();
@@ -189,6 +206,16 @@ impl<'source> JsonParser<'source> {
     }
 
     fn parse_array(&mut self) -> Result<(), JsonSyntaxError> {
+        if self.depth >= MAX_JSON_NESTING_DEPTH {
+            return Err(self.error("JSON 嵌套层级超过上限"));
+        }
+        self.depth += 1;
+        let result = self.parse_array_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn parse_array_body(&mut self) -> Result<(), JsonSyntaxError> {
         self.position += 1;
         self.tokens.push(JsonToken::OpenArray);
         self.skip_whitespace();
@@ -377,6 +404,7 @@ fn parse_json(source: &str) -> Result<Vec<JsonToken>, JsonSyntaxError> {
     JsonParser {
         source,
         position: 0,
+        depth: 0,
         tokens: Vec::new(),
     }
     .parse()

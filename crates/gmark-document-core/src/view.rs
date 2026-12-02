@@ -284,6 +284,19 @@ impl ViewDescriptor {
         }
     }
 
+    /// 构造通用分屏视图描述，供 SVG 等支持源码/预览分屏的格式在 `allowed_views` 中声明。
+    pub fn split() -> Self {
+        Self {
+            id: DocumentViewId::split(),
+            label: Arc::from("Split"),
+            icon: Arc::from("columns"),
+            supported_formats: Arc::from([]),
+            available: true,
+            read_only: false,
+            max_items: None,
+        }
+    }
+
     /// 构造打开失败只读占位视图描述，供统一路由与失败页面共享视图元信息。
     pub fn open_failure() -> Self {
         Self {

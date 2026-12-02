@@ -11,13 +11,15 @@ use std::sync::{
 
 use gmark_document_core::FormatId;
 use gmark_document_runtime::DocumentId;
-use gpui::{AppContext as _, Context, SharedString, Window};
+use gpui::{App, AppContext as _, Context, SharedString, Window};
 use uuid::Uuid;
 
+use crate::chrome::ChromeSnapshot;
 use crate::contracts::{CommandDispatchResult, DocumentCommand, NoticeLevel};
 use crate::i18n::current_i18n;
 use crate::overlay::{
     DiagramZoomAction, DropReplaceModal, ExportProgressModal, ModalDialogState,
+    OverlayRenderCallbacks,
 };
 
 use super::Workbench;
@@ -280,6 +282,88 @@ impl Workbench {
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
     }
+
+    pub(super) fn build_overlay_callbacks(
+        &self,
+        snapshot: &ChromeSnapshot,
+        cx: &Context<Self>,
+    ) -> OverlayRenderCallbacks {
+        let weak = cx.entity().downgrade();
+        let make = |f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| {
+            let entity = weak.clone();
+            Some(Box::new(move |window: &mut Window, cx: &mut App| {
+                let _ = entity.update(cx, |this, cx| f(this, window, cx));
+            }) as Box<dyn Fn(&mut Window, &mut App) + 'static>)
+        };
+
+        let weak_dismiss_transient = weak.clone();
+        let weak_command = weak.clone();
+        let weak_table_adj = weak.clone();
+        let weak_drop_replace = weak.clone();
+        let weak_drop_new = weak.clone();
+        let weak_zoom = weak.clone();
+
+        OverlayRenderCallbacks {
+            on_unsaved_save: make(|this, window, cx| {
+                let _ = this.confirm_close_save(window, cx);
+            }),
+            on_unsaved_discard: make(|this, window, cx| {
+                let _ = this.confirm_close_discard(window, cx);
+            }),
+            on_dismiss_modal: make(Workbench::cancel_close_workflow),
+            on_dismiss_transient: Some(Box::new(move |window, cx| {
+                let _ = weak_dismiss_transient.update(cx, |this, cx| {
+                    let _ = this.overlays.close_transient(window, cx);
+                    cx.notify();
+                });
+            })),
+            on_execute_command: Some(Box::new(move |command, window, cx| {
+                let _ = weak_command.update(cx, |this, cx| {
+                    let _ = this.overlays.close_transient(window, cx);
+                    let _ = this.dispatch_document_command(command, window, cx);
+                });
+            })),
+            on_external_conflict_reload: make(Workbench::handle_external_conflict_reload),
+            on_external_conflict_overwrite: make(Workbench::handle_external_conflict_overwrite),
+            on_external_conflict_save_as: make(Workbench::handle_external_conflict_save_as),
+            on_encoding_convert_utf8: make(Workbench::handle_encoding_convert_utf8),
+            on_encoding_keep_original: make(Workbench::handle_encoding_keep_original),
+            on_drop_replace_tab: Some(Box::new(move |window, cx| {
+                let _ = weak_drop_replace.update(cx, |this, cx| {
+                    this.handle_drop_replace_choice(true, window, cx);
+                });
+            })),
+            on_drop_open_new_tab: Some(Box::new(move |window, cx| {
+                let _ = weak_drop_new.update(cx, |this, cx| {
+                    this.handle_drop_replace_choice(false, window, cx);
+                });
+            })),
+            on_table_insert_adjust: Some(Box::new(move |dr, dc, _window, cx| {
+                let _ = weak_table_adj.update(cx, |this, cx| {
+                    this.adjust_table_insert_dimensions(dr, dc, cx);
+                });
+            })),
+            on_table_insert_confirm: make(Workbench::confirm_table_insert),
+            on_table_fragment_merge_confirm: make(Workbench::confirm_table_fragment_merge),
+            on_resource_title_confirm: make(Workbench::confirm_resource_title),
+            resource_title_input: self.modal_aux.resource_title_input.clone(),
+            diagram_zoom: self.modal_aux.diagram_zoom,
+            diagram_svg_path: self.modal_aux.diagram_svg_path.clone(),
+            on_diagram_zoom: Some(Box::new(move |action, _window, cx| {
+                let _ = weak_zoom.update(cx, |this, cx| {
+                    this.adjust_diagram_zoom(action, cx);
+                });
+            })),
+            on_diagram_save_svg: make(Workbench::save_diagram_svg),
+            on_export_cancel: make(Workbench::cancel_active_export),
+            active_status_mode: snapshot
+                .active_mode
+                .map(|mode| SharedString::from(mode.as_str()))
+                .or_else(|| snapshot.status_bar.mode_label.clone()),
+            active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
+            status_picker_selected: self.modal_aux.status_picker_selected,
+        }
+    }
 }
 
 fn is_image_path(path: &Path) -> bool {
@@ -288,7 +372,7 @@ fn is_image_path(path: &Path) -> bool {
         .is_some_and(|ext| {
             matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg"
             )
         })
 }

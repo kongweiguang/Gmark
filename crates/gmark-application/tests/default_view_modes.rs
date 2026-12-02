@@ -187,3 +187,18 @@ fn force_safe_source_and_paged_limit_override_default_view_modes() -> TestResult
     assert_eq!(over_limit_md.plan.initial_view, DocumentViewId::source());
     Ok(())
 }
+
+#[test]
+fn ico_routes_to_image_instead_of_unsupported_binary_container() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ico = dir.path().join("app.ico");
+    std::fs::write(&ico, [0x00, 0x00, 0x01, 0x00, 0x01, 0x00])?;
+
+    let router = build_router(FormatDefaultModes::default());
+    let outcome = router.prepare_open(&ico, LoadingPolicy::default());
+    let OpenRouteOutcome::Image(route) = outcome else {
+        return Err(format!("expected .ico to route to Image, got {outcome:?}").into());
+    };
+    assert_eq!(route.plan.initial_view, DocumentViewId::image_preview());
+    Ok(())
+}

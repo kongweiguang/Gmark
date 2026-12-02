@@ -66,23 +66,38 @@ pub fn format_language_label(format_id: FormatId, source_language: SourceLanguag
     }
 }
 
-/// Path-aware variant of [`format_language_label`] so `.svg` files opened in safe/plain source
-/// mode still present `"SVG"` in status bar & document info while preserving HTML/XML highlighting.
+/// Path-aware variant of [`format_language_label`] so `.svg`/`.csv`/`.tsv`/`.json`/`.jsonl`
+/// files opened in Paged or plain source mode still display their true language label.
 #[must_use]
 pub fn format_language_label_for_path(
     format_id: FormatId,
     file_path: Option<&Path>,
     source_language: SourceLanguage,
 ) -> &'static str {
-    if format_id == FormatId::SVG
-        || file_path
-            .and_then(Path::extension)
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    if let Some(ext) = file_path
+        .and_then(Path::extension)
+        .and_then(|ext| ext.to_str())
     {
-        return "SVG";
+        match ext.to_ascii_lowercase().as_str() {
+            "svg" => return "SVG",
+            "csv" => return "CSV",
+            "tsv" | "tab" => return "TSV",
+            "jsonl" | "ndjson" => return "JSONL",
+            "json" | "jsonc" | "geojson" => return "JSON",
+            _ => {}
+        }
     }
     format_language_label(format_id, source_language)
+}
+
+/// Localized top banner notice shown when a file is opened in Large-File Paged Source mode.
+#[must_use]
+pub fn paged_mode_banner(cx: &App) -> SharedString {
+    if is_chinese(cx) {
+        SharedString::from("大文件分页源码模式：按视口流式加载，已禁用实时渲染、代码折叠与格式化以保持流畅。")
+    } else {
+        SharedString::from("Large-file Paged Source mode: streaming viewport only; live preview, folding, and formatting are disabled.")
+    }
 }
 
 /// Localized placeholder for the Find input box.

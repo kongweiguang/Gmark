@@ -108,29 +108,30 @@ impl SourceSurfaceView {
 
     /// Applies built-in source formatting before saving when `format_on_save` is enabled.
     ///
-    /// Only runs on writable Resident documents whose language supports built-in formatting
-    /// (JSON / JSONL). Syntax errors during draft saves never block persistence.
-    pub(super) fn format_before_save_if_enabled(&mut self, cx: &mut Context<Self>) {
+    /// Returns `true` only when a formatting edit was actually applied so callers can roll back
+    /// cleanly if the subsequent disk write fails (never polluting dirty state on failure).
+    pub(super) fn format_before_save_if_enabled(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.editor_settings.format_on_save || self.is_read_only() || self.is_paged() {
-            return;
+            return false;
         }
         if !matches!(
             self.source_language,
             SourceLanguage::Json | SourceLanguage::JsonLines
         ) {
-            return;
+            return false;
         }
         let len = self.document.len();
         let Ok(bytes) = self.document.read_range(0..len) else {
-            return;
+            return false;
         };
         let Ok(text) = std::str::from_utf8(&bytes) else {
-            return;
+            return false;
         };
         if let Ok(result) = format_source(self.source_language, text)
             && result.changed
         {
-            let _ = self.replace_document_range(0..len, &result.text, cx);
+            return self.replace_document_range(0..len, &result.text, cx);
         }
+        false
     }
 }

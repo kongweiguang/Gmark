@@ -25,6 +25,14 @@ use super::{MarkdownView, MarkdownViewEvent};
 
 const RECOVERY_DEBOUNCE_MS: u64 = 250;
 
+/// 区分普通保存、另存为与外部冲突强制覆盖磁盘的持久化模式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkdownSaveMode {
+    Normal,
+    SaveAs,
+    ForceOverwrite,
+}
+
 impl MarkdownView {
     /// 内容变脏后启动防抖后台写入，将最新快照真实落盘至 `recovery_dir`。
     pub(super) fn schedule_recovery_persist(&mut self, cx: &mut Context<Self>) {
@@ -98,6 +106,18 @@ impl MarkdownView {
         Ok(())
     }
 
+    /// 解除非 UTF-8 编码只读门禁同时保留原始编码。
+    pub fn unlock_encoding_keep_original(&mut self, cx: &mut Context<Self>) {
+        self.source_surface
+            .update(cx, |source, cx| source.unlock_encoding_keep_original(cx));
+        self.encoding_read_only_locked = false;
+        self.error = None;
+        let block_read_only = self.is_rendered_read_only();
+        self.set_all_blocks_read_only(block_read_only, cx);
+        self.bump_accessibility_revision();
+        cx.notify();
+    }
+
     /// 评估保存前置门禁（未命名另存为、非 UTF-8 编码确认、磁盘外部冲突与干净跳过）。
     pub fn prepare_save(&self, mode: SaveMode) -> Result<PreparedSave> {
         let encoding = self.document.encoding();
@@ -118,7 +138,10 @@ impl MarkdownView {
         if !is_save_as && self.has_external_conflict {
             return Ok(PreparedSave::NeedsExternalConflictResolution { target_path });
         }
-        if !explicit_utf8 && EncodingConversionGate::requires_confirmation(&encoding) {
+        if !explicit_utf8
+            && self.encoding_read_only_locked
+            && EncodingConversionGate::requires_confirmation(&encoding)
+        {
             return Ok(PreparedSave::NeedsEncodingConfirmation {
                 target_path,
                 encoding,
@@ -142,6 +165,27 @@ impl MarkdownView {
         convert_to_utf8: bool,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        let mode = if self
+            .file_path
+            .as_deref()
+            .is_none_or(|existing| existing != target_path)
+            || !target_path.exists()
+        {
+            MarkdownSaveMode::SaveAs
+        } else {
+            MarkdownSaveMode::Normal
+        };
+        self.execute_save_with_mode(target_path, convert_to_utf8, mode, cx)
+    }
+
+    /// 按显式 [`MarkdownSaveMode`] 原子落盘；`ForceOverwrite` 跳过过期基线比对并刷新 `FileIdentity`。
+    pub fn execute_save_with_mode(
+        &mut self,
+        target_path: &Path,
+        convert_to_utf8: bool,
+        save_mode: MarkdownSaveMode,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         if self.has_active_ime_composition(cx) {
             bail!("cannot save while IME composition is active");
         }
@@ -153,7 +197,10 @@ impl MarkdownView {
         {
             self.unlock_encoding_convert_to_utf8(cx)?;
         }
-        let is_save_as = self
+        let skip_identity_check = matches!(
+            save_mode,
+            MarkdownSaveMode::SaveAs | MarkdownSaveMode::ForceOverwrite
+        ) || self
             .file_path
             .as_deref()
             .is_none_or(|existing| existing != target_path)
@@ -173,7 +220,7 @@ impl MarkdownView {
             }
         };
         let cancel = SearchCancellation::default();
-        let write_result = if is_save_as {
+        let write_result = if skip_identity_check {
             snapshot.save_as_atomic_cancellable(target_path, &cancel)
         } else {
             snapshot.save_atomic_cancellable(target_path, &cancel)

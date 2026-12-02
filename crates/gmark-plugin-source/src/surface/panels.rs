@@ -155,6 +155,23 @@ impl SourceSurfaceView {
                     .into_any_element(),
             );
         }
+        if self.is_paged() {
+            return Some(
+                div()
+                    .id("source-paged-mode-banner")
+                    .debug_selector(|| "source-paged-mode-banner".to_owned())
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(5.0))
+                    .bg(wb.elevated_surface)
+                    .border_b(px(1.0))
+                    .border_color(wb.border_subtle)
+                    .text_size(px(12.0))
+                    .text_color(wb.text_secondary)
+                    .child(i18n::paged_mode_banner(cx))
+                    .into_any_element(),
+            );
+        }
         None
     }
 
@@ -303,7 +320,7 @@ impl SourceSurfaceView {
                         )),
                 );
 
-        if self.replace_visible {
+        if self.replace_visible && !self.is_read_only() {
             panel = panel.child(
                 div()
                     .flex()
@@ -375,8 +392,8 @@ impl SourceSurfaceView {
                 .max_w(relative(0.9))
                 .p(px(6.0))
                 .flex()
-                .items_center()
-                .gap(px(6.0))
+                .flex_col()
+                .gap(px(4.0))
                 .occlude()
                 .bg(panel_mat.background)
                 .border(px(1.0))
@@ -384,42 +401,57 @@ impl SourceSurfaceView {
                 .rounded(px(7.0))
                 .child(
                     div()
-                        .id("source-goto-mode")
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .rounded(px(4.0))
-                        .bg(wb.control_surface)
-                        .hover(|s| s.bg(wb.control_hover))
-                        .text_size(px(11.0))
-                        .text_color(wb.text_secondary)
-                        .cursor_pointer()
-                        .child(i18n::go_to_mode_label(cx, self.go_to_is_byte))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.go_to_is_byte = !this.go_to_is_byte;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(text_input_host(&self.go_to_input)),
-                )
-                .child(
-                    div()
-                        .id("source-goto-close")
-                        .size(px(24.0))
+                        .w_full()
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .rounded(px(4.0))
-                        .hover(|s| s.bg(wb.control_hover))
-                        .cursor_pointer()
-                        .child(svg().path(CLOSE_ICON).size(px(14.0)).text_color(wb.icon))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_go_to_line(window, cx);
-                        })),
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .id("source-goto-mode")
+                                .px(px(6.0))
+                                .py(px(3.0))
+                                .rounded(px(4.0))
+                                .bg(wb.control_surface)
+                                .hover(|s| s.bg(wb.control_hover))
+                                .text_size(px(11.0))
+                                .text_color(wb.text_secondary)
+                                .cursor_pointer()
+                                .child(i18n::go_to_mode_label(cx, self.go_to_is_byte))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.go_to_is_byte = !this.go_to_is_byte;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(text_input_host(&self.go_to_input)),
+                        )
+                        .child(
+                            div()
+                                .id("source-goto-close")
+                                .size(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.0))
+                                .hover(|s| s.bg(wb.control_hover))
+                                .cursor_pointer()
+                                .child(svg().path(CLOSE_ICON).size(px(14.0)).text_color(wb.icon))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_go_to_line(window, cx);
+                                })),
+                        ),
                 )
+                .children(self.go_to_error.as_ref().map(|err| {
+                    div()
+                        .id("source-goto-error")
+                        .px(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(wb.danger)
+                        .child(err.clone())
+                }))
                 .into_any_element(),
         )
     }

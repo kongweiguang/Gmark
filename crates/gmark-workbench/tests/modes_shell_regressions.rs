@@ -190,7 +190,7 @@ fn format_menus_and_status_summary_enforce_canonical_four_mode_names_and_svg_tre
         ("实时渲染", "实时编辑", "Live"),
         ("SVG Preview", "预览", "Preview"),
         ("Image", "预览", "Preview"),
-        ("Paged Source", "源码", "Source"),
+        ("Paged Source", "分页源码", "Paged Source"),
     ] {
         let snap = ChromeSnapshot {
             format_id: Some(FormatId::JSON),

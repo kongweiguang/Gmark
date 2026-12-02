@@ -13,7 +13,7 @@ use super::model::{
 };
 use super::source::{
     DelimitedSource, csv_error, decode_fields, ensure_file_record_size, extend_synthetic_headers,
-    reader,
+    file_utf8_bom_len, reader,
 };
 use crate::{FileSource, PagedDocumentError, SearchCancellation};
 
@@ -90,6 +90,7 @@ impl DelimitedIndex {
         };
         let identity = source.identity()?;
         let payload = envelope.payload;
+        let bom_len = file_utf8_bom_len(source)?;
         if envelope.checksum != crc32fast::hash(&payload_bytes)
             || payload.version != DELIMITED_SIDECAR_VERSION
             || payload.len != identity.len
@@ -103,6 +104,7 @@ impl DelimitedIndex {
                 &payload.checkpoints,
                 payload.physical_records,
                 identity.len,
+                bom_len,
             )
         {
             return Ok(None);
@@ -225,12 +227,15 @@ fn valid_cached_checkpoints(
     checkpoints: &[CachedRecordCheckpoint],
     physical_records: u64,
     file_len: u64,
+    expected_first_byte: u64,
 ) -> bool {
     if physical_records == 0 {
         return checkpoints.is_empty();
     }
     if checkpoints.first().is_none_or(|checkpoint| {
-        checkpoint.physical_record != 0 || checkpoint.byte != 0 || checkpoint.line == 0
+        checkpoint.physical_record != 0
+            || checkpoint.byte != expected_first_byte
+            || checkpoint.line == 0
     }) {
         return false;
     }

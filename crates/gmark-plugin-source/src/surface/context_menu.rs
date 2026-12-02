@@ -48,59 +48,63 @@ impl SourceSurfaceView {
         let can_format = !read_only && !self.is_paged() && supports_builtin_format;
 
         let fold_entry = self.build_fold_context_entry(zh);
-
-        vec![
-            OverlayMenuEntry {
+        let mut entries = Vec::with_capacity(9);
+        if !read_only {
+            entries.push(OverlayMenuEntry {
                 id: "source-ctx-undo".into(),
                 label: SharedString::from(if zh { "撤销" } else { "Undo" }),
                 shortcut: shortcut_label(ShortcutCommand::Undo),
-                disabled: read_only,
+                disabled: false,
                 danger: false,
                 command: Some(DocumentCommand::Undo),
-            },
-            OverlayMenuEntry {
+            });
+            entries.push(OverlayMenuEntry {
                 id: "source-ctx-redo".into(),
                 label: SharedString::from(if zh { "重做" } else { "Redo" }),
                 shortcut: shortcut_label(ShortcutCommand::Redo),
-                disabled: read_only,
+                disabled: false,
                 danger: false,
                 command: Some(DocumentCommand::Redo),
-            },
-            OverlayMenuEntry {
+            });
+            entries.push(OverlayMenuEntry {
                 id: "source-ctx-cut".into(),
                 label: SharedString::from(if zh { "剪切" } else { "Cut" }),
                 shortcut: shortcut_label(ShortcutCommand::Cut),
-                disabled: read_only || !has_selection,
-                danger: false,
-                command: Some(DocumentCommand::Custom(SOURCE_CUT_COMMAND.to_owned())),
-            },
-            OverlayMenuEntry {
-                id: "source-ctx-copy".into(),
-                label: SharedString::from(if zh { "复制" } else { "Copy" }),
-                shortcut: shortcut_label(ShortcutCommand::Copy),
                 disabled: !has_selection,
                 danger: false,
-                command: Some(DocumentCommand::Custom(SOURCE_COPY_COMMAND.to_owned())),
-            },
-            OverlayMenuEntry {
+                command: Some(DocumentCommand::Custom(SOURCE_CUT_COMMAND.to_owned())),
+            });
+        }
+        entries.push(OverlayMenuEntry {
+            id: "source-ctx-copy".into(),
+            label: SharedString::from(if zh { "复制" } else { "Copy" }),
+            shortcut: shortcut_label(ShortcutCommand::Copy),
+            disabled: !has_selection,
+            danger: false,
+            command: Some(DocumentCommand::Custom(SOURCE_COPY_COMMAND.to_owned())),
+        });
+        if !read_only {
+            entries.push(OverlayMenuEntry {
                 id: "source-ctx-paste".into(),
                 label: SharedString::from(if zh { "粘贴" } else { "Paste" }),
                 shortcut: shortcut_label(ShortcutCommand::Paste),
-                disabled: read_only,
-                danger: false,
-                command: Some(DocumentCommand::Custom(SOURCE_PASTE_COMMAND.to_owned())),
-            },
-            OverlayMenuEntry {
-                id: "source-ctx-select-all".into(),
-                label: SharedString::from(if zh { "全选" } else { "Select All" }),
-                shortcut: shortcut_label(ShortcutCommand::SelectAll),
                 disabled: false,
                 danger: false,
-                command: Some(DocumentCommand::Custom(
-                    SOURCE_SELECT_ALL_COMMAND.to_owned(),
-                )),
-            },
-            OverlayMenuEntry {
+                command: Some(DocumentCommand::Custom(SOURCE_PASTE_COMMAND.to_owned())),
+            });
+        }
+        entries.push(OverlayMenuEntry {
+            id: "source-ctx-select-all".into(),
+            label: SharedString::from(if zh { "全选" } else { "Select All" }),
+            shortcut: shortcut_label(ShortcutCommand::SelectAll),
+            disabled: false,
+            danger: false,
+            command: Some(DocumentCommand::Custom(
+                SOURCE_SELECT_ALL_COMMAND.to_owned(),
+            )),
+        });
+        if !read_only {
+            entries.push(OverlayMenuEntry {
                 id: "source-ctx-format-document".into(),
                 label: SharedString::from(if zh {
                     "格式化文档"
@@ -111,17 +115,18 @@ impl SourceSurfaceView {
                 disabled: !can_format,
                 danger: false,
                 command: Some(DocumentCommand::FormatDocument),
-            },
-            OverlayMenuEntry {
-                id: "source-ctx-go-to-line".into(),
-                label: SharedString::from(if zh { "跳至行…" } else { "Go to Line…" }),
-                shortcut: shortcut_label(ShortcutCommand::GoToLine),
-                disabled: false,
-                danger: false,
-                command: Some(DocumentCommand::GoToLine),
-            },
-            fold_entry,
-        ]
+            });
+        }
+        entries.push(OverlayMenuEntry {
+            id: "source-ctx-go-to-line".into(),
+            label: SharedString::from(if zh { "跳至行…" } else { "Go to Line…" }),
+            shortcut: shortcut_label(ShortcutCommand::GoToLine),
+            disabled: false,
+            danger: false,
+            command: Some(DocumentCommand::GoToLine),
+        });
+        entries.push(fold_entry);
+        entries
     }
 
     /// Emits `OverlayRequest::OpenContextMenu` anchored at window coordinates `position`.

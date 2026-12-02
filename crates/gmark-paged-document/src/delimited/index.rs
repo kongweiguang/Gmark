@@ -49,7 +49,7 @@ impl DelimitedIndex {
         options: DelimitedIndexOptions,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
-        let mut reader = source.reader(options)?;
+        let mut reader = source.reader_skipping_bom(options)?;
         let mut record = ByteRecord::new();
         let mut physical_records = 0u64;
         let mut checkpoints = Vec::new();
@@ -233,7 +233,7 @@ impl DelimitedIndex {
                 len: self.headers.len() as u64,
             });
         }
-        let mut reader = self.source.reader(self.options)?;
+        let mut reader = self.source.reader_skipping_bom(self.options)?;
         let mut record = ByteRecord::new();
         let mut physical = 0u64;
         let folded_query = (!options.case_sensitive).then(|| query.to_lowercase());

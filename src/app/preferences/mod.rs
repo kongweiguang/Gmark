@@ -65,6 +65,7 @@ impl EditorSettings {
         );
         gmark_plugin_source::SourceEditorSettings::set(settings.state.clone(), cx);
         gmark_workbench::GlobalEditorSettings::set(settings.state.clone(), cx);
+        gmark_workbench::GlobalLoadingPolicy::set(preferences.document_loading.policy(), cx);
         if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
             composition
                 .open_router()
@@ -221,9 +222,9 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
     }
 
     EditorSettings::sync_from_preferences(cx, preferences);
-    crate::composition::DesktopComposition::update_live_loading_policy(
-        preferences.document_loading.policy(),
-    );
+    let loading_policy = preferences.document_loading.policy();
+    gmark_workbench::GlobalLoadingPolicy::set(loading_policy, cx);
+    crate::composition::DesktopComposition::update_live_loading_policy(loading_policy);
     if cx.try_global::<crate::updater::UpdateCoordinator>().is_some() {
         crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
     }

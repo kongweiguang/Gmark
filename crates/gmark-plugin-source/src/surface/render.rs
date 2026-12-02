@@ -10,7 +10,6 @@ use gmark_ui::actions::{
     ExpandAllFolds, ExpandFold, FindInDocument, FindNext, FindPrevious, FormatDocument,
     FormatSelection, GoToLine, Paste, Redo, ReplaceInDocument, SaveDocument, SelectAll, Undo,
 };
-use gmark_ui::text::source_line_number_digits_width;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
@@ -20,10 +19,10 @@ use gpui::{
 
 use crate::window::{SOURCE_LIST_WINDOW_ROWS, rendered_line_ending, source_row_height_px};
 
+use super::scroll_metrics::{SOURCE_GUTTER_LEFT_PAD, SOURCE_GUTTER_NUMBER_GAP};
 use super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT;
 use super::SourceSurfaceView;
 
-const SOURCE_GUTTER_NUMBER_GAP: f32 = 6.0;
 const SOURCE_FOLD_LANE_WIDTH: f32 = 18.0;
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
@@ -65,37 +64,33 @@ impl Render for SourceSurfaceView {
         let line_count = self.line_count().max(1);
         self.fold_projection.set_real_line_count(line_count);
         let visible_total = self.fold_projection.visible_line_count().max(1);
+        let row_height = source_row_height_px(
+            theme.typography.text_size,
+            theme.typography.text_line_height,
+        );
+        self.source_row_height = row_height;
+        self.rebalance_source_list_window(visible_total, row_height);
         self.source_list_origin = self
             .source_list_origin
             .min(visible_total.saturating_sub(SOURCE_LIST_WINDOW_ROWS));
         let list_len = visible_total
             .saturating_sub(self.source_list_origin)
             .clamp(1, SOURCE_LIST_WINDOW_ROWS);
-
-        let row_height = source_row_height_px(
-            theme.typography.text_size,
-            theme.typography.text_line_height,
-        );
-        self.source_row_height = row_height;
         self.refresh_horizontal_content_width(window, theme.typography.text_size, colors.text_default);
         let number_text_size = theme.typography.text_size * 0.85;
-        let number_width = if self.show_line_numbers {
-            f32::from(source_line_number_digits_width(
-                line_count,
-                px(number_text_size),
-            )) + SOURCE_GUTTER_NUMBER_GAP
-        } else {
-            0.0
-        };
+        let number_width =
+            self.measured_gutter_number_width(window, line_count, number_text_size, colors.text_default);
         let fold_lane_width = if self.folding_enabled && self.source_language.supports_folding() {
             SOURCE_FOLD_LANE_WIDTH
         } else {
             0.0
         };
+        let gutter_width = number_width + fold_lane_width;
+        self.scrollbars.last_gutter_width_px = gutter_width;
         let metrics = SourceListMetrics {
             list_len,
             row_height,
-            gutter_width: number_width + fold_lane_width,
+            gutter_width,
             number_width,
             fold_lane_width,
             number_text_size,
@@ -104,9 +99,10 @@ impl Render for SourceSurfaceView {
         let banner = self.render_top_banner(cx);
         let find_panel = self.render_find_panel(cx);
         let go_to_panel = self.render_go_to_panel(cx);
-        let v_scrollbar = self.render_vertical_scrollbar(row_height, visible_total, cx);
         let h_scrollbar = self.render_horizontal_scrollbar(metrics.gutter_width, cx);
         let has_h_scrollbar = h_scrollbar.is_some();
+        let v_scrollbar =
+            self.render_vertical_scrollbar(row_height, visible_total, has_h_scrollbar, cx);
         let list = self.render_source_list(metrics, has_h_scrollbar, cx);
         let gutter_w_for_wheel = metrics.gutter_width;
 
@@ -127,51 +123,21 @@ impl Render for SourceSurfaceView {
             .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| { this.open_replace(window, cx); }))
             .on_action(cx.listener(|this, _: &FindNext, _window, cx| { this.find_next(cx); }))
             .on_action(cx.listener(|this, _: &FindPrevious, _window, cx| { this.find_previous(cx); }))
-            .on_action(cx.listener(|this, _: &GoToLine, window, cx| {
-                this.open_go_to_line(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SaveDocument, window, cx| {
-                this.handle_save_command(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Undo, _window, cx| {
-                let _ = this.perform_undo(cx);
-            }))
-            .on_action(cx.listener(|this, _: &Redo, _window, cx| {
-                let _ = this.perform_redo(cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectAll, _window, cx| {
-                this.select_all_document(cx);
-            }))
-            .on_action(cx.listener(|this, _: &Copy, _window, cx| {
-                this.copy_selection(cx);
-            }))
-            .on_action(cx.listener(|this, _: &Cut, _window, cx| {
-                this.cut_selection(cx);
-            }))
-            .on_action(cx.listener(|this, _: &Paste, _window, cx| {
-                this.paste_from_clipboard(cx);
-            }))
-            .on_action(cx.listener(|this, _: &FormatDocument, _window, cx| {
-                this.start_formatting(false, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FormatSelection, _window, cx| {
-                this.start_formatting(true, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CancelFormatting, _window, cx| {
-                this.cancel_formatting(cx);
-            }))
-            .on_action(cx.listener(|this, _: &CollapseFold, _window, cx| {
-                this.set_fold_at_line(this.active_line, true, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ExpandFold, _window, cx| {
-                this.set_fold_at_line(this.active_line, false, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CollapseAllFolds, _window, cx| {
-                this.collapse_all_folds(cx);
-            }))
-            .on_action(cx.listener(|this, _: &ExpandAllFolds, _window, cx| {
-                this.expand_all_folds(cx);
-            }))
+            .on_action(cx.listener(|this, _: &GoToLine, window, cx| this.open_go_to_line(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveDocument, window, cx| this.handle_save_command(window, cx)))
+            .on_action(cx.listener(|this, _: &Undo, _window, cx| { let _ = this.perform_undo(cx); }))
+            .on_action(cx.listener(|this, _: &Redo, _window, cx| { let _ = this.perform_redo(cx); }))
+            .on_action(cx.listener(|this, _: &SelectAll, _window, cx| this.select_all_document(cx)))
+            .on_action(cx.listener(|this, _: &Copy, _window, cx| this.copy_selection(cx)))
+            .on_action(cx.listener(|this, _: &Cut, _window, cx| this.cut_selection(cx)))
+            .on_action(cx.listener(|this, _: &Paste, _window, cx| this.paste_from_clipboard(cx)))
+            .on_action(cx.listener(|this, _: &FormatDocument, _window, cx| this.start_formatting(false, cx)))
+            .on_action(cx.listener(|this, _: &FormatSelection, _window, cx| this.start_formatting(true, cx)))
+            .on_action(cx.listener(|this, _: &CancelFormatting, _window, cx| this.cancel_formatting(cx)))
+            .on_action(cx.listener(|this, _: &CollapseFold, _window, cx| this.set_fold_at_line(this.active_line, true, cx)))
+            .on_action(cx.listener(|this, _: &ExpandFold, _window, cx| this.set_fold_at_line(this.active_line, false, cx)))
+            .on_action(cx.listener(|this, _: &CollapseAllFolds, _window, cx| this.collapse_all_folds(cx)))
+            .on_action(cx.listener(|this, _: &ExpandAllFolds, _window, cx| this.expand_all_folds(cx)))
             .on_action(cx.listener(|this, _: &DismissTransientUi, window, cx| {
                 if this.go_to_visible {
                     this.close_go_to_line(window, cx);
@@ -193,14 +159,16 @@ impl Render for SourceSurfaceView {
                     .w_full()
                     .overflow_hidden()
                     .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
-                        this.handle_horizontal_scroll_wheel(
+                        this.handle_scroll_wheel(
                             event,
                             row_height,
                             gutter_w_for_wheel,
+                            visible_total,
                             cx,
                         );
                     }))
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        this.handle_vertical_scrollbar_drag(event, window, cx);
                         this.handle_horizontal_scrollbar_drag(event, cx);
                         this.handle_container_mouse_move(event, window, cx);
                     }))
@@ -309,6 +277,7 @@ impl SourceSurfaceView {
                             .flex_1()
                             .min_w(px(0.0))
                             .h_full()
+                            .pr(px(16.0))
                             .flex()
                             .items_center()
                             .overflow_hidden()
@@ -354,9 +323,16 @@ impl SourceSurfaceView {
                                 .children(win_data.leading_truncated.then_some("… "))
                                 .child(line_slot)
                                 .children(win_data.trailing_truncated.then_some(" …"))
-                                .children(ending_marker)
+                                .children(ending_marker.map(|marker| {
+                                    div()
+                                        .flex_shrink_0()
+                                        .ml(px(4.0))
+                                        .text_color(line_number_color)
+                                        .child(marker)
+                                }))
                                 .children(fold_badge.map(|label| {
                                     div()
+                                        .flex_shrink_0()
                                         .ml(px(6.0))
                                         .px(px(5.0))
                                         .rounded(px(4.0))
@@ -470,7 +446,10 @@ fn render_gutter(
             row.child(
                 div()
                     .w(px(style.number_width))
+                    .pl(px(SOURCE_GUTTER_LEFT_PAD))
                     .pr(px(SOURCE_GUTTER_NUMBER_GAP))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .text_size(px(style.number_text_size))
                     .text_align(gpui::TextAlign::Right)
                     .child((line + 1).to_string()),

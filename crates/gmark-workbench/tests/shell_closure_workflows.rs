@@ -137,7 +137,9 @@ fn expanded_menu_bar_model_and_titlebar_badge_cover_required_items_and_i18n() {
 #[gpui::test]
 fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut TestAppContext) {
     init_test_app(cx);
-    let doc = MockDocData::new("note.md", "# Note", Some(PathBuf::from("note.md")), false);
+    let modal_dir = tempdir().expect("tempdir");
+    let note_path = modal_dir.path().join("note.md");
+    let doc = MockDocData::new("note.md", "# Note", Some(note_path.clone()), false);
     let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
 
     let item = visual_cx.update(|_window, cx| {
@@ -219,7 +221,7 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
             wb.open_modal(
                 ModalDialogState::ExternalConflict(ExternalConflictModal {
                     document_id: DocumentId::new(),
-                    target_path: PathBuf::from("note.md"),
+                    target_path: note_path.clone(),
                     message: "Modified on disk".into(),
                 }),
                 cx,
@@ -247,7 +249,7 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
             wb.open_modal(
                 ModalDialogState::EncodingConversion(EncodingConversionModal {
                     document_id: DocumentId::new(),
-                    target_path: PathBuf::from("note.md"),
+                    target_path: note_path.clone(),
                     encoding: TextEncoding::Legacy("GBK".to_owned()),
                 }),
                 cx,

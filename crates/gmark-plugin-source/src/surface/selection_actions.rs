@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use gmark_document_core::{SourceAffinity, SourceSelection};
 use gmark_ui::actions::{
-    Delete, DeleteBack, End, FocusNext, FocusPrev, Home, MoveLeft, MoveRight, WordDeleteBack,
-    WordDeleteForward, WordMoveLeft, WordMoveRight,
+    Delete, DeleteBack, End, FocusNext, FocusPrev, Home, IndentBlock, MoveLeft, MoveRight,
+    OutdentBlock, WordDeleteBack, WordDeleteForward, WordMoveLeft, WordMoveRight,
 };
-use gmark_ui::text::{LineOperation, SourceLineHostAction, plan_line_operation};
+use gmark_ui::text::{LineOperation, SourceLineHostAction};
 use gpui::{
     Context, Div, InteractiveElement as _, Pixels, Point, ScrollStrategy, Stateful, Task, Window,
     point, px,
@@ -55,14 +55,17 @@ impl SourceSurfaceView {
         let range = self.document.selection().range();
         let target_offset = if to_end { range.end } else { range.start };
         let mut pt = self.point_for_doc_offset(target_offset);
-        if line_delta < 0 {
-            pt.line = pt.line.saturating_sub(line_delta.unsigned_abs());
-            pt.byte_col = 0;
-        } else if line_delta > 0 {
-            pt.line = pt
-                .line
-                .saturating_add(line_delta as usize)
-                .min(self.line_count().saturating_sub(1));
+        if line_delta != 0 {
+            let visible_total = self.fold_projection.visible_line_count().max(1);
+            let visible_idx = self.fold_projection.visible_line_for_real(pt.line);
+            let next_vis = if line_delta < 0 {
+                visible_idx.saturating_sub(line_delta.unsigned_abs())
+            } else {
+                visible_idx
+                    .saturating_add(line_delta as usize)
+                    .min(visible_total.saturating_sub(1))
+            };
+            pt.line = self.fold_projection.real_line_for_visible(next_vis);
             pt.byte_col = 0;
         }
         self.focus_line_at(pt.line, pt.byte_col, window, cx);
@@ -210,6 +213,18 @@ impl SourceSurfaceView {
                 let _ = this.delete_active_selection(window, cx);
             }
         }))
+        .on_action(cx.listener(|this, _: &IndentBlock, window, cx| {
+            if !this.is_overlay_input_focused(window, cx) {
+                let line = this.active_line;
+                this.apply_line_operation_on_row(line, LineOperation::Indent, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &OutdentBlock, window, cx| {
+            if !this.is_overlay_input_focused(window, cx) {
+                let line = this.active_line;
+                this.apply_line_operation_on_row(line, LineOperation::Outdent, cx);
+            }
+        }))
     }
 
     /// Routes deferred cross-line navigation, editing, clipboard, and undo/redo host actions
@@ -226,7 +241,9 @@ impl SourceSurfaceView {
                 extend,
                 preferred_x,
             } => {
-                if let Some(prev) = line.checked_sub(1) {
+                let visible_idx = self.fold_projection.visible_line_for_real(line);
+                if let Some(prev_vis) = visible_idx.checked_sub(1) {
+                    let prev = self.fold_projection.real_line_for_visible(prev_vis);
                     self.move_vertically_to_line(line, prev, extend, preferred_x, window, cx);
                 }
             }
@@ -234,31 +251,47 @@ impl SourceSurfaceView {
                 extend,
                 preferred_x,
             } => {
-                let next = line.saturating_add(1);
-                if next < self.line_count() {
+                let visible_total = self.fold_projection.visible_line_count().max(1);
+                let next_vis = self.fold_projection.visible_line_for_real(line).saturating_add(1);
+                if next_vis < visible_total {
+                    let next = self.fold_projection.real_line_for_visible(next_vis);
                     self.move_vertically_to_line(line, next, extend, preferred_x, window, cx);
                 }
             }
             SourceLineHostAction::MoveLeftBoundary { extend } => {
-                if let Some(prev) = line.checked_sub(1) {
+                let visible_idx = self.fold_projection.visible_line_for_real(line);
+                if let Some(prev_vis) = visible_idx.checked_sub(1) {
+                    let prev = self.fold_projection.real_line_for_visible(prev_vis);
                     let end = self.ensure_row_window(prev).map(|w| w.text.len()).unwrap_or(0);
                     self.move_or_extend_to_point(SourceTextPoint::new(prev, end), extend, window, cx);
                 }
             }
             SourceLineHostAction::MoveRightBoundary { extend } => {
-                let next = line.saturating_add(1);
-                if next < self.line_count() {
+                let visible_total = self.fold_projection.visible_line_count().max(1);
+                let next_vis = self.fold_projection.visible_line_for_real(line).saturating_add(1);
+                if next_vis < visible_total {
+                    let next = self.fold_projection.real_line_for_visible(next_vis);
                     self.move_or_extend_to_point(SourceTextPoint::new(next, 0), extend, window, cx);
                 }
             }
             SourceLineHostAction::PageUp { extend } => {
-                let target = line.saturating_sub(24);
+                let step = self.viewport_page_step();
+                let target_vis = self
+                    .fold_projection
+                    .visible_line_for_real(line)
+                    .saturating_sub(step);
+                let target = self.fold_projection.real_line_for_visible(target_vis);
                 self.move_or_extend_to_point(SourceTextPoint::new(target, 0), extend, window, cx);
             }
             SourceLineHostAction::PageDown { extend } => {
-                let target = line
-                    .saturating_add(24)
-                    .min(self.line_count().saturating_sub(1));
+                let step = self.viewport_page_step();
+                let visible_total = self.fold_projection.visible_line_count().max(1);
+                let target_vis = self
+                    .fold_projection
+                    .visible_line_for_real(line)
+                    .saturating_add(step)
+                    .min(visible_total.saturating_sub(1));
+                let target = self.fold_projection.real_line_for_visible(target_vis);
                 self.move_or_extend_to_point(SourceTextPoint::new(target, 0), extend, window, cx);
             }
             SourceLineHostAction::MoveToDocumentStart { extend } => {
@@ -348,34 +381,6 @@ impl SourceSurfaceView {
         } else {
             self.focus_line_at(target.line, target.byte_col, window, cx);
         }
-    }
-
-    fn apply_line_operation_on_row(
-        &mut self,
-        line: usize,
-        op: LineOperation,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(row_win) = self.ensure_row_window(line) else {
-            return;
-        };
-        let sel = self
-            .row_lines
-            .get(&line)
-            .map(|e| e.read(cx).selected_range())
-            .unwrap_or(0..0);
-        let Some(edit) = plan_line_operation(row_win.text.as_ref(), sel, false, op) else {
-            return;
-        };
-        let doc_start = row_win
-            .content_range
-            .start
-            .saturating_add(edit.range.start as u64);
-        let doc_end = row_win
-            .content_range
-            .start
-            .saturating_add(edit.range.end as u64);
-        let _ = self.replace_document_range(doc_start..doc_end, &edit.replacement, cx);
     }
 
     /// Cancels any active edge auto-scroll task cleanly.

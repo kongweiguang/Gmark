@@ -127,6 +127,7 @@ pub fn open_status_overflow_picker(
     let picker = StatusPickerOverlay {
         category: "status_overflow".into(),
         options,
+        option_tooltips: Vec::new(),
     };
     let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
     if opened {

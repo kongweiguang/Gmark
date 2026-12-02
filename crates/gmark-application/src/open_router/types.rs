@@ -87,7 +87,7 @@ pub enum OpenRouteOutcome {
 
 const KNOWN_UNSUPPORTED_BINARY_EXTENSIONS: &[&str] = &[
     "7z", "a", "aac", "avi", "avif", "bmp", "bz2", "class", "dll", "dmg", "doc", "docx", "eot",
-    "exe", "flac", "gif", "gz", "ico", "iso", "jar", "jpeg", "jpg", "lib", "m4a", "mkv", "mov",
+    "exe", "flac", "gif", "gz", "iso", "jar", "jpeg", "jpg", "lib", "m4a", "mkv", "mov",
     "mp3", "mp4", "msi", "o", "ogg", "otf", "pdf", "png", "ppt", "pptx", "rar", "so", "tar", "tif",
     "tiff", "ttf", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz", "zip",
 ];

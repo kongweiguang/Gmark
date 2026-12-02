@@ -368,18 +368,51 @@ impl SharedSourceDocument {
     }
 
     /// Returns dominant line-ending label (`"LF"`, `"CRLF"`, or `"CR"`).
+    ///
+    /// Uses `SourceFormatSnapshot` on Resident documents and inspects a bounded 64 KiB sample
+    /// on Paged documents so CRLF/CR large files report their true line ending.
     #[must_use]
     pub fn line_ending_label(&self) -> &'static str {
-        self.with_session(|s| {
+        if let Ok(Some(label)) = self.with_session(|s| {
             s.source_format_snapshot().map(|fmt| match fmt.dominant {
                 LineEnding::Lf => "LF",
                 LineEnding::CrLf => "CRLF",
                 LineEnding::Cr => "CR",
             })
-        })
-        .ok()
-        .flatten()
-        .unwrap_or("LF")
+        }) {
+            return label;
+        }
+        if let Ok(Ok(bytes)) = self.with_session(|s| {
+            let sample_end = s.len().min(64 * 1024);
+            s.read_range(0..sample_end)
+        }) {
+            let (mut crlf, mut lf, mut cr) = (0usize, 0usize, 0usize);
+            let mut idx = 0usize;
+            while idx < bytes.len() {
+                match bytes[idx] {
+                    b'\r' if bytes.get(idx + 1) == Some(&b'\n') => {
+                        crlf += 1;
+                        idx += 2;
+                    }
+                    b'\r' => {
+                        cr += 1;
+                        idx += 1;
+                    }
+                    b'\n' => {
+                        lf += 1;
+                        idx += 1;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            if crlf > 0 && crlf >= lf && crlf >= cr {
+                return "CRLF";
+            }
+            if cr > 0 && cr > lf && cr > crlf {
+                return "CR";
+            }
+        }
+        "LF"
     }
 
     /// Reads an immutable UTF-8 byte range from the shared store.
