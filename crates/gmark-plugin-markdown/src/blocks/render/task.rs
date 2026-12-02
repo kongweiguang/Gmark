@@ -33,19 +33,22 @@ impl Block {
         let d = &theme.dimensions;
         let typo = &theme.markdown_style.typography;
         let blocks = &theme.markdown_style.blocks;
-        let marker_width = d.list_marker_width.max(d.task_checkbox_size);
+        let checkbox_size = d.task_checkbox_size.max(15.0);
+        let checkbox_radius = d.task_checkbox_radius.max(4.0);
+        let check_icon_size = d.task_checkbox_check_size.max(10.5);
+        let marker_width = d.list_marker_width.max(checkbox_size);
         let first_line_height = typo.text_size * typo.text_line_height;
         let checkbox = div()
             .id(ElementId::Name(
                 format!("task-checkbox-{}", self.record.id).into(),
             ))
             .debug_selector(|| "task-checkbox".to_owned())
-            .size(px(d.task_checkbox_size))
+            .size(px(checkbox_size))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(d.task_checkbox_radius))
-            .border(px(d.task_checkbox_border_width))
+            .rounded(px(checkbox_radius))
+            .border(px(d.task_checkbox_border_width.max(1.25)))
             .border_color(if checked {
                 c.task_checkbox_checked_bg
             } else {
@@ -60,9 +63,16 @@ impl Block {
         let checkbox = if self.is_read_only() {
             checkbox
         } else {
+            let accent = wb.accent;
             checkbox
                 .cursor_pointer()
-                .hover(|this| this.border_color(wb.accent))
+                .hover(move |this| {
+                    if checked {
+                        this.opacity(0.90)
+                    } else {
+                        this.border_color(accent).bg(accent.opacity(0.08))
+                    }
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(Self::on_task_checkbox_mouse_down),
@@ -78,6 +88,13 @@ impl Block {
             c.text_default
         };
         focused_base
+            .debug_selector(move || {
+                if checked {
+                    "task-item-checked".to_owned()
+                } else {
+                    "task-item-unchecked".to_owned()
+                }
+            })
             .text_size(px(typo.text_size))
             .text_color(task_text_color)
             .line_height(rems(typo.text_line_height))
@@ -97,7 +114,7 @@ impl Block {
                     .child(checkbox.children(checked.then(|| {
                         svg()
                             .path(CHECK_ICON)
-                            .size(px(d.task_checkbox_check_size))
+                            .size(px(check_icon_size))
                             .text_color(c.task_checkbox_check)
                             .debug_selector(|| "task-checkbox-check".to_owned())
                     }))),
@@ -105,6 +122,7 @@ impl Block {
                     div()
                         .min_w(px(0.0))
                         .flex_grow_1()
+                        .when(checked, |col| col.opacity(0.82))
                         .child(self.render_resource_content(theme, cx))
                 } else if showing_rendered_image {
                     let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
@@ -119,6 +137,7 @@ impl Block {
                         div()
                             .min_w(px(0.0))
                             .flex_grow_1()
+                            .when(checked, |col| col.opacity(0.82))
                             .child(self.render_image_content(
                                 runtime,
                                 ImageBoxLayout {
@@ -133,8 +152,11 @@ impl Block {
                                 cx,
                             ))
                     } else {
-                        div().min_w(px(0.0)).flex_grow_1().child(
-                            self.render_text_or_mixed_inline_visuals(
+                        div()
+                            .min_w(px(0.0))
+                            .flex_grow_1()
+                            .when(checked, |col| col.opacity(0.82))
+                            .child(self.render_text_or_mixed_inline_visuals(
                                 theme,
                                 focused,
                                 is_placeholder,
@@ -145,12 +167,14 @@ impl Block {
                                     font_weight: FontWeight::NORMAL,
                                 },
                                 cx,
-                            ),
-                        )
+                            ))
                     }
                 } else {
-                    div().min_w(px(0.0)).flex_grow_1().child(
-                        self.render_text_or_mixed_inline_visuals(
+                    div()
+                        .min_w(px(0.0))
+                        .flex_grow_1()
+                        .when(checked, |col| col.opacity(0.82))
+                        .child(self.render_text_or_mixed_inline_visuals(
                             theme,
                             focused,
                             is_placeholder,
@@ -161,8 +185,7 @@ impl Block {
                                 font_weight: FontWeight::NORMAL,
                             },
                             cx,
-                        ),
-                    )
+                        ))
                 },
             ])
             .into_any_element()

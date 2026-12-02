@@ -20,11 +20,11 @@ const SLASH_MENU_GAP: f32 = 4.0;
 const SLASH_MENU_VIEWPORT_INSET: f32 = 8.0;
 // 单一块入口固定占用内容列内部的左侧预留区，因此普通块、引用和窄窗口共享同一 X 轴。
 pub(super) const BLOCK_GUTTER_TEXT_RESERVE: f32 = 20.0;
-// 飞书风格左 Gutter `+` 与 `⋮⋮` 并排位于内容列外侧，给标题折叠箭头留下独立槽位，二者都不改变正文 X 轴。
-pub(super) const BLOCK_GUTTER_ACTION_OUTSET: f32 = 40.0;
-const BLOCK_GUTTER_HEIGHT: f32 = 24.0;
-const BLOCK_GUTTER_BUTTON_WIDTH: f32 = 18.0;
-const BLOCK_GUTTER_BUTTON_HEIGHT: f32 = 22.0;
+// 飞书风格左 Gutter `+` 与 `⋮⋮`（20×20px）并排位于内容列外侧，给标题折叠箭头留下独立槽位，二者都不改变正文 X 轴。
+pub(super) const BLOCK_GUTTER_ACTION_OUTSET: f32 = 44.0;
+const BLOCK_GUTTER_HEIGHT: f32 = 20.0;
+const BLOCK_GUTTER_BUTTON_WIDTH: f32 = 20.0;
+const BLOCK_GUTTER_BUTTON_HEIGHT: f32 = 20.0;
 const BLOCK_GRIP_ICON_SIZE: f32 = 12.0;
 const BLOCK_GRIP_DOT_SIZE: f32 = 2.0;
 const BLOCK_GRIP_DOT_GAP: f32 = 2.0;
@@ -90,6 +90,37 @@ pub(super) fn slash_command_hint(
         Mermaid => ui.slash_hint_mermaid,
         FootnoteDefinition | FootnoteReference => ui.slash_hint_footnote,
         _ => ui.slash_hint_block_action,
+    }
+}
+
+/// 返回飞书风格 `/` 菜单右侧展示的极淡 Markdown 快捷符号提示（如 `#`、`##`、`>`、`[]`、` ``` `、`---`）。
+pub(super) fn markdown_syntax_hint(command: EditingCommandId) -> Option<&'static str> {
+    use EditingCommandId::*;
+    match command {
+        Heading1 => Some("#"),
+        Heading2 => Some("##"),
+        Heading3 => Some("###"),
+        Heading4 => Some("####"),
+        Heading5 => Some("#####"),
+        Heading6 => Some("######"),
+        BulletedList => Some("-"),
+        NumberedList => Some("1."),
+        TaskList => Some("[]"),
+        Quote => Some(">"),
+        CalloutNote => Some("[!NOTE]"),
+        CalloutTip => Some("[!TIP]"),
+        CalloutImportant => Some("[!IMPORTANT]"),
+        CalloutWarning => Some("[!WARNING]"),
+        CalloutCaution => Some("[!CAUTION]"),
+        CodeBlock => Some("```"),
+        Table => Some("| | |"),
+        HorizontalRule => Some("---"),
+        Image => Some("![]()"),
+        Math => Some("$$"),
+        Mermaid => Some("```mermaid"),
+        FootnoteDefinition => Some("[^1]:"),
+        FootnoteReference => Some("[^1]"),
+        _ => None,
     }
 }
 

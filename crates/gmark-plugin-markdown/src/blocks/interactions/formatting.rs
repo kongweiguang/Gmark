@@ -23,7 +23,7 @@ impl Block {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.kind().is_task_list_item() || self.is_source_raw_mode() {
+        if self.is_read_only() || !self.kind().is_task_list_item() || self.is_source_raw_mode() {
             return;
         }
 
@@ -205,6 +205,9 @@ impl Block {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_read_only() {
+            return;
+        }
         let exits_multiline_block = self.is_table_cell() || self.kind().is_multiline_text_block();
 
         if exits_multiline_block {

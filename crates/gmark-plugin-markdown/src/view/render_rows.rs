@@ -350,11 +350,12 @@ pub(super) fn render_grouped_document_rows(
                             .flex()
                             .flex_col()
                             .gap(px(0.0))
-                            .px(px(ms_blocks.callout_padding_x))
-                            .py(px(ms_blocks.callout_padding_y))
-                            .rounded(px(ms_blocks.callout_radius))
-                            .border_l(px(ms_blocks.callout_border_width))
-                            .border_color(accent)
+                            // 飞书文档「高亮块」质感：柔和低饱和语义浅底 + 精致 1px 同色系淡描边 + 8px 圆角 + 12px 16px 舒适内边距。
+                            .px(px(ms_blocks.callout_padding_x + 2.0))
+                            .py(px(ms_blocks.callout_padding_y + 2.0))
+                            .rounded(px(ms_blocks.callout_radius.min(8.0)))
+                            .border(px(1.0))
+                            .border_color(accent.opacity(0.28))
                             .bg(background)
                             .children(children),
                     )

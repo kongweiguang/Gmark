@@ -110,6 +110,7 @@ impl Block {
                         wb.text_tertiary
                     }))
             };
+        let ui = crate::i18n::markdown_strings(cx);
         let mode_switch = div()
             .id("mermaid-view-mode-switch")
             .debug_selector(|| "mermaid-view-mode-switch".to_owned())
@@ -126,19 +127,19 @@ impl Block {
                 "mermaid-view-source",
                 source_icon,
                 MermaidViewMode::Source,
-                strings.status_bar_mode_source.clone(),
+                ui.mode_source,
             ))
             .child(mode_button(
                 "mermaid-view-preview",
                 preview_icon,
                 MermaidViewMode::Preview,
-                strings.status_bar_mode_preview.clone(),
+                ui.mode_preview,
             ))
             .child(mode_button(
                 "mermaid-view-split",
                 split_icon,
                 MermaidViewMode::Split,
-                strings.status_bar_mode_split.clone(),
+                ui.mode_split,
             ));
 
         let export_enabled = self.can_export_mermaid_svg();

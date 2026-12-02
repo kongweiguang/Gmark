@@ -72,16 +72,16 @@ impl Block {
                     .debug_selector(|| "code-language-menu".to_owned())
                     .absolute()
                     .left_0()
-                    .top(px(28.0))
+                    .top(px(26.0))
                     .w(px(d.code_language_input_width))
                     .max_h(px(240.0))
                     .overflow_y_scroll()
-                    .p(px(3.0))
+                    .p(px(4.0))
                     .occlude()
                     .bg(wb.elevated_surface)
                     .border(px(d.dialog_border_width))
                     .border_color(wb.border_subtle)
-                    .rounded(px(10.0))
+                    .rounded(px(8.0))
                     .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
@@ -94,18 +94,19 @@ impl Block {
             .id("code-language-control")
             .debug_selector(|| "code-language-control".to_owned())
             .relative()
-            .h(px(28.0))
-            .w(px(d.code_language_input_width))
-            .min_w(px(96.0))
+            .h(px(24.0))
+            .w(px(d.code_language_input_width.min(144.0)))
+            .min_w(px(88.0))
             .flex_shrink_1()
             .pr(px(22.0))
             .pl(px(d.code_language_input_padding_x))
             .flex()
             .items_center()
-            .rounded(px(d.code_language_input_radius.clamp(6.0, 10.0)))
-            .border(px(d.code_language_input_border_width))
-            .border_color(c.code_language_input_border)
+            .rounded(px(6.0))
+            .border(px(1.0))
+            .border_color(c.code_language_input_border.opacity(0.8))
             .bg(c.code_language_input_bg)
+            .hover(|this| this.bg(wb.control_hover))
             .focus(|this| this.border_color(wb.focus_ring))
             .key_context(BLOCK_EDITOR_CONTEXT)
             .track_focus(&self.code_language_focus_handle)
@@ -140,7 +141,7 @@ impl Block {
                 cx.listener(Self::on_code_language_mouse_up_out),
             )
             .on_mouse_move(cx.listener(Self::on_code_language_mouse_move))
-            .text_size(px((typo.code_size - 1.0).max(10.0)))
+            .text_size(px((typo.code_size - 2.0).max(11.0)))
             .text_color(c.code_language_input_text)
             .cursor(CursorStyle::IBeam)
             .child(CodeLanguageInputElement::new(
@@ -154,17 +155,18 @@ impl Block {
                     .absolute()
                     .right_0()
                     .top_0()
-                    .size(px(22.0))
+                    .w(px(22.0))
+                    .h(px(22.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.0))
+                    .rounded(px(5.0))
                     .hover(|this| this.bg(wb.control_hover))
                     .cursor_pointer()
                     .tooltip(move |_window, cx| {
                         gmark_ui::ui_tooltip(language_menu_tooltip.clone(), cx)
                     })
-                    .text_color(c.code_language_input_text)
+                    .text_color(wb.text_secondary)
                     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
                     })
@@ -174,8 +176,8 @@ impl Block {
                     .child(
                         svg()
                             .path(CHEVRON_DOWN_ICON)
-                            .size(px(14.0))
-                            .text_color(wb.text_primary),
+                            .size(px(12.0))
+                            .text_color(wb.text_secondary),
                     ),
             )
             .children(language_menu);
@@ -185,16 +187,16 @@ impl Block {
         let copy_color = if self.code_copy_feedback {
             wb.success
         } else {
-            wb.icon
+            wb.text_secondary
         };
         let copy_button = div()
             .id("code-block-copy")
             .debug_selector(|| "code-block-copy".to_owned())
             .tab_index(0)
             .track_focus(&self.code_copy_focus_handle)
-            .h(px(28.0))
-            .min_w(px(28.0))
-            .px(px(if self.code_copy_feedback { 8.0 } else { 0.0 }))
+            .h(px(24.0))
+            .min_w(px(26.0))
+            .px(px(if self.code_copy_feedback { 8.0 } else { 6.0 }))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -237,34 +239,31 @@ impl Block {
                     } else {
                         COPY_ICON
                     })
-                    .size(px(15.0))
+                    .size(px(14.0))
                     .text_color(copy_color),
             )
             .when(self.code_copy_feedback, |button| {
                 button.child(SharedString::from(strings.code_copied.clone()))
             });
+        // 飞书文档式紧凑代码块顶栏：左语言胶囊、右一键复制按钮，浅色底与 1px 细边分割代码正文。
+        let _ = window;
         let toolbar = div()
             .id("code-block-toolbar")
             .debug_selector(|| "code-block-toolbar".to_owned())
             .w_full()
-            .h(px(32.0))
-            .pr(px(1.0))
+            .h(px(34.0))
+            .px(px(blocks.code_block_padding_x))
             .flex_shrink_0()
             .flex()
-            .items_start()
+            .items_center()
+            .justify_between()
             .gap(px(d.code_language_input_gap.max(8.0)))
+            .rounded_t(px(blocks.code_block_radius))
+            .bg(wb.control_surface.opacity(0.35))
+            .border_b(px(1.0))
+            .border_color(wb.border_subtle.opacity(0.75))
             .child(language_control)
             .child(copy_button);
-        // The content column starts narrowing before the window itself feels
-        // narrow (sidebars and the centered reading width consume the same
-        // viewport). Keep the compact control group at the content edge until
-        // that transition is complete; otherwise both controls can be pushed
-        // past a clipped editor pane while the code remains readable.
-        let toolbar = if window.viewport_size().width <= px(d.centered_shrink_end) {
-            toolbar.justify_start()
-        } else {
-            toolbar.justify_end()
-        };
         // 交互 shell 负责左侧“+”预留；可见 surface 必须从正文内容边界开始。
         let code_surface = div()
             .debug_selector(|| "code-block-surface".to_owned())
@@ -274,10 +273,6 @@ impl Block {
             .border(px(1.0))
             .border_color(wb.border_subtle)
             .rounded(px(blocks.code_block_radius))
-            .pl(px(blocks.code_block_padding_x))
-            .pr(px(blocks.code_block_padding_x))
-            .pt(px(blocks.code_block_padding_y.min(6.0)))
-            .pb(px(blocks.code_block_padding_y))
             .flex()
             .flex_col()
             .text_size(px(typo.code_size))
@@ -288,7 +283,8 @@ impl Block {
                 div()
                     .min_w(px(0.0))
                     .w_full()
-                    .pt(px(4.0))
+                    .px(px(blocks.code_block_padding_x))
+                    .py(px(blocks.code_block_padding_y))
                     .font_family(code_font)
                     .child(BlockTextElement::new(cx.entity(), is_placeholder)),
             );

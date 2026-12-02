@@ -24,7 +24,6 @@ use gmark_plugin_sdk::{
     PreparedSave, SaveMode, StatusBarContribution,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
-use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
 };
@@ -110,18 +109,12 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     }
 
     fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
-        let strings = cx
-            .try_global::<I18nManager>()
-            .map(I18nManager::strings_arc)
-            .unwrap_or_else(|| Arc::new(I18nStrings::en_us()));
+        let ui = crate::i18n::markdown_strings(cx);
         vec![
-            DocumentModeOption::new(DocumentMode::Live, strings.status_bar_mode_rendered.clone()),
-            DocumentModeOption::new(DocumentMode::Source, strings.status_bar_mode_source.clone()),
-            DocumentModeOption::new(DocumentMode::Split, strings.status_bar_mode_split.clone()),
-            DocumentModeOption::new(
-                DocumentMode::Preview,
-                strings.status_bar_mode_preview.clone(),
-            ),
+            DocumentModeOption::new(DocumentMode::Live, ui.mode_live),
+            DocumentModeOption::new(DocumentMode::Source, ui.mode_source),
+            DocumentModeOption::new(DocumentMode::Split, ui.mode_split),
+            DocumentModeOption::new(DocumentMode::Preview, ui.mode_preview),
         ]
     }
 
@@ -237,7 +230,7 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     }
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
-        self.view.read(cx).status_bar_contribution()
+        self.view.read(cx).status_bar_contribution_for_app(cx)
     }
 
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {

@@ -443,7 +443,7 @@ fn max_table_column_budget(block: &Block, window_width: f32, d: &ThemeDimensions
         .min((window_width - RENDERED_COLUMN_HORIZONTAL_PADDING).max(1.0));
     let quote_inset = d.quote_padding_left * visible_quote_guides(block) as f32;
     let callout_inset = if block.callout_depth > 0 {
-        d.callout_padding_x * 2.0 + d.callout_border_width
+        (d.callout_padding_x + 2.0) * 2.0 + 2.0
     } else {
         0.0
     };

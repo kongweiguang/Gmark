@@ -157,6 +157,9 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_read_only() {
+            return;
+        }
         if self.handle_contextual_editing_action("tab", window, cx) {
             return;
         }
@@ -192,6 +195,9 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_read_only() {
+            return;
+        }
         if self.uses_raw_text_editing() || self.kind().is_code_block() {
             self.apply_raw_line_operation(
                 gmark_ui::text::line_edit::LineOperation::Outdent,

@@ -133,7 +133,13 @@ impl Block {
                 "selection-toolbar-{}",
                 command.id()
             )))
-            .debug_selector(move || format!("selection-toolbar-{}", command.id()))
+            .debug_selector(move || {
+                if active {
+                    format!("selection-toolbar-active-{}", command.id())
+                } else {
+                    format!("selection-toolbar-{}", command.id())
+                }
+            })
             .w(px(if command == ToolbarCommand::BlockType {
                 if show_block_type_label {
                     block_type_width
@@ -148,19 +154,27 @@ impl Block {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .border(px(1.0))
             .border_color(if keyboard_focused {
                 palette.focus_ring
+            } else if active {
+                palette.accent.opacity(0.35)
             } else {
-                material.border
+                material.background.opacity(0.0)
             })
             .bg(if active {
-                palette.control_hover
+                palette.accent.opacity(0.16)
             } else {
                 material.background
             })
-            .hover(|this| this.bg(palette.control_hover))
+            .hover(|this| {
+                this.bg(if active {
+                    palette.accent.opacity(0.22)
+                } else {
+                    palette.control_hover
+                })
+            })
             .active(|this| this.opacity(0.86))
             .opacity(if available { 1.0 } else { 0.45 })
             .when(available, |button| button.cursor_pointer())
@@ -203,7 +217,6 @@ impl Block {
             .unwrap_or_default();
         let palette = &c.workbench;
         let material = palette.material(SurfaceKind::Elevated, visual_preferences);
-        let solid_material = palette.material(SurfaceKind::Solid, visual_preferences);
         let toolbar_width =
             selection_toolbar_width(text_bounds, owner_viewport, expanded_block_type_width);
         let show_block_type_label = show_block_type && toolbar_width > TOOLBAR_COMPACT_WIDTH;
@@ -257,30 +270,34 @@ impl Block {
                 menu.top(px(TOOLBAR_HEIGHT + 4.0))
             }
         });
-        let buttons = ToolbarCommand::PRIMARY
-            .into_iter()
-            .filter(|command| *command != ToolbarCommand::BlockType || show_block_type)
-            .map(|command| {
-                let button = self.render_selection_toolbar_button(
-                    command,
-                    show_block_type_label,
-                    block_type_width,
-                    theme,
-                    cx,
-                );
-                if command == ToolbarCommand::Overflow {
+        let divider_color = palette.border_subtle;
+        let mut buttons = Vec::with_capacity(ToolbarCommand::PRIMARY.len() + 2);
+        for command in ToolbarCommand::PRIMARY {
+            if command == ToolbarCommand::BlockType && !show_block_type {
+                continue;
+            }
+            if (command == ToolbarCommand::Bold && show_block_type)
+                || command == ToolbarCommand::Link
+            {
+                buttons.push(
                     div()
-                        .relative()
-                        .w(px(28.0))
-                        .h(px(28.0))
+                        .w(px(1.0))
+                        .h(px(16.0))
+                        .mx(px(3.0))
                         .flex_shrink_0()
-                        .child(button)
-                        .into_any_element()
-                } else {
-                    button
-                }
-            })
-            .collect::<Vec<_>>();
+                        .bg(divider_color)
+                        .into_any_element(),
+                );
+            }
+            let button = self.render_selection_toolbar_button(
+                command,
+                show_block_type_label,
+                block_type_width,
+                theme,
+                cx,
+            );
+            buttons.push(button);
+        }
         let current_kind = self.kind();
         let type_menu = self.selection_toolbar_type_menu_open.then(|| {
             let type_menu_max_height = type_menu_available_height.clamp(1.0, 312.0);
@@ -358,107 +375,18 @@ impl Block {
                 menu.top(px(TOOLBAR_HEIGHT + 4.0))
             }
         });
-        let link_editor = self.selection_toolbar_link_input.as_ref().map(|input| {
-            let strings = cx.global::<I18nManager>().strings();
-            let apply_label = strings
-                .slash_commands
-                .get("apply_link")
-                .cloned()
-                .unwrap_or_else(|| "Apply".to_owned());
-            let remove_label = strings
-                .slash_commands
-                .get("remove_link")
-                .cloned()
-                .unwrap_or_else(|| "Remove".to_owned());
-            let input = input.clone();
-            let popover_min_left = (f32::from(text_bounds.left()) + VIEWPORT_INSET)
-                .max(f32::from(owner_viewport.left()) + VIEWPORT_INSET);
-            let popover_right = (f32::from(text_bounds.right())
-                .min(f32::from(owner_viewport.right()))
-                - VIEWPORT_INSET)
-                .max(popover_min_left + 1.0);
-            let popover_width = 292.0_f32.min(popover_right - popover_min_left);
-            let popover_window_left = (position.left + toolbar_width - popover_width).clamp(
-                popover_min_left,
-                (popover_right - popover_width).max(popover_min_left),
-            );
-            let popover = div()
-                .id("selection-toolbar-link-editor")
-                .debug_selector(|| "selection-toolbar-link-editor".to_owned())
-                .absolute()
-                .left(px(popover_window_left - position.left))
-                .w(px(popover_width))
-                .max_h(px(link_editor_max_height))
-                .overflow_y_scroll()
-                .p(px(6.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .bg(material.background)
-                .border(px(d.dialog_border_width))
-                .border_color(material.border)
-                .rounded(px(14.0))
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                    cx.stop_propagation();
-                })
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .h(px(28.0))
-                        .px(px(6.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(5.0))
-                        .border(px(d.dialog_border_width))
-                        .border_color(solid_material.border)
-                        .bg(solid_material.background)
-                        .child(gmark_ui::text_input_host(&input)),
-                )
-                .when(self.selection_toolbar_link_had_target, |popover| {
-                    popover.child(
-                        div()
-                            .id("selection-toolbar-link-remove")
-                            .h(px(28.0))
-                            .px(px(8.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(5.0))
-                            .text_size(px(d.menu_text_size))
-                            .text_color(palette.text_secondary)
-                            .hover(|button| button.bg(palette.control_hover))
-                            .cursor_pointer()
-                            .child(remove_label)
-                            .on_click(cx.listener(|block, _event, window, cx| {
-                                block.commit_selection_link_editor(true, window, cx);
-                            })),
-                    )
-                })
-                .child(
-                    div()
-                        .id("selection-toolbar-link-apply")
-                        .h(px(28.0))
-                        .px(px(9.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(5.0))
-                        .text_size(px(d.menu_text_size))
-                        .text_color(palette.text_inverse)
-                        .bg(palette.accent)
-                        .hover(|button| button.bg(palette.accent_hover))
-                        .cursor_pointer()
-                        .child(apply_label)
-                        .on_click(cx.listener(|block, _event, window, cx| {
-                            block.commit_selection_link_editor(false, window, cx);
-                        })),
-                );
-            if link_editor_above {
-                popover.bottom(px(TOOLBAR_HEIGHT + 4.0))
-            } else {
-                popover.top(px(TOOLBAR_HEIGHT + 4.0))
-            }
-        });
+        let link_editor = self.render_selection_link_editor(
+            super::link_editor::LinkEditorRenderSpec {
+                theme,
+                position,
+                toolbar_width,
+                text_bounds,
+                owner_viewport,
+                opens_above: link_editor_above,
+                max_height: link_editor_max_height,
+            },
+            cx,
+        );
         let panel = div()
             .id("selection-toolbar")
             .debug_selector(|| "selection-toolbar".to_owned())
@@ -467,11 +395,12 @@ impl Block {
             .top(px(position.top - origin_top))
             .w(px(toolbar_width))
             .h(px(TOOLBAR_HEIGHT))
-            .p(px(2.0))
+            .px(px(6.0))
+            .py(px(4.0))
             .flex()
             .items_center()
             .gap(px(2.0))
-            .rounded(px(6.0))
+            .rounded(px(10.0))
             .occlude()
             .bg(material.background)
             .border(px(d.dialog_border_width))

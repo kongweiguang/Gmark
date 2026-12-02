@@ -13,13 +13,14 @@ use super::{
 use crate::markdown::inline::StyleFlag;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 
-// 宽度与按钮、间距和 2px 面板内边距严格对应，避免尾部留下额外空白。
-// 8 个行内按钮（B / I / S / Code / Highlight / Link / Math / More）：8*28 + 7*2 + 4 = 242px。
-pub(super) const TOOLBAR_WITHOUT_BLOCK_TYPE_WIDTH: f32 = 242.0;
-pub(super) const TOOLBAR_COMPACT_WIDTH: f32 = 286.0;
+// 宽度与按钮、分组细竖分隔线和 6px 面板左右内边距严格对应，避免尾部裁切或留白。
+// 8 个行内按钮（B I S <> == | 🔗 Σ ···）：8*28 + 8*2 + 9(分组线) + 12(左右边距) = 261px。
+pub(super) const TOOLBAR_WITHOUT_BLOCK_TYPE_WIDTH: f32 = 264.0;
+pub(super) const TOOLBAR_COMPACT_WIDTH: f32 = 316.0;
 pub(super) const TOOLBAR_BLOCK_TYPE_CHINESE_WIDTH: f32 = 82.0;
 pub(super) const TOOLBAR_BLOCK_TYPE_DEFAULT_WIDTH: f32 = 106.0;
-pub(super) const TOOLBAR_HEIGHT: f32 = 32.0;
+pub(super) const TOOLBAR_GROUP_DIVIDER_SLOT: f32 = 11.0;
+pub(super) const TOOLBAR_HEIGHT: f32 = 36.0;
 pub(super) const TOOLBAR_GAP: f32 = 6.0;
 pub(super) const OVERFLOW_MENU_HEIGHT: f32 = 124.0;
 pub(super) const VIEWPORT_INSET: f32 = 8.0;
@@ -187,7 +188,8 @@ pub(super) fn selection_toolbar_width(
         .max(f32::from(viewport.left()) + VIEWPORT_INSET);
     let right_edge =
         f32::from(horizontal_bounds.right()).min(f32::from(viewport.right())) - VIEWPORT_INSET;
-    let expanded_width = TOOLBAR_WITHOUT_BLOCK_TYPE_WIDTH + 2.0 + expanded_block_type_width;
+    let expanded_width =
+        TOOLBAR_WITHOUT_BLOCK_TYPE_WIDTH + TOOLBAR_GROUP_DIVIDER_SLOT + expanded_block_type_width;
     if right_edge - left_edge >= expanded_width {
         expanded_width
     } else {

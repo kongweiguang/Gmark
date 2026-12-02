@@ -11,6 +11,7 @@ use gpui::{App, BorrowAppContext as _, Global, SharedString};
 pub struct MarkdownEditorSettings {
     pub state: EditorSettingsState,
     pub image_paste_behavior: ResourceInsertBehavior,
+    pub table_stripe_enabled: bool,
 }
 
 impl Default for MarkdownEditorSettings {
@@ -19,6 +20,7 @@ impl Default for MarkdownEditorSettings {
         Self {
             state: EditorSettingsState::default(),
             image_paste_behavior: ResourceInsertBehavior::CopyToAssetsFolder,
+            table_stripe_enabled: true,
         }
     }
 }
@@ -32,6 +34,7 @@ impl MarkdownEditorSettings {
         Self {
             state,
             image_paste_behavior: ResourceInsertBehavior::CopyToAssetsFolder,
+            table_stripe_enabled: true,
         }
     }
 
@@ -44,16 +47,19 @@ impl MarkdownEditorSettings {
         Self {
             state,
             image_paste_behavior,
+            table_stripe_enabled: true,
         }
     }
 
-    /// 写入当前 GPUI 全局快照（保留已同步的图片粘贴策略）。
+    /// 写入当前 GPUI 全局快照（保留已同步的图片粘贴策略与表格斑马纹偏好）。
     pub fn set(state: EditorSettingsState, cx: &mut App) {
-        let preserved_behavior = cx
+        let (preserved_behavior, preserved_stripe) = cx
             .try_global::<Self>()
-            .map(|settings| settings.image_paste_behavior)
-            .unwrap_or(ResourceInsertBehavior::CopyToAssetsFolder);
-        cx.set_global(Self::with_image_paste_behavior(state, preserved_behavior));
+            .map(|settings| (settings.image_paste_behavior, settings.table_stripe_enabled))
+            .unwrap_or((ResourceInsertBehavior::CopyToAssetsFolder, true));
+        let mut next = Self::with_image_paste_behavior(state, preserved_behavior);
+        next.table_stripe_enabled = preserved_stripe;
+        cx.set_global(next);
     }
 
     /// 一次性同步运行态设置快照与图片粘贴落盘策略。
@@ -62,7 +68,27 @@ impl MarkdownEditorSettings {
         behavior: ResourceInsertBehavior,
         cx: &mut App,
     ) {
-        cx.set_global(Self::with_image_paste_behavior(state, behavior));
+        let preserved_stripe = cx
+            .try_global::<Self>()
+            .map(|settings| settings.table_stripe_enabled)
+            .unwrap_or(true);
+        let mut next = Self::with_image_paste_behavior(state, behavior);
+        next.table_stripe_enabled = preserved_stripe;
+        cx.set_global(next);
+    }
+
+    /// 更新表格斑马纹开关偏好。
+    pub fn set_table_stripe_enabled(enabled: bool, cx: &mut App) {
+        if cx.try_global::<Self>().is_some() {
+            cx.update_global::<Self, _>(|settings, _| {
+                settings.table_stripe_enabled = enabled;
+            });
+        } else {
+            cx.set_global(Self {
+                table_stripe_enabled: enabled,
+                ..Self::default()
+            });
+        }
     }
 
     /// 更新当前 GPUI 全局的图片/资源粘贴落盘策略。
@@ -117,6 +143,22 @@ impl MarkdownEditorSettings {
         cx.try_global::<Self>()
             .map(|settings| settings.state.show_table_headers)
             .unwrap_or_else(|| EditorSettingsState::default().show_table_headers)
+    }
+
+    /// 是否在渲染表格正文行时启用极柔和斑马纹。
+    #[must_use]
+    pub fn table_stripe_enabled(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .map(|settings| settings.table_stripe_enabled)
+            .unwrap_or(true)
+    }
+
+    /// 是否允许折叠 Markdown 标题与 Callout 区块（默认开启）。
+    #[must_use]
+    pub fn code_folding(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.code_folding)
+            .unwrap_or_else(|| EditorSettingsState::default().code_folding)
     }
 
     /// 是否自动补全括号。

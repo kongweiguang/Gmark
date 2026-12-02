@@ -6,6 +6,9 @@ use super::*;
 
 impl Block {
     pub fn on_newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_read_only() {
+            return;
+        }
         if self.handle_contextual_editing_action("enter", window, cx) {
             return;
         }
@@ -58,10 +61,6 @@ impl Block {
             && self.selected_range.is_empty()
             && self.cursor_offset() == self.visible_len()
             && BlockKind::parse_separator_line(self.display_text())
-            // A dash run is also a setext underline; defer it to the editor so a
-            // preceding paragraph can become a heading (the editor falls back to
-            // a separator when there is no heading target).
-            && BlockKind::parse_setext_underline(self.display_text()).is_none()
         {
             self.convert_to_separator(cx);
             cx.emit(BlockEvent::RequestNewline {
@@ -115,6 +114,21 @@ impl Block {
         }
 
         if self.kind() == BlockKind::Quote {
+            // 空引用块按 Enter 直接退出恢复为普通段落；引用末尾空行再按 Enter 剥离尾换行并跳出为新段落。
+            if self.selected_range.is_empty() && self.is_empty() {
+                self.convert_to_paragraph(cx);
+                return;
+            }
+            if self.selected_range.is_empty()
+                && self.cursor_offset() == self.visible_len()
+                && self.display_text().ends_with('\n')
+            {
+                let len = self.visible_len();
+                self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
+                self.replace_text_in_visible_range(len - 1..len, "", None, false, cx);
+                cx.emit(BlockEvent::RequestQuoteBreak);
+                return;
+            }
             if !self.selected_range.is_empty() {
                 self.replace_text_in_range(None, "", window, cx);
             }

@@ -45,7 +45,7 @@ impl Block {
             self.callout_anchor.is_some(),
             self.footnote_anchor.is_some(),
             crate::blocks::render::rendered_content_inset(d),
-            ms_blocks.callout_padding_x + ms_blocks.callout_border_width,
+            (ms_blocks.callout_padding_x + 2.0) + 1.0,
             d.footnote_padding_x + 1.0,
         );
         let add_label = SharedString::from(ui.gutter_add_block);
@@ -85,8 +85,8 @@ impl Block {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
-            .text_color(palette.icon)
+            .rounded(px(5.0))
+            .text_color(palette.text_tertiary)
             .hover(|button| button.bg(palette.control_hover))
             .active(|button| button.opacity(0.82))
             .cursor_pointer()
@@ -103,7 +103,7 @@ impl Block {
                 svg()
                     .path(BLOCK_ADD_ICON)
                     .size(px(12.0))
-                    .text_color(palette.icon),
+                    .text_color(palette.text_secondary),
             );
         let actions_button = div()
             .id(ElementId::Name(
@@ -114,8 +114,8 @@ impl Block {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
-            .text_color(palette.icon)
+            .rounded(px(5.0))
+            .text_color(palette.text_tertiary)
             .hover(|button| button.bg(palette.control_hover))
             .active(|button| button.opacity(0.82))
             .cursor_pointer()
@@ -132,7 +132,7 @@ impl Block {
             .on_drag(drag_payload, |_payload, _position, _window, cx| {
                 cx.new(|_| BlockDragPreview)
             })
-            .child(block_grip_icon(palette.icon))
+            .child(block_grip_icon(palette.text_secondary))
             .debug_selector(move || {
                 if focused {
                     "focused-block-context-actions".to_owned()
@@ -154,7 +154,7 @@ impl Block {
                 .items_center()
                 .gap(px(2.0))
                 // 飞书风格 `+` 与 `⋮⋮` 严格落在内容列左侧外 gutter，不参与正文宽度或锚点计算。
-                .opacity(if focused { 1.0 } else { 0.0 })
+                .opacity(if focused { 0.85 } else { 0.0 })
                 .group_hover(group, |gutter| gutter.opacity(1.0))
                 .child(add_button)
                 .child(actions_button)
@@ -306,6 +306,7 @@ impl Block {
             let selected = available && index == state.selected;
             let trigger_range = state.trigger_range.clone();
             let hint = slash_command_hint(command, ui);
+            let syntax_hint = markdown_syntax_hint(command).or(descriptor.shortcut);
             let row = div()
                 .id(SharedString::from(format!("slash-command-{command:?}")))
                 .min_h(px(d.menu_item_height.max(38.0)))
@@ -317,7 +318,7 @@ impl Block {
                 .rounded(px(d.menu_item_radius))
                 .opacity(if available { 1.0 } else { 0.45 })
                 .bg(if selected {
-                    palette.control_hover
+                    palette.accent.opacity(0.12)
                 } else {
                     material.background
                 })
@@ -353,7 +354,11 @@ impl Block {
                         .items_center()
                         .justify_center()
                         .rounded(px(6.0))
-                        .bg(palette.control_surface)
+                        .bg(if selected {
+                            palette.accent.opacity(0.16)
+                        } else {
+                            palette.control_surface
+                        })
                         .text_color(if selected {
                             palette.accent
                         } else {
@@ -402,17 +407,18 @@ impl Block {
                                 .child(hint),
                         ),
                 )
-                .when_some(descriptor.shortcut, |row, shortcut| {
+                .when_some(syntax_hint, |row, syntax| {
                     row.child(
                         div()
+                            .debug_selector(|| "slash-command-syntax-hint".to_owned())
                             .flex_shrink_0()
-                            .px(px(5.0))
+                            .px(px(6.0))
                             .py(px(1.5))
                             .rounded(px(4.0))
-                            .bg(palette.control_surface)
+                            .bg(palette.control_surface.opacity(0.75))
                             .text_size(px(10.0))
                             .text_color(palette.text_tertiary)
-                            .child(shortcut),
+                            .child(syntax),
                     )
                 })
                 .into_any_element(),
