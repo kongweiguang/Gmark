@@ -109,7 +109,7 @@ impl Render for SourceSurfaceView {
         let list = self.render_source_list(metrics, has_h_scrollbar, cx);
         let gutter_w_for_wheel = metrics.gutter_width;
 
-        div()
+        let root = div()
             .id(("gmark-source-surface", cx.entity().entity_id()))
             .key_context("BlockEditor")
             .track_focus(&self.focus_handle)
@@ -119,19 +119,13 @@ impl Render for SourceSurfaceView {
             .flex_col()
             .overflow_hidden()
             .bg(editor_material.background)
-            .text_color(colors.text_default)
-            .on_action(cx.listener(|this, _: &FindInDocument, window, cx| {
-                this.open_find(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| {
-                this.open_replace(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FindNext, _window, cx| {
-                this.find_next(cx);
-            }))
-            .on_action(cx.listener(|this, _: &FindPrevious, _window, cx| {
-                this.find_previous(cx);
-            }))
+            .text_color(colors.text_default);
+
+        Self::attach_selection_action_handlers(root, cx)
+            .on_action(cx.listener(|this, _: &FindInDocument, window, cx| { this.open_find(window, cx); }))
+            .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| { this.open_replace(window, cx); }))
+            .on_action(cx.listener(|this, _: &FindNext, _window, cx| { this.find_next(cx); }))
+            .on_action(cx.listener(|this, _: &FindPrevious, _window, cx| { this.find_previous(cx); }))
             .on_action(cx.listener(|this, _: &GoToLine, window, cx| {
                 this.open_go_to_line(window, cx);
             }))
@@ -182,6 +176,11 @@ impl Render for SourceSurfaceView {
                     this.close_go_to_line(window, cx);
                 } else if this.search_visible {
                     this.close_find(window, cx);
+                } else if this.has_cross_line_selection()
+                    || this.is_pointer_drag_active()
+                    || !this.document.selection().range().is_empty()
+                {
+                    this.dismiss_active_selection(window, cx);
                 }
             }))
             .children(banner)
@@ -192,35 +191,28 @@ impl Render for SourceSurfaceView {
                     .min_h(px(0.0))
                     .w_full()
                     .overflow_hidden()
-                    .on_scroll(cx.listener(
-                        move |this, event: &ScrollEvent, _window, cx| {
-                            this.handle_horizontal_scroll_wheel(
-                                event,
-                                row_height,
-                                gutter_w_for_wheel,
-                                cx,
-                            );
-                        },
-                    ))
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
+                        this.handle_horizontal_scroll_wheel(
+                            event,
+                            row_height,
+                            gutter_w_for_wheel,
+                            cx,
+                        );
+                    }))
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         this.handle_horizontal_scrollbar_drag(event, cx);
+                        this.handle_container_mouse_move(event, window, cx);
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                            if this.dragging_h_scrollbar {
-                                this.dragging_h_scrollbar = false;
-                                cx.notify();
-                            }
+                        cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                            this.end_all_pointer_drags(window, cx);
                         }),
                     )
                     .on_mouse_up_out(
                         MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                            if this.dragging_h_scrollbar {
-                                this.dragging_h_scrollbar = false;
-                                cx.notify();
-                            }
+                        cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                            this.end_all_pointer_drags(window, cx);
                         }),
                     )
                     .on_mouse_down(
@@ -278,10 +270,14 @@ impl SourceSurfaceView {
             cx.processor(
                 move |this, local_range: std::ops::Range<usize>, _window, cx| {
                     let origin = this.source_list_origin;
+                    // Skip GPUI `uniform_list` `0..1` measurement probe on multi-line lists.
+                    let is_measure_probe = local_range == (0..1) && metrics.list_len > 1;
                     let real_lines: Vec<usize> = local_range
                         .map(|idx| this.fold_projection.real_line_for_visible(origin + idx))
                         .collect();
-                    if let (Some(&first), Some(&last)) = (real_lines.first(), real_lines.last()) {
+                    if !is_measure_probe
+                        && let (Some(&first), Some(&last)) = (real_lines.first(), real_lines.last())
+                    {
                         let visible = first..last.saturating_add(1);
                         this.last_visible_lines = visible.clone();
                         this.schedule_highlight_for_visible(visible, cx);
@@ -387,16 +383,7 @@ impl SourceSurfaceView {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                        if event.modifiers.shift {
-                                            let anchor = this
-                                                .selection_anchor_line
-                                                .unwrap_or(this.active_line);
-                                            let start = anchor.min(line);
-                                            let end = anchor.max(line).saturating_add(1);
-                                            this.select_line_range(start..end, line < anchor, cx);
-                                        } else {
-                                            this.focus_line_at(line, 0, window, cx);
-                                        }
+                                        this.handle_row_trailing_mouse_down(line, event, window, cx);
                                     }),
                                 )
                                 .on_mouse_down(
@@ -463,6 +450,7 @@ fn render_gutter(
     });
 
     div()
+        .id(("gmark-source-gutter", line))
         .w(px(style.gutter_width))
         .flex_shrink_0()
         .h_full()
@@ -471,6 +459,13 @@ fn render_gutter(
         .border_r(px(1.0))
         .border_color(style.separator_color)
         .text_color(style.text_color)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.handle_gutter_mouse_down(line, event, window, cx);
+            }),
+        )
         .when(style.number_width > 0.0, |row| {
             row.child(
                 div()

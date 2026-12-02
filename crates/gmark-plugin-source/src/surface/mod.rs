@@ -11,9 +11,12 @@ mod context_menu;
 mod editing;
 mod io;
 mod panels;
+mod pointer_drag;
 mod render;
 mod scrollbars;
 mod search;
+mod selection;
+mod selection_actions;
 mod settings;
 mod state;
 mod tools;
@@ -21,13 +24,17 @@ mod tools;
 pub use context_menu::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
 };
+pub use pointer_drag::PointerDragSession;
+pub use selection::{
+    SourceTextPoint, SourceTextRange, compute_cross_line_drag_range,
+    compute_edge_autoscroll_delta, extract_cross_line_edit_replacement,
+};
 pub use settings::SourceEditorSettings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use anyhow::Result;
 use gmark_application::{DocumentService, EditorSettingsState};
@@ -117,6 +124,13 @@ pub struct SourceSurfaceView {
     pub(super) active_line: usize,
     pub(super) selection_anchor_line: Option<usize>,
     pub(super) selected_lines: Option<Range<usize>>,
+    pub(super) cross_line_selection: Option<SourceTextRange>,
+    pub(super) pointer_drag: Option<PointerDragSession>,
+    pub(super) pending_shift_anchor: Option<SourceTextPoint>,
+    pub(super) drag_autoscroll_active: bool,
+    pub(super) drag_autoscroll_generation: u64,
+    pub(super) drag_autoscroll_task: Task<()>,
+    pub(super) explicit_read_only: bool,
     pub(super) show_line_numbers: bool,
     pub(super) show_line_endings: bool,
     pub(super) soft_wrap: bool,
@@ -322,6 +336,13 @@ impl SourceSurfaceView {
             active_line: 0,
             selection_anchor_line: Some(0),
             selected_lines: Some(0..1),
+            cross_line_selection: None,
+            pointer_drag: None,
+            pending_shift_anchor: None,
+            drag_autoscroll_active: false,
+            drag_autoscroll_generation: 0,
+            drag_autoscroll_task: Task::ready(()),
+            explicit_read_only: false,
             show_line_numbers: config.show_line_numbers,
             show_line_endings: config.show_line_endings,
             soft_wrap: config.soft_wrap,
@@ -428,49 +449,15 @@ impl SourceSurfaceView {
             cx,
         );
         forked.encoding_read_only_locked = self.encoding_read_only_locked;
+        forked.explicit_read_only = self.explicit_read_only;
         forked.has_external_conflict = self.has_external_conflict;
         Ok(forked)
-    }
-
-    pub(super) fn sync_localized_placeholders(&mut self, cx: &mut Context<Self>) {
-        let find_ph = i18n::find_placeholder(cx);
-        let replace_ph = i18n::replace_placeholder(cx);
-        let goto_ph = i18n::go_to_placeholder(cx);
-        self.search_input
-            .update(cx, |input, cx| input.set_placeholder(find_ph, cx));
-        self.replace_input
-            .update(cx, |input, cx| input.set_placeholder(replace_ph, cx));
-        self.go_to_input
-            .update(cx, |input, cx| input.set_placeholder(goto_ph, cx));
-    }
-
-    fn start_controller_event_subscription(&mut self, cx: &mut Context<Self>) {
-        self.controller_event_task = Task::ready(());
-        self.controller_events = None;
-        let Ok((document_id, subscription)) = self.document.subscribe_events() else {
-            return;
-        };
-        self.controller_events = Some(subscription);
-        self.controller_event_task = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(80))
-                    .await;
-                let stop = this
-                    .update(cx, |view, cx| {
-                        view.poll_shared_document_events(document_id, cx)
-                    })
-                    .unwrap_or(true);
-                if stop {
-                    break;
-                }
-            }
-        });
     }
 }
 
 impl Drop for SourceSurfaceView {
     fn drop(&mut self) {
+        self.stop_drag_autoscroll();
         if let Some(cancel) = self.fold_cancellation.take() {
             cancel.cancel();
         }

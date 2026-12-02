@@ -94,14 +94,27 @@ pub fn read_bounded_line_window(
     let Some(line_range) = reader.line_range(line) else {
         return Ok(None);
     };
-    let tail_start = line_range.end.saturating_sub(2).max(line_range.start);
-    let tail = reader.read_range(tail_start..line_range.end)?;
-    let ending_len = if tail.ends_with(b"\r\n") {
-        2_u64
-    } else if tail.ends_with(b"\n") || tail.ends_with(b"\r") {
-        1
+    // Probe ASCII line terminators (`\n`, `\r\n`, `\r`) without slicing through a preceding
+    // multi-byte UTF-8 character, which would fail char-boundary checks on Resident documents.
+    let (ending_len, ending_str) = if line_range.end > line_range.start {
+        let last_start = line_range.end - 1;
+        match reader.read_range(last_start..line_range.end) {
+            Ok(last) if last == b"\n" => {
+                if last_start > line_range.start
+                    && reader
+                        .read_range((last_start - 1)..last_start)
+                        .is_ok_and(|prev| prev == b"\r")
+                {
+                    (2_u64, "\r\n")
+                } else {
+                    (1, "\n")
+                }
+            }
+            Ok(last) if last == b"\r" => (1, "\r"),
+            _ => (0, ""),
+        }
     } else {
-        0
+        (0, "")
     };
     let content_end = line_range.end.saturating_sub(ending_len);
     let content_len = content_end.saturating_sub(line_range.start);
@@ -130,8 +143,7 @@ pub fn read_bounded_line_window(
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let ending = if end == content_end && ending_len > 0 {
-        let split_idx = tail.len().saturating_sub(ending_len as usize);
-        String::from_utf8_lossy(&tail[split_idx..]).into_owned()
+        ending_str.to_owned()
     } else {
         String::new()
     };
