@@ -245,6 +245,11 @@ pub const INSERT_COMMANDS: [EditingCommandId; 7] = [
 ];
 
 pub const BLOCK_MENU_COMMANDS: [EditingCommandId; 29] = [
+    // 飞书风格 `⋮⋮` 块操作菜单：高频块动作置顶，紧接「转换为」与丰富块插入。
+    EditingCommandId::DuplicateBlock,
+    EditingCommandId::MoveBlockUp,
+    EditingCommandId::MoveBlockDown,
+    EditingCommandId::DeleteBlock,
     EditingCommandId::Paragraph,
     EditingCommandId::Heading1,
     EditingCommandId::Heading2,
@@ -270,10 +275,6 @@ pub const BLOCK_MENU_COMMANDS: [EditingCommandId; 29] = [
     EditingCommandId::Resource,
     EditingCommandId::Math,
     EditingCommandId::Mermaid,
-    EditingCommandId::DuplicateBlock,
-    EditingCommandId::MoveBlockUp,
-    EditingCommandId::MoveBlockDown,
-    EditingCommandId::DeleteBlock,
 ];
 
 pub const INLINE_COMMANDS: [EditingCommandId; 11] = [

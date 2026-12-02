@@ -104,10 +104,7 @@ impl MarkdownView {
             DocumentCommand::ToggleViewMode => {
                 let next = self.view_mode.next_toggle();
                 self.set_view_mode(next, cx);
-                if next == MarkdownViewMode::Source {
-                    let handle = self.source_surface.read(cx).focus_handle(cx);
-                    window.focus(&handle, cx);
-                }
+                self.restore_focus_for_view_mode(next, window, cx);
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
             }
@@ -118,10 +115,7 @@ impl MarkdownView {
                     ));
                 };
                 self.set_view_mode(mode, cx);
-                if mode == MarkdownViewMode::Source {
-                    let handle = self.source_surface.read(cx).focus_handle(cx);
-                    window.focus(&handle, cx);
-                }
+                self.restore_focus_for_view_mode(mode, window, cx);
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
             }
@@ -130,6 +124,9 @@ impl MarkdownView {
                     return self.source_surface.update(cx, |source, cx| {
                         source.dispatch_document_command(DocumentCommand::CollapseFold, window, cx)
                     });
+                }
+                if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
+                    return CommandDispatchResult::Ignored;
                 }
                 if self.set_active_fold_collapsed(true, cx) {
                     self.emit_accessibility_changed_deferred(window, cx);
@@ -143,6 +140,9 @@ impl MarkdownView {
                     return self.source_surface.update(cx, |source, cx| {
                         source.dispatch_document_command(DocumentCommand::ExpandFold, window, cx)
                     });
+                }
+                if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
+                    return CommandDispatchResult::Ignored;
                 }
                 if self.set_active_fold_collapsed(false, cx) {
                     self.emit_accessibility_changed_deferred(window, cx);
@@ -161,6 +161,9 @@ impl MarkdownView {
                         )
                     });
                 }
+                if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
+                    return CommandDispatchResult::Ignored;
+                }
                 self.set_all_folds_collapsed(true, cx);
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
@@ -174,6 +177,9 @@ impl MarkdownView {
                             cx,
                         )
                     });
+                }
+                if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
+                    return CommandDispatchResult::Ignored;
                 }
                 self.set_all_folds_collapsed(false, cx);
                 self.emit_accessibility_changed_deferred(window, cx);
@@ -255,6 +261,51 @@ impl MarkdownView {
             other => CommandDispatchResult::Unsupported(format!(
                 "markdown view does not handle command: {other:?}"
             )),
+        }
+    }
+
+    /// 切换视图模式后立即恢复键盘焦点：
+    /// - `Source` 聚焦内嵌源码编辑表面；
+    /// - `Live` 聚焦当前活动块（缺省首个可见块），确保方向键、`Ctrl+F`、`Ctrl+C` 与输入立即可用；
+    /// - `Preview` / `Split` 聚焦渲染容器主焦点句柄，避免焦点遗留在未挂载的源码表面上。
+    fn restore_focus_for_view_mode(
+        &mut self,
+        mode: MarkdownViewMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_focus_block = None;
+        match mode {
+            MarkdownViewMode::Source => {
+                let handle = self.source_surface.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+            MarkdownViewMode::Live => {
+                let target = self
+                    .active_block_id
+                    .and_then(|id| self.tree.block_entity_by_id(id))
+                    .or_else(|| {
+                        self.visible_blocks_after_folds(cx)
+                            .first()
+                            .map(|visible| visible.entity.clone())
+                    })
+                    .or_else(|| {
+                        self.tree
+                            .visible_blocks()
+                            .first()
+                            .map(|visible| visible.entity.clone())
+                    });
+                if let Some(block) = target {
+                    self.active_block_id = Some(block.entity_id());
+                    let handle = block.read(cx).focus_handle.clone();
+                    window.focus(&handle, cx);
+                } else {
+                    window.focus(&self.focus_handle, cx);
+                }
+            }
+            MarkdownViewMode::Preview | MarkdownViewMode::Split => {
+                window.focus(&self.focus_handle, cx);
+            }
         }
     }
 

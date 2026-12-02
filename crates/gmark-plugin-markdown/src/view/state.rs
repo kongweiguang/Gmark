@@ -371,6 +371,14 @@ impl MarkdownView {
         }
     }
 
+    /// 生成按当前界面语种本地化的状态栏贡献（四模式名严格统一为 `实时编辑`/`源码`/`分屏`/`预览` 与 `Live`/`Source`/`Split`/`Preview`）。
+    #[must_use]
+    pub fn status_bar_contribution_for_app(&self, cx: &App) -> StatusBarContribution {
+        let mut contribution = self.status_bar_contribution();
+        contribution.mode_label = Some(SharedString::from(self.view_mode.localized_label(cx)));
+        contribution
+    }
+
     /// 返回专注模式是否开启。
     #[must_use]
     pub const fn is_focus_mode(&self) -> bool {

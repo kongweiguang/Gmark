@@ -116,6 +116,28 @@ impl Block {
         true
     }
 
+    /// 查询指定行内格式在当前有效选区上是否已激活（供浮动格式栏高亮态与回归测试复用）。
+    #[must_use]
+    pub fn is_selection_format_active(&self, format: InlineFormat) -> bool {
+        let command = match format {
+            InlineFormat::Bold => ToolbarCommand::Bold,
+            InlineFormat::Italic => ToolbarCommand::Italic,
+            InlineFormat::Strikethrough => ToolbarCommand::Strikethrough,
+            InlineFormat::Underline => ToolbarCommand::Underline,
+            InlineFormat::Highlight => ToolbarCommand::Highlight,
+            InlineFormat::Superscript => ToolbarCommand::Superscript,
+            InlineFormat::Subscript => ToolbarCommand::Subscript,
+            InlineFormat::Code => ToolbarCommand::Code,
+        };
+        self.selection_toolbar_command_active(command)
+    }
+
+    /// 查询当前有效选区是否已包含行内链接。
+    #[must_use]
+    pub fn is_selection_link_active(&self) -> bool {
+        self.selection_toolbar_command_active(ToolbarCommand::Link)
+    }
+
     pub(super) fn selection_toolbar_command_active(&self, command: ToolbarCommand) -> bool {
         let Some(range) = self.selection_toolbar_range() else {
             return false;

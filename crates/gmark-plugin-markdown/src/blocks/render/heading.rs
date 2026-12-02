@@ -5,6 +5,13 @@ use super::*;
 const FOLD_BUTTON_SIZE: f32 = 18.0;
 const HEADING_FOLD_GUTTER_OFFSET: f32 = 22.0;
 
+struct HeadingTitleRenderSpec {
+    focused: bool,
+    is_placeholder: bool,
+    style: InlineTextStyle,
+    bottom_divider: Option<(f32, Hsla)>,
+}
+
 impl Block {
     pub(super) fn render_fold_button(
         &self,
@@ -12,6 +19,9 @@ impl Block {
         heading: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
+            return None;
+        }
         let key = self.presentation_fold_key.as_ref()?.to_string();
         let collapsed = self.presentation_collapsed;
         let focus_handle = self.fold_focus_handle.clone();
@@ -96,12 +106,16 @@ impl Block {
     fn render_heading_title_with_gutter(
         &mut self,
         theme: &Theme,
-        focused: bool,
-        is_placeholder: bool,
-        style: InlineTextStyle,
+        spec: HeadingTitleRenderSpec,
         fold_button: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let HeadingTitleRenderSpec {
+            focused,
+            is_placeholder,
+            style,
+            bottom_divider,
+        } = spec;
         let title = self.render_text_or_mixed_inline_visuals(
             theme,
             focused,
@@ -128,13 +142,19 @@ impl Block {
             .relative()
             .w_full()
             .min_w(px(0.0))
+            .when_some(bottom_divider, |container, (pad_bottom, divider_color)| {
+                container
+                    .pb(px(pad_bottom))
+                    .border_b(px(1.0))
+                    .border_color(divider_color)
+            })
             .children(fold_slot)
             .child(title)
             .into_any_element()
     }
 
     /// 统一渲染六级标题，直接消费 `Theme.markdown_style.typography` 的字号、字重、行高、
-    /// 字体族、上下留白与底线开关，确保预设切换与外置样式包即时驱动排版层次。
+    /// 字体族、上下留白与底线开关，并遵循飞书式「归属感（段前 > 段后）」节奏。
     pub(super) fn render_heading_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -164,14 +184,31 @@ impl Block {
             .map(str::trim)
             .filter(|family| !family.is_empty())
             .map(|family| SharedString::from(family.to_owned()));
+        // 保持 H1/H2 充沛段前留白，且段后距严格小于段前距形成清晰章节归属感。
+        let top_boost = match level {
+            1 => 4.0,
+            2 => 2.0,
+            _ => 0.0,
+        };
+        let margin_top = token.margin_top + top_boost;
+        let margin_bottom = token.margin_bottom.min(margin_top * 0.55);
+        // 底部分割线收敛在标题内容列内部，不侵占左侧 gutter。
+        let bottom_divider = token.bottom_border.then(|| {
+            let pad_bottom = if level == 1 { 8.0 } else { 6.0 };
+            let divider_color = c.workbench.border_subtle.blend(border_color.opacity(0.45));
+            (pad_bottom, divider_color)
+        });
         let title = self.render_heading_title_with_gutter(
             theme,
-            focused,
-            is_placeholder,
-            InlineTextStyle {
-                base_color: text_color,
-                font_size: text_size,
-                font_weight,
+            HeadingTitleRenderSpec {
+                focused,
+                is_placeholder,
+                style: InlineTextStyle {
+                    base_color: text_color,
+                    font_size: text_size,
+                    font_weight,
+                },
+                bottom_divider,
             },
             fold_button,
             cx,
@@ -184,13 +221,8 @@ impl Block {
             .line_height(relative(ms_typo.heading_line_height))
             .font_weight(font_weight)
             .text_color(text_color)
-            .mt(px(token.margin_top))
-            .mb(px(token.margin_bottom))
-            .when(token.bottom_border, |base| {
-                base.pb(px(4.0))
-                    .border_b(px(1.0))
-                    .border_color(border_color.opacity(0.55))
-            })
+            .mt(px(margin_top))
+            .mb(px(margin_bottom))
             .child(title)
             .into_any_element()
     }

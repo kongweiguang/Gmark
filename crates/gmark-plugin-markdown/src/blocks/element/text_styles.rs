@@ -163,12 +163,15 @@ pub(crate) fn build_text_runs(
             None
         };
         // 已完成任务项在 Live/Preview 渲染态除使用 `task_checked_text` 柔化字色外，
-        // 同步绘制柔和删除线（与 DESIGN.md 及混合行内路径保持一致）。
+        // 同步绘制柔和删除线并略微弱化链接/行内代码前景色，与飞书任务列表视觉一致。
         let is_checked_task = show_inline_code_backgrounds
             && matches!(
                 input.kind(),
                 crate::blocks::BlockKind::TaskListItem { checked: true }
             );
+        if is_checked_task && !is_delimiter && (is_link || is_footnote || inline_style.code) {
+            run_color = run_color.opacity(0.72);
+        }
         let strikethrough = (!is_delimiter && (inline_style.strikethrough || is_checked_task))
             .then_some(StrikethroughStyle {
                 color: Some(if inline_style.strikethrough {

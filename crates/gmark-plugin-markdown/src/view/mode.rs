@@ -90,7 +90,7 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 返回用于状态栏与工具栏展示的简短模式标签。
+    /// 返回用于状态栏与工具栏展示的简短英文规范模式标签。
     #[must_use]
     pub const fn status_label(self) -> &'static str {
         match self {
@@ -98,6 +98,18 @@ impl MarkdownViewMode {
             Self::Source => "Source",
             Self::Preview => "Preview",
             Self::Split => "Split",
+        }
+    }
+
+    /// 返回按当前界面语种解析的规范四模式名称（中文：`实时编辑`/`源码`/`分屏`/`预览`；英文：`Live`/`Source`/`Split`/`Preview`）。
+    #[must_use]
+    pub fn localized_label(self, cx: &gpui::App) -> String {
+        let ui = crate::i18n::markdown_strings(cx);
+        match self {
+            Self::Live => ui.mode_live,
+            Self::Source => ui.mode_source,
+            Self::Split => ui.mode_split,
+            Self::Preview => ui.mode_preview,
         }
     }
 

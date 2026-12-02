@@ -95,9 +95,10 @@ impl Render for Block {
             let is_header = cell_position
                 .map(|position| position.is_header())
                 .unwrap_or(false);
-            let is_striped_body_row = cell_position
-                .and_then(|position| position.body_row_index())
-                .is_some_and(|row| row % 2 == 1);
+            let is_striped_body_row = crate::settings::MarkdownEditorSettings::table_stripe_enabled(cx)
+                && cell_position
+                    .and_then(|position| position.body_row_index())
+                    .is_some_and(|row| row % 2 == 1);
             // The header row is only styled distinctly (shaded background, medium
             // weight) when the show-table-headers preference is enabled.
             let style_as_header =
@@ -107,23 +108,24 @@ impl Render for Block {
             let base_bg = if style_as_header {
                 c.table_header_bg
             } else if is_striped_body_row {
-                c.table_cell_bg.blend(c.table_header_bg.opacity(0.32))
+                c.table_cell_bg.blend(c.table_header_bg.opacity(0.24))
             } else {
                 c.table_cell_bg
             };
-            let bg = match highlight {
-                TableAxisHighlight::None => base_bg,
-                TableAxisHighlight::Preview => c.table_axis_preview_bg,
-                TableAxisHighlight::Selected => c.table_axis_selected_bg,
-            };
-            let border_color = if focused {
-                wb.focus_ring
+            let bg = if focused && highlight == TableAxisHighlight::None {
+                base_bg.blend(wb.accent.opacity(0.06))
             } else {
                 match highlight {
-                    TableAxisHighlight::None => c.table_border,
+                    TableAxisHighlight::None => base_bg,
                     TableAxisHighlight::Preview => c.table_axis_preview_bg,
                     TableAxisHighlight::Selected => c.table_axis_selected_bg,
                 }
+            };
+            let hover_bg = base_bg.blend(wb.control_hover.opacity(0.32));
+            let grid_border_color = match highlight {
+                TableAxisHighlight::None => c.table_border.opacity(0.85),
+                TableAxisHighlight::Preview => c.table_axis_preview_bg,
+                TableAxisHighlight::Selected => c.table_axis_selected_bg,
             };
             let cell_base = self
                 .render_shell(
@@ -141,11 +143,19 @@ impl Render for Block {
                 .w_full()
                 .h_full()
                 .min_h(px(ms_blocks.table_cell_min_height))
-                .px(px(ms_blocks.table_cell_padding_x))
-                .py(px(ms_blocks.table_cell_padding_y))
-                .rounded(px(2.0))
-                .border(px(ms_blocks.table_border_width))
-                .border_color(border_color)
+                .px(px(ms_blocks.table_cell_padding_x.max(12.0)))
+                .py(px(ms_blocks.table_cell_padding_y.max(8.0)))
+                // 飞书表格精致 1px 淡内网线：避免单元格全描边叠成 2px 粗线，仅聚焦格绘制清晰柔和焦点轮廓。
+                .when(focused, |cell| {
+                    cell.border(px(1.0))
+                        .border_color(wb.focus_ring.opacity(0.85))
+                })
+                .when(!focused, |cell| {
+                    cell.border_r(px(ms_blocks.table_border_width))
+                        .border_b(px(ms_blocks.table_border_width))
+                        .border_color(grid_border_color)
+                        .hover(move |this| this.bg(hover_bg))
+                })
                 .bg(bg)
                 .text_size(px(ms_typo.text_size))
                 .text_color(c.text_default)

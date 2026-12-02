@@ -91,8 +91,8 @@ pub(super) fn render_loading_placeholder(
         .into_any_element()
 }
 
-/// 为引用块及其子块包裹逐层左边框引导线；位于 Callout/脚注分组壳内时外层已提供内容列 inset，
-/// 因此不再重复累加 `rendered_content_inset`，确保引用线始终紧贴容器正文起点。
+/// 为引用块及其子块包裹飞书式 3px 圆角左色条与柔和浅衬底；位于 Callout/脚注分组壳内时
+/// 外层已提供内容列 inset，因此不再重复累加 `rendered_content_inset`，确保引用线与正文左锚点严格对齐。
 pub(super) fn wrap_with_quote_guides(
     content: AnyElement,
     quote_depth: usize,
@@ -106,31 +106,49 @@ pub(super) fn wrap_with_quote_guides(
     let c = &theme.colors;
     let d = &theme.dimensions;
     let blocks = &theme.markdown_style.blocks;
-    let guide_offset = blocks.quote_padding_left;
+    let guide_offset = blocks.quote_padding_left.max(14.0);
+    let guide_width = blocks.quote_border_width.max(3.0);
     let total_padding = guide_offset * quote_depth as f32;
     let gutter_inset = if grouped_surface {
         0.0
     } else {
         rendered_content_inset(d)
     };
+    let soft_backdrop = (!grouped_surface).then(|| {
+        div()
+            .debug_selector(|| "quote-backdrop".to_owned())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(gutter_inset))
+            .right(px(gutter_inset))
+            .rounded_r(px(4.0))
+            .bg(c.workbench.control_surface.opacity(0.28))
+    });
 
     div()
         .w_full()
         .relative()
         .pl(px(total_padding))
-        .py(px(blocks.quote_padding_y))
+        .py(px(blocks.quote_padding_y.max(4.0)))
+        .children(soft_backdrop)
         .child(content)
         .children((0..quote_depth).map(|level| {
+            let bar_color = if level == 0 {
+                c.border_quote
+            } else {
+                c.border_quote.opacity(0.72)
+            };
             div()
                 .debug_selector(move || format!("quote-guide-{level}"))
                 .absolute()
                 .top_0()
                 .bottom_0()
-                // 引用线从统一块入口之后开始，单一“…”不会遮挡引用语义，也无需改变 X 轴。
+                // 引用线从统一内容列左锚点开始，与普通段落严格对齐且上下贯通平整。
                 .left(px(gutter_inset + guide_offset * level as f32))
-                .w(px(blocks.quote_border_width))
-                .rounded(px(blocks.quote_border_width / 2.0))
-                .bg(c.border_quote)
+                .w(px(guide_width))
+                .rounded(px(guide_width / 2.0))
+                .bg(bar_color)
         }))
         .into_any_element()
 }
@@ -195,7 +213,7 @@ pub(super) fn container_image_width_budget(
     let visible_quote_guides = visible_quote_guides(block);
     let quote_inset = d.quote_padding_left * visible_quote_guides as f32;
     let callout_inset = if block.callout_depth > 0 {
-        d.callout_padding_x * 2.0 + d.callout_border_width
+        (d.callout_padding_x + 2.0) * 2.0 + 2.0
     } else {
         0.0
     };

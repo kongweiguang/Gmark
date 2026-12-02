@@ -149,7 +149,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 列表项反缩进：将嵌套块提升到父块所在层级的紧邻后方，并妥善携带后续同级兄弟。
+    /// 列表项反缩进：嵌套块提升到父块所在层级的紧邻后方；顶层列表/任务项则优雅退出恢复为普通段落。
     pub(super) fn outdent_block(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
             return;
@@ -158,6 +158,20 @@ impl MarkdownView {
             return;
         };
         let Some(parent) = location.parent.clone() else {
+            if let Some(block) = self.tree.block_entity_by_id(entity_id)
+                && block.read(cx).kind().is_list_item()
+            {
+                block.update(cx, |blk, cx| {
+                    blk.record.kind = BlockKind::Paragraph;
+                    blk.record.raw_fallback = None;
+                    blk.sync_edit_mode_from_kind();
+                    blk.sync_render_cache();
+                    cx.notify();
+                });
+                self.tree.rebuild_metadata_and_snapshot(cx);
+                self.focus_block_on_next_frame(entity_id, cx);
+                self.commit_tree_to_shared_document(cx);
+            }
             return;
         };
         let Some(parent_location) = self.tree.find_block_location(parent.entity_id()) else {

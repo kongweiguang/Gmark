@@ -213,9 +213,12 @@ impl MarkdownView {
         }
     }
 
-    /// 返回考虑标题折叠与 Callout 折叠后的当前可见块列表。
+    /// 返回考虑标题折叠与 Callout 折叠后的当前可见块列表；若用户关闭了 `code_folding` 偏好，则始终展开全部块。
     #[must_use]
     pub(super) fn visible_blocks_after_folds(&self, cx: &App) -> Vec<VisibleBlock> {
+        if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
+            return self.tree.visible_blocks().to_vec();
+        }
         let mut out = Vec::new();
         let mut hidden_heading_level: Option<u8> = None;
         let mut hidden_callout_anchors: HashSet<uuid::Uuid> = HashSet::new();

@@ -20,20 +20,20 @@ impl Block {
     }
 
     pub fn convert_to_paragraph(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() { return; }
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.record.kind = BlockKind::Paragraph;
         self.record.raw_fallback = None;
         self.quote_reparse_requested = false;
         self.mark_changed(cx);
     }
-
     pub fn convert_to_separator(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() { return; }
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.make_separator();
         cx.emit(BlockEvent::Changed);
         cx.notify();
     }
-
     /// Turns this block into a separator in place without emitting events or
     /// capturing undo, so editor-level flows that already manage those can
     /// reuse the conversion.
@@ -52,6 +52,7 @@ impl Block {
     }
 
     pub fn enter_code_block(&mut self, language: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.is_read_only() { return; }
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.clear_inline_projection();
         self.record.kind = BlockKind::CodeBlock { language };
@@ -70,11 +71,11 @@ impl Block {
 
     /// 将直接输入的 Mermaid 围栏升级为原生工作台，并把光标放在围栏正文中。
     pub fn enter_mermaid_block(&mut self, fence: CodeFenceOpening, cx: &mut Context<Self>) {
+        if self.is_read_only() { return; }
         let opening = self.display_text().trim_end().to_owned();
         let closing = fence.ch.to_string().repeat(fence.len);
         let source = format!("{opening}\n\n{closing}");
         let cursor = opening.len() + 1;
-
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.clear_inline_projection();
         self.record.kind = BlockKind::MermaidBlock;
@@ -95,9 +96,9 @@ impl Block {
     /// the formula source between the fences (empty for a fresh `$$` block), and
     /// the caret lands at the start of that body line.
     pub fn enter_math_block(&mut self, body: &str, cx: &mut Context<Self>) {
+        if self.is_read_only() { return; }
         let source = format!("$$\n{body}\n$$");
         let cursor = "$$\n".len();
-
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.clear_inline_projection();
         self.record.kind = BlockKind::MathBlock;

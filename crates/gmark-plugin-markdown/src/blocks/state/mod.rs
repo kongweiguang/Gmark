@@ -280,7 +280,7 @@ impl BlockKind {
         } else if value.starts_with("> ") {
             Some((Self::Quote, 2))
         } else {
-            None
+            Self::parse_separator_shortcut(value).map(|prefix_len| (Self::Separator, prefix_len))
         }
     }
 
@@ -393,10 +393,14 @@ impl BlockKind {
 
     /// Parses a task-list marker at the start of list-item content.
     ///
-    /// Accepted forms are `[ ]`, `[x]`, and `[X]`, optionally followed by a
-    /// space or tab before the item text. An empty title is also valid.
+    /// Accepted forms are `[] ` / `[ ]` / `[x]` / `[X]`, optionally followed by a
+    /// space or tab before the item text.
     pub fn parse_task_list_item_prefix(value: &str) -> Option<(bool, usize)> {
         let bytes = value.as_bytes();
+        if bytes.len() >= 3 && bytes[0] == b'[' && bytes[1] == b']' && matches!(bytes[2], b' ' | b'\t')
+        {
+            return Some((false, 3));
+        }
         if bytes.len() < 3 || bytes[0] != b'[' || bytes[2] != b']' {
             return None;
         }
@@ -419,9 +423,35 @@ impl BlockKind {
     }
 
     fn parse_task_list_shortcut(value: &str) -> Option<(bool, usize)> {
-        let rest = value.strip_prefix("- ")?;
-        let (checked, prefix_len) = Self::parse_task_list_item_prefix(rest)?;
-        Some((checked, 2 + prefix_len))
+        if let Some(rest) = value.strip_prefix("- ") {
+            let (checked, prefix_len) = Self::parse_task_list_item_prefix(rest)?;
+            return Some((checked, 2 + prefix_len));
+        }
+        // 飞书/Typora 风格段首快捷任务项：`[] ` / `[ ] ` / `[x] `（要求后跟空白，避免误伤 `[链接](url)`）。
+        let bytes = value.as_bytes();
+        if bytes.len() >= 3 && bytes[0] == b'[' && bytes[1] == b']' && matches!(bytes[2], b' ' | b'\t')
+        {
+            return Some((false, 3));
+        }
+        if bytes.len() >= 4
+            && bytes[0] == b'['
+            && bytes[2] == b']'
+            && matches!(bytes[3], b' ' | b'\t')
+        {
+            let checked = match bytes[1] {
+                b' ' => false,
+                b'x' | b'X' => true,
+                _ => return None,
+            };
+            return Some((checked, 4));
+        }
+        None
+    }
+
+    /// 识别段首 `--- ` / `*** ` / `___ ` 立即转为水平分隔线。
+    fn parse_separator_shortcut(value: &str) -> Option<usize> {
+        let trimmed = value.strip_suffix(' ').or_else(|| value.strip_suffix('\t'))?;
+        (trimmed.len() >= 3 && Self::parse_separator_line(trimmed)).then_some(value.len())
     }
 
     fn numbered_list_shortcut_prefix_len(value: &str) -> Option<usize> {

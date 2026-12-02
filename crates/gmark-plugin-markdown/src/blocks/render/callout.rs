@@ -58,13 +58,24 @@ impl Block {
                 .into_any_element()
         };
 
+        let first_line_height = typo.text_size * typo.text_line_height;
+        let fold_button = self.render_fold_button(theme, false, cx).map(|button| {
+            div()
+                .h(px(first_line_height))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(button)
+        });
+
         focused_base
             .w_full()
             .flex()
             .flex_row()
-            .items_center()
-            .gap(px(blocks.callout_header_gap))
-            .children(self.render_fold_button(theme, false, cx))
+            .items_start()
+            .gap(px(blocks.callout_header_gap.max(8.0)))
+            .children(fold_button)
             .child(
                 div()
                     .id(ElementId::Name(
@@ -73,7 +84,8 @@ impl Block {
                     .debug_selector(move || {
                         format!("callout-icon-{}", variant.marker().to_ascii_lowercase())
                     })
-                    .size(px(18.0))
+                    .w(px(18.0))
+                    .h(px(first_line_height))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -82,7 +94,7 @@ impl Block {
                     .child(
                         svg()
                             .path(callout_icon(variant))
-                            .size(px(15.0))
+                            .size(px(16.0))
                             .text_color(accent),
                     ),
             )
