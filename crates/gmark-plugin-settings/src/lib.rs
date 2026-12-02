@@ -27,7 +27,7 @@ mod ui_controls;
 pub use handle::{SETTINGS_SINGLETON_KEY, SettingsPaneItemHandle, create_settings_pane_item};
 pub use hooks::{
     ApplyPreferencesCallback, PersistPreferencesCallback, SettingsHostHooks,
-    SettingsPluginMetadata, SettingsViewHostCallback,
+    SettingsPluginMetadata, SettingsViewHostCallback, theme_manager_needs_update,
 };
 pub use model::{
     SettingsNavGroup, SettingsSearchMatch, SettingsSection, ThemePreviewSwatch, matches_query,

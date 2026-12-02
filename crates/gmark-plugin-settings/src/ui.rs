@@ -255,40 +255,20 @@ pub(crate) fn settings_switch_row(
     )
 }
 
-/// 渲染只读模式/策略胶囊徽章（用于图片固定预览、纯文本固定源码与分级降级说明）。
+/// 渲染克制的无描边浅底纯文字只读信息胶囊（用于固定模式与只读策略说明，避免误以为可点击按钮）。
 pub(crate) fn settings_readonly_badge(
-    icon: Option<&'static str>,
     label: impl Into<SharedString>,
     theme: &Theme,
-    visual_prefs: ResolvedVisualPreferences,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     div()
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(solid.border)
-        .bg(wb.app_background)
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .when_some(icon, |row, path| {
-            row.child(
-                svg()
-                    .path(path)
-                    .size(px(12.0))
-                    .flex_shrink_0()
-                    .text_color(wb.text_secondary),
-            )
-        })
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(wb.text_secondary)
-                .child(label.into()),
-        )
+        .px(px(10.0))
+        .py(px(3.0))
+        .rounded(px(99.0))
+        .bg(wb.control_hover.opacity(0.65))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(wb.text_secondary)
+        .child(label.into())
         .into_any_element()
 }

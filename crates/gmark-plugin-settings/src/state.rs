@@ -31,6 +31,7 @@ use crate::autosave::AutosaveCoordinator;
 use crate::hooks::SettingsHostHooks;
 use crate::i18n::SettingsI18n;
 use crate::model::{SettingsSection, collect_matching_sections};
+use crate::pack_ops::{ThemeCatalogSignature, capture_theme_catalog_signature};
 
 /// 默认防抖自动落盘延迟（250ms），兼顾快速连点合并与及时持久化。
 pub const DEFAULT_AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -47,6 +48,8 @@ pub struct SettingsView {
     pub(crate) font_family_input: Entity<TextInput>,
     pub(crate) max_resident_input: Entity<TextInput>,
     pub(crate) swatch_registry: ThemePackRegistry,
+    pub(crate) last_theme_catalog_signature: ThemeCatalogSignature,
+    pub(crate) swatch_disk_sync_count: usize,
     pub(crate) diagnostics_expanded: bool,
     pub(crate) confirm_reset_pending: bool,
     pub(crate) status_notice: Option<(NoticeLevel, SharedString)>,
@@ -160,8 +163,13 @@ impl SettingsView {
             },
         ));
 
+        let last_theme_catalog_signature = capture_theme_catalog_signature(cx);
         subscriptions.push(cx.observe_global::<ThemeManager>(|this: &mut Self, cx| {
-            this.sync_swatch_registry_from_disk();
+            let next_signature = capture_theme_catalog_signature(cx);
+            if next_signature != this.last_theme_catalog_signature {
+                this.last_theme_catalog_signature = next_signature;
+                this.sync_swatch_registry_from_disk();
+            }
             cx.notify();
         }));
 
@@ -181,6 +189,8 @@ impl SettingsView {
             font_family_input,
             max_resident_input,
             swatch_registry,
+            last_theme_catalog_signature,
+            swatch_disk_sync_count: 0,
             diagnostics_expanded: false,
             confirm_reset_pending: false,
             status_notice: None,
@@ -230,6 +240,12 @@ impl SettingsView {
     #[must_use]
     pub const fn is_reset_confirmation_pending(&self) -> bool {
         self.confirm_reset_pending
+    }
+
+    /// 返回自视图创建以来触发磁盘主题色板同步的次数（供性能回归测试验证非主题变更零扫盘）。
+    #[must_use]
+    pub const fn swatch_disk_sync_count(&self) -> usize {
+        self.swatch_disk_sync_count
     }
 
     /// 切换左侧激活分区并取消未确认的重置提示。

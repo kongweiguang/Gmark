@@ -15,10 +15,10 @@ use gmark_config::AppPreferences;
 use gmark_plugin_sdk::PaneItemEventSink;
 use gmark_ui::{
     i18n::I18nManager,
-    theme::{ThemeManager, sync_current_gpui_kit_theme},
+    theme::{ThemeManager, resolved_theme_id, sync_current_gpui_kit_theme},
     visual_preferences::VisualPreferencesManager,
 };
-use gpui::{App, BorrowAppContext as _, SharedString, WeakEntity, Window};
+use gpui::{App, BorrowAppContext as _, SharedString, WeakEntity, Window, WindowAppearance};
 
 use crate::state::{DEFAULT_AUTOSAVE_DEBOUNCE, SettingsView};
 
@@ -98,8 +98,8 @@ pub struct SettingsHostHooks {
     pub export_style: Option<WindowHostCallback>,
     /// 在系统文件管理器中打开样式目录动作。
     pub open_styles_dir: Option<FallibleWindowHostCallback>,
-    /// 导入自定义语言包动作。
-    pub import_language: Option<WindowHostCallback>,
+    /// 导入自定义语言包动作（传入当前 `SettingsView` 弱引用以便导入后同步视图状态）。
+    pub import_language: Option<SettingsViewHostCallback>,
     /// 触发手动检查更新动作。
     pub check_updates: Option<WindowHostCallback>,
     /// 在系统文件管理器中打开崩溃日志目录动作。
@@ -139,6 +139,50 @@ impl Default for SettingsHostHooks {
     }
 }
 
+/// 判断偏好快照是否与当前运行态 `ThemeManager` 存在主题、样式或排版差异。
+///
+/// 避免仅修改非主题偏好（如字体族输入、拼写检查、折叠开关等）时无谓触发
+/// `cx.update_global::<ThemeManager>` 及其全部全局观察者。
+#[must_use]
+pub fn theme_manager_needs_update(
+    manager: &ThemeManager,
+    preferences: &AppPreferences,
+    platform_appearance: WindowAppearance,
+) -> bool {
+    let target_font_size = f32::from(preferences.editor_font_size.clamp(12, 24));
+    let target_line_height =
+        f32::from(preferences.editor_line_height_percent.clamp(120, 200)) / 100.0;
+    let target_content_width = f32::from(preferences.editor_content_width.clamp(680, 1600));
+    let current = manager.current();
+    if (current.typography.text_size - target_font_size).abs() > f32::EPSILON
+        || (current.typography.text_line_height - target_line_height).abs() > 1e-4
+        || (current.dimensions.centered_max_width - target_content_width).abs() > f32::EPSILON
+    {
+        return true;
+    }
+    if manager.current_markdown_style_id() != preferences.markdown_style_id.trim() {
+        return true;
+    }
+    match preferences.custom_theme_id.as_deref().map(str::trim) {
+        Some(custom_id) if !custom_id.is_empty() => {
+            let matches_custom = manager.custom_theme_id() == Some(custom_id)
+                || manager.current_theme_id() == custom_id;
+            !(matches_custom && manager.selected_appearance() == preferences.theme_appearance)
+        }
+        _ => {
+            let expected_id = resolved_theme_id(
+                preferences.theme_appearance,
+                preferences.theme_palette,
+                platform_appearance,
+            );
+            manager.custom_theme_id().is_some()
+                || manager.current_theme_id() != expected_id
+                || manager.selected_appearance() != preferences.theme_appearance
+                || manager.selected_palette() != preferences.theme_palette
+        }
+    }
+}
+
 /// 在仅加载 `gmark-ui` 的最小环境中即时应用语言、主题、样式、排版与无障碍偏好。
 pub fn default_apply_preferences(preferences: &AppPreferences, cx: &mut App) {
     if cx.try_global::<I18nManager>().is_some() {
@@ -146,13 +190,18 @@ pub fn default_apply_preferences(preferences: &AppPreferences, cx: &mut App) {
             let _ = manager.set_language_by_id(&preferences.default_language_id);
         });
     }
-    if cx.try_global::<VisualPreferencesManager>().is_some() {
+    let visual_changed = if cx.try_global::<VisualPreferencesManager>().is_some() {
         cx.update_global::<VisualPreferencesManager, _>(|manager, _cx| {
-            let _ = manager.set_preferences(preferences.visual_accessibility);
-        });
-    }
-    if cx.try_global::<ThemeManager>().is_some() {
-        let platform_appearance = cx.window_appearance();
+            manager.set_preferences(preferences.visual_accessibility)
+        })
+    } else {
+        false
+    };
+    let platform_appearance = cx.window_appearance();
+    let theme_needs_update = cx.try_global::<ThemeManager>().is_some_and(|manager| {
+        theme_manager_needs_update(manager, preferences, platform_appearance)
+    });
+    if theme_needs_update {
         cx.update_global::<ThemeManager, _>(|manager, _cx| {
             if let Some(custom_id) = preferences.custom_theme_id.as_deref() {
                 if manager
@@ -179,6 +228,8 @@ pub fn default_apply_preferences(preferences: &AppPreferences, cx: &mut App) {
             );
             manager.set_editor_content_width(preferences.editor_content_width);
         });
+    }
+    if (theme_needs_update || visual_changed) && cx.try_global::<ThemeManager>().is_some() {
         sync_current_gpui_kit_theme(cx);
     }
     cx.refresh_windows();

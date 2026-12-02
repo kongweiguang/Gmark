@@ -40,6 +40,7 @@ impl Render for SettingsView {
         let nav_rail = self.render_nav_rail(&theme, visual_prefs, &i18n, &match_counts, cx);
         let content_pane =
             self.render_content_pane(&theme, visual_prefs, &i18n, &match_counts, cx);
+        let nav_bg = nav_rail_background(theme.as_ref());
 
         div()
             .id("gmark-settings-root")
@@ -60,7 +61,7 @@ impl Render for SettingsView {
                     .flex_shrink_0()
                     .border_r_1()
                     .border_color(solid.border)
-                    .bg(wb.navigation_surface)
+                    .bg(nav_bg)
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -210,6 +211,7 @@ impl SettingsView {
     ) -> AnyElement {
         let wb = &theme.colors.workbench;
         let solid = wb.material(SurfaceKind::Solid, visual_prefs);
+        let search_bg = if wb.editor_surface.l > 0.5 { wb.elevated_surface } else { wb.input_surface };
         div()
             .id("settings-search-box")
             .debug_selector(|| "settings-search-box".to_owned())
@@ -219,7 +221,7 @@ impl SettingsView {
             .rounded(px(6.0))
             .border_1()
             .border_color(solid.border)
-            .bg(wb.input_surface)
+            .bg(search_bg)
             .flex()
             .flex_row()
             .items_center()
@@ -374,7 +376,8 @@ impl SettingsView {
             .max_w(px(SETTINGS_CONTENT_MAX_WIDTH))
             .mx_auto()
             .px(px(28.0))
-            .py(px(22.0))
+            .pt(px(22.0))
+            .pb(px(44.0))
             .flex()
             .flex_col()
             .gap(px(18.0));
@@ -454,6 +457,12 @@ impl SettingsView {
             .child(inner)
             .into_any_element()
     }
+}
+
+/// 浅色模式下左侧导航栏沿用编辑画布底色，使活动「设置」标签底边无缝衔接内容区。
+fn nav_rail_background(theme: &Theme) -> Hsla {
+    let wb = &theme.colors.workbench;
+    if wb.editor_surface.l > 0.5 { wb.editor_surface } else { wb.navigation_surface }
 }
 
 /// 渲染 `11px` 弱化导航分组标题（参考 Kerminal 侧栏分组视觉规范）。

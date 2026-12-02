@@ -285,21 +285,27 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配已注册插件元数据。
+    // 动态匹配已注册插件元数据（同时覆盖本地化中文展示名与原始英文标识）。
     for plugin in plugins {
-        let formats = plugin
+        let (localized_name, localized_desc, localized_formats) =
+            crate::sections::localized_plugin_display(plugin, i18n);
+        let raw_formats = plugin
             .formats
             .iter()
             .map(|fmt| fmt.as_ref())
             .collect::<Vec<_>>()
             .join(" ");
+        let localized_formats_joined = localized_formats.join(" ");
         if matches_query(
             trimmed,
             &[
+                &localized_name,
+                &localized_desc,
+                &localized_formats_joined,
                 plugin.display_name.as_ref(),
                 plugin.id.as_ref(),
                 plugin.description.as_ref(),
-                &formats,
+                &raw_formats,
             ],
         ) {
             *counts.entry(SettingsSection::Plugins).or_insert(0) += 1;

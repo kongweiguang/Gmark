@@ -11,8 +11,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gmark_plugin_settings::{
-    SETTINGS_SINGLETON_KEY, SettingsHostHooks, SettingsPluginMetadata, SettingsView,
-    create_settings_pane_item,
+    SETTINGS_SINGLETON_KEY, SettingsHostHooks, SettingsView, create_settings_pane_item,
 };
 use gmark_ui::theme::{ThemeAppearance, ThemePackAppearance};
 use gmark_workbench::{NoticeLevel, Workbench};
@@ -97,9 +96,11 @@ pub(crate) fn build_settings_host_hooks(
     let themes_dir = AppDirs::from_system().ok().map(|dirs| dirs.themes_dir());
     let plugins = cx
         .try_global::<DesktopComposition>()
-        .map(|comp| SettingsPluginMetadata::from_registry(comp.plugins()))
+        .map(|comp| crate::builtin_plugins::builtin_settings_plugins(comp.plugins()))
         .unwrap_or_else(|| {
-            SettingsPluginMetadata::from_registry(&crate::builtin_plugins::builtin_plugin_registry())
+            crate::builtin_plugins::builtin_settings_plugins(
+                &crate::builtin_plugins::builtin_plugin_registry(),
+            )
         });
 
     let wb_import_theme = weak_wb.clone();
@@ -145,8 +146,8 @@ pub(crate) fn build_settings_host_hooks(
             dirs.ensure_config_parent(&dir.join(".gmark-styles-root"))?;
             open_folder_in_explorer(&dir)
         })),
-        import_language: Some(Arc::new(|_window, cx| {
-            crate::app_menu::prompt_and_import_language_config_public(cx);
+        import_language: Some(Arc::new(|weak_view, _window, cx| {
+            crate::app_menu::prompt_and_import_language_config_public(Some(weak_view), cx);
         })),
         check_updates: Some(Arc::new(|_window, cx| {
             if cx.try_global::<UpdateCoordinator>().is_some() {

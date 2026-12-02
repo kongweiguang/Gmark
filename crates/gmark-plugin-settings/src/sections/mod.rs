@@ -22,6 +22,8 @@ use crate::i18n::SettingsI18n;
 use crate::model::SettingsSection;
 use crate::state::SettingsView;
 
+pub(crate) use plugins::localized_plugin_display;
+
 /// 渲染可选的页头右侧操作按钮组（如外观页的主题包导入/导出/重载、Markdown 页的样式导入/导出）。
 pub(crate) fn render_page_actions(
     view: &SettingsView,

@@ -41,6 +41,7 @@ pub(crate) fn render_page_actions(
                 .debug_selector("settings-import-style")
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Compact)
+                .icon("icon/ui/plus.svg")
                 .label(i18n.text("btn_import_style"))
                 .on_click(move |_, window, cx| import_cb(weak_view.clone(), window, cx)),
         );
@@ -52,6 +53,7 @@ pub(crate) fn render_page_actions(
                 .debug_selector("settings-export-style")
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Compact)
+                .icon("icon/ui/file-output.svg")
                 .label(i18n.text("btn_export_style"))
                 .on_click(move |_, window, cx| export_cb(window, cx)),
         );
@@ -276,7 +278,7 @@ fn render_media_and_insert_rows(
         let weak_av = cx.entity().downgrade();
         rows.push(settings_row(
             "settings-row-media-video-audio",
-            Some("icon/ui/preview.svg"),
+            Some("icon/ui/monitor.svg"),
             i18n.text("label_media_video_audio"),
             Some(i18n.text("desc_media_video_audio").into()),
             segmented_selector(

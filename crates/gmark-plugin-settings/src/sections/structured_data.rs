@@ -155,12 +155,7 @@ pub(crate) fn render(
             Some("icon/ui/preview.svg"),
             note_label,
             Some(note_desc.into()),
-            settings_readonly_badge(
-                Some("icon/ui/live.svg"),
-                i18n.text("badge_structured_modes"),
-                theme,
-                visual_prefs,
-            ),
+            settings_readonly_badge(i18n.text("badge_structured_modes"), theme),
             theme,
         ));
     }
