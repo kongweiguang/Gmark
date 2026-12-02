@@ -439,8 +439,11 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     let sb_ws_wb = weak_wb.clone();
     standard.status_bar_callbacks.on_toggle_workspace_sidebar =
         Some(Rc::new(move |_window, cx| {
+            let restored = sb_ws_wb
+                .update(cx, |wb, cx| wb.restore_compact_workspace_drawer(cx))
+                .unwrap_or(false);
             let _ = sb_ws_sidebar.update(cx, |sidebar, cx| {
-                if !sidebar.is_open() {
+                if restored || !sidebar.is_open() {
                     sidebar.set_open(true, cx);
                     sidebar.set_active_tab(WorkspaceSidebarTab::Files, cx);
                 } else if sidebar.active_tab() != WorkspaceSidebarTab::Files {
@@ -455,8 +458,12 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     let sb_search_sidebar = weak_sidebar.clone();
     let sb_search_wb = weak_wb.clone();
     standard.status_bar_callbacks.on_open_workspace_search = Some(Rc::new(move |window, cx| {
+        let restored = sb_search_wb
+            .update(cx, |wb, cx| wb.restore_compact_workspace_drawer(cx))
+            .unwrap_or(false);
         let _ = sb_search_sidebar.update(cx, |sidebar, cx| {
-            if sidebar.is_open() && sidebar.active_tab() == WorkspaceSidebarTab::Search {
+            if !restored && sidebar.is_open() && sidebar.active_tab() == WorkspaceSidebarTab::Search
+            {
                 sidebar.set_open(false, cx);
             } else {
                 sidebar.set_open(true, cx);
@@ -471,8 +478,13 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     let sb_doc_flag = Arc::clone(&doc_sidebar_open);
     let sb_doc_wb = weak_wb.clone();
     standard.status_bar_callbacks.on_toggle_document_sidebar = Some(Rc::new(move |_window, cx| {
-        let prev = sb_doc_flag.load(Ordering::Acquire);
-        sb_doc_flag.store(!prev, Ordering::Release);
+        let restored = sb_doc_wb
+            .update(cx, |wb, cx| wb.restore_compact_document_drawer(cx))
+            .unwrap_or(false);
+        if !restored {
+            let prev = sb_doc_flag.load(Ordering::Acquire);
+            sb_doc_flag.store(!prev, Ordering::Release);
+        }
         let _ = sb_doc_wb.update(cx, |_, cx| cx.notify());
     }));
 

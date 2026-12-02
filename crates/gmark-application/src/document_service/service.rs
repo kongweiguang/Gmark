@@ -21,7 +21,7 @@ use crate::ports::{
 
 use super::runtime::{
     build_controller, build_host_controller, build_resident_text_host_controller, display_encoding,
-    file_key, map_registry_error, normalize_path, registry_key_path,
+    file_key, map_registry_error, normalize_open_error_message, normalize_path, registry_key_path,
 };
 use super::source::ResidentMarkdownSource;
 use super::types::{
@@ -263,7 +263,8 @@ impl DocumentService {
         let key = file_key(&normalized_path);
         let loader_path = normalized_path.clone();
         let result = self.open_or_insert_controller(key.clone(), || {
-            let mut source = loader(&loader_path, policy).map_err(|error| format!("{error:#}"))?;
+            let mut source = loader(&loader_path, policy)
+                .map_err(|error| normalize_open_error_message(&error))?;
             source.loading_limits = policy.effective_limits();
             // 注册表键折叠 Windows 路径别名，但文件身份必须保留探测器返回的真实 canonical path。
             build_controller(DocumentId::new(), source, false)
@@ -288,8 +289,8 @@ impl DocumentService {
         let loader_path = normalized_path.clone();
         let owner_probe = probe.clone();
         let result = self.open_or_insert_controller(key.clone(), || {
-            let prepared =
-                loader(&loader_path, &owner_probe, policy).map_err(|error| format!("{error:#}"))?;
+            let prepared = loader(&loader_path, &owner_probe, policy)
+                .map_err(|error| normalize_open_error_message(&error))?;
             build_host_controller(DocumentId::new(), owner_probe, policy, prepared)
         });
         self.finish_host_open(key, probe, result)
@@ -320,8 +321,8 @@ impl DocumentService {
         let owner_probe = probe.clone();
         let limits = policy.effective_limits();
         let result = self.open_or_insert_controller(key.clone(), || {
-            let opened =
-                loader(&loader_path, &owner_probe, limits).map_err(|error| format!("{error:#}"))?;
+            let opened = loader(&loader_path, &owner_probe, limits)
+                .map_err(|error| normalize_open_error_message(&error))?;
             build_resident_text_host_controller(DocumentId::new(), owner_probe, opened)
         });
         self.finish_host_open(key, probe, result)

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gmark_document_core::LoadingPolicy;
 use gmark_paged_document::OpenProbe;
 
-use super::runtime::{file_key, normalize_path};
+use super::runtime::{file_key, normalize_open_error_message, normalize_path};
 use super::service::{DocumentService, OPEN_WAIT_DEADLINE};
 use super::types::DocumentServiceError;
 use super::watcher::{ProbeKey, ProbeSlot, ProbeSlotState};
@@ -79,8 +79,9 @@ impl DocumentService {
         };
 
         if inserted {
-            let result = loader(&loader_path, policy)
-                .map_err(|error| DocumentServiceError::OpenFailed(format!("{error:#}")));
+            let result = loader(&loader_path, policy).map_err(|error| {
+                DocumentServiceError::OpenFailed(normalize_open_error_message(&error))
+            });
             let mut state = match slot.state.lock() {
                 Ok(state) => state,
                 Err(poisoned) => poisoned.into_inner(),
@@ -97,7 +98,12 @@ impl DocumentService {
                     Ok(probe)
                 }
                 Err(error) => {
-                    let message = error.to_string();
+                    // 原因：`result` 已经包装为 `DocumentServiceError::OpenFailed`，此处直接复用内层原因，
+                    // 不再调用 `error.to_string()` 后二次套壳导致双层 `"document open failed:"`。
+                    let message = match error {
+                        DocumentServiceError::OpenFailed(inner) => inner,
+                        other => other.to_string(),
+                    };
                     *state = ProbeSlotState::Failed(message.clone());
                     slot.ready.notify_all();
                     drop(state);

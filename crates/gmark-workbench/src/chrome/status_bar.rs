@@ -121,6 +121,32 @@ pub struct StatusBarCallbacks {
     pub document_sidebar_open: bool,
 }
 
+/// 状态栏左右侧栏开关在当前帧的有效激活高亮态。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusBarSidebarActiveState {
+    pub workspace_sidebar: bool,
+    pub workspace_search: bool,
+    pub document_sidebar: bool,
+}
+
+/// 按当前帧响应布局的有效可见态（若已计算）与宿主停靠状态合成状态栏按钮高亮态。
+///
+/// 在 `<900px` 窄窗按 `Escape` 收起临时抽屉后，持久化停靠偏好仍保持 `true`，
+/// 此处以 `effective_*` 掩码取消按钮蓝色激活高亮，避免视觉状态与真实可见性脱节。
+#[must_use]
+pub fn resolve_status_bar_sidebar_active(
+    snapshot: &ChromeSnapshot,
+    callbacks: &StatusBarCallbacks,
+) -> StatusBarSidebarActiveState {
+    let ws_visible = snapshot.effective_workspace_sidebar_open.unwrap_or(true);
+    let doc_visible = snapshot.effective_document_sidebar_open.unwrap_or(true);
+    StatusBarSidebarActiveState {
+        workspace_sidebar: ws_visible && callbacks.workspace_sidebar_open,
+        workspace_search: ws_visible && callbacks.workspace_search_active,
+        document_sidebar: doc_visible && callbacks.document_sidebar_open,
+    }
+}
+
 /// 从 `ChromeSnapshot` 派生状态栏当前展示的摘要模型，供无头测试断言表现层闭环。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusBarDisplaySummary {
@@ -209,7 +235,8 @@ pub fn summarize_status_bar_localized(
     StatusBarDisplaySummary {
         mode_label,
         mode_tooltip,
-        mode_picker_enabled: snapshot.capabilities.supports_view_modes,
+        mode_picker_enabled: snapshot.capabilities.supports_view_modes
+            && !snapshot.available_modes.is_empty(),
         encoding_label: contrib.encoding_label.clone(),
         line_ending_label: contrib.line_ending_label.clone(),
         line_ending_picker_enabled: snapshot.capabilities.editable && !read_only,

@@ -271,6 +271,8 @@ impl super::Workbench {
             pane_count: self.pane_tree.pane_count(),
             notice: self.last_notice.clone(),
             mode_picker_open,
+            effective_workspace_sidebar_open: None,
+            effective_document_sidebar_open: None,
         }
     }
 

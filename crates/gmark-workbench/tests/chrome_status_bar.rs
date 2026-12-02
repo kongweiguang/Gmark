@@ -416,3 +416,99 @@ fn status_bar_pickers_route_through_overlay_stack_and_respect_capabilities(
         );
     });
 }
+
+#[gpui::test]
+fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let slot = StandardChromeSlot::for_workbench(cx.entity().downgrade());
+        wb.set_chrome_slot(Box::new(slot), cx);
+        wb
+    });
+
+    // 1. OpenFailure 标签页（带 mode_label="打开失败" 但 supports_view_modes=false）不得渲染模式图标按钮。
+    visual_cx.update(|_window, cx| {
+        let fail_item = StatusOverridePaneItem {
+            inner: MockPaneItem::create(
+                FormatId::OPEN_FAILURE,
+                DocumentCapabilities::read_only_media(),
+                MockDocData::new("gmark-docs", "", None, false),
+                "打开失败",
+                None,
+                cx,
+            ),
+            contribution: StatusBarContribution {
+                mode_label: Some("打开失败".into()),
+                read_only: true,
+                custom_segments: vec![StatusBarSegment {
+                    id: "open-failure-kind".into(),
+                    label: "打开失败".into(),
+                    tooltip: Some("cannot open directory as a document file".into()),
+                }],
+                ..StatusBarContribution::default()
+            },
+        };
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(AnyPaneItem::new(fail_item), cx)
+                .expect("open failure item");
+        });
+    });
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual_cx.debug_bounds("wb-status-mode-switch").is_none(),
+        "OpenFailure tab must not render misleading pencil mode button"
+    );
+    assert!(visual_cx.debug_bounds("wb-status-segment-open-failure-kind").is_some());
+
+    // 2. Settings 标签页（带 mode_label="设置" 但 supports_view_modes=false）同样不得渲染模式图标按钮。
+    visual_cx.update(|_window, cx| {
+        let settings_item = StatusOverridePaneItem {
+            inner: MockPaneItem::create(
+                FormatId::SETTINGS,
+                DocumentCapabilities::default(),
+                MockDocData::new("设置", "", None, false),
+                "设置",
+                None,
+                cx,
+            ),
+            contribution: StatusBarContribution {
+                mode_label: Some("设置".into()),
+                read_only: false,
+                ..StatusBarContribution::default()
+            },
+        };
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(AnyPaneItem::new(settings_item), cx)
+                .expect("open settings item");
+        });
+    });
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual_cx.debug_bounds("wb-status-mode-switch").is_none(),
+        "Settings tab must not render misleading pencil mode button"
+    );
+
+    // 3. 切回真正支持多模式切换的 Markdown 标签页：模式按钮必须正常渲染。
+    visual_cx.update(|_window, cx| {
+        let md_item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            MockDocData::new("README.md", "# Hello", None, false),
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(md_item.into_any(), cx)
+                .expect("open markdown item");
+        });
+    });
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual_cx.debug_bounds("wb-status-mode-switch").is_some(),
+        "multi-mode Markdown tab must render mode switch button"
+    );
+}

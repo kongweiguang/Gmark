@@ -205,8 +205,13 @@ pub fn process_external_change(
         // 保存仍在进行时延迟分类，避免把自身原子重命名误判为外部冲突。
         return Ok(true);
     }
-    let source = gmark_paged_document::FileSource::open(path).map_err(|error| error.to_string())?;
-    let identity = FileIdentity::from(&source.identity().map_err(|error| error.to_string())?);
+    let source = gmark_paged_document::FileSource::open(path)
+        .map_err(|error| super::runtime::format_error_chain(&error))?;
+    let identity = FileIdentity::from(
+        &source
+            .identity()
+            .map_err(|error| super::runtime::format_error_chain(&error))?,
+    );
 
     if identity == snapshot.identity {
         return Ok(false);
@@ -218,7 +223,8 @@ pub fn process_external_change(
     ) && !snapshot.dirty
         && matches!(snapshot.profile.encoding, TextEncoding::Utf8 { .. })
     {
-        let index = LineIndex::build(&source).map_err(|error| error.to_string())?;
+        let index = LineIndex::build(&source)
+            .map_err(|error| super::runtime::format_error_chain(&error))?;
         return handle
             .accept_external_append(
                 snapshot.revision,
@@ -242,12 +248,12 @@ pub fn process_external_change(
     };
     let probe = prober
         .probe_with_policy(path, policy)
-        .map_err(|error| error.to_string())?;
-    let prepared_source =
-        gmark_paged_document::FileSource::open(path).map_err(|error| error.to_string())?;
+        .map_err(|error| format!("{error:#}"))?;
+    let prepared_source = gmark_paged_document::FileSource::open(path)
+        .map_err(|error| super::runtime::format_error_chain(&error))?;
     let prepared =
         gmark_paged_document::prepare_utf8_source(prepared_source, probe.encoding.clone())
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| super::runtime::format_error_chain(&error))?;
     let session = build_host_session(probe, prepared).map_err(|error| error.to_string())?;
     handle
         .reload_prepared_document(snapshot.revision, snapshot.identity, session)

@@ -118,6 +118,14 @@ impl OpenRouter {
                 message: "document path is empty".to_owned(),
             };
         }
+        // 底层防御：目录路径绝不进入文件探测或 `File::open`，避免 Windows 返回晦涩的 `os error 5`。
+        if path.is_dir() {
+            return OpenRouteOutcome::Failed {
+                path: path.to_path_buf(),
+                format_id: FormatId::OPEN_FAILURE,
+                message: "cannot open directory as a document file".to_owned(),
+            };
+        }
 
         let descriptor = match self.resolve_descriptor(path) {
             DescriptorResolution::Matched(descriptor) => descriptor,

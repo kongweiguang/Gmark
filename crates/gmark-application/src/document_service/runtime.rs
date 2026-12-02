@@ -66,16 +66,19 @@ pub(super) fn build_host_session(
     let plan = host_plan(&profile, &probe);
     let file_identity = FileIdentity::from(&source_identity);
     let store = if probe.strategy == OpenStrategy::Paged {
-        let index = LineIndex::build(prepared.source()).map_err(|error| error.to_string())?;
-        let document =
-            PagedDocument::from_prepared(prepared, index).map_err(|error| error.to_string())?;
+        let index = LineIndex::build(prepared.source()).map_err(|error| format_error_chain(&error))?;
+        let document = PagedDocument::from_prepared(prepared, index)
+            .map_err(|error| format_error_chain(&error))?;
         DocumentStore::Paged(Box::new(document))
     } else {
         let source = prepared.source();
-        let len = source.identity().map_err(|error| error.to_string())?.len;
+        let len = source
+            .identity()
+            .map_err(|error| format_error_chain(&error))?
+            .len;
         let bytes = source
             .read_range(0, len)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format_error_chain(&error))?;
         let text =
             std::str::from_utf8(&bytes).map_err(|_| "prepared source is not UTF-8".to_owned())?;
         DocumentStore::Resident(Box::new(ResidentDocument::new(
@@ -96,7 +99,7 @@ pub(super) fn prepared_original_identity(
     prepared
         .source()
         .identity()
-        .map_err(|error| error.to_string())
+        .map_err(|error| format_error_chain(&error))
 }
 
 pub(super) fn host_plan(profile: &DocumentProfile, probe: &OpenProbe) -> OpenPlan {
@@ -217,9 +220,36 @@ pub(super) fn registry_key_path(key: &DocumentRegistryKey) -> PathBuf {
     }
 }
 
+/// 剥离重复的 `"document open failed: "` 前缀，确保任何打开失败只保留单层语义包装。
+pub(super) fn normalize_open_error_message(error: &impl std::fmt::Display) -> String {
+    let formatted = format!("{error:#}");
+    let mut trimmed = formatted.as_str();
+    while let Some(stripped) = trimmed.strip_prefix("document open failed: ") {
+        trimmed = stripped;
+    }
+    trimmed.to_owned()
+}
+
+/// 沿 `std::error::Error::source` 链拼接清晰的单次因果文本，供不经 `anyhow` 的领域错误转文案使用。
+pub(super) fn format_error_chain(error: &dyn std::error::Error) -> String {
+    let mut out = error.to_string();
+    let mut current = error.source();
+    while let Some(cause) = current {
+        let segment = cause.to_string();
+        if !segment.is_empty() && !out.ends_with(&segment) {
+            out.push_str(": ");
+            out.push_str(&segment);
+        }
+        current = cause.source();
+    }
+    out
+}
+
 pub(super) fn map_registry_error(error: ControllerError) -> DocumentServiceError {
     match error {
-        ControllerError::OpenFailed(message) => DocumentServiceError::OpenFailed(message),
+        ControllerError::OpenFailed(message) => {
+            DocumentServiceError::OpenFailed(normalize_open_error_message(&message))
+        }
         ControllerError::SharedDocumentStillLeased => {
             DocumentServiceError::SharedDocumentStillLeased
         }

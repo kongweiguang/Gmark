@@ -447,3 +447,51 @@ fn binary_read_only_missing_file_returns_failed_without_probe() -> TestResult {
     assert_eq!(readable_calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+#[test]
+fn directory_path_returns_clear_failure_without_probing_or_double_wrapping() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (router, probe_calls, read_calls, readable_calls) =
+        build_router(FormatRegistry::builtin_default(), None);
+
+    let outcome = router.prepare_open(dir.path(), LoadingPolicy::default());
+    let OpenRouteOutcome::Failed {
+        path,
+        format_id,
+        message,
+    } = outcome
+    else {
+        return Err("expected OpenRouteOutcome::Failed for directory path".into());
+    };
+    assert_eq!(path, dir.path());
+    assert_eq!(format_id, FormatId::OPEN_FAILURE);
+    assert_eq!(message, "cannot open directory as a document file");
+    assert!(!message.contains("document open failed: document open failed:"));
+    assert_eq!(probe_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(read_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(readable_calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn missing_text_file_failure_never_duplicates_prefix_or_os_error() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let missing = dir.path().join("does-not-exist.md");
+    let (router, _, _, _) = build_router(FormatRegistry::builtin_default(), None);
+
+    let OpenRouteOutcome::Failed { message, .. } =
+        router.prepare_open(&missing, LoadingPolicy::default())
+    else {
+        return Err("expected OpenRouteOutcome::Failed for missing markdown file".into());
+    };
+    assert_eq!(
+        message.matches("document open failed:").count(),
+        1,
+        "unexpected duplicate document open failed prefix: {message}"
+    );
+    assert!(
+        message.matches("os error").count() <= 1,
+        "unexpected duplicate os error in failure message: {message}"
+    );
+    Ok(())
+}

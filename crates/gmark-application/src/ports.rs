@@ -131,6 +131,19 @@ pub trait SpellcheckPort: Send + Sync {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BoundedFileProbePort;
 
+/// 对已自带路径与 `#[source]` 的底层 IO 错误不再额外叠加同路径外层上下文，避免报错双层重复。
+fn wrap_paged_port_error(
+    action: &str,
+    path: &Path,
+    error: gmark_paged_document::PagedDocumentError,
+) -> anyhow::Error {
+    match error {
+        gmark_paged_document::PagedDocumentError::Io { .. }
+        | gmark_paged_document::PagedDocumentError::Persist { .. } => anyhow::Error::new(error),
+        other => anyhow::Error::new(other).context(format!("failed to {action} '{}'", path.display())),
+    }
+}
+
 impl DocumentProbePort for BoundedFileProbePort {
     /// 对本地文件执行 64 KiB 有界采样探测并应用加载策略。
     fn probe_with_policy(&self, path: &Path, policy: LoadingPolicy) -> Result<OpenProbe> {
@@ -142,7 +155,7 @@ impl DocumentProbePort for BoundedFileProbePort {
                 ..ProbeOptions::default()
             },
         )
-        .with_context(|| format!("failed to inspect '{}'", path.display()))?;
+        .map_err(|error| wrap_paged_port_error("inspect", path, error))?;
         let profile = probe.profile();
         let plan = OpenPolicyResolver.resolve(policy, &profile);
         probe.force_safe_source = policy.force_safe_source;
@@ -162,7 +175,7 @@ impl PagedSourcePort for StdPagedSourcePort {
     /// 打开本地 `FileSource` 并构造 `PreparedUtf8Source`。
     fn prepare_paged_source(&self, path: &Path, probe: &OpenProbe) -> Result<PreparedUtf8Source> {
         let source = FileSource::open(path)
-            .with_context(|| format!("failed to open '{}'", path.display()))?;
+            .map_err(|error| wrap_paged_port_error("open", path, error))?;
         prepare_utf8_source(source, probe.encoding.clone())
             .with_context(|| format!("failed to prepare paged source for '{}'", path.display()))
     }

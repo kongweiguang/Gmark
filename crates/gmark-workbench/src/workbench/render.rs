@@ -40,7 +40,11 @@ impl Render for Workbench {
         let divider_color = wb.material(SurfaceKind::Solid, visual_prefs).border;
 
         let layout = self.sync_and_resolve_layout(window);
-        let chrome_snapshot = self.chrome_snapshot(cx);
+        let mut chrome_snapshot = self.chrome_snapshot(cx);
+        chrome_snapshot.effective_workspace_sidebar_open =
+            Some(layout.workspace_sidebar != super::SidebarPresentation::Hidden);
+        chrome_snapshot.effective_document_sidebar_open =
+            Some(layout.document_sidebar != super::SidebarPresentation::Hidden);
         let workspace_snapshot = self.workspace_slot_snapshot(cx);
         let titlebar = self
             .chrome_slot

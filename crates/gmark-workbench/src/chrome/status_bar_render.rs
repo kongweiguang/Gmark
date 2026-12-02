@@ -10,7 +10,8 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::chrome::ChromeSnapshot;
 use crate::chrome::status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
-    StatusBarSurfaceStyle, status_bar_surface_style, summarize_status_bar_localized,
+    StatusBarSurfaceStyle, resolve_status_bar_sidebar_active, status_bar_surface_style,
+    summarize_status_bar_localized,
 };
 use crate::chrome::status_bar_overflow::partition_status_bar_overflow;
 use crate::contracts::NoticeLevel;
@@ -44,6 +45,7 @@ pub fn render_status_bar(
     let style = status_bar_surface_style(&theme, visual_prefs);
     let d = &theme.dimensions;
     let summary = summarize_status_bar_localized(snapshot, &strings);
+    let sidebar_active = resolve_status_bar_sidebar_active(snapshot, callbacks);
 
     let mut left_items: Vec<AnyElement> = Vec::new();
     if config.show_sidebar_toggle {
@@ -51,7 +53,7 @@ pub fn render_status_bar(
             "wb-status-sidebar-toggle",
             SIDEBAR_ICON,
             SharedString::from(strings.menu_toggle_workspace.clone()),
-            callbacks.workspace_sidebar_open,
+            sidebar_active.workspace_sidebar,
             callbacks.on_toggle_workspace_sidebar.clone(),
             d.status_bar_height,
             style,
@@ -61,7 +63,7 @@ pub fn render_status_bar(
                 "wb-status-workspace-search",
                 SEARCH_ICON,
                 SharedString::from(strings.workspace_tab_search.clone()),
-                callbacks.workspace_search_active,
+                sidebar_active.workspace_search,
                 Some(on_search),
                 d.status_bar_height,
                 style,
@@ -257,7 +259,10 @@ pub fn render_status_bar(
         ));
     }
 
+    // 仅真正支持多模式切换的文档渲染右下角模式按钮；OpenFailure/Settings 等非多模式标签页不再误显铅笔图标。
     if config.show_mode_switch
+        && summary.mode_picker_enabled
+        && !snapshot.available_modes.is_empty()
         && let Some(mode_label) = summary.mode_label
     {
         let raw_mode = snapshot
@@ -269,7 +274,6 @@ pub fn render_status_bar(
         right_items.push(render_mode_icon_button(
             mode_icon,
             summary.mode_tooltip,
-            summary.mode_picker_enabled,
             callbacks.on_open_mode_picker.clone(),
             d.status_bar_height,
             style,
@@ -281,7 +285,7 @@ pub fn render_status_bar(
             "wb-status-document-sidebar-toggle",
             DOCUMENT_SIDEBAR_ICON,
             SharedString::from(strings.menu_toggle_document_sidebar.clone()),
-            callbacks.document_sidebar_open,
+            sidebar_active.document_sidebar,
             callbacks.on_toggle_document_sidebar.clone(),
             d.status_bar_height,
             style,
@@ -340,19 +344,15 @@ pub(crate) fn icon_for_mode_label(label: &str) -> &'static str {
     }
 }
 
-/// 渲染右下角原版极简 15px 图标正方形模式切换按钮（绝不在状态栏平铺模式文字）。
-///
-/// 单一模式文档（如光栅图片或大文件分页只读）呈静态单图标，不伪装成可展开下拉按钮；
-/// 当模式选择浮层处于打开态时，`tooltip_label` 为 `None`，不再挂载 hover tooltip 避免叠在浮层底边。
+/// 渲染右下角极简 15px 图标正方形模式切换按钮；弹层打开时 `tooltip_label` 为 `None`。
 fn render_mode_icon_button(
     icon_path: &'static str,
     tooltip_label: Option<SharedString>,
-    interactive: bool,
     on_click: Option<StatusBarActionCallback>,
     height: f32,
     style: StatusBarSurfaceStyle,
 ) -> AnyElement {
-    let base = div()
+    div()
         .id("wb-status-mode-switch")
         .debug_selector(|| "wb-status-mode-switch".to_owned())
         .size(px(height))
@@ -361,20 +361,15 @@ fn render_mode_icon_button(
         .items_center()
         .justify_center()
         .rounded(px(4.0))
+        .cursor_pointer()
+        .hover(move |this| this.bg(style.hover_bg))
         .when_some(tooltip_label, |this, label| {
             this.tooltip(move |_window, cx| ui_tooltip(label.clone(), cx))
         })
-        .child(svg().path(icon_path).size(px(15.0)).text_color(style.icon));
-
-    if !interactive {
-        return base.into_any_element();
-    }
-
-    base.cursor_pointer()
-        .hover(move |this| this.bg(style.hover_bg))
         .when_some(on_click, |this, handler| {
             this.on_click(move |_, window, cx| handler(window, cx))
         })
+        .child(svg().path(icon_path).size(px(15.0)).text_color(style.icon))
         .into_any_element()
 }
 

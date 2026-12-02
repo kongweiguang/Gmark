@@ -190,11 +190,32 @@ async fn compact_viewport_renders_overlay_drawers_and_preserves_persisted_dock_s
         "overlay drawers must not shrink main pane width: {compact_panes:?}"
     );
 
-    // 3. 按 Escape 收起抽屉：遮罩消失，但持久化会话仍保留双侧栏展开偏好
+    // 3. 按 Escape 收起抽屉：遮罩消失，状态栏侧栏按钮同步取消高亮，但持久化会话仍保留双侧栏展开偏好
     handle
         .update(&mut visual, |wb, window, cx| {
+            let before_escape = wb.chrome_snapshot_for_window(window, cx);
+            assert_eq!(before_escape.effective_workspace_sidebar_open, Some(true));
+            assert_eq!(before_escape.effective_document_sidebar_open, Some(true));
+
             let outcome = wb.dismiss_escape(window, cx);
             assert_eq!(outcome, OverlayDismissOutcome::DismissedTransient);
+
+            let after_escape = wb.chrome_snapshot_for_window(window, cx);
+            assert_eq!(after_escape.effective_workspace_sidebar_open, Some(false));
+            assert_eq!(after_escape.effective_document_sidebar_open, Some(false));
+            let active = gmark_workbench::chrome::resolve_status_bar_sidebar_active(
+                &after_escape,
+                &gmark_workbench::chrome::StatusBarCallbacks {
+                    workspace_sidebar_open: true,
+                    workspace_search_active: true,
+                    document_sidebar_open: true,
+                    ..Default::default()
+                },
+            );
+            assert!(!active.workspace_sidebar);
+            assert!(!active.workspace_search);
+            assert!(!active.document_sidebar);
+
             let session = wb.serialize_session(cx);
             assert_eq!(session.workspace_docked_open, Some(true));
             assert_eq!(session.document_sidebar_docked_open, Some(true));
@@ -204,13 +225,20 @@ async fn compact_viewport_renders_overlay_drawers_and_preserves_persisted_dock_s
     visual.run_until_parked();
     assert!(visual.debug_bounds("wb-compact-drawer-scrim").is_none());
 
-    // 4. 重新拉宽回 1080px：自动恢复双侧栏停靠态
+    // 4. 重新拉宽回 1080px：自动恢复双侧栏停靠态与状态栏高亮
     visual.simulate_resize(size(px(1080.0), px(700.0)));
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
     assert!(visual.debug_bounds("wb-compact-drawer-scrim").is_none());
     assert!(visual.debug_bounds("stub-workspace-sidebar").is_some());
     assert!(visual.debug_bounds("stub-document-sidebar").is_some());
+    handle
+        .update(&mut visual, |wb, window, cx| {
+            let restored = wb.chrome_snapshot_for_window(window, cx);
+            assert_eq!(restored.effective_workspace_sidebar_open, Some(true));
+            assert_eq!(restored.effective_document_sidebar_open, Some(true));
+        })
+        .expect("check restored sidebar active highlight");
 }
 
 /// 模拟内部消费冒泡（调用 `cx.stop_propagation()`）的 `SourceLine`/`TextInput` 子视图。

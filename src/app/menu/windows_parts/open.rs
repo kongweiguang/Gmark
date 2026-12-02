@@ -4,9 +4,6 @@
 
 use super::*;
 
-#[path = "open_parts.rs"]
-mod open_parts;
-
 use futures::future::{Either, select};
 use gmark_document_core::{DocumentFormat, FormatId, LoadingPolicy, TextEncoding};
 use gmark_document_runtime::{
@@ -24,7 +21,7 @@ use gmark_plugin_source::{
 use gmark_workbench::{DocumentOpenRequest, NoticeLevel, PaneItemId};
 
 use crate::composition::DesktopComposition;
-use open_parts::{
+use super::open_parts::{
     FILE_OPEN_DEADLINE, OpenCancellation, install_prepared_file_open, prepare_file_open,
 };
 
@@ -299,16 +296,16 @@ pub(crate) fn prepare_paged_recovery(
     let path = base.path;
     let probe =
         gmark_paged_document::probe_file(&path, ProbeOptions::default()).map_err(|error| {
-            anyhow::anyhow!(
-                "failed to probe recovered large file '{}': {error}",
+            anyhow::Error::new(error).context(format!(
+                "failed to probe recovered large file '{}'",
                 path.display()
-            )
+            ))
         })?;
     let source = gmark_paged_document::FileSource::open(&path).map_err(|error| {
-        anyhow::anyhow!(
-            "failed to open recovered large file '{}': {error}",
+        anyhow::Error::new(error).context(format!(
+            "failed to open recovered large file '{}'",
             path.display()
-        )
+        ))
     })?;
     Ok(PreparedPagedRecovery {
         path,
@@ -401,12 +398,21 @@ pub(crate) fn open_prepared_paged_recovery_window(
 }
 
 /// 普通文件打开入口：后台经唯一 `OpenRouter` 探测并颁发共享租约，在 UI 线程挂载至 `Workbench`。
+///
+/// 防御性分流：若任意入口（CLI、单实例转发、拖放到 exe 或异常最近列表项）传入目录路径，
+/// 自动转交 `open_folder_in_new_window` 作为工作区打开，绝不当作普通文件报错。
 pub(crate) fn open_file_in_new_window(cx: &mut App, path: &Path) -> anyhow::Result<()> {
+    if path.is_dir() {
+        return super::open_folder_in_new_window(cx, path);
+    }
     open_file_in_new_window_with_policy(cx, path, None)
 }
 
 /// 安全源码模式打开入口：复用同一 `OpenRouter` 流水线，仅强制 `force_safe_source = true`。
 pub(crate) fn open_file_in_safe_source_window(cx: &mut App, path: &Path) -> anyhow::Result<()> {
+    if path.is_dir() {
+        return super::open_folder_in_new_window(cx, path);
+    }
     open_file_in_new_window_with_policy(
         cx,
         path,

@@ -56,9 +56,10 @@ pub use quick_open::{
 pub use slot::StandardChromeSlot;
 pub use status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
-    StatusBarDisplaySummary, StatusBarOverflowCallback, StatusBarSurfaceStyle,
-    build_line_ending_picker_overlay_localized, build_view_mode_picker_overlay_localized,
-    open_line_ending_picker, open_view_mode_picker, render_status_bar, status_bar_surface_style,
+    StatusBarDisplaySummary, StatusBarOverflowCallback, StatusBarSidebarActiveState,
+    StatusBarSurfaceStyle, build_line_ending_picker_overlay_localized,
+    build_view_mode_picker_overlay_localized, open_line_ending_picker, open_view_mode_picker,
+    render_status_bar, resolve_status_bar_sidebar_active, status_bar_surface_style,
     summarize_status_bar_localized,
 };
 pub use status_bar_overflow::{
@@ -101,6 +102,10 @@ pub struct ChromeSnapshot {
     /// 右下角视图模式选择器（`StatusPicker("view_mode")`）当前是否处于展开态；
     /// 打开时状态栏模式按钮禁止挂载 hover tooltip，避免与浮层底边重叠。
     pub mode_picker_open: bool,
+    /// 当前帧左侧工作区侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
+    pub effective_workspace_sidebar_open: Option<bool>,
+    /// 当前帧右侧文档大纲侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
+    pub effective_document_sidebar_open: Option<bool>,
 }
 
 /// 窗口级 Chrome 插槽，向 `Workbench` 注入标题栏、底部状态栏与右侧文档大纲侧栏。

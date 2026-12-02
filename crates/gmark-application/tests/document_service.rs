@@ -360,3 +360,37 @@ fn process_external_change_broadcasts_conflict_for_dirty_document() -> TestResul
     );
     Ok(())
 }
+
+#[test]
+fn probe_file_failure_does_not_double_wrap_open_failed_prefix() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let missing = root.path().join("missing.md");
+    let service = DocumentService::new();
+
+    let direct_err = service
+        .probe_file_with_port(&missing, LoadingPolicy::default())
+        .expect_err("missing file must fail probe");
+    let direct_msg = direct_err.to_string();
+    assert_eq!(
+        direct_msg.matches("document open failed:").count(),
+        1,
+        "probe_file_with_port must not repeat open-failed prefix: {direct_msg}"
+    );
+    assert!(
+        direct_msg.matches("os error").count() <= 1,
+        "probe_file_with_port must not repeat os error: {direct_msg}"
+    );
+
+    let prewrapped_err = service
+        .probe_file(&missing, LoadingPolicy::default(), |_, _| {
+            Err::<gmark_paged_document::OpenProbe, _>(DocumentServiceError::OpenFailed(
+                "custom probe failure".to_owned(),
+            ))
+        })
+        .expect_err("prewrapped error must fail probe");
+    assert_eq!(
+        prewrapped_err.to_string(),
+        "document open failed: custom probe failure"
+    );
+    Ok(())
+}

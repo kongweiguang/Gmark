@@ -239,6 +239,20 @@ pub fn open_document_with_policy(path: &Path, loading: LoadingPolicy) -> Result<
     }
 }
 
+/// 将 `PagedDocumentError` 转为带路径上下文的 `anyhow::Error`，但对已自带路径与底层 `#[source]`
+/// 的 `Io`/`Persist` 错误不再重复套壳，避免界面报错出现双重路径或重复 `os error`。
+fn wrap_paged_io_error(
+    action: &str,
+    path: &Path,
+    error: gmark_paged_document::PagedDocumentError,
+) -> anyhow::Error {
+    match error {
+        gmark_paged_document::PagedDocumentError::Io { .. }
+        | gmark_paged_document::PagedDocumentError::Persist { .. } => anyhow::Error::new(error),
+        other => anyhow::Error::new(other).context(format!("failed to {action} '{}'", path.display())),
+    }
+}
+
 /// Probes a text document and returns the resolved [`OpenProbe`], [`DocumentProfile`],
 /// and [`OpenPlan`] so callers can emit diagnostics without duplicating probe logic.
 pub fn probe_document_plan(
@@ -253,7 +267,7 @@ pub fn probe_document_plan(
             ..ProbeOptions::default()
         },
     )
-    .with_context(|| format!("failed to inspect '{}'", path.display()))?;
+    .map_err(|error| wrap_paged_io_error("inspect", path, error))?;
     let profile = probe.profile();
     let plan = OpenPolicyResolver.resolve(loading, &profile);
     probe.force_safe_source = loading.force_safe_source;
@@ -275,7 +289,7 @@ pub fn probe_document_with_policy(path: &Path, loading: LoadingPolicy) -> Result
 /// Reads a resident Markdown file after confirming it stays within default resident limits.
 pub fn read_markdown_file(path: &Path) -> Result<OpenedMarkdown> {
     let probe = gmark_paged_document::probe_file(path, ProbeOptions::default())
-        .with_context(|| format!("failed to inspect '{}'", path.display()))?;
+        .map_err(|error| wrap_paged_io_error("inspect", path, error))?;
     if probe.strategy == OpenStrategy::Paged {
         bail!(
             "'{}' is {:.1} MiB and must be opened in Paged Source mode",
@@ -294,13 +308,13 @@ pub fn read_resident_text_from_probe(
     loading_limits: LoadingLimits,
 ) -> Result<OpenedMarkdown> {
     let source = gmark_paged_document::FileSource::open(path)
-        .with_context(|| format!("failed to reopen '{}'", path.display()))?;
+        .map_err(|error| wrap_paged_io_error("reopen", path, error))?;
     if source.identity()? != probe.identity {
         bail!("'{}' changed after it was inspected", path.display());
     }
     let bytes = source
         .read_range(0, probe.len)
-        .with_context(|| format!("failed to read '{}'", path.display()))?;
+        .map_err(|error| wrap_paged_io_error("read", path, error))?;
     if source.identity()? != probe.identity {
         bail!("'{}' changed while it was being read", path.display());
     }

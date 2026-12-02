@@ -46,7 +46,7 @@ fn absolute_input_path(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(target_os = "windows")]
-// 原因：单实例转发必须复用当前窗口打开入口，才能保持第二次启动与首次启动一致的编辑语义。
+// 原因：单实例转发复用统一路径路由入口，确保目录与目录+文件组合与首次 CLI 启动语义一致。
 fn handle_instance_message(cx: &mut App, message: single_instance::InstanceMessage) {
     if message.paths.is_empty() {
         let window = cx.active_window().or_else(|| cx.windows().last().copied());
@@ -57,14 +57,7 @@ fn handle_instance_message(cx: &mut App, message: single_instance::InstanceMessa
         }
         return;
     }
-    for path in message.paths {
-        if let Err(error) = app_menu::open_file_in_new_window(cx, &path) {
-            eprintln!(
-                "failed to open forwarded file '{}': {error}",
-                path.display()
-            );
-        }
-    }
+    let _ = app_menu::open_input_paths_in_windows(cx, &message.paths);
 }
 
 struct PreparedStartupState {
@@ -480,16 +473,7 @@ pub(crate) fn run_app() {
             return;
         }
 
-        let mut opened_input = false;
-        for path in &input_paths {
-            match app_menu::open_file_in_new_window(cx, path) {
-                Ok(()) => opened_input = true,
-                Err(err) => eprintln!(
-                    "failed to read '{}': {err}; file was not opened.",
-                    path.display()
-                ),
-            }
-        }
+        let opened_input = app_menu::open_input_paths_in_windows(cx, &input_paths);
         if !opened_input && let Err(error) = open_editor_window(cx, String::new(), None) {
             eprintln!("failed to open workbench window: {error}");
         }

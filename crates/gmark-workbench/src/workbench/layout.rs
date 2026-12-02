@@ -111,6 +111,22 @@ impl super::Workbench {
         )
     }
 
+    /// 结合当前窗口视口布局生成包含真实侧栏有效可见态的 `ChromeSnapshot`。
+    #[must_use]
+    pub fn chrome_snapshot_for_window(
+        &self,
+        window: &gpui::Window,
+        cx: &gpui::App,
+    ) -> crate::chrome::ChromeSnapshot {
+        let layout = self.responsive_layout(window);
+        let mut snapshot = self.chrome_snapshot(cx);
+        snapshot.effective_workspace_sidebar_open =
+            Some(layout.workspace_sidebar != SidebarPresentation::Hidden);
+        snapshot.effective_document_sidebar_open =
+            Some(layout.document_sidebar != SidebarPresentation::Hidden);
+        snapshot
+    }
+
     /// 渲染帧首同步瞬态抽屉收起状态：视口拉宽至 `>= 900px` 或侧栏显式关闭后自动清空临时收起标志。
     pub(super) fn sync_and_resolve_layout(
         &mut self,
@@ -166,6 +182,29 @@ impl super::Workbench {
             self.modal_aux.compact_drawer_dismissed_workspace = false;
             self.modal_aux.compact_drawer_dismissed_document = false;
             cx.notify();
+        }
+    }
+
+    /// 紧凑模式下若左侧抽屉刚被 `Escape`/遮罩临时收起，再次点击状态栏按钮时直接恢复抽屉并返回 `true`，
+    /// 避免把仍为 `true` 的持久化停靠偏好误切为关闭导致需要点击两次。
+    pub fn restore_compact_workspace_drawer(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        if self.modal_aux.compact_drawer_dismissed_workspace {
+            self.modal_aux.compact_drawer_dismissed_workspace = false;
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 紧凑模式下若右侧文档抽屉刚被 `Escape`/遮罩临时收起，再次点击状态栏按钮时直接恢复抽屉并返回 `true`。
+    pub fn restore_compact_document_drawer(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        if self.modal_aux.compact_drawer_dismissed_document {
+            self.modal_aux.compact_drawer_dismissed_document = false;
+            cx.notify();
+            true
+        } else {
+            false
         }
     }
 
