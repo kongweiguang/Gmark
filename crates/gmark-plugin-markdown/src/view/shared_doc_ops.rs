@@ -2,21 +2,24 @@
 
 //! `SharedMarkdownDocument` 的写入事务、撤销/重做、保存队列、重载与会话构造辅助函数。
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use gmark_document::LineEnding;
 use gmark_document_core::{
     DocumentBackendKind, DocumentFormat, DocumentRevision, FormatId, LoadingPolicy,
     OpenPolicyResolver, SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
+    TypingGroupId,
 };
 use gmark_document_runtime::{
     ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
-    DocumentSaveSnapshot, DocumentSession, DocumentStore, FileIdentity, ResidentDocument,
-    SaveFailureCode, TransactionId,
+    DocumentSaveSnapshot, DocumentSession, DocumentStore, DocumentViewInstanceId, FileIdentity,
+    ResidentDocument, SaveFailureCode, TransactionId,
 };
 use gmark_paged_document::{
     ExternalChange, FileSource, OpenProbe, PagedDocumentError, prepare_utf8_source,
@@ -24,7 +27,35 @@ use gmark_paged_document::{
 
 use super::shared_doc::SharedMarkdownDocument;
 
+const TYPING_COALESCE_WINDOW: Duration = Duration::from_millis(600);
+
+#[derive(Clone, Copy, Debug)]
+struct TypingGroupState {
+    group_id: TypingGroupId,
+    last_edit_at: Instant,
+    last_caret: u64,
+}
+
+fn typing_groups() -> &'static Mutex<HashMap<DocumentViewInstanceId, TypingGroupState>> {
+    static GROUPS: OnceLock<Mutex<HashMap<DocumentViewInstanceId, TypingGroupState>>> =
+        OnceLock::new();
+    GROUPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_single_line_insertion(range: &Range<u64>, replacement: &str) -> bool {
+    range.is_empty()
+        && !replacement.is_empty()
+        && !replacement.contains('\n')
+        && !replacement.contains('\r')
+}
+
 impl SharedMarkdownDocument {
+    fn clear_typing_group(&self) {
+        if let Ok(mut map) = typing_groups().lock() {
+            map.remove(&self.view_id);
+        }
+    }
+
     /// 返回本视图实例独立维护的选区。
     #[must_use]
     pub fn selection(&self) -> SourceSelection {
@@ -40,6 +71,12 @@ impl SharedMarkdownDocument {
         if !self.registered.load(Ordering::Acquire) {
             return Ok(());
         }
+        if let Ok(mut map) = typing_groups().lock()
+            && let Some(state) = map.get(&self.view_id)
+            && selection != SourceSelection::collapsed(state.last_caret, SourceAffinity::After)
+        {
+            map.remove(&self.view_id);
+        }
         let mut controller = self
             .handle
             .lock()
@@ -54,12 +91,95 @@ impl SharedMarkdownDocument {
         range: Range<u64>,
         replacement: impl Into<Arc<str>>,
     ) -> Result<(DocumentRevision, SourceSelection)> {
+        self.replace_range_inner(range, replacement, false)
+    }
+
+    /// 连续单行文本输入在 600ms 窗口内复用同一 `TypingGroupId` 走 `ApplyTypingTransaction` 合并撤销粒度；
+    /// 非连续、换行、删除或结构修改自动断组走普通事务。
+    pub fn replace_range_coalesced(
+        &self,
+        range: Range<u64>,
+        replacement: impl Into<Arc<str>>,
+    ) -> Result<(DocumentRevision, SourceSelection)> {
+        self.replace_range_inner(range, replacement, true)
+    }
+
+    fn replace_range_inner(
+        &self,
+        range: Range<u64>,
+        replacement: impl Into<Arc<str>>,
+        coalesce_typing: bool,
+    ) -> Result<(DocumentRevision, SourceSelection)> {
         let replacement = replacement.into();
-        let before = self.selection();
         let caret = range.start.saturating_add(replacement.len() as u64);
         let after = SourceSelection::collapsed(caret, SourceAffinity::After);
         let transaction_id = self.next_transaction_id()?;
         let base_revision = DocumentRevision(self.revision());
+        let single_line_insert =
+            coalesce_typing && is_single_line_insertion(&range, replacement.as_ref());
+        let expected_before = if range.is_empty() {
+            SourceSelection::collapsed(range.start, SourceAffinity::After)
+        } else {
+            SourceSelection::from_range(range.clone(), false)
+        };
+        let current_selection = self.selection();
+
+        if single_line_insert {
+            let now = Instant::now();
+            let (group_id, reusing_group) = typing_groups()
+                .lock()
+                .ok()
+                .and_then(|map| {
+                    map.get(&self.view_id).and_then(|state| {
+                        (state.last_caret == range.start
+                            && now.saturating_duration_since(state.last_edit_at)
+                                <= TYPING_COALESCE_WINDOW
+                            && current_selection == expected_before)
+                            .then_some((state.group_id, true))
+                    })
+                })
+                .unwrap_or_else(|| (TypingGroupId::new(), false));
+            let before = if reusing_group {
+                current_selection
+            } else {
+                expected_before
+            };
+            let transaction =
+                Transaction::new(base_revision, vec![SourceEdit::new(range, replacement)]);
+            let mut controller = self
+                .handle
+                .lock()
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            controller
+                .dispatch(RuntimeCommand::ApplyTypingTransaction {
+                    view_id: self.view_id,
+                    transaction_id,
+                    transaction,
+                    selection_before: before,
+                    selection_after: after,
+                    group_id,
+                })
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            drop(controller);
+            if let Ok(mut map) = typing_groups().lock() {
+                map.insert(
+                    self.view_id,
+                    TypingGroupState {
+                        group_id,
+                        last_edit_at: now,
+                        last_caret: caret,
+                    },
+                );
+            }
+            return Ok((DocumentRevision(self.revision()), after));
+        }
+
+        self.clear_typing_group();
+        let before = if current_selection.range() == range {
+            current_selection
+        } else {
+            expected_before
+        };
         let transaction =
             Transaction::new(base_revision, vec![SourceEdit::new(range, replacement)]);
         let mut controller = self
@@ -79,7 +199,8 @@ impl SharedMarkdownDocument {
         Ok((DocumentRevision(self.revision()), after))
     }
 
-    /// 使用最小差分编辑把整篇规范化文本提交到共享控制器，避免整文替换破坏兄弟视图选区。
+    /// 使用最小差分编辑把整篇规范化文本提交到共享控制器，避免整文替换破坏兄弟视图选区，
+    /// 并对连续单行文本输入自动启用 600ms 窗口撤销合并。
     pub fn commit_minimal_text_change(
         &self,
         updated: &str,
@@ -90,12 +211,13 @@ impl SharedMarkdownDocument {
         };
         let edit_range = edit.range();
         let range = (edit_range.start as u64)..(edit_range.end as u64);
-        self.replace_range(range, edit.replacement().to_owned())
+        self.replace_range_coalesced(range, edit.replacement().to_owned())
             .map(Some)
     }
 
     /// 执行共享控制器 Undo，返回是否实际改变文档修订号。
     pub fn undo(&self) -> Result<bool> {
+        self.clear_typing_group();
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
         let mut controller = self
@@ -114,6 +236,7 @@ impl SharedMarkdownDocument {
 
     /// 执行共享控制器 Redo，返回是否实际改变文档修订号。
     pub fn redo(&self) -> Result<bool> {
+        self.clear_typing_group();
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
         let mut controller = self

@@ -141,8 +141,8 @@ impl Block {
         let left = layout_bounds.left() + line.x_for_index(range.start);
         let right = layout_bounds.left() + line.x_for_index(range.end);
         Some(Bounds::from_corners(
-            point(left, bounds.top()),
-            point(right.max(left + px(1.0)), bounds.bottom()),
+            point(left, layout_bounds.top()),
+            point(right.max(left + px(1.0)), layout_bounds.bottom()),
         ))
     }
 

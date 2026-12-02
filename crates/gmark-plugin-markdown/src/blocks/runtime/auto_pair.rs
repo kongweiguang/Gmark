@@ -35,13 +35,51 @@ impl Block {
             return false;
         }
         let normal = crate::settings::MarkdownEditorSettings::auto_pair_brackets(cx);
-        let markdown = crate::settings::MarkdownEditorSettings::auto_pair_markdown(cx);
+        let in_code_context = self.is_in_code_auto_pair_context(visible_range.start);
+        let markdown =
+            !in_code_context && crate::settings::MarkdownEditorSettings::auto_pair_markdown(cx);
         let Some(edit) =
             auto_pair_edit(self.display_text(), visible_range, input, normal, markdown)
         else {
             return false;
         };
 
+        self.apply_auto_pair_edit(edit, UndoCaptureKind::NonCoalescible, cx);
+        true
+    }
+
+    /// Reuses only the safe bracket auto-pair subset for single-character IME commits
+    /// (excluding quotes and Markdown emphasis markers so OS IME smart punctuation never collides).
+    pub fn try_apply_ime_auto_pair_input(
+        &mut self,
+        visible_range: Range<usize>,
+        input: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.is_read_only()
+            || self.editor_selection_range.is_some()
+            || !is_ime_safe_auto_pair_punctuation(input)
+        {
+            return false;
+        }
+        if !crate::settings::MarkdownEditorSettings::auto_pair_brackets(cx) {
+            return false;
+        }
+        let Some(edit) = auto_pair_edit(self.display_text(), visible_range, input, true, false)
+        else {
+            return false;
+        };
+
+        self.apply_auto_pair_edit(edit, UndoCaptureKind::ImeCompositionCommit, cx);
+        true
+    }
+
+    fn apply_auto_pair_edit(
+        &mut self,
+        edit: AutoPairEdit,
+        undo_kind: UndoCaptureKind,
+        cx: &mut Context<Self>,
+    ) {
         match edit {
             AutoPairEdit::Replace {
                 range,
@@ -49,7 +87,7 @@ impl Block {
                 selected_range_relative,
             } => {
                 // 配对字符与选择包裹必须共用一个历史边界，后续正文输入才能独立撤销。
-                self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
+                self.prepare_undo_capture(undo_kind, cx);
                 self.replace_text_in_visible_range(
                     range,
                     &text,
@@ -67,7 +105,20 @@ impl Block {
                 cx.notify();
             }
         }
-        true
+    }
+
+    fn is_in_code_auto_pair_context(&self, offset: usize) -> bool {
+        if self.kind().is_code_block() || self.uses_raw_text_editing() {
+            return true;
+        }
+        if self
+            .inline_spans()
+            .iter()
+            .any(|span| span.style.code && span.range.start <= offset && offset <= span.range.end)
+        {
+            return true;
+        }
+        has_unclosed_backtick_on_line(self.display_text(), offset)
     }
 
     /// Deletes both sides only while the caret is inside an empty generated pair.
@@ -90,6 +141,50 @@ impl Block {
         self.replace_text_in_visible_range(range, "", Some(0..0), false, cx);
         true
     }
+}
+
+fn has_unclosed_backtick_on_line(source: &str, offset: usize) -> bool {
+    let clamped = offset.min(source.len());
+    if !source.is_char_boundary(clamped) {
+        return false;
+    }
+    let line_start = source[..clamped].rfind('\n').map_or(0, |idx| idx + 1);
+    let prefix = &source[line_start..clamped];
+    let mut backticks = 0usize;
+    let mut escaped = false;
+    for ch in prefix.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+        } else if ch == '`' {
+            backticks += 1;
+        }
+    }
+    backticks % 2 == 1
+}
+
+fn is_ime_safe_auto_pair_punctuation(input: &str) -> bool {
+    matches!(
+        input,
+        "(" | ")"
+            | "["
+            | "]"
+            | "{"
+            | "}"
+            | "（"
+            | "）"
+            | "【"
+            | "】"
+            | "《"
+            | "》"
+            | "「"
+            | "」"
+            | "『"
+            | "』"
+    )
 }
 
 /// 反引号按字面输入，避免自动闭合和跳过规则干扰手写代码及任意长度围栏。
@@ -163,7 +258,20 @@ fn auto_pair_edit(
     }
 
     match input {
-        "*" | "_" | "$" => Some(wrap_selection(selection, input, input, selected)),
+        "*" | "_" | "$" => {
+            if collapsed {
+                let left_alnum = previous.is_some_and(char::is_alphanumeric);
+                let right_blocks_pair = match input {
+                    "$" => next.is_some_and(|ch| ch.is_ascii_digit()),
+                    "_" => next.is_some_and(char::is_alphanumeric),
+                    _ => false,
+                };
+                if left_alnum || right_blocks_pair {
+                    return None;
+                }
+            }
+            Some(wrap_selection(selection, input, input, selected))
+        }
         "~" if !collapsed => Some(wrap_selection(selection, "~~", "~~", selected)),
         "^" if !collapsed => Some(wrap_selection(selection, "^", "^", selected)),
         _ => None,
@@ -189,6 +297,11 @@ fn opening_normal_marker(input: &str) -> Option<char> {
         "{" => Some('}'),
         "\"" => Some('"'),
         "'" => Some('\''),
+        "（" => Some('）'),
+        "【" => Some('】'),
+        "《" => Some('》'),
+        "「" => Some('」'),
+        "『" => Some('』'),
         _ => None,
     }
 }
@@ -200,6 +313,11 @@ fn closing_normal_marker(input: &str) -> Option<char> {
         "}" => Some('}'),
         "\"" => Some('"'),
         "'" => Some('\''),
+        "）" => Some('）'),
+        "】" => Some('】'),
+        "》" => Some('》'),
+        "」" => Some('」'),
+        "』" => Some('』'),
         _ => None,
     }
 }
@@ -229,7 +347,16 @@ fn empty_pair_range(
     let matches_normal = normal
         && matches!(
             (previous, next),
-            ('(', ')') | ('[', ']') | ('{', '}') | ('"', '"') | ('\'', '\'')
+            ('(', ')')
+                | ('[', ']')
+                | ('{', '}')
+                | ('"', '"')
+                | ('\'', '\'')
+                | ('（', '）')
+                | ('【', '】')
+                | ('《', '》')
+                | ('「', '」')
+                | ('『', '』')
         );
     let matches_markdown =
         markdown && previous == next && matches!(previous, '*' | '_' | '$' | '~' | '^');

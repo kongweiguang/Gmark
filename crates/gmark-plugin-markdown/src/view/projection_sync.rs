@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gmark_document::Revision;
+use gmark_document_core::SourceSelection;
 use gpui::{App, AppContext as _, Context, Entity, SharedString};
 
 use crate::blocks::{Block, BlockKind};
@@ -350,6 +351,87 @@ impl MarkdownView {
     #[must_use]
     pub(super) fn is_rendered_read_only(&self) -> bool {
         self.is_read_only() || self.view_mode.is_read_only_projection()
+    }
+
+    /// 依据共享文档目标 `SourceSelection` 经 `source_mapping` 定位目标 Live 块并恢复块内光标/选区。
+    pub(super) fn restore_live_selection_from_document(
+        &mut self,
+        selection: SourceSelection,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Block>> {
+        let sel_range = selection.range();
+        let reversed = selection.reversed();
+        let head = selection.head.byte_offset as usize;
+        let mappings = crate::source_mapping::build_source_target_mappings(&self.tree, cx);
+        let target_mapping = mappings
+            .iter()
+            .find(|mapping| {
+                head >= mapping.full_source_range.start && head <= mapping.full_source_range.end
+            })
+            .or_else(|| {
+                mappings
+                    .iter()
+                    .rev()
+                    .find(|mapping| mapping.full_source_range.start <= head)
+            })
+            .or_else(|| mappings.first())?;
+        let entity = target_mapping.entity.clone();
+        let map_source_to_content = |doc_offset: usize| -> usize {
+            if target_mapping.source_to_content.is_empty() {
+                return 0;
+            }
+            let rel = doc_offset
+                .saturating_sub(target_mapping.full_source_range.start)
+                .min(target_mapping.source_to_content.len().saturating_sub(1));
+            target_mapping.source_to_content[rel]
+        };
+        let content_start = map_source_to_content(sel_range.start as usize);
+        let content_end = map_source_to_content(sel_range.end as usize);
+
+        entity.update(cx, |block, cx| {
+            let (visible_start, visible_end) =
+                if block.uses_raw_text_editing() || block.kind().is_code_block() {
+                    (content_start, content_end)
+                } else {
+                    let map = block.record.title.markdown_offset_map();
+                    let clean_start = map.markdown_to_visible_offset(content_start);
+                    let clean_end = map.markdown_to_visible_offset(content_end);
+                    let range = block.clean_to_current_range(
+                        clean_start.min(clean_end)..clean_start.max(clean_end),
+                    );
+                    (range.start, range.end)
+                };
+            let text = block.display_text().to_owned();
+            let lo = gmark_ui::text_editing::clamp_grapheme_boundary(
+                &text,
+                visible_start.min(visible_end),
+                false,
+            );
+            let hi = gmark_ui::text_editing::clamp_grapheme_boundary(
+                &text,
+                visible_start.max(visible_end),
+                false,
+            );
+            let range = lo.min(hi)..lo.max(hi);
+            if range.is_empty() {
+                block.assign_collapsed_selection_offset(
+                    range.start,
+                    crate::blocks::CollapsedCaretAffinity::Default,
+                    None,
+                );
+            } else {
+                block.selected_range = range;
+                block.selection_reversed = reversed;
+                block.sync_collapsed_caret_affinity();
+            }
+            cx.notify();
+        });
+
+        self.active_block_id = Some(entity.entity_id());
+        self.pending_focus_block = Some(entity.entity_id());
+        self.sync_live_cursor_and_selection(cx);
+        let _ = self.document.set_selection(selection);
+        Some(entity)
     }
 }
 

@@ -17,13 +17,13 @@ impl Block {
     }
 
     pub fn sync_inline_projection_for_focus(&mut self, focused: bool) {
+        // IME 组合输入进行中保持当前投影锚点稳定，避免短暂失焦或候选态反复拆装定界符引起提交丢弃。
+        if self.has_ime_composition() {
+            return;
+        }
         let supports_projection = !self.is_read_only() && self.edit_mode.supports_inline_projection();
         if !focused || !supports_projection {
             self.clear_inline_projection();
-            return;
-        }
-        // IME 组合输入进行中保持当前投影锚点稳定，避免候选态反复拆装定界符引起偏移漂移。
-        if self.has_ime_composition() {
             return;
         }
 

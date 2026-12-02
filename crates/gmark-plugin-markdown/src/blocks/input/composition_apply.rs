@@ -136,6 +136,13 @@ impl Block {
         }
         match &composition.owner {
             BlockImeCompositionOwner::BlockText => {
+                if self.try_apply_ime_auto_pair_input(
+                    composition.replacement_range.clone(),
+                    inserted,
+                    cx,
+                ) {
+                    return;
+                }
                 self.prepare_undo_capture(UndoCaptureKind::ImeCompositionCommit, cx);
                 self.replace_text_in_visible_range(
                     composition.replacement_range.clone(),

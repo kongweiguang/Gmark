@@ -3,6 +3,7 @@
 //! `MarkdownView` 语义文档命令路由、折叠命令与自定义浮层命令分发。
 
 use gmark_document::LineEnding;
+use gmark_document_core::SourceSelection;
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gpui::{Context, Focusable as _, PathPromptOptions, SharedString, Window};
 
@@ -61,9 +62,15 @@ impl MarkdownView {
                 if self.is_editing_blocked() {
                     return CommandDispatchResult::Ignored;
                 }
+                if self.has_active_ime_composition(cx) {
+                    let _ = window.finish_ime_composition();
+                    return CommandDispatchResult::Handled;
+                }
                 match self.document.undo() {
                     Ok(true) => {
+                        let restored_selection = self.document.selection();
                         let _ = self.sync_from_shared_document(cx);
+                        self.restore_focus_after_history_change(restored_selection, window, cx);
                         self.emit_dirty_changed(window, cx);
                         CommandDispatchResult::Handled
                     }
@@ -83,9 +90,15 @@ impl MarkdownView {
                 if self.is_editing_blocked() {
                     return CommandDispatchResult::Ignored;
                 }
+                if self.has_active_ime_composition(cx) {
+                    let _ = window.finish_ime_composition();
+                    return CommandDispatchResult::Handled;
+                }
                 match self.document.redo() {
                     Ok(true) => {
+                        let restored_selection = self.document.selection();
                         let _ = self.sync_from_shared_document(cx);
+                        self.restore_focus_after_history_change(restored_selection, window, cx);
                         self.emit_dirty_changed(window, cx);
                         CommandDispatchResult::Handled
                     }
@@ -261,6 +274,32 @@ impl MarkdownView {
             other => CommandDispatchResult::Unsupported(format!(
                 "markdown view does not handle command: {other:?}"
             )),
+        }
+    }
+
+    fn restore_focus_after_history_change(
+        &mut self,
+        restored_selection: SourceSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.view_mode {
+            MarkdownViewMode::Live => {
+                if let Some(block) =
+                    self.restore_live_selection_from_document(restored_selection, cx)
+                {
+                    let handle = block.read(cx).focus_handle.clone();
+                    window.focus(&handle, cx);
+                } else {
+                    self.restore_focus_for_view_mode(MarkdownViewMode::Live, window, cx);
+                }
+            }
+            MarkdownViewMode::Source => {
+                self.source_surface.update(cx, |source, cx| {
+                    source.focus_active_selection_line(window, cx);
+                });
+            }
+            MarkdownViewMode::Preview | MarkdownViewMode::Split => {}
         }
     }
 
