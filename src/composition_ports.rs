@@ -106,9 +106,9 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let has_pending_update = self.update_panel.read(cx).state().has_pending_update();
+        let update_state = self.update_panel.read(cx).state().clone();
         self.inner
-            .render_titlebar_with_pending_update(snapshot, has_pending_update, window, cx)
+            .render_titlebar_with_update_state(snapshot, &update_state, window, cx)
     }
 
     fn render_status_bar(

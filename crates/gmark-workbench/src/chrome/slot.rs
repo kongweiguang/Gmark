@@ -22,7 +22,7 @@ use crate::chrome::{
     },
     status_bar_overflow::{dispatch_status_bar_action_id, open_status_overflow_picker},
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
-    update_panel::UpdatePanelView,
+    update_panel::{UpdatePanelState, UpdatePanelView},
 };
 use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
@@ -149,6 +149,36 @@ impl StandardChromeSlot {
         self
     }
 
+    /// 绑定右侧快捷动作的动态更新状态（按需显隐与语义化提示文案）并渲染标题栏。
+    pub fn render_titlebar_with_update_state(
+        &self,
+        snapshot: &ChromeSnapshot,
+        update_state: &UpdatePanelState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let mut callbacks = self.titlebar_callbacks.clone();
+        callbacks.has_pending_update = update_state.shows_titlebar_button();
+        callbacks.update_tooltip = if callbacks.has_pending_update {
+            let strings = crate::i18n::current_i18n(cx);
+            update_state.titlebar_tooltip(&strings)
+        } else {
+            None
+        };
+        let menu_bar_el = self
+            .menu_bar
+            .as_ref()
+            .map(|entity| entity.clone().into_any_element());
+        render_titlebar(
+            snapshot,
+            &self.titlebar_config,
+            &callbacks,
+            menu_bar_el,
+            window,
+            cx,
+        )
+    }
+
     /// 绑定右侧快捷动作的动态更新红点态并渲染标题栏。
     pub fn render_titlebar_with_pending_update(
         &self,
@@ -189,6 +219,10 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        if let Some(panel) = self.update_panel.as_ref() {
+            let state = panel.read(cx).state().clone();
+            return self.render_titlebar_with_update_state(snapshot, &state, window, cx);
+        }
         let menu_bar_el = self
             .menu_bar
             .as_ref()
