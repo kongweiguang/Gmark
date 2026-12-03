@@ -298,56 +298,45 @@ fn evaluate_quit_application(cx: &mut App) {
     }
 }
 
-fn reopen_closed_tab_on_active_workbench(cx: &mut App) {
+/// 在已持有的 `Workbench` 与 `&mut Window` 上直接恢复最近关闭的标签页，避免同帧重入 `window.update`。
+pub(crate) fn reopen_closed_tab_on_workbench(
+    wb: &mut Workbench,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) {
     let router = DesktopComposition::ensure(cx).open_router();
     let policy = windows::default_loading_policy();
-    let _ = with_active_workbench(cx, move |wb, window, cx| {
-        let Some(record) = wb.pop_closed_tab() else {
-            return;
-        };
-        let target_pane = wb
-            .pane_tree()
-            .pane(record.original_pane)
-            .map(|_| record.original_pane);
-        if let Some(path) = record.path {
-            if let Err(error) = wb.open_path_via_router(
-                WorkspacePathOpen::new(
-                    path.clone(),
-                    target_pane,
-                    OpenEntryPoint::ReopenClosedTab,
-                    policy,
-                ),
-                router.as_ref(),
-                window,
-                cx,
-            ) {
-                eprintln!(
-                    "failed to reopen closed tab '{}': {error:#}",
-                    path.display()
-                );
-                let title = cx
-                    .global::<I18nManager>()
-                    .strings()
-                    .open_failed_title
-                    .clone();
-                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
-            }
-        } else {
-            let mut request = DocumentOpenRequest::new_untitled(record.format_id);
-            request.recovery_id = record.recovery_id;
-            request.view_state = Some(record.view_state);
-            request.entry_point = OpenEntryPoint::ReopenClosedTab;
-            if let Err(error) = wb.open_document(request, target_pane, window, cx) {
-                eprintln!("failed to reopen untitled tab: {error:#}");
-                let title = cx
-                    .global::<I18nManager>()
-                    .strings()
-                    .open_failed_title
-                    .clone();
-                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
-            }
-        }
-    });
+    let Some(record) = wb.pop_closed_tab() else { return; };
+    let target_pane = wb.pane_tree().pane(record.original_pane).map(|_| record.original_pane);
+    let result = if let Some(path) = record.path {
+        wb.open_path_via_router(
+            WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::ReopenClosedTab, policy),
+            router.as_ref(),
+            window,
+            cx,
+        )
+        .map(|_| ())
+    } else {
+        let mut request = DocumentOpenRequest::new_untitled(record.format_id);
+        request.recovery_id = record.recovery_id;
+        request.view_state = Some(record.view_state);
+        request.entry_point = OpenEntryPoint::ReopenClosedTab;
+        wb.open_document(request, target_pane, window, cx).map(|_| ())
+    };
+    if let Err(error) = result {
+        eprintln!("failed to reopen closed tab: {error:#}");
+        let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
+        wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+    }
+}
+
+/// 恢复活跃工作台窗口中最近关闭的标签页；若当前窗口正被借用则延后至帧外执行，防止 `window not found` 静默失效。
+fn reopen_closed_tab_on_active_workbench(cx: &mut App) {
+    if with_active_workbench(cx, reopen_closed_tab_on_workbench).is_none() {
+        cx.defer(|cx| {
+            let _ = with_active_workbench(cx, reopen_closed_tab_on_workbench);
+        });
+    }
 }
 
 /// Executes one of the app-menu actions against the current application state.

@@ -419,8 +419,8 @@ pub(super) fn dispatch_custom_shell_action(
 ) {
     use crate::ui::actions::{
         CloseTab, CloseWindow, Copy, Cut, NewTab, NewWindow, OpenCrashReports, OpenFile,
-        OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource, Paste, QuitApplication, ReopenClosedTab,
-        SelectAll, ShowAbout,
+        OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource, Paste, QuitApplication, SelectAll,
+        ShowAbout,
     };
     if let Some(path) = command.strip_prefix("shell:open_recent:") {
         crate::app_menu::dispatch_menu_action(&OpenRecentFile { path: path.to_owned() }, cx);
@@ -434,7 +434,9 @@ pub(super) fn dispatch_custom_shell_action(
         "shell:open_folder" => crate::app_menu::prompt_open_folder_in_window(window.window_handle().window_id(), cx),
         "shell:close_tab" => crate::app_menu::dispatch_menu_action(&CloseTab, cx),
         "shell:close_window" => crate::app_menu::dispatch_menu_action(&CloseWindow, cx),
-        "shell:reopen_closed_tab" => crate::app_menu::dispatch_menu_action(&ReopenClosedTab, cx),
+        "shell:reopen_closed_tab" => {
+            let _ = weak_wb.update(cx, |wb, cx| crate::app_menu::reopen_closed_tab_on_workbench(wb, window, cx));
+        }
         "shell:quit" => crate::app_menu::dispatch_menu_action(&QuitApplication, cx),
         "shell:cut" => dispatch_focused_edit(weak_wb, Box::new(Cut), window, cx),
         "shell:copy" => dispatch_focused_edit(weak_wb, Box::new(Copy), window, cx),

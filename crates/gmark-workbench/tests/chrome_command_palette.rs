@@ -96,7 +96,8 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
         });
     });
 
-    // 1. 聚焦 Markdown 窗格：所有 Markdown 能力命令均启用，输入过滤并执行 FormatDocument 后焦点恢复到 Markdown 窗格。
+    // 1. 聚焦 Markdown 窗格：已支持的 Markdown 能力命令均启用（格式化尚未支持，保持禁用），
+    // 输入过滤并执行 ShowDocumentOutline 后焦点恢复到 Markdown 窗格。
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_md, window, cx).expect("focus markdown");
@@ -109,7 +110,7 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
 
         palette.read_with(cx, |view, cx| {
             assert!(view.input().focus_handle(cx).is_focused(window));
-            assert_eq!(view.is_command_enabled("doc.format"), Some(true));
+            assert_eq!(view.is_command_enabled("doc.format"), Some(false));
             assert_eq!(view.is_command_enabled("doc.export_html"), Some(true));
             assert_eq!(view.is_command_enabled("doc.outline"), Some(true));
             assert_eq!(view.is_command_enabled("doc.find"), Some(true));
@@ -117,7 +118,7 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
         });
 
         let exec = palette.update(cx, |view, cx| {
-            view.set_query("Format Document", cx);
+            view.set_query("Show Document Outline", cx);
             view.execute_selected(window, cx)
         });
         assert_eq!(
@@ -138,7 +139,7 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
             .expect("md state")
             .received_commands
             .as_slice(),
-        &[DocumentCommand::FormatDocument]
+        &[DocumentCommand::ShowDocumentOutline]
     );
     assert!(
         img_item

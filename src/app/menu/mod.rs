@@ -173,7 +173,7 @@ pub(crate) use cli_tool::{install_cli_tool, uninstall_cli_tool};
 pub(crate) use dispatch::request_quit_application;
 pub(crate) use dispatch::{
     abort_pending_quit, continue_pending_quit, dispatch_menu_action,
-    request_update_quit_application,
+    reopen_closed_tab_on_workbench, request_update_quit_application,
 };
 pub(crate) use initialization::init;
 pub(crate) use menu_build::{install_menus, install_menus_with_recent_files};

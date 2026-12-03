@@ -7,8 +7,10 @@ use gmark_ui::theme::{
     workbench::{ResolvedVisualPreferences, SurfaceKind},
 };
 
-fn all_builtin_themes() -> [Theme; 10] {
+fn all_builtin_themes() -> [Theme; 12] {
     [
+        Theme::gmark_dark(),
+        Theme::gmark_light(),
         Theme::paper_dark(),
         Theme::paper_light(),
         Theme::xcode_dark(),
@@ -67,7 +69,7 @@ fn all_builtin_theme_tab_strip_and_editor_surfaces_remain_distinct() {
     }
 }
 
-/// 守卫全部 10 套内置主题的核心对比度、主按钮反色文字和行内代码辨识度，从源头防止低对比回退。
+/// 守卫全部 12 套内置主题的核心对比度、主按钮反色文字和行内代码辨识度，从源头防止低对比回退。
 #[test]
 fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
     for theme in all_builtin_themes() {
