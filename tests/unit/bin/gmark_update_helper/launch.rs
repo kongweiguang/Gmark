@@ -36,15 +36,14 @@ fn plan(root: &Path) -> ApplyPlanV2 {
     }
 }
 
+/// Keep the fixture short-lived because confirmation failures leave the child running.
 fn child_that_waits() -> Child {
-    // Keep the fixture short-lived because confirmation failures intentionally
-    // leave the updated process running for the user to inspect.
     #[cfg(unix)]
     {
-        return Command::new("sh")
+        Command::new("sh")
             .args(["-c", "sleep 0.5"])
             .spawn()
-            .expect("sleep child");
+            .expect("sleep child")
     }
     #[cfg(windows)]
     {
