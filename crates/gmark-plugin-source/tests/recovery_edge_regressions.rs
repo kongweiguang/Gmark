@@ -10,18 +10,45 @@ mod common;
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
-use gmark_document_runtime::load_resident_recovery_documents;
+use gmark_document_runtime::{ResidentRecoveryReadStatus, load_resident_recovery_documents};
 use gmark_paged_document::{
     PagedRecoveryReadStatus, list_paged_recovery_journals, replay_paged_recovery,
 };
 use gmark_plugin_sdk::DocumentOpenRequest;
+use gmark_plugin_source::recovery::RecoveryJob;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory, SourceSurfaceView};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
+use uuid::Uuid;
+
+/// 路径出现只表示日志已创建；等待队列屏障才能读取此前编辑，超时避免工作线程故障挂住测试。
+fn flush_resident_edit(
+    surface: &Entity<SourceSurfaceView>,
+    visual: &VisualTestContext,
+    expected_error: &Option<String>,
+) -> PathBuf {
+    let (ack, receiver) = mpsc::sync_channel(1);
+    surface.read_with(visual, |view, _| {
+        view.document()
+            .recovery_state()
+            .enqueue(RecoveryJob::Flush { ack })
+            .expect("enqueue recovery flush");
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(3))
+        .expect("timed out waiting for recovery flush")
+        .expect("recovery flush failed");
+    surface.read_with(visual, |view, _| {
+        let recovery = view.document().recovery_state();
+        assert_eq!(&recovery.last_error(), expected_error, "new recovery error");
+        recovery.journal_path().expect("resident journal path")
+    })
+}
 
 fn wait_for_journal_with_min_len(
     surface: &Entity<SourceSurfaceView>,
@@ -232,6 +259,7 @@ fn paged_save_as_updates_worker_source_path_for_subsequent_lazy_recovery(cx: &mu
     }
 }
 
+/// 两次编辑都等待 worker 屏障，避免仅含 Base 的日志被误判为完整恢复结果。
 #[gpui::test]
 fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
     cx: &mut TestAppContext,
@@ -267,7 +295,9 @@ fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
             assert!(view.replace_document_range(0..5, "EDIT1", cx));
         });
     });
-    let old_journal = wait_for_journal_with_min_len(&surface, visual, 1);
+    let old_journal = flush_resident_edit(&surface, visual, &None);
+    let old_id = Uuid::parse_str(old_journal.file_stem().unwrap().to_str().unwrap())
+        .expect("old journal UUID");
 
     // Block direct removal of `old_journal` so save checkpoint must retire/suppress it.
     fs::remove_file(&old_journal).expect("remove file");
@@ -290,6 +320,13 @@ fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
             .is_none(),
         "retired resident journal slot must be cleared to None"
     );
+    assert_eq!(
+        fs::read_to_string(&path).expect("saved source"),
+        "EDIT1 v1\n"
+    );
+    let retired_error = surface.read_with(visual, |view, _| {
+        view.document().recovery_state().last_error()
+    });
 
     // Next edit must allocate a brand-new UUID `.journal` and be recovered on startup scan!
     visual.update(|_window, cx| {
@@ -297,25 +334,18 @@ fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
             assert!(view.replace_document_range(0..5, "AFTER", cx));
         });
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let new_journal = loop {
-        let candidate = surface.read_with(visual, |view, _| {
-            view.document().recovery_state().journal_path()
-        });
-        if let Some(p) = candidate
-            && p.exists()
-        {
-            break p;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for fresh resident journal"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let new_journal = flush_resident_edit(&surface, visual, &retired_error);
+    let new_id = Uuid::parse_str(new_journal.file_stem().unwrap().to_str().unwrap())
+        .expect("new journal UUID");
     assert_ne!(new_journal, old_journal);
+    assert_ne!(new_id, old_id);
 
     let recovered = load_resident_recovery_documents(&recovery_dir).expect("scan");
     assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].journal_path, new_journal);
+    assert_eq!(
+        recovered[0].read_status,
+        ResidentRecoveryReadStatus::Complete
+    );
     assert_eq!(recovered[0].source, "AFTER v1\n");
 }
