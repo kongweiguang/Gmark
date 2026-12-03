@@ -37,18 +37,24 @@ pub(super) fn column_pixel_widths(
 }
 
 impl Block {
+    /// 内部线覆盖绘制在单元格包装内，外框由表面独占，避免改变行列和编辑命中尺寸。
     pub(super) fn render_table_header_and_body_rows(
         &self,
         runtime: TableRuntime,
         column_widths: &[f32],
         table_width: f32,
         spec: TableRowsRenderSpec<'_>,
+        theme: &Theme,
+        cx: &App,
     ) -> (AnyElement, Vec<AnyElement>) {
         let TableRowsRenderSpec {
             weak_table_block,
             table_entity_id,
         } = spec;
-        let fallback_col_width = table_width / runtime.header.len().max(1) as f32;
+        let column_count = runtime.header.len();
+        let row_count = runtime.rows.len() + 1;
+        let fallback_col_width = table_width / column_count.max(1) as f32;
+        let border_width = px(theme.markdown_style.blocks.table_border_width);
         let col_width = |column: usize| -> f32 {
             column_widths
                 .get(column)
@@ -82,11 +88,17 @@ impl Block {
 
         let wrap_cell = |visual_row: usize, column: usize, cell: Entity<Block>| {
             let hover_block = weak_table_block.clone();
+            let grid_color = match cell.read(cx).table_axis_highlight {
+                TableAxisHighlight::None => theme.colors.table_border.opacity(0.85),
+                TableAxisHighlight::Preview => theme.colors.table_axis_preview_bg,
+                TableAxisHighlight::Selected => theme.colors.table_axis_selected_bg,
+            };
             div()
                 .id(ElementId::Name(
                     format!("table-cell-wrap-{table_entity_id}-{visual_row}-{column}").into(),
                 ))
                 .flex_none()
+                .relative()
                 .w(px(col_width(column)))
                 .h_full()
                 .min_w(px(0.0))
@@ -102,6 +114,29 @@ impl Block {
                     }
                 })
                 .child(cell)
+                .children((column + 1 < column_count).then(|| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        // 水平线独占交点，避免两条半透明网格线重复混色。
+                        .bottom(if visual_row + 1 < row_count {
+                            border_width
+                        } else {
+                            px(0.0)
+                        })
+                        .w(border_width)
+                        .bg(grid_color)
+                }))
+                .children((visual_row + 1 < row_count).then(|| {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(border_width)
+                        .bg(grid_color)
+                }))
         };
 
         // 表头格内不再叠放顶部热区遮挡，首击表头即可直接进入文本编辑。

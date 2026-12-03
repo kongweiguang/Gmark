@@ -125,11 +125,6 @@ impl Render for Block {
                 }
             };
             let hover_bg = base_bg.blend(wb.control_hover.opacity(0.32));
-            let grid_border_color = match highlight {
-                TableAxisHighlight::None => c.table_border.opacity(0.85),
-                TableAxisHighlight::Preview => c.table_axis_preview_bg,
-                TableAxisHighlight::Selected => c.table_axis_selected_bg,
-            };
             let cell_base = self
                 .render_shell(
                     block_id,
@@ -149,17 +144,21 @@ impl Render for Block {
                 .min_h(px(ms_blocks.table_cell_min_height))
                 .px(px(ms_blocks.table_cell_padding_x.max(12.0)))
                 .py(px(ms_blocks.table_cell_padding_y.max(8.0)))
-                // 保持恒定 border_r(1px) + border_b(1px) 避免聚焦时文本 1px 跳动；聚焦环由格内绝对定位叠加层绘制。
-                .border_r(px(ms_blocks.table_border_width))
-                .border_b(px(ms_blocks.table_border_width))
-                .border_color(grid_border_color)
+                // 单元格保留原边框占用的内距；网格线由父级覆盖绘制，避免外框重复。
+                .pr(px(
+                    ms_blocks.table_cell_padding_x.max(12.0) + ms_blocks.table_border_width
+                ))
+                .pb(px(
+                    ms_blocks.table_cell_padding_y.max(8.0) + ms_blocks.table_border_width
+                ))
                 .when(!focused, |cell| cell.hover(move |this| this.bg(hover_bg)))
                 .when(focused, |cell| {
                     cell.child(
                         div()
                             .debug_selector(|| "table-cell-focus-ring".to_owned())
                             .absolute()
-                            .inset_0()
+                            // 焦点环留在网格内侧，避免被不参与布局的边线覆盖。
+                            .inset(px(ms_blocks.table_border_width))
                             .border(px(1.5))
                             .border_color(wb.focus_ring),
                     )

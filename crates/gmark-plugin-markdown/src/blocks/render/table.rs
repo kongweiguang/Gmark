@@ -86,11 +86,13 @@ impl Block {
             .filter(|table| table_has_unbreakable_content(table))
             .map(|table| host_width.max(TableColumnLayout::intrinsic_width(table, window, theme)))
             .unwrap_or(host_width);
+        // 表面边框占用两侧宽度；行、列与拖拽都基于同一内部宽度，避免末格被裁切。
+        let content_width = (table_width - 2.0 * ms_blocks.table_border_width).max(1.0);
         let measured_layout = self
             .record
             .table
             .as_ref()
-            .map(|table| TableColumnLayout::measure(table, table_width, window, theme))
+            .map(|table| TableColumnLayout::measure(table, content_width, window, theme))
             .unwrap_or_else(|| TableColumnLayout::equal(runtime.header.len()));
         let column_layout = self
             .table_column_layout
@@ -101,7 +103,7 @@ impl Block {
             self.table_column_layout = Some(measured_layout);
         }
         let column_widths =
-            table_rows::column_pixel_widths(&column_layout, column_count, table_width);
+            table_rows::column_pixel_widths(&column_layout, column_count, content_width);
         let total_rows = 1 + runtime.rows.len();
         let weak_table_block = cx.entity().downgrade();
         let table_entity_id = self.record.id;
@@ -110,11 +112,13 @@ impl Block {
         let (header_row, body_rows) = self.render_table_header_and_body_rows(
             runtime,
             &column_widths,
-            table_width,
+            content_width,
             table_rows::TableRowsRenderSpec {
                 weak_table_block: &weak_table_block,
                 table_entity_id,
             },
+            theme,
+            cx,
         );
 
         let mut rows = Vec::with_capacity(total_rows);
@@ -156,7 +160,7 @@ impl Block {
                                 block.start_table_column_resize(
                                     boundary,
                                     event.position.x,
-                                    table_width,
+                                    content_width,
                                     window,
                                     cx,
                                 );

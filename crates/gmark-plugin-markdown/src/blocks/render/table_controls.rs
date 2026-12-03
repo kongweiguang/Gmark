@@ -193,6 +193,7 @@ pub(super) struct TableExternalControlsArgs<'a> {
     pub(super) env: BlockRenderEnv<'a>,
 }
 
+/// 控件位于表面外层，列定位采用表面边框与内部列宽共同确定的坐标。
 pub(super) fn render_table_external_controls(
     args: TableExternalControlsArgs<'_>,
     cx: &mut Context<Block>,
@@ -226,7 +227,9 @@ pub(super) fn render_table_external_controls(
     if let Some(col) = active_col
         && col < column_widths.len()
     {
-        let col_left: f32 = column_widths.iter().take(col).sum();
+        // 外挂控件相对表面定位，内容列起点需包含左侧表面边框。
+        let col_left: f32 = theme.markdown_style.blocks.table_border_width
+            + column_widths.iter().take(col).sum::<f32>();
         let pill_w = 26.0f32;
         let pill_h = 13.0f32;
         let pill_left = clamped_table_column_pill_left(

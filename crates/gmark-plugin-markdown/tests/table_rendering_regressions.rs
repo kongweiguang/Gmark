@@ -442,3 +442,44 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
         );
     });
 }
+
+/// 最后一格的文本必须位于外框内侧，避免固定行宽挤出边框并裁掉焦点环。
+#[gpui::test]
+async fn last_table_cell_stays_inside_surface_border(cx: &mut TestAppContext) {
+    for source in [
+        "| 标题 |\n| --- |\n| 内容 |\n",
+        "| 第一列 | 第二列 |\n| --- | --- |\n| a | b |\n",
+    ] {
+        let (_dir, view, vcx) = open_markdown_view_in_window(source, MarkdownViewMode::Live, cx);
+        vcx.run_until_parked();
+        let surface = vcx
+            .debug_bounds("table-surface")
+            .expect("table surface rendered");
+        vcx.read(|cx| {
+            let view_ref = view.read(cx);
+            let visible = view_ref.tree().visible_blocks();
+            let table = visible
+                .iter()
+                .find(|entry| entry.entity.read(cx).kind() == BlockKind::Table)
+                .expect("table exists");
+            let table = table.entity.read(cx);
+            let runtime = table.table_runtime.as_ref().expect("table runtime exists");
+            let cell = runtime
+                .rows
+                .last()
+                .and_then(|row| row.last())
+                .expect("last cell exists");
+            let text = cell
+                .read(cx)
+                .last_bounds
+                .expect("last cell text was painted");
+            let style = &cx.global::<ThemeManager>().current().markdown_style.blocks;
+            let expected_inset =
+                style.table_cell_padding_x.max(12.0) + 2.0 * style.table_border_width;
+            assert!(
+                surface.right() - text.right() + px(0.5) >= px(expected_inset),
+                "last cell must stay inside surface: surface={surface:?}, text={text:?}"
+            );
+        });
+    }
+}
