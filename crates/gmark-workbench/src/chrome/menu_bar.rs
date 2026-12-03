@@ -3,8 +3,9 @@
 //! 窗口内自绘菜单栏：严格消费 `WorkbenchThemeTokens::material` 与当前焦点项能力。
 //!
 //! 用于 Windows/Linux 自绘顶栏与无头测试：
-//! - 菜单项可用性按 `CommandCapabilityRequirement` 实时依据当前焦点 `PaneItemHandle::capabilities` 判定；
-//! - 点击菜单项后关闭下拉面板并统一经 `Workbench` 派发 `DocumentCommand` 或壳层动作；
+//! - 菜单项可用性按 `CommandCapabilityRequirement` 与窗口运行态实时判定；
+//! - 打开菜单前记录原焦点句柄，关闭或激活菜单项前先恢复焦点再派发 `DocumentCommand` 或壳层动作，
+//!   彻底根治自绘菜单抢焦导致 `剪切/复制/粘贴/全选` 失效的 P0 缺陷；
 //! - 下拉面板采用 `SurfaceKind::Elevated` 不透明表面杜绝下方正文透字，无勾选态菜单不预留左侧勾选槽位。
 
 use std::cell::RefCell;
@@ -12,26 +13,32 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gmark_config::ResolvedVisualPreferences;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document_core::DocumentCapabilities;
 use gmark_ui::{
     actions::DismissTransientUi,
-    theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
+    theme::ThemeManager,
     visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::command_palette_catalog::{PaletteAction, ShellChromeAction};
-use crate::contracts::{CommandDispatchResult, DocumentMenuContribution};
+use crate::contracts::CommandDispatchResult;
 use crate::i18n::current_i18n;
 use crate::pane_tree::PaneSplitDirection;
 use crate::workbench::Workbench;
 
 pub use crate::chrome::menu_bar_model::{
-    MenuBarItem, TopLevelMenu, default_top_level_menus, default_top_level_menus_for_format,
-    default_top_level_menus_localized, default_top_level_menus_with_recent,
+    MenuBarItem, MenuBarRuntimeState, MenuBarSurfaceStyle, TopLevelMenu, default_top_level_menus,
+    default_top_level_menus_for_format, default_top_level_menus_localized,
+    default_top_level_menus_with_recent, default_top_level_menus_with_state,
+    menu_bar_surface_style,
 };
-use crate::chrome::menu_bar_render::{render_brand_button, render_open_menu_dropdown, render_top_level_triggers};
+use crate::chrome::menu_bar_model::{
+    collect_runtime_state, find_item_enabled_in, focused_format_and_menu,
+};
+use crate::chrome::menu_bar_render::{
+    render_brand_button, render_open_menu_dropdown, render_top_level_triggers,
+};
 
 /// 菜单栏壳层动作回调类型。
 pub type MenuShellActionCallback =
@@ -39,42 +46,6 @@ pub type MenuShellActionCallback =
 
 /// 为自绘菜单栏提供最近打开文件快照的宿主数据源。
 pub type RecentFilesProvider = Arc<dyn Fn(&App) -> Vec<PathBuf> + Send + Sync>;
-
-/// 自绘菜单栏样式令牌解析结果。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MenuBarSurfaceStyle {
-    pub bar_material: MaterialStyle,
-    pub panel_material: MaterialStyle,
-    pub text_primary: Hsla,
-    pub text_secondary: Hsla,
-    pub text_disabled: Hsla,
-    pub hover_bg: Hsla,
-    pub icon: Hsla,
-    pub show_shadow: bool,
-}
-
-/// 经 `WorkbenchThemeTokens::material` 解析自绘菜单栏与下拉面板材质。
-///
-/// 下拉面板使用不透明 `SurfaceKind::Elevated` 防止正文大标题透字干扰阅读。
-#[must_use]
-pub fn menu_bar_surface_style(
-    theme: &Theme,
-    visual_preferences: ResolvedVisualPreferences,
-) -> MenuBarSurfaceStyle {
-    let wb = &theme.colors.workbench;
-    let bar_material = wb.material(SurfaceKind::Glass, visual_preferences);
-    let panel_material = wb.material(SurfaceKind::Elevated, visual_preferences);
-    MenuBarSurfaceStyle {
-        bar_material,
-        panel_material,
-        text_primary: wb.text_primary,
-        text_secondary: wb.text_secondary,
-        text_disabled: wb.text_tertiary,
-        hover_bg: wb.control_hover,
-        icon: wb.icon,
-        show_shadow: !visual_preferences.high_contrast && panel_material.shadow.a > 0.0,
-    }
-}
 
 /// 自绘应用菜单栏 GPUI 实体视图。
 pub struct MenuBarView {
@@ -86,6 +57,7 @@ pub struct MenuBarView {
     open_submenu_index: Option<usize>,
     trigger_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
     focus_handle: FocusHandle,
+    restore_focus: Option<FocusHandle>,
     on_shell_action: Option<MenuShellActionCallback>,
     recent_files_provider: Option<RecentFilesProvider>,
 }
@@ -97,7 +69,9 @@ impl Focusable for MenuBarView {
 }
 
 impl MenuBarView {
-    /// 使用默认应用菜单结构（按当前 `I18nStrings` 本地化，并在每次渲染时同步焦点文档专属格式菜单）创建自绘菜单栏视图。
+    /// 使用默认应用菜单结构（按当前 `I18nStrings` 初始化，并在每次渲染时实时同步运行态与焦点文档专属格式菜单）创建自绘菜单栏视图。
+    ///
+    /// 注意：构造期可能正处于 `Workbench` 初始化回调内部，严禁在此读取 `workbench.read(cx)` 造成重入。
     pub fn new(workbench: WeakEntity<Workbench>, cx: &mut Context<Self>) -> Self {
         let strings = current_i18n(cx);
         let menus = default_top_level_menus_localized(&strings);
@@ -122,12 +96,13 @@ impl MenuBarView {
             open_submenu_index: None,
             trigger_bounds: Rc::new(RefCell::new(vec![None; count])),
             focus_handle: cx.focus_handle(),
+            restore_focus: None,
             on_shell_action: None,
             recent_files_provider: None,
         }
     }
 
-    /// 返回当前菜单结构快照（供无头测试断言本地化与能力门禁）。
+    /// 返回当前菜单结构快照（供无头测试断言本地化、勾选态与能力门禁）。
     #[must_use]
     pub fn menus(&self) -> &[TopLevelMenu] {
         &self.menus
@@ -139,12 +114,28 @@ impl MenuBarView {
         self.menu_bar_expanded
     }
 
-    /// 点击 `GMark` 品牌词标切换右侧一级菜单项的展开/收起状态。
+    /// 点击 `GMark` 品牌词标切换右侧一级菜单项的展开/收起状态（无窗口上下文版本）。
     pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
         self.menu_bar_expanded = !self.menu_bar_expanded;
         if !self.menu_bar_expanded {
             self.open_menu_index = None;
             self.open_submenu_index = None;
+            self.restore_focus = None;
+        }
+        cx.notify();
+    }
+
+    /// 点击 `GMark` 品牌词标切换展开/收起；若收起时有展开下拉或菜单栏持焦，则一并将焦点还原给原目标。
+    pub fn toggle_expanded_with_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_bar_expanded = !self.menu_bar_expanded;
+        if !self.menu_bar_expanded {
+            let had_open = self.open_menu_index.take().is_some();
+            self.open_submenu_index = None;
+            if had_open || self.focus_handle.is_focused(window) {
+                self.restore_focus_to_target(window, cx);
+            } else {
+                self.restore_focus = None;
+            }
         }
         cx.notify();
     }
@@ -179,11 +170,38 @@ impl MenuBarView {
         Rc::clone(&self.trigger_bounds)
     }
 
-    pub(super) fn focus_handle_clone(&self) -> FocusHandle {
-        self.focus_handle.clone()
+    /// 在菜单栏接管焦点前记录原窗口焦点句柄：仅在菜单已展开时沿用既有句柄，从关闭态首次打开时始终重新捕获且绝不存入自身句柄。
+    pub(super) fn capture_restore_focus(&mut self, window: &Window, cx: &App) {
+        if self.open_menu_index.is_some() && self.restore_focus.is_some() {
+            return;
+        }
+        if let Some(focused) = window.focused(cx)
+            && focused != self.focus_handle
+        {
+            self.restore_focus = Some(focused);
+            return;
+        }
+        self.restore_focus = self
+            .workbench
+            .upgrade()
+            .and_then(|wb| wb.read(cx).focused_item().map(|item| item.focus_handle(cx)));
     }
 
-    /// 展开或切换指定一级菜单。
+    /// 将焦点还原到打开菜单前的编辑器/输入框，若缺失则回退到当前焦点窗格项句柄。
+    pub(super) fn restore_focus_to_target(&mut self, window: &mut Window, cx: &mut App) {
+        let target = self.restore_focus.take().or_else(|| {
+            self.workbench
+                .upgrade()
+                .and_then(|wb| wb.read(cx).focused_item().map(|item| item.focus_handle(cx)))
+        });
+        if let Some(handle) = target
+            && !handle.is_focused(window)
+        {
+            window.focus(&handle, cx);
+        }
+    }
+
+    /// 展开或切换指定一级菜单（无窗口上下文版本，供纯状态单测调用）。
     pub fn toggle_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.menus.len() {
             return;
@@ -191,19 +209,37 @@ impl MenuBarView {
         self.open_submenu_index = None;
         if self.open_menu_index == Some(index) {
             self.open_menu_index = None;
+            self.restore_focus = None;
         } else {
             self.open_menu_index = Some(index);
         }
         cx.notify();
     }
 
+    /// 带焦点保存/还原的一级菜单切换（供鼠标点击顶栏触发按钮调用）。
+    pub fn toggle_menu_with_focus(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index >= self.menus.len() {
+            return;
+        }
+        if self.open_menu_index == Some(index) {
+            self.close_menu_with_focus_restore(window, cx);
+        } else {
+            self.capture_restore_focus(window, cx);
+            self.open_menu_index = Some(index);
+            self.open_submenu_index = None;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+    }
+
     /// 展开或切换当前一级菜单内的指定子菜单项。
     pub fn toggle_submenu(&mut self, item_index: usize, cx: &mut Context<Self>) {
-        if self.open_submenu_index == Some(item_index) {
-            self.open_submenu_index = None;
-        } else {
-            self.open_submenu_index = Some(item_index);
-        }
+        self.open_submenu_index = (self.open_submenu_index != Some(item_index)).then_some(item_index);
         cx.notify();
     }
 
@@ -217,30 +253,30 @@ impl MenuBarView {
 
     /// 悬停至普通菜单项时收起已展开的子菜单。
     pub fn close_submenu(&mut self, cx: &mut Context<Self>) {
-        if self.open_submenu_index.take().is_some() {
-            cx.notify();
-        }
+        if self.open_submenu_index.take().is_some() { cx.notify(); }
     }
 
     /// 悬停切换已展开的一级菜单（仅当已有菜单展开时生效）。
     pub fn hover_switch_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.open_menu_index.is_some()
-            && self.open_menu_index != Some(index)
-            && index < self.menus.len()
-        {
+        if self.open_menu_index.is_some() && self.open_menu_index != Some(index) && index < self.menus.len() {
             self.open_menu_index = Some(index);
             self.open_submenu_index = None;
             cx.notify();
         }
     }
 
-    /// 关闭当前展开的下拉菜单与子菜单。
+    /// 关闭当前展开的下拉菜单与子菜单（无窗口上下文版本）。
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
-        let closed_menu = self.open_menu_index.take().is_some();
-        let closed_sub = self.open_submenu_index.take().is_some();
-        if closed_menu || closed_sub {
-            cx.notify();
-        }
+        let closed = self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
+        self.restore_focus = None;
+        if closed { cx.notify(); }
+    }
+
+    /// 关闭当前展开的下拉菜单与子菜单，并立即将焦点还原到原目标视图。
+    pub fn close_menu_with_focus_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let closed = self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
+        self.restore_focus_to_target(window, cx);
+        if closed { cx.notify(); }
     }
 
     /// 按条目 ID 查找所在一级菜单内的下标（供测试与无障碍定位）。
@@ -259,23 +295,10 @@ impl MenuBarView {
         find_item_enabled_in(&menu.items, item_id, capabilities)
     }
 
-    /// 激活指定菜单项：若当前焦点能力不满足则忽略，否则关闭菜单并经 `Workbench` 派发动作。
-    pub fn activate_item(
-        &mut self,
-        menu_index: usize,
-        item_index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(MenuBarItem::Action {
-            requirement,
-            action,
-            ..
-        }) = self
-            .menus
-            .get(menu_index)
-            .and_then(|menu| menu.items.get(item_index))
-            .cloned()
+    /// 激活指定菜单项：若当前焦点能力不满足则忽略，否则关闭菜单、恢复焦点并经 `Workbench` 派发动作。
+    pub fn activate_item(&mut self, menu_index: usize, item_index: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(MenuBarItem::Action { requirement, action, .. }) =
+            self.menus.get(menu_index).and_then(|menu| menu.items.get(item_index)).cloned()
         else {
             return false;
         };
@@ -322,6 +345,7 @@ impl MenuBarView {
         }
         self.open_menu_index = None;
         self.open_submenu_index = None;
+        self.restore_focus_to_target(window, cx);
         cx.notify();
         match action {
             PaletteAction::Document(cmd) => {
@@ -380,42 +404,6 @@ impl MenuBarView {
     }
 }
 
-fn find_item_enabled_in(
-    items: &[MenuBarItem],
-    item_id: &str,
-    capabilities: DocumentCapabilities,
-) -> Option<bool> {
-    for item in items {
-        match item {
-            MenuBarItem::Action {
-                id, requirement, ..
-            } if id.as_ref() == item_id => {
-                return Some(requirement.is_satisfied_by(capabilities));
-            }
-            MenuBarItem::Submenu { items, .. } => {
-                if let Some(found) = find_item_enabled_in(items, item_id, capabilities) {
-                    return Some(found);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn focused_format_and_menu(
-    workbench: &WeakEntity<Workbench>,
-    cx: &App,
-) -> (Option<FormatId>, Option<DocumentMenuContribution>) {
-    let Some(wb) = workbench.upgrade() else {
-        return (None, None);
-    };
-    let Some(item) = wb.read(cx).focused_item() else {
-        return (None, None);
-    };
-    (Some(item.format_id()), item.document_menu_contribution(cx))
-}
-
 impl Render for MenuBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.uses_default_menus {
@@ -426,12 +414,19 @@ impl Render for MenuBarView {
                 .map(|provider| provider(cx))
                 .unwrap_or_default();
             let (format_id, custom_menu) = focused_format_and_menu(&self.workbench, cx);
-            self.menus = default_top_level_menus_for_format(
+            let state = collect_runtime_state(&self.workbench, cx);
+            self.menus = default_top_level_menus_with_state(
                 &strings,
                 &recent,
                 format_id,
                 custom_menu.as_ref(),
+                &state,
             );
+            if self.open_menu_index.is_some_and(|idx| idx >= self.menus.len()) {
+                self.open_menu_index = None;
+                self.open_submenu_index = None;
+                self.restore_focus = None;
+            }
         }
         if self.trigger_bounds.borrow().len() != self.menus.len() {
             self.trigger_bounds
@@ -465,15 +460,15 @@ impl Render for MenuBarView {
             .items_center()
             .gap(px(d.menu_bar_gap))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+            .on_action(cx.listener(|this, _: &DismissTransientUi, window, cx| {
                 if this.open_menu_index.is_some() {
-                    this.close_menu(cx);
+                    this.close_menu_with_focus_restore(window, cx);
                     cx.stop_propagation();
                 }
             }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.open_menu_index.is_some() {
-                    this.close_menu(cx);
+                    this.close_menu_with_focus_restore(window, cx);
                     cx.stop_propagation();
                 }
             }))

@@ -30,8 +30,14 @@ pub enum CommandCapabilityRequirement {
     GoToLine,
     /// 需要焦点项支持文档大纲。
     Outline,
-    /// 需要焦点项支持导出。
+    /// 需要焦点项支持右侧文档导航/检查器/文档信息侧栏。
+    HasDocumentSidebar,
+    /// 需要焦点项支持正文复制与全选。
+    SelectableText,
+    /// 需要焦点项支持整文档导出（HTML / PDF / PNG）。
     Exportable,
+    /// 需要焦点项支持导出当前选区。
+    ExportableSelection,
     /// 需要焦点项支持同文档拆分视图。
     CanSplitSameDocument,
     /// 需要焦点项支持多视图模式切换。
@@ -59,7 +65,10 @@ impl CommandCapabilityRequirement {
             Self::Replaceable => capabilities.replaceable && !capabilities.read_only_forced,
             Self::GoToLine => capabilities.go_to_line,
             Self::Outline => capabilities.outline,
+            Self::HasDocumentSidebar => capabilities.has_document_sidebar,
+            Self::SelectableText => capabilities.selectable_text,
             Self::Exportable => capabilities.exportable,
+            Self::ExportableSelection => capabilities.exportable_selection,
             Self::CanSplitSameDocument => capabilities.can_split_same_document,
             Self::SupportsViewModes => capabilities.supports_view_modes,
             Self::SupportsSpellcheck => capabilities.supports_spellcheck,

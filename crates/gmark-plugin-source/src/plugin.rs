@@ -320,6 +320,16 @@ impl PaneItemHandle for SourcePaneItemHandle {
     fn view(&self) -> AnyView {
         self.surface.clone().into()
     }
+
+    fn document_menu_contribution(
+        &self,
+        cx: &App,
+    ) -> Option<gmark_plugin_sdk::DocumentMenuContribution> {
+        Some(crate::menu::build_source_menu_contribution(
+            self.capabilities(cx),
+            cx,
+        ))
+    }
 }
 
 /// Plugin factory for `FormatId::PLAIN_TEXT` and arbitrary-format `DocumentBackendKind::Paged` fallback.

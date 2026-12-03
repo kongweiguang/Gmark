@@ -44,9 +44,10 @@ pub use command_palette_catalog::{
     filter_resolved_commands, fuzzy_match_score, resolve_palette_commands,
 };
 pub use menu_bar::{
-    MenuBarItem, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback, RecentFilesProvider,
-    TopLevelMenu, default_top_level_menus, default_top_level_menus_for_format,
-    default_top_level_menus_localized, default_top_level_menus_with_recent, menu_bar_surface_style,
+    MenuBarItem, MenuBarRuntimeState, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback,
+    RecentFilesProvider, TopLevelMenu, default_top_level_menus, default_top_level_menus_for_format,
+    default_top_level_menus_localized, default_top_level_menus_with_recent,
+    default_top_level_menus_with_state, menu_bar_surface_style,
 };
 pub use menu_bar_format::build_format_top_level_menu;
 pub use quick_open::{

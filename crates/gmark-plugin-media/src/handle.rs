@@ -8,6 +8,7 @@
 
 mod chrome;
 mod commands;
+mod menu;
 
 use std::path::{Path, PathBuf};
 
@@ -60,19 +61,13 @@ impl MediaPaneItemHandle {
     /// Wraps an [`ImagePreviewView`] entity as a media pane item handle.
     #[must_use]
     pub const fn image(item_id: PaneItemId, view: Entity<ImagePreviewView>) -> Self {
-        Self {
-            item_id,
-            kind: MediaPaneItemKind::Image(view),
-        }
+        Self { item_id, kind: MediaPaneItemKind::Image(view) }
     }
 
     /// Wraps an [`SvgPreviewView`] entity as a media pane item handle.
     #[must_use]
     pub const fn svg(item_id: PaneItemId, view: Entity<SvgPreviewView>) -> Self {
-        Self {
-            item_id,
-            kind: MediaPaneItemKind::Svg(view),
-        }
+        Self { item_id, kind: MediaPaneItemKind::Svg(view) }
     }
 
     /// Wraps a native three-mode [`SvgDocumentView`] (`Source` / `Split` / `Preview`) and its preview entity.
@@ -82,19 +77,13 @@ impl MediaPaneItemHandle {
         document: Entity<SvgDocumentView>,
         preview: Entity<SvgPreviewView>,
     ) -> Self {
-        Self {
-            item_id,
-            kind: MediaPaneItemKind::SvgDocument { document, preview },
-        }
+        Self { item_id, kind: MediaPaneItemKind::SvgDocument { document, preview } }
     }
 
     /// Wraps an [`OpenFailureView`] entity as a media pane item handle.
     #[must_use]
     pub const fn open_failure(item_id: PaneItemId, view: Entity<OpenFailureView>) -> Self {
-        Self {
-            item_id,
-            kind: MediaPaneItemKind::OpenFailure(view),
-        }
+        Self { item_id, kind: MediaPaneItemKind::OpenFailure(view) }
     }
 
     /// Converts this typed handle into a type-erased [`AnyPaneItem`].
@@ -205,7 +194,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
     fn capabilities(&self, cx: &App) -> DocumentCapabilities {
         match &self.kind {
             MediaPaneItemKind::Image(_) => DocumentCapabilities {
-                supports_view_modes: true,
+                has_document_sidebar: true,
                 ..DocumentCapabilities::read_only_media()
             },
             MediaPaneItemKind::OpenFailure(_) => DocumentCapabilities::read_only_media(),
@@ -214,6 +203,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
                 DocumentCapabilities {
                     editable: false,
                     saveable: is_shared_editable,
+                    has_document_sidebar: true,
                     can_split_same_document: true,
                     supports_view_modes: true,
                     read_only_forced: !is_shared_editable,
@@ -488,10 +478,14 @@ impl PaneItemHandle for MediaPaneItemHandle {
 
     fn icon_path(&self, _cx: &App) -> Option<SharedString> {
         match &self.kind {
-            MediaPaneItemKind::Image(_)
-            | MediaPaneItemKind::Svg(_)
-            | MediaPaneItemKind::SvgDocument { .. } => Some("icon/ui/image.svg".into()),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::Svg(_) | MediaPaneItemKind::SvgDocument { .. } => {
+                Some("icon/ui/image.svg".into())
+            }
             MediaPaneItemKind::OpenFailure(_) => Some("icon/ui/triangle-alert.svg".into()),
         }
+    }
+
+    fn document_menu_contribution(&self, cx: &App) -> Option<gmark_plugin_sdk::DocumentMenuContribution> {
+        menu::build_media_menu_contribution(&self.kind, self.capabilities(cx), cx)
     }
 }

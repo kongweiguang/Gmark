@@ -297,6 +297,7 @@ pub enum DocumentMenuEntry {
         id: SharedString,
         label: SharedString,
         shortcut: Option<SharedString>,
+        checked: bool,
         command: DocumentCommand,
         disabled: bool,
     },

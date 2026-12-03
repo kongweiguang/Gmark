@@ -17,6 +17,7 @@
 pub mod i18n;
 pub mod json_graph;
 pub mod json_lines;
+mod menu;
 pub mod plugin;
 pub mod projections;
 pub mod tabular;

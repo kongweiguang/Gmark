@@ -36,12 +36,11 @@ fn expanded_menu_bar_model_and_titlebar_badge_cover_required_items_and_i18n() {
     let recent = vec![PathBuf::from("C:/docs/notes.md")];
 
     let menus_en = default_top_level_menus_with_recent(&en, &recent);
-    assert_eq!(menus_en.len(), 5);
+    assert_eq!(menus_en.len(), 4);
     assert_eq!(menus_en[0].id.as_ref(), "menu.file");
     assert_eq!(menus_en[1].id.as_ref(), "menu.edit");
     assert_eq!(menus_en[2].id.as_ref(), "menu.view");
-    assert_eq!(menus_en[3].id.as_ref(), "menu.format.text");
-    assert_eq!(menus_en[4].id.as_ref(), "menu.help");
+    assert_eq!(menus_en[3].id.as_ref(), "menu.help");
 
     let collect_ids = |items: &[MenuBarItem]| -> Vec<String> {
         items
@@ -56,28 +55,24 @@ fn expanded_menu_bar_model_and_titlebar_badge_cover_required_items_and_i18n() {
     };
 
     let file_ids = collect_ids(&menus_en[0].items);
-    for required in [
-        "menu.file.new_file",
-        "menu.file.new_tab",
-        "menu.file.new_window",
-        "menu.file.open_file",
-        "menu.file.open_safe_source",
-        "menu.file.open_folder",
-        "menu.file.recent",
-        "menu.file.save",
-        "menu.file.save_as",
-        "menu.file.export_html",
-        "menu.file.export_pdf",
-        "menu.file.export_image",
-        "menu.file.export_selection",
-        "menu.file.close_tab",
-        "menu.file.close_window",
-        "menu.file.reopen_closed_tab",
-        "menu.file.preferences",
-        "menu.file.quit",
-    ] {
-        assert!(file_ids.iter().any(|id| id == required), "missing {required}");
-    }
+    assert_eq!(
+        file_ids,
+        vec![
+            "menu.file.new_tab",
+            "menu.file.new_window",
+            "menu.file.open_file",
+            "menu.file.open_folder",
+            "menu.file.quick_open",
+            "menu.file.recent",
+            "menu.file.save",
+            "menu.file.save_as",
+            "menu.file.reopen_closed_tab",
+            "menu.file.close_tab",
+            "menu.file.close_window",
+            "menu.file.preferences",
+            "menu.file.quit",
+        ]
+    );
 
     let edit_ids = collect_ids(&menus_en[1].items);
     for required in [

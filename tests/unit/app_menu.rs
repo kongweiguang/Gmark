@@ -211,8 +211,11 @@ fn navigation_keeps_only_global_non_editor_capabilities() {
         |item| !matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<CopyAsMarkdown>())
     ));
     let view_menu = &menus[VIEW_IDX];
-    assert!(view_menu.items.iter().all(
-        |item| !matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<QuickOpen>() || action.as_any().is::<CommandPalette>())
+    assert!(view_menu.items.iter().any(
+        |item| matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<CommandPalette>())
+    ));
+    assert!(view_menu.items.iter().any(
+        |item| matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<ToggleViewMode>())
     ));
     assert!(view_menu.items.iter().all(
         |item| !matches!(item, MenuItem::Submenu(submenu) if submenu.name.as_ref() == "Language")
@@ -346,24 +349,18 @@ fn help_menu_first_item_is_check_for_updates() {
 
 #[test]
 #[cfg(not(target_os = "macos"))]
-fn help_menu_keeps_diagnostics_and_privacy_after_app_actions_move_to_launcher() {
+fn help_menu_keeps_diagnostics_and_omits_broken_privacy_link() {
     let theme_manager = ThemeManager::default();
     let i18n_manager = I18nManager::default();
     let menus = build_menus(&theme_manager, &i18n_manager, &[]);
     let help_items = &menus[HELP_IDX].items;
 
-    assert_eq!(help_items.len(), 2);
+    assert_eq!(help_items.len(), 1);
     match &help_items[0] {
         MenuItem::Action { action, .. } => {
             assert!(action.as_any().is::<OpenCrashReports>());
         }
         _ => panic!("expected crash reports action item"),
-    }
-    match &help_items[1] {
-        MenuItem::Action { action, .. } => {
-            assert!(action.as_any().is::<OpenPrivacyPolicy>());
-        }
-        _ => panic!("expected privacy action item"),
     }
 }
 
@@ -375,23 +372,17 @@ fn help_menu_contains_cli_and_about_on_macos() {
     let menus = build_menus(&theme_manager, &i18n_manager, &[]);
     let help_items = &menus[HELP_IDX].items;
 
-    // Update, CLI, diagnostics/privacy and About are separated into stable groups.
-    assert_eq!(help_items.len(), 8);
+    // Update, CLI, diagnostics and About are separated into stable groups (no broken PRIVACY.md link).
+    assert_eq!(help_items.len(), 7);
     assert!(matches!(help_items[3], MenuItem::Separator));
-    assert!(matches!(help_items[6], MenuItem::Separator));
+    assert!(matches!(help_items[5], MenuItem::Separator));
     match &help_items[4] {
         MenuItem::Action { action, .. } => {
             assert!(action.as_any().is::<OpenCrashReports>());
         }
         _ => panic!("expected crash reports action item"),
     }
-    match &help_items[5] {
-        MenuItem::Action { action, .. } => {
-            assert!(action.as_any().is::<OpenPrivacyPolicy>());
-        }
-        _ => panic!("expected privacy action item"),
-    }
-    match &help_items[7] {
+    match &help_items[6] {
         MenuItem::Action { action, .. } => {
             assert!(action.as_any().is::<ShowAbout>());
         }
@@ -459,95 +450,5 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
     });
 }
 
-#[test]
-fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
-    use super::{
-        LaunchInputPlan, classify_launch_input_paths, classify_launch_input_paths_with,
-        folder_window_title, resolve_folder_initial_files,
-    };
-
-    assert_eq!(
-        classify_launch_input_paths_with(&[], |_| false),
-        LaunchInputPlan::Empty
-    );
-
-    let file_a = PathBuf::from("a.md");
-    let file_b = PathBuf::from("b.md");
-    let dir_docs = PathBuf::from("gmark-docs");
-    let dir_notes = PathBuf::from("notes");
-
-    assert_eq!(
-        classify_launch_input_paths_with(&[file_a.clone(), file_b.clone()], |_| false),
-        LaunchInputPlan::FilesOnly(vec![file_a.clone(), file_b.clone()])
-    );
-
-    assert_eq!(
-        classify_launch_input_paths_with(std::slice::from_ref(&dir_docs), |p| p == dir_docs),
-        LaunchInputPlan::Workspace {
-            primary_folder: dir_docs.clone(),
-            files: Vec::new(),
-            extra_folders: Vec::new(),
-        }
-    );
-
-    assert_eq!(
-        classify_launch_input_paths_with(
-            &[file_a.clone(), dir_docs.clone(), file_b.clone(), dir_notes.clone()],
-            |p| p == dir_docs || p == dir_notes,
-        ),
-        LaunchInputPlan::Workspace {
-            primary_folder: dir_docs.clone(),
-            files: vec![file_a.clone(), file_b.clone()],
-            extra_folders: vec![dir_notes.clone()],
-        }
-    );
-
-    assert_eq!(
-        folder_window_title(std::path::Path::new(r"C:\repo\gmark-docs")).as_ref(),
-        "gmark-docs — GMark"
-    );
-
-    // 真实临时目录测试：含 README.md 自动打开；不含 README.md 返回空列表（打开干净未命名页）。
-    let with_readme = tempfile::tempdir().expect("tempdir with readme");
-    let readme_path = with_readme.path().join("README.md");
-    let explicit_file = with_readme.path().join("guide.md");
-    std::fs::write(&readme_path, "# Docs\n").expect("write readme");
-    std::fs::write(&explicit_file, "# Guide\n").expect("write guide");
-
-    assert_eq!(
-        classify_launch_input_paths(&[with_readme.path().to_path_buf(), explicit_file.clone()]),
-        LaunchInputPlan::Workspace {
-            primary_folder: with_readme.path().to_path_buf(),
-            files: vec![explicit_file.clone()],
-            extra_folders: Vec::new(),
-        }
-    );
-    assert_eq!(
-        resolve_folder_initial_files(with_readme.path(), &[]),
-        vec![readme_path]
-    );
-    assert_eq!(
-        resolve_folder_initial_files(with_readme.path(), &[])[0]
-            .file_name()
-            .and_then(|n| n.to_str()),
-        Some("README.md")
-    );
-    assert_eq!(
-        resolve_folder_initial_files(with_readme.path(), std::slice::from_ref(&explicit_file)),
-        vec![explicit_file]
-    );
-
-    // 保留磁盘实际大小写（如混合大小写 Readme.md），不硬编码替换大小写。
-    let mixed_case_dir = tempfile::tempdir().expect("tempdir with mixed-case readme");
-    let mixed_readme = mixed_case_dir.path().join("Readme.md");
-    std::fs::write(&mixed_readme, "# Mixed\n").expect("write mixed readme");
-    let resolved_mixed = resolve_folder_initial_files(mixed_case_dir.path(), &[]);
-    assert_eq!(resolved_mixed.len(), 1);
-    assert_eq!(
-        resolved_mixed[0].file_name().and_then(|n| n.to_str()),
-        Some("Readme.md")
-    );
-
-    let without_readme = tempfile::tempdir().expect("tempdir without readme");
-    assert!(resolve_folder_initial_files(without_readme.path(), &[]).is_empty());
-}
+#[path = "app/menu/launch_inputs.rs"]
+mod launch_inputs;

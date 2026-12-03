@@ -468,6 +468,7 @@ pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>, cx: &App) ->
 }
 
 pub fn install_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>) {
+    super::active_overrides::set_active_shortcut_overrides(cx, config);
     let bindings = resolved_keybindings(config, cx);
     cx.bind_keys(bindings);
 }

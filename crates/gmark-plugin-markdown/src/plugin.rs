@@ -263,6 +263,13 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }
+
+    fn document_menu_contribution(
+        &self,
+        cx: &App,
+    ) -> Option<gmark_plugin_sdk::DocumentMenuContribution> {
+        Some(self.view.read(cx).document_menu_contribution(cx))
+    }
 }
 
 /// 承接 `FormatId::MARKDOWN` 的内置文档插件视图工厂。

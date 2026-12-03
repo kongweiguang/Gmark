@@ -155,6 +155,18 @@ impl super::Workbench {
         )
     }
 
+    /// 返回左侧工作区侧栏当前是否处于打开状态（供菜单栏实时勾选态消费）。
+    #[must_use]
+    pub fn is_workspace_sidebar_open(&self) -> bool {
+        self.workspace_slot.sidebar_open().unwrap_or(false)
+    }
+
+    /// 返回右侧文档导航侧栏当前是否处于打开状态（供菜单栏实时勾选态消费）。
+    #[must_use]
+    pub fn is_document_sidebar_open(&self) -> bool {
+        self.chrome_slot.document_sidebar_open().unwrap_or(false)
+    }
+
     /// 紧凑模式下临时收起覆盖抽屉，绝不修改底层持久化停靠偏好；有抽屉被收起时返回 `true`。
     pub fn dismiss_compact_drawers(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let ws_open = self.workspace_slot.sidebar_open().unwrap_or(false);

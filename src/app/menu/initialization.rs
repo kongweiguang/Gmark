@@ -105,6 +105,11 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &FormatDocument, cx| dispatch_menu_action(&FormatDocument, cx));
     cx.on_action(|_: &FormatSelection, cx| dispatch_menu_action(&FormatSelection, cx));
     cx.on_action(|_: &CancelFormatting, cx| dispatch_menu_action(&CancelFormatting, cx));
+    cx.on_action(|_: &GoToLine, cx| dispatch_menu_action(&GoToLine, cx));
+    cx.on_action(|_: &SplitRight, cx| dispatch_menu_action(&SplitRight, cx));
+    cx.on_action(|_: &SplitDown, cx| dispatch_menu_action(&SplitDown, cx));
+    cx.on_action(|_: &ClosePane, cx| dispatch_menu_action(&ClosePane, cx));
+    cx.on_action(|_: &BalancePanes, cx| dispatch_menu_action(&BalancePanes, cx));
     cx.on_action(|_: &ToggleViewMode, cx| dispatch_menu_action(&ToggleViewMode, cx));
     cx.on_action(|_: &InstallCliTool, cx| dispatch_menu_action(&InstallCliTool, cx));
     cx.on_action(|_: &UninstallCliTool, cx| dispatch_menu_action(&UninstallCliTool, cx));

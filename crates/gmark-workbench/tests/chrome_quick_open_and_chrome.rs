@@ -310,10 +310,11 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
     visual_cx.run_until_parked();
 
     visual_cx.update(|window, cx| {
-        // 聚焦 Markdown：Edit 菜单下的 Format 与 Find 均可用，激活 Find 精准命中 Markdown 窗格。
+        // 聚焦 Markdown：Edit 菜单下的 Find 与 Copy 可用，Format 因 Markdown 尚无格式化实现而诚实禁用。
         menu_bar.read_with(cx, |bar, cx| {
             assert_eq!(bar.is_item_enabled(1, "menu.edit.find", cx), Some(true));
-            assert_eq!(bar.is_item_enabled(1, "menu.edit.format", cx), Some(true));
+            assert_eq!(bar.is_item_enabled(1, "menu.edit.copy", cx), Some(true));
+            assert_eq!(bar.is_item_enabled(1, "menu.edit.format", cx), Some(false));
         });
         let mut find_index = 0usize;
         menu_bar.update(cx, |bar, cx| {
@@ -413,7 +414,7 @@ fn zh_cn_chrome_localizes_menus_status_bar_and_uses_noun_title_for_outline(
             .iter()
             .map(|menu| menu.label.to_string())
             .collect();
-        assert_eq!(top_labels, vec!["文件", "编辑", "视图", "文本", "帮助"]);
+        assert_eq!(top_labels, vec!["文件", "编辑", "视图", "帮助"]);
 
         let snapshot = gmark_workbench::ChromeSnapshot {
             format_id: Some(FormatId::SVG),
