@@ -5,6 +5,7 @@
 use super::*;
 
 #[cfg(target_os = "macos")]
+/// Install from an app bundle so the command points to the bundled executable.
 pub(crate) fn install_cli_tool(cx: &mut App) {
     use std::process::Command;
 
@@ -59,7 +60,7 @@ do shell script "rm -f " & quoted form of linkPath & linefeed & "ln -s " & quote
                     let _ = window.update(cx, |_view, window, cx| {
                         let _ = window.prompt(
                             PromptLevel::Info,
-                            &title,
+                            title,
                             Some(&detail),
                             &[ok.as_str()],
                             cx,
@@ -87,6 +88,7 @@ do shell script "rm -f " & quoted form of linkPath & linefeed & "ln -s " & quote
 }
 
 #[cfg(target_os = "macos")]
+/// Remove the command only when the link belongs to the current app.
 pub(crate) fn uninstall_cli_tool(cx: &mut App) {
     use std::process::Command;
 
@@ -114,7 +116,7 @@ do shell script "rm -f " & quoted form of linkPath with administrator privileges
                     let _ = window.update(cx, |_view, window, cx| {
                         let _ = window.prompt(
                             PromptLevel::Info,
-                            &title,
+                            title,
                             Some(&detail),
                             &[ok.as_str()],
                             cx,
