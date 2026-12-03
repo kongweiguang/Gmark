@@ -267,7 +267,7 @@ impl TextSystem {
                 font("Ubuntu"),       // Gnome (Ubuntu)
                 font("Adwaita Sans"), // Gnome 47
                 font("Cantarell"),    // Gnome
-                font("Noto Sans"), // KDE
+                font("Noto Sans"),    // KDE
                 font("DejaVu Sans"),
                 font("Liberation Sans"), // Common Linux fallback
                 font("Arial"),           // macOS, Windows
@@ -567,6 +567,7 @@ impl TextSystem {
             .recommended_rendering_mode(font_id, font_size)
     }
 
+    /// 备用字体仅替换家族，保留调用方样式及功能以避免退化为普通字面。
     fn resolve_font_uncached(&self, font: &Font) -> FontId {
         let mut font_error = None;
         let font_id = {
@@ -609,12 +610,22 @@ impl TextSystem {
                 let font_id = self
                     .fallback_font_stack
                     .iter()
-                    .find_map(&mut lookup_font)
+                    .find_map(|fallback| {
+                        lookup_font(&Font {
+                            family: fallback.family.clone(),
+                            ..font.clone()
+                        })
+                    })
                     .or_else(|| {
                         self.platform_text_system
                             .all_font_names()
                             .into_iter()
-                            .find_map(|family| lookup_font(&crate::font(family)))
+                            .find_map(|family| {
+                                lookup_font(&Font {
+                                    family: family.into(),
+                                    ..font.clone()
+                                })
+                            })
                     });
                 if let Some(font_id) = font_id {
                     font_ids.with_upgraded(|font_ids| {
@@ -1309,6 +1320,7 @@ mod font_resolution_tests {
     use crate::NoopTextSystem;
 
     #[test]
+    /// 验证缓存命中不会再次丢失原始请求的字重与斜体。
     fn caches_resolved_font_fallbacks() {
         let mut text_system = TextSystem::new(Arc::new(NoopTextSystem::new()));
         let requested = font("Missing Font").bold().italic();
@@ -1317,13 +1329,31 @@ mod font_resolution_tests {
             let mut font_ids = text_system.font_ids_by_font.write();
             font_ids.insert(requested.clone(), missing.clone());
             for fallback in &text_system.fallback_font_stack {
-                font_ids.insert(fallback.clone(), missing.clone());
+                font_ids.insert(
+                    Font {
+                        family: fallback.family.clone(),
+                        ..requested.clone()
+                    },
+                    missing.clone(),
+                );
             }
-            font_ids.insert(font("Arial"), CachedFont::Direct(FontId(42)));
+            font_ids.insert(
+                Font {
+                    family: "Arial".into(),
+                    ..requested.clone()
+                },
+                CachedFont::Direct(FontId(42)),
+            );
         }
 
         assert_eq!(text_system.resolve_font(&requested), FontId(42));
-        assert_eq!(text_system.get_font_for_id(FontId(42)), Some(font("Arial")));
+        assert_eq!(
+            text_system.get_font_for_id(FontId(42)),
+            Some(Font {
+                family: "Arial".into(),
+                ..requested.clone()
+            })
+        );
 
         text_system.fallback_font_stack.clear();
         assert_eq!(text_system.resolve_font(&requested), FontId(42));

@@ -290,6 +290,10 @@ path = "tests/action_macros.rs"
 [[test]]
 name = "line_precision"
 path = "tests/line_precision.rs"
+
+[[test]]
+name = "font_fallback"
+path = "tests/font_fallback.rs"
 required-features = ["test-support"]
 
 [dependencies.accesskit]
