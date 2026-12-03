@@ -25,7 +25,8 @@ impl Block {
         Some(BlockImeCompositionOwner::BlockText)
     }
 
-    /// Routes delayed native callbacks to the pinned owner after focus has moved.
+    /// Windows 候选回调即使在焦点移动后到达，也必须投递给已固定的输入所有者。
+    #[cfg(target_os = "windows")]
     pub(super) fn current_ime_owner(&self, window: &Window) -> Option<BlockImeCompositionOwner> {
         self.ime_composition_owner()
             .or_else(|| self.focused_ime_owner(window))

@@ -139,7 +139,8 @@ impl Block {
         cx.notify();
     }
 
-    /// Replaces the current virtual composition range without mutating the document model.
+    /// Windows 候选预编辑先暂存而不写入文档，等待原生回调确认或取消。
+    #[cfg(target_os = "windows")]
     pub(super) fn stage_ime_preedit(
         &mut self,
         range_utf16: Option<Range<usize>>,

@@ -24,7 +24,8 @@ impl Block {
         }
     }
 
-    /// 复用 `gmark_ui::text::ime` 在字素边界上钳制选区并保留方向。
+    /// Windows 候选预编辑复用共享的字素边界钳制，避免反向选区丢失方向。
+    #[cfg(target_os = "windows")]
     pub(super) fn clamp_ime_range_preserving_direction(
         text: &str,
         range: Range<usize>,
