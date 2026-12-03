@@ -45,8 +45,6 @@ mod composition_view;
 mod replace;
 
 pub use composition::{BlockImeComposition, BlockImeCompositionOwner, BlockImeOriginalSelection};
-#[cfg(not(target_os = "windows"))]
-pub use composition::{BlockImeComposition, BlockImeCompositionOwner, BlockImeOriginalSelection};
 
 impl Block {
     /// Captures only the owner, revision, and visible selection needed to reject stale paint traces.
