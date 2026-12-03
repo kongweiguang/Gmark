@@ -59,6 +59,15 @@ cp "$ROOT/resources/macos/Info.plist" "$INPUT_APP/Contents/Info.plist"
 cp "$ROOT/resources/macos/gmark.icns" "$INPUT_APP/Contents/Resources/gmark.icns"
 cp "$ROOT/README.md" "$ROOT/LICENSE" "$INPUT_APP/Contents/Resources/"
 chmod +x "$INPUT_APP/Contents/MacOS/gmark"
+
+PDFIUM_DIR="$ROOT/vendor/pdfium/${ARCH}-apple-darwin"
+if [[ -f "$PDFIUM_DIR/libpdfium.dylib" ]]; then
+    mkdir -p "$INPUT_APP/Contents/Frameworks"
+    cp "$PDFIUM_DIR/libpdfium.dylib" "$INPUT_APP/Contents/Frameworks/libpdfium.dylib"
+    if [[ -f "$PDFIUM_DIR/LICENSE.pdfium" ]]; then
+        cp "$PDFIUM_DIR/LICENSE.pdfium" "$INPUT_APP/Contents/Resources/LICENSE.pdfium"
+    fi
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APPLE_VERSION" "$INPUT_APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APPLE_VERSION" "$INPUT_APP/Contents/Info.plist"
 

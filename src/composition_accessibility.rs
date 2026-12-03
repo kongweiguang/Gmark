@@ -10,9 +10,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use accesskit::{Action, ActionData, ActionRequest};
+use accesskit::{Action, ActionData, ActionRequest, NodeId};
 use futures::StreamExt as _;
-use gmark_workbench::Workbench;
+use gmark_workbench::{ModalDialogState, Workbench};
 use gpui::{App, Entity, WeakEntity, Window};
 
 use crate::accessibility::{
@@ -153,21 +153,23 @@ fn dispatch_accessibility_request(
         return;
     };
 
-    if target == CLOSE_CANCEL_ID {
-        wb.update(cx, |this, cx| this.cancel_close_workflow(window, cx));
-        crate::app_menu::abort_pending_quit(cx);
-        return;
-    }
-    if target == CLOSE_DISCARD_ID {
-        wb.update(cx, |this, cx| {
-            let _ = this.confirm_close_discard(window, cx);
+    if let Some(slot) = modal_action_slot(target) {
+        let should_abort_quit = slot == 0
+            && (wb.read(cx).pending_close_dirty_count() > 0
+                || matches!(
+                    wb.read(cx).overlays().modal(),
+                    Some(
+                        ModalDialogState::UnsavedChanges(_)
+                            | ModalDialogState::ExternalConflict(_)
+                            | ModalDialogState::EncodingConversion(_)
+                    )
+                ));
+        let handled = wb.update(cx, |this, cx| {
+            this.dispatch_modal_accessibility_action(slot, window, cx)
         });
-        return;
-    }
-    if target == CLOSE_SAVE_ID {
-        wb.update(cx, |this, cx| {
-            let _ = this.confirm_close_save(window, cx);
-        });
+        if handled && should_abort_quit {
+            crate::app_menu::abort_pending_quit(cx);
+        }
         return;
     }
 
@@ -175,6 +177,19 @@ fn dispatch_accessibility_request(
         wb.update(cx, |this, cx| {
             let _ = this.dispatch_accessibility_action(action, window, cx);
         });
+    }
+}
+
+/// 将模态弹窗的 AccessKit 节点 ID 映射为 `ModalDialogState::accessibility_actions()` 槽位。
+fn modal_action_slot(target: NodeId) -> Option<usize> {
+    if target == CLOSE_CANCEL_ID {
+        Some(0)
+    } else if target == CLOSE_DISCARD_ID {
+        Some(1)
+    } else if target == CLOSE_SAVE_ID {
+        Some(2)
+    } else {
+        None
     }
 }
 

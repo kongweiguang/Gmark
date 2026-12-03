@@ -245,9 +245,7 @@ pub fn summarize_status_bar_localized(
         } else {
             "Paged Source"
         }))
-    } else if mode_picker_enabled
-        && let Some(active_mode) = snapshot.active_mode
-    {
+    } else if mode_picker_enabled && let Some(active_mode) = snapshot.active_mode {
         Some(SharedString::from(canonical_mode_picker_label(
             active_mode,
             strings,
@@ -268,7 +266,9 @@ pub fn summarize_status_bar_localized(
         mode_picker_enabled,
         encoding_label: contrib.encoding_label.clone(),
         line_ending_label: contrib.line_ending_label.clone(),
-        line_ending_picker_enabled: !is_paged_source && snapshot.capabilities.editable && !read_only,
+        line_ending_picker_enabled: !is_paged_source
+            && snapshot.capabilities.editable
+            && !read_only,
         cursor_text,
         word_count_text,
         shared_views_label,
@@ -284,10 +284,14 @@ pub fn summarize_status_bar_localized(
 
 /// 判断当前快照是否处于超大文件分页源码降级模式（不可切换派生视图与行尾格式）。
 fn is_paged_source_snapshot(snapshot: &ChromeSnapshot) -> bool {
-    snapshot.status_bar.mode_label.as_deref().is_some_and(|raw| {
-        let trimmed = raw.trim();
-        trimmed.eq_ignore_ascii_case("paged source") || trimmed == "分页源码"
-    })
+    snapshot
+        .status_bar
+        .mode_label
+        .as_deref()
+        .is_some_and(|raw| {
+            let trimmed = raw.trim();
+            trimmed.eq_ignore_ascii_case("paged source") || trimmed == "分页源码"
+        })
 }
 
 /// 判断当前焦点项是否为真实文档且支持展示右下角统一四模式选择器（排除 Settings/OpenFailure 等工具页）。
@@ -341,8 +345,7 @@ pub fn build_view_mode_picker_overlay_localized(
                 shortcut: None,
                 disabled: !supported,
                 danger: false,
-                command: supported
-                    .then(|| DocumentCommand::SetViewMode(mode.as_str().to_owned())),
+                command: supported.then(|| DocumentCommand::SetViewMode(mode.as_str().to_owned())),
             });
             option_tooltips.push(
                 (!supported).then(|| disabled_mode_reason(snapshot, mode, is_paged, strings)),
@@ -382,6 +385,11 @@ fn disabled_mode_reason(
             "图片仅支持只读预览模式"
         } else {
             "Images support read-only Preview mode only"
+        }),
+        Some("pdf") => SharedString::from(if zh {
+            "PDF 仅支持只读预览模式"
+        } else {
+            "PDF documents support read-only Preview mode only"
         }),
         _ => SharedString::from(if zh {
             "当前文件格式不支持该视图模式"

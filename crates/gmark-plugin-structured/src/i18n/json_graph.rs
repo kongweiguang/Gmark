@@ -198,17 +198,83 @@ pub fn inspector_empty(cx: &App) -> SharedString {
 pub fn inspector_field_label(cx: &App, key: &str) -> &'static str {
     let zh = is_chinese(cx);
     match key {
-        "path" => if zh { "路径" } else { "Path" },
-        "type" => if zh { "类型" } else { "Type" },
-        "value" => if zh { "值" } else { "Value" },
-        "column" => if zh { "列" } else { "Column" },
-        "row" => if zh { "行" } else { "Row" },
-        "line" => if zh { "行号" } else { "Line" },
-        "status" => if zh { "状态" } else { "Status" },
-        "keys" => if zh { "顶层键" } else { "Top Keys" },
-        "children" => if zh { "子节点" } else { "Children" },
-        "valid" => if zh { "有效" } else { "Valid" },
-        "invalid" => if zh { "无效" } else { "Invalid" },
+        "path" => {
+            if zh {
+                "路径"
+            } else {
+                "Path"
+            }
+        }
+        "type" => {
+            if zh {
+                "类型"
+            } else {
+                "Type"
+            }
+        }
+        "value" => {
+            if zh {
+                "值"
+            } else {
+                "Value"
+            }
+        }
+        "column" => {
+            if zh {
+                "列"
+            } else {
+                "Column"
+            }
+        }
+        "row" => {
+            if zh {
+                "行"
+            } else {
+                "Row"
+            }
+        }
+        "line" => {
+            if zh {
+                "行号"
+            } else {
+                "Line"
+            }
+        }
+        "status" => {
+            if zh {
+                "状态"
+            } else {
+                "Status"
+            }
+        }
+        "keys" => {
+            if zh {
+                "顶层键"
+            } else {
+                "Top Keys"
+            }
+        }
+        "children" => {
+            if zh {
+                "子节点"
+            } else {
+                "Children"
+            }
+        }
+        "valid" => {
+            if zh {
+                "有效"
+            } else {
+                "Valid"
+            }
+        }
+        "invalid" => {
+            if zh {
+                "无效"
+            } else {
+                "Invalid"
+            }
+        }
         _ => "",
     }
 }

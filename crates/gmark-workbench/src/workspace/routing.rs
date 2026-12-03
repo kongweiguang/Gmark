@@ -18,9 +18,7 @@ use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, Unsupporte
 use gmark_document_core::{DocumentViewId, FormatId, LoadingPolicy};
 use gpui::{App, Context, SharedString, WeakEntity, Window};
 
-use crate::contracts::{
-    DocumentOpenRequest, NoticeLevel, OutlineEntryContribution,
-};
+use crate::contracts::{DocumentOpenRequest, NoticeLevel, OutlineEntryContribution};
 use crate::pane_tree::{PaneId, TabId};
 use crate::workbench::Workbench;
 
@@ -228,7 +226,10 @@ impl Workbench {
                             let strings = crate::i18n::current_i18n(cx);
                             this.push_notice(
                                 NoticeLevel::Error,
-                                SharedString::from(format!("{}: {detail}", strings.open_failed_title)),
+                                SharedString::from(format!(
+                                    "{}: {detail}",
+                                    strings.open_failed_title
+                                )),
                                 cx,
                             );
                         }
@@ -249,31 +250,57 @@ impl Workbench {
     ) -> Result<WorkspaceActionOutcome> {
         match action {
             WorkspaceAction::OpenPath { path, target_pane } => {
-                let open = WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::WorkspaceTree, policy);
-                Ok(WorkspaceActionOutcome::Opened(self.open_path_via_router(open, router, window, cx)?))
+                let open = WorkspacePathOpen::new(
+                    path,
+                    target_pane,
+                    OpenEntryPoint::WorkspaceTree,
+                    policy,
+                );
+                Ok(WorkspaceActionOutcome::Opened(
+                    self.open_path_via_router(open, router, window, cx)?,
+                ))
             }
             WorkspaceAction::OpenDroppedPaths { paths, target_pane } => {
                 let mut outcomes = Vec::with_capacity(paths.len());
                 for path in paths.into_iter().filter(|p| !p.as_os_str().is_empty()) {
-                    let open = WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::FileDrop, policy);
+                    let open =
+                        WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::FileDrop, policy);
                     outcomes.push(self.open_path_via_router(open, router, window, cx)?);
                 }
                 Ok(WorkspaceActionOutcome::OpenedBatch(outcomes))
             }
-            WorkspaceAction::OpenSearchHit { path, line, target_pane } => {
-                let open = WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::WorkspaceTree, policy);
+            WorkspaceAction::OpenSearchHit {
+                path,
+                line,
+                target_pane,
+            } => {
+                let open = WorkspacePathOpen::new(
+                    path,
+                    target_pane,
+                    OpenEntryPoint::WorkspaceTree,
+                    policy,
+                );
                 let result = self.open_path_via_router(open, router, window, cx)?;
                 if matches!(
                     result,
                     WorkspaceOpenResult::ReusedExisting { .. }
                         | WorkspaceOpenResult::OpenedNew { .. }
                 ) {
-                    let _ = self.dispatch_document_command(build_jump_line_command(line.max(1)), window, cx);
+                    let _ = self.dispatch_document_command(
+                        build_jump_line_command(line.max(1)),
+                        window,
+                        cx,
+                    );
                 }
                 Ok(WorkspaceActionOutcome::Opened(result))
             }
             WorkspaceAction::OpenCreatedFile { path, target_pane } => {
-                let open = WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::WorkspaceTree, policy);
+                let open = WorkspacePathOpen::new(
+                    path,
+                    target_pane,
+                    OpenEntryPoint::WorkspaceTree,
+                    policy,
+                );
                 let result = self.open_path_via_router(open, router, window, cx)?;
                 // 严格保证新建文件打开后首帧焦点落在实际可编辑项上。
                 if let Some(item) = self.focused_item() {
@@ -336,30 +363,65 @@ impl Workbench {
             .unwrap_or_else(|| self.focused_pane_id());
 
         match &route_outcome {
-            OpenRouteOutcome::Markdown(route) => {
-                self.open_routed_file(pane_id, (&route.format_id, &route.open.file_path, &route.plan.initial_view), entry_point, window, cx)
-            }
-            OpenRouteOutcome::StructuredOrSource(route) => {
-                self.open_routed_file(pane_id, (&route.format_id, &route.open.file_path, &route.plan.initial_view), entry_point, window, cx)
-            }
-            OpenRouteOutcome::Svg(route) => {
-                self.open_routed_file(pane_id, (&route.format_id, &route.open.file_path, &route.plan.initial_view), entry_point, window, cx)
-            }
+            OpenRouteOutcome::Markdown(route) => self.open_routed_file(
+                pane_id,
+                (
+                    &route.format_id,
+                    &route.open.file_path,
+                    &route.plan.initial_view,
+                ),
+                entry_point,
+                window,
+                cx,
+            ),
+            OpenRouteOutcome::StructuredOrSource(route) => self.open_routed_file(
+                pane_id,
+                (
+                    &route.format_id,
+                    &route.open.file_path,
+                    &route.plan.initial_view,
+                ),
+                entry_point,
+                window,
+                cx,
+            ),
+            OpenRouteOutcome::Svg(route) => self.open_routed_file(
+                pane_id,
+                (
+                    &route.format_id,
+                    &route.open.file_path,
+                    &route.plan.initial_view,
+                ),
+                entry_point,
+                window,
+                cx,
+            ),
             OpenRouteOutcome::Paged(route) => {
                 // 超限或安全源码回退文档统一经 `FormatId::PLAIN_TEXT` + `"paged-source"` 分页源码工厂打开，
                 // 绝不把 Markdown/SVG/结构化格式原样交给常驻工厂导致创建失败。
                 let paged_view = DocumentViewId::new("paged-source");
-                self.open_routed_file(pane_id, (&FormatId::PLAIN_TEXT, &route.open.file_path, &paged_view), entry_point, window, cx)
-            }
-            OpenRouteOutcome::Image(route) => {
-                let mut request = DocumentOpenRequest::for_path(
-                    route.format_id.clone(),
-                    route.path.clone(),
+                self.open_routed_file(
+                    pane_id,
+                    (&FormatId::PLAIN_TEXT, &route.open.file_path, &paged_view),
                     entry_point,
-                );
-                request.initial_view = Some(route.plan.initial_view.clone());
-                self.create_and_focus_routed_item(pane_id, request, route.path.clone(), window, cx)
+                    window,
+                    cx,
+                )
             }
+            OpenRouteOutcome::Image(route) => self.open_routed_file(
+                pane_id,
+                (&route.format_id, &route.path, &route.plan.initial_view),
+                entry_point,
+                window,
+                cx,
+            ),
+            OpenRouteOutcome::Pdf(route) => self.open_routed_file(
+                pane_id,
+                (&route.format_id, &route.path, &route.plan.initial_view),
+                entry_point,
+                window,
+                cx,
+            ),
             OpenRouteOutcome::Unsupported {
                 path,
                 extension,

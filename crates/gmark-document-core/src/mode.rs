@@ -78,7 +78,7 @@ impl DocumentMode {
             | "delimited-table" => Some(Self::Live),
             "source" | "paged-source" | "paged source" => Some(Self::Source),
             "split" => Some(Self::Split),
-            "preview" | "svg-preview" | "image-preview" => Some(Self::Preview),
+            "preview" | "svg-preview" | "image-preview" | "pdf-preview" => Some(Self::Preview),
             _ => None,
         }
     }

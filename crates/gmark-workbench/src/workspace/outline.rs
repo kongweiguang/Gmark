@@ -14,9 +14,7 @@ use gmark_ui::i18n::I18nStrings;
 use gpui::{App, Context, SharedString, Window};
 
 use crate::chrome::ChromeSnapshot;
-use crate::contracts::{
-    CommandDispatchResult, OutlineContribution, OutlineEntryContribution,
-};
+use crate::contracts::{CommandDispatchResult, OutlineContribution, OutlineEntryContribution};
 use crate::i18n::localize_mode_label;
 use crate::workbench::Workbench;
 
@@ -43,6 +41,8 @@ pub struct DocumentSidebarHeader {
 }
 
 /// 依据 `ChromeSnapshot` 的 `format_id` 与分页状态解析右侧文档导航栏专属图标与标题。
+///
+/// PDF 文档存在非 `"info:"` 前缀的真实书签条目时展示可跳转书签大纲，否则回退为文档信息模式。
 #[must_use]
 pub fn document_sidebar_header(
     snapshot: &ChromeSnapshot,
@@ -66,6 +66,26 @@ pub fn document_sidebar_header(
             icon: OUTLINE_ICON,
             is_info_mode: false,
         },
+        Some("pdf") => {
+            let has_bookmarks = snapshot
+                .outline
+                .entries
+                .iter()
+                .any(|entry| !entry.id.starts_with("info:"));
+            if has_bookmarks {
+                DocumentSidebarHeader {
+                    title: strings.workspace_tab_outline.clone().into(),
+                    icon: OUTLINE_ICON,
+                    is_info_mode: false,
+                }
+            } else {
+                DocumentSidebarHeader {
+                    title: strings.document_sidebar_info.clone().into(),
+                    icon: INFO_ICON,
+                    is_info_mode: true,
+                }
+            }
+        }
         Some("json" | "json_lines" | "jsonl") => DocumentSidebarHeader {
             title: strings.document_sidebar_structure.clone().into(),
             icon: STRUCTURE_ICON,

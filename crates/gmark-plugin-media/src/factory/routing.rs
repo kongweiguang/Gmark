@@ -239,6 +239,15 @@ fn fallback_delegated_request(
             entry_point,
             item_id,
         },
+        OpenRouteOutcome::Pdf(route) => DocumentOpenRequest {
+            format_id: FormatId::PDF,
+            path: Some(route.path),
+            recovery_id: None,
+            initial_view: Some(route.plan.initial_view),
+            view_state,
+            entry_point,
+            item_id,
+        },
         OpenRouteOutcome::Svg(route) => DocumentOpenRequest {
             format_id: FormatId::SVG,
             path: Some(route.open.file_path),

@@ -185,7 +185,11 @@ impl Workbench {
             && let Some(item) = self.focused_item()
             && let Err(error) = item.reload_from_disk(cx)
         {
-            self.push_notice(NoticeLevel::Error, SharedString::from(error.to_string()), cx);
+            self.push_notice(
+                NoticeLevel::Error,
+                SharedString::from(error.to_string()),
+                cx,
+            );
         }
     }
 
@@ -217,7 +221,11 @@ impl Workbench {
             && let (Some(item), Some(path)) = (self.focused_item(), target_path)
             && let Err(error) = item.execute_save(&path, false, window, cx)
         {
-            self.push_notice(NoticeLevel::Error, SharedString::from(error.to_string()), cx);
+            self.push_notice(
+                NoticeLevel::Error,
+                SharedString::from(error.to_string()),
+                cx,
+            );
         }
     }
 
@@ -315,7 +323,11 @@ impl Workbench {
                 cx.notify();
             }
             Err(error) => {
-                self.push_notice(NoticeLevel::Error, SharedString::from(error.to_string()), cx);
+                self.push_notice(
+                    NoticeLevel::Error,
+                    SharedString::from(error.to_string()),
+                    cx,
+                );
                 cx.notify();
             }
         }
@@ -400,9 +412,7 @@ impl Workbench {
             .map(|input| input.read(cx).text().trim().to_owned())
             .filter(|text| !text.is_empty())
             .or_else(|| match self.overlays.modal() {
-                Some(ModalDialogState::ResourceTitle(data)) => {
-                    Some(data.default_title.to_string())
-                }
+                Some(ModalDialogState::ResourceTitle(data)) => Some(data.default_title.to_string()),
                 _ => None,
             })
             .unwrap_or_default();
@@ -412,6 +422,54 @@ impl Workbench {
             window,
             cx,
         );
+    }
+
+    /// 按无障碍动作槽位分发当前活动模态弹窗的按钮语义（`0` 固定取消/关闭，`1`/`2` 按视觉顺序对应）。
+    pub fn dispatch_modal_accessibility_action(
+        &mut self,
+        action_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use ModalDialogState as M;
+        let Some(modal) = self.overlays.modal() else {
+            return false;
+        };
+        let cancellable = matches!(modal, M::ExportProgress(p) if p.cancellable);
+        match (modal, action_index) {
+            (M::UnsavedChanges(_) | M::ExternalConflict(_) | M::EncodingConversion(_), 0) => {
+                self.cancel_close_workflow(window, cx);
+            }
+            (M::UnsavedChanges(_), 1) => {
+                let _ = self.confirm_close_discard(window, cx);
+            }
+            (M::UnsavedChanges(_), 2) => {
+                let _ = self.confirm_close_save(window, cx);
+            }
+            (M::DropReplace(_), 1) => self.handle_drop_replace_choice(false, window, cx),
+            (M::DropReplace(_), 2) => self.handle_drop_replace_choice(true, window, cx),
+            (M::ExternalConflict(_), 1) => self.handle_external_conflict_reload(window, cx),
+            (M::ExternalConflict(_), 2) => self.handle_external_conflict_overwrite(window, cx),
+            (M::EncodingConversion(_), 1) => self.handle_encoding_keep_original(window, cx),
+            (M::EncodingConversion(_), 2) => self.handle_encoding_convert_utf8(window, cx),
+            (M::ExportProgress(_), 0) if cancellable => self.cancel_active_export(window, cx),
+            (M::TableInsert(_), 1) => self.confirm_table_insert(window, cx),
+            (M::TableFragmentMerge(_), 1) => self.confirm_table_fragment_merge(window, cx),
+            (M::ResourceTitle(_), 1) => self.confirm_resource_title(window, cx),
+            (
+                M::DropReplace(_)
+                | M::TableInsert(_)
+                | M::TableFragmentMerge(_)
+                | M::ResourceTitle(_)
+                | M::Info(_)
+                | M::DiagramOverlay(_)
+                | M::Custom(_)
+                | M::WorkspaceOp(_),
+                0,
+            ) => self.close_modal_and_cleanup(window, cx),
+            _ => return false,
+        }
+        true
     }
 
     pub(super) fn close_modal_and_cleanup(&mut self, window: &mut Window, cx: &mut Context<Self>) {

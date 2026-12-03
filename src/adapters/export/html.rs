@@ -5,9 +5,7 @@
 use std::path::Path;
 
 use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences};
-pub(crate) use gmark_infrastructure::export::{
-    ExportMediaDisplay, ExportMediaMode, ExportOptions,
-};
+pub(crate) use gmark_infrastructure::export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
 
 use crate::theme::{Theme, export_theme};
 

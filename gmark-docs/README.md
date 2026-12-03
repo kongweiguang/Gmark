@@ -15,6 +15,7 @@
 - [Mermaid 图表](./markdown/04-mermaid.md)：流程图、时序图、状态图、类图、ER 图和其它图表。
 - [交互渲染能力](./markdown/05-interactive-rendering.md)：可见文本查找、折叠、宽表、剪贴板和公式结构模板。
 - [结构化数据与 SVG / 图片样本](./data/README.md)：JSON、JSONL、CSV、TSV、SVG（含透明、无 `viewBox` 与错误回退样本）及位图预览测试文件。
+- [PDF 渲染与书签样本](./data/pdf/sample.pdf)：3 页含书签大纲、可检索正文与矢量边框的轻量 PDF 阅读样例。
 
 ## 目录分类
 
@@ -24,7 +25,8 @@ gmark-docs/
 └── data/
     ├── json/        JSON 与 JSONL
     ├── table/       CSV 与 TSV
-    └── svg/         SVG 源码与预览
+    ├── svg/         SVG 源码与预览
+    └── pdf/         PDF 阅读与书签样例
 ```
 
 ## 语法覆盖

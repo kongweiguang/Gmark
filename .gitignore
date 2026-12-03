@@ -17,14 +17,17 @@ __pycache__/
 /.agents
 /.codex
 /docs/*
+/vendor/pdfium/
 AGENTS.md
 
 # BEGIN UPDENG
 # @author kongweiguang
 /.agents/
+/.claude/agents/
 /.codex/
 /.updeng/
 /AGENTS.md
+/CLAUDE.md
 .env
 .env.*
 !.env.example

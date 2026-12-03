@@ -109,6 +109,15 @@ pub(super) fn mount_prepared_file_outcome(
             }
             drop(route);
         }
+        OpenRouteOutcome::Pdf(route) => {
+            let mut request = DocumentOpenRequest::for_path(
+                route.format_id.clone(),
+                route.path.clone(),
+                OpenEntryPoint::NewWindow,
+            );
+            request.initial_view = Some(route.plan.initial_view.clone());
+            let _ = wb.open_document(request, None, window, cx);
+        }
         media_or_failure @ (OpenRouteOutcome::Svg(_)
         | OpenRouteOutcome::Image(_)
         | OpenRouteOutcome::Unsupported { .. }

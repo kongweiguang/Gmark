@@ -9,9 +9,7 @@
 //! - 仅传入目录且根目录存在 `README.md` 时自动在工作区窗口打开 `README.md` 方便即时阅读，
 //!   否则打开干净未命名页，且左侧工作区文件树始终展开。
 
-use super::open::{
-    default_loading_policy, open_file_in_new_window, window_options_for,
-};
+use super::open::{default_loading_policy, open_file_in_new_window, window_options_for};
 use super::open_parts::{
     FILE_OPEN_DEADLINE, OpenCancellation, mount_prepared_file_outcome, prepare_file_open,
 };
@@ -201,8 +199,12 @@ fn spawn_folder_initial_files(
         let operation = cx.background_spawn(async move {
             let mut prepared = Vec::with_capacity(worker_files.len());
             for path in worker_files {
-                let item =
-                    prepare_file_open(Arc::clone(&router), path, loading, worker_cancellation.clone())?;
+                let item = prepare_file_open(
+                    Arc::clone(&router),
+                    path,
+                    loading,
+                    worker_cancellation.clone(),
+                )?;
                 prepared.push(item);
             }
             Ok::<_, anyhow::Error>(prepared)

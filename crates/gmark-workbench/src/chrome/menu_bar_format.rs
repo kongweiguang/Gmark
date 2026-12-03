@@ -60,10 +60,21 @@ pub fn build_format_top_level_menu_with_shortcuts(
         "markdown" => Some(build_markdown_menu(strings, chinese, shortcut_overrides)),
         "json" => Some(build_json_menu(strings, chinese)),
         "json_lines" | "jsonl" => Some(build_jsonl_menu(strings, chinese)),
-        "csv" => Some(build_delimited_menu("menu.format.csv", "CSV", strings, chinese)),
-        "tsv" => Some(build_delimited_menu("menu.format.tsv", "TSV", strings, chinese)),
+        "csv" => Some(build_delimited_menu(
+            "menu.format.csv",
+            "CSV",
+            strings,
+            chinese,
+        )),
+        "tsv" => Some(build_delimited_menu(
+            "menu.format.tsv",
+            "TSV",
+            strings,
+            chinese,
+        )),
         "svg" => Some(build_svg_menu(strings, chinese)),
         "image" => Some(build_image_menu(strings, chinese)),
+        "pdf" => Some(build_pdf_menu(strings, chinese)),
         _ => Some(build_text_menu(strings)),
     }
 }
@@ -319,41 +330,30 @@ fn build_delimited_menu(
 }
 
 fn build_svg_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
+    let pick = |zh, en| if chinese { zh } else { en };
     TopLevelMenu {
         id: "menu.format.svg".into(),
         label: "SVG".into(),
         items: vec![
-            doc_item(
+            custom_doc_item(
                 "menu.format.svg_zoom_in",
-                if chinese { "放大" } else { "Zoom In" },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.zoom_in".to_owned()),
+                pick("放大", "Zoom In"),
+                "media.zoom_in",
             ),
-            doc_item(
+            custom_doc_item(
                 "menu.format.svg_zoom_out",
-                if chinese { "缩小" } else { "Zoom Out" },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.zoom_out".to_owned()),
+                pick("缩小", "Zoom Out"),
+                "media.zoom_out",
             ),
-            doc_item(
+            custom_doc_item(
                 "menu.format.svg_zoom_reset",
-                if chinese {
-                    "实际大小 (100%)"
-                } else {
-                    "Actual Size (100%)"
-                },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.zoom_reset".to_owned()),
+                pick("实际大小 (100%)", "Actual Size (100%)"),
+                "media.zoom_reset",
             ),
-            doc_item(
+            custom_doc_item(
                 "menu.format.svg_fit",
-                if chinese { "适配视图" } else { "Fit View" },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.fit_width".to_owned()),
+                pick("适配视图", "Fit View"),
+                "media.fit_width",
             ),
             MenuBarItem::Separator,
             doc_item(
@@ -376,43 +376,101 @@ fn build_svg_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
 }
 
 fn build_image_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
+    let pick = |zh, en| if chinese { zh } else { en };
     TopLevelMenu {
         id: "menu.format.image".into(),
-        label: SharedString::from(if chinese { "图片" } else { "Image" }),
+        label: SharedString::from(pick("图片", "Image")),
         items: vec![
-            doc_item(
+            custom_doc_item(
                 "menu.format.image_zoom_in",
-                if chinese { "放大" } else { "Zoom In" },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.zoom_in".to_owned()),
+                pick("放大", "Zoom In"),
+                "media.zoom_in",
             ),
-            doc_item(
+            custom_doc_item(
                 "menu.format.image_zoom_out",
-                if chinese { "缩小" } else { "Zoom Out" },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.zoom_out".to_owned()),
+                pick("缩小", "Zoom Out"),
+                "media.zoom_out",
             ),
-            doc_item(
+            custom_doc_item(
                 "menu.format.image_zoom_reset",
-                if chinese {
-                    "实际大小 (100%)"
-                } else {
-                    "Actual Size (100%)"
-                },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.zoom_reset".to_owned()),
+                pick("实际大小 (100%)", "Actual Size (100%)"),
+                "media.zoom_reset",
             ),
-            doc_item(
+            custom_doc_item(
                 "menu.format.image_fit",
-                if chinese { "适配视图" } else { "Fit View" },
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("media.fit_width".to_owned()),
+                pick("适配视图", "Fit View"),
+                "media.fit_width",
             ),
             MenuBarItem::Separator,
+            doc_item(
+                "menu.format.document_info",
+                strings.document_sidebar_info.as_str(),
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::ShowDocumentInfo,
+            ),
+        ],
+    }
+}
+
+/// 构造 PDF 专属顶级菜单，覆盖缩放、翻页、查找与书签大纲/文档信息，避免无贡献时退回「文本」菜单。
+fn build_pdf_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
+    let pick = |zh, en| if chinese { zh } else { en };
+    TopLevelMenu {
+        id: "menu.format.pdf".into(),
+        label: "PDF".into(),
+        items: vec![
+            custom_doc_item(
+                "menu.format.pdf_zoom_in",
+                pick("放大", "Zoom In"),
+                "pdf.zoom_in",
+            ),
+            custom_doc_item(
+                "menu.format.pdf_zoom_out",
+                pick("缩小", "Zoom Out"),
+                "pdf.zoom_out",
+            ),
+            custom_doc_item(
+                "menu.format.pdf_zoom_reset",
+                pick("实际大小 (100%)", "Actual Size (100%)"),
+                "pdf.zoom_reset",
+            ),
+            custom_doc_item(
+                "menu.format.pdf_fit_width",
+                pick("适配宽度", "Fit Width"),
+                "pdf.fit_width",
+            ),
+            custom_doc_item(
+                "menu.format.pdf_fit_page",
+                pick("适配整页", "Fit Page"),
+                "pdf.fit_page",
+            ),
+            MenuBarItem::Separator,
+            custom_doc_item(
+                "menu.format.pdf_prev_page",
+                pick("上一页", "Previous Page"),
+                "pdf.prev_page",
+            ),
+            custom_doc_item(
+                "menu.format.pdf_next_page",
+                pick("下一页", "Next Page"),
+                "pdf.next_page",
+            ),
+            MenuBarItem::Separator,
+            doc_item(
+                "menu.format.pdf_find",
+                strings.preferences_shortcut_find_in_document.as_str(),
+                None,
+                CommandCapabilityRequirement::Searchable,
+                DocumentCommand::Find,
+            ),
+            doc_item(
+                "menu.format.pdf_outline",
+                strings.workspace_tab_outline.as_str(),
+                None,
+                CommandCapabilityRequirement::Outline,
+                DocumentCommand::ShowDocumentOutline,
+            ),
             doc_item(
                 "menu.format.document_info",
                 strings.document_sidebar_info.as_str(),
@@ -446,6 +504,17 @@ fn build_text_menu(strings: &I18nStrings) -> TopLevelMenu {
             ),
         ],
     }
+}
+
+/// 构造始终可用、通过 `DocumentCommand::Custom` 路由的格式专属菜单动作项，减少重复样板代码。
+fn custom_doc_item(id: &'static str, label: &str, command: &str) -> MenuBarItem {
+    doc_item(
+        id,
+        label,
+        None,
+        CommandCapabilityRequirement::Always,
+        DocumentCommand::Custom(command.to_owned()),
+    )
 }
 
 fn doc_item(

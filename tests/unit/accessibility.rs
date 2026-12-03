@@ -1,6 +1,89 @@
 // @author kongweiguang
 
+use std::collections::{HashMap, HashSet};
+
 use super::*;
+
+/// 严格校验 `accesskit::TreeUpdate` 满足平台消费者树不变量，防止在 FFI 边界触发 panic：
+/// - `tree.root` 存在且在 `nodes` 中；
+/// - `nodes` 无重复 `NodeId`；
+/// - 所有 `children()` ID 均指向已发射节点；
+/// - 根节点有 0 个父节点，每个非根节点恰好有 1 个父节点（无孤儿、无多父）；
+/// - `focus` 及所有 `TextSelection` 的 `anchor`/`focus` 节点、`active_descendant` 均在 `nodes` 中。
+fn assert_valid_accesskit_tree(update: &TreeUpdate) {
+    let root_id = update
+        .tree
+        .as_ref()
+        .expect("TreeUpdate must include root tree metadata")
+        .root;
+
+    let mut nodes_by_id = HashMap::with_capacity(update.nodes.len());
+    for (id, node) in &update.nodes {
+        assert!(
+            nodes_by_id.insert(*id, node).is_none(),
+            "duplicate NodeId in TreeUpdate: {id:?}"
+        );
+    }
+    assert!(
+        nodes_by_id.contains_key(&root_id),
+        "root node {root_id:?} missing from TreeUpdate::nodes"
+    );
+    assert!(
+        nodes_by_id.contains_key(&update.focus),
+        "focus node {:?} missing from TreeUpdate::nodes",
+        update.focus
+    );
+
+    let mut parent_counts: HashMap<NodeId, usize> = HashMap::with_capacity(nodes_by_id.len());
+    for (&parent_id, node) in &nodes_by_id {
+        let mut seen_children = HashSet::new();
+        for &child_id in node.children() {
+            assert!(
+                nodes_by_id.contains_key(&child_id),
+                "child {child_id:?} of {parent_id:?} is missing from TreeUpdate::nodes"
+            );
+            assert!(
+                seen_children.insert(child_id),
+                "parent {parent_id:?} lists duplicate child {child_id:?}"
+            );
+            *parent_counts.entry(child_id).or_insert(0) += 1;
+        }
+        if let Some(selection) = node.text_selection() {
+            assert!(
+                nodes_by_id.contains_key(&selection.anchor.node),
+                "text selection anchor {:?} on {parent_id:?} missing from nodes",
+                selection.anchor.node
+            );
+            assert!(
+                nodes_by_id.contains_key(&selection.focus.node),
+                "text selection focus {:?} on {parent_id:?} missing from nodes",
+                selection.focus.node
+            );
+        }
+        if let Some(active) = node.active_descendant() {
+            assert!(
+                nodes_by_id.contains_key(&active),
+                "active_descendant {active:?} on {parent_id:?} missing from nodes"
+            );
+        }
+    }
+
+    assert_eq!(
+        parent_counts.get(&root_id).copied().unwrap_or(0),
+        0,
+        "root node {root_id:?} must not have a parent"
+    );
+    for &id in nodes_by_id.keys() {
+        if id == root_id {
+            continue;
+        }
+        let parents = parent_counts.get(&id).copied().unwrap_or(0);
+        assert_eq!(
+            parents, 1,
+            "non-root node {id:?} must have exactly 1 parent, found {parents}"
+        );
+    }
+}
 
 #[test]
 fn semantic_tree_is_bounded_and_exposes_source_contract() {
@@ -24,6 +107,7 @@ fn semantic_tree_is_bounded_and_exposes_source_contract() {
     }
     .bounded();
     let tree = build_tree(snapshot);
+    assert_valid_accesskit_tree(&tree);
     assert_eq!(tree.tree.as_ref().map(|tree| tree.root), Some(ROOT_ID));
     assert_eq!(tree.focus, DOCUMENT_ID);
     assert!(tree.nodes.len() <= MAX_EXPOSED_LINES * 2 + 12);
@@ -66,6 +150,7 @@ fn semantic_tree_announces_rendered_mode() {
         mode: AccessibilityMode::Live,
         ..EditorAccessibilitySnapshot::default()
     });
+    assert_valid_accesskit_tree(&tree);
     let document = tree
         .nodes
         .iter()
@@ -94,6 +179,7 @@ fn fold_buttons_expose_expanded_state() {
         }],
         ..EditorAccessibilitySnapshot::default()
     });
+    assert_valid_accesskit_tree(&tree);
     let button = tree
         .nodes
         .iter()
@@ -113,6 +199,7 @@ fn fold_buttons_expose_expanded_state() {
         }],
         ..EditorAccessibilitySnapshot::default()
     });
+    assert_valid_accesskit_tree(&tree);
     let button = tree
         .nodes
         .iter()
@@ -131,6 +218,7 @@ fn busy_document_exposes_progress_role() {
         busy: true,
         ..EditorAccessibilitySnapshot::default()
     });
+    assert_valid_accesskit_tree(&tree);
     let status = tree
         .nodes
         .iter()
@@ -147,6 +235,7 @@ fn updater_actions_expose_stable_secondary_and_primary_buttons() {
         update_actions: vec!["Later".to_owned(), "Restart and Install".to_owned()],
         ..EditorAccessibilitySnapshot::default()
     });
+    assert_valid_accesskit_tree(&tree);
     let secondary = tree
         .nodes
         .iter()
@@ -176,6 +265,7 @@ fn unsaved_close_actions_expose_all_three_decisions() {
         ],
         ..EditorAccessibilitySnapshot::default()
     });
+    assert_valid_accesskit_tree(&tree);
     for (id, label) in [
         (CLOSE_CANCEL_ID, "Continue Editing"),
         (CLOSE_DISCARD_ID, "Discard and Close"),
@@ -218,6 +308,8 @@ fn semantic_text_budget_is_utf8_safe() {
             .iter()
             .all(|(_, text)| text.is_char_boundary(text.len()))
     );
+    let tree = build_tree(snapshot);
+    assert_valid_accesskit_tree(&tree);
 }
 
 #[test]
@@ -267,6 +359,7 @@ fn active_math_exposes_slot_tabs_page_and_grid_roving_focus() {
         }),
         ..EditorAccessibilitySnapshot::default()
     });
+    assert_valid_accesskit_tree(&tree);
     let math = tree
         .nodes
         .iter()
@@ -317,4 +410,185 @@ fn active_math_exposes_slot_tabs_page_and_grid_roving_focus() {
         .expect("active grid cell");
     assert!(cell.supports_action(Action::Focus));
     assert_eq!(tree.focus, MATH_INPUT_ID);
+}
+
+/// 回归测试：覆盖 0..=4 个模态动作与 0..=3 个更新动作的全部基数组合，
+/// 确保 `root.children()` 与已发射节点严格一一对应且不产生悬空子 ID。
+#[test]
+fn modal_actions_of_all_cardinalities_produce_valid_trees() {
+    let close_slots = [CLOSE_CANCEL_ID, CLOSE_DISCARD_ID, CLOSE_SAVE_ID];
+    let update_slots = [UPDATE_SECONDARY_ID, UPDATE_PRIMARY_ID];
+
+    for close_len in 0..=4 {
+        for update_len in 0..=3 {
+            let close_actions: Vec<String> = (0..close_len)
+                .map(|index| format!("Modal Action {index}"))
+                .collect();
+            let update_actions: Vec<String> = (0..update_len)
+                .map(|index| format!("Update Action {index}"))
+                .collect();
+
+            let tree = build_tree(EditorAccessibilitySnapshot {
+                close_actions: close_actions.clone(),
+                update_actions: update_actions.clone(),
+                ..EditorAccessibilitySnapshot::default()
+            });
+            assert_valid_accesskit_tree(&tree);
+
+            let expected_close = close_len.min(close_slots.len());
+            for (slot, id) in close_slots.iter().enumerate() {
+                let found = tree.nodes.iter().find(|(node_id, _)| node_id == id);
+                if slot < expected_close {
+                    let (_, node) = found.expect("expected modal action node");
+                    assert_eq!(node.label(), Some(close_actions[slot].as_str()));
+                    assert!(node.supports_action(Action::Click));
+                } else {
+                    assert!(
+                        found.is_none(),
+                        "unexpected modal action slot {slot} for close_len={close_len}"
+                    );
+                }
+            }
+
+            let expected_update = update_len.min(update_slots.len());
+            for (slot, id) in update_slots.iter().enumerate() {
+                let found = tree.nodes.iter().find(|(node_id, _)| node_id == id);
+                if slot < expected_update {
+                    let (_, node) = found.expect("expected update action node");
+                    assert_eq!(node.label(), Some(update_actions[slot].as_str()));
+                    assert!(node.supports_action(Action::Click));
+                } else {
+                    assert!(
+                        found.is_none(),
+                        "unexpected update action slot {slot} for update_len={update_len}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 回归测试：重复 `start_line` 折叠、`SourceLine` 与 `Rendered` 碰撞、重复 `(row, column)`
+/// 公式矩阵单元均不得导致重复 `NodeId` 或多父节点违规。
+#[test]
+fn duplicate_folds_and_math_cells_never_violate_tree_invariants() {
+    let tree = build_tree(EditorAccessibilitySnapshot {
+        lines: vec![
+            (0, "# heading".to_owned()),
+            (1, "body".to_owned()),
+            (2, "## sub".to_owned()),
+        ],
+        folds: vec![
+            AccessibilityFold {
+                start_line: 0,
+                end_line: 1,
+                collapsed: false,
+                target: Some(AccessibilityFoldTarget::SourceLine),
+            },
+            AccessibilityFold {
+                start_line: 0,
+                end_line: 2,
+                collapsed: true,
+                target: Some(AccessibilityFoldTarget::SourceLine),
+            },
+            AccessibilityFold {
+                start_line: 0,
+                end_line: 1,
+                collapsed: false,
+                target: Some(AccessibilityFoldTarget::Rendered {
+                    key: "heading:0".to_owned(),
+                    heading: true,
+                }),
+            },
+            AccessibilityFold {
+                start_line: 2,
+                end_line: 2,
+                collapsed: false,
+                target: Some(AccessibilityFoldTarget::Rendered {
+                    key: "heading:2:a".to_owned(),
+                    heading: true,
+                }),
+            },
+            AccessibilityFold {
+                start_line: 2,
+                end_line: 2,
+                collapsed: true,
+                target: Some(AccessibilityFoldTarget::Rendered {
+                    key: "heading:2:b".to_owned(),
+                    heading: true,
+                }),
+            },
+        ],
+        math: Some(AccessibilityMath {
+            source: "\\begin{matrix}a&b\\end{matrix}".to_owned(),
+            slot_value: "a".to_owned(),
+            slot_cursor: 0,
+            slot_label: "Formula slot".to_owned(),
+            symbols_label: "Symbols".to_owned(),
+            structures_label: "Structures".to_owned(),
+            page: AccessibilityMathPage::Symbols,
+            controls: Vec::new(),
+            grid: Some(AccessibilityMathGrid {
+                rows: 1,
+                columns: 2,
+                active_row: 0,
+                active_column: 1,
+                cells: vec![
+                    AccessibilityMathGridCell {
+                        row: 0,
+                        column: 0,
+                        value: "a".to_owned(),
+                    },
+                    AccessibilityMathGridCell {
+                        row: 0,
+                        column: 0,
+                        value: "a-dup".to_owned(),
+                    },
+                    AccessibilityMathGridCell {
+                        row: 0,
+                        column: 1,
+                        value: "b".to_owned(),
+                    },
+                    AccessibilityMathGridCell {
+                        row: 0,
+                        column: 1,
+                        value: "b-dup".to_owned(),
+                    },
+                ],
+            }),
+        }),
+        ..EditorAccessibilitySnapshot::default()
+    });
+    assert_valid_accesskit_tree(&tree);
+
+    let root = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == ROOT_ID)
+        .map(|(_, node)| node)
+        .expect("root node");
+    let line0_fold_id = NodeId(FIRST_FOLD_ID);
+    let line2_fold_id = NodeId(FIRST_FOLD_ID + 2);
+    // `start_line = 0` 已由 `SourceLine` 挂入行内段落，不得重复挂到 `root`
+    assert!(!root.children().contains(&line0_fold_id));
+    // `start_line = 2` 的重复 `Rendered` 折叠仅挂入 `root` 一次
+    assert_eq!(
+        root.children()
+            .iter()
+            .filter(|id| **id == line2_fold_id)
+            .count(),
+        1
+    );
+
+    let grid = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == MATH_GRID_ID)
+        .map(|(_, node)| node)
+        .expect("math grid");
+    assert_eq!(grid.children().len(), 2);
+    assert_eq!(
+        grid.active_descendant(),
+        Some(NodeId(FIRST_MATH_GRID_CELL_ID + 1))
+    );
 }

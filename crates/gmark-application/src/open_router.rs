@@ -27,7 +27,7 @@ mod types;
 
 pub use types::{
     OpenEntryPoint, OpenRouteOutcome, OpenedHostRoute, OpenedImageRoute, OpenedMarkdownRoute,
-    OpenedSvgRoute, UnsupportedReason, is_known_unsupported_binary_extension,
+    OpenedPdfRoute, OpenedSvgRoute, UnsupportedReason, is_known_unsupported_binary_extension,
 };
 use types::{error_indicates_binary_or_unsupported, path_extension_lowercase};
 
@@ -278,6 +278,14 @@ impl OpenRouter {
             estimated_structural_units: 0,
         };
         let plan = OpenPolicyResolver.resolve_for_format(policy, &profile, descriptor);
+        if descriptor.id == FormatId::PDF {
+            return OpenRouteOutcome::Pdf(OpenedPdfRoute {
+                path: path.to_path_buf(),
+                format_id: descriptor.id.clone(),
+                plan,
+                capabilities: descriptor.default_capabilities,
+            });
+        }
         OpenRouteOutcome::Image(OpenedImageRoute {
             path: path.to_path_buf(),
             format_id: descriptor.id.clone(),

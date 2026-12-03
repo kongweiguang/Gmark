@@ -57,7 +57,7 @@ fn custom_bundle_descriptor(
 #[test]
 fn builtin_default_registers_all_expected_formats_and_extensions() {
     let registry = FormatRegistry::builtin_default();
-    assert_eq!(registry.all().len(), 8);
+    assert_eq!(registry.all().len(), 9);
 
     // 核对内置集合无重复或空标识，可逐条重新注册到空注册表。
     let mut rebuilt = FormatRegistry::new();
@@ -83,6 +83,8 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
         ("webp", FormatId::IMAGE),
         ("bmp", FormatId::IMAGE),
         ("ico", FormatId::IMAGE),
+        ("pdf", FormatId::PDF),
+        (".PDF", FormatId::PDF),
         ("txt", FormatId::PLAIN_TEXT),
     ] {
         let resolved = registry
@@ -102,6 +104,12 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
             .resolve_by_path(Path::new("assets/logo.PNG"))
             .map(|d| d.id.clone()),
         Some(FormatId::IMAGE)
+    );
+    assert_eq!(
+        registry
+            .resolve_by_path(Path::new("docs/manual.PDF"))
+            .map(|d| d.id.clone()),
+        Some(FormatId::PDF)
     );
     assert_eq!(registry.resolve_by_extension(""), None);
     assert_eq!(registry.resolve_by_extension("."), None);
@@ -137,6 +145,18 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
         }
     );
     assert_eq!(image.legacy_document_format, None);
+
+    let pdf = registry.get(FormatId::PDF).expect("builtin pdf");
+    assert_eq!(pdf.label, "PDF");
+    assert_eq!(pdf.storage_class, StorageClass::BinaryReadOnly);
+    assert!(!pdf.supports_paged_fallback);
+    assert_eq!(pdf.default_view, DocumentViewId::pdf_preview());
+    assert_eq!(pdf.allowed_views, vec![ViewDescriptor::pdf_preview()]);
+    assert_eq!(
+        pdf.default_capabilities,
+        DocumentCapabilities::read_only_pdf()
+    );
+    assert_eq!(pdf.legacy_document_format, None);
 }
 
 #[test]
@@ -255,7 +275,10 @@ fn owned_format_id_settings_id_and_document_mode_contracts_work() {
     assert_eq!(FormatId::SETTINGS.as_str(), "settings");
     assert_eq!(FormatId::SETTINGS.to_legacy_document_format(), None);
 
-    assert_eq!(DocumentMode::from_str_compat("live"), Some(DocumentMode::Live));
+    assert_eq!(
+        DocumentMode::from_str_compat("live"),
+        Some(DocumentMode::Live)
+    );
     assert_eq!(
         DocumentMode::from_str_compat("rendered"),
         Some(DocumentMode::Live)

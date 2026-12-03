@@ -26,6 +26,7 @@ impl FormatId {
     pub const TSV: Self = Self::new("tsv");
     pub const SVG: Self = Self::new("svg");
     pub const IMAGE: Self = Self::new("image");
+    pub const PDF: Self = Self::new("pdf");
     pub const OPEN_FAILURE: Self = Self::new("open_failure");
     pub const SETTINGS: Self = Self::new("settings");
 
@@ -156,6 +157,19 @@ impl DocumentCapabilities {
         }
     }
 
+    /// 只读 PDF 预设：在只读媒体基线上开启查找、大纲、选区导出、文档侧栏、文本选择与同文档分屏。
+    pub const fn read_only_pdf() -> Self {
+        Self {
+            searchable: true,
+            outline: true,
+            exportable_selection: true,
+            has_document_sidebar: true,
+            selectable_text: true,
+            can_split_same_document: true,
+            ..Self::read_only_media()
+        }
+    }
+
     /// 纯文本源码预设：提供完整源码编辑、查找替换、行跳转、选区导出与同文档分屏。
     pub const fn source_text() -> Self {
         Self {
@@ -266,7 +280,7 @@ impl FormatRegistry {
         Self::default()
     }
 
-    /// 创建包含 GMark 全量内置格式的默认注册表，涵盖文本、结构化、SVG 与只读图片。
+    /// 创建包含 GMark 全量内置格式的默认注册表，涵盖文本、结构化、SVG、只读图片与只读 PDF。
     pub fn builtin_default() -> Self {
         Self {
             descriptors: builtin_format_descriptors(),
@@ -344,6 +358,7 @@ const IMAGE_EXTS: &[Cow<'static, str>] = &[
     Cow::Borrowed("bmp"),
     Cow::Borrowed("ico"),
 ];
+const PDF_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("pdf")];
 const TXT_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("txt")];
 
 /// 构造 GMark 内置格式描述集合；专业格式统一使用高优先级，纯文本使用低优先级便于扩展覆写。
@@ -448,6 +463,18 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
                 has_document_sidebar: true,
                 ..DocumentCapabilities::read_only_media()
             },
+            legacy_document_format: None,
+        },
+        FormatDescriptor {
+            id: FormatId::PDF,
+            label: Cow::Borrowed("PDF"),
+            extensions: Cow::Borrowed(PDF_EXTS),
+            priority: BUILTIN_PRIORITY,
+            storage_class: StorageClass::BinaryReadOnly,
+            supports_paged_fallback: false,
+            default_view: DocumentViewId::pdf_preview(),
+            allowed_views: vec![ViewDescriptor::pdf_preview()],
+            default_capabilities: DocumentCapabilities::read_only_pdf(),
             legacy_document_format: None,
         },
         FormatDescriptor {

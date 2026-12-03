@@ -202,3 +202,23 @@ fn ico_routes_to_image_instead_of_unsupported_binary_container() -> TestResult {
     assert_eq!(route.plan.initial_view, DocumentViewId::image_preview());
     Ok(())
 }
+
+#[test]
+fn pdf_routes_to_pdf_preview_even_under_force_safe_source() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let pdf = dir.path().join("guide.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7\n%binary\x00\x01\n")?;
+
+    let router = build_router(FormatDefaultModes::default());
+    let safe_policy = LoadingPolicy {
+        max_resident_bytes: Some(8),
+        force_safe_source: true,
+    };
+    let outcome = router.prepare_open(&pdf, safe_policy);
+    let OpenRouteOutcome::Pdf(route) = outcome else {
+        return Err(format!("expected .pdf to route to Pdf, got {outcome:?}").into());
+    };
+    assert_eq!(route.plan.backend, DocumentBackendKind::Resident);
+    assert_eq!(route.plan.initial_view, DocumentViewId::pdf_preview());
+    Ok(())
+}

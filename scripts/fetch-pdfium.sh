@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# @author kongweiguang
+
+set -euo pipefail
+
+# 原因：默认按宿主机 OS 与架构推导 Rust target triple，减少本地开发与 CI 调用时的样板参数。
+detect_target() {
+    local os arch
+    os="$(uname -s)"
+    arch="$(uname -m)"
+    case "${os}:${arch}" in
+        Darwin:arm64 | Darwin:aarch64)
+            printf '%s\n' 'aarch64-apple-darwin'
+            ;;
+        Darwin:x86_64 | Darwin:amd64)
+            printf '%s\n' 'x86_64-apple-darwin'
+            ;;
+        Linux:x86_64 | Linux:amd64)
+            printf '%s\n' 'x86_64-unknown-linux-gnu'
+            ;;
+        Linux:aarch64 | Linux:arm64)
+            printf '%s\n' 'aarch64-unknown-linux-gnu'
+            ;;
+        *)
+            echo "Unsupported host platform for automatic PDFium target detection: ${os} ${arch}" >&2
+            exit 1
+            ;;
+    esac
+}
+
+# 原因：固定版本默认值保证构建可复现，同时接受 PDFIUM_VERSION 或显式参数覆盖并校验为纯版本号。
+resolve_version() {
+    local raw="${1:-${PDFIUM_VERSION:-7881}}"
+    raw="${raw#chromium/}"
+    if [[ ! "$raw" =~ ^[0-9]+$ ]]; then
+        echo "Invalid PDFium version '${raw}'. Expected a Chromium build number such as '7881'." >&2
+        exit 1
+    fi
+    printf '%s\n' "$raw"
+}
+
+# 原因：将目标 triple 显式映射到 pdfium-binaries 归档与动态库路径，避免跨平台打包取错二进制。
+resolve_target_spec() {
+    local target="$1"
+    case "$target" in
+        aarch64-apple-darwin)
+            ASSET_NAME='pdfium-mac-arm64.tgz'
+            ARCHIVE_LIB_PATH='lib/libpdfium.dylib'
+            OUTPUT_LIB_NAME='libpdfium.dylib'
+            ;;
+        x86_64-apple-darwin)
+            ASSET_NAME='pdfium-mac-x64.tgz'
+            ARCHIVE_LIB_PATH='lib/libpdfium.dylib'
+            OUTPUT_LIB_NAME='libpdfium.dylib'
+            ;;
+        x86_64-unknown-linux-gnu)
+            ASSET_NAME='pdfium-linux-x64.tgz'
+            ARCHIVE_LIB_PATH='lib/libpdfium.so'
+            OUTPUT_LIB_NAME='libpdfium.so'
+            ;;
+        aarch64-unknown-linux-gnu)
+            ASSET_NAME='pdfium-linux-arm64.tgz'
+            ARCHIVE_LIB_PATH='lib/libpdfium.so'
+            OUTPUT_LIB_NAME='libpdfium.so'
+            ;;
+        *)
+            echo "Unsupported PDFium target '${target}'." >&2
+            echo "Supported targets: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu" >&2
+            exit 1
+            ;;
+    esac
+}
+
+# 原因：优先使用 curl，缺失时回退到 wget，兼容精简 Linux 容器环境。
+download_file() {
+    local url="$1"
+    local output="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --output "$output" "$url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$output" "$url"
+    else
+        echo "Either curl or wget is required to download PDFium binaries." >&2
+        exit 1
+    fi
+}
+
+TARGET=''
+EXPLICIT_VERSION=''
+FORCE=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --target | -t)
+            [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
+            TARGET="$2"
+            shift 2
+            ;;
+        --version | -v)
+            [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
+            EXPLICIT_VERSION="$2"
+            shift 2
+            ;;
+        --force | -f)
+            FORCE=1
+            shift
+            ;;
+        -h | --help)
+            echo "Usage: $0 [--target <triple>] [--version <chromium-build>] [--force]"
+            exit 0
+            ;;
+        -*)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            if [[ -z "$TARGET" ]]; then
+                TARGET="$1"
+                shift
+            else
+                echo "Unexpected argument: $1" >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
+
+if [[ -z "$TARGET" ]]; then
+    TARGET="$(detect_target)"
+fi
+
+VERSION="$(resolve_version "$EXPLICIT_VERSION")"
+resolve_target_spec "$TARGET"
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEST_DIR="$ROOT/vendor/pdfium/$TARGET"
+DEST_LIB="$DEST_DIR/$OUTPUT_LIB_NAME"
+DEST_LICENSE="$DEST_DIR/LICENSE.pdfium"
+
+if [[ "$FORCE" -eq 0 && -s "$DEST_LIB" && -s "$DEST_LICENSE" ]]; then
+    echo "PDFium already present at $DEST_DIR (skipping download; pass --force to refresh)."
+    exit 0
+fi
+
+command -v tar >/dev/null 2>&1 || {
+    echo "tar is required to extract PDFium archives." >&2
+    exit 1
+}
+
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gmark-pdfium.XXXXXX")"
+cleanup() {
+    rm -rf "$TEMP_DIR"
+}
+trap cleanup EXIT
+
+ARCHIVE_PATH="$TEMP_DIR/$ASSET_NAME"
+EXTRACT_DIR="$TEMP_DIR/extract"
+mkdir -p "$EXTRACT_DIR"
+
+DOWNLOAD_URL="https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${VERSION}/${ASSET_NAME}"
+echo "Downloading PDFium chromium/${VERSION} for ${TARGET} from ${DOWNLOAD_URL} ..."
+download_file "$DOWNLOAD_URL" "$ARCHIVE_PATH"
+
+tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR"
+
+EXTRACTED_LIB="$EXTRACT_DIR/$ARCHIVE_LIB_PATH"
+EXTRACTED_LICENSE="$EXTRACT_DIR/LICENSE"
+[[ -f "$EXTRACTED_LIB" ]] || {
+    echo "Expected library missing from archive: $ARCHIVE_LIB_PATH" >&2
+    exit 1
+}
+[[ -f "$EXTRACTED_LICENSE" ]] || {
+    echo "Expected LICENSE file missing from archive." >&2
+    exit 1
+}
+
+mkdir -p "$DEST_DIR"
+cp "$EXTRACTED_LIB" "$DEST_LIB"
+cp "$EXTRACTED_LICENSE" "$DEST_LICENSE"
+
+echo "Installed PDFium chromium/${VERSION} to ${DEST_DIR} (${OUTPUT_LIB_NAME}, LICENSE.pdfium)."

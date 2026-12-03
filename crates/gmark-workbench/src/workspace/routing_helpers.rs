@@ -44,7 +44,8 @@ pub(super) fn failed_open_target_for_action(
             .map(|p| (p.clone(), *target_pane, OpenEntryPoint::FileDrop)),
         WorkspaceAction::JumpToOutline(_)
         | WorkspaceAction::PathRenamed { .. }
-        | WorkspaceAction::PathDeleted { .. } => None,
+        | WorkspaceAction::PathDeleted { .. }
+        | WorkspaceAction::FilesReplaced { .. } => None,
     }
 }
 

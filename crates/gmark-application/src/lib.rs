@@ -23,7 +23,8 @@ pub use document_service::{
 };
 pub use open_router::{
     OpenEntryPoint, OpenRouteOutcome, OpenRouter, OpenedHostRoute, OpenedImageRoute,
-    OpenedMarkdownRoute, OpenedSvgRoute, UnsupportedReason, is_known_unsupported_binary_extension,
+    OpenedMarkdownRoute, OpenedPdfRoute, OpenedSvgRoute, UnsupportedReason,
+    is_known_unsupported_binary_extension,
 };
 pub use plugins::{DocumentPluginDescriptor, DocumentPluginRegistry, PluginRegistryError};
 pub use ports::{

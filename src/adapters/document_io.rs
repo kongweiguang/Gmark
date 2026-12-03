@@ -11,9 +11,7 @@ use gmark_paged_document::OpenProbe;
 
 pub(crate) use gmark_infrastructure::document_io::DocumentEncoding;
 #[cfg(test)]
-pub(crate) use gmark_infrastructure::document_io::{
-    OpenedMarkdown, read_resident_text_from_probe,
-};
+pub(crate) use gmark_infrastructure::document_io::{OpenedMarkdown, read_resident_text_from_probe};
 
 /// Probes a document via `gmark-infrastructure` and emits the root perf trace.
 pub(crate) fn probe_document_with_policy(path: &Path, loading: LoadingPolicy) -> Result<OpenProbe> {

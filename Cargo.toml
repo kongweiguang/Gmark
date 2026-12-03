@@ -27,6 +27,7 @@ members = [
     "crates/gmark-paged-document",
     "crates/gmark-plugin-markdown",
     "crates/gmark-plugin-media",
+    "crates/gmark-plugin-pdf",
     "crates/gmark-plugin-sdk",
     "crates/gmark-plugin-settings",
     "crates/gmark-plugin-source",
@@ -68,8 +69,10 @@ gpui_kit = { package = "gpui-kit", version = "=0.11.0", default-features = false
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 harper-core = { version = "=2.5.0", default-features = false, features = ["concurrent"] }
 image = "=0.25.10"
+lru = "0.18"
 mermaid-rs-renderer = { version = "0.3.0", default-features = false }
 notify-debouncer-full = "0.7.0"
+pdfium-render = { version = "0.9.4", default-features = false, features = ["pdfium_7881", "thread_safe"] }
 png = "=0.18.1"
 pulldown-cmark = "0.13"
 ratex-layout = "0.1.9"
@@ -226,6 +229,7 @@ gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-markdown = { path = "crates/gmark-plugin-markdown", default-features = false }
 gmark-plugin-media = { path = "crates/gmark-plugin-media", default-features = false }
+gmark-plugin-pdf = { path = "crates/gmark-plugin-pdf" }
 gmark-plugin-settings = { path = "crates/gmark-plugin-settings" }
 gmark-plugin-source = { path = "crates/gmark-plugin-source", default-features = false }
 gmark-plugin-structured = { path = "crates/gmark-plugin-structured", default-features = false }

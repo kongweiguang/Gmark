@@ -37,10 +37,11 @@ fn sample_custom_format(id: FormatId, ext: &'static str) -> FormatDescriptor {
 #[test]
 fn builtin_default_registers_all_core_plugins_and_formats() -> TestResult {
     let registry = DocumentPluginRegistry::builtin_default();
-    assert_eq!(registry.all().len(), 4);
+    assert_eq!(registry.all().len(), 5);
     assert!(registry.get("gmark.markdown").is_some());
     assert!(registry.get("gmark.structured").is_some());
     assert!(registry.get("gmark.media").is_some());
+    assert!(registry.get("gmark.pdf").is_some());
     assert!(registry.get("gmark.source").is_some());
 
     let (svg_plugin, svg_format) = registry
@@ -54,6 +55,20 @@ fn builtin_default_registers_all_core_plugins_and_formats() -> TestResult {
         .ok_or("missing image plugin")?;
     assert_eq!(img_plugin.id.as_ref(), "gmark.media");
     assert_eq!(img_format.id, FormatId::IMAGE);
+
+    let (pdf_plugin, pdf_format) = registry
+        .resolve_by_path(Path::new("manual.PDF"))
+        .ok_or("missing pdf plugin")?;
+    assert_eq!(pdf_plugin.id.as_ref(), "gmark.pdf");
+    assert_eq!(pdf_plugin.display_name.as_ref(), "PDF");
+    assert_eq!(
+        pdf_plugin.capabilities,
+        DocumentCapabilities::read_only_pdf()
+    );
+    assert!(!pdf_plugin.supports_recovery);
+    assert!(pdf_plugin.supports_external_watch);
+    assert_eq!(pdf_format.id, FormatId::PDF);
+    assert_eq!(pdf_format.default_view, DocumentViewId::pdf_preview());
 
     let (csv_plugin, csv_format) = registry
         .resolve_by_path(Path::new("metrics.csv"))

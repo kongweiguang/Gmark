@@ -35,7 +35,12 @@ fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
 
     assert_eq!(
         classify_launch_input_paths_with(
-            &[file_a.clone(), dir_docs.clone(), file_b.clone(), dir_notes.clone()],
+            &[
+                file_a.clone(),
+                dir_docs.clone(),
+                file_b.clone(),
+                dir_notes.clone()
+            ],
             |p| p == dir_docs || p == dir_notes,
         ),
         LaunchInputPlan::Workspace {

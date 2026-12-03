@@ -7,8 +7,8 @@
 
 use gmark_config::{WorkspaceSessionWindow, WorkspaceSessionWindowState};
 use gpui::{
-    App, Bounds, Pixels, PlatformDisplay, SharedString, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowOptions, point, px, size,
+    App, Bounds, Pixels, PlatformDisplay, SharedString, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
 
 use super::identity::GMARK_APP_ID;

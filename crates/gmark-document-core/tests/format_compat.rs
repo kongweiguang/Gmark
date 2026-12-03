@@ -76,18 +76,22 @@ fn legacy_document_format_bridge_and_open_policy_resolution_stay_compatible() {
 
     assert_eq!(FormatId::SVG.to_legacy_document_format(), None);
     assert_eq!(FormatId::IMAGE.to_legacy_document_format(), None);
+    assert_eq!(FormatId::PDF.to_legacy_document_format(), None);
     assert_eq!(FormatId::OPEN_FAILURE.to_legacy_document_format(), None);
     assert_eq!(
         FormatId::new("future_custom").to_legacy_document_format(),
         None
     );
 
-    // 校验新增视图标识与介质/SVG 策略分支。
+    // 校验新增视图标识与介质/SVG/PDF 策略分支。
     assert_eq!(DocumentViewId::image_preview().as_str(), "image-preview");
+    assert_eq!(DocumentViewId::pdf_preview().as_str(), "pdf-preview");
     assert_eq!(DocumentViewId::svg_preview().as_str(), "svg-preview");
     assert_eq!(DocumentViewId::open_failure().as_str(), "open-failure");
     assert!(!ViewDescriptor::svg_preview().supports(&DocumentFormat::PlainText));
     assert!(!ViewDescriptor::image_preview().supports(&DocumentFormat::PlainText));
+    assert!(!ViewDescriptor::pdf_preview().supports(&DocumentFormat::PlainText));
+    assert!(ViewDescriptor::pdf_preview().read_only);
     assert!(ViewDescriptor::open_failure().read_only);
 
     let image = registry.get(FormatId::IMAGE).expect("builtin image");
@@ -103,6 +107,13 @@ fn legacy_document_format_bridge_and_open_policy_resolution_stay_compatible() {
         image_plan.allowed_views,
         vec![ViewDescriptor::image_preview()]
     );
+
+    let pdf = registry.get(FormatId::PDF).expect("builtin pdf");
+    let pdf_plan =
+        OpenPolicyResolver.resolve_for_format(LoadingPolicy::default(), &oversized_profile, pdf);
+    assert_eq!(pdf_plan.backend, DocumentBackendKind::Resident);
+    assert_eq!(pdf_plan.initial_view, DocumentViewId::pdf_preview());
+    assert_eq!(pdf_plan.allowed_views, vec![ViewDescriptor::pdf_preview()]);
 
     let svg = registry.get(FormatId::SVG).expect("builtin svg");
     let small_svg_plan = OpenPolicyResolver.resolve_for_format(
@@ -294,6 +305,26 @@ fn format_id_serializes_transparently_as_string_and_capabilities_presets_match()
             && !media.has_document_sidebar
             && !media.selectable_text
             && !media.supports_view_modes
+    );
+
+    let pdf = DocumentCapabilities::read_only_pdf();
+    assert!(
+        pdf.read_only_forced
+            && !pdf.editable
+            && !pdf.saveable
+            && pdf.searchable
+            && !pdf.replaceable
+            && !pdf.go_to_line
+            && pdf.outline
+            && !pdf.exportable
+            && pdf.exportable_selection
+            && pdf.has_document_sidebar
+            && pdf.selectable_text
+            && pdf.can_split_same_document
+            && !pdf.supports_view_modes
+            && !pdf.supports_spellcheck
+            && !pdf.supports_formatting
+            && !pdf.supports_folding
     );
 
     let text = DocumentCapabilities::source_text();

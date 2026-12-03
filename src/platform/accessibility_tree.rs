@@ -5,6 +5,8 @@
 //! Kept free of `unsafe` and OS window handles so all semantic tree invariants
 //! can be exercised deterministically across platforms.
 
+use std::collections::HashSet;
+
 use accesskit::{
     Action, Live, Node, NodeId, Role, TextPosition, TextSelection, Tree, TreeId, TreeUpdate,
 };
@@ -19,123 +21,119 @@ use super::{
     TAB_ID, TAB_LIST_ID, UPDATE_PRIMARY_ID, UPDATE_SECONDARY_ID,
 };
 
+/// 有界语义树构建器：将「发射节点」与「挂载到父节点 children」收口为单一操作并按 `NodeId` 去重。
+///
+/// 通过预占位 `ROOT_ID` 与统一 `attach_child` 护栏，确保绝不出现悬空子 ID、重复 `NodeId`、
+/// 多父节点或无效焦点，避免 `accesskit_consumer::tree::State::update` 在 Windows FFI 边界 panic。
+struct TreeBuilder {
+    nodes: Vec<(NodeId, Node)>,
+    emitted: HashSet<NodeId>,
+}
+
+impl TreeBuilder {
+    fn with_capacity(capacity: usize) -> Self {
+        let mut emitted = HashSet::with_capacity(capacity);
+        emitted.insert(ROOT_ID);
+        Self {
+            nodes: Vec::with_capacity(capacity),
+            emitted,
+        }
+    }
+
+    fn contains(&self, id: NodeId) -> bool {
+        self.emitted.contains(&id)
+    }
+
+    fn emit_node(&mut self, id: NodeId, node: Node) -> bool {
+        if !self.emitted.insert(id) {
+            return false;
+        }
+        self.nodes.push((id, node));
+        true
+    }
+
+    fn attach_child(&mut self, parent: &mut Node, id: NodeId, node: Node) -> bool {
+        if self.emit_node(id, node) {
+            parent.push_child(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn finish(mut self, root: Node, desired_focus: NodeId) -> TreeUpdate {
+        self.nodes.push((ROOT_ID, root));
+        let focus = if self.contains(desired_focus) {
+            desired_focus
+        } else {
+            ROOT_ID
+        };
+        TreeUpdate {
+            nodes: self.nodes,
+            tree: Some(Tree::new(ROOT_ID)),
+            tree_id: TreeId::ROOT,
+            focus,
+        }
+    }
+}
+
 /// 将窗口级无障碍快照编译为有界 `accesskit::TreeUpdate`。
 pub(super) fn build_tree(snapshot: EditorAccessibilitySnapshot) -> TreeUpdate {
     let math_node_count = snapshot.math.as_ref().map_or(0, |math| {
         7 + math.controls.len() + math.grid.as_ref().map_or(0, |grid| grid.cells.len())
     });
-    let mut nodes =
-        Vec::with_capacity(snapshot.lines.len() * 2 + snapshot.folds.len() + 12 + math_node_count);
+    let capacity = snapshot.lines.len() * 2 + snapshot.folds.len() + 16 + math_node_count;
+    let mut builder = TreeBuilder::with_capacity(capacity);
+
     let mut root = Node::new(Role::Window);
     root.set_label("Gmark");
-    root.set_children(vec![TAB_LIST_ID, DOCUMENT_ID, MODE_ID, STATUS_ID]);
-    root.push_child(SAVE_ID);
-    root.push_child(FIND_ID);
-    root.push_child(GO_TO_LINE_ID);
-    if !snapshot.update_actions.is_empty() {
-        root.push_child(UPDATE_SECONDARY_ID);
-        if snapshot.update_actions.len() > 1 {
-            root.push_child(UPDATE_PRIMARY_ID);
-        }
+
+    attach_tab_subtree(&mut root, &snapshot, &mut builder);
+    attach_document_subtree(&mut root, &snapshot, &mut builder);
+    attach_status_and_controls(&mut root, &snapshot, &mut builder);
+
+    let mut focus = DOCUMENT_ID;
+    if let Some(math) = snapshot.math.as_ref() {
+        attach_math_subtree(&mut root, math, &mut builder);
+        focus = MATH_INPUT_ID;
     }
-    if !snapshot.close_actions.is_empty() {
-        root.push_child(CLOSE_CANCEL_ID);
-        root.push_child(CLOSE_DISCARD_ID);
-        root.push_child(CLOSE_SAVE_ID);
-    }
-    if snapshot.error.is_some() {
-        root.push_child(ERROR_ID);
-    }
-    if snapshot.search_visible {
-        root.push_child(SEARCH_INPUT_ID);
-    }
-    if snapshot.navigation_visible {
-        root.push_child(NAVIGATION_INPUT_ID);
-    }
-    if snapshot.math.is_some() {
-        root.push_child(MATH_ID);
-    }
+
+    // `SourceLine` 折叠已在文档行中优先挂入对应段落；其余 `Rendered` 折叠经 `emitted` 去重后挂入根窗口。
     for fold in snapshot.folds.iter().filter(|fold| {
         matches!(
             fold.target.as_ref(),
             Some(AccessibilityFoldTarget::Rendered { .. })
         )
     }) {
-        root.push_child(NodeId(FIRST_FOLD_ID + fold.start_line));
+        if let Some(fold_id) = fold_node_id(fold.start_line) {
+            builder.attach_child(&mut root, fold_id, fold_button_node(fold));
+        }
     }
 
+    builder.finish(root, focus)
+}
+
+fn attach_tab_subtree(
+    root: &mut Node,
+    snapshot: &EditorAccessibilitySnapshot,
+    builder: &mut TreeBuilder,
+) {
     let mut tab_list = Node::new(Role::TabList);
-    tab_list.set_children(vec![TAB_ID]);
     let mut tab = Node::new(Role::Tab);
     tab.set_label(snapshot.title.as_str());
     tab.set_selected(true);
     if snapshot.dirty {
         tab.set_description("Modified");
     }
-
-    let mut document = Node::new(Role::MultilineTextInput);
-    document.set_label(snapshot.mode.document_label());
-    let line_ids = snapshot
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(index, _)| NodeId(FIRST_LINE_ID + index as u64))
-        .collect::<Vec<_>>();
-    document.set_children(line_ids.clone());
-    document.set_value(
-        snapshot
-            .lines
-            .iter()
-            .map(|(_, text)| text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
-    if let Some((caret_line, caret_column)) = snapshot.caret
-        && let Some((line_index, (_, text))) = snapshot
-            .lines
-            .iter()
-            .enumerate()
-            .find(|(_, (line, _))| *line == caret_line)
-    {
-        let character_count = accesskit_character_lengths(text).len();
-        let position = TextPosition {
-            node: NodeId(FIRST_TEXT_RUN_ID + line_index as u64),
-            character_index: caret_column.min(character_count),
-        };
-        document.set_text_selection(TextSelection {
-            anchor: position,
-            focus: position,
-        });
-    }
-
-    let mut focus = DOCUMENT_ID;
-    if let Some(math) = snapshot.math.as_ref() {
-        append_math_nodes(math, &mut nodes);
-        focus = MATH_INPUT_ID;
-    }
-
-    nodes.push((ROOT_ID, root));
-    nodes.push((TAB_LIST_ID, tab_list));
-    nodes.push((TAB_ID, tab));
-    nodes.push((DOCUMENT_ID, document));
-
-    append_document_lines(&snapshot, &line_ids, &mut nodes);
-    append_status_and_controls(&snapshot, &mut nodes);
-
-    TreeUpdate {
-        nodes,
-        tree: Some(Tree::new(ROOT_ID)),
-        tree_id: TreeId::ROOT,
-        focus,
-    }
+    builder.attach_child(&mut tab_list, TAB_ID, tab);
+    builder.attach_child(root, TAB_LIST_ID, tab_list);
 }
 
-fn append_math_nodes(math: &AccessibilityMath, nodes: &mut Vec<(NodeId, Node)>) {
+fn attach_math_subtree(root: &mut Node, math: &AccessibilityMath, builder: &mut TreeBuilder) {
     let mut formula = Node::new(Role::Math);
     formula.set_label(math.slot_label.as_str());
     formula.set_value(math.source.as_str());
     formula.add_action(Action::Focus);
-    formula.set_children(vec![MATH_INPUT_ID, MATH_TAB_LIST_ID, MATH_PAGE_ID]);
 
     let mut input = Node::new(Role::TextInput);
     input.set_label(math.slot_label.as_str());
@@ -154,9 +152,9 @@ fn append_math_nodes(math: &AccessibilityMath, nodes: &mut Vec<(NodeId, Node)>) 
             character_index: input_offset,
         },
     });
+    builder.attach_child(&mut formula, MATH_INPUT_ID, input);
 
     let mut tabs = Node::new(Role::TabList);
-    tabs.set_children(vec![MATH_SYMBOLS_TAB_ID, MATH_STRUCTURES_TAB_ID]);
     let mut symbols_tab = Node::new(Role::Tab);
     symbols_tab.set_label(math_label_for_page(math, AccessibilityMathPage::Symbols));
     symbols_tab.set_selected(math.page == AccessibilityMathPage::Symbols);
@@ -165,18 +163,16 @@ fn append_math_nodes(math: &AccessibilityMath, nodes: &mut Vec<(NodeId, Node)>) 
     structures_tab.set_label(math_label_for_page(math, AccessibilityMathPage::Structures));
     structures_tab.set_selected(math.page == AccessibilityMathPage::Structures);
     structures_tab.add_action(Action::Click);
+    builder.attach_child(&mut tabs, MATH_SYMBOLS_TAB_ID, symbols_tab);
+    builder.attach_child(&mut tabs, MATH_STRUCTURES_TAB_ID, structures_tab);
+    builder.attach_child(&mut formula, MATH_TAB_LIST_ID, tabs);
 
     let mut page = Node::new(Role::Button);
     page.set_label(math_label_for_page(math, math.page));
     page.set_value(math.page.value());
     page.set_selected(true);
     page.add_action(Action::Click);
-
-    nodes.push((MATH_INPUT_ID, input));
-    nodes.push((MATH_TAB_LIST_ID, tabs));
-    nodes.push((MATH_SYMBOLS_TAB_ID, symbols_tab));
-    nodes.push((MATH_STRUCTURES_TAB_ID, structures_tab));
-    nodes.push((MATH_PAGE_ID, page));
+    builder.attach_child(&mut formula, MATH_PAGE_ID, page);
 
     for (index, control) in math
         .controls
@@ -184,12 +180,17 @@ fn append_math_nodes(math: &AccessibilityMath, nodes: &mut Vec<(NodeId, Node)>) 
         .filter(|control| control.page == math.page)
         .enumerate()
     {
+        let Some(raw_id) = FIRST_MATH_ACTION_ID.checked_add(index as u64) else {
+            break;
+        };
+        if raw_id >= FIRST_MATH_GRID_CELL_ID {
+            break;
+        }
         let mut button = Node::new(Role::Button);
         button.set_label(control.label.as_str());
         button.set_description(control.key.as_str());
         button.add_action(Action::Click);
-        formula.push_child(NodeId(FIRST_MATH_ACTION_ID + index as u64));
-        nodes.push((NodeId(FIRST_MATH_ACTION_ID + index as u64), button));
+        builder.attach_child(&mut formula, NodeId(raw_id), button);
     }
 
     if let Some(grid) = math.grid.as_ref() {
@@ -199,22 +200,9 @@ fn append_math_nodes(math: &AccessibilityMath, nodes: &mut Vec<(NodeId, Node)>) 
         grid_node.add_child_action(Action::Focus);
         grid_node.set_row_count(grid.rows);
         grid_node.set_column_count(grid.columns);
-        let cell_ids = grid
-            .cells
-            .iter()
-            .map(|cell| math_grid_cell_node(cell.row, cell.column))
-            .collect::<Vec<_>>();
-        grid_node.set_children(cell_ids);
-        if let Some(active) = grid
-            .cells
-            .iter()
-            .find(|cell| cell.row == grid.active_row && cell.column == grid.active_column)
-        {
-            grid_node.set_active_descendant(math_grid_cell_node(active.row, active.column));
-        }
-        formula.push_child(MATH_GRID_ID);
-        nodes.push((MATH_GRID_ID, grid_node));
+        let mut active_cell_id = None;
         for cell in &grid.cells {
+            let cell_id = math_grid_cell_node(cell.row, cell.column);
             let mut cell_node = Node::new(Role::GridCell);
             cell_node.set_label(format!("Cell {}, {}", cell.row + 1, cell.column + 1));
             cell_node.set_value(cell.value.as_str());
@@ -223,35 +211,67 @@ fn append_math_nodes(math: &AccessibilityMath, nodes: &mut Vec<(NodeId, Node)>) 
             cell_node.add_action(Action::Focus);
             cell_node.add_action(Action::Click);
             cell_node.add_action(Action::SetSequentialFocusNavigationStartingPoint);
-            nodes.push((math_grid_cell_node(cell.row, cell.column), cell_node));
+            if builder.attach_child(&mut grid_node, cell_id, cell_node)
+                && cell.row == grid.active_row
+                && cell.column == grid.active_column
+            {
+                active_cell_id = Some(cell_id);
+            }
         }
+        if let Some(active_id) = active_cell_id {
+            grid_node.set_active_descendant(active_id);
+        }
+        builder.attach_child(&mut formula, MATH_GRID_ID, grid_node);
     }
-    nodes.push((MATH_ID, formula));
+
+    builder.attach_child(root, MATH_ID, formula);
 }
 
-fn append_document_lines(
+fn attach_document_subtree(
+    root: &mut Node,
     snapshot: &EditorAccessibilitySnapshot,
-    line_ids: &[NodeId],
-    nodes: &mut Vec<(NodeId, Node)>,
+    builder: &mut TreeBuilder,
 ) {
-    for (index, ((line, text), id)) in snapshot.lines.iter().zip(line_ids.iter()).enumerate() {
-        let text_id = NodeId(FIRST_TEXT_RUN_ID + index as u64);
+    let mut document = Node::new(Role::MultilineTextInput);
+    document.set_label(snapshot.mode.document_label());
+    document.set_value(
+        snapshot
+            .lines
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+
+    for (index, (line, text)) in snapshot.lines.iter().enumerate() {
+        let Some(raw_line_id) = FIRST_LINE_ID.checked_add(index as u64) else {
+            break;
+        };
+        let Some(raw_text_id) = FIRST_TEXT_RUN_ID.checked_add(index as u64) else {
+            break;
+        };
+        if raw_line_id >= FIRST_TEXT_RUN_ID || raw_text_id >= FIRST_FOLD_ID {
+            break;
+        }
+        let line_id = NodeId(raw_line_id);
+        let text_id = NodeId(raw_text_id);
+        if builder.contains(line_id) {
+            continue;
+        }
+
         let mut paragraph = Node::new(Role::Paragraph);
         paragraph.set_label(format!("Line {}", line + 1));
-        let fold = snapshot.folds.iter().find(|fold| {
+        if let Some(fold) = snapshot.folds.iter().find(|fold| {
             fold.start_line == *line
                 && matches!(
                     fold.target.as_ref(),
                     Some(AccessibilityFoldTarget::SourceLine)
                 )
-        });
-        let fold_id = fold.map(|fold| NodeId(FIRST_FOLD_ID + fold.start_line));
-        paragraph.set_children(
-            fold_id
-                .into_iter()
-                .chain([text_id])
-                .collect::<Vec<NodeId>>(),
-        );
+        }) && let Some(fold_id) = fold_node_id(fold.start_line)
+        {
+            builder.attach_child(&mut paragraph, fold_id, fold_button_node(fold));
+        }
+
         let mut text_run = Node::new(Role::TextRun);
         let mut value = text.clone();
         value.push('\n');
@@ -259,34 +279,44 @@ fn append_document_lines(
         lengths.push(1);
         text_run.set_value(value);
         text_run.set_character_lengths(lengths);
-        nodes.push((*id, paragraph));
-        if let (Some(fold), Some(fold_id)) = (fold, fold_id) {
-            nodes.push((fold_id, fold_button_node(fold)));
-        }
-        nodes.push((text_id, text_run));
+        builder.attach_child(&mut paragraph, text_id, text_run);
+        builder.attach_child(&mut document, line_id, paragraph);
     }
 
-    for fold in snapshot.folds.iter().filter(|fold| {
-        matches!(
-            fold.target.as_ref(),
-            Some(AccessibilityFoldTarget::Rendered { .. })
-        )
-    }) {
-        nodes.push((
-            NodeId(FIRST_FOLD_ID + fold.start_line),
-            fold_button_node(fold),
-        ));
+    if let Some((caret_line, caret_column)) = snapshot.caret
+        && let Some((line_index, (_, text))) = snapshot
+            .lines
+            .iter()
+            .enumerate()
+            .find(|(_, (line, _))| *line == caret_line)
+        && let Some(raw_text_id) = FIRST_TEXT_RUN_ID.checked_add(line_index as u64)
+    {
+        let text_run_id = NodeId(raw_text_id);
+        if builder.contains(text_run_id) {
+            let character_count = accesskit_character_lengths(text).len();
+            let position = TextPosition {
+                node: text_run_id,
+                character_index: caret_column.min(character_count),
+            };
+            document.set_text_selection(TextSelection {
+                anchor: position,
+                focus: position,
+            });
+        }
     }
+
+    builder.attach_child(root, DOCUMENT_ID, document);
 }
 
-fn append_status_and_controls(
+fn attach_status_and_controls(
+    root: &mut Node,
     snapshot: &EditorAccessibilitySnapshot,
-    nodes: &mut Vec<(NodeId, Node)>,
+    builder: &mut TreeBuilder,
 ) {
     let mut mode = Node::new(Role::Label);
     mode.set_label("Mode");
     mode.set_value(snapshot.mode.value());
-    nodes.push((MODE_ID, mode));
+    builder.attach_child(root, MODE_ID, mode);
 
     let mut status = Node::new(if snapshot.busy {
         Role::ProgressIndicator
@@ -296,22 +326,23 @@ fn append_status_and_controls(
     status.set_label("Document status");
     status.set_value(snapshot.status.as_str());
     status.set_live(Live::Polite);
-    nodes.push((STATUS_ID, status));
+    builder.attach_child(root, STATUS_ID, status);
 
-    nodes.push((SAVE_ID, action_button("Save")));
-    nodes.push((FIND_ID, action_button("Find")));
-    nodes.push((GO_TO_LINE_ID, action_button("Go to line")));
-    if let Some(label) = snapshot.update_actions.first() {
-        nodes.push((UPDATE_SECONDARY_ID, action_button(label)));
-    }
-    if let Some(label) = snapshot.update_actions.get(1) {
-        nodes.push((UPDATE_PRIMARY_ID, action_button(label)));
+    builder.attach_child(root, SAVE_ID, action_button("Save"));
+    builder.attach_child(root, FIND_ID, action_button("Find"));
+    builder.attach_child(root, GO_TO_LINE_ID, action_button("Go to line"));
+
+    for (id, label) in [UPDATE_SECONDARY_ID, UPDATE_PRIMARY_ID]
+        .into_iter()
+        .zip(snapshot.update_actions.iter())
+    {
+        builder.attach_child(root, id, action_button(label));
     }
     for (id, label) in [CLOSE_CANCEL_ID, CLOSE_DISCARD_ID, CLOSE_SAVE_ID]
         .into_iter()
         .zip(snapshot.close_actions.iter())
     {
-        nodes.push((id, action_button(label)));
+        builder.attach_child(root, id, action_button(label));
     }
 
     if let Some(error) = snapshot.error.as_ref() {
@@ -321,18 +352,22 @@ fn append_status_and_controls(
         node.set_description(error.clone());
         node.set_live(Live::Assertive);
         node.add_action(Action::Click);
-        nodes.push((ERROR_ID, node));
+        builder.attach_child(root, ERROR_ID, node);
     }
     if snapshot.search_visible {
         let mut node = Node::new(Role::SearchInput);
         node.set_label("Find in document");
-        nodes.push((SEARCH_INPUT_ID, node));
+        builder.attach_child(root, SEARCH_INPUT_ID, node);
     }
     if snapshot.navigation_visible {
         let mut node = Node::new(Role::TextInput);
         node.set_label("Go to line or byte");
-        nodes.push((NAVIGATION_INPUT_ID, node));
+        builder.attach_child(root, NAVIGATION_INPUT_ID, node);
     }
+}
+
+fn fold_node_id(start_line: u64) -> Option<NodeId> {
+    FIRST_FOLD_ID.checked_add(start_line).map(NodeId)
 }
 
 fn math_grid_cell_node(row: usize, column: usize) -> NodeId {

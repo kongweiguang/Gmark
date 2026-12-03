@@ -45,6 +45,7 @@ const FORBIDDEN_ROOT_PLUGIN_VIEW_DOWNCASTS: &[&str] = &[
     "SvgDocumentView",
     "SvgPreviewView",
     "ImagePreviewView",
+    "PdfViewerView",
     "OpenFailureView",
     "SettingsView",
 ];

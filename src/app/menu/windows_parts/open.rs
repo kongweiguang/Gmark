@@ -20,10 +20,10 @@ use gmark_plugin_source::{
 };
 use gmark_workbench::{DocumentOpenRequest, NoticeLevel, PaneItemId};
 
-use crate::composition::DesktopComposition;
 use super::open_parts::{
     FILE_OPEN_DEADLINE, OpenCancellation, install_prepared_file_open, prepare_file_open,
 };
+use crate::composition::DesktopComposition;
 
 /// 所有窗口统一生成标题，保证不同打开入口对同一路径使用一致的用户可见名称。
 pub(super) fn window_title(file_path: Option<&Path>) -> SharedString {
@@ -75,7 +75,11 @@ pub(crate) fn open_editor_window(
                     cx,
                 ) {
                     eprintln!("failed to open initial untitled Markdown tab: {error:#}");
-                    let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
+                    let title = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .open_failed_title
+                        .clone();
                     wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
                 }
                 return;
@@ -102,7 +106,11 @@ pub(crate) fn open_editor_window(
                 let handle = MarkdownPaneItemHandle::new(item_id, view, open_options).into_any();
                 if let Err(error) = wb.open_item_in_focused_pane(handle, cx) {
                     eprintln!("failed to mount initial Markdown item: {error:#}");
-                    let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
+                    let title = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .open_failed_title
+                        .clone();
                     wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
                 }
             }
@@ -188,7 +196,8 @@ fn build_recovered_markdown_item(
     let handle = lease.handle();
     let doc = SharedMarkdownDocument::from_handle(handle, lease, DocumentViewInstanceId::new())?;
     let resumed_journal = crate::recovery::RecoveryJournal::resume(&recovered);
-    doc.recovery_state().attach_resumed_journal(resumed_journal)?;
+    doc.recovery_state()
+        .attach_resumed_journal(resumed_journal)?;
     if let Some(doc_id) = doc.document_id() {
         gmark_plugin_source::recovery::register_recovered_session_guard(
             doc_id,
@@ -273,7 +282,11 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
                 let pane_id = wb.focused_pane_id();
                 if let Err(error) = wb.open_item_in_pane(pane_id, item, index == 0, cx) {
                     eprintln!("failed to mount recovered Markdown tab: {error:#}");
-                    let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
+                    let title = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .open_failed_title
+                        .clone();
                     wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
                 }
             }
@@ -301,12 +314,23 @@ pub(crate) fn prepare_paged_recovery(
         .map_err(|error| anyhow::anyhow!("failed to inspect large recovery: {error}"))?;
     let path = base.path;
     let probe = gmark_paged_document::probe_file(&path, ProbeOptions::default()).map_err(|e| {
-        anyhow::Error::new(e).context(format!("failed to probe recovered large file '{}'", path.display()))
+        anyhow::Error::new(e).context(format!(
+            "failed to probe recovered large file '{}'",
+            path.display()
+        ))
     })?;
     let _source = gmark_paged_document::FileSource::open(&path).map_err(|e| {
-        anyhow::Error::new(e).context(format!("failed to open recovered large file '{}'", path.display()))
+        anyhow::Error::new(e).context(format!(
+            "failed to open recovered large file '{}'",
+            path.display()
+        ))
     })?;
-    Ok(PreparedPagedRecovery { path, probe, _source, journal_path })
+    Ok(PreparedPagedRecovery {
+        path,
+        probe,
+        _source,
+        journal_path,
+    })
 }
 
 /// 仅在 UI 线程消费后台准备结果并在 `Workbench` 中以 `SourceSurfaceView` 挂载大文件恢复视图。
@@ -314,13 +338,21 @@ pub(crate) fn open_prepared_paged_recovery_window(
     cx: &mut App,
     prepared: PreparedPagedRecovery,
 ) -> anyhow::Result<(WindowHandle<Workbench>, PathBuf)> {
-    let PreparedPagedRecovery { path, probe, _source, journal_path } = prepared;
+    let PreparedPagedRecovery {
+        path,
+        probe,
+        _source,
+        journal_path,
+    } = prepared;
     let restored_path = path.clone();
     let recovered = gmark_paged_document::replay_paged_recovery(&journal_path)
         .map_err(|error| anyhow::anyhow!("failed to replay paged recovery journal: {error}"))?;
     let paged_doc = PagedDocument::new(recovered.document);
     let profile = probe.profile();
-    let policy = LoadingPolicy { force_safe_source: true, ..default_loading_policy() };
+    let policy = LoadingPolicy {
+        force_safe_source: true,
+        ..default_loading_policy()
+    };
     let plan = gmark_document_core::OpenPolicyResolver.resolve(policy, &profile);
     let runtime_identity = FileIdentity::from(&probe.identity);
     let mut session = DocumentSession::new(
@@ -371,13 +403,24 @@ pub(crate) fn open_prepared_paged_recovery_window(
             };
             let surface = cx.new(|cx| {
                 SourceSurfaceView::new_from_shared(
-                    shared_doc, probe, FormatId::PLAIN_TEXT, Some(path), config, cx,
+                    shared_doc,
+                    probe,
+                    FormatId::PLAIN_TEXT,
+                    Some(path),
+                    config,
+                    cx,
                 )
             });
-            let item = SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface, source_options).into_any();
+            let item =
+                SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface, source_options)
+                    .into_any();
             if let Err(error) = wb.open_item_in_focused_pane(item, cx) {
                 eprintln!("failed to mount paged recovery tab: {error:#}");
-                let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
+                let title = cx
+                    .global::<I18nManager>()
+                    .strings()
+                    .open_failed_title
+                    .clone();
                 wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
             }
             window.set_window_edited(true);

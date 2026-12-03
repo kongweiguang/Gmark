@@ -15,7 +15,9 @@ use gmark_plugin_settings::{
 };
 use gmark_ui::theme::{ThemeAppearance, ThemePackAppearance};
 use gmark_workbench::{NoticeLevel, Workbench};
-use gpui::{App, BorrowAppContext as _, Context, PathPromptOptions, SharedString, WeakEntity, Window};
+use gpui::{
+    App, BorrowAppContext as _, Context, PathPromptOptions, SharedString, WeakEntity, Window,
+};
 
 use crate::composition::DesktopComposition;
 use crate::config::AppDirs;

@@ -39,6 +39,14 @@ install -Dm755 "$ROOT/target/release/gmark" "$INPUT/gmark"
 install -Dm644 "$ROOT/README.md" "$INPUT/README.md"
 install -Dm644 "$ROOT/LICENSE" "$INPUT/LICENSE"
 
+PDFIUM_DIR="$ROOT/vendor/pdfium/x86_64-unknown-linux-gnu"
+if [[ -f "$PDFIUM_DIR/libpdfium.so" ]]; then
+    install -Dm644 "$PDFIUM_DIR/libpdfium.so" "$INPUT/lib/libpdfium.so"
+    if [[ -f "$PDFIUM_DIR/LICENSE.pdfium" ]]; then
+        install -Dm644 "$PDFIUM_DIR/LICENSE.pdfium" "$INPUT/LICENSE.pdfium"
+    fi
+fi
+
 # 将不在 AppImage 宿主机基线内的 XKB 共享库打入包内并用 $ORIGIN/lib 绑定 RUNPATH，
 # 避免在未预装 libxkbcommon-x11-0 的 GTK 桌面发行版（如 Linux Mint）上启动即缺失库失败，
 # 同时避免设置全局 LD_LIBRARY_PATH 污染子进程环境。
@@ -89,6 +97,12 @@ install -Dm644 "$ROOT/resources/linux/icons/hicolor/512x512/apps/com.kongweiguan
 for legal in README.md LICENSE; do
     install -Dm644 "$ROOT/$legal" "$DEBROOT/usr/share/doc/gmark/$legal"
 done
+if [[ -f "$PDFIUM_DIR/libpdfium.so" ]]; then
+    install -Dm644 "$PDFIUM_DIR/libpdfium.so" "$DEBROOT/usr/lib/gmark/libpdfium.so"
+    if [[ -f "$PDFIUM_DIR/LICENSE.pdfium" ]]; then
+        install -Dm644 "$PDFIUM_DIR/LICENSE.pdfium" "$DEBROOT/usr/share/doc/gmark/LICENSE.pdfium"
+    fi
+fi
 mkdir -p "$DEBROOT/DEBIAN"
 cat > "$DEBROOT/DEBIAN/control" <<EOF
 Package: gmark

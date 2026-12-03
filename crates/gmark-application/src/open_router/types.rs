@@ -65,6 +65,15 @@ pub struct OpenedImageRoute {
     pub capabilities: DocumentCapabilities,
 }
 
+/// 只读 PDF 文档路由结果；跳过文本探测，由上层 PDF 插件按路径懒加载渲染。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedPdfRoute {
+    pub path: PathBuf,
+    pub format_id: FormatId,
+    pub plan: OpenPlan,
+    pub capabilities: DocumentCapabilities,
+}
+
 /// 唯一文件打开路由的显式闭环结果枚举。
 #[derive(Debug)]
 pub enum OpenRouteOutcome {
@@ -73,6 +82,7 @@ pub enum OpenRouteOutcome {
     Paged(OpenedHostRoute),
     Svg(OpenedSvgRoute),
     Image(OpenedImageRoute),
+    Pdf(OpenedPdfRoute),
     Unsupported {
         path: PathBuf,
         extension: String,
@@ -87,9 +97,9 @@ pub enum OpenRouteOutcome {
 
 const KNOWN_UNSUPPORTED_BINARY_EXTENSIONS: &[&str] = &[
     "7z", "a", "aac", "avi", "avif", "bmp", "bz2", "class", "dll", "dmg", "doc", "docx", "eot",
-    "exe", "flac", "gif", "gz", "iso", "jar", "jpeg", "jpg", "lib", "m4a", "mkv", "mov",
-    "mp3", "mp4", "msi", "o", "ogg", "otf", "pdf", "png", "ppt", "pptx", "rar", "so", "tar", "tif",
-    "tiff", "ttf", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz", "zip",
+    "exe", "flac", "gif", "gz", "iso", "jar", "jpeg", "jpg", "lib", "m4a", "mkv", "mov", "mp3",
+    "mp4", "msi", "o", "ogg", "otf", "png", "ppt", "pptx", "rar", "so", "tar", "tif", "tiff",
+    "ttf", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz", "zip",
 ];
 
 /// 判断扩展名是否属于已知非文本二进制容器；在未注册为可预览格式时直接拦截，不触发探测。

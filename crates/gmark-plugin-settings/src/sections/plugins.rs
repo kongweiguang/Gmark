@@ -32,6 +32,21 @@ pub(crate) fn localized_plugin_display(
             i18n.text("plugin_name_media"),
             i18n.text("plugin_desc_media"),
         ),
+        "gmark.pdf" => {
+            let ui = i18n.ui();
+            if ui.menu_file == "文件" || ui.workspace_tab_files == "文件" {
+                (
+                    "PDF 阅读器".to_owned(),
+                    "内置只读 PDF 阅读插件，支持瓦片渲染、书签大纲、全文搜索与文本复制".to_owned(),
+                )
+            } else {
+                (
+                    "PDF Reader".to_owned(),
+                    "Built-in read-only PDF reader with tiled rendering, bookmarks outline, search, and text copy."
+                        .to_owned(),
+                )
+            }
+        }
         "gmark.source" => (
             i18n.text("plugin_name_source"),
             i18n.text("plugin_desc_source"),

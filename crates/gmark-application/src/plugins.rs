@@ -72,7 +72,7 @@ impl DocumentPluginRegistry {
         Self::default()
     }
 
-    /// 创建包含 GMark 四大内置文档插件族（Markdown / Structured / Media / Source）的默认注册表。
+    /// 创建包含 GMark 五大内置文档插件族（Markdown / Structured / Media / PDF / Source）的默认注册表。
     pub fn builtin_default() -> Self {
         let mut registry = Self::new();
         for descriptor in builtin_plugin_descriptors() {
@@ -232,6 +232,17 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
                 DocumentViewId::image_preview(),
             ],
             capabilities: DocumentCapabilities::read_only_media(),
+            supports_recovery: false,
+            supports_external_watch: true,
+        },
+        DocumentPluginDescriptor {
+            id: Cow::Borrowed("gmark.pdf"),
+            display_name: Cow::Borrowed("PDF"),
+            version: Cow::Borrowed("1.0.0"),
+            description: Cow::Borrowed("Built-in read-only PDF reader plugin"),
+            formats: pick(&[FormatId::PDF]),
+            provided_views: vec![DocumentViewId::pdf_preview()],
+            capabilities: DocumentCapabilities::read_only_pdf(),
             supports_recovery: false,
             supports_external_watch: true,
         },

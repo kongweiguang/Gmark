@@ -1,0 +1,734 @@
+// @author kongweiguang
+
+//! 后台 PDFium 渲染、文本提取、书签解析与增量搜索执行器。
+//!
+//! 全部 PDFium FFI 调用均在 `loader::lock_pdfium()` 进程级互斥锁内串行执行；
+//! 事件推送与纯 CPU 切片、降采样、子串搜索均在锁外执行，避免死锁或阻塞 UI。
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex};
+
+use pdfium_render::prelude::{
+    PdfBookmark, PdfDocument, PdfDocumentMetadataTagType, PdfPage, PdfPageIndex, PdfRect, Pdfium,
+};
+
+use super::loader::{load_pdfium, lock_pdfium, map_open_error};
+use super::render::{RenderRegion, downsample_bitmap, render_region, slice_bitmap};
+use super::text::{PageRect, PageText, PdfGlyph, PdfLink, PdfLinkTarget};
+use super::{
+    MATCH_LIMIT, PageSize, PdfBitmap, PdfDocInfo, PdfEvent, PdfLoadError, PdfOutlineItem,
+    PdfWanted, SearchRequest, SentTracker, SharedState, TILE_EDGE, TileKey,
+    WHOLE_PAGE_RENDER_MAX_PIXELS, lock_shared, page_pixels, thumbnail_pixels,
+};
+
+const PAGE_CACHE: usize = 4;
+const RECYCLE_AFTER: u32 = 96;
+const SEARCH_STRIDE: u32 = 256;
+const MAX_OUTLINE_DEPTH: u8 = 32;
+const MAX_OUTLINE_ITEMS: usize = 20_000;
+
+/// 打开中的 PDFium 文档与 LRU 页缓存；`page_cache` 先于 `doc` 声明以保证释放顺序安全。
+struct OpenDoc {
+    page_cache: VecDeque<(u32, PdfPage<'static>)>,
+    doc: PdfDocument<'static>,
+    id: u64,
+    path: PathBuf,
+    pages: Vec<PageSize>,
+    ops_since_recycle: u32,
+}
+
+impl OpenDoc {
+    /// 获取或加载指定页并提升至 LRU 头部，超出 `PAGE_CACHE` 时驱逐最久未用页。
+    fn page_mut(&mut self, page: u32) -> Option<&PdfPage<'static>> {
+        if let Some(pos) = self.page_cache.iter().position(|(p, _)| *p == page) {
+            if pos > 0
+                && let Some(entry) = self.page_cache.remove(pos)
+            {
+                self.page_cache.push_front(entry);
+            }
+            return self.page_cache.front().map(|(_, p)| p);
+        }
+        let loaded = self
+            .doc
+            .pages()
+            .get(PdfPageIndex::try_from(page).ok()?)
+            .ok()?;
+        while self.page_cache.len() >= PAGE_CACHE {
+            self.page_cache.pop_back();
+        }
+        self.page_cache.push_front((page, loaded));
+        self.ops_since_recycle = self.ops_since_recycle.saturating_add(1);
+        self.page_cache.front().map(|(_, p)| p)
+    }
+
+    /// 在 PDFium 进程互斥锁内渲染指定页面区域。
+    fn render_locked(&mut self, page: u32, region: RenderRegion, lcd: bool) -> Option<PdfBitmap> {
+        let _guard = lock_pdfium();
+        render_region(self.page_mut(page)?, region, lcd)
+    }
+
+    /// 空闲整理：清空页缓存并重建 PDFium 文档句柄以回收内部解析缓冲内存。
+    fn recycle_locked(&mut self, pdfium: &'static Pdfium) {
+        let _guard = lock_pdfium();
+        self.page_cache.clear();
+        if let Ok(reopened) = pdfium.load_pdf_from_file(&self.path, None) {
+            self.doc = reopened;
+        }
+        self.ops_since_recycle = 0;
+    }
+}
+
+struct ActiveSearch {
+    doc_id: u64,
+    search_id: u64,
+    query_lower: String,
+    page_count: u32,
+    start_page: u32,
+    scanned: u32,
+    stride_count: u32,
+    total_matches: usize,
+    scratch: Option<PdfDocument<'static>>,
+}
+
+#[derive(Default)]
+struct WorkerLocal {
+    open_doc: Option<OpenDoc>,
+    active_search: Option<ActiveSearch>,
+    wanted: PdfWanted,
+    wanted_version: u64,
+    lcd_text: bool,
+    lcd_version: u64,
+    sent: SentTracker,
+}
+
+impl WorkerLocal {
+    /// 同步最新期望集合与 LCD 设置；离开当前期望集的旧已发记录会被回收以支持淘汰后重渲。
+    fn sync_from_shared(&mut self, state: &SharedState) {
+        if state.lcd_version != self.lcd_version {
+            self.lcd_version = state.lcd_version;
+            self.lcd_text = state.lcd_text;
+            self.sent.tiles.clear();
+        }
+        if state.wanted_version == self.wanted_version {
+            return;
+        }
+        self.wanted_version = state.wanted_version;
+        if self
+            .open_doc
+            .as_ref()
+            .is_some_and(|d| d.id == state.wanted_doc)
+        {
+            self.wanted = state.wanted.clone();
+            self.sent.retain_wanted(&self.wanted);
+        } else {
+            self.wanted = PdfWanted::default();
+            self.sent.clear();
+        }
+    }
+
+    /// 同步搜索状态：取消过期任务或按新请求初始化增量搜索游标；返回 `true` 表示请求已被即时完结应清空共享槽。
+    fn sync_search(&mut self, req: Option<&SearchRequest>, emit: &impl Fn(PdfEvent)) -> bool {
+        let Some(req) = req else {
+            drop_locked(&mut self.active_search);
+            return false;
+        };
+        let Some(open) = self.open_doc.as_ref() else {
+            return false;
+        };
+        if req.doc != open.id {
+            drop_locked(&mut self.active_search);
+            return false;
+        }
+        if self
+            .active_search
+            .as_ref()
+            .is_some_and(|c| c.search_id == req.search_id && c.doc_id == req.doc)
+        {
+            return false;
+        }
+        drop_locked(&mut self.active_search);
+        let query_lower = req.query.trim().to_lowercase();
+        let page_count = u32::try_from(open.pages.len()).unwrap_or(0);
+        if query_lower.is_empty() || page_count == 0 {
+            emit(PdfEvent::SearchFinished {
+                doc: req.doc,
+                search_id: req.search_id,
+                truncated: false,
+            });
+            return true;
+        }
+        self.active_search = Some(ActiveSearch {
+            doc_id: req.doc,
+            search_id: req.search_id,
+            query_lower,
+            page_count,
+            start_page: req.from_page % page_count,
+            scanned: 0,
+            stride_count: 0,
+            total_matches: 0,
+            scratch: None,
+        });
+        false
+    }
+
+    /// 按“瓦片 > 文本 > 缩略图 > 增量搜索 > 空闲整理”的优先级推进单个工作单元。
+    fn step_work(
+        &mut self,
+        shared: &Arc<(Mutex<SharedState>, Condvar)>,
+        emit: &impl Fn(PdfEvent),
+    ) -> bool {
+        let Some((doc_id, page_count, ops)) = self.open_doc.as_ref().map(|d| {
+            (
+                d.id,
+                u32::try_from(d.pages.len()).unwrap_or(0),
+                d.ops_since_recycle,
+            )
+        }) else {
+            return false;
+        };
+
+        if let Some(first) = self
+            .wanted
+            .tiles
+            .iter()
+            .copied()
+            .find(|k| k.page < page_count && !self.sent.has_tile(*k))
+        {
+            let mut keys = Vec::new();
+            for &k in &self.wanted.tiles {
+                if k.page == first.page
+                    && k.scale == first.scale
+                    && !self.sent.has_tile(k)
+                    && !keys.contains(&k)
+                {
+                    keys.push(k);
+                }
+            }
+            render_tile_batch(shared, self, doc_id, first.page, first.scale, &keys, emit);
+            return true;
+        }
+        if let Some(page) = self
+            .wanted
+            .texts
+            .iter()
+            .copied()
+            .find(|&p| p < page_count && !self.sent.texts.contains(&p))
+        {
+            let extracted = {
+                let _guard = lock_pdfium();
+                self.open_doc
+                    .as_mut()
+                    .and_then(|o| Some(extract_page_text(o.page_mut(page)?, page_count, true)))
+            };
+            self.sent.texts.insert(page);
+            if let Some(text) = extracted {
+                emit(PdfEvent::Text {
+                    doc: doc_id,
+                    page,
+                    text: Arc::new(text),
+                });
+            }
+            return true;
+        }
+        if let Some(page) = self
+            .wanted
+            .thumbnails
+            .iter()
+            .copied()
+            .find(|&p| p < page_count && !self.sent.thumbnails.contains(&p))
+        {
+            let (tw, th) = self
+                .open_doc
+                .as_ref()
+                .and_then(|d| d.pages.get(page as usize).copied())
+                .map_or((0, 0), thumbnail_pixels);
+            self.sent.thumbnails.insert(page);
+            if tw > 0 && th > 0 {
+                let region = RenderRegion {
+                    page_width: tw,
+                    page_height: th,
+                    x: 0,
+                    y: 0,
+                    width: tw,
+                    height: th,
+                };
+                if let Some(bitmap) = self
+                    .open_doc
+                    .as_mut()
+                    .and_then(|o| o.render_locked(page, region, false))
+                {
+                    emit(PdfEvent::Thumbnail {
+                        doc: doc_id,
+                        page,
+                        bitmap,
+                    });
+                }
+            }
+            return true;
+        }
+        if self.active_search.is_some() {
+            step_search(shared, self, emit);
+            return true;
+        }
+        if ops >= RECYCLE_AFTER {
+            if let Some(open) = self.open_doc.as_mut()
+                && let Ok(pdfium) = load_pdfium()
+            {
+                open.recycle_locked(pdfium);
+            }
+            return true;
+        }
+        false
+    }
+}
+
+/// 后台调度线程主循环；无任务时休眠于条件变量，退出前安全释放全部 PDFium 句柄。
+pub(crate) fn run_worker(
+    shared: Arc<(Mutex<SharedState>, Condvar)>,
+    emit: impl Fn(PdfEvent) + Send + 'static,
+) {
+    let mut local = WorkerLocal::default();
+    loop {
+        let mut guard = lock_shared(&shared);
+        if guard.shutdown {
+            break;
+        }
+        if guard.pending_close {
+            guard.pending_close = false;
+            drop(guard);
+            drop_locked(&mut local.active_search);
+            drop_locked(&mut local.open_doc);
+            local.wanted = PdfWanted::default();
+            local.sent.clear();
+            continue;
+        }
+        if let Some((doc_id, path)) = guard.pending_open.take() {
+            drop(guard);
+            open_document(&mut local, doc_id, path, &emit);
+            continue;
+        }
+        local.sync_from_shared(&guard);
+        let search_req = guard.search.clone();
+        if search_req
+            .as_ref()
+            .is_some_and(|r| r.query.trim().is_empty())
+        {
+            guard.search = None;
+        }
+        drop(guard);
+
+        if local.sync_search(search_req.as_ref(), &emit)
+            && let Some(req) = search_req.as_ref()
+        {
+            let mut guard = lock_shared(&shared);
+            if guard
+                .search
+                .as_ref()
+                .is_some_and(|r| r.search_id == req.search_id)
+            {
+                guard.search = None;
+            }
+        }
+        if local.step_work(&shared, &emit) {
+            continue;
+        }
+        let guard = lock_shared(&shared);
+        let search_changed = match (&guard.search, &local.active_search) {
+            (Some(r), Some(c)) => r.search_id != c.search_id || r.doc != c.doc_id,
+            (Some(r), None) => local.open_doc.as_ref().is_some_and(|d| {
+                d.id == r.doc && !d.pages.is_empty() && !r.query.trim().is_empty()
+            }),
+            (None, Some(_)) => true,
+            (None, None) => false,
+        };
+        if !(guard.shutdown
+            || guard.pending_close
+            || guard.pending_open.is_some()
+            || guard.wanted_version != local.wanted_version
+            || guard.lcd_version != local.lcd_version
+            || search_changed)
+        {
+            let _guard = shared.1.wait(guard).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+    drop_locked(&mut local.active_search);
+    drop_locked(&mut local.open_doc);
+}
+
+/// 打开 PDF 文档并解析页面尺寸、文档标题与书签目录，推送 `Opened` 或 `OpenFailed`。
+fn open_document(local: &mut WorkerLocal, doc_id: u64, path: PathBuf, emit: &impl Fn(PdfEvent)) {
+    drop_locked(&mut local.active_search);
+    drop_locked(&mut local.open_doc);
+    local.wanted = PdfWanted::default();
+    local.sent.clear();
+
+    let result = (|| -> Result<(OpenDoc, PdfDocInfo), PdfLoadError> {
+        let pdfium = load_pdfium()?;
+        let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let _guard = lock_pdfium();
+        let doc = pdfium
+            .load_pdf_from_file(&path, None)
+            .map_err(map_open_error)?;
+        let count = doc.pages().len().max(0);
+        let mut pages = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+        for idx in 0..count {
+            let size = doc
+                .pages()
+                .page_size(idx)
+                .ok()
+                .map(|r| PageSize::new(r.width().value, r.height().value))
+                .filter(|s| s.width > 0.0 && s.height > 0.0)
+                .or_else(|| {
+                    doc.pages()
+                        .get(idx)
+                        .ok()
+                        .map(|p| PageSize::new(p.width().value, p.height().value))
+                })
+                .unwrap_or(PageSize::new(612.0, 792.0));
+            pages.push(size);
+        }
+        let title = doc
+            .metadata()
+            .get(PdfDocumentMetadataTagType::Title)
+            .map(|t| t.value().trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let outline = collect_outline(&doc, u32::try_from(pages.len()).unwrap_or(0));
+        let info = PdfDocInfo {
+            id: doc_id,
+            path: path.clone(),
+            title,
+            pages: pages.clone(),
+            outline,
+            file_size,
+        };
+        let open = OpenDoc {
+            page_cache: VecDeque::with_capacity(PAGE_CACHE),
+            doc,
+            id: doc_id,
+            path: path.clone(),
+            pages,
+            ops_since_recycle: 0,
+        };
+        Ok((open, info))
+    })();
+
+    match result {
+        Ok((open, info)) => {
+            local.open_doc = Some(open);
+            emit(PdfEvent::Opened(info));
+        }
+        Err(error) => emit(PdfEvent::OpenFailed {
+            doc: doc_id,
+            path,
+            error,
+        }),
+    }
+}
+
+/// 批量渲染同 `(page, scale)` 瓦片；像素面积可控时整页一次光栅化并切片/顺带生成缩略图。
+fn render_tile_batch(
+    shared: &Arc<(Mutex<SharedState>, Condvar)>,
+    local: &mut WorkerLocal,
+    doc_id: u64,
+    page: u32,
+    scale: u32,
+    keys: &[TileKey],
+    emit: &impl Fn(PdfEvent),
+) {
+    let Some(size) = local
+        .open_doc
+        .as_ref()
+        .and_then(|d| d.pages.get(page as usize).copied())
+    else {
+        return;
+    };
+    let (pw, ph) = page_pixels(size, scale);
+    if pw == 0 || ph == 0 {
+        keys.iter().for_each(|&k| local.sent.record_tile(k));
+        return;
+    }
+    let (lcd, wanted_ver) = (local.lcd_text, local.wanted_version);
+    let also_thumb =
+        local.wanted.thumbnails.contains(&page) && !local.sent.thumbnails.contains(&page);
+
+    if u64::from(pw).saturating_mul(u64::from(ph)) <= WHOLE_PAGE_RENDER_MAX_PIXELS {
+        let region = RenderRegion {
+            page_width: pw,
+            page_height: ph,
+            x: 0,
+            y: 0,
+            width: pw,
+            height: ph,
+        };
+        let Some(whole) = local
+            .open_doc
+            .as_mut()
+            .and_then(|o| o.render_locked(page, region, lcd))
+        else {
+            keys.iter().for_each(|&k| local.sent.record_tile(k));
+            return;
+        };
+        let thumb = also_thumb
+            .then(|| thumbnail_pixels(size))
+            .and_then(|(tw, th)| (tw > 0 && th > 0).then(|| downsample_bitmap(&whole, tw, th)));
+        if keys.len() == 1 && keys[0].x == 0 && keys[0].y == 0 {
+            local.sent.record_tile(keys[0]);
+            emit(PdfEvent::Tile {
+                doc: doc_id,
+                key: keys[0],
+                bitmap: whole,
+            });
+        } else {
+            for &key in keys {
+                let tile = slice_bitmap(
+                    &whole,
+                    key.x,
+                    key.y,
+                    TILE_EDGE.min(pw.saturating_sub(key.x)),
+                    TILE_EDGE.min(ph.saturating_sub(key.y)),
+                );
+                local.sent.record_tile(key);
+                if tile.width > 0 && tile.height > 0 {
+                    emit(PdfEvent::Tile {
+                        doc: doc_id,
+                        key,
+                        bitmap: tile,
+                    });
+                }
+            }
+        }
+        if let Some(bitmap) = thumb
+            && bitmap.width > 0
+            && bitmap.height > 0
+        {
+            local.sent.thumbnails.insert(page);
+            emit(PdfEvent::Thumbnail {
+                doc: doc_id,
+                page,
+                bitmap,
+            });
+        }
+        return;
+    }
+
+    for &key in keys {
+        let g = lock_shared(shared);
+        let superseded = g.shutdown
+            || g.pending_close
+            || g.pending_open.is_some()
+            || g.active_doc_id != doc_id
+            || g.wanted_version != wanted_ver;
+        drop(g);
+        if superseded {
+            break;
+        }
+        let (tw, th) = (
+            TILE_EDGE.min(pw.saturating_sub(key.x)),
+            TILE_EDGE.min(ph.saturating_sub(key.y)),
+        );
+        local.sent.record_tile(key);
+        if tw == 0 || th == 0 {
+            continue;
+        }
+        let region = RenderRegion {
+            page_width: pw,
+            page_height: ph,
+            x: key.x,
+            y: key.y,
+            width: tw,
+            height: th,
+        };
+        if let Some(bitmap) = local
+            .open_doc
+            .as_mut()
+            .and_then(|o| o.render_locked(page, region, lcd))
+        {
+            emit(PdfEvent::Tile {
+                doc: doc_id,
+                key,
+                bitmap,
+            });
+        }
+    }
+}
+
+/// 增量推进全文搜索一页：复用独立 `scratch` 句柄并在 `SEARCH_STRIDE` 步后重建回收内存。
+fn step_search(
+    shared: &Arc<(Mutex<SharedState>, Condvar)>,
+    local: &mut WorkerLocal,
+    emit: &impl Fn(PdfEvent),
+) {
+    let Some(path) = local.open_doc.as_ref().map(|d| d.path.clone()) else {
+        drop_locked(&mut local.active_search);
+        return;
+    };
+    let Some(search) = local.active_search.as_mut() else {
+        return;
+    };
+    let page = (search.start_page + search.scanned) % search.page_count;
+    let (doc_id, search_id, page_count) = (search.doc_id, search.search_id, search.page_count);
+    let query_lower = search.query_lower.clone();
+
+    let page_text = {
+        let _guard = lock_pdfium();
+        if (search.scratch.is_none() || search.stride_count >= SEARCH_STRIDE)
+            && let Ok(pdfium) = load_pdfium()
+        {
+            search.scratch = None;
+            search.scratch = pdfium.load_pdf_from_file(&path, None).ok();
+            search.stride_count = 0;
+        }
+        let idx = PdfPageIndex::try_from(page).ok();
+        idx.and_then(|i| search.scratch.as_ref().and_then(|d| d.pages().get(i).ok()))
+            .or_else(|| idx.and_then(|i| local.open_doc.as_ref()?.doc.pages().get(i).ok()))
+            .map(|p| extract_page_text(&p, page_count, false))
+    };
+
+    search.scanned = search.scanned.saturating_add(1);
+    search.stride_count = search.stride_count.saturating_add(1);
+    let mut truncated = false;
+    if let Some(text) = page_text {
+        let mut found = text.search(page, &query_lower);
+        let remaining = MATCH_LIMIT.saturating_sub(search.total_matches);
+        if found.len() > remaining {
+            found.truncate(remaining);
+            truncated = true;
+        }
+        if !found.is_empty() {
+            search.total_matches = search.total_matches.saturating_add(found.len());
+            emit(PdfEvent::SearchMatches {
+                doc: doc_id,
+                search_id,
+                matches: found,
+            });
+        }
+        truncated |= search.total_matches >= MATCH_LIMIT;
+    }
+
+    if truncated || search.scanned >= search.page_count {
+        drop_locked(&mut local.active_search);
+        let mut guard = lock_shared(shared);
+        if guard
+            .search
+            .as_ref()
+            .is_some_and(|r| r.search_id == search_id)
+        {
+            guard.search = None;
+        }
+        drop(guard);
+        emit(PdfEvent::SearchFinished {
+            doc: doc_id,
+            search_id,
+            truncated,
+        });
+    }
+}
+
+/// 递归收集书签目录，限制深度 ≤ 32、条目 ≤ 20_000 以防畸形文档栈溢出。
+fn collect_outline(doc: &PdfDocument<'_>, page_count: u32) -> Vec<PdfOutlineItem> {
+    fn walk(
+        mut node: Option<PdfBookmark<'_>>,
+        depth: u8,
+        pages: u32,
+        out: &mut Vec<PdfOutlineItem>,
+    ) {
+        if depth > MAX_OUTLINE_DEPTH || out.len() >= MAX_OUTLINE_ITEMS {
+            return;
+        }
+        while let Some(cur) = node {
+            if out.len() >= MAX_OUTLINE_ITEMS {
+                break;
+            }
+            let title = cur.title().unwrap_or_default().trim().to_owned();
+            let page = cur
+                .destination()
+                .and_then(|d| d.page_index().ok())
+                .or_else(|| {
+                    cur.action()?
+                        .as_local_destination_action()?
+                        .destination()
+                        .ok()?
+                        .page_index()
+                        .ok()
+                })
+                .and_then(|i| u32::try_from(i).ok())
+                .filter(|&p| p < pages);
+            if !title.is_empty() {
+                out.push(PdfOutlineItem { title, depth, page });
+            }
+            if depth < MAX_OUTLINE_DEPTH && out.len() < MAX_OUTLINE_ITEMS {
+                walk(cur.first_child(), depth + 1, pages, out);
+            }
+            node = cur.next_sibling();
+        }
+    }
+    let mut out = Vec::new();
+    walk(doc.bookmarks().root(), 0, page_count, &mut out);
+    out
+}
+
+/// 从 `PdfPage` 提取字符字形与可选超链接，并把 PDFium 左下原点翻转到页面左上原点。
+fn extract_page_text(page: &PdfPage<'_>, page_count: u32, include_links: bool) -> PageText {
+    let page_h = page.height().value;
+    let mut glyphs = Vec::new();
+    if let Ok(text) = page.text() {
+        for ch_obj in text.chars().iter() {
+            let Some(ch) = ch_obj.unicode_char().filter(|&c| c != '\0') else {
+                continue;
+            };
+            let rect = ch_obj
+                .loose_bounds()
+                .or_else(|_| ch_obj.tight_bounds())
+                .map_or(PageRect::new(0.0, 0.0, 0.0, 0.0), |r| flip_rect(r, page_h));
+            glyphs.push(PdfGlyph { ch, rect });
+        }
+    }
+    let mut links = Vec::new();
+    if include_links {
+        for link in page.links().iter() {
+            let Ok(raw) = link.rect() else {
+                continue;
+            };
+            let rect = flip_rect(raw, page_h);
+            let target = link
+                .destination()
+                .and_then(|d| d.page_index().ok())
+                .and_then(|i| u32::try_from(i).ok())
+                .filter(|&p| p < page_count)
+                .map(PdfLinkTarget::Page)
+                .or_else(|| {
+                    let act = link.action()?;
+                    if let Some(local) = act.as_local_destination_action() {
+                        let p = u32::try_from(local.destination().ok()?.page_index().ok()?).ok()?;
+                        return (p < page_count).then_some(PdfLinkTarget::Page(p));
+                    }
+                    let uri = act.as_uri_action()?.uri().ok()?.trim().to_owned();
+                    (!uri.is_empty()).then_some(PdfLinkTarget::Uri(uri))
+                });
+            if !rect.is_empty()
+                && let Some(target) = target
+            {
+                links.push(PdfLink { rect, target });
+            }
+        }
+    }
+    PageText::from_glyphs(glyphs, links)
+}
+
+fn flip_rect(rect: PdfRect, page_height: f32) -> PageRect {
+    let (x0, x1) = (rect.left().value, rect.right().value);
+    let (y0, y1) = (
+        page_height - rect.top().value,
+        page_height - rect.bottom().value,
+    );
+    PageRect::new(x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
+}
+
+/// 在 PDFium 进程互斥锁内安全释放任意持有 PDFium 句柄的状态对象。
+fn drop_locked<T>(slot: &mut Option<T>) {
+    if let Some(value) = slot.take() {
+        let _guard = lock_pdfium();
+        drop(value);
+    }
+}

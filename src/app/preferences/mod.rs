@@ -16,11 +16,11 @@ use gmark_ui::{
     visual_preferences::VisualPreferencesManager,
 };
 
+pub(crate) use gmark_config::{AppPreferences, AutoSavePreference, StartupOpenPreference};
 #[cfg(test)]
 pub(crate) use gmark_config::{
     DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior, StatusBarPreferences,
 };
-pub(crate) use gmark_config::{AppPreferences, AutoSavePreference, StartupOpenPreference};
 
 /// Runtime-accessible editor settings mirrored from [`AppPreferences`] via
 /// `gmark_application::EditorSettingsState` so the render path never touches disk.
@@ -225,7 +225,10 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
     let loading_policy = preferences.document_loading.policy();
     gmark_workbench::GlobalLoadingPolicy::set(loading_policy, cx);
     crate::composition::DesktopComposition::update_live_loading_policy(loading_policy);
-    if cx.try_global::<crate::updater::UpdateCoordinator>().is_some() {
+    if cx
+        .try_global::<crate::updater::UpdateCoordinator>()
+        .is_some()
+    {
         crate::updater::UpdateCoordinator::set_auto_check(preferences.auto_check_updates, cx);
     }
     crate::composition::DesktopComposition::sync_show_hidden_files_to_all_windows(
@@ -249,14 +252,14 @@ pub(crate) use pack_watch::{install_theme_pack_watcher_for_dirs, start_pack_dirs
 #[cfg(test)]
 pub(crate) use settings_tab::build_settings_host_hooks;
 pub(crate) use settings_tab::{open_settings_tab, open_settings_tab_in_workbench};
+pub(crate) use storage::{
+    apply_configured_language, import_language_config_and_select, load_or_create_app_preferences,
+    read_app_preferences, save_app_preferences,
+};
 #[cfg(test)]
 use storage::{
     load_or_create_app_preferences_with_dirs_and_locales, read_app_preferences_with_dirs,
     save_app_preferences_with_dirs,
-};
-pub(crate) use storage::{
-    apply_configured_language, import_language_config_and_select, load_or_create_app_preferences,
-    read_app_preferences, save_app_preferences,
 };
 
 #[cfg(test)]

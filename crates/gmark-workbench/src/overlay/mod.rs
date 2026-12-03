@@ -165,32 +165,24 @@ impl ModalDialogState {
         }
     }
 
-    /// 返回供无障碍快照暴露的模态动作标签列表。
+    /// 返回供无障碍快照暴露的模态动作标签列表（槽位 `0` 固定取消/关闭，与派发器及 `CLOSE_*_ID` 对齐）。
     #[must_use]
     pub fn accessibility_actions(&self) -> Vec<String> {
-        match self {
-            Self::UnsavedChanges(_) => {
-                vec!["Save".to_owned(), "Discard".to_owned(), "Cancel".to_owned()]
+        let labels: &[&str] = match self {
+            Self::UnsavedChanges(_) => &["Cancel", "Discard", "Save"],
+            Self::ExternalConflict(_) => &["Cancel", "Reload", "Overwrite"],
+            Self::EncodingConversion(_) => &["Cancel", "Keep Original", "Convert to UTF-8"],
+            Self::DropReplace(_) => &["Cancel", "Open in New Tab", "Replace Current Tab"],
+            Self::ExportProgress(p) if p.cancellable => &["Cancel"],
+            Self::ExportProgress(_) => &[],
+            Self::Info(_) | Self::Custom(_) | Self::DiagramOverlay(_) | Self::WorkspaceOp(_) => {
+                &["Close"]
             }
-            Self::ExternalConflict(_) => vec![
-                "Overwrite".to_owned(),
-                "Save As Copy".to_owned(),
-                "Cancel".to_owned(),
-            ],
-            Self::EncodingConversion(_) => vec![
-                "Convert to UTF-8".to_owned(),
-                "Keep Original".to_owned(),
-                "Cancel".to_owned(),
-            ],
-            Self::ExportProgress(progress) => {
-                if progress.cancellable {
-                    vec!["Cancel".to_owned()]
-                } else {
-                    Vec::new()
-                }
+            Self::TableInsert(_) | Self::TableFragmentMerge(_) | Self::ResourceTitle(_) => {
+                &["Cancel", "Confirm"]
             }
-            _ => vec!["Confirm".to_owned(), "Cancel".to_owned()],
-        }
+        };
+        labels.iter().map(|label| (*label).to_owned()).collect()
     }
 }
 

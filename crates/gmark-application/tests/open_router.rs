@@ -4,7 +4,7 @@
 
 use std::error::Error;
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -12,7 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use gmark_application::{
     BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, DocumentService,
     NoopFileWatcherPort, OpenEntryPoint, OpenRouteOutcome, OpenRouter, OpenedMarkdown,
-    PagedSourcePort, UnsupportedReason,
+    PagedSourcePort, UnsupportedReason, is_known_unsupported_binary_extension,
 };
 use gmark_document_core::{
     DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentViewId, FormatDescriptor,
@@ -93,15 +93,28 @@ impl PagedSourcePort for SyntheticPagedSourcePort {
     }
 }
 
-fn build_router(
-    formats: FormatRegistry,
-    forced_len: Option<u64>,
-) -> (
+type BuiltRouter = (
     OpenRouter,
     Arc<AtomicUsize>,
     Arc<AtomicUsize>,
     Arc<AtomicUsize>,
-) {
+);
+
+const ALL_ENTRY_POINTS: [OpenEntryPoint; 5] = [
+    OpenEntryPoint::NewWindow,
+    OpenEntryPoint::WorkspaceTree,
+    OpenEntryPoint::FileDrop,
+    OpenEntryPoint::SessionRestore,
+    OpenEntryPoint::ReopenClosedTab,
+];
+
+fn write_fixture(root: &Path, name: &str, bytes: &[u8]) -> TestResult<PathBuf> {
+    let path = root.join(name);
+    std::fs::write(&path, bytes)?;
+    Ok(path)
+}
+
+fn build_router(formats: FormatRegistry, forced_len: Option<u64>) -> BuiltRouter {
     let probe_calls = Arc::new(AtomicUsize::new(0));
     let read_calls = Arc::new(AtomicUsize::new(0));
     let readable_calls = Arc::new(AtomicUsize::new(0));
@@ -122,45 +135,40 @@ fn build_router(
 #[test]
 fn routes_all_builtin_formats_consistently() -> TestResult {
     let root = tempfile::tempdir()?;
-    let md = root.path().join("doc.md");
-    let json = root.path().join("data.json");
-    let jsonl = root.path().join("events.jsonl");
-    let csv = root.path().join("table.csv");
-    let tsv = root.path().join("table.tsv");
-    let svg = root.path().join("icon.svg");
-    let png = root.path().join("photo.png");
-    let txt = root.path().join("notes.txt");
-
-    std::fs::write(&md, b"# Title\n")?;
-    std::fs::write(&json, br#"{"ok":true}"#)?;
-    std::fs::write(&jsonl, b"{\"id\":1}\n{\"id\":2}\n")?;
-    std::fs::write(&csv, b"a,b\n1,2\n")?;
-    std::fs::write(&tsv, b"a\tb\n1\t2\n")?;
-    std::fs::write(&svg, b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")?;
-    std::fs::write(&png, b"\x89PNG\r\n\x1a\n")?;
-    std::fs::write(&txt, b"plain text\n")?;
+    let md = write_fixture(root.path(), "doc.md", b"# Title\n")?;
+    let json = write_fixture(root.path(), "data.json", br#"{"ok":true}"#)?;
+    let jsonl = write_fixture(root.path(), "events.jsonl", b"{\"id\":1}\n{\"id\":2}\n")?;
+    let csv = write_fixture(root.path(), "table.csv", b"a,b\n1,2\n")?;
+    let tsv = write_fixture(root.path(), "table.tsv", b"a\tb\n1\t2\n")?;
+    let svg = write_fixture(
+        root.path(),
+        "icon.svg",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+    )?;
+    let png = write_fixture(root.path(), "photo.png", b"\x89PNG\r\n\x1a\n")?;
+    let pdf = write_fixture(root.path(), "manual.pdf", b"%PDF-1.7\n%binary\x00\x01\n")?;
+    let txt = write_fixture(root.path(), "notes.txt", b"plain text\n")?;
 
     let (router, probe_calls, _read_calls, readable_calls) =
         build_router(FormatRegistry::builtin_default(), None);
     let policy = LoadingPolicy::default();
 
-    let md_route = router.prepare_open(&md, policy);
-    let OpenRouteOutcome::Markdown(md_route) = md_route else {
+    let OpenRouteOutcome::Markdown(md_route) = router.prepare_open(&md, policy) else {
         return Err("expected Markdown route".into());
     };
     assert_eq!(md_route.format_id, FormatId::MARKDOWN);
     assert_eq!(md_route.plan.initial_view, DocumentViewId::markdown_live());
     assert_eq!(md_route.open.open, RegistryOpen::Inserted);
 
-    let json_route = router.prepare_open(&json, policy);
-    let OpenRouteOutcome::StructuredOrSource(json_route) = json_route else {
+    let OpenRouteOutcome::StructuredOrSource(json_route) = router.prepare_open(&json, policy)
+    else {
         return Err("expected StructuredOrSource for JSON".into());
     };
     assert_eq!(json_route.format_id, FormatId::JSON);
     assert_eq!(json_route.plan.initial_view, DocumentViewId::json_graph());
 
-    let jsonl_route = router.prepare_open(&jsonl, policy);
-    let OpenRouteOutcome::StructuredOrSource(jsonl_route) = jsonl_route else {
+    let OpenRouteOutcome::StructuredOrSource(jsonl_route) = router.prepare_open(&jsonl, policy)
+    else {
         return Err("expected StructuredOrSource for JSONL".into());
     };
     assert_eq!(jsonl_route.format_id, FormatId::JSON_LINES);
@@ -169,8 +177,7 @@ fn routes_all_builtin_formats_consistently() -> TestResult {
         DocumentViewId::json_structure()
     );
 
-    let csv_route = router.prepare_open(&csv, policy);
-    let OpenRouteOutcome::StructuredOrSource(csv_route) = csv_route else {
+    let OpenRouteOutcome::StructuredOrSource(csv_route) = router.prepare_open(&csv, policy) else {
         return Err("expected StructuredOrSource for CSV".into());
     };
     assert_eq!(csv_route.format_id, FormatId::CSV);
@@ -179,8 +186,7 @@ fn routes_all_builtin_formats_consistently() -> TestResult {
         DocumentViewId::delimited_table()
     );
 
-    let tsv_route = router.prepare_open(&tsv, policy);
-    let OpenRouteOutcome::StructuredOrSource(tsv_route) = tsv_route else {
+    let OpenRouteOutcome::StructuredOrSource(tsv_route) = router.prepare_open(&tsv, policy) else {
         return Err("expected StructuredOrSource for TSV".into());
     };
     assert_eq!(tsv_route.format_id, FormatId::TSV);
@@ -189,27 +195,38 @@ fn routes_all_builtin_formats_consistently() -> TestResult {
         DocumentViewId::delimited_table()
     );
 
-    let svg_route = router.prepare_open(&svg, policy);
-    let OpenRouteOutcome::Svg(svg_route) = svg_route else {
+    let OpenRouteOutcome::Svg(svg_route) = router.prepare_open(&svg, policy) else {
         return Err("expected Svg route".into());
     };
     assert_eq!(svg_route.format_id, FormatId::SVG);
     assert_eq!(svg_route.plan.initial_view, DocumentViewId::svg_preview());
     assert_eq!(svg_route.open.lease_count(), 1);
 
-    let probes_before_png = probe_calls.load(Ordering::SeqCst);
-    let png_route = router.prepare_open(&png, policy);
-    let OpenRouteOutcome::Image(png_route) = png_route else {
+    let probes_before_binary = probe_calls.load(Ordering::SeqCst);
+    let OpenRouteOutcome::Image(png_route) = router.prepare_open(&png, policy) else {
         return Err("expected Image route".into());
     };
     assert_eq!(png_route.format_id, FormatId::IMAGE);
     assert_eq!(png_route.plan.initial_view, DocumentViewId::image_preview());
     assert!(png_route.capabilities.read_only_forced);
-    assert_eq!(probe_calls.load(Ordering::SeqCst), probes_before_png);
+    assert_eq!(probe_calls.load(Ordering::SeqCst), probes_before_binary);
     assert_eq!(readable_calls.load(Ordering::SeqCst), 1);
 
-    let txt_route = router.prepare_open(&txt, policy);
-    let OpenRouteOutcome::StructuredOrSource(txt_route) = txt_route else {
+    assert!(!is_known_unsupported_binary_extension(&pdf));
+    let OpenRouteOutcome::Pdf(pdf_route) = router.prepare_open(&pdf, policy) else {
+        return Err("expected Pdf route".into());
+    };
+    assert_eq!(pdf_route.path, pdf);
+    assert_eq!(pdf_route.format_id, FormatId::PDF);
+    assert_eq!(pdf_route.plan.initial_view, DocumentViewId::pdf_preview());
+    assert_eq!(
+        pdf_route.capabilities,
+        DocumentCapabilities::read_only_pdf()
+    );
+    assert_eq!(probe_calls.load(Ordering::SeqCst), probes_before_binary);
+    assert_eq!(readable_calls.load(Ordering::SeqCst), 2);
+
+    let OpenRouteOutcome::StructuredOrSource(txt_route) = router.prepare_open(&txt, policy) else {
         return Err("expected StructuredOrSource for PlainText".into());
     };
     assert_eq!(txt_route.format_id, FormatId::PLAIN_TEXT);
@@ -220,23 +237,19 @@ fn routes_all_builtin_formats_consistently() -> TestResult {
 #[test]
 fn entry_points_route_svg_and_image_identically_and_reuse_leases() -> TestResult {
     let root = tempfile::tempdir()?;
-    let svg = root.path().join("diagram.svg");
-    let jpg = root.path().join("cover.jpg");
-    std::fs::write(&svg, b"<svg><rect width=\"10\" height=\"10\"/></svg>")?;
-    std::fs::write(&jpg, b"\xff\xd8\xff\xe0")?;
+    let svg = write_fixture(
+        root.path(),
+        "diagram.svg",
+        b"<svg><rect width=\"10\" height=\"10\"/></svg>",
+    )?;
+    let jpg = write_fixture(root.path(), "cover.jpg", b"\xff\xd8\xff\xe0")?;
 
     let (router, _, _, _) = build_router(FormatRegistry::builtin_default(), None);
     let policy = LoadingPolicy::default();
 
     let mut held_svg_leases = Vec::new();
     let mut first_doc_id = None;
-    for entry in [
-        OpenEntryPoint::NewWindow,
-        OpenEntryPoint::WorkspaceTree,
-        OpenEntryPoint::FileDrop,
-        OpenEntryPoint::SessionRestore,
-        OpenEntryPoint::ReopenClosedTab,
-    ] {
+    for entry in ALL_ENTRY_POINTS {
         let OpenRouteOutcome::Svg(svg_route) = router.prepare_open_for(entry, &svg, policy) else {
             return Err(format!("entry {entry:?} did not route .svg to Svg").into());
         };
@@ -258,6 +271,40 @@ fn entry_points_route_svg_and_image_identically_and_reuse_leases() -> TestResult
     }
     assert_eq!(router.document_service().watcher_count(), 1);
     assert_eq!(held_svg_leases[0].open.lease_count(), 5);
+    Ok(())
+}
+
+#[test]
+fn entry_points_route_pdf_consistently_without_probe() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let pdf = write_fixture(
+        root.path(),
+        "spec.pdf",
+        b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\x00\n",
+    )?;
+    let missing_pdf = root.path().join("missing.pdf");
+    let (router, probe_calls, read_calls, readable_calls) =
+        build_router(FormatRegistry::builtin_default(), None);
+    let policy = LoadingPolicy::default();
+
+    for (idx, entry) in ALL_ENTRY_POINTS.into_iter().enumerate() {
+        let OpenRouteOutcome::Pdf(route) = router.prepare_open_for(entry, &pdf, policy) else {
+            return Err(format!("entry {entry:?} did not route .pdf to Pdf").into());
+        };
+        assert_eq!(route.path, pdf);
+        assert_eq!(route.format_id, FormatId::PDF);
+        assert_eq!(route.plan.initial_view, DocumentViewId::pdf_preview());
+        assert_eq!(route.capabilities, DocumentCapabilities::read_only_pdf());
+        assert_eq!(readable_calls.load(Ordering::SeqCst), idx + 1);
+    }
+
+    let missing_outcome = router.prepare_open(&missing_pdf, policy);
+    assert!(
+        matches!(missing_outcome, OpenRouteOutcome::Failed { format_id, .. } if format_id == FormatId::PDF)
+    );
+    assert_eq!(probe_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(read_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(readable_calls.load(Ordering::SeqCst), 6);
     Ok(())
 }
 
@@ -347,36 +394,29 @@ fn degrades_files_exceeding_16_mib_to_paged_without_resident_read() -> TestResul
 #[test]
 fn blocks_known_binary_containers_and_probed_binary_payloads() -> TestResult {
     let root = tempfile::tempdir()?;
-    let zip = root.path().join("archive.zip");
-    let exe = root.path().join("tool.exe");
-    let disguised_bin = root.path().join("fake.txt");
-    std::fs::write(&zip, b"PK\x03\x04binary")?;
-    std::fs::write(&exe, b"MZ\x90\x00\x03\x00")?;
-    std::fs::write(&disguised_bin, b"abc\x00\x00\x00\x01\x02\x03\x00def")?;
+    let zip = write_fixture(root.path(), "archive.zip", b"PK\x03\x04binary")?;
+    let exe = write_fixture(root.path(), "tool.exe", b"MZ\x90\x00\x03\x00")?;
+    let disguised_bin = write_fixture(
+        root.path(),
+        "fake.txt",
+        b"abc\x00\x00\x00\x01\x02\x03\x00def",
+    )?;
 
     let (router, probe_calls, read_calls, _) =
         build_router(FormatRegistry::builtin_default(), None);
     let policy = LoadingPolicy::default();
 
-    let zip_outcome = router.prepare_open(&zip, policy);
-    assert!(matches!(
-        zip_outcome,
-        OpenRouteOutcome::Unsupported {
-            reason: UnsupportedReason::KnownBinaryContainer,
-            ref extension,
-            ..
-        } if extension == "zip"
-    ));
-
-    let exe_outcome = router.prepare_open(&exe, policy);
-    assert!(matches!(
-        exe_outcome,
-        OpenRouteOutcome::Unsupported {
-            reason: UnsupportedReason::KnownBinaryContainer,
-            ref extension,
-            ..
-        } if extension == "exe"
-    ));
+    for (path, expected_ext) in [(&zip, "zip"), (&exe, "exe")] {
+        let outcome = router.prepare_open(path, policy);
+        assert!(matches!(
+            outcome,
+            OpenRouteOutcome::Unsupported {
+                reason: UnsupportedReason::KnownBinaryContainer,
+                ref extension,
+                ..
+            } if extension == expected_ext
+        ));
+    }
     assert_eq!(probe_calls.load(Ordering::SeqCst), 0);
     assert_eq!(read_calls.load(Ordering::SeqCst), 0);
 
@@ -436,13 +476,9 @@ fn binary_read_only_missing_file_returns_failed_without_probe() -> TestResult {
         build_router(FormatRegistry::builtin_default(), None);
 
     let outcome = router.prepare_open(&missing_png, LoadingPolicy::default());
-    assert!(matches!(
-        outcome,
-        OpenRouteOutcome::Failed {
-            format_id,
-            ..
-        } if format_id == FormatId::IMAGE
-    ));
+    assert!(
+        matches!(outcome, OpenRouteOutcome::Failed { format_id, .. } if format_id == FormatId::IMAGE)
+    );
     assert_eq!(probe_calls.load(Ordering::SeqCst), 0);
     assert_eq!(readable_calls.load(Ordering::SeqCst), 1);
     Ok(())
@@ -454,12 +490,11 @@ fn directory_path_returns_clear_failure_without_probing_or_double_wrapping() -> 
     let (router, probe_calls, read_calls, readable_calls) =
         build_router(FormatRegistry::builtin_default(), None);
 
-    let outcome = router.prepare_open(dir.path(), LoadingPolicy::default());
     let OpenRouteOutcome::Failed {
         path,
         format_id,
         message,
-    } = outcome
+    } = router.prepare_open(dir.path(), LoadingPolicy::default())
     else {
         return Err("expected OpenRouteOutcome::Failed for directory path".into());
     };
@@ -487,11 +522,11 @@ fn missing_text_file_failure_never_duplicates_prefix_or_os_error() -> TestResult
     assert_eq!(
         message.matches("document open failed:").count(),
         1,
-        "unexpected duplicate document open failed prefix: {message}"
+        "duplicate prefix: {message}"
     );
     assert!(
         message.matches("os error").count() <= 1,
-        "unexpected duplicate os error in failure message: {message}"
+        "duplicate os error: {message}"
     );
     Ok(())
 }

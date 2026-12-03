@@ -194,6 +194,10 @@ impl DocumentViewId {
     pub fn image_preview() -> Self {
         Self::new("image-preview")
     }
+    /// PDF 只读阅读预览视图标识，供 PDF 媒体格式与统一打开路由使用。
+    pub fn pdf_preview() -> Self {
+        Self::new("pdf-preview")
+    }
     /// SVG 渲染预览视图标识，与 `source()` 共同构成 SVG 可切换视图集合。
     pub fn svg_preview() -> Self {
         Self::new("svg-preview")
@@ -264,6 +268,19 @@ impl ViewDescriptor {
             id: DocumentViewId::image_preview(),
             label: Arc::from("Image Preview"),
             icon: Arc::from("image"),
+            supported_formats: Arc::from([]),
+            available: true,
+            read_only: true,
+            max_items: None,
+        }
+    }
+
+    /// 构造只读 PDF 预览视图描述；不绑定旧 `ViewFormat`，避免误匹配文本派生视图注册表。
+    pub fn pdf_preview() -> Self {
+        Self {
+            id: DocumentViewId::pdf_preview(),
+            label: Arc::from("PDF Preview"),
+            icon: Arc::from("file-text"),
             supported_formats: Arc::from([]),
             available: true,
             read_only: true,

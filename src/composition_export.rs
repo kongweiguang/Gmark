@@ -341,7 +341,17 @@ fn run_export_task(
     options: &crate::adapters::export::ExportOptions,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<()> {
-    run_export_task_with_locale(kind, content, theme, title, base_path, target_path, options, ExportLocale::ZhCn, cancelled)
+    run_export_task_with_locale(
+        kind,
+        content,
+        theme,
+        title,
+        base_path,
+        target_path,
+        options,
+        ExportLocale::ZhCn,
+        cancelled,
+    )
 }
 
 // 原因: 导出后台任务需要同时接收载荷、主题、路径、媒体展示选项、本地化与取消标志；移除条件: 引入统一的 ExportTaskRequest 结构体。
@@ -375,12 +385,20 @@ fn run_export_task_with_locale(
                 && target_path
                     .extension()
                     .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
+                    .is_some_and(|ext| {
+                        matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown")
+                    })
             {
                 write_file_atomic(target_path, payload.as_bytes())?;
             } else {
                 let prepared = gmark_export::prepare_html_resources_with_locale(
-                    payload, base_dir, target_path, cancelled, None, options, locale,
+                    payload,
+                    base_dir,
+                    target_path,
+                    cancelled,
+                    None,
+                    options,
+                    locale,
                 )?;
                 if cancelled.load(Ordering::Acquire) {
                     prepared.cleanup_created();
@@ -388,11 +406,20 @@ fn run_export_task_with_locale(
                 }
                 let html = if locale == ExportLocale::ZhCn {
                     crate::adapters::export::render_html_with_options(
-                        &prepared.markdown, theme, title, base_dir, options,
+                        &prepared.markdown,
+                        theme,
+                        title,
+                        base_dir,
+                        options,
                     )
                 } else {
                     gmark_export::render_html_with_locale(
-                        &prepared.markdown, &rendered_theme, title, base_dir, options, locale,
+                        &prepared.markdown,
+                        &rendered_theme,
+                        title,
+                        base_dir,
+                        options,
+                        locale,
                     )
                 };
                 if let Err(error) = write_file_atomic(target_path, html.as_bytes()) {
@@ -404,10 +431,17 @@ fn run_export_task_with_locale(
         }
         ExportKind::Pdf => {
             let pdf_bytes = if *options == crate::adapters::export::ExportOptions::default() {
-                crate::adapters::export::render_pdf_cancellable(payload, theme, title, base_dir, cancelled)?
+                crate::adapters::export::render_pdf_cancellable(
+                    payload, theme, title, base_dir, cancelled,
+                )?
             } else {
                 gmark_export::render_pdf_cancellable_with_options(
-                    payload, &rendered_theme, title, base_dir, options, cancelled,
+                    payload,
+                    &rendered_theme,
+                    title,
+                    base_dir,
+                    options,
+                    cancelled,
                 )?
             };
             if cancelled.load(Ordering::Acquire) {
@@ -417,10 +451,17 @@ fn run_export_task_with_locale(
         }
         ExportKind::Image => {
             let png_bytes = if *options == crate::adapters::export::ExportOptions::default() {
-                crate::adapters::export::render_png_cancellable(payload, theme, title, base_dir, cancelled)?
+                crate::adapters::export::render_png_cancellable(
+                    payload, theme, title, base_dir, cancelled,
+                )?
             } else {
                 gmark_export::render_png_cancellable_with_options(
-                    payload, &rendered_theme, title, base_dir, options, cancelled,
+                    payload,
+                    &rendered_theme,
+                    title,
+                    base_dir,
+                    options,
+                    cancelled,
                 )?
             };
             if cancelled.load(Ordering::Acquire) {
@@ -441,8 +482,13 @@ fn write_file_atomic(target_path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let mut temp = NamedTempFile::new_in(parent)?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    temp.persist(target_path)
-        .map_err(|error| anyhow::anyhow!("failed to persist '{}': {}", target_path.display(), error.error))?;
+    temp.persist(target_path).map_err(|error| {
+        anyhow::anyhow!(
+            "failed to persist '{}': {}",
+            target_path.display(),
+            error.error
+        )
+    })?;
     Ok(())
 }
 
@@ -459,11 +505,7 @@ enum ExportPayload {
 /// 约束：
 /// - `ExportSelection` 在支持文本选区的视图上无选区时返回 `EmptySelection` 而绝不静默导出全文；
 /// - 非 Markdown 文档的选区作为 UTF-8 纯文本原样导出，绝不误经 Markdown 渲染为 HTML。
-fn extract_export_payload(
-    item: &AnyPaneItem,
-    selection_only: bool,
-    cx: &App,
-) -> ExportPayload {
+fn extract_export_payload(item: &AnyPaneItem, selection_only: bool, cx: &App) -> ExportPayload {
     match item.export_payload(selection_only, cx) {
         Some(SdkExportPayload::Markdown(text)) if !text.is_empty() => ExportPayload::Markdown(text),
         Some(SdkExportPayload::PlainText(text)) if !text.is_empty() => {

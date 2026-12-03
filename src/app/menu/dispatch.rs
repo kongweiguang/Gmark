@@ -306,8 +306,13 @@ pub(crate) fn reopen_closed_tab_on_workbench(
 ) {
     let router = DesktopComposition::ensure(cx).open_router();
     let policy = windows::default_loading_policy();
-    let Some(record) = wb.pop_closed_tab() else { return; };
-    let target_pane = wb.pane_tree().pane(record.original_pane).map(|_| record.original_pane);
+    let Some(record) = wb.pop_closed_tab() else {
+        return;
+    };
+    let target_pane = wb
+        .pane_tree()
+        .pane(record.original_pane)
+        .map(|_| record.original_pane);
     let result = if let Some(path) = record.path {
         wb.open_path_via_router(
             WorkspacePathOpen::new(path, target_pane, OpenEntryPoint::ReopenClosedTab, policy),
@@ -321,11 +326,16 @@ pub(crate) fn reopen_closed_tab_on_workbench(
         request.recovery_id = record.recovery_id;
         request.view_state = Some(record.view_state);
         request.entry_point = OpenEntryPoint::ReopenClosedTab;
-        wb.open_document(request, target_pane, window, cx).map(|_| ())
+        wb.open_document(request, target_pane, window, cx)
+            .map(|_| ())
     };
     if let Err(error) = result {
         eprintln!("failed to reopen closed tab: {error:#}");
-        let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
+        let title = cx
+            .global::<I18nManager>()
+            .strings()
+            .open_failed_title
+            .clone();
         wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
     }
 }
@@ -454,11 +464,23 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
         }
     } else if action.as_any().is::<SplitRight>() {
         let _ = with_active_workbench(cx, |wb, window, cx| {
-            let _ = wb.split_focused(gmark_workbench::PaneSplitDirection::Right, true, None, window, cx);
+            let _ = wb.split_focused(
+                gmark_workbench::PaneSplitDirection::Right,
+                true,
+                None,
+                window,
+                cx,
+            );
         });
     } else if action.as_any().is::<SplitDown>() {
         let _ = with_active_workbench(cx, |wb, window, cx| {
-            let _ = wb.split_focused(gmark_workbench::PaneSplitDirection::Down, true, None, window, cx);
+            let _ = wb.split_focused(
+                gmark_workbench::PaneSplitDirection::Down,
+                true,
+                None,
+                window,
+                cx,
+            );
         });
     } else if action.as_any().is::<ClosePane>() {
         let _ = with_active_workbench(cx, |wb, window, cx| {

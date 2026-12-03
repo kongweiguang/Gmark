@@ -17,6 +17,7 @@ use gmark_plugin_markdown::{
     MarkdownOpenOptions, MarkdownPluginFactory, WorkspaceMarkdownProvider,
 };
 use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory};
+use gmark_plugin_pdf::{PdfHostHooks, PdfPluginFactory};
 use gmark_plugin_settings::SettingsPluginMetadata;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
 use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory};
@@ -24,13 +25,14 @@ use gmark_workbench::{
     DocumentPluginFactory, PaneItemEventSink, PluginFactoryRegistry, PluginFactoryRegistryError,
 };
 
-/// 内置四大文档插件的规范标识清单，与 `DocumentPluginRegistry::builtin_default()` 一一对应。
+/// 内置五大文档插件的规范标识清单，与 `DocumentPluginRegistry::builtin_default()` 一一对应。
 #[cfg(test)]
-pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 4] = [
+pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 5] = [
     "gmark.markdown",
     "gmark.source",
     "gmark.structured",
     "gmark.media",
+    "gmark.pdf",
 ];
 
 /// 装配四大内置文档插件工厂所需的共享运行时选项。
@@ -135,7 +137,7 @@ pub(crate) fn build_builtin_factory_registry(
 
     let mut media_hooks = options.media_hooks;
     if media_hooks.event_sink.is_none() {
-        media_hooks.event_sink = options.event_sink;
+        media_hooks.event_sink = options.event_sink.clone();
     }
     if media_hooks.document_service.is_none() {
         media_hooks.document_service = options.service;
@@ -147,12 +149,20 @@ pub(crate) fn build_builtin_factory_registry(
     let media_factory: Arc<dyn DocumentPluginFactory> =
         Arc::new(MediaPluginFactory::with_hooks(media_hooks));
 
+    let pdf_hooks = PdfHostHooks {
+        event_sink: options.event_sink,
+        ..PdfHostHooks::default()
+    };
+    let pdf_factory: Arc<dyn DocumentPluginFactory> =
+        Arc::new(PdfPluginFactory::with_hooks(pdf_hooks));
+
     let mut registry = PluginFactoryRegistry::new();
     for factory in [
         markdown_factory,
         source_factory,
         structured_factory,
         media_factory,
+        pdf_factory,
     ] {
         registry.register(factory)?;
     }

@@ -51,33 +51,43 @@ pub(super) fn build_external_folder_drop_handler(
     workbench: WeakEntity<Workbench>,
     workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
 ) -> ExternalFolderDropHandler {
-    Arc::new(move |dirs: Vec<PathBuf>, window: &mut Window, cx: &mut App| {
-        let wb = workbench.clone();
-        let sidebar = workspace_sidebar.clone();
-        window.defer(cx, move |_window, cx| {
-            let mut iter = dirs.into_iter().filter(|dir| dir.is_dir());
-            if let Some(primary) = iter.next() {
-                if let Some(view) = sidebar.upgrade() {
-                    view.update(cx, |v, cx| {
-                        v.set_root(primary.clone(), cx);
-                        v.set_open(true, cx);
-                        v.set_active_tab(WorkspaceSidebarTab::Files, cx);
-                    });
-                    let _ = wb.update(cx, |wb, cx| {
-                        wb.clear_compact_drawer_dismissal(cx);
-                        cx.notify();
-                    });
-                } else if let Err(error) = crate::app_menu::open_folder_in_new_window(cx, &primary) {
-                    eprintln!("failed to open dropped folder '{}': {error:#}", primary.display());
+    Arc::new(
+        move |dirs: Vec<PathBuf>, window: &mut Window, cx: &mut App| {
+            let wb = workbench.clone();
+            let sidebar = workspace_sidebar.clone();
+            window.defer(cx, move |_window, cx| {
+                let mut iter = dirs.into_iter().filter(|dir| dir.is_dir());
+                if let Some(primary) = iter.next() {
+                    if let Some(view) = sidebar.upgrade() {
+                        view.update(cx, |v, cx| {
+                            v.set_root(primary.clone(), cx);
+                            v.set_open(true, cx);
+                            v.set_active_tab(WorkspaceSidebarTab::Files, cx);
+                        });
+                        let _ = wb.update(cx, |wb, cx| {
+                            wb.clear_compact_drawer_dismissal(cx);
+                            cx.notify();
+                        });
+                    } else if let Err(error) =
+                        crate::app_menu::open_folder_in_new_window(cx, &primary)
+                    {
+                        eprintln!(
+                            "failed to open dropped folder '{}': {error:#}",
+                            primary.display()
+                        );
+                    }
                 }
-            }
-            for extra in iter {
-                if let Err(error) = crate::app_menu::open_folder_in_new_window(cx, &extra) {
-                    eprintln!("failed to open dropped folder '{}': {error:#}", extra.display());
+                for extra in iter {
+                    if let Err(error) = crate::app_menu::open_folder_in_new_window(cx, &extra) {
+                        eprintln!(
+                            "failed to open dropped folder '{}': {error:#}",
+                            extra.display()
+                        );
+                    }
                 }
-            }
-        });
-    })
+            });
+        },
+    )
 }
 
 /// 构造窗口级 `UpdatePanelView` 并将其动作回派给全局 `UpdateCoordinator`。
@@ -256,10 +266,7 @@ pub(super) fn build_open_failure_retry_hook(
                         window,
                         cx,
                     ) {
-                        eprintln!(
-                            "retry open failed for '{}': {error:#}",
-                            path.display()
-                        );
+                        eprintln!("retry open failed for '{}': {error:#}", path.display());
                         let title = cx
                             .global::<I18nManager>()
                             .strings()
@@ -317,7 +324,13 @@ pub(super) fn activate_titlebar_update_button(
 ) {
     if cx.try_global::<UpdateCoordinator>().is_some() {
         let current = UpdateCoordinator::state(cx);
-        if matches!(current, UpdateState::Failed { retryable: true, .. }) {
+        if matches!(
+            current,
+            UpdateState::Failed {
+                retryable: true,
+                ..
+            }
+        ) {
             UpdateCoordinator::retry(cx);
         }
         sync_update_panel(update_panel, cx);

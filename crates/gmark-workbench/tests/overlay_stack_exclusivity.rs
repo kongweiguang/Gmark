@@ -106,7 +106,7 @@ fn overlay_stack_enforces_exclusivity_and_single_window_render(cx: &mut TestAppC
 
             // 5. 窗口无障碍快照暴露唯一模态动作集合
             let a11y = wb.accessibility_snapshot(cx);
-            assert_eq!(a11y.close_actions, vec!["Save", "Discard", "Cancel"]);
+            assert_eq!(a11y.close_actions, vec!["Cancel", "Discard", "Save"]);
         });
     });
 

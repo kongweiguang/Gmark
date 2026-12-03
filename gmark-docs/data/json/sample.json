@@ -13,7 +13,12 @@
   "workspace": {
     "path": "gmark-docs",
     "theme": "obsidian",
-    "views": ["live", "source", "split", "preview"]
+    "views": [
+      "live",
+      "source",
+      "split",
+      "preview"
+    ]
   },
   "checks": [
     {

@@ -65,6 +65,16 @@ Copy-Item -LiteralPath (Join-Path $repository 'target\release\gmark.exe') -Desti
 Copy-Item -LiteralPath (Join-Path $repository 'README.md') -Destination $inputDirectory
 Copy-Item -LiteralPath (Join-Path $repository 'LICENSE') -Destination $inputDirectory
 
+$pdfiumDirectory = Join-Path $repository 'vendor\pdfium\x86_64-pc-windows-msvc'
+$pdfiumLibrary = Join-Path $pdfiumDirectory 'pdfium.dll'
+if (Test-Path -LiteralPath $pdfiumLibrary -PathType Leaf) {
+    Copy-Item -LiteralPath $pdfiumLibrary -Destination $inputDirectory
+    $pdfiumLicense = Join-Path $pdfiumDirectory 'LICENSE.pdfium'
+    if (Test-Path -LiteralPath $pdfiumLicense -PathType Leaf) {
+        Copy-Item -LiteralPath $pdfiumLicense -Destination $inputDirectory
+    }
+}
+
 & $vpk pack `
     --packId GMark `
     --packVersion $Version `
