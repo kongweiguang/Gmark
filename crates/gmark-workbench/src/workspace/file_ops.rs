@@ -311,9 +311,8 @@ impl WorkspaceDeletePlan {
     }
 }
 
-/// 规划工作区删除操作：保留末级符号链接身份检测并禁止删除根目录。
+/// 规划工作区删除操作：保留末级链接身份检测，并在文件消失前固定同步用的真实路径。
 pub fn plan_workspace_delete(root: &Path, path: &Path) -> Result<WorkspaceDeletePlan> {
-    let workspace_path = path.to_path_buf();
     let root = normalize_workspace_path(root);
     let resolved = canonicalize_parent_preserving_leaf(path)?;
     ensure_within_root(&root, &resolved, "deletion target")?;
@@ -330,7 +329,7 @@ pub fn plan_workspace_delete(root: &Path, path: &Path) -> Result<WorkspaceDelete
     }
     Ok(WorkspaceDeletePlan {
         root,
-        workspace_path,
+        workspace_path: resolved.clone(),
         path: resolved,
     })
 }
