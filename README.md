@@ -4,7 +4,7 @@
   <img src="assets/icon/gmark-icon-256.png" width="80" alt="Gmark 图标" />
   <h1>Gmark</h1>
   <p><strong>把 Markdown 写作、源码控制与结构化数据浏览放进同一个本地工作台。</strong></p>
-  <p>Live 负责流畅编辑，Source 保留精确控制；JSON Graph 和 CSV/TSV 表格让数据文件也能直接读、查、改。</p>
+  <p>Live 负责直接编辑，Source 保留精确控制；JSON Graph、CSV/TSV 表格和 PDF 阅读覆盖常见本地文件。</p>
   <p>
     <a href="https://github.com/kongweiguang/gmark/releases">下载</a>
     ·
@@ -28,7 +28,7 @@
   </picture>
 </div>
 
-Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 转换成专有格式。以下介绍当前源码版本 **v0.2.14**；最新正式版和下载地址请查看 [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest)。
+Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 转换成专有格式。以下介绍 **v0.2.14**；最新正式版和下载地址请查看 [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest)。
 
 ## 一份文件，四种视图
 
@@ -39,13 +39,13 @@ Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：�
 | **Split** | 同时查看源码与渲染结果，适合校对语法和复杂内容。 |
 | **Preview** | 隐藏编辑状态，专注阅读、检查与展示。 |
 
-四种视图共享同一份文档真值。下面的真实界面打开了 [`gmark-docs/markdown/01-markdown-basics.md`](gmark-docs/markdown/01-markdown-basics.md)，源码中的嵌套列表和任务状态会直接映射到右侧结果。
+四种视图共享同一份文档真值。下面的真实界面打开了 [`gmark-docs/markdown/01-markdown-basics.md`](gmark-docs/markdown/01-markdown-basics.md)，左侧源码与右侧渲染结果并排显示。
 
 <p align="center">
   <img
     src="assets/screenshots/gmark-markdown-split.png"
     width="1040"
-    alt="Gmark Split 视图：左侧 Markdown 源码与右侧列表、任务清单渲染结果同步显示"
+    alt="Gmark Split 视图：左侧 Markdown 源码与右侧标题、引用和嵌套列表并排显示"
   />
 </p>
 
@@ -84,6 +84,18 @@ CSV、TSV 与 TAB 文件进入结构化表格，而不是被当成图片或普�
 </p>
 
 JSONL/NDJSON 提供源码与逐条记录结构。JSON Graph 单次投影最多加载 1,500 个项目，图内单次编辑边界为 256 KiB；达到边界后仍可通过搜索、折叠或聚焦子树继续浏览。
+
+## 原生 PDF 阅读
+
+直接打开 PDF，按页阅读、缩放或适应宽度，并通过书签大纲、全文搜索和文本选择定位内容。下图打开的是 [`gmark-docs/data/pdf/sample.pdf`](gmark-docs/data/pdf/sample.pdf)。
+
+<p align="center">
+  <img
+    src="assets/screenshots/gmark-pdf-viewer.png"
+    width="1040"
+    alt="Gmark PDF 阅读器：示例文档第一页与页码、缩放、适宽和搜索控件"
+  />
+</p>
 
 ## 当前能力
 
@@ -129,6 +141,7 @@ Source 内置语言识别覆盖 Rust、JavaScript/TypeScript、JSON/JSONL、Mark
 - [Mermaid 图表](gmark-docs/markdown/04-mermaid.md)：流程、时序、状态、类图等示例。
 - [交互渲染](gmark-docs/markdown/05-interactive-rendering.md)：搜索、折叠和宽表等操作。
 - [结构化数据](gmark-docs/data/README.md)：JSON、JSONL、CSV、TSV 与 SVG 样本。
+- [PDF 样本](gmark-docs/data/pdf/sample.pdf)：分页阅读、缩放与查找。
 
 ## 快速开始
 
