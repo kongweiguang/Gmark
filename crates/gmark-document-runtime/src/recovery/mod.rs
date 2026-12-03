@@ -6,6 +6,7 @@
 //! user-facing conflict decisions stay in the application adapter.
 
 mod format;
+mod housekeeping;
 mod journal;
 mod replay;
 mod types;

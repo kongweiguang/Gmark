@@ -18,12 +18,23 @@ use crate::recovery::RecoveryJob;
 
 use super::SourceSurfaceView;
 
+const RECOVERY_FLUSH_TIMEOUT: Duration = Duration::from_millis(2_000);
+
 impl SourceSurfaceView {
+    /// Returns `true` if this surface was opened from crash recovery and has not yet been saved.
+    #[must_use]
+    pub fn is_recovered_from_crash(&self) -> bool {
+        self.document.recovery_state().is_recovered_from_crash()
+    }
+
     /// Starts the dedicated background recovery worker thread once if `recovery_dir` is set.
     pub(super) fn ensure_recovery_started(&mut self) {
         let Some(recovery_dir) = self.recovery_dir.as_deref() else {
             return;
         };
+        if self.document.recovery_state().is_discarded() {
+            return;
+        }
         let Ok(snapshot) = self.document.save_snapshot() else {
             return;
         };
@@ -36,20 +47,14 @@ impl SourceSurfaceView {
         }
     }
 
-    /// Checkpoints and flushes the background recovery journal after discarding unsaved edits.
+    /// Seals the recovery worker into `Discarded` and synchronously deletes the journal on disk.
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
-        if self.recovery_dir.is_none() {
+        if self.recovery_dir.is_none() && !self.document.recovery_state().has_active_journal() {
             return Ok(());
         }
-        let snapshot = self.document.save_snapshot()?;
         self.document
             .recovery_state()
-            .checkpoint_and_flush(
-                snapshot.revision,
-                snapshot,
-                None,
-                Some(Duration::from_millis(500)),
-            )
+            .discard_and_flush(RECOVERY_FLUSH_TIMEOUT)
             .map_err(|error| anyhow::anyhow!(error))
     }
 
@@ -74,12 +79,31 @@ impl SourceSurfaceView {
         selection: Option<SourceSelection>,
         cx: &mut Context<Self>,
     ) {
-        if self.recovery_dir.is_none() {
+        if self.recovery_dir.is_none() || self.document.recovery_state().is_discarded() {
             return;
         }
         let Ok(snapshot) = self.document.save_snapshot() else {
             return;
         };
+        // 撤销或删空使文档回到干净态时，立即同步清理磁盘恢复日志，绝不残留僵尸草稿。
+        if !self.document.is_dirty() {
+            if self.document.recovery_state().has_active_journal()
+                && let Err(error) = self.document.recovery_state().checkpoint_and_flush(
+                    snapshot.revision,
+                    snapshot,
+                    None,
+                    Some(RECOVERY_FLUSH_TIMEOUT),
+                )
+            {
+                eprintln!(
+                    "gmark-plugin-source: failed to clear clean recovery journal: {error}"
+                );
+                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
+            }
+            return;
+        }
+        // Paged 文档延迟至首次脏编辑才初始化 `.large-journal`，避免只读打开产生垃圾文件。
+        self.ensure_recovery_started();
         let record = RecoveryRecord {
             action,
             selection,

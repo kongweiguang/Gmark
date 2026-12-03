@@ -3,18 +3,54 @@
 //! Crash-recovery journal abstraction with `.retired`/`.suppressed` ghost-replay prevention.
 
 mod worker;
+mod worker_loop;
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use gmark_document_core::{RecoveryBackend as _, RecoveryRecord};
-use gmark_document_runtime::{DocumentSaveSnapshot, ResidentRecoveryJournal};
+use gmark_document_runtime::{DocumentId, DocumentSaveSnapshot, ResidentRecoveryJournal};
 use gmark_paged_document::{FileSource, PagedDocumentError, PagedRecoveryJournal};
 
 pub use worker::{RecoveryJob, SharedRecoveryState};
 
 const RECOVERY_SUPPRESSION_MARKER: &[u8] = b"gmark-recovery-suppressed-v1\n";
+
+static RECOVERED_SESSION_GUARDS: OnceLock<Mutex<HashMap<DocumentId, Weak<AtomicBool>>>> =
+    OnceLock::new();
+
+/// Registers the live crash-recovery flag for `document_id` so shell auto-save queries it
+/// solely via `PaneItemHandle::shared_document_id` without downcasting concrete plugin views.
+pub fn register_recovered_session_guard(document_id: DocumentId, flag: &Arc<AtomicBool>) {
+    let map = RECOVERED_SESSION_GUARDS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        guard.retain(|_, weak| weak.strong_count() > 0);
+        guard.insert(document_id, Arc::downgrade(flag));
+    }
+}
+
+/// Returns `true` while `document_id` is an active crash-recovered session that has not yet
+/// been explicitly saved, reloaded, discarded, or closed.
+#[must_use]
+pub fn is_recovered_session_active(document_id: DocumentId) -> bool {
+    let Some(map) = RECOVERED_SESSION_GUARDS.get() else {
+        return false;
+    };
+    let Ok(mut guard) = map.lock() else {
+        return false;
+    };
+    match guard.get(&document_id).and_then(Weak::upgrade) {
+        Some(flag) if flag.load(Ordering::Acquire) => true,
+        Some(_) | None => {
+            guard.remove(&document_id);
+            false
+        }
+    }
+}
 
 /// Durable journal backend matching the installed `DocumentStore`.
 pub enum SourceRecoveryJournal {
@@ -137,32 +173,41 @@ impl SourceRecoveryJournal {
     /// sidecar marker so startup recovery scanners never ghost-replay discarded or saved edits.
     #[must_use]
     pub fn retire_for_cleanup(&self) -> (RetiredRecoveryJournal, Option<PagedDocumentError>) {
-        let path = self.path().to_path_buf();
-        let retired_path = retired_recovery_journal_path(&path);
-        match fs::rename(&path, &retired_path) {
-            Ok(()) => (
-                RetiredRecoveryJournal {
-                    journal_path: retired_path,
-                    suppression_marker: None,
-                },
-                None,
-            ),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (
-                RetiredRecoveryJournal {
-                    journal_path: path,
-                    suppression_marker: None,
-                },
-                None,
-            ),
-            Err(_) => {
-                let marker = suppression_marker_path(&path);
-                let cleanup = RetiredRecoveryJournal {
-                    journal_path: path,
-                    suppression_marker: Some(marker),
-                };
-                let marker_error = cleanup.ensure_suppression_marker().err();
-                (cleanup, marker_error)
-            }
+        retire_journal_path(self.path())
+    }
+}
+
+/// Retires any recovery journal path out of startup scanner scope when direct deletion fails.
+///
+/// First attempts atomic rename to `*.retired`; if rename fails (for example under a transient
+/// Windows file lock), writes a `*.suppressed` sidecar so startup scanners skip and sweep it.
+#[must_use]
+pub fn retire_journal_path(path: &Path) -> (RetiredRecoveryJournal, Option<PagedDocumentError>) {
+    let path = path.to_path_buf();
+    let retired_path = retired_recovery_journal_path(&path);
+    match fs::rename(&path, &retired_path) {
+        Ok(()) => (
+            RetiredRecoveryJournal {
+                journal_path: retired_path,
+                suppression_marker: None,
+            },
+            None,
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (
+            RetiredRecoveryJournal {
+                journal_path: path,
+                suppression_marker: None,
+            },
+            None,
+        ),
+        Err(_) => {
+            let marker = suppression_marker_path(&path);
+            let cleanup = RetiredRecoveryJournal {
+                journal_path: path,
+                suppression_marker: Some(marker),
+            };
+            let marker_error = cleanup.ensure_suppression_marker().err();
+            (cleanup, marker_error)
         }
     }
 }
@@ -333,7 +378,7 @@ fn validate_suppression_marker(marker_path: &Path) -> Result<(), PagedDocumentEr
     Ok(())
 }
 
-fn remove_file_if_present(path: &Path) -> Result<(), PagedDocumentError> {
+pub(super) fn remove_file_if_present(path: &Path) -> Result<(), PagedDocumentError> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

@@ -13,7 +13,8 @@ use gmark_application::{
     OpenEntryPoint, OpenRouter,
 };
 use gmark_config::{
-    WorkspaceSession, WorkspaceSessionWindow, WorkspaceSessionWindowState, upsert_workspace_session,
+    WorkspaceSession, WorkspaceSessionWindow, WorkspaceSessionWindowState,
+    remove_workspace_session, upsert_workspace_session,
 };
 use gmark_plugin_markdown::WorkspaceMarkdownProvider;
 use gmark_workbench::chrome::UpdatePanelView;
@@ -154,7 +155,7 @@ pub(super) fn install_auto_save_observer(
                     && AutoSaveEligibility::can_schedule(AutoSaveScheduleInput {
                         preference,
                         has_file_path: tab.item.file_path(cx).is_some(),
-                        recovered_session: false,
+                        recovered_session: is_recovered_session(&tab.item, cx),
                         external_file_conflict: tab.item.has_external_conflict(cx),
                         has_source_commit_error: false,
                     })
@@ -202,7 +203,7 @@ fn run_auto_save_pass(workbench: &WeakEntity<Workbench>, window: &mut Window, cx
                 preference,
                 is_document_dirty: tab.item.is_dirty(cx),
                 has_file_path: true,
-                recovered_session: false,
+                recovered_session: is_recovered_session(&tab.item, cx),
                 external_file_conflict: tab.item.has_external_conflict(cx),
                 pending_save: false,
                 pending_save_as: false,
@@ -229,18 +230,11 @@ fn run_auto_save_pass(workbench: &WeakEntity<Workbench>, window: &mut Window, cx
                         .shell
                         .save_as_failed_template
                         .replace("{error}", &error.to_string());
-                    wb.update(cx, |this, cx| {
-                        this.show_notice(NoticeLevel::Warning, msg, cx);
-                    });
+                    wb.update(cx, |this, cx| this.show_notice(NoticeLevel::Warning, msg, cx));
                 }
             }
             Ok(_) => {}
-            Err(error) => {
-                eprintln!(
-                    "auto-save prepare_save failed for '{}': {error:#}",
-                    path.display()
-                );
-            }
+            Err(error) => eprintln!("auto-save prepare_save failed for '{}': {error:#}", path.display()),
         }
     }
 }
@@ -284,14 +278,19 @@ pub(super) fn install_session_persistence(
                                 return None;
                             }
                             let wb = task_wb.upgrade()?;
-                            let snapshot = capture_workbench_session(&wb, window, cx);
-                            snapshot.has_tabs().then_some(snapshot)
+                            Some(capture_workbench_session(&wb, window, cx))
                         })
                         .ok()
                         .flatten();
                     if let Some(session) = session {
                         let res = cx
-                            .background_spawn(async move { upsert_workspace_session(&session) })
+                            .background_spawn(async move {
+                                if session.has_tabs() {
+                                    upsert_workspace_session(&session)
+                                } else {
+                                    remove_workspace_session(session.id)
+                                }
+                            })
                             .await;
                         if let Err(error) = res {
                             eprintln!("failed to persist workspace session: {error:#}");
@@ -303,33 +302,32 @@ pub(super) fn install_session_persistence(
     };
 
     let sched_wb = Rc::clone(&schedule);
-    window
-        .observe(workbench, cx, move |_wb, window, cx| {
-            sched_wb(window, cx);
-        })
-        .detach();
+    window.observe(workbench, cx, move |_wb, window, cx| sched_wb(window, cx)).detach();
 
     let sched_sidebar = schedule;
-    window
-        .observe(workspace_sidebar, cx, move |_sidebar, window, cx| {
-            sched_sidebar(window, cx);
-        })
-        .detach();
+    window.observe(workspace_sidebar, cx, move |_sidebar, window, cx| sched_sidebar(window, cx)).detach();
 }
 
-/// 在窗口关闭完成前同步落盘最终会话快照。
+/// 在窗口关闭完成前同步落盘最终会话快照；空窗口则主动清除旧会话记录。
 pub(super) fn persist_session_on_window_close(
     workbench: &Entity<Workbench>,
     window: &Window,
     cx: &App,
 ) {
     let session = capture_workbench_session(workbench, window, cx);
-    if !session.has_tabs() {
-        return;
-    }
-    if let Err(error) = upsert_workspace_session(&session) {
+    let result = if session.has_tabs() {
+        upsert_workspace_session(&session)
+    } else {
+        remove_workspace_session(session.id)
+    };
+    if let Err(error) = result {
         eprintln!("failed to persist workspace session on close: {error:#}");
     }
+}
+
+fn is_recovered_session(item: &gmark_workbench::AnyPaneItem, cx: &App) -> bool {
+    item.shared_document_id(cx)
+        .is_some_and(gmark_plugin_source::recovery::is_recovered_session_active)
 }
 
 /// 绑定窗口级观察者：更新协调器同步、系统深浅色联动、关闭拦截与关闭完成清理。

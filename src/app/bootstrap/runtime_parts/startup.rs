@@ -115,14 +115,17 @@ fn prepare_startup_state(
             Some(Vec::new())
         })
         .unwrap_or_default();
-    let mut recovered_paths = recovered_documents
-        .iter()
-        .filter_map(|document| document.file_path.clone())
-        .collect::<Vec<_>>();
+    let mut recovered_paths = Vec::new();
     let mut recovered = Vec::new();
     for document in recovered_documents {
+        let path = document.file_path.clone();
         match prepare_recovered_document(service.clone(), document) {
-            Ok(document) => recovered.push(document),
+            Ok(document) => {
+                if let Some(path) = path {
+                    recovered_paths.push(path);
+                }
+                recovered.push(document);
+            }
             Err(error) => eprintln!("failed to prepare recovery document: {error:#}"),
         }
     }
@@ -222,7 +225,6 @@ fn install_prepared_startup_state(
 
     if opened_recovery {
         remove_startup_first_frame(cx, first_frame.take());
-        return;
     }
     if !restore_sessions || startup_open != config::StartupOpenPreference::LastOpenedFile {
         return;
@@ -235,7 +237,9 @@ fn install_prepared_startup_state(
         remove_startup_first_frame(cx, first_frame.take());
         return;
     }
-    if let Some(path) = prepared.recent_file {
+    if !opened_recovery
+        && let Some(path) = prepared.recent_file
+    {
         if let Err(error) = app_menu::open_file_in_new_window(cx, &path) {
             eprintln!("failed to open recent file '{}': {error}", path.display());
         } else {

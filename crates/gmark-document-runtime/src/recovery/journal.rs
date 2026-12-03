@@ -13,6 +13,7 @@ use gmark_recovery_codec::{RecordKind, encode_record_payload};
 use serde::Serialize;
 
 use super::format::{build_format_patch, minimal_edit, stored_format, validate_source_format};
+use super::housekeeping::sweep_retired_resident_journals;
 use super::types::{StoredBaseRecord, StoredEditRecord, StoredSelection};
 use super::{RecoveredResidentDocument, ResidentRecoveryError, ResidentRecoverySelection};
 use crate::fingerprint_resident_file;
@@ -64,6 +65,7 @@ impl ResidentRecoveryJournal {
         validate_source_format(&source, &source_format)?;
         fs::create_dir_all(recovery_dir)
             .map_err(|source| ResidentRecoveryError::io("create", recovery_dir, source))?;
+        sweep_retired_resident_journals(recovery_dir);
         let document_id = uuid::Uuid::new_v4().to_string();
         let base_fingerprint = file_path
             .as_deref()

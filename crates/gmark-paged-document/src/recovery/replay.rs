@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use gmark_recovery_codec::RecordKind;
 
 use super::frame::{FrameRead, read_frame, verify_base};
+use super::housekeeping::{cap_live_paged_journals, sweep_paged_recovery_dir};
 use super::records::{BaseRecord, EditRecord, PendingBatchReplace, PendingReplace};
 use super::{
     MAX_RECOVERY_BATCH_EDITS, MAX_RECOVERY_CHUNKS_PER_REPLACE, PagedRecoveryBase,
@@ -77,6 +78,7 @@ pub fn list_paged_recovery_journals(
     recovery_dir: impl AsRef<Path>,
 ) -> Result<Vec<PathBuf>, PagedDocumentError> {
     let recovery_dir = recovery_dir.as_ref();
+    sweep_paged_recovery_dir(recovery_dir);
     let entries = match fs::read_dir(recovery_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -87,16 +89,17 @@ pub fn list_paged_recovery_journals(
             });
         }
     };
-    let mut paths = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "large-journal")
-                && !recovery_journal_is_suppressed(path)
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
+    let paths = cap_live_paged_journals(
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "large-journal")
+                    && !recovery_journal_is_suppressed(path)
+            })
+            .collect::<Vec<_>>(),
+    );
     Ok(paths)
 }
 

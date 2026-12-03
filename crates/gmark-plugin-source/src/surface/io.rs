@@ -20,7 +20,7 @@ use gpui::{Context, Window};
 
 use crate::highlight::resolve_source_language;
 use crate::i18n;
-use crate::recovery::{RecoveryJob, SourceRecoveryJournal};
+use crate::recovery::SourceRecoveryJournal;
 use crate::shared_doc::build_session_for_path;
 
 use super::{SourceSurfaceEvent, SourceSurfaceView};
@@ -223,6 +223,7 @@ impl SourceSurfaceView {
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.invalidate_row_cache();
 
+        self.document.recovery_state().clear_recovered_from_crash();
         if let Some(recovery_dir) = self.recovery_dir.clone() {
             // Paged `checkpoint` 会删除旧 `.large-journal`，首次保存后必须按新落盘基线重建替换日志。
             let replacement = (self.is_paged()
@@ -233,7 +234,7 @@ impl SourceSurfaceView {
                 snapshot.revision,
                 snapshot,
                 replacement,
-                Some(Duration::from_millis(250)),
+                Some(Duration::from_millis(2_000)),
             ) {
                 eprintln!("gmark-plugin-source: failed to checkpoint recovery after save: {error}");
                 self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
@@ -444,22 +445,22 @@ impl SourceSurfaceView {
         self.prune_row_lines_except_ime(cx);
         let _ = self.ensure_row_line(0, cx);
 
+        self.document.recovery_state().clear_recovered_from_crash();
         if let Some(recovery_dir) = self.recovery_dir.clone()
+            && self.document.recovery_state().has_active_journal()
             && let Ok(snapshot) = self.document.save_snapshot()
         {
-            let replacement =
-                self.create_replacement_recovery_journal(&recovery_dir, &path, &snapshot, "reload", cx);
-            if let Err(error) =
-                self.document
-                    .recovery_state()
-                    .enqueue(RecoveryJob::Checkpoint {
-                        revision: snapshot.revision,
-                        snapshot,
-                        replacement,
-                    })
-            {
+            let replacement = (!self.is_paged())
+                .then(|| self.create_replacement_recovery_journal(&recovery_dir, &path, &snapshot, "reload", cx))
+                .flatten();
+            if let Err(error) = self.document.recovery_state().checkpoint_and_flush(
+                snapshot.revision,
+                snapshot,
+                replacement,
+                Some(Duration::from_millis(2_000)),
+            ) {
                 eprintln!(
-                    "gmark-plugin-source: failed to enqueue recovery checkpoint on reload: {error}"
+                    "gmark-plugin-source: failed to checkpoint recovery on reload: {error}"
                 );
                 self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
             }

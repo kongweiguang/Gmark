@@ -401,7 +401,9 @@ impl SourceSurfaceView {
             last_visible_lines: 0..1,
             suppress_line_edit_sync: false,
         };
-        view.ensure_recovery_started();
+        if !view.is_paged() {
+            view.ensure_recovery_started();
+        }
         view.start_controller_event_subscription(cx);
         let _ = view.ensure_row_line(0, cx);
         view
@@ -476,15 +478,16 @@ impl Drop for SourceSurfaceView {
             cancel.cancel();
         }
         if !self.document.is_dirty()
+            && self.document.lease_count() <= 1
+            && !self.document.recovery_state().is_discarded()
+            && self.document.recovery_state().has_active_journal()
             && let Ok(snapshot) = self.document.save_snapshot()
-            && let Err(error) =
-                self.document
-                    .recovery_state()
-                    .enqueue(crate::recovery::RecoveryJob::Checkpoint {
-                        revision: snapshot.revision,
-                        snapshot,
-                        replacement: None,
-                    })
+            && let Err(error) = self.document.recovery_state().checkpoint_and_flush(
+                snapshot.revision,
+                snapshot,
+                None,
+                Some(std::time::Duration::from_millis(500)),
+            )
         {
             eprintln!("gmark-plugin-source: drop recovery checkpoint failed: {error}");
         }

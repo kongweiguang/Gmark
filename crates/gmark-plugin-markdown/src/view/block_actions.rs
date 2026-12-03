@@ -81,15 +81,15 @@ impl MarkdownView {
         }
     }
 
-    /// 将真实 Mermaid SVG 载荷（优先真实文件路径，回落原始 `<svg>` 源码）提交给 `Workbench` 大图弹窗。
+    /// 将真实 Mermaid SVG 载荷（优先真实文件路径，回落受控缓存确定路径或原始 `<svg>` 源码）提交给大图弹窗。
     pub(super) fn open_mermaid_overlay(
         &mut self,
-        preview_key: u64,
+        _preview_key: u64,
         rendered: &MermaidSvgRender,
         cx: &mut Context<Self>,
     ) {
         self.last_mermaid_svg = Some(rendered.svg.clone());
-        let detail = persist_mermaid_svg_payload(preview_key, &rendered.path, &rendered.svg);
+        let detail = persist_mermaid_svg_payload("preview", &rendered.path, &rendered.svg);
         let title = crate::i18n::markdown_strings(cx).mermaid_diagram_title;
         self.queue_overlay_request(build_mermaid_svg_overlay_request(title, detail));
         cx.notify();
@@ -102,9 +102,7 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         self.last_mermaid_svg = Some(request.svg.clone());
-        let key = fnv1a_hash(request.svg.as_bytes());
-        let fallback_path = std::env::temp_dir().join(format!("gmark-mermaid-export-{key}.svg"));
-        let detail = persist_mermaid_svg_payload(key, &fallback_path, &request.svg);
+        let detail = persist_mermaid_svg_payload("export", Path::new(""), &request.svg);
         let title = crate::i18n::markdown_strings(cx).mermaid_export_title;
         self.queue_overlay_request(build_mermaid_svg_overlay_request(title, detail));
         cx.notify();
@@ -343,13 +341,22 @@ fn resolve_clipboard_image_target_dir(
     })
 }
 
-fn persist_mermaid_svg_payload(preview_key: u64, existing_path: &Path, svg: &str) -> String {
+fn persist_mermaid_svg_payload(slot: &str, existing_path: &Path, svg: &str) -> String {
     if existing_path.is_file() {
         return existing_path.to_string_lossy().into_owned();
     }
-    let temp_path = std::env::temp_dir().join(format!("gmark-mermaid-preview-{preview_key}.svg"));
-    if std::fs::write(&temp_path, svg.as_bytes()).is_ok() {
-        return temp_path.to_string_lossy().into_owned();
+    if let Ok(dirs) = gmark_config::AppDirs::from_system() {
+        let cached_path = dirs.mermaid_svg_dir().join(format!("overlay-{slot}.svg"));
+        if dirs.ensure_cache_parent(&cached_path).is_ok()
+            && std::fs::write(&cached_path, svg.as_bytes()).is_ok()
+        {
+            return cached_path.to_string_lossy().into_owned();
+        }
+    }
+    let fallback_path =
+        std::env::temp_dir().join(format!("gmark-mermaid-overlay-{slot}-{}.svg", std::process::id()));
+    if std::fs::write(&fallback_path, svg.as_bytes()).is_ok() {
+        return fallback_path.to_string_lossy().into_owned();
     }
     svg.to_owned()
 }
@@ -397,13 +404,4 @@ fn normalize_heading_slug(raw: &str) -> String {
         }
     }
     slug.trim_end_matches('-').to_owned()
-}
-
-fn fnv1a_hash(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
 }
