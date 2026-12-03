@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gmark_update_core::{ApplyPlanV1, ApplyPlanV2, write_apply_plan, write_apply_plan_v2};
 
+use self::test_tempfile as tempfile;
 use super::{take_update_acknowledgement, write_update_acknowledgement};
 #[cfg(not(target_os = "macos"))]
 use super::{
@@ -12,6 +13,21 @@ use super::{
 
 const TARGET_VERSION: &str = "1.1.0";
 const ACK_CAPABILITY: &str = "7c8b7d95-01a9-4ae0-b1f7-5b7454e99739";
+
+mod test_tempfile {
+    /// Resolve the Unix temp parent so link checks exercise the transaction, not a system alias.
+    pub(super) fn tempdir() -> std::io::Result<::tempfile::TempDir> {
+        #[cfg(unix)]
+        {
+            let parent = std::fs::canonicalize(std::env::temp_dir())?;
+            ::tempfile::Builder::new().tempdir_in(parent)
+        }
+        #[cfg(not(unix))]
+        {
+            ::tempfile::tempdir()
+        }
+    }
+}
 
 #[test]
 fn internal_update_ack_is_removed_before_user_cli_parsing() {
