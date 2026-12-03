@@ -51,6 +51,8 @@ pub(crate) fn render_theme_swatch_card(
     let card_id = format!("settings-theme-card-{}", family.id);
     let selector = card_id.clone();
     let badge_text = family_badge_label(&family, i18n);
+    let badge_selector = (family.is_builtin && family.id == "gmark")
+        .then(|| "settings-theme-badge-default".to_owned());
     let click_family = family.clone();
 
     div()
@@ -159,16 +161,18 @@ pub(crate) fn render_theme_swatch_card(
                         .items_center()
                         .gap(px(5.0))
                         .when_some(badge_text, |this, label| {
-                            this.child(
-                                div()
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(4.0))
-                                    .bg(wb.control_surface)
-                                    .text_xs()
-                                    .text_color(wb.text_tertiary)
-                                    .child(label),
-                            )
+                            let badge = div()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(4.0))
+                                .bg(wb.control_surface)
+                                .text_xs()
+                                .text_color(wb.text_tertiary)
+                                .child(label);
+                            this.child(match badge_selector {
+                                Some(sel) => badge.debug_selector(move || sel.clone()),
+                                None => badge,
+                            })
                         })
                         .when(is_active, |this| {
                             this.child(
@@ -184,10 +188,13 @@ pub(crate) fn render_theme_swatch_card(
         .into_any_element()
 }
 
-/// 双极性内置族不显示冗余标签；仅单极性族显示 `仅深色`/`仅浅色` 轻徽标，用户族显示 `自定义`。
+/// `GMark` 第一方默认族展示克制的 `默认`/`Default` 轻徽标；其余双极性内置族不显示冗余标签；
+/// 单极性族显示 `仅深色`/`仅浅色` 轻徽标，用户族显示 `自定义`。
 fn family_badge_label(family: &ThemeFamily, i18n: &SettingsI18n) -> Option<String> {
     if family.is_builtin {
-        if family.is_dual_polarity() {
+        if family.id == "gmark" {
+            Some(i18n.text("badge_default"))
+        } else if family.is_dual_polarity() {
             None
         } else if family.dark.is_some() {
             Some(i18n.text("badge_dark_only"))

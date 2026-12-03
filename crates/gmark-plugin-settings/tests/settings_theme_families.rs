@@ -48,8 +48,17 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
     vcx.simulate_resize(size(px(1100.0), px(760.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // 每个内置家族仅渲染 1 张卡片，不再平铺 13 张独立 -light/-dark 卡片
-    for fam in ["paper", "xcode", "fleet", "obsidian", "claude", "solarized", "nord"] {
+    // 每个内置家族仅渲染 1 张卡片，GMark 排绝对第 1 位并带有默认轻徽标
+    for fam in [
+        "gmark",
+        "paper",
+        "xcode",
+        "fleet",
+        "obsidian",
+        "claude",
+        "solarized",
+        "nord",
+    ] {
         let selector: &'static str =
             Box::leak(format!("settings-theme-card-{fam}").into_boxed_str());
         assert!(
@@ -57,9 +66,27 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
             "expected merged family card {selector}"
         );
     }
+    assert!(
+        vcx.debug_bounds("settings-theme-badge-default").is_some(),
+        "GMark card must render restrained Default badge"
+    );
+    assert!(vcx.debug_bounds("settings-theme-card-gmark-light").is_none());
+    assert!(vcx.debug_bounds("settings-theme-card-gmark-dark").is_none());
     assert!(vcx.debug_bounds("settings-theme-card-paper-light").is_none());
     assert!(vcx.debug_bounds("settings-theme-card-paper-dark").is_none());
     assert!(vcx.debug_bounds("settings-theme-card-solarized-dark").is_none());
+
+    let gmark_bounds = vcx
+        .debug_bounds("settings-theme-card-gmark")
+        .expect("gmark card bounds");
+    let paper_bounds = vcx
+        .debug_bounds("settings-theme-card-paper")
+        .expect("paper card bounds");
+    assert!(
+        gmark_bounds.origin.x < paper_bounds.origin.x
+            && (gmark_bounds.origin.y - paper_bounds.origin.y).abs() < px(2.0),
+        "GMark card must sit first on row 1 ahead of Paper"
+    );
 
     // 在 Light 模式下选择单极性 Nord 家族：绝不改写 theme_appearance，且安全停留在 nord-dark
     handle
@@ -103,9 +130,17 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
                 "solarized-dark"
             );
 
+            // 切回原生 GMark 家族（位于第 1 位）：仍保持 Dark，解析到 gmark-dark
+            let families = view.available_theme_families(cx);
+            assert_eq!(families[0].id, "gmark");
+            view.select_theme_family(&families[0], cx);
+            assert_eq!(view.preferences().theme_appearance, ThemeAppearance::Dark);
+            assert_eq!(view.preferences().theme_palette, ThemePalette::GMark);
+            assert_eq!(view.preferences().custom_theme_id, None);
+            assert_eq!(cx.global::<ThemeManager>().current_theme_id(), "gmark-dark");
+
             // 切回原生 Xcode 家族：仍保持 Dark，清空 custom_theme_id
-            let xcode = view
-                .available_theme_families(cx)
+            let xcode = families
                 .into_iter()
                 .find(|f| f.id == "xcode")
                 .expect("xcode family");

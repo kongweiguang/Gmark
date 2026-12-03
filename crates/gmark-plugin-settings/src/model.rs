@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页 3 大分组 × 10 分区导航模型、实时搜索过滤索引与主题色板预览解析。
+//! 设置页 3 大分组 × 11 分区导航模型、实时搜索过滤索引与主题色板预览解析。
 //!
 //! 所有分组归属、过滤和命中统计均为无副作用纯函数，便于测试直接验证
 //! 左上主体 + 左下系统分组架构、双语关键词匹配与主题色板解析。
@@ -29,7 +29,7 @@ use crate::search_index::SEARCH_SPECS;
 pub enum SettingsNavGroup {
     /// 分组 1：基础与外观（通用、外观与主题、工作区与状态栏）
     BasicsAndAppearance,
-    /// 分组 2：文档与格式（编辑器与默认模式、Markdown、结构化数据、媒体与大文件）
+    /// 分组 2：文档与格式（编辑器与默认模式、Markdown、结构化数据、图片与 SVG、大文件与纯文本）
     DocumentsAndFormats,
     /// 分组 3（左下方系统分组）：系统与扩展（快捷键、插件、关于与更新）
     SystemAndExtensions,
@@ -85,7 +85,8 @@ impl SettingsNavGroup {
                 SettingsSection::Editor,
                 SettingsSection::MarkdownMedia,
                 SettingsSection::StructuredData,
-                SettingsSection::MediaAndLargeFiles,
+                SettingsSection::ImagesAndSvg,
+                SettingsSection::LargeFilesAndText,
             ],
             Self::SystemAndExtensions => &[
                 SettingsSection::Shortcuts,
@@ -96,7 +97,7 @@ impl SettingsNavGroup {
     }
 }
 
-/// 设置页左侧导航的 10 个核心分区（归属于 3 大分组）。
+/// 设置页左侧导航的 11 个核心分区（归属于 3 大分组）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsSection {
     #[default]
@@ -106,16 +107,17 @@ pub enum SettingsSection {
     Editor,
     MarkdownMedia,
     StructuredData,
-    MediaAndLargeFiles,
+    ImagesAndSvg,
+    LargeFilesAndText,
     Shortcuts,
     Plugins,
     About,
 }
 
 impl SettingsSection {
-    /// 返回按界面展示顺序排列的全部 10 个分区。
+    /// 返回按界面展示顺序排列的全部 11 个分区。
     #[must_use]
-    pub const fn all() -> [Self; 10] {
+    pub const fn all() -> [Self; 11] {
         [
             Self::General,
             Self::Appearance,
@@ -123,7 +125,8 @@ impl SettingsSection {
             Self::Editor,
             Self::MarkdownMedia,
             Self::StructuredData,
-            Self::MediaAndLargeFiles,
+            Self::ImagesAndSvg,
+            Self::LargeFilesAndText,
             Self::Shortcuts,
             Self::Plugins,
             Self::About,
@@ -140,7 +143,8 @@ impl SettingsSection {
             Self::Editor
             | Self::MarkdownMedia
             | Self::StructuredData
-            | Self::MediaAndLargeFiles => SettingsNavGroup::DocumentsAndFormats,
+            | Self::ImagesAndSvg
+            | Self::LargeFilesAndText => SettingsNavGroup::DocumentsAndFormats,
             Self::Shortcuts | Self::Plugins | Self::About => SettingsNavGroup::SystemAndExtensions,
         }
     }
@@ -155,7 +159,8 @@ impl SettingsSection {
             Self::Editor => "editor",
             Self::MarkdownMedia => "markdown-media",
             Self::StructuredData => "structured-data",
-            Self::MediaAndLargeFiles => "media-large-files",
+            Self::ImagesAndSvg => "images-svg",
+            Self::LargeFilesAndText => "large-files-text",
             Self::Shortcuts => "shortcuts",
             Self::Plugins => "plugins",
             Self::About => "about",
@@ -172,7 +177,8 @@ impl SettingsSection {
             Self::Editor => "nav_editor",
             Self::MarkdownMedia => "nav_markdown_media",
             Self::StructuredData => "nav_structured_data",
-            Self::MediaAndLargeFiles => "nav_media_large_files",
+            Self::ImagesAndSvg => "nav_images_svg",
+            Self::LargeFilesAndText => "nav_large_files_text",
             Self::Shortcuts => "nav_shortcuts",
             Self::Plugins => "nav_plugins",
             Self::About => "nav_about",
@@ -189,7 +195,8 @@ impl SettingsSection {
             Self::Editor => "page_desc_editor",
             Self::MarkdownMedia => "page_desc_markdown_media",
             Self::StructuredData => "page_desc_structured_data",
-            Self::MediaAndLargeFiles => "page_desc_media_large_files",
+            Self::ImagesAndSvg => "page_desc_images_svg",
+            Self::LargeFilesAndText => "page_desc_large_files_text",
             Self::Shortcuts => "page_desc_shortcuts",
             Self::Plugins => "page_desc_plugins",
             Self::About => "page_desc_about",
@@ -206,7 +213,8 @@ impl SettingsSection {
             Self::Editor => "icon/ui/code.svg",
             Self::MarkdownMedia => "icon/ui/type.svg",
             Self::StructuredData => "icon/ui/table.svg",
-            Self::MediaAndLargeFiles => "icon/ui/image.svg",
+            Self::ImagesAndSvg => "icon/ui/image.svg",
+            Self::LargeFilesAndText => "icon/ui/file.svg",
             Self::Shortcuts => "icon/ui/keyboard.svg",
             Self::Plugins => "icon/ui/files.svg",
             Self::About => "icon/ui/info.svg",
@@ -329,7 +337,7 @@ pub struct ThemePreviewSwatch {
     pub accent: Hsla,
 }
 
-/// 从 `ThemePackRegistry` 解析指定主题的色板预览色，缺失时按极性安全回退至 Paper 内置色板。
+/// 从 `ThemePackRegistry` 解析指定主题的色板预览色，缺失时按极性安全回退至 GMark 内置色板。
 #[must_use]
 pub fn resolve_theme_swatch(
     registry: &ThemePackRegistry,
@@ -338,8 +346,8 @@ pub fn resolve_theme_swatch(
     let theme = registry
         .resolve_theme(&summary.id)
         .unwrap_or_else(|_| match summary.appearance {
-            ThemePackAppearance::Light => Theme::paper_light(),
-            ThemePackAppearance::Dark => Theme::paper_dark(),
+            ThemePackAppearance::Light => Theme::gmark_light(),
+            ThemePackAppearance::Dark => Theme::gmark_dark(),
         });
     let wb = &theme.colors.workbench;
     ThemePreviewSwatch {

@@ -218,7 +218,9 @@ impl ThemePackRegistry {
     }
 
     fn insert_builtin_entries(&mut self) {
-        let natives: [BuiltinNativeSpec; 10] = [
+        let natives: [BuiltinNativeSpec; 12] = [
+            ("gmark-dark", "GMark Dark", ThemePackAppearance::Dark, Theme::gmark_dark),
+            ("gmark-light", "GMark Light", ThemePackAppearance::Light, Theme::gmark_light),
             ("paper-dark", "Paper Dark", ThemePackAppearance::Dark, Theme::paper_dark),
             ("paper-light", "Paper Light", ThemePackAppearance::Light, Theme::paper_light),
             ("xcode-dark", "Xcode Dark", ThemePackAppearance::Dark, Theme::xcode_dark),

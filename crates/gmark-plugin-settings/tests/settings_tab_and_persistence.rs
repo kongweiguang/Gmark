@@ -4,10 +4,7 @@
 //! 覆盖单实例复用与会话隔离、8 分区实时搜索、即改即生效 + CAS 防抖单飞自动落盘、
 //! 主题/样式导入导出、恢复默认以及真实 GPUI 渲染不塌陷。
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}};
 use std::time::Duration;
 
 use anyhow::bail;
@@ -16,7 +13,7 @@ use gmark_config::{
     AppPreferences, AttachmentDisplayMode, ImageDisplayMode, ThemeAppearance, ThemePalette,
 };
 use gmark_document_core::FormatId;
-use gmark_plugin_sdk::PanePersistencePolicy;
+use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, PanePersistencePolicy};
 use gmark_plugin_settings::{
     SETTINGS_SINGLETON_KEY, SettingsHostHooks, SettingsPluginMetadata, SettingsSection,
     SettingsView, create_settings_pane_item,
@@ -95,7 +92,9 @@ async fn singleton_settings_tab_reuses_instance_and_skips_session_and_split(
                     key: std::borrow::Cow::Borrowed(SETTINGS_SINGLETON_KEY),
                 }
             );
-            assert!(!item.capabilities(cx).can_split_same_document);
+            let caps = item.capabilities(cx);
+            assert!(caps.searchable && !caps.can_split_same_document);
+            assert_eq!(item.dispatch_command(DocumentCommand::Find, window, cx), CommandDispatchResult::Handled);
 
             // 单实例工具标签禁止拆分复制
             assert!(

@@ -90,7 +90,10 @@ impl PaneItemHandle for SettingsPaneItemHandle {
     }
 
     fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
-        DocumentCapabilities::default()
+        DocumentCapabilities {
+            searchable: true,
+            ..DocumentCapabilities::default()
+        }
     }
 
     fn persistence_policy(&self) -> PanePersistencePolicy {

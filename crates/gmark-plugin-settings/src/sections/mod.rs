@@ -1,13 +1,14 @@
 // @author kongweiguang
 
-//! 设置页 10 个内容分区的路由分发与页级操作栏挂载。
+//! 设置页 11 个内容分区的路由分发与页级操作栏挂载。
 
 mod about;
 mod appearance;
 mod editor;
 mod general;
+mod images_svg;
+mod large_files_text;
 mod markdown_media;
-mod media_large_files;
 mod plugins;
 mod shortcuts;
 mod structured_data;
@@ -64,8 +65,11 @@ pub(crate) fn render_section(
         SettingsSection::StructuredData => {
             structured_data::render(view, query, theme, visual_prefs, i18n, cx)
         }
-        SettingsSection::MediaAndLargeFiles => {
-            media_large_files::render(view, query, theme, visual_prefs, i18n, cx)
+        SettingsSection::ImagesAndSvg => {
+            images_svg::render(view, query, theme, visual_prefs, i18n, cx)
+        }
+        SettingsSection::LargeFilesAndText => {
+            large_files_text::render(view, query, theme, visual_prefs, i18n)
         }
         SettingsSection::Shortcuts => shortcuts::render(view, query, theme, visual_prefs, i18n),
         SettingsSection::Plugins => plugins::render(view, query, theme, visual_prefs, i18n),

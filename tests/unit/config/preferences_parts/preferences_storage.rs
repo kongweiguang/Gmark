@@ -77,7 +77,7 @@ fn partial_or_invalid_preferences_fall_back_by_field() {
     assert_eq!(preferences.startup_open, StartupOpenPreference::NewFile);
     assert_eq!(preferences.default_language_id, "en-US");
     assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
-    assert_eq!(preferences.theme_palette, ThemePalette::Paper);
+    assert_eq!(preferences.theme_palette, ThemePalette::GMark);
     assert_eq!(preferences.image_paste_behavior, ImagePasteBehavior::None);
     assert!(preferences.auto_pair_brackets);
     assert!(preferences.auto_pair_markdown);
@@ -128,7 +128,7 @@ fn invalid_theme_pair_falls_back_to_system_xcode() {
     let preferences =
         read_app_preferences_with_dirs(&dirs).expect("invalid theme preferences should load");
     assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
-    assert_eq!(preferences.theme_palette, ThemePalette::Paper);
+    assert_eq!(preferences.theme_palette, ThemePalette::GMark);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -452,11 +452,11 @@ fn legacy_preferences_are_normalized_with_language() {
     );
     assert_eq!(preferences.default_language_id, "en-US");
     assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
-    assert_eq!(preferences.theme_palette, ThemePalette::Paper);
+    assert_eq!(preferences.theme_palette, ThemePalette::GMark);
     let text = std::fs::read_to_string(dirs.app_config_file()).expect("config.toml should exist");
     assert!(text.contains("[language]"));
     assert!(text.contains("appearance = \"system\""));
-    assert!(text.contains("palette = \"paper\""));
+    assert!(text.contains("palette = \"gmark\""));
     assert!(!text.contains("default_theme_id"));
     let _ = std::fs::remove_dir_all(root);
 }

@@ -3,13 +3,13 @@
 //! 主题家族（`ThemeFamily`）聚合与稳定排序逻辑。
 //!
 //! 将共享同一调色板家族的浅色/深色主题变体合并为单一卡片模型，固定排序为：
-//! 5 原生家族（`Paper / Xcode / Fleet / Obsidian / Claude`）→ 内置包家族（`Solarized / Nord`）→ 用户家族。
+//! 6 原生家族（`GMark / Paper / Xcode / Fleet / Obsidian / Claude`）→ 内置包家族（`Solarized / Nord`）→ 用户家族。
 
 use std::collections::BTreeMap;
 
 use super::pack::{ThemePackAppearance, ThemeSummary};
 
-const NATIVE_FAMILY_ORDER: [&str; 5] = ["paper", "xcode", "fleet", "obsidian", "claude"];
+const NATIVE_FAMILY_ORDER: [&str; 6] = ["gmark", "paper", "xcode", "fleet", "obsidian", "claude"];
 const BUILTIN_PACK_FAMILY_ORDER: [&str; 2] = ["solarized", "nord"];
 
 /// 按调色板家族聚合后的主题摘要（同一家族最多包含 `light` 与 `dark` 两个变体）。
@@ -104,6 +104,7 @@ fn derive_family_id(id: &str, explicit_family: Option<&str>) -> String {
 
 fn derive_family_name(family_id: &str, summary_name: &str) -> String {
     match family_id {
+        "gmark" => return "GMark".to_owned(),
         "paper" => return "Paper".to_owned(),
         "xcode" => return "Xcode".to_owned(),
         "fleet" => return "Fleet".to_owned(),
