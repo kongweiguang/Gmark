@@ -70,7 +70,14 @@ impl SourceSurfaceView {
             DocumentRevision(base_revision),
             vec![SourceEdit::new(range, replacement.to_owned())],
         );
-        self.enqueue_recovery_action(RecoveryAction::Transaction(tx), selection, cx);
+        let action = match self.typing_group {
+            Some((group_id, _, _)) => RecoveryAction::TypingTransaction {
+                transaction: tx,
+                group_id,
+            },
+            None => RecoveryAction::Transaction(tx),
+        };
+        self.enqueue_recovery_action(action, selection, cx);
     }
 
     pub(super) fn enqueue_recovery_action(
@@ -87,18 +94,31 @@ impl SourceSurfaceView {
         };
         // 撤销或删空使文档回到干净态时，立即同步清理磁盘恢复日志，绝不残留僵尸草稿。
         if !self.document.is_dirty() {
-            if self.document.recovery_state().has_active_journal()
-                && let Err(error) = self.document.recovery_state().checkpoint_and_flush(
-                    snapshot.revision,
-                    snapshot,
-                    None,
-                    Some(RECOVERY_FLUSH_TIMEOUT),
-                )
-            {
-                eprintln!(
-                    "gmark-plugin-source: failed to clear clean recovery journal: {error}"
-                );
-                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
+            self.document.recovery_state().clear_recovered_from_crash();
+            if self.document.recovery_state().has_active_journal() {
+                let is_clean_undo = matches!(action, RecoveryAction::Undo);
+                let result = if is_clean_undo {
+                    self.document.recovery_state().checkpoint_clean_undo_and_flush(
+                        snapshot.revision,
+                        snapshot,
+                        Some(RECOVERY_FLUSH_TIMEOUT),
+                    )
+                } else {
+                    self.document.recovery_state().checkpoint_and_flush(
+                        snapshot.revision,
+                        snapshot,
+                        None,
+                        Some(RECOVERY_FLUSH_TIMEOUT),
+                    )
+                };
+                if let Err(error) = result {
+                    eprintln!(
+                        "gmark-plugin-source: failed to clear clean recovery journal: {error}"
+                    );
+                    self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(
+                        cx, &error,
+                    ));
+                }
             }
             return;
         }

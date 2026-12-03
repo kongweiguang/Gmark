@@ -32,6 +32,8 @@ pub enum RecoveryJob {
         revision: DocumentRevision,
         snapshot: DocumentSaveSnapshot,
         replacement: Option<SourceRecoveryJournal>,
+        /// `true` when checkpointing because Undo returned the document to the unchanged disk baseline.
+        is_clean_undo: bool,
     },
     Discard {
         ack: SyncSender<Result<(), String>>,
@@ -73,7 +75,9 @@ impl Drop for SharedRecoveryState {
             (inner.sender.take(), inner.worker_handle.take())
         };
         drop(sender);
-        if let Some(handle) = handle {
+        if let Some(handle) = handle
+            && handle.thread().id() != thread::current().id()
+        {
             let _ = handle.join();
         }
     }
@@ -144,7 +148,7 @@ impl SharedRecoveryState {
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if inner.sender.is_some() {
+        if self.is_discarded() || inner.sender.is_some() {
             return Ok(());
         }
         let journal = SourceRecoveryJournal::create_from_snapshot(
@@ -176,7 +180,9 @@ impl SharedRecoveryState {
             (inner.sender.take(), inner.worker_handle.take())
         };
         drop(old_sender);
-        if let Some(handle) = old_handle {
+        if let Some(handle) = old_handle
+            && handle.thread().id() != thread::current().id()
+        {
             let _ = handle.join();
         }
         self.discarded.store(false, Ordering::Release);
@@ -259,6 +265,29 @@ impl SharedRecoveryState {
         replacement: Option<SourceRecoveryJournal>,
         timeout: Option<Duration>,
     ) -> Result<(), String> {
+        self.checkpoint_and_flush_with_reason(revision, snapshot, replacement, false, timeout)
+    }
+
+    /// Requests a clean-undo checkpoint that removes the journal while retaining redo history
+    /// so a subsequent `Redo` can faithfully rebuild a valid forward `.large-journal`.
+    pub fn checkpoint_clean_undo_and_flush(
+        &self,
+        revision: DocumentRevision,
+        snapshot: DocumentSaveSnapshot,
+        timeout: Option<Duration>,
+    ) -> Result<(), String> {
+        self.clear_recovered_from_crash();
+        self.checkpoint_and_flush_with_reason(revision, snapshot, None, true, timeout)
+    }
+
+    fn checkpoint_and_flush_with_reason(
+        &self,
+        revision: DocumentRevision,
+        snapshot: DocumentSaveSnapshot,
+        replacement: Option<SourceRecoveryJournal>,
+        is_clean_undo: bool,
+        timeout: Option<Duration>,
+    ) -> Result<(), String> {
         let sender = {
             let inner = self
                 .inner
@@ -274,6 +303,7 @@ impl SharedRecoveryState {
                 revision,
                 snapshot,
                 replacement,
+                is_clean_undo,
             })
             .map_err(|_| {
                 let msg = "source recovery thread disconnected during checkpoint".to_owned();
@@ -330,7 +360,9 @@ impl SharedRecoveryState {
         let send_res = sender.send(RecoveryJob::Discard { ack: ack_tx });
         drop(sender);
         if send_res.is_err() {
-            if let Some(handle) = handle {
+            if let Some(handle) = handle
+                && handle.thread().id() != thread::current().id()
+            {
                 let _ = handle.join();
             }
             let msg = "source recovery thread disconnected before discard".to_owned();
@@ -339,7 +371,9 @@ impl SharedRecoveryState {
         }
         match ack_rx.recv_timeout(timeout) {
             Ok(result) => {
-                if let Some(handle) = handle {
+                if let Some(handle) = handle
+                    && handle.thread().id() != thread::current().id()
+                {
                     let _ = handle.join();
                 }
                 result
@@ -360,7 +394,9 @@ impl SharedRecoveryState {
                 Err(msg)
             }
             Err(RecvTimeoutError::Disconnected) => {
-                if let Some(handle) = handle {
+                if let Some(handle) = handle
+                    && handle.thread().id() != thread::current().id()
+                {
                     let _ = handle.join();
                 }
                 let msg = "source recovery thread exited before confirming discard".to_owned();

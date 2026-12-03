@@ -20,7 +20,6 @@ use gpui::{Context, Window};
 
 use crate::highlight::resolve_source_language;
 use crate::i18n;
-use crate::recovery::SourceRecoveryJournal;
 use crate::shared_doc::build_session_for_path;
 
 use super::{SourceSurfaceEvent, SourceSurfaceView};
@@ -224,16 +223,15 @@ impl SourceSurfaceView {
         self.invalidate_row_cache();
 
         self.document.recovery_state().clear_recovered_from_crash();
-        if let Some(recovery_dir) = self.recovery_dir.clone() {
-            // Paged `checkpoint` 会删除旧 `.large-journal`，首次保存后必须按新落盘基线重建替换日志。
-            let replacement = (self.is_paged()
-                && self.document.recovery_state().journal_path().is_some())
-            .then(|| self.create_replacement_recovery_journal(&recovery_dir, target_path, &snapshot, "save", cx))
-            .flatten();
+        if self.recovery_dir.is_some() && self.document.recovery_state().has_active_journal() {
+            let mut post_save_snapshot = self.document.save_snapshot().unwrap_or(snapshot);
+            if post_save_snapshot.identity.canonical_path.as_os_str().is_empty() {
+                post_save_snapshot.identity.canonical_path = target_path.to_path_buf();
+            }
             if let Err(error) = self.document.recovery_state().checkpoint_and_flush(
-                snapshot.revision,
-                snapshot,
-                replacement,
+                post_save_snapshot.revision,
+                post_save_snapshot,
+                None,
                 Some(Duration::from_millis(2_000)),
             ) {
                 eprintln!("gmark-plugin-source: failed to checkpoint recovery after save: {error}");
@@ -243,23 +241,6 @@ impl SourceSurfaceView {
         cx.emit(SourceSurfaceEvent::Saved(target_path.to_path_buf()));
         cx.notify();
         Ok(())
-    }
-
-    /// 创建基于最新磁盘基线的替换恢复日志，供保存/重载 checkpoint 后无缝衔接后续崩溃恢复。
-    fn create_replacement_recovery_journal(
-        &mut self,
-        recovery_dir: &Path,
-        target_path: &Path,
-        snapshot: &gmark_document_runtime::DocumentSaveSnapshot,
-        reason: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<SourceRecoveryJournal> {
-        SourceRecoveryJournal::create_from_snapshot(recovery_dir, Some(target_path), snapshot)
-            .map_err(|error| {
-                eprintln!("gmark-plugin-source: failed to recreate recovery journal on {reason}: {error}");
-                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error.to_string()));
-            })
-            .ok()
     }
 
     /// Reverts the temporary pre-save format edit when snapshot acquisition or disk I/O fails.
@@ -446,24 +427,18 @@ impl SourceSurfaceView {
         let _ = self.ensure_row_line(0, cx);
 
         self.document.recovery_state().clear_recovered_from_crash();
-        if let Some(recovery_dir) = self.recovery_dir.clone()
+        if self.recovery_dir.is_some()
             && self.document.recovery_state().has_active_journal()
             && let Ok(snapshot) = self.document.save_snapshot()
-        {
-            let replacement = (!self.is_paged())
-                .then(|| self.create_replacement_recovery_journal(&recovery_dir, &path, &snapshot, "reload", cx))
-                .flatten();
-            if let Err(error) = self.document.recovery_state().checkpoint_and_flush(
+            && let Err(error) = self.document.recovery_state().checkpoint_and_flush(
                 snapshot.revision,
                 snapshot,
-                replacement,
+                None,
                 Some(Duration::from_millis(2_000)),
-            ) {
-                eprintln!(
-                    "gmark-plugin-source: failed to checkpoint recovery on reload: {error}"
-                );
-                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
-            }
+            )
+        {
+            eprintln!("gmark-plugin-source: failed to checkpoint recovery on reload: {error}");
+            self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
         }
         cx.emit(SourceSurfaceEvent::Reloaded);
         cx.notify();
