@@ -12,6 +12,8 @@ use gpui::{App, Global, WindowAppearance};
 #[path = "catalog_packs.rs"]
 mod packs;
 
+const GMARK_DARK_ID: &str = "gmark-dark";
+const GMARK_LIGHT_ID: &str = "gmark-light";
 const PAPER_DARK_ID: &str = "paper-dark";
 const PAPER_LIGHT_ID: &str = "paper-light";
 const XCODE_DARK_ID: &str = "xcode-dark";
@@ -67,6 +69,8 @@ pub fn resolved_theme_id(
 ) -> &'static str {
     let appearance = resolve_theme_appearance(appearance, platform);
     match (palette, appearance) {
+        (ThemePalette::GMark, ThemeAppearance::Dark) => GMARK_DARK_ID,
+        (ThemePalette::GMark, ThemeAppearance::Light) => GMARK_LIGHT_ID,
         (ThemePalette::Paper, ThemeAppearance::Dark) => PAPER_DARK_ID,
         (ThemePalette::Paper, ThemeAppearance::Light) => PAPER_LIGHT_ID,
         (ThemePalette::Xcode, ThemeAppearance::Dark) => XCODE_DARK_ID,
@@ -78,7 +82,8 @@ pub fn resolved_theme_id(
         (ThemePalette::Claude, ThemeAppearance::Dark) => CLAUDE_DARK_ID,
         (ThemePalette::Claude, ThemeAppearance::Light) => CLAUDE_LIGHT_ID,
         (
-            ThemePalette::Paper
+            ThemePalette::GMark
+            | ThemePalette::Paper
             | ThemePalette::Xcode
             | ThemePalette::Fleet
             | ThemePalette::Obsidian
@@ -92,6 +97,8 @@ pub fn resolved_theme_id(
 
 fn parse_builtin_concrete_id(id: &str) -> Option<(ThemePalette, ThemeAppearance)> {
     match id {
+        GMARK_DARK_ID => Some((ThemePalette::GMark, ThemeAppearance::Dark)),
+        GMARK_LIGHT_ID => Some((ThemePalette::GMark, ThemeAppearance::Light)),
         PAPER_DARK_ID => Some((ThemePalette::Paper, ThemeAppearance::Dark)),
         PAPER_LIGHT_ID => Some((ThemePalette::Paper, ThemeAppearance::Light)),
         XCODE_DARK_ID => Some((ThemePalette::Xcode, ThemeAppearance::Dark)),
@@ -113,6 +120,8 @@ fn build_theme(
 ) -> (String, Theme) {
     let resolved_appearance = resolve_theme_appearance(appearance, platform);
     let (id, theme) = match (palette, resolved_appearance) {
+        (ThemePalette::GMark, ThemeAppearance::Dark) => (GMARK_DARK_ID, Theme::gmark_dark()),
+        (ThemePalette::GMark, ThemeAppearance::Light) => (GMARK_LIGHT_ID, Theme::gmark_light()),
         (ThemePalette::Paper, ThemeAppearance::Dark) => (PAPER_DARK_ID, Theme::paper_dark()),
         (ThemePalette::Paper, ThemeAppearance::Light) => (PAPER_LIGHT_ID, Theme::paper_light()),
         (ThemePalette::Xcode, ThemeAppearance::Dark) => (XCODE_DARK_ID, Theme::xcode_dark()),
@@ -128,7 +137,8 @@ fn build_theme(
         (ThemePalette::Claude, ThemeAppearance::Dark) => (CLAUDE_DARK_ID, Theme::claude_dark()),
         (ThemePalette::Claude, ThemeAppearance::Light) => (CLAUDE_LIGHT_ID, Theme::claude_light()),
         (
-            ThemePalette::Paper
+            ThemePalette::GMark
+            | ThemePalette::Paper
             | ThemePalette::Xcode
             | ThemePalette::Fleet
             | ThemePalette::Obsidian
@@ -164,8 +174,8 @@ impl Global for ThemeManager {}
 impl Default for ThemeManager {
     fn default() -> Self {
         Self {
-            current: Arc::new(Theme::paper_dark()),
-            current_theme_id: PAPER_DARK_ID.into(),
+            current: Arc::new(Theme::gmark_dark()),
+            current_theme_id: GMARK_DARK_ID.into(),
             selected_preference: ThemePreference::default(),
             custom_theme_id: None,
             current_markdown_style_id: DEFAULT_MARKDOWN_STYLE_ID.into(),

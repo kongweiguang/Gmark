@@ -272,6 +272,8 @@ pub use model::Theme;
 mod claude;
 #[path = "parts/fleet.rs"]
 mod fleet;
+#[path = "parts/gmark.rs"]
+mod gmark;
 #[path = "parts/obsidian.rs"]
 mod obsidian;
 #[path = "parts/paper.rs"]

@@ -138,7 +138,7 @@ impl Default for ThemePreferences {
     fn default() -> Self {
         Self {
             appearance: ThemeAppearance::System,
-            palette: ThemePalette::Paper,
+            palette: ThemePalette::default(),
             custom_theme_id: None,
             markdown_style_id: DEFAULT_MARKDOWN_STYLE_ID.to_owned(),
         }

@@ -9,6 +9,8 @@ use gpui::{WindowAppearance, rgba};
 
 #[test]
 fn built_in_themes_have_stable_names_and_distinct_surfaces() {
+    let gmark_dark = Theme::gmark_dark();
+    let gmark_light = Theme::gmark_light();
     let xcode_dark = Theme::xcode_dark();
     let xcode_light = Theme::xcode_light();
     let fleet_dark = Theme::fleet_dark();
@@ -17,6 +19,30 @@ fn built_in_themes_have_stable_names_and_distinct_surfaces() {
     let obsidian_light = Theme::obsidian_light();
     let claude_dark = Theme::claude_dark();
     let claude_light = Theme::claude_light();
+
+    assert_eq!(gmark_dark.name, "GMark Dark");
+    assert_eq!(gmark_light.name, "GMark Light");
+    assert_ne!(
+        gmark_dark.colors.editor_background,
+        gmark_light.colors.editor_background
+    );
+    assert_ne!(
+        gmark_light.colors.editor_background,
+        Theme::paper_light().colors.editor_background
+    );
+    assert_ne!(
+        gmark_dark.colors.editor_background,
+        Theme::paper_dark().colors.editor_background
+    );
+    assert_eq!(gmark_light.colors.editor_background, rgba(0xfcfcfdff).into());
+    assert_eq!(gmark_light.colors.text_default, rgba(0x18202cff).into());
+    assert_eq!(gmark_light.colors.text_link, rgba(0x2b6ce6ff).into());
+    assert_eq!(gmark_light.colors.inline_code_text, rgba(0x3749b8ff).into());
+    assert_eq!(gmark_dark.colors.editor_background, rgba(0x161a23ff).into());
+    assert_eq!(gmark_dark.colors.text_default, rgba(0xe2e8f2ff).into());
+    assert_eq!(gmark_dark.colors.text_link, rgba(0x5c9dffff).into());
+    assert_eq!(gmark_dark.colors.workbench.accent, rgba(0x3574f0ff).into());
+    assert_eq!(gmark_dark.colors.inline_code_text, rgba(0x93b8ffff).into());
 
     assert_eq!(xcode_dark.name, "Xcode Dark");
     assert_eq!(xcode_light.name, "Xcode Light");
@@ -154,8 +180,12 @@ fn built_in_themes_keep_the_official_default_palette_anchors() {
 }
 
 #[test]
-fn all_user_combinations_resolve_to_the_ten_concrete_ids() {
+fn all_user_combinations_resolve_to_the_twelve_concrete_ids() {
     let cases = [
+        (ThemeAppearance::Dark, ThemePalette::GMark, WindowAppearance::Dark, "gmark-dark"),
+        (ThemeAppearance::Light, ThemePalette::GMark, WindowAppearance::Dark, "gmark-light"),
+        (ThemeAppearance::System, ThemePalette::GMark, WindowAppearance::Dark, "gmark-dark"),
+        (ThemeAppearance::System, ThemePalette::GMark, WindowAppearance::Light, "gmark-light"),
         (
             ThemeAppearance::Dark,
             ThemePalette::Paper,
@@ -295,6 +325,9 @@ fn invalid_theme_values_are_not_accepted() {
         Some(ThemeAppearance::System)
     );
     assert_eq!(ThemeAppearance::parse("gmark"), None);
+    assert_eq!(ThemePalette::default(), ThemePalette::GMark);
+    assert_eq!(ThemePalette::parse("gmark"), Some(ThemePalette::GMark));
+    assert_eq!(ThemePalette::GMark.as_str(), "gmark");
     assert_eq!(ThemePalette::parse("paper"), Some(ThemePalette::Paper));
     assert_eq!(ThemePalette::Paper.as_str(), "paper");
     assert_eq!(ThemePalette::parse("xcode"), Some(ThemePalette::Xcode));
@@ -406,4 +439,38 @@ fn export_theme_preserves_color_scheme_and_typography() {
         dark.typography.text_size,
         Theme::paper_dark().typography.text_size
     );
+}
+
+#[test]
+fn gmark_first_party_themes_meet_contrast_and_layering_targets() {
+    fn lum(c: gpui::Hsla) -> f32 {
+        let rgb = gpui::Rgba::from(c);
+        let lin = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+    }
+    fn ratio(a: gpui::Hsla, b: gpui::Hsla) -> f32 {
+        let (l1, l2) = (lum(a), lum(b));
+        (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+    }
+
+    let light = Theme::gmark_light();
+    let dark = Theme::gmark_dark();
+    assert!(ratio(light.colors.text_default, light.colors.editor_background) > 15.0);
+    assert!(ratio(dark.colors.text_default, dark.colors.editor_background) > 13.5);
+
+    for theme in [&light, &dark] {
+        let c = &theme.colors;
+        assert_ne!(c.tab_strip_background, c.workbench.editor_surface);
+        assert_ne!(c.inline_code_bg, c.editor_background);
+        assert!(ratio(c.text_link, c.editor_background) >= 4.5);
+        assert!(ratio(c.inline_code_text, c.inline_code_bg) >= 4.5);
+        assert!(ratio(c.workbench.text_inverse, c.workbench.accent) >= 4.0);
+        for syntax in [
+            c.code_syntax_keyword, c.code_syntax_string, c.code_syntax_number,
+            c.code_syntax_type, c.code_syntax_function, c.code_syntax_constant,
+            c.code_syntax_variable, c.code_syntax_property,
+        ] {
+            assert!(ratio(syntax, c.code_bg) >= 4.0);
+        }
+    }
 }

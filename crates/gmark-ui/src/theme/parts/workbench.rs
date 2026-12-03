@@ -129,6 +129,53 @@ impl WorkbenchThemeTokens {
         }
     }
 
+    pub(super) fn gmark_dark() -> Self {
+        let mut tokens = dark_palette(PaletteSeed {
+            app: 0x12161fff,
+            editor: 0x161a23ff,
+            solid: 0x11141cff,
+            navigation: 0x11141cff,
+            elevated: 0x1d2230ff,
+            text_primary: 0xe2e8f2ff,
+            text_secondary: 0x9aa6bcff,
+            text_tertiary: 0x7d889eff,
+            accent: 0x3574f0ff,
+            accent_hover: 0x4b86f5ff,
+            accent_pressed: 0x2762d9ff,
+            info: 0x5c9dffff,
+            border_subtle: 0x252b3bff,
+            border_strong: 0x525d75ff,
+        });
+        let highlight_blue = color(0x5c9dffff);
+        tokens.accent_soft = alpha(highlight_blue, 0.16);
+        tokens.focus_ring = alpha(highlight_blue, 0.78);
+        tokens.selection = alpha(highlight_blue, 0.22);
+        tokens
+    }
+
+    pub(super) fn gmark_light() -> Self {
+        let mut tokens = light_palette(PaletteSeed {
+            app: 0xf6f8fcff,
+            editor: 0xfcfcfdff,
+            solid: 0xf3f6faff,
+            navigation: 0xf4f6faff,
+            elevated: 0xffffffff,
+            text_primary: 0x18202cff,
+            text_secondary: 0x526074ff,
+            text_tertiary: 0x64748bff,
+            accent: 0x2b6ce6ff,
+            accent_hover: 0x1e56c5ff,
+            accent_pressed: 0x1846a3ff,
+            info: 0x2b6ce6ff,
+            border_subtle: 0xe2e8f0ff,
+            border_strong: 0x94a3b8ff,
+        });
+        let brand_cobalt = color(0x2b6ce6ff);
+        tokens.accent_soft = alpha(brand_cobalt, 0.12);
+        tokens.selection = alpha(brand_cobalt, 0.12);
+        tokens
+    }
+
     pub(super) fn paper_dark() -> Self {
         dark_palette(PaletteSeed {
             app: 0x16181dff,

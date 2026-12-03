@@ -56,8 +56,10 @@ fn color_value_parses_hex_rgba_legacy_hsla_and_round_trips() -> Result<()> {
     let round_tripped_hsla: Hsla = restored.into();
     assert_eq!(ColorValue::from(round_tripped_hsla).to_hex_string(), "#2563EB");
 
-    // 校验 10 套内置主题关键色往返无精度丢失
+    // 校验 12 套内置主题关键色往返无精度丢失
     for theme in [
+        Theme::gmark_dark(),
+        Theme::gmark_light(),
         Theme::paper_dark(),
         Theme::paper_light(),
         Theme::xcode_dark(),
@@ -123,6 +125,8 @@ fn builtin_markdown_style_packs_load_and_resolve_inheritance() -> Result<()> {
 #[test]
 fn theme_pack_supports_json_toml_extends_and_embedded_style() -> Result<()> {
     let mut registry = ThemePackRegistry::with_builtins();
+    assert!(registry.contains("gmark-dark"));
+    assert!(registry.contains("gmark-light"));
     assert!(registry.contains("paper-dark"));
     assert!(registry.contains("nord-dark"));
     assert!(registry.contains("solarized-light"));
@@ -298,8 +302,8 @@ fn theme_manager_import_export_open_ids_and_hot_reload() -> Result<()> {
 
     let mut manager = ThemeManager::with_pack_dirs(Some(themes_dir.clone()), Some(styles_dir.clone()));
 
-    // 内置列表含 10 套核心 + 3 套精选 JSON 预设，样式列表含 3 套内置预设
-    assert!(manager.available_themes().len() >= 13);
+    // 内置列表含 12 套核心 + 3 套精选 JSON 预设，样式列表含 3 套内置预设
+    assert!(manager.available_themes().len() >= 15);
     assert_eq!(manager.available_markdown_styles().len(), 3);
 
     // 开放 ID 切换：具体 ID 与族名自动按明暗解析

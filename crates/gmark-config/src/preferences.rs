@@ -149,8 +149,10 @@ impl ThemeAppearance {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePalette {
-    /// GMark 原生纸墨（Paper & Ink）调色板，兼顾长文护眼与清晰层级。
+    /// GMark 第一方专属调色板（晴雾宣纸 Light / 星夜石板 Dark），品牌钴蓝与高耐看层级。
     #[default]
+    GMark,
+    /// 纸墨（Paper & Ink）调色板，兼顾长文护眼与清晰层级。
     Paper,
     /// Xcode 风格调色板。
     Xcode,
@@ -167,6 +169,7 @@ impl ThemePalette {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::GMark => "gmark",
             Self::Paper => "paper",
             Self::Xcode => "xcode",
             Self::Fleet => "fleet",
@@ -179,6 +182,7 @@ impl ThemePalette {
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
+            "gmark" => Some(Self::GMark),
             "paper" => Some(Self::Paper),
             "xcode" => Some(Self::Xcode),
             "fleet" => Some(Self::Fleet),
@@ -430,7 +434,7 @@ impl Default for AppPreferences {
             auto_check_updates: true,
             default_language_id: DEFAULT_LANGUAGE_ID.into(),
             theme_appearance: ThemeAppearance::System,
-            theme_palette: ThemePalette::Paper,
+            theme_palette: ThemePalette::default(),
             custom_theme_id: None,
             markdown_style_id: DEFAULT_MARKDOWN_STYLE_ID.into(),
             visual_accessibility: VisualAccessibilityPreferences::default(),

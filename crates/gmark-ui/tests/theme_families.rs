@@ -16,6 +16,7 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
     assert_eq!(
         ids,
         vec![
+            "gmark",
             "paper",
             "xcode",
             "fleet",
@@ -24,11 +25,11 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
             "solarized",
             "nord"
         ],
-        "builtin families must keep fixed order: 5 native -> solarized -> nord"
+        "builtin families must keep fixed order: GMark first -> 5 native -> solarized -> nord"
     );
 
     // 双极性家族包含 light & dark；单极性 Nord 仅有 dark
-    for id in ["paper", "xcode", "fleet", "obsidian", "claude", "solarized"] {
+    for id in ["gmark", "paper", "xcode", "fleet", "obsidian", "claude", "solarized"] {
         let fam = registry.family(id).expect("dual-polarity family");
         assert!(fam.is_dual_polarity(), "{id} must have light and dark");
         assert!(fam.is_builtin);
@@ -86,7 +87,10 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
 #[test]
 fn theme_manager_resolves_families_single_polarity_and_legacy_ids() -> Result<()> {
     let mut manager = ThemeManager::default();
-    assert_eq!(manager.available_theme_families().len(), 7);
+    assert_eq!(manager.current_theme_id(), "gmark-dark");
+    assert_eq!(manager.available_theme_families().len(), 8);
+    assert_eq!(manager.available_theme_families()[0].id, "gmark");
+    assert_eq!(manager.available_theme_families()[0].name, "GMark");
 
     // 单极性家族 nord 在 Light 与 System(Light) 下均安全停留在 nord-dark，不回退为 Paper Light
     assert!(manager.set_theme_by_id("nord", ThemeAppearance::Light)?);

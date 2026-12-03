@@ -246,6 +246,8 @@ impl SettingsView {
 
 fn parse_builtin_theme_id(id: &str) -> Option<(ThemePalette, ThemeAppearance)> {
     match id {
+        "gmark-dark" => Some((ThemePalette::GMark, ThemeAppearance::Dark)),
+        "gmark-light" => Some((ThemePalette::GMark, ThemeAppearance::Light)),
         "paper-dark" => Some((ThemePalette::Paper, ThemeAppearance::Dark)),
         "paper-light" => Some((ThemePalette::Paper, ThemeAppearance::Light)),
         "xcode-dark" => Some((ThemePalette::Xcode, ThemeAppearance::Dark)),

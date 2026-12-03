@@ -31,12 +31,12 @@ fn init_globals(cx: &mut TestAppContext, language_id: &str) {
 }
 
 #[gpui::test]
-async fn nav_groups_and_all_ten_sections_render_cleanly_including_compact_height(
+async fn nav_groups_and_all_eleven_sections_render_cleanly_including_compact_height(
     cx: &mut TestAppContext,
 ) {
     init_globals(cx, "zh-CN");
     assert_eq!(SettingsNavGroup::all().len(), 3);
-    assert_eq!(SettingsSection::all().len(), 10);
+    assert_eq!(SettingsSection::all().len(), 11);
     assert!(SettingsNavGroup::SystemAndExtensions.is_bottom_system_group());
     assert!(!SettingsNavGroup::BasicsAndAppearance.is_bottom_system_group());
     assert!(!SettingsNavGroup::DocumentsAndFormats.is_bottom_system_group());
@@ -89,12 +89,12 @@ async fn nav_groups_and_all_ten_sections_render_cleanly_including_compact_height
         );
     }
 
-    // 验证 SVG 页面不提供 live 选项，仅提供 preview/source/split，且大文件阈值框不塌陷
+    // 验证「图片与 SVG」页不提供 live 选项，仅提供 preview/source/split，且渲染位图只读说明
     handle
         .update(&mut visual, |view, _window, cx| {
-            view.select_section(SettingsSection::MediaAndLargeFiles, cx);
+            view.select_section(SettingsSection::ImagesAndSvg, cx);
         })
-        .expect("select media_large_files");
+        .expect("select images_svg");
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
@@ -105,10 +105,28 @@ async fn nav_groups_and_all_ten_sections_render_cleanly_including_compact_height
         visual.debug_bounds("settings-format-mode-svg-live").is_none(),
         "SVG default mode selector must never offer 'live' option"
     );
+    assert!(
+        visual.debug_bounds("settings-max-resident-box").is_none(),
+        "large file threshold box must belong to LargeFilesAndText, not ImagesAndSvg"
+    );
+
+    // 验证「大文件与纯文本」独立分组渲染大文件阈值框与纯文本固定源码说明
+    handle
+        .update(&mut visual, |view, _window, cx| {
+            view.select_section(SettingsSection::LargeFilesAndText, cx);
+        })
+        .expect("select large_files_text");
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.run_until_parked();
+
     let mib_bounds = visual
         .debug_bounds("settings-max-resident-box")
         .expect("large file threshold box should render");
     assert!(mib_bounds.size.width >= px(100.0));
+    assert!(
+        visual.debug_bounds("settings-format-mode-svg-preview").is_none(),
+        "SVG mode selector must belong to ImagesAndSvg, not LargeFilesAndText"
+    );
 
     // 验证编辑器总览页同样不提供 SVG live 选项
     handle
@@ -182,28 +200,30 @@ async fn real_time_search_finds_structured_data_svg_media_and_large_files(
                 "searching 'CSV' must match StructuredData section"
             );
 
-            view.set_search_query("SVG", cx);
-            let svg_hits = view.matching_sections(cx);
-            assert!(
-                svg_hits
-                    .get(&SettingsSection::MediaAndLargeFiles)
-                    .copied()
-                    .unwrap_or(0)
-                    > 0,
-                "searching 'SVG' must match MediaAndLargeFiles section"
-            );
+            for query in ["图片", "SVG", "ico"] {
+                view.set_search_query(query, cx);
+                let hits = view.matching_sections(cx);
+                assert!(
+                    hits.get(&SettingsSection::ImagesAndSvg)
+                        .copied()
+                        .unwrap_or(0)
+                        > 0,
+                    "searching '{query}' must match ImagesAndSvg section"
+                );
+            }
 
-            view.set_search_query("大文件", cx);
-            let large_hits = view.matching_sections(cx);
-            assert!(
-                large_hits
-                    .get(&SettingsSection::MediaAndLargeFiles)
-                    .copied()
-                    .unwrap_or(0)
-                    > 0,
-                "searching '大文件' must match MediaAndLargeFiles section"
-            );
-            assert_eq!(view.active_section(), SettingsSection::MediaAndLargeFiles);
+            for query in ["大文件", "阈值", "分页", "纯文本"] {
+                view.set_search_query(query, cx);
+                let hits = view.matching_sections(cx);
+                assert!(
+                    hits.get(&SettingsSection::LargeFilesAndText)
+                        .copied()
+                        .unwrap_or(0)
+                        > 0,
+                    "searching '{query}' must match LargeFilesAndText section"
+                );
+                assert_eq!(view.active_section(), SettingsSection::LargeFilesAndText);
+            }
 
             view.set_search_query("媒体", cx);
             let media_hits = view.matching_sections(cx);
@@ -214,11 +234,11 @@ async fn real_time_search_finds_structured_data_svg_media_and_large_files(
                     .unwrap_or(0)
                     > 0
                     && media_hits
-                        .get(&SettingsSection::MediaAndLargeFiles)
+                        .get(&SettingsSection::ImagesAndSvg)
                         .copied()
                         .unwrap_or(0)
                         > 0,
-                "searching '媒体' must match both Markdown and MediaAndLargeFiles sections"
+                "searching '媒体' must match both Markdown and ImagesAndSvg sections"
             );
         })
         .expect("search verification should succeed");

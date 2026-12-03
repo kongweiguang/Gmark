@@ -61,7 +61,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         item_id: "appearance.themes",
         label_key: "group_theme_gallery",
         desc_key: "group_theme_actions",
-        keywords: "theme palette swatch color nord solarized paper xcode fleet obsidian claude import export reload 主题 色板 导入 导出 重新加载",
+        keywords: "theme palette swatch color gmark nord solarized paper xcode fleet obsidian claude import export reload 主题 色板 导入 导出 重新加载",
     },
     SearchIndexSpec {
         section: SettingsSection::Appearance,
@@ -214,27 +214,42 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         desc_key: "desc_structured_preview_note",
         keywords: "json csv preview readonly format save 预览 只读 格式化",
     },
-    // 7. Media & Large Files (SVG / Text)
+    // 7. Images & SVG
     SearchIndexSpec {
-        section: SettingsSection::MediaAndLargeFiles,
-        item_id: "media_large.svg_mode",
+        section: SettingsSection::ImagesAndSvg,
+        item_id: "images_svg.svg_mode",
         label_key: "label_default_mode_svg",
         desc_key: "desc_default_mode_svg",
-        keywords: "svg vector graphics default mode preview source split 矢量图 媒体 默认打开模式",
+        keywords: "svg vector graphics image media default mode preview source split 矢量图 图片 媒体 默认打开模式",
     },
     SearchIndexSpec {
-        section: SettingsSection::MediaAndLargeFiles,
-        item_id: "media_large.fixed_formats",
+        section: SettingsSection::ImagesAndSvg,
+        item_id: "images_svg.raster_images",
         label_key: "label_fixed_mode_image",
-        desc_key: "desc_fixed_mode_plain_text",
-        keywords: "image png jpg webp gif plain text txt log preview source 图片 纯文本 文本 媒体 固定",
+        desc_key: "desc_fixed_mode_image",
+        keywords: "image raster png jpg jpeg webp gif bmp ico preview canvas readonly media 图片 位图 预览 画布 媒体",
     },
+    // 8. Large Files & Plain Text
     SearchIndexSpec {
-        section: SettingsSection::MediaAndLargeFiles,
-        item_id: "media_large.threshold",
+        section: SettingsSection::LargeFilesAndText,
+        item_id: "large_files.threshold",
         label_key: "label_max_resident_mib",
         desc_key: "desc_max_resident_mib",
         keywords: "large file paged safe source mib threshold memory tiered loading 大文件 分级加载 分页 阈值 内存",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::LargeFilesAndText,
+        item_id: "large_files.strategy",
+        label_key: "label_large_file_strategy",
+        desc_key: "desc_large_file_strategy",
+        keywords: "large file tiered paged safe source fallback 大文件 分级 分页 安全源码 策略",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::LargeFilesAndText,
+        item_id: "large_files.plain_text",
+        label_key: "label_fixed_mode_plain_text",
+        desc_key: "desc_fixed_mode_plain_text",
+        keywords: "plain text txt log code source editor fixed 纯文本 文本 代码 源码 固定",
     },
     // 10. About & Updates
     SearchIndexSpec {
