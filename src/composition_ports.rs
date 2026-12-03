@@ -335,7 +335,7 @@ pub(super) fn build_shell_action_callback(
         | ShellChromeAction::SplitDown
         | ShellChromeAction::BalancePanes => {}
         ShellChromeAction::Custom(custom) => {
-            super::lifecycle_wiring::dispatch_custom_shell_action(
+            super::shell_actions::dispatch_custom_shell_action(
                 custom.as_ref(),
                 &weak_wb,
                 window,

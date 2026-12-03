@@ -153,7 +153,7 @@ mod windows;
 use cli_support::applescript_string_literal;
 #[cfg(target_os = "macos")]
 use cli_support::is_cli_symlink_current_app;
-pub(crate) use command_support::prompt_open_folder_in_window;
+pub(crate) use command_support::{prompt_open_folder_in_window, show_about_dialog_on_workbench};
 use command_support::{
     action_to_document_command, open_crash_reports, open_recent_file,
     request_update_check_on_active_workbench, show_about_dialog_on_active_workbench,

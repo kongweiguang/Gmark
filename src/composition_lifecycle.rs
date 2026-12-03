@@ -23,13 +23,11 @@ use gmark_workbench::{
     DetachGuard, ExternalDropHandler, NoticeLevel, PreparedSave, SaveMode, Workbench,
     WorkbenchEvent,
 };
-use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Entity, WeakEntity, Window, WindowBounds,
-};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, WeakEntity, Window, WindowBounds};
 
 use crate::i18n::I18nManager;
 use crate::preferences::EditorSettings;
-use crate::theme::{ThemeAppearance, ThemeManager};
+use crate::theme::ThemeManager;
 use crate::updater::UpdateCoordinator;
 
 use super::accessibility_wiring;
@@ -116,9 +114,20 @@ pub(super) fn build_external_drop_handler(
                                 opened_paths.push(path);
                             }
                             Err(error) => {
-                                eprintln!("failed to open dropped file '{}': {error:#}", path.display());
-                                let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
-                                this.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                                eprintln!(
+                                    "failed to open dropped file '{}': {error:#}",
+                                    path.display()
+                                );
+                                let title = cx
+                                    .global::<I18nManager>()
+                                    .strings()
+                                    .open_failed_title
+                                    .clone();
+                                this.show_notice(
+                                    NoticeLevel::Error,
+                                    format!("{title}: {error}"),
+                                    cx,
+                                );
                             }
                         }
                     }
@@ -150,16 +159,21 @@ pub(super) fn install_auto_save_observer(
     window
         .observe(workbench, cx, move |wb, window, cx| {
             let preference = EditorSettings::auto_save(cx);
-            let has_eligible = wb.read(cx).pane_tree().all_tabs().into_iter().any(|(_, tab)| {
-                tab.item.is_dirty(cx)
-                    && AutoSaveEligibility::can_schedule(AutoSaveScheduleInput {
-                        preference,
-                        has_file_path: tab.item.file_path(cx).is_some(),
-                        recovered_session: is_recovered_session(&tab.item, cx),
-                        external_file_conflict: tab.item.has_external_conflict(cx),
-                        has_source_commit_error: false,
-                    })
-            });
+            let has_eligible = wb
+                .read(cx)
+                .pane_tree()
+                .all_tabs()
+                .into_iter()
+                .any(|(_, tab)| {
+                    tab.item.is_dirty(cx)
+                        && AutoSaveEligibility::can_schedule(AutoSaveScheduleInput {
+                            preference,
+                            has_file_path: tab.item.file_path(cx).is_some(),
+                            recovered_session: is_recovered_session(&tab.item, cx),
+                            external_file_conflict: tab.item.has_external_conflict(cx),
+                            has_source_commit_error: false,
+                        })
+                });
             if !has_eligible {
                 return;
             }
@@ -230,11 +244,16 @@ fn run_auto_save_pass(workbench: &WeakEntity<Workbench>, window: &mut Window, cx
                         .shell
                         .save_as_failed_template
                         .replace("{error}", &error.to_string());
-                    wb.update(cx, |this, cx| this.show_notice(NoticeLevel::Warning, msg, cx));
+                    wb.update(cx, |this, cx| {
+                        this.show_notice(NoticeLevel::Warning, msg, cx)
+                    });
                 }
             }
             Ok(_) => {}
-            Err(error) => eprintln!("auto-save prepare_save failed for '{}': {error:#}", path.display()),
+            Err(error) => eprintln!(
+                "auto-save prepare_save failed for '{}': {error:#}",
+                path.display()
+            ),
         }
     }
 }
@@ -271,7 +290,9 @@ pub(super) fn install_session_persistence(
             let task_gen = Rc::clone(&gen_ref);
             window
                 .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(SESSION_PERSIST_DEBOUNCE).await;
+                    cx.background_executor()
+                        .timer(SESSION_PERSIST_DEBOUNCE)
+                        .await;
                     let session = cx
                         .update(|window, cx| {
                             if *task_gen.borrow() != next_gen {
@@ -302,10 +323,16 @@ pub(super) fn install_session_persistence(
     };
 
     let sched_wb = Rc::clone(&schedule);
-    window.observe(workbench, cx, move |_wb, window, cx| sched_wb(window, cx)).detach();
+    window
+        .observe(workbench, cx, move |_wb, window, cx| sched_wb(window, cx))
+        .detach();
 
     let sched_sidebar = schedule;
-    window.observe(workspace_sidebar, cx, move |_sidebar, window, cx| sched_sidebar(window, cx)).detach();
+    window
+        .observe(workspace_sidebar, cx, move |_sidebar, window, cx| {
+            sched_sidebar(window, cx)
+        })
+        .detach();
 }
 
 /// 在窗口关闭完成前同步落盘最终会话快照；空窗口则主动清除旧会话记录。
@@ -404,91 +431,7 @@ fn capture_window_geometry(window: &Window, cx: &App) -> WorkspaceSessionWindow 
         width: f32::from(bounds.size.width),
         height: f32::from(bounds.size.height),
         state,
-        display_uuid: window
-            .display(cx)
-            .and_then(|display| display.uuid().ok()),
-    }
-}
-
-/// 派发自绘菜单栏与命令面板发出的 `shell:*` 扩展壳层指令。
-pub(super) fn dispatch_custom_shell_action(
-    command: &str,
-    weak_wb: &WeakEntity<Workbench>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    use crate::ui::actions::{
-        CloseTab, CloseWindow, Copy, Cut, NewTab, NewWindow, OpenCrashReports, OpenFile,
-        OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource, Paste, QuitApplication, SelectAll,
-        ShowAbout,
-    };
-    if let Some(path) = command.strip_prefix("shell:open_recent:") {
-        crate::app_menu::dispatch_menu_action(&OpenRecentFile { path: path.to_owned() }, cx);
-        return;
-    }
-    match command {
-        "shell:new_file" | "shell:new_tab" => crate::app_menu::dispatch_menu_action(&NewTab, cx),
-        "shell:new_window" => crate::app_menu::dispatch_menu_action(&NewWindow, cx),
-        "shell:open_file" => crate::app_menu::dispatch_menu_action(&OpenFile, cx),
-        "shell:open_safe_source" => crate::app_menu::dispatch_menu_action(&OpenSafeSource, cx),
-        "shell:open_folder" => crate::app_menu::prompt_open_folder_in_window(window.window_handle().window_id(), cx),
-        "shell:close_tab" => crate::app_menu::dispatch_menu_action(&CloseTab, cx),
-        "shell:close_window" => crate::app_menu::dispatch_menu_action(&CloseWindow, cx),
-        "shell:reopen_closed_tab" => {
-            let _ = weak_wb.update(cx, |wb, cx| crate::app_menu::reopen_closed_tab_on_workbench(wb, window, cx));
-        }
-        "shell:quit" => crate::app_menu::dispatch_menu_action(&QuitApplication, cx),
-        "shell:cut" => dispatch_focused_edit(weak_wb, Box::new(Cut), window, cx),
-        "shell:copy" => dispatch_focused_edit(weak_wb, Box::new(Copy), window, cx),
-        "shell:paste" => dispatch_focused_edit(weak_wb, Box::new(Paste), window, cx),
-        "shell:select_all" => dispatch_focused_edit(weak_wb, Box::new(SelectAll), window, cx),
-        "shell:command_palette" => {
-            let _ = super::DesktopComposition::open_command_palette_for_window(window.window_handle().window_id(), window, cx);
-        }
-        "shell:close_pane" => {
-            let _ = weak_wb.update(cx, |wb, cx| {
-                let pane_id = wb.focused_pane_id();
-                let _ = wb.request_close_pane(pane_id, window, cx);
-            });
-        }
-        "shell:theme_system" => apply_theme_appearance(ThemeAppearance::System, window, cx),
-        "shell:theme_light" => apply_theme_appearance(ThemeAppearance::Light, window, cx),
-        "shell:theme_dark" => apply_theme_appearance(ThemeAppearance::Dark, window, cx),
-        "shell:open_crash_reports" => crate::app_menu::dispatch_menu_action(&OpenCrashReports, cx),
-        "shell:open_privacy_policy" => crate::app_menu::dispatch_menu_action(&OpenPrivacyPolicy, cx),
-        "shell:about" => crate::app_menu::dispatch_menu_action(&ShowAbout, cx),
-        _ => {}
-    }
-}
-
-fn dispatch_focused_edit(weak_wb: &WeakEntity<Workbench>, action: Box<dyn gpui::Action>, window: &mut Window, cx: &mut App) {
-    if window.focused(cx).is_none()
-        && let Some(handle) = weak_wb.upgrade().and_then(|wb| wb.read(cx).focused_item().map(|item| item.focus_handle(cx)))
-    {
-        window.focus(&handle, cx);
-    }
-    window.dispatch_action(action, cx);
-}
-
-/// 菜单切浅色/深色时同步更新运行态 `ThemeManager` 并持久化至 `AppPreferences`，避免与设置页失步。
-fn apply_theme_appearance(appearance: ThemeAppearance, window: &Window, cx: &mut App) {
-    let (changed, palette) = cx.update_global::<ThemeManager, _>(|manager, _| {
-        let palette = manager.selected_palette();
-        let changed = manager.set_theme_preference(appearance, palette, window.appearance());
-        (changed, palette)
-    });
-    if let Ok(mut prefs) = crate::preferences::read_app_preferences() {
-        prefs.theme_appearance = appearance;
-        prefs.theme_palette = palette;
-        prefs.custom_theme_id = None;
-        if let Err(error) = crate::preferences::save_app_preferences(&prefs) {
-            eprintln!("failed to persist menu theme appearance: {error:#}");
-        }
-    }
-    if changed {
-        crate::theme::sync_current_gpui_kit_theme(cx);
-        crate::app_menu::install_menus(cx);
-        cx.refresh_windows();
+        display_uuid: window.display(cx).and_then(|display| display.uuid().ok()),
     }
 }
 

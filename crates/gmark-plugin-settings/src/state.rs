@@ -167,6 +167,11 @@ impl SettingsView {
 
         let last_theme_catalog_signature = capture_theme_catalog_signature(cx);
         subscriptions.push(cx.observe_global::<ThemeManager>(|this: &mut Self, cx| {
+            if let Some(manager) = cx.try_global::<ThemeManager>() {
+                this.preferences.theme_appearance = manager.selected_appearance();
+                this.preferences.theme_palette = manager.selected_palette();
+                this.preferences.custom_theme_id = manager.custom_theme_id().map(str::to_owned);
+            }
             let next_signature = capture_theme_catalog_signature(cx);
             if next_signature != this.last_theme_catalog_signature {
                 this.last_theme_catalog_signature = next_signature;

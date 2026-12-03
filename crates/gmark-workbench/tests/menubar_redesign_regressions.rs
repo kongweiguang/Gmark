@@ -160,30 +160,19 @@ fn self_drawn_menu_restores_focus_before_dispatching_cut_copy_paste_select_all(
     vcx.simulate_resize(size(px(1200.0), px(720.0)));
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    for item_id in [
-        "menu.edit.cut",
-        "menu.edit.copy",
-        "menu.edit.paste",
-        "menu.edit.select_all",
-    ] {
+    for item_id in ["menu.edit.cut", "menu.edit.copy", "menu.edit.paste", "menu.edit.select_all"] {
         vcx.update(|window, cx| {
             let editor_focus = editor_view.read(cx).focus_handle(cx);
             window.focus(&editor_focus, cx);
             assert!(editor_focus.is_focused(window));
-
             // 模拟点击一级「编辑」触发按钮：MenuBarView 抢走焦点，随后点击子项应先恢复焦点再派发。
             menu_bar.update(cx, |bar, cx| {
                 bar.toggle_menu_with_focus(1, window, cx);
                 assert!(bar.focus_handle(cx).is_focused(window));
-                let idx = bar
-                    .find_item_index(1, item_id)
-                    .unwrap_or_else(|| panic!("missing {item_id}"));
+                let idx = bar.find_item_index(1, item_id).unwrap_or_else(|| panic!("missing {item_id}"));
                 assert!(bar.activate_item(1, idx, window, cx));
             });
-            assert!(
-                editor_focus.is_focused(window),
-                "focus must return to editor after activating {item_id}"
-            );
+            assert!(editor_focus.is_focused(window), "focus must return to editor after activating {item_id}");
         });
     }
 
@@ -196,13 +185,10 @@ fn self_drawn_menu_restores_focus_before_dispatching_cut_copy_paste_select_all(
 fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_source_in_palette() {
     let zh = I18nStrings::zh_cn();
     fn action_ids(items: &[MenuBarItem]) -> Vec<&str> {
-        items
-            .iter()
-            .filter_map(|item| match item {
-                MenuBarItem::Action { id, .. } => Some(id.as_ref()),
-                _ => None,
-            })
-            .collect()
+        items.iter().filter_map(|item| match item {
+            MenuBarItem::Action { id, .. } => Some(id.as_ref()),
+            _ => None,
+        }).collect()
     }
 
     // 1. 无焦点文档、Settings 与 OpenFailure 均隐藏第 4 菜单（绝不伪造「文本」菜单）。
@@ -216,43 +202,23 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
     let md_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::MARKDOWN), None);
     assert_eq!(md_menus.len(), 5);
     assert_eq!(md_menus[3].id.as_ref(), "menu.format.markdown");
-    let export_sub = md_menus[3]
-        .items
-        .iter()
-        .find_map(|item| match item {
-            MenuBarItem::Submenu { id, items, .. } if id.as_ref() == "menu.format.export" => Some(items),
-            _ => None,
-        })
-        .expect("markdown export submenu");
-    assert_eq!(
-        action_ids(export_sub),
-        vec!["menu.format.export.html", "menu.format.export.pdf", "menu.format.export.image"]
-    );
+    let export_sub = md_menus[3].items.iter().find_map(|item| match item {
+        MenuBarItem::Submenu { id, items, .. } if id.as_ref() == "menu.format.export" => Some(items),
+        _ => None,
+    }).expect("markdown export submenu");
+    assert_eq!(action_ids(export_sub), vec!["menu.format.export.html", "menu.format.export.pdf", "menu.format.export.image"]);
     assert!(!action_ids(&md_menus[3].items).contains(&"menu.format.outline"));
 
     // 3. SVG 与图片菜单提供完整 4 项缩放命令，且 SVG 去除重复保存/切换模式。
     let svg_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::SVG), None);
     assert_eq!(
         action_ids(&svg_menus[3].items),
-        vec![
-            "menu.format.svg_zoom_in",
-            "menu.format.svg_zoom_out",
-            "menu.format.svg_zoom_reset",
-            "menu.format.svg_fit",
-            "menu.format.export_selection",
-            "menu.format.document_info",
-        ]
+        vec!["menu.format.svg_zoom_in", "menu.format.svg_zoom_out", "menu.format.svg_zoom_reset", "menu.format.svg_fit", "menu.format.export_selection", "menu.format.document_info"]
     );
     let img_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::IMAGE), None);
     assert_eq!(
         action_ids(&img_menus[3].items),
-        vec![
-            "menu.format.image_zoom_in",
-            "menu.format.image_zoom_out",
-            "menu.format.image_zoom_reset",
-            "menu.format.image_fit",
-            "menu.format.document_info",
-        ]
+        vec!["menu.format.image_zoom_in", "menu.format.image_zoom_out", "menu.format.image_zoom_reset", "menu.format.image_fit", "menu.format.document_info"]
     );
 
     // 4. 帮助菜单移除了 404 的隐私说明外链；命令面板保留「以安全源码模式打开…」。
@@ -316,20 +282,13 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
         assert_eq!(bar.is_item_enabled(3, "menu.format.export_selection", cx), Some(true));
 
         let pref_shortcut = bar.menus()[0].items.iter().find_map(|item| match item {
-            MenuBarItem::Action { id, shortcut, .. } if id.as_ref() == "menu.file.preferences" => {
-                shortcut.as_ref().map(|s| s.to_string())
-            }
+            MenuBarItem::Action { id, shortcut, .. } if id.as_ref() == "menu.file.preferences" => shortcut.as_ref().map(|s| s.to_string()),
             _ => None,
         });
-        assert_eq!(
-            pref_shortcut,
-            Some(format_shortcut_for_display("ctrl-alt-p"))
-        );
+        assert_eq!(pref_shortcut, Some(format_shortcut_for_display("ctrl-alt-p")));
 
         let doc_sidebar_checked = bar.menus()[2].items.iter().find_map(|item| match item {
-            MenuBarItem::Action { id, checked, .. } if id.as_ref() == "menu.view.outline" => {
-                Some(*checked)
-            }
+            MenuBarItem::Action { id, checked, .. } if id.as_ref() == "menu.view.outline" => Some(*checked),
             _ => None,
         });
         assert_eq!(doc_sidebar_checked, Some(true));
@@ -337,9 +296,7 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
 
     // 拆分出第二个窗格后，close_pane 与 balance 自动变为启用。
     vcx.update(|window, cx| {
-        wb.update(cx, |wb, cx| {
-            let _ = wb.split_focused(PaneSplitDirection::Right, false, None, window, cx);
-        });
+        wb.update(cx, |wb, cx| { let _ = wb.split_focused(PaneSplitDirection::Right, false, None, window, cx); });
         window.draw(cx).clear(cx);
     });
     menu_bar.read_with(vcx, |bar, cx| {
@@ -349,31 +306,18 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
 
     // 检验外观子菜单实时勾选态（System / Light / Dark 互斥唯一勾选）。
     let state = MenuBarRuntimeState {
-        has_closed_tabs: true,
-        pane_count: 2,
-        workspace_sidebar_open: true,
-        document_sidebar_open: false,
-        theme_appearance: ThemeAppearance::Dark,
-        shortcut_overrides: BTreeMap::new(),
+        has_closed_tabs: true, pane_count: 2, workspace_sidebar_open: true, document_sidebar_open: false,
+        theme_appearance: ThemeAppearance::Dark, shortcut_overrides: BTreeMap::new(),
     };
     let menus = default_top_level_menus_with_state(&I18nStrings::zh_cn(), &[], None, None, &state);
-    let appearance_items = menus[2]
-        .items
-        .iter()
-        .find_map(|item| match item {
-            MenuBarItem::Submenu { id, items, .. } if id.as_ref() == "menu.view.appearance" => {
-                Some(items)
-            }
-            _ => None,
-        })
-        .expect("appearance submenu");
-    let checked_themes: Vec<&str> = appearance_items
-        .iter()
-        .filter_map(|item| match item {
-            MenuBarItem::Action { id, checked: true, .. } => Some(id.as_ref()),
-            _ => None,
-        })
-        .collect();
+    let appearance_items = menus[2].items.iter().find_map(|item| match item {
+        MenuBarItem::Submenu { id, items, .. } if id.as_ref() == "menu.view.appearance" => Some(items),
+        _ => None,
+    }).expect("appearance submenu");
+    let checked_themes: Vec<&str> = appearance_items.iter().filter_map(|item| match item {
+        MenuBarItem::Action { id, checked: true, .. } => Some(id.as_ref()),
+        _ => None,
+    }).collect();
     assert_eq!(checked_themes, vec!["menu.view.theme_dark"]);
     let _ = ShortcutCommand::OpenPreferences;
 }
@@ -474,9 +418,7 @@ fn menu_bar_focus_restore_handles_multi_switch_cancel_shrink_and_stale_handle(cx
         menu_bar.update(cx, |bar, cx| bar.close_menu_with_focus_restore(window, cx));
         let view_b = cx.new(|cx| ClipboardCaptureView { focus_handle: cx.focus_handle(), received: recv_b });
         let item_b = ClipboardCaptureHandle { item_id: PaneItemId::new(), view: view_b.clone() };
-        wb.update(cx, |wb, cx| {
-            wb.open_item_in_focused_pane(AnyPaneItem::new(item_b), cx).expect("open B");
-        });
+        wb.update(cx, |wb, cx| { wb.open_item_in_focused_pane(AnyPaneItem::new(item_b), cx).expect("open B"); });
         let focus_b = view_b.read(cx).focus_handle(cx);
         window.focus(&focus_b, cx);
         window.draw(cx).clear(cx);
@@ -490,4 +432,50 @@ fn menu_bar_focus_restore_handles_multi_switch_cancel_shrink_and_stale_handle(cx
     });
     let _ = view_b;
     assert_eq!(*received_b.lock().expect("lock"), vec!["copy"]);
+}
+
+#[gpui::test]
+fn clicking_hovered_submenu_parent_keeps_flyout_open(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        ThemeManager::init(cx);
+    });
+    let mut menu_bar_out = None;
+    let (_wb, vcx) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let weak_wb = cx.entity().downgrade();
+        let bar = cx.new(|cx| MenuBarView::new(weak_wb.clone(), cx));
+        menu_bar_out = Some(bar.clone());
+        wb.set_chrome_slot(Box::new(StandardChromeSlot::for_workbench(weak_wb).with_menu_bar(bar)), cx);
+        wb
+    });
+    let menu_bar = menu_bar_out.expect("menu bar");
+    vcx.simulate_resize(size(px(1200.0), px(720.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // 打开「视图」(索引 2) 并模拟悬停展开「外观 ▸」子菜单，再点击父行不得反手关闭子菜单。
+    let appearance_idx = vcx.update(|window, cx| {
+        let idx = menu_bar.update(cx, |bar, cx| {
+            bar.toggle_menu_with_focus(2, window, cx);
+            let idx = bar.find_item_index(2, "menu.view.appearance").expect("appearance submenu");
+            bar.open_submenu(idx, cx);
+            idx
+        });
+        window.draw(cx).clear(cx);
+        idx
+    });
+    let parent_sel: &'static str = Box::leak(format!("wb-menubar-submenu-2-{appearance_idx}").into_boxed_str());
+    let flyout_sel: &'static str = Box::leak(format!("wb-menubar-subpanel-2-{appearance_idx}").into_boxed_str());
+    let parent_bounds = vcx.debug_bounds(parent_sel).expect("submenu parent row bounds");
+    assert!(vcx.debug_bounds(flyout_sel).is_some(), "submenu flyout must be open before click");
+
+    vcx.simulate_click(parent_bounds.center(), gpui::Modifiers::none());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    menu_bar.read_with(vcx, |bar, _| {
+        assert_eq!(bar.open_menu_index(), Some(2));
+        assert_eq!(bar.open_submenu_index(), Some(appearance_idx));
+    });
+    assert!(vcx.debug_bounds(flyout_sel).is_some(), "clicking submenu parent row must keep flyout open");
 }

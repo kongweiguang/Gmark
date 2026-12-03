@@ -84,7 +84,11 @@ pub(crate) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
     .detach();
 }
 
-pub(super) fn show_about_dialog_on_active_workbench(cx: &mut App) {
+/// 在已持有的 `Workbench` 上直接打开「关于 GMark」信息弹窗，避免帧内重入 `window.update`。
+pub(crate) fn show_about_dialog_on_workbench(
+    wb: &mut Workbench,
+    cx: &mut Context<Workbench>,
+) {
     let strings = cx.global::<I18nManager>().strings().clone();
     let title = strings.help_about_title.clone();
     let body = format!(
@@ -93,15 +97,19 @@ pub(super) fn show_about_dialog_on_active_workbench(cx: &mut App) {
         strings.shell.about_tagline,
         strings.help_about_message,
     );
-    let _ = with_active_workbench(cx, move |wb, _window, cx| {
-        wb.open_modal(
-            gmark_workbench::ModalDialogState::Info(gmark_workbench::InfoModal {
-                title: title.into(),
-                body: body.into(),
-                warning: false,
-            }),
-            cx,
-        );
+    wb.open_modal(
+        gmark_workbench::ModalDialogState::Info(gmark_workbench::InfoModal {
+            title: title.into(),
+            body: body.into(),
+            warning: false,
+        }),
+        cx,
+    );
+}
+
+pub(super) fn show_about_dialog_on_active_workbench(cx: &mut App) {
+    let _ = with_active_workbench(cx, |wb, _window, cx| {
+        show_about_dialog_on_workbench(wb, cx);
     });
 }
 

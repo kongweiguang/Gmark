@@ -16,6 +16,8 @@ mod export_wiring;
 mod lifecycle_wiring;
 #[path = "composition_ports.rs"]
 mod ports;
+#[path = "composition_shell_actions.rs"]
+mod shell_actions;
 #[path = "composition_update.rs"]
 mod update_wiring;
 
@@ -190,18 +192,31 @@ impl DesktopComposition {
     }
 
     /// 构造完整的 `MediaHostHooks`（含系统动作、文档服务、事件通道、SVG 租约/切源码与失败重试）。
-    pub(crate) fn media_hooks_for(&self, workbench: WeakEntity<Workbench>, loading_policy: LoadingPolicy) -> MediaHostHooks {
-        let on_open_failure_retry = build_open_failure_retry_hook(workbench.clone(), Arc::clone(&self.open_router));
+    pub(crate) fn media_hooks_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> MediaHostHooks {
+        let on_open_failure_retry =
+            build_open_failure_retry_hook(workbench.clone(), Arc::clone(&self.open_router));
         let on_acquire_svg_lease = build_svg_lease_acquire_hook(Arc::clone(&self.open_router));
         let switch_wb = workbench.clone();
-        let on_svg_switch_to_source = Arc::new(move |req: gmark_plugin_media::SvgSourceSwitchRequest, window: &mut Window, cx: &mut App| {
-            let Some(path) = req.path else { return };
-            let _ = switch_wb.update(cx, |wb, cx| {
-                let mut open = gmark_workbench::DocumentOpenRequest::for_path(gmark_document_core::FormatId::PLAIN_TEXT, path, gmark_application::OpenEntryPoint::WorkspaceTree);
-                open.initial_view = Some(gmark_document_core::DocumentViewId::source());
-                let _ = wb.open_document(open, None, window, cx);
-            });
-        });
+        let on_svg_switch_to_source = Arc::new(
+            move |req: gmark_plugin_media::SvgSourceSwitchRequest,
+                  window: &mut Window,
+                  cx: &mut App| {
+                let Some(path) = req.path else { return };
+                let _ = switch_wb.update(cx, |wb, cx| {
+                    let mut open = gmark_workbench::DocumentOpenRequest::for_path(
+                        gmark_document_core::FormatId::PLAIN_TEXT,
+                        path,
+                        gmark_application::OpenEntryPoint::WorkspaceTree,
+                    );
+                    open.initial_view = Some(gmark_document_core::DocumentViewId::source());
+                    let _ = wb.open_document(open, None, window, cx);
+                });
+            },
+        );
         MediaHostHooks {
             system_actions: Arc::new(StdSystemActionPort),
             document_service: Some(self.document_service.inner().clone()),
@@ -214,17 +229,27 @@ impl DesktopComposition {
         }
     }
 
-    pub(crate) fn markdown_open_options_for(&self, workbench: WeakEntity<Workbench>, loading_policy: LoadingPolicy) -> MarkdownOpenOptions {
+    pub(crate) fn markdown_open_options_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> MarkdownOpenOptions {
         MarkdownOpenOptions {
             service: Some(self.document_service.inner().clone()),
             loading_policy,
             recovery_dir: self.recovery_dir.clone(),
             event_sink: Some(self.event_sink_for(workbench)),
-            workspace_markdown_provider: Some(build_workspace_markdown_provider(Arc::clone(&self.latest_workspace_markdown))),
+            workspace_markdown_provider: Some(build_workspace_markdown_provider(Arc::clone(
+                &self.latest_workspace_markdown,
+            ))),
         }
     }
 
-    pub(crate) fn source_open_options_for(&self, workbench: WeakEntity<Workbench>, loading_policy: LoadingPolicy) -> SourceOpenOptions {
+    pub(crate) fn source_open_options_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> SourceOpenOptions {
         SourceOpenOptions {
             service: Some(self.document_service.inner().clone()),
             loading_policy,
@@ -313,7 +338,8 @@ impl DesktopComposition {
         let handle = cx
             .open_window(options, move |window, cx| {
                 let window_md_snapshot: WorkspaceMarkdownSnapshot = Arc::new(Mutex::new(None));
-                let md_provider = build_workspace_markdown_provider(Arc::clone(&window_md_snapshot));
+                let md_provider =
+                    build_workspace_markdown_provider(Arc::clone(&window_md_snapshot));
                 let workbench = cx.new(|cx| {
                     let weak_wb = cx.entity().downgrade();
                     let effective_policy = if loading_policy.force_safe_source {
@@ -456,7 +482,12 @@ impl DesktopComposition {
     pub(crate) fn sync_show_hidden_files_to_all_windows(show_hidden: bool, cx: &mut App) {
         let sidebars: Vec<_> = cx
             .try_global::<WindowSlotsRegistry>()
-            .map(|r| r.windows.values().map(|s| s.workspace_sidebar.clone()).collect())
+            .map(|r| {
+                r.windows
+                    .values()
+                    .map(|s| s.workspace_sidebar.clone())
+                    .collect()
+            })
             .unwrap_or_default();
         for sidebar in sidebars {
             let _ = sidebar.update(cx, |v, cx| v.set_show_hidden_files(show_hidden, cx));
@@ -469,8 +500,12 @@ impl DesktopComposition {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let Some(slots) = Self::window_slots(window_id, cx) else { return false };
-        window.defer(cx, move |w, cx| { let _ = slots.command_palette.update(cx, |p, cx| p.open(w, cx)); });
+        let Some(slots) = Self::window_slots(window_id, cx) else {
+            return false;
+        };
+        window.defer(cx, move |w, cx| {
+            let _ = slots.command_palette.update(cx, |p, cx| p.open(w, cx));
+        });
         true
     }
 
@@ -480,11 +515,15 @@ impl DesktopComposition {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let Some(slots) = Self::window_slots(window_id, cx) else { return false };
+        let Some(slots) = Self::window_slots(window_id, cx) else {
+            return false;
+        };
         let formats = Self::ensure(cx).formats().clone();
         window.defer(cx, move |w, cx| {
             let items = collect_quick_open_candidates(&slots.workspace_sidebar, &formats, cx);
-            let _ = slots.quick_open.update(cx, |v, cx| v.open_with_candidates(items, w, cx));
+            let _ = slots
+                .quick_open
+                .update(cx, |v, cx| v.open_with_candidates(items, w, cx));
         });
         true
     }

@@ -341,7 +341,7 @@ fn render_top_menu_row(
                     }
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_submenu(item_index, cx);
+                    this.open_submenu(item_index, cx);
                     cx.stop_propagation();
                 }))
                 .into_any_element()

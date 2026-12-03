@@ -13,7 +13,7 @@ use gmark_ui::{
     theme::{ThemeManager, ThemePackAppearance, init_gpui_kit},
     visual_preferences::VisualPreferencesManager,
 };
-use gpui::{TestAppContext, VisualTestContext, WindowAppearance, px, size};
+use gpui::{BorrowAppContext as _, TestAppContext, VisualTestContext, WindowAppearance, px, size};
 
 fn init_globals(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -151,4 +151,64 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
             assert_eq!(cx.global::<ThemeManager>().current_theme_id(), "xcode-dark");
         })
         .expect("update settings view");
+}
+
+#[gpui::test]
+async fn external_theme_manager_switch_syncs_settings_view_and_prevents_rollback(
+    cx: &mut TestAppContext,
+) {
+    init_globals(cx);
+    cx.update(|cx| {
+        cx.update_global::<ThemeManager, _>(|manager, _| {
+            manager
+                .set_theme_by_id("solarized", ThemeAppearance::Light)
+                .expect("init solarized light");
+        });
+    });
+
+    let initial = AppPreferences {
+        theme_appearance: ThemeAppearance::Light,
+        theme_palette: ThemePalette::Paper,
+        custom_theme_id: Some("solarized".to_owned()),
+        ..AppPreferences::default()
+    };
+    let hooks = SettingsHostHooks {
+        persist_preferences: Arc::new(|_| Ok(())),
+        ..SettingsHostHooks::default()
+    };
+    let handle = cx.add_window(|window, cx| {
+        let mut view = SettingsView::new(initial, hooks, window, cx);
+        view.select_section(SettingsSection::Appearance, cx);
+        view
+    });
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.simulate_resize(size(px(1100.0), px(760.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // 模拟顶栏菜单「视图 → 外观 ▸ 深色」直接更新全局 ThemeManager（同时保留 Solarized 族）。
+    vcx.update(|_w, cx| {
+        cx.update_global::<ThemeManager, _>(|manager, _| {
+            manager
+                .set_theme_by_id("solarized", ThemeAppearance::Dark)
+                .expect("switch solarized dark");
+        });
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // 已打开的设置页必须即时同步 theme_appearance 与 custom_theme_id，且修改其他设置不会回滚全窗主题。
+    handle
+        .update(cx, |view, _w, cx| {
+            assert_eq!(view.preferences().theme_appearance, ThemeAppearance::Dark);
+            assert_eq!(
+                view.preferences().custom_theme_id.as_deref(),
+                Some("solarized")
+            );
+
+            view.mutate_preferences(|prefs| prefs.editor_font_size = 18, cx);
+            let manager = cx.global::<ThemeManager>();
+            assert_eq!(manager.selected_appearance(), ThemeAppearance::Dark);
+            assert_eq!(manager.current_theme_id(), "solarized-dark");
+            assert_eq!(manager.custom_theme_id(), Some("solarized"));
+        })
+        .expect("verify synced settings view");
 }
