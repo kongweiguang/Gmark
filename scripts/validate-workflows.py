@@ -225,6 +225,15 @@ def validate_release_contract(
         job_scripts = joined_run_scripts(job.get("steps") if isinstance(job, dict) else None)
         if "vpk --version 1.2.0" not in job_scripts:
             fail(path, f"{platform} packaging must pin Velopack CLI 1.2.0 to the Rust runtime version")
+        expected_pdfium = (
+            "scripts/fetch-pdfium.ps1" if platform == "windows" else "scripts/fetch-pdfium.sh"
+        )
+        if expected_pdfium not in job_scripts:
+            fail(path, f"{platform} packaging must fetch PDFium runtime via {expected_pdfium}")
+
+    quality_scripts = joined_run_scripts(quality.get("steps") if isinstance(quality, dict) else None)
+    if "scripts/fetch-pdfium.ps1" not in quality_scripts:
+        fail(path, "full quality gate must fetch PDFium runtime before workspace tests")
 
     if isinstance(steps, list):
         manifest_index = steps.index(manifest_step) if manifest_step in steps else -1
@@ -233,30 +242,50 @@ def validate_release_contract(
         if not (0 <= manifest_index < tag_index < publish_index):
             fail(path, "immutable tag creation must follow manifest verification and precede publishing")
 
+    # 各平台构建 job 在 validate 通过后与质量门禁并行跑在独立 runner 上，由 release 统一汇聚门禁与产物。
     for platform in ("windows", "linux", "macos"):
         job = jobs.get(platform)
+        job_needs = job.get("needs") if isinstance(job, dict) else None
+        normalized_needs = (
+            [job_needs]
+            if isinstance(job_needs, str)
+            else list(job_needs)
+            if isinstance(job_needs, list)
+            else []
+        )
+        if normalized_needs != ["validate"]:
+            fail(
+                path,
+                f"{platform} build job must depend only on validate so all platforms run in parallel with quality gates",
+            )
         condition = job.get("if") if isinstance(job, dict) else None
         required = (
             "!cancelled()",
             "needs.validate.result == 'success'",
-            "needs.quality.result == 'skipped'",
-            "needs.updater-quality.result == 'skipped'",
         )
         if not isinstance(condition, str) or any(part not in condition for part in required):
-            fail(path, f"{platform} artifacts must allow skipped gates and stop on cancellation")
+            fail(path, f"{platform} artifacts must stop on cancellation and require validate success")
 
     needs = release.get("needs")
     if not isinstance(needs, list) or set(needs) != {
         "validate",
+        "quality",
+        "updater-quality",
         "windows",
         "linux",
         "macos",
     }:
-        fail(path, "release job must depend on validation and every platform artifact")
+        fail(
+            path,
+            "release job must depend on validation, quality gates, and every platform artifact",
+        )
     condition = release.get("if")
     required_conditions = (
         "!cancelled()",
         "needs.validate.result == 'success'",
+        "needs.quality.result == 'skipped'",
+        "needs.updater-quality.result == 'skipped'",
+        "needs.quality.result == 'success' || needs.updater-quality.result == 'success'",
         "needs.windows.result == 'success'",
         "needs.linux.result == 'success'",
         "needs.macos.result == 'success'",
@@ -264,7 +293,10 @@ def validate_release_contract(
     if not isinstance(condition, str) or any(
         required not in condition for required in required_conditions
     ):
-        fail(path, "release job must allow skipped gates and reject cancelled publication")
+        fail(
+            path,
+            "release job must enforce quality gates (allowing the unselected path to be skipped), require all platform artifacts, and reject cancelled publication",
+        )
 
 
 def validate_quality_contract(path: Path, jobs: dict[str, object]) -> None:

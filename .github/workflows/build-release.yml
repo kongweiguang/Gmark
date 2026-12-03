@@ -86,6 +86,9 @@ jobs:
       - run: cargo check -p gmark --locked
       - run: cargo check -p gmark --locked --all-features
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Fetch PDFium runtime for PDF plugin tests
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/fetch-pdfium.ps1 -Target x86_64-pc-windows-msvc
       - run: cargo test --workspace --all-features --locked -j 1
       - run: cargo test -p gmark-fuzz-support --test corpus_replay --locked -j 1
       - name: Validate workflows
@@ -127,14 +130,8 @@ jobs:
 
   windows:
     name: Windows x64 Setup EXE
-    needs: [validate, quality, updater-quality]
-    if: >-
-      ${{
-        !cancelled() &&
-        needs.validate.result == 'success' &&
-        (needs.quality.result == 'success' || needs.quality.result == 'skipped') &&
-        (needs.updater-quality.result == 'success' || needs.updater-quality.result == 'skipped')
-      }}
+    needs: [validate]
+    if: ${{ !cancelled() && needs.validate.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -151,6 +148,9 @@ jobs:
           if ($key.Length -ne 32) { throw 'Ed25519 public key must be 32 bytes' }
           "GMARK_UPDATE_PUBLIC_KEY_BASE64=$env:UPDATE_PUBLIC_KEY_BASE64" >> $env:GITHUB_ENV
       - run: cargo build --release --locked
+      - name: Fetch PDFium runtime
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/fetch-pdfium.ps1 -Target x86_64-pc-windows-msvc
       - name: Install pinned Velopack CLI
         shell: pwsh
         run: |
@@ -198,14 +198,8 @@ jobs:
 
   linux:
     name: Linux x64 AppImage and DEB
-    needs: [validate, quality, updater-quality]
-    if: >-
-      ${{
-        !cancelled() &&
-        needs.validate.result == 'success' &&
-        (needs.quality.result == 'success' || needs.quality.result == 'skipped') &&
-        (needs.updater-quality.result == 'success' || needs.updater-quality.result == 'skipped')
-      }}
+    needs: [validate]
+    if: ${{ !cancelled() && needs.validate.result == 'success' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -227,6 +221,8 @@ jobs:
           test "$(printf '%s' "$UPDATE_PUBLIC_KEY_BASE64" | base64 --decode | wc -c)" -eq 32
           echo "GMARK_UPDATE_PUBLIC_KEY_BASE64=$UPDATE_PUBLIC_KEY_BASE64" >> "$GITHUB_ENV"
       - run: cargo build --release --locked
+      - name: Fetch PDFium runtime
+        run: bash scripts/fetch-pdfium.sh --target x86_64-unknown-linux-gnu
       - name: Install pinned Velopack CLI
         run: dotnet tool install --tool-path "$RUNNER_TEMP/velopack" vpk --version 1.2.0
       - name: Build installable packages
@@ -246,14 +242,8 @@ jobs:
 
   macos:
     name: macOS ${{ matrix.arch }} DMG
-    needs: [validate, quality, updater-quality]
-    if: >-
-      ${{
-        !cancelled() &&
-        needs.validate.result == 'success' &&
-        (needs.quality.result == 'success' || needs.quality.result == 'skipped') &&
-        (needs.updater-quality.result == 'success' || needs.updater-quality.result == 'skipped')
-      }}
+    needs: [validate]
+    if: ${{ !cancelled() && needs.validate.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -278,6 +268,8 @@ jobs:
           test "$(printf '%s' "$UPDATE_PUBLIC_KEY_BASE64" | base64 --decode | wc -c)" -eq 32
           echo "GMARK_UPDATE_PUBLIC_KEY_BASE64=$UPDATE_PUBLIC_KEY_BASE64" >> "$GITHUB_ENV"
       - run: cargo build --release --locked
+      - name: Fetch PDFium runtime
+        run: bash scripts/fetch-pdfium.sh --target "${{ matrix.arch }}-apple-darwin"
       - name: Install pinned .NET runtime for Velopack
         uses: actions/setup-dotnet@v5
         with:
@@ -301,11 +293,14 @@ jobs:
 
   release:
     name: Publish installers and signed updater manifest
-    needs: [validate, windows, linux, macos]
+    needs: [validate, quality, updater-quality, windows, linux, macos]
     if: >-
       ${{
         !cancelled() &&
         needs.validate.result == 'success' &&
+        (needs.quality.result == 'success' || needs.quality.result == 'skipped') &&
+        (needs.updater-quality.result == 'success' || needs.updater-quality.result == 'skipped') &&
+        (needs.quality.result == 'success' || needs.updater-quality.result == 'success') &&
         needs.windows.result == 'success' &&
         needs.linux.result == 'success' &&
         needs.macos.result == 'success'

@@ -33,6 +33,9 @@ jobs:
       - run: cargo check -p gmark --locked
       - run: cargo check -p gmark --locked --all-features
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Fetch PDFium runtime for PDF plugin tests
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/fetch-pdfium.ps1 -Target x86_64-pc-windows-msvc
       - run: cargo test --workspace --all-features --locked -j 1
       - run: cargo test -p gmark-fuzz-support --test corpus_replay --locked -j 1
       - name: Validate workflow YAML
