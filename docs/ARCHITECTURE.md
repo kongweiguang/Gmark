@@ -13,14 +13,16 @@ that cross a boundary must update code, tests, and this contract together.
 
 - **Toolchain & Cargo resolver**: Rust `1.98` (`edition = "2024"`, `resolver = "3"`).
 - **Rendering engine (`gpui-pre 0.3.14`)**: Workspace aliases `gpui = { package = "gpui-pre", version = "=0.3.14" }` and `gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", ... }`, while `gmark-paged-document` aligns on `gpui-pre-sum-tree = "=0.3.14"` (zero dual-version engine crates).
-- **Minimal upstream vendor patches (`UPSTREAM_PATCHES.md`)**: Root `[patch.crates-io]` patches only `vendor/gpui-pre` and `vendor/gpui-pre-windows` for three audited GMark requirements documented in `UPSTREAM_PATCHES.md`:
+- **Minimal upstream vendor patches (`UPSTREAM_PATCHES.md`)**: Root `[patch.crates-io]` patches `vendor/gpui-pre`, `vendor/gpui-pre-windows`, and `vendor/gpui-pre-wgpu` for audited GMark requirements documented in `UPSTREAM_PATCHES.md`:
   1. Windows IME composition terminal protocol (`CompositionEnd::{Committed, Cancelled}` + `finish_ime_composition`);
   2. Zero-relayout syntax recoloring (`WrappedLine::with_decoration_runs`) and fractional long-line glyph precision;
-  3. Minimal Linux font environment fallback (`Liberation Sans` + `all_font_names()` scan).
-- **Trimmed `gpui-kit 0.11.0` integration (`gmark-ui` and `gmark-plugin-settings`)**:
+  3. Minimal Linux font environment fallback (`Liberation Sans` + `all_font_names()` scan) preserving requested text style;
+  4. Linux synthetic italic for upright-only fonts, including per-glyph font fallback and isolated raster cache identities.
+- **Trimmed `gpui-kit 0.11.0` integration (`gmark-ui`, `gmark-plugin-settings` and Linux workbench)**:
   - Root `[workspace.dependencies]` pins `gpui_kit = { package = "gpui-kit", version = "=0.11.0", default-features = false, features = ["component", "x11"] }` — strictly disabling `assets`, `tree-sitter`, and `syntect` to prevent asset/grammar duplication or binary bloat, and resolving against the single patched `gpui-pre 0.3.14`.
   - **Unidirectional theme bridge (`crates/gmark-ui/src/theme/kit.rs`)**: `init_gpui_kit` and `sync_gpui_kit_theme` project GMark's 5 built-in palettes (10 light/dark themes) and `WorkbenchThemeTokens::material` (`high_contrast`, `reduced_transparency`, `reduced_motion`) one-way into `gpui_kit::component::Theme` on startup and whenever appearance/theme/accessibility preferences change.
   - **Strict control boundary**: `gmark-ui::controls` adopts `gpui-kit` primitives through thin adapters (`Button`, `Switch`, `Tooltip`, `PopupMenuSeparator`) while keeping GMark's custom Windows Terminal `controls/tabs.rs`, Windows IME `text/input*.rs`, zero-relayout `text/source_line*.rs`, and single-authority `Workbench::OverlayStack` (never mounting `gpui_base::Root`).
+  - **Linux client window decoration**: the workbench uses `window_border` for the shadow and client inset, and captures resize gestures at visible edges while leaving normal controls and prompts to their existing event routes.
 
 ## Landed five-layer pluginized architecture
 

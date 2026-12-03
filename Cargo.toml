@@ -39,7 +39,7 @@ members = [
     "crates/gmark-workbench",
     "xtask",
 ]
-exclude = ["fuzz", "vendor/gpui-pre", "vendor/gpui-pre-windows"]
+exclude = ["fuzz", "vendor/gpui-pre", "vendor/gpui-pre-windows", "vendor/gpui-pre-wgpu"]
 resolver = "3"
 
 [workspace.package]
@@ -392,9 +392,10 @@ bench = false
 embed-resource = "3"
 
 [patch.crates-io]
-# Vendored for GMark's minimal Windows IME lifecycle, WrappedLine recoloring, and Linux font fallback patches (see UPSTREAM_PATCHES.md).
+# Vendored for GMark's Windows IME lifecycle, WrappedLine recoloring, and Linux font fallback/italic patches (see UPSTREAM_PATCHES.md).
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 
 [profile.bench]
 # Keep DWARF for samply / perf / cargo flamegraph; doesn't disable opts.

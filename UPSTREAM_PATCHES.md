@@ -15,8 +15,17 @@
      - Derives `Clone` on `WrappedLine` and adds `WrappedLine::with_decoration_runs` so syntax highlighting updates decoration runs without invalidating shaped layout or wrap boundaries.
      - Projects glyph and background x-coordinates directly from each visual line origin (`visual_line_origin_x + (glyph.position.x - visual_line_start_x)`) so horizontally scrolled long lines do not drift from shaped caret positions.
   3. **Minimal Linux font environment fallback** (`src/text_system.rs`):
-     - Adds `Liberation Sans` to `TextSystem::fallback_font_stack` and falls back to scanning `platform_text_system.all_font_names()` in `resolve_font_uncached` before panicking on minimal Linux desktops.
+     - Adds `Liberation Sans` to `TextSystem::fallback_font_stack` and falls back to scanning `platform_text_system.all_font_names()` in `resolve_font_uncached` before panicking on minimal Linux desktops. Both paths retain the requested weight, style, features and user fallback list when changing family.
 - Regression command: `cargo test --locked -p gpui-pre --test line_precision`.
+- Font fallback regression: `cargo test --locked -p gpui-pre --test font_fallback`.
+
+## `gpui-pre-wgpu` 0.3.14
+
+- Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui_wgpu> (recorded in `vendor/gpui-pre-wgpu/Cargo.toml` `[package.metadata.gpui-pre]`).
+- Crate: `gpui-pre-wgpu` 0.3.14, Apache-2.0; the upstream license is retained in `vendor/gpui-pre-wgpu/LICENSE-APACHE`.
+- The local text system preserves requested italic when the chosen face is upright: synthetic font IDs isolate glyph caches, cosmic-text's per-glyph fallback flags decide which faces need synthesis, and Swash applies cosmic-text's 14-degree slant to both raster bounds and rendering. Real italic and emoji glyphs remain unslanted by this patch. The physical face remains the source of reported font properties.
+- The upstream crate's external font test assets are supplied as standalone fixtures. `IBMPlexSans-Regular.ttf` and its license come from [the same Zed revision](https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/assets/fonts/ibm-plex-sans); its SHA-256 is `975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5`. `FiraMono-Medium.ttf`, `InterVariable-Italic.ttf` and `NotoSansHebrew.ttf` and their accompanying licenses come from `cosmic-text` 0.19.0; `KaTeX_Main-Regular.ttf`, `OFL.txt` and `FONT_NOTICE.txt` come from the project's existing `ratex-katex-fonts` 0.1.13 dependency. All five fonts are distributed under their included SIL Open Font License terms.
+- On Linux, run the vendored package's standalone tests with its `Cargo.toml` and an explicit `[patch.crates-io]` pointing `gpui-pre` to `vendor/gpui-pre`; the excluded package's dev-dependencies are resolved in the standalone test lock, not the root lock. The targeted integration test is `synthetic_italic`; the upstream library tests need `--features font-kit,test-support --lib`.
 
 ## `gpui-pre-windows` 0.3.14
 
