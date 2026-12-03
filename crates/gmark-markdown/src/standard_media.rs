@@ -145,7 +145,9 @@ pub fn parse_standard_media_link(
         let kind = match explicit_kind {
             Some(ResourceKind::Video) => StandardMediaKind::Video,
             Some(ResourceKind::File) => StandardMediaKind::File,
-            None => infer_media_kind(&raw.destination, &location).unwrap_or(StandardMediaKind::File),
+            None => {
+                infer_media_kind(&raw.destination, &location).unwrap_or(StandardMediaKind::File)
+            }
         };
         let label = resolve_label(raw.label, &raw.destination, &location);
         return Some(StandardMediaLink {

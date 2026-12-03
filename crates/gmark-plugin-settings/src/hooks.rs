@@ -39,7 +39,8 @@ pub type SettingsViewHostCallback =
     Arc<dyn Fn(WeakEntity<SettingsView>, &mut Window, &mut App) + Send + Sync>;
 
 /// 触发可返回错误的宿主动作（如打开系统目录）的回调。
-pub type FallibleWindowHostCallback = Arc<dyn Fn(&mut Window, &mut App) -> Result<()> + Send + Sync>;
+pub type FallibleWindowHostCallback =
+    Arc<dyn Fn(&mut Window, &mut App) -> Result<()> + Send + Sync>;
 
 /// 触发重新加载主题/样式包的回调。
 pub type ReloadPacksCallback = Arc<dyn Fn(&mut App) -> Result<bool> + Send + Sync>;
@@ -153,11 +154,12 @@ pub fn theme_manager_needs_update(
     platform_appearance: WindowAppearance,
 ) -> bool {
     let target_font_size = f32::from(normalize_editor_font_size(preferences.editor_font_size));
-    let target_line_height =
-        f32::from(normalize_editor_line_height_percent(preferences.editor_line_height_percent))
-            / 100.0;
-    let target_content_width =
-        f32::from(normalize_editor_content_width(preferences.editor_content_width));
+    let target_line_height = f32::from(normalize_editor_line_height_percent(
+        preferences.editor_line_height_percent,
+    )) / 100.0;
+    let target_content_width = f32::from(normalize_editor_content_width(
+        preferences.editor_content_width,
+    ));
     let current = manager.current();
     if (current.typography.text_size - target_font_size).abs() > f32::EPSILON
         || (current.typography.text_line_height - target_line_height).abs() > 1e-4

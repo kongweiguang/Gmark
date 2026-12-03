@@ -19,9 +19,9 @@ use gpui::{
 
 use crate::window::{SOURCE_LIST_WINDOW_ROWS, rendered_line_ending, source_row_height_px};
 
+use super::SourceSurfaceView;
 use super::scroll_metrics::{SOURCE_GUTTER_LEFT_PAD, SOURCE_GUTTER_NUMBER_GAP};
 use super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT;
-use super::SourceSurfaceView;
 
 const SOURCE_FOLD_LANE_WIDTH: f32 = 18.0;
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
@@ -76,10 +76,18 @@ impl Render for SourceSurfaceView {
         let list_len = visible_total
             .saturating_sub(self.source_list_origin)
             .clamp(1, SOURCE_LIST_WINDOW_ROWS);
-        self.refresh_horizontal_content_width(window, theme.typography.text_size, colors.text_default);
+        self.refresh_horizontal_content_width(
+            window,
+            theme.typography.text_size,
+            colors.text_default,
+        );
         let number_text_size = theme.typography.text_size * 0.85;
-        let number_width =
-            self.measured_gutter_number_width(window, line_count, number_text_size, colors.text_default);
+        let number_width = self.measured_gutter_number_width(
+            window,
+            line_count,
+            number_text_size,
+            colors.text_default,
+        );
         let fold_lane_width = if self.folding_enabled && self.source_language.supports_folding() {
             SOURCE_FOLD_LANE_WIDTH
         } else {
@@ -119,25 +127,59 @@ impl Render for SourceSurfaceView {
             .text_color(colors.text_default);
 
         Self::attach_selection_action_handlers(root, cx)
-            .on_action(cx.listener(|this, _: &FindInDocument, window, cx| { this.open_find(window, cx); }))
-            .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| { this.open_replace(window, cx); }))
-            .on_action(cx.listener(|this, _: &FindNext, _window, cx| { this.find_next(cx); }))
-            .on_action(cx.listener(|this, _: &FindPrevious, _window, cx| { this.find_previous(cx); }))
-            .on_action(cx.listener(|this, _: &GoToLine, window, cx| this.open_go_to_line(window, cx)))
-            .on_action(cx.listener(|this, _: &SaveDocument, window, cx| this.handle_save_command(window, cx)))
-            .on_action(cx.listener(|this, _: &Undo, _window, cx| { let _ = this.perform_undo(cx); }))
-            .on_action(cx.listener(|this, _: &Redo, _window, cx| { let _ = this.perform_redo(cx); }))
+            .on_action(cx.listener(|this, _: &FindInDocument, window, cx| {
+                this.open_find(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| {
+                this.open_replace(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindNext, _window, cx| {
+                this.find_next(cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindPrevious, _window, cx| {
+                this.find_previous(cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &GoToLine, window, cx| this.open_go_to_line(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &SaveDocument, window, cx| {
+                this.handle_save_command(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Undo, _window, cx| {
+                let _ = this.perform_undo(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Redo, _window, cx| {
+                let _ = this.perform_redo(cx);
+            }))
             .on_action(cx.listener(|this, _: &SelectAll, _window, cx| this.select_all_document(cx)))
             .on_action(cx.listener(|this, _: &Copy, _window, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &Cut, _window, cx| this.cut_selection(cx)))
             .on_action(cx.listener(|this, _: &Paste, _window, cx| this.paste_from_clipboard(cx)))
-            .on_action(cx.listener(|this, _: &FormatDocument, _window, cx| this.start_formatting(false, cx)))
-            .on_action(cx.listener(|this, _: &FormatSelection, _window, cx| this.start_formatting(true, cx)))
-            .on_action(cx.listener(|this, _: &CancelFormatting, _window, cx| this.cancel_formatting(cx)))
-            .on_action(cx.listener(|this, _: &CollapseFold, _window, cx| this.set_fold_at_line(this.active_line, true, cx)))
-            .on_action(cx.listener(|this, _: &ExpandFold, _window, cx| this.set_fold_at_line(this.active_line, false, cx)))
-            .on_action(cx.listener(|this, _: &CollapseAllFolds, _window, cx| this.collapse_all_folds(cx)))
-            .on_action(cx.listener(|this, _: &ExpandAllFolds, _window, cx| this.expand_all_folds(cx)))
+            .on_action(
+                cx.listener(|this, _: &FormatDocument, _window, cx| {
+                    this.start_formatting(false, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &FormatSelection, _window, cx| {
+                    this.start_formatting(true, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &CancelFormatting, _window, cx| this.cancel_formatting(cx)),
+            )
+            .on_action(cx.listener(|this, _: &CollapseFold, _window, cx| {
+                this.set_fold_at_line(this.active_line, true, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExpandFold, _window, cx| {
+                this.set_fold_at_line(this.active_line, false, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &CollapseAllFolds, _window, cx| this.collapse_all_folds(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ExpandAllFolds, _window, cx| this.expand_all_folds(cx)),
+            )
             .on_action(cx.listener(|this, _: &DismissTransientUi, window, cx| {
                 if this.go_to_visible {
                     this.close_go_to_line(window, cx);
@@ -359,7 +401,9 @@ impl SourceSurfaceView {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                        this.handle_row_trailing_mouse_down(line, event, window, cx);
+                                        this.handle_row_trailing_mouse_down(
+                                            line, event, window, cx,
+                                        );
                                     }),
                                 )
                                 .on_mouse_down(

@@ -85,8 +85,14 @@ impl HeadingStylePatch {
     }
 
     fn apply_to(&self, target: &mut HeadingStyleToken) {
-        copy_some_fields!(self, target, [size, line_height, margin_top, margin_bottom, bottom_border]);
-        if let Some(ref v) = self.weight { target.weight = v.clone(); }
+        copy_some_fields!(
+            self,
+            target,
+            [size, line_height, margin_top, margin_bottom, bottom_border]
+        );
+        if let Some(ref v) = self.weight {
+            target.weight = v.clone();
+        }
     }
 
     fn validate(&self, prefix: &str) -> Result<(), PackError> {
@@ -189,14 +195,30 @@ impl MarkdownTypographyPatch {
                 script_offset,
             ]
         );
-        if let Some(ref p) = self.h1 { p.apply_to(&mut target.h1); }
-        if let Some(ref p) = self.h2 { p.apply_to(&mut target.h2); }
-        if let Some(ref p) = self.h3 { p.apply_to(&mut target.h3); }
-        if let Some(ref p) = self.h4 { p.apply_to(&mut target.h4); }
-        if let Some(ref p) = self.h5 { p.apply_to(&mut target.h5); }
-        if let Some(ref p) = self.h6 { p.apply_to(&mut target.h6); }
-        if let Some(ref v) = self.table_header_weight { target.table_header_weight = v.clone(); }
-        if let Some(ref v) = self.callout_title_weight { target.callout_title_weight = v.clone(); }
+        if let Some(ref p) = self.h1 {
+            p.apply_to(&mut target.h1);
+        }
+        if let Some(ref p) = self.h2 {
+            p.apply_to(&mut target.h2);
+        }
+        if let Some(ref p) = self.h3 {
+            p.apply_to(&mut target.h3);
+        }
+        if let Some(ref p) = self.h4 {
+            p.apply_to(&mut target.h4);
+        }
+        if let Some(ref p) = self.h5 {
+            p.apply_to(&mut target.h5);
+        }
+        if let Some(ref p) = self.h6 {
+            p.apply_to(&mut target.h6);
+        }
+        if let Some(ref v) = self.table_header_weight {
+            target.table_header_weight = v.clone();
+        }
+        if let Some(ref v) = self.callout_title_weight {
+            target.callout_title_weight = v.clone();
+        }
     }
 
     /// 校验排版补丁中的所有浮点字号、行高与标题间距均为有限合法值。
@@ -425,22 +447,42 @@ impl MarkdownBlockPatch {
             self,
             "blocks.",
             [
-                code_block_line_height, table_cell_min_height, math_font_scale,
-                image_root_max_height, image_cell_max_height,
+                code_block_line_height,
+                table_cell_min_height,
+                math_font_scale,
+                image_root_max_height,
+                image_cell_max_height,
             ]
         );
         validate_non_negative_fields!(
             self,
             "blocks.",
             [
-                quote_border_width, quote_padding_left, quote_padding_y,
-                callout_padding_x, callout_padding_y, callout_body_gap, callout_radius,
-                callout_border_width, callout_header_gap, callout_header_margin_bottom,
-                code_block_padding_x, code_block_padding_y, code_block_radius,
-                inline_code_pad_x, inline_code_pad_y, inline_code_radius,
-                table_cell_padding_x, table_cell_padding_y, table_radius, table_border_width,
-                math_inline_pad_x, math_block_padding_y, math_block_radius,
-                image_radius, image_caption_gap,
+                quote_border_width,
+                quote_padding_left,
+                quote_padding_y,
+                callout_padding_x,
+                callout_padding_y,
+                callout_body_gap,
+                callout_radius,
+                callout_border_width,
+                callout_header_gap,
+                callout_header_margin_bottom,
+                code_block_padding_x,
+                code_block_padding_y,
+                code_block_radius,
+                inline_code_pad_x,
+                inline_code_pad_y,
+                inline_code_radius,
+                table_cell_padding_x,
+                table_cell_padding_y,
+                table_radius,
+                table_border_width,
+                math_inline_pad_x,
+                math_block_padding_y,
+                math_block_radius,
+                image_radius,
+                image_caption_gap,
             ]
         );
         Ok(())

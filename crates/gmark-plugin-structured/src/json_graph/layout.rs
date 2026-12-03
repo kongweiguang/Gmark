@@ -272,8 +272,13 @@ pub fn graph_layout_with_metrics(
     let mut row_by_edge = HashMap::new();
 
     for (node_index, node_children) in children.iter_mut().enumerate() {
-        let plan =
-            card_row_plan_with_metrics(graph, node_index, &outgoing[node_index], row_limits, metrics);
+        let plan = card_row_plan_with_metrics(
+            graph,
+            node_index,
+            &outgoing[node_index],
+            row_limits,
+            metrics,
+        );
         for (row_index, row) in plan.rows.iter().copied().enumerate() {
             let CardRowKind::ChildEdge(edge_index) = row else {
                 continue;

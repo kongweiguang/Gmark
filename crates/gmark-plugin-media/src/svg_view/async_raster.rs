@@ -13,9 +13,7 @@ use gmark_document_runtime::DocumentEvent;
 use gpui::{Context, Task};
 
 use super::{SvgPreviewView, SvgSourceBacking};
-use crate::svg_raster::{
-    SvgPreviewAsset, SvgRasterCacheKey, rasterize_svg_preview_at_scale,
-};
+use crate::svg_raster::{SvgPreviewAsset, SvgRasterCacheKey, rasterize_svg_preview_at_scale};
 
 /// Debounce delay (ms) coalescing rapid Split-mode typing and zoom-tier transitions.
 pub(crate) const SVG_EDIT_DEBOUNCE_MS: u64 = 120;
@@ -197,7 +195,8 @@ impl SvgPreviewView {
         }
         self.pending_render_key = None;
         self.raster_task = None;
-        self.cache.insert_rasterized(key.clone(), tier, outcome.clone());
+        self.cache
+            .insert_rasterized(key.clone(), tier, outcome.clone());
         self.apply_raster_outcome(key, tier, outcome);
         cx.notify();
     }
@@ -244,7 +243,9 @@ impl SvgPreviewView {
                     .timer(Duration::from_millis(CONTROLLER_POLL_INTERVAL_MS))
                     .await;
                 let stop = this
-                    .update(cx, |view, cx| view.poll_shared_controller_events(document_id, cx))
+                    .update(cx, |view, cx| {
+                        view.poll_shared_controller_events(document_id, cx)
+                    })
                     .unwrap_or(true);
                 if stop {
                     break;

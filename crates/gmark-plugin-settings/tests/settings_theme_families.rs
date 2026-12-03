@@ -70,11 +70,20 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
         vcx.debug_bounds("settings-theme-badge-default").is_some(),
         "GMark card must render restrained Default badge"
     );
-    assert!(vcx.debug_bounds("settings-theme-card-gmark-light").is_none());
+    assert!(
+        vcx.debug_bounds("settings-theme-card-gmark-light")
+            .is_none()
+    );
     assert!(vcx.debug_bounds("settings-theme-card-gmark-dark").is_none());
-    assert!(vcx.debug_bounds("settings-theme-card-paper-light").is_none());
+    assert!(
+        vcx.debug_bounds("settings-theme-card-paper-light")
+            .is_none()
+    );
     assert!(vcx.debug_bounds("settings-theme-card-paper-dark").is_none());
-    assert!(vcx.debug_bounds("settings-theme-card-solarized-dark").is_none());
+    assert!(
+        vcx.debug_bounds("settings-theme-card-solarized-dark")
+            .is_none()
+    );
 
     let gmark_bounds = vcx
         .debug_bounds("settings-theme-card-gmark")

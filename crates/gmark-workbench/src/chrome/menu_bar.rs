@@ -15,9 +15,7 @@ use std::sync::Arc;
 
 use gmark_document_core::DocumentCapabilities;
 use gmark_ui::{
-    actions::DismissTransientUi,
-    theme::ThemeManager,
-    visual_preferences::VisualPreferencesManager,
+    actions::DismissTransientUi, theme::ThemeManager, visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
 
@@ -259,7 +257,8 @@ impl MenuBarView {
 
     /// 展开或切换当前一级菜单内的指定子菜单项。
     pub fn toggle_submenu(&mut self, item_index: usize, cx: &mut Context<Self>) {
-        self.open_submenu_index = (self.open_submenu_index != Some(item_index)).then_some(item_index);
+        self.open_submenu_index =
+            (self.open_submenu_index != Some(item_index)).then_some(item_index);
         cx.notify();
     }
 
@@ -273,12 +272,17 @@ impl MenuBarView {
 
     /// 悬停至普通菜单项时收起已展开的子菜单。
     pub fn close_submenu(&mut self, cx: &mut Context<Self>) {
-        if self.open_submenu_index.take().is_some() { cx.notify(); }
+        if self.open_submenu_index.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// 悬停切换已展开的一级菜单（仅当已有菜单展开时生效）。
     pub fn hover_switch_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.open_menu_index.is_some() && self.open_menu_index != Some(index) && index < self.menus.len() {
+        if self.open_menu_index.is_some()
+            && self.open_menu_index != Some(index)
+            && index < self.menus.len()
+        {
             self.open_menu_index = Some(index);
             self.open_submenu_index = None;
             cx.notify();
@@ -287,16 +291,22 @@ impl MenuBarView {
 
     /// 关闭当前展开的下拉菜单与子菜单（无窗口上下文版本）。
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
-        let closed = self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
+        let closed =
+            self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
         self.restore_focus = None;
-        if closed { cx.notify(); }
+        if closed {
+            cx.notify();
+        }
     }
 
     /// 关闭当前展开的下拉菜单与子菜单，并立即将焦点还原到原目标视图。
     pub fn close_menu_with_focus_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let closed = self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
+        let closed =
+            self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
         self.restore_focus_to_target(window, cx);
-        if closed { cx.notify(); }
+        if closed {
+            cx.notify();
+        }
     }
 
     /// 按条目 ID 查找所在一级菜单内的下标（供测试与无障碍定位）。
@@ -316,9 +326,22 @@ impl MenuBarView {
     }
 
     /// 激活指定菜单项：若当前焦点能力不满足则忽略，否则关闭菜单、恢复焦点并经 `Workbench` 派发动作。
-    pub fn activate_item(&mut self, menu_index: usize, item_index: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(MenuBarItem::Action { requirement, action, .. }) =
-            self.menus.get(menu_index).and_then(|menu| menu.items.get(item_index)).cloned()
+    pub fn activate_item(
+        &mut self,
+        menu_index: usize,
+        item_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(MenuBarItem::Action {
+            requirement,
+            action,
+            ..
+        }) = self
+            .menus
+            .get(menu_index)
+            .and_then(|menu| menu.items.get(item_index))
+            .cloned()
         else {
             return false;
         };
@@ -442,7 +465,10 @@ impl Render for MenuBarView {
                 custom_menu.as_ref(),
                 &state,
             );
-            if self.open_menu_index.is_some_and(|idx| idx >= self.menus.len()) {
+            if self
+                .open_menu_index
+                .is_some_and(|idx| idx >= self.menus.len())
+            {
                 self.open_menu_index = None;
                 self.open_submenu_index = None;
                 self.restore_focus = None;

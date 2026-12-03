@@ -325,7 +325,8 @@ fn prepares_and_renders_standard_markdown_media_links_alongside_legacy_samples()
     fs::write(root.join("clip.mp4"), b"video").unwrap();
     fs::write(root.join("doc.pdf"), b"pdf").unwrap();
 
-    let markdown = "[Clip](./clip.mp4)\n\n[Doc](./doc.pdf)\n\n[Legacy](./doc.pdf \"gmark:resource\")";
+    let markdown =
+        "[Clip](./clip.mp4)\n\n[Doc](./doc.pdf)\n\n[Legacy](./doc.pdf \"gmark:resource\")";
     let cancelled = AtomicBool::new(false);
     let output = root.join("standard.html");
 
@@ -334,7 +335,11 @@ fn prepares_and_renders_standard_markdown_media_links_alongside_legacy_samples()
     assert!(root.join("standard.assets/doc.pdf").is_file());
     assert!(!prepared.markdown.contains("gmark:resource"));
     assert!(prepared.markdown.contains("gmark-resource-kind\">VIDEO"));
-    assert!(prepared.markdown.contains("[Doc](./standard.assets/doc.pdf)"));
+    assert!(
+        prepared
+            .markdown
+            .contains("[Doc](./standard.assets/doc.pdf)")
+    );
     assert!(prepared.markdown.contains("gmark-resource-kind\">FILE"));
     prepared.cleanup_created();
 
@@ -361,7 +366,9 @@ fn prepares_and_renders_standard_markdown_media_links_alongside_legacy_samples()
         Some(&root),
         &inline_options,
     );
-    assert!(html.contains("<video controls preload=\"metadata\" src=\"./standard.assets/clip.mp4\"></video>"));
+    assert!(html.contains(
+        "<video controls preload=\"metadata\" src=\"./standard.assets/clip.mp4\"></video>"
+    ));
     assert!(html.contains("gmark-resource-kind\">FILE"));
     prepared_inline.cleanup_created();
 

@@ -154,7 +154,12 @@ impl MarkdownView {
                 ..
             } => {
                 if !self.is_rendered_read_only() {
-                    self.insert_sibling_after_block(entity_id, trailing.clone(), *insert_before, cx);
+                    self.insert_sibling_after_block(
+                        entity_id,
+                        trailing.clone(),
+                        *insert_before,
+                        cx,
+                    );
                 }
             }
             BlockEvent::RequestEnterCalloutBody => {
@@ -201,13 +206,7 @@ impl MarkdownView {
                 command,
                 trigger_range,
             } => {
-                self.execute_slash_command(
-                    entity_id,
-                    &block,
-                    *command,
-                    trigger_range.clone(),
-                    cx,
-                );
+                self.execute_slash_command(entity_id, &block, *command, trigger_range.clone(), cx);
             }
             BlockEvent::RequestEditingCommand { command } => {
                 self.execute_editing_command(entity_id, &block, *command, cx);

@@ -75,12 +75,7 @@ impl StructuredSurfaceView {
                                 .rounded(px(4.0))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(wb.control_hover))
-                                .child(
-                                    svg()
-                                        .path(CLOSE_ICON)
-                                        .size(px(13.0))
-                                        .text_color(wb.icon),
-                                )
+                                .child(svg().path(CLOSE_ICON).size(px(13.0)).text_color(wb.icon))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_inspector_open(false, cx);
                                 })),
@@ -234,11 +229,7 @@ impl StructuredSurfaceView {
         container.child(actions).into_any_element()
     }
 
-    fn render_tabular_inspector(
-        &self,
-        colors: &ThemeColors,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_tabular_inspector(&self, colors: &ThemeColors, cx: &mut Context<Self>) -> AnyElement {
         let Some(tabular) = self.tabular_state() else {
             return empty_inspector_hint(colors, cx);
         };

@@ -348,7 +348,12 @@ impl SvgPreviewView {
     pub fn is_dirty(&self) -> bool {
         self.backing
             .shared_handle()
-            .and_then(|(handle, _)| handle.lock().ok().map(|controller| controller.session().dirty))
+            .and_then(|(handle, _)| {
+                handle
+                    .lock()
+                    .ok()
+                    .map(|controller| controller.session().dirty)
+            })
             .unwrap_or(false)
     }
 

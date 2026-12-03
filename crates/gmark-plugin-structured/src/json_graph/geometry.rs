@@ -254,8 +254,8 @@ pub fn card_row_plan_with_metrics(
         widest = widest.max(chars);
     }
 
-    let width =
-        (60.0 + widest.min(40) as f32 * metrics.char_width).clamp(metrics.min_width, metrics.max_width);
+    let width = (60.0 + widest.min(40) as f32 * metrics.char_width)
+        .clamp(metrics.min_width, metrics.max_width);
     let height = card_height_for_rows_with_metrics(rows.len(), metrics);
     CardGeometryPlan {
         rows,

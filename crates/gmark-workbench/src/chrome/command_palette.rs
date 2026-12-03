@@ -227,12 +227,14 @@ impl CommandPaletteView {
             self.catalog = crate::chrome::command_palette_defaults::default_command_palette_catalog_with_shortcuts(&strings, &overrides);
         }
         let prompt: SharedString = strings.command_palette_prompt.clone().into();
-        self.input.update(cx, |input, cx| input.set_placeholder(prompt, cx));
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(prompt, cx));
     }
 
     /// 编程式更新过滤词并立即重新过滤命令列表。
     pub fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| input.set_text_silent(query, cx));
+        self.input
+            .update(cx, |input, cx| input.set_text_silent(query, cx));
         self.apply_filter(query, cx);
     }
 

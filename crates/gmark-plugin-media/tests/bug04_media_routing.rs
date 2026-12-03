@@ -34,7 +34,11 @@ struct StubNonMediaFactory {
 
 impl StubNonMediaFactory {
     fn new(descriptor: DocumentPluginDescriptor) -> Self {
-        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id.clone()).collect();
+        let format_ids = descriptor
+            .formats
+            .iter()
+            .map(|fmt| fmt.id.clone())
+            .collect();
         Self {
             descriptor,
             format_ids,
@@ -392,12 +396,13 @@ async fn cross_lane_ico_routing_and_svg_preview_split_commands_and_status_hints(
         LoadingPolicy::default(),
     );
     assert!(matches!(ico_outcome, OpenRouteOutcome::Image(_)));
-    let ico_handle = visual.update(|_window, cx| {
-        match factory.open_from_route(ico_outcome, None, None, cx) {
-            MediaRouteOpenResult::Opened(handle) => handle,
-            MediaRouteOpenResult::Delegated(_) => panic!(".ico must open in ImagePreviewView"),
-        }
-    });
+    let ico_handle =
+        visual.update(
+            |_window, cx| match factory.open_from_route(ico_outcome, None, None, cx) {
+                MediaRouteOpenResult::Opened(handle) => handle,
+                MediaRouteOpenResult::Delegated(_) => panic!(".ico must open in ImagePreviewView"),
+            },
+        );
     assert!(ico_handle.image_view().is_some());
 
     let svg_outcome = router.prepare_open_for(
@@ -405,12 +410,15 @@ async fn cross_lane_ico_routing_and_svg_preview_split_commands_and_status_hints(
         &svg_path,
         LoadingPolicy::default(),
     );
-    let svg_handle = visual.update(|_window, cx| {
-        match factory.open_from_route(svg_outcome, None, None, cx) {
-            MediaRouteOpenResult::Opened(handle) => handle,
-            MediaRouteOpenResult::Delegated(_) => panic!("small .svg must open in SvgDocumentView"),
-        }
-    });
+    let svg_handle =
+        visual.update(
+            |_window, cx| match factory.open_from_route(svg_outcome, None, None, cx) {
+                MediaRouteOpenResult::Opened(handle) => handle,
+                MediaRouteOpenResult::Delegated(_) => {
+                    panic!("small .svg must open in SvgDocumentView")
+                }
+            },
+        );
     assert!(svg_handle.svg_document_view().is_some());
 
     let strings = gmark_ui::i18n::I18nStrings::zh_cn();

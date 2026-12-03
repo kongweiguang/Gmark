@@ -98,11 +98,13 @@ impl SourceSurfaceView {
             if self.document.recovery_state().has_active_journal() {
                 let is_clean_undo = matches!(action, RecoveryAction::Undo);
                 let result = if is_clean_undo {
-                    self.document.recovery_state().checkpoint_clean_undo_and_flush(
-                        snapshot.revision,
-                        snapshot,
-                        Some(RECOVERY_FLUSH_TIMEOUT),
-                    )
+                    self.document
+                        .recovery_state()
+                        .checkpoint_clean_undo_and_flush(
+                            snapshot.revision,
+                            snapshot,
+                            Some(RECOVERY_FLUSH_TIMEOUT),
+                        )
                 } else {
                     self.document.recovery_state().checkpoint_and_flush(
                         snapshot.revision,

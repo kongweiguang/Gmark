@@ -21,7 +21,7 @@ use gmark_plugin_media::{
     MediaHostHooks, MediaPaneItemHandle, MediaPluginFactory, MediaZoomAction, OpenFailureKind,
     OpenFailureView, SvgPreviewView, SvgViewMode, compute_fit_stage_layout, format_file_size,
     format_windows_explorer_select_arg, image_asset_ref_count, load_image_preview_asset,
-    media_plugin_descriptor, media_zoom_for_action, media_offset_after_anchored_zoom,
+    media_offset_after_anchored_zoom, media_plugin_descriptor, media_zoom_for_action,
     parse_restricted_svg, svg_raster_quality_tier,
 };
 use gmark_ui::i18n::I18nManager;
@@ -37,7 +37,8 @@ async fn svg_async_debounce_preserves_last_valid_preview_and_shows_banner_on_inv
     cx: &mut TestAppContext,
 ) {
     common::init_test_app(cx);
-    let valid_v1 = br##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">
+    let valid_v1 =
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">
         <rect width="120" height="80" fill="#2563eb"/>
     </svg>"##;
     let half_typed_invalid = br##"<svg xmlns="http://www.w3.org/2000/svg" width="120"><rect"##;
@@ -57,7 +58,10 @@ async fn svg_async_debounce_preserves_last_valid_preview_and_shows_banner_on_inv
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
 
-    assert_eq!(view.read_with(visual, |v, _| v.dimensions()), Some((120, 80)));
+    assert_eq!(
+        view.read_with(visual, |v, _| v.dimensions()),
+        Some((120, 80))
+    );
     assert!(visual.debug_bounds("svg-preview-content").is_some());
     assert!(visual.debug_bounds("svg-preview-error-banner").is_none());
 
@@ -97,7 +101,8 @@ async fn svg_async_debounce_preserves_last_valid_preview_and_shows_banner_on_inv
 
     // Switching to a new valid revision then undoing back to the cached revision 1 must
     // synchronously serve the cached bitmap and update layout within the very same render frame.
-    let valid_v3 = br##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80">
+    let valid_v3 =
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80">
         <rect width="240" height="80" fill="#16a34a"/>
     </svg>"##;
     view.update(visual, |v, cx| {
@@ -109,7 +114,10 @@ async fn svg_async_debounce_preserves_last_valid_preview_and_shows_banner_on_inv
         .advance_clock(Duration::from_millis(150));
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
-    assert_eq!(view.read_with(visual, |v, _| v.dimensions()), Some((240, 80)));
+    assert_eq!(
+        view.read_with(visual, |v, _| v.dimensions()),
+        Some((240, 80))
+    );
     let v3_bounds = visual
         .debug_bounds("svg-preview-content")
         .expect("v3 stage bounds");
@@ -152,8 +160,16 @@ async fn svg_async_debounce_preserves_last_valid_preview_and_shows_banner_on_inv
 
     assert!(broken_view.read_with(broken_visual, |v, _| v.last_error().is_some()));
     assert!(broken_visual.debug_bounds("svg-preview-error").is_some());
-    assert!(broken_visual.debug_bounds("svg-preview-zoom-toolbar").is_some());
-    assert!(broken_visual.debug_bounds("svg-preview-error-switch-source").is_some());
+    assert!(
+        broken_visual
+            .debug_bounds("svg-preview-zoom-toolbar")
+            .is_some()
+    );
+    assert!(
+        broken_visual
+            .debug_bounds("svg-preview-error-switch-source")
+            .is_some()
+    );
 }
 
 #[test]
@@ -188,8 +204,11 @@ fn demo_samples_all_decode_and_ico_and_exif_orientation_work() {
     let jpg_path = dir.path().join("exif_rot90.jpg");
     let mut raw_jpg = Vec::new();
     let img = ImageBuffer::from_pixel(20, 10, image::Rgb([20u8, 140, 220]));
-    img.write_to(&mut std::io::Cursor::new(&mut raw_jpg), image::ImageFormat::Jpeg)
-        .expect("encode jpeg");
+    img.write_to(
+        &mut std::io::Cursor::new(&mut raw_jpg),
+        image::ImageFormat::Jpeg,
+    )
+    .expect("encode jpeg");
     // Minimal EXIF APP1 segment (little-endian TIFF with 1 IFD entry: tag 0x0112 Orientation = 6).
     let exif_payload: [u8; 32] = [
         b'E', b'x', b'i', b'f', 0, 0, // Exif\0\0
@@ -297,9 +316,8 @@ async fn image_view_refcounts_cache_emits_status_rotates_and_cycles_backdrop(
 
     let item_id = PaneItemId::new();
     let p1 = png_path.clone();
-    let (view1, visual) = cx.add_window_view(move |_w, cx| {
-        ImagePreviewView::with_hooks(item_id, p1, None, hooks, cx)
-    });
+    let (view1, visual) = cx
+        .add_window_view(move |_w, cx| ImagePreviewView::with_hooks(item_id, p1, None, hooks, cx));
     let key1 = view1.read_with(visual, |v, _| v.asset_key().clone());
     assert_eq!(image_asset_ref_count(&key1), 1);
 
@@ -315,13 +333,14 @@ async fn image_view_refcounts_cache_emits_status_rotates_and_cycles_backdrop(
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
-    assert_eq!(view1.read_with(visual, |v, _| v.dimensions()), Some((40, 20)));
+    assert_eq!(
+        view1.read_with(visual, |v, _| v.dimensions()),
+        Some((40, 20))
+    );
     assert!(
-        events
-            .lock()
-            .expect("lock")
-            .iter()
-            .any(|ev| matches!(ev, PaneItemEvent::AccessibilityChanged { item_id: id } if *id == item_id)),
+        events.lock().expect("lock").iter().any(
+            |ev| matches!(ev, PaneItemEvent::AccessibilityChanged { item_id: id } if *id == item_id)
+        ),
         "ImagePreviewView must emit AccessibilityChanged after decode completes"
     );
 
@@ -339,18 +358,30 @@ async fn image_view_refcounts_cache_emits_status_rotates_and_cycles_backdrop(
 
     // Rotate 90° CW swaps 40x20 -> 20x40 and decrements original key refcount cleanly.
     view1.update(visual, |v, cx| v.rotate_clockwise(cx));
-    assert_eq!(view1.read_with(visual, |v, _| v.rotation()), ImageRotation::Deg90);
+    assert_eq!(
+        view1.read_with(visual, |v, _| v.rotation()),
+        ImageRotation::Deg90
+    );
     assert_eq!(image_asset_ref_count(&key1), 1);
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
-    assert_eq!(view1.read_with(visual, |v, _| v.dimensions()), Some((20, 40)));
+    assert_eq!(
+        view1.read_with(visual, |v, _| v.dimensions()),
+        Some((20, 40))
+    );
 
     // Backdrop mode cycles AutoChecker -> Light -> Dark -> AutoChecker.
     view1.update(visual, |v, cx| v.cycle_backdrop_mode(cx));
-    assert_eq!(view1.read_with(visual, |v, _| v.backdrop_mode()), MediaBackdropMode::Light);
+    assert_eq!(
+        view1.read_with(visual, |v, _| v.backdrop_mode()),
+        MediaBackdropMode::Light
+    );
     view1.update(visual, |v, cx| v.cycle_backdrop_mode(cx));
-    assert_eq!(view1.read_with(visual, |v, _| v.backdrop_mode()), MediaBackdropMode::Dark);
+    assert_eq!(
+        view1.read_with(visual, |v, _| v.backdrop_mode()),
+        MediaBackdropMode::Dark
+    );
     view1.update(visual, |v, cx| v.cycle_backdrop_mode(cx));
     assert_eq!(
         view1.read_with(visual, |v, _| v.backdrop_mode()),
@@ -450,5 +481,9 @@ async fn svg_document_rejects_live_hides_split_switch_and_keeps_encoding_parity(
     });
     failure_visual.simulate_resize(size(px(360.0), px(220.0)));
     failure_visual.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(failure_visual.debug_bounds("file-open-failure-retry").is_some());
+    assert!(
+        failure_visual
+            .debug_bounds("file-open-failure-retry")
+            .is_some()
+    );
 }

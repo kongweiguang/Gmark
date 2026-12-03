@@ -217,14 +217,12 @@ fn write_raw_snapshot(
             .read_range(0..3)
             .is_ok_and(|bytes| bytes == [0xef, 0xbb, 0xbf]);
     match encoding {
-        TextEncoding::Utf8 { bom: true } if !already_has_utf8_bom => {
-            output
-                .write_all(&[0xef, 0xbb, 0xbf])
-                .map_err(|source| PagedDocumentError::Io {
-                    path: std::env::temp_dir(),
-                    source,
-                })?
-        }
+        TextEncoding::Utf8 { bom: true } if !already_has_utf8_bom => output
+            .write_all(&[0xef, 0xbb, 0xbf])
+            .map_err(|source| PagedDocumentError::Io {
+                path: std::env::temp_dir(),
+                source,
+            })?,
         TextEncoding::Utf8 { .. } => {}
         _ => {
             return Err(PagedDocumentError::InvalidTransaction(

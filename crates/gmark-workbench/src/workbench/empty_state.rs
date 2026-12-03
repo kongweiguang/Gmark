@@ -109,21 +109,36 @@ impl EmptyWorkbenchView {
         let mut actions = vec![
             EmptyWorkbenchActionItem {
                 id: "wb-empty-new-markdown",
-                label: if zh { "新建 Markdown" } else { "New Markdown" }.into(),
+                label: if zh {
+                    "新建 Markdown"
+                } else {
+                    "New Markdown"
+                }
+                .into(),
                 shortcut: shortcut_badge(cx, ShortcutCommand::NewTab),
                 icon: ICON_NEW_MARKDOWN,
                 kind: EmptyWorkbenchActionKind::NewMarkdown,
             },
             EmptyWorkbenchActionItem {
                 id: "wb-empty-open-file",
-                label: if zh { "打开文件…" } else { "Open File…" }.into(),
+                label: if zh {
+                    "打开文件…"
+                } else {
+                    "Open File…"
+                }
+                .into(),
                 shortcut: shortcut_badge(cx, ShortcutCommand::OpenFile),
                 icon: ICON_OPEN_FILE,
                 kind: EmptyWorkbenchActionKind::OpenFile,
             },
             EmptyWorkbenchActionItem {
                 id: "wb-empty-open-folder",
-                label: if zh { "打开文件夹…" } else { "Open Folder…" }.into(),
+                label: if zh {
+                    "打开文件夹…"
+                } else {
+                    "Open Folder…"
+                }
+                .into(),
                 shortcut: shortcut_badge(cx, ShortcutCommand::OpenFolder),
                 icon: ICON_OPEN_FOLDER,
                 kind: EmptyWorkbenchActionKind::OpenFolder,
@@ -185,8 +200,14 @@ impl EmptyWorkbenchView {
             div()
                 .id(id)
                 .debug_selector(move || id.to_owned())
-                .w_full().h(px(34.0)).px(px(10.0)).rounded(px(6.0))
-                .flex().items_center().justify_between().gap(px(12.0))
+                .w_full()
+                .h(px(34.0))
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(control_hover))
                 .active(move |s| s.bg(control_pressed))
@@ -195,21 +216,43 @@ impl EmptyWorkbenchView {
                 })
                 .child(
                     div()
-                        .flex_1().min_w(px(0.0)).flex().items_center().gap(px(10.0)).overflow_hidden()
-                        .child(svg().path(item.icon).size(px(15.0)).flex_shrink_0().text_color(icon_color))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .overflow_hidden()
+                        .child(
+                            svg()
+                                .path(item.icon)
+                                .size(px(15.0))
+                                .flex_shrink_0()
+                                .text_color(icon_color),
+                        )
                         .child(
                             div()
-                                .flex_1().min_w(px(0.0)).overflow_hidden().text_ellipsis().line_clamp(1)
-                                .text_size(px(EMPTY_ACTION_FONT_SIZE)).text_color(text_primary)
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
+                                .text_size(px(EMPTY_ACTION_FONT_SIZE))
+                                .text_color(text_primary)
                                 .child(item.label),
                         ),
                 )
                 .when_some(item.shortcut, |this, shortcut| {
                     this.child(
                         div()
-                            .flex_shrink_0().px(px(6.0)).py(px(2.0)).rounded(px(4.0))
-                            .bg(control_surface).border_1().border_color(border_subtle)
-                            .text_size(px(EMPTY_SHORTCUT_FONT_SIZE)).text_color(text_tertiary)
+                            .flex_shrink_0()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .bg(control_surface)
+                            .border_1()
+                            .border_color(border_subtle)
+                            .text_size(px(EMPTY_SHORTCUT_FONT_SIZE))
+                            .text_color(text_tertiary)
                             .whitespace_nowrap()
                             .child(shortcut),
                     )
@@ -219,51 +262,84 @@ impl EmptyWorkbenchView {
 
         let has_recent = !model.recent_files.is_empty();
         let recent_heading = model.recent_heading;
-        let recent_rows = model.recent_files.into_iter().enumerate().map(|(idx, item)| {
-            let wb_ref = weak_wb.clone();
-            let full_path = SharedString::from(item.path.display().to_string());
-            let tooltip_path = full_path.clone();
-            let selector = format!("wb-empty-recent-{idx}");
-            div()
-                .id(("wb-empty-recent", idx))
-                .debug_selector(move || selector.clone())
-                .w_full().h(px(30.0)).px(px(10.0)).rounded(px(6.0))
-                .flex().items_center().justify_between().gap(px(12.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(control_hover))
-                .active(move |s| s.bg(control_pressed))
-                .tooltip(move |_window, cx| ui_tooltip(tooltip_path.clone(), cx))
-                .on_click(move |_, window, cx| {
-                    dispatch_empty_recent_file(&wb_ref, &full_path, window, cx);
-                })
-                .child(
-                    div()
-                        .min_w(px(0.0)).flex_1().flex().items_center().gap(px(8.0)).overflow_hidden()
-                        .child(svg().path(ICON_RECENT_FILE).size(px(13.0)).flex_shrink_0().text_color(icon_color))
-                        .child(
-                            div()
-                                .min_w(px(0.0)).flex_1().overflow_hidden().text_ellipsis().line_clamp(1)
-                                .text_size(px(EMPTY_RECENT_NAME_FONT_SIZE)).text_color(text_primary)
-                                .child(item.file_name),
-                        ),
-                )
-                .when_some(item.parent_display, |this, parent| {
-                    this.child(
+        let recent_rows = model
+            .recent_files
+            .into_iter()
+            .enumerate()
+            .map(|(idx, item)| {
+                let wb_ref = weak_wb.clone();
+                let full_path = SharedString::from(item.path.display().to_string());
+                let tooltip_path = full_path.clone();
+                let selector = format!("wb-empty-recent-{idx}");
+                div()
+                    .id(("wb-empty-recent", idx))
+                    .debug_selector(move || selector.clone())
+                    .w_full()
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(control_hover))
+                    .active(move |s| s.bg(control_pressed))
+                    .tooltip(move |_window, cx| ui_tooltip(tooltip_path.clone(), cx))
+                    .on_click(move |_, window, cx| {
+                        dispatch_empty_recent_file(&wb_ref, &full_path, window, cx);
+                    })
+                    .child(
                         div()
-                            .min_w(px(0.0)).max_w(relative(0.45))
-                            .overflow_hidden().text_ellipsis().line_clamp(1)
-                            .text_size(px(EMPTY_RECENT_PATH_FONT_SIZE)).text_color(text_tertiary)
-                            .child(parent),
+                            .min_w(px(0.0))
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .overflow_hidden()
+                            .child(
+                                svg()
+                                    .path(ICON_RECENT_FILE)
+                                    .size(px(13.0))
+                                    .flex_shrink_0()
+                                    .text_color(icon_color),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(0.0))
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .line_clamp(1)
+                                    .text_size(px(EMPTY_RECENT_NAME_FONT_SIZE))
+                                    .text_color(text_primary)
+                                    .child(item.file_name),
+                            ),
                     )
-                })
-                .into_any_element()
-        });
+                    .when_some(item.parent_display, |this, parent| {
+                        this.child(
+                            div()
+                                .min_w(px(0.0))
+                                .max_w(relative(0.45))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
+                                .text_size(px(EMPTY_RECENT_PATH_FONT_SIZE))
+                                .text_color(text_tertiary)
+                                .child(parent),
+                        )
+                    })
+                    .into_any_element()
+            });
 
         let focus_wb = weak_wb.clone();
         div()
             .id("wb-empty-state")
             .debug_selector(|| "wb-empty-state".to_owned())
-            .flex_1().size_full().min_w(px(0.0)).min_h(px(0.0))
+            .flex_1()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
             .overflow_y_scroll()
             .bg(wb.editor_surface)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -278,18 +354,33 @@ impl EmptyWorkbenchView {
             })
             .child(
                 div()
-                    .w_full().min_h(relative(1.0)).min_w(px(0.0))
-                    .px(px(20.0)).py(px(16.0))
-                    .flex().items_center().justify_center()
+                    .w_full()
+                    .min_h(relative(1.0))
+                    .min_w(px(0.0))
+                    .px(px(20.0))
+                    .py(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .child(
                         div()
                             .id("wb-empty-state-content")
                             .debug_selector(|| "wb-empty-state-content".to_owned())
-                            .w_full().max_w(px(EMPTY_CONTENT_MAX_WIDTH)).min_w(px(0.0))
-                            .flex().flex_col().items_center().gap(px(16.0)).overflow_hidden()
+                            .w_full()
+                            .max_w(px(EMPTY_CONTENT_MAX_WIDTH))
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(16.0))
+                            .overflow_hidden()
                             .child(
                                 div()
-                                    .w_full().flex().flex_col().items_center().gap(px(4.0))
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(4.0))
                                     .child(
                                         div()
                                             .text_size(px(EMPTY_TITLE_FONT_SIZE))
@@ -299,7 +390,11 @@ impl EmptyWorkbenchView {
                                     )
                                     .child(
                                         div()
-                                            .w_full().text_center().overflow_hidden().text_ellipsis().line_clamp(2)
+                                            .w_full()
+                                            .text_center()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(2)
                                             .text_size(px(EMPTY_SUBTITLE_FONT_SIZE))
                                             .text_color(text_tertiary)
                                             .child(model.subtitle),
@@ -309,7 +404,11 @@ impl EmptyWorkbenchView {
                                 div()
                                     .id("wb-empty-actions")
                                     .debug_selector(|| "wb-empty-actions".to_owned())
-                                    .w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0))
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
                                     .children(action_rows),
                             )
                             .when(has_recent, |this| {
@@ -317,9 +416,14 @@ impl EmptyWorkbenchView {
                                     div()
                                         .id("wb-empty-recent-section")
                                         .debug_selector(|| "wb-empty-recent-section".to_owned())
-                                        .w_full().min_w(px(0.0)).pt(px(10.0))
-                                        .border_t_1().border_color(border_subtle)
-                                        .flex().flex_col().gap(px(4.0))
+                                        .w_full()
+                                        .min_w(px(0.0))
+                                        .pt(px(10.0))
+                                        .border_t_1()
+                                        .border_color(border_subtle)
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.0))
                                         .child(
                                             div()
                                                 .px(px(10.0))
@@ -330,7 +434,11 @@ impl EmptyWorkbenchView {
                                         )
                                         .child(
                                             div()
-                                                .w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0))
+                                                .w_full()
+                                                .min_w(px(0.0))
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.0))
                                                 .children(recent_rows),
                                         ),
                                 )
@@ -383,7 +491,10 @@ impl Workbench {
     }
 
     /// 若工作台尚未显式注册最近文件提供器，则从已挂载的 `MenuBarView` 桥接同一快照源。
-    pub(crate) fn set_recent_files_provider_if_unset(&mut self, provider: RecentFilesProvider) -> bool {
+    pub(crate) fn set_recent_files_provider_if_unset(
+        &mut self,
+        provider: RecentFilesProvider,
+    ) -> bool {
         if self.host_hooks.recent_files_provider.is_some() {
             return false;
         }

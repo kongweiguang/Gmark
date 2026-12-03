@@ -208,11 +208,7 @@ impl Block {
     }
 
     /// 源码态或降级态下向光标处插入 LaTeX 模板，并自动将光标落于首个 `{}` 内。
-    pub fn insert_math_source_template(
-        &mut self,
-        template: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn insert_math_source_template(&mut self, template: &str, cx: &mut Context<Self>) -> bool {
         if self.is_read_only() {
             return false;
         }

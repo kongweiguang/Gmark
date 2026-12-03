@@ -288,7 +288,10 @@ pub fn rasterize_svg_preview(source: &[u8]) -> Result<SvgPreviewAsset> {
 }
 
 /// Parses and rasterizes an SVG document at `requested_scale` (bounded by edge and pixel budgets).
-pub fn rasterize_svg_preview_at_scale(source: &[u8], requested_scale: f64) -> Result<SvgPreviewAsset> {
+pub fn rasterize_svg_preview_at_scale(
+    source: &[u8],
+    requested_scale: f64,
+) -> Result<SvgPreviewAsset> {
     let tree = parse_restricted_svg(source).context("failed to parse SVG preview")?;
     let size = tree.size();
     let logical_width = size.width().round().max(1.0) as u32;

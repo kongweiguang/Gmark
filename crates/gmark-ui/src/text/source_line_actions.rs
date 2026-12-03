@@ -5,7 +5,9 @@
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window};
 
 use super::ime::clamp_ime_range;
-use super::source_line::{SourceLine, SourceLineEvent, SourceLineHostAction, SourceLinePointerDrag};
+use super::source_line::{
+    SourceLine, SourceLineEvent, SourceLineHostAction, SourceLinePointerDrag,
+};
 use crate::actions::{
     End, FocusNext, FocusPrev, Home, MoveLeft, MoveRight, SelectAll, SelectDown, SelectEnd,
     SelectHome, SelectLeft, SelectRight, SelectUp, WordMoveLeft, WordMoveRight, WordSelectLeft,

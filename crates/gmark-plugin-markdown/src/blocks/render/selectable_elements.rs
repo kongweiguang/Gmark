@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex};
 use gmark_ui::theme::ThemeManager;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, SharedString,
-    Size, Styled, Style, TextAlign, TextRun, Window, WrappedLine, canvas, fill, point, px,
-    relative,
+    HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels,
+    SharedString, Size, Style, Styled, TextAlign, TextRun, Window, WrappedLine, canvas, fill,
+    point, px, relative,
 };
 
 use super::rich_selection::{HtmlFlowHitSegment, clamp_utf8_boundary};
@@ -46,7 +46,12 @@ pub fn compute_flow_selection_quads(
     if local_end <= local_start {
         return Vec::new();
     }
-    let selection_color = cx.global::<ThemeManager>().current_arc().colors.workbench.selection;
+    let selection_color = cx
+        .global::<ThemeManager>()
+        .current_arc()
+        .colors
+        .workbench
+        .selection;
     range_segment_bounds(
         lines,
         bounds,

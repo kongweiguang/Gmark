@@ -163,7 +163,11 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
     });
     vcx.read(|cx| {
         let status = md_view.read(cx).status_bar_contribution();
-        assert_eq!(status.cursor_line, Some(3), "block 1 starts on document line 3");
+        assert_eq!(
+            status.cursor_line,
+            Some(3),
+            "block 1 starts on document line 3"
+        );
         assert_eq!(
             status.cursor_column,
             Some(3),
@@ -203,7 +207,11 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
     });
 
     // 3. 切到 Source 模式：空选区必须返回 None（不得被旧 Live 的 Some(2) 遮蔽），选 3 个汉字返回 Some(3)。
-    dispatch_handled(&workbench, DocumentCommand::SetViewMode("source".to_owned()), vcx);
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::SetViewMode("source".to_owned()),
+        vcx,
+    );
     vcx.update(|_window, cx| {
         let doc = md_view.read(cx).document().clone();
         doc.set_selection(SourceSelection::collapsed(
@@ -233,7 +241,11 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
     });
 
     // 3b. 切到 Split 模式并在右侧渲染区移动光标：状态栏行列与选区字符数必须实时刷新。
-    dispatch_handled(&workbench, DocumentCommand::SetViewMode("split".to_owned()), vcx);
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::SetViewMode("split".to_owned()),
+        vcx,
+    );
     let split_second = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[1].entity.clone());
     vcx.update(|_window, cx| {
         split_second.update(cx, |blk, cx| {
@@ -250,7 +262,11 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
     });
 
     // 4. 切到 Preview 只读模式：隐藏无意义的 Ln/Col。
-    dispatch_handled(&workbench, DocumentCommand::SetViewMode("preview".to_owned()), vcx);
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::SetViewMode("preview".to_owned()),
+        vcx,
+    );
     vcx.read(|cx| {
         let status = md_view.read(cx).status_bar_contribution();
         assert_eq!(status.cursor_line, None);
@@ -275,7 +291,8 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
 fn focus_mode_dims_inactive_blocks_and_typewriter_mode_expands_vertical_padding(
     cx: &mut TestAppContext,
 ) {
-    let content = "# Heading One\n\nParagraph One\n\nParagraph Two\n\nParagraph Three\n\nParagraph Four";
+    let content =
+        "# Heading One\n\nParagraph One\n\nParagraph Two\n\nParagraph Three\n\nParagraph Four";
     let (_dir, workbench, md_view, vcx) = open_markdown_in_workbench(content, cx);
 
     let (heading_id, p1_id, p2_id) = vcx.read(|cx| {
@@ -419,7 +436,11 @@ fn context_menu_handles_source_bold_split_rendered_and_raw_code_blocks(cx: &mut 
         open_markdown_in_workbench("# Title\n\nHello world\n\n```rust\nlet x = 1;\n```", cx);
 
     // 1. Source 模式右键“加粗”只包裹源码选区，不误改 Block 0。
-    dispatch_handled(&workbench, DocumentCommand::SetViewMode("source".to_owned()), vcx);
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::SetViewMode("source".to_owned()),
+        vcx,
+    );
     vcx.update(|_window, cx| {
         let doc = md_view.read(cx).document().clone();
         let pos = doc.text().find("world").expect("find world") as u64;
@@ -433,12 +454,22 @@ fn context_menu_handles_source_bold_split_rendered_and_raw_code_blocks(cx: &mut 
     );
     vcx.read(|cx| {
         let md = md_view.read(cx).markdown_source_snapshot(cx);
-        assert!(md.starts_with("# Title\n"), "Block 0 must stay untouched: {md}");
-        assert!(md.contains("**world**"), "Source selection must be wrapped: {md}");
+        assert!(
+            md.starts_with("# Title\n"),
+            "Block 0 must stay untouched: {md}"
+        );
+        assert!(
+            md.contains("**world**"),
+            "Source selection must be wrapped: {md}"
+        );
     });
 
     // 2. Split 右侧渲染区选中后 copy_markdown 保留加粗语法，代码块按原文切片无偏移错位。
-    dispatch_handled(&workbench, DocumentCommand::SetViewMode("split".to_owned()), vcx);
+    dispatch_handled(
+        &workbench,
+        DocumentCommand::SetViewMode("split".to_owned()),
+        vcx,
+    );
     let (para, code) = vcx.read(|cx| {
         let vis = md_view.read(cx).tree().visible_blocks();
         (vis[1].entity.clone(), vis[2].entity.clone())

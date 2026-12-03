@@ -104,7 +104,12 @@ pub(crate) fn render(
             })
             .collect();
         let step_u8 = |event: &ClickEvent| {
-            EDITOR_FONT_SIZE_STEP * if event.modifiers().shift { COARSE_STEP_MULTIPLIER_U8 } else { 1 }
+            EDITOR_FONT_SIZE_STEP
+                * if event.modifiers().shift {
+                    COARSE_STEP_MULTIPLIER_U8
+                } else {
+                    1
+                }
         };
         typo_rows.push(settings_row(
             "settings-row-font-size",
@@ -121,11 +126,17 @@ pub(crate) fn render(
                 presets,
                 cx.listener(move |this, e: &ClickEvent, _, cx| {
                     let s = step_u8(e);
-                    this.mutate_preferences(|p| p.editor_font_size = p.editor_font_size.saturating_sub(s), cx);
+                    this.mutate_preferences(
+                        |p| p.editor_font_size = p.editor_font_size.saturating_sub(s),
+                        cx,
+                    );
                 }),
                 cx.listener(move |this, e: &ClickEvent, _, cx| {
                     let s = step_u8(e);
-                    this.mutate_preferences(|p| p.editor_font_size = p.editor_font_size.saturating_add(s), cx);
+                    this.mutate_preferences(
+                        |p| p.editor_font_size = p.editor_font_size.saturating_add(s),
+                        cx,
+                    );
                 }),
                 theme,
                 visual_prefs,
@@ -155,7 +166,12 @@ pub(crate) fn render(
             })
             .collect();
         let step_lh = |event: &ClickEvent| {
-            EDITOR_LINE_HEIGHT_STEP * if event.modifiers().shift { COARSE_STEP_MULTIPLIER_U16 } else { 1 }
+            EDITOR_LINE_HEIGHT_STEP
+                * if event.modifiers().shift {
+                    COARSE_STEP_MULTIPLIER_U16
+                } else {
+                    1
+                }
         };
         typo_rows.push(settings_row(
             "settings-row-line-height",
@@ -172,11 +188,23 @@ pub(crate) fn render(
                 presets,
                 cx.listener(move |this, e: &ClickEvent, _, cx| {
                     let s = step_lh(e);
-                    this.mutate_preferences(|p| p.editor_line_height_percent = p.editor_line_height_percent.saturating_sub(s), cx);
+                    this.mutate_preferences(
+                        |p| {
+                            p.editor_line_height_percent =
+                                p.editor_line_height_percent.saturating_sub(s)
+                        },
+                        cx,
+                    );
                 }),
                 cx.listener(move |this, e: &ClickEvent, _, cx| {
                     let s = step_lh(e);
-                    this.mutate_preferences(|p| p.editor_line_height_percent = p.editor_line_height_percent.saturating_add(s), cx);
+                    this.mutate_preferences(
+                        |p| {
+                            p.editor_line_height_percent =
+                                p.editor_line_height_percent.saturating_add(s)
+                        },
+                        cx,
+                    );
                 }),
                 theme,
                 visual_prefs,
@@ -191,27 +219,43 @@ pub(crate) fn render(
     let desc_unlimited = i18n.text("desc_content_width_unlimited");
     if matches_query(
         query,
-        &[&label_width, &desc_width, &label_unlimited, "width column unlimited full 宽度 栏宽 铺满"],
+        &[
+            &label_width,
+            &desc_width,
+            &label_unlimited,
+            "width column unlimited full 宽度 栏宽 铺满",
+        ],
     ) {
         let current = prefs.editor_content_width;
         let unlimited = prefs.editor_content_width_unlimited;
         let full_label = i18n.text("preset_full_width");
-        let mut presets: Vec<PresetPill> = [(720u16, "720"), (960, "960"), (1200, "1200"), (1600, "1600")]
-            .into_iter()
-            .map(|(w, slug)| {
-                let weak = cx.entity().downgrade();
-                PresetPill {
-                    label: format!("{w}").into(),
-                    slug,
-                    active: !unlimited && current == w,
-                    on_select: Rc::new(move |_, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.mutate_preferences(|p| { p.editor_content_width = w; p.editor_content_width_unlimited = false; }, cx);
-                        });
-                    }),
-                }
-            })
-            .collect();
+        let mut presets: Vec<PresetPill> = [
+            (720u16, "720"),
+            (960, "960"),
+            (1200, "1200"),
+            (1600, "1600"),
+        ]
+        .into_iter()
+        .map(|(w, slug)| {
+            let weak = cx.entity().downgrade();
+            PresetPill {
+                label: format!("{w}").into(),
+                slug,
+                active: !unlimited && current == w,
+                on_select: Rc::new(move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.mutate_preferences(
+                            |p| {
+                                p.editor_content_width = w;
+                                p.editor_content_width_unlimited = false;
+                            },
+                            cx,
+                        );
+                    });
+                }),
+            }
+        })
+        .collect();
         let weak_full = cx.entity().downgrade();
         presets.push(PresetPill {
             label: full_label.clone().into(),
@@ -224,7 +268,12 @@ pub(crate) fn render(
             }),
         });
         let step_w = |event: &ClickEvent| {
-            EDITOR_CONTENT_WIDTH_STEP * if event.modifiers().shift { COARSE_STEP_MULTIPLIER_U16 } else { 1 }
+            EDITOR_CONTENT_WIDTH_STEP
+                * if event.modifiers().shift {
+                    COARSE_STEP_MULTIPLIER_U16
+                } else {
+                    1
+                }
         };
         typo_rows.push(settings_row(
             "settings-row-content-width",
@@ -234,18 +283,34 @@ pub(crate) fn render(
             stepper_with_presets(
                 StepperSpec {
                     id_prefix: "settings-content-width",
-                    value_text: if unlimited { full_label.into() } else { format!("{current} px").into() },
+                    value_text: if unlimited {
+                        full_label.into()
+                    } else {
+                        format!("{current} px").into()
+                    },
                     can_decrease: !unlimited && current > MIN_EDITOR_CONTENT_WIDTH,
                     can_increase: !unlimited && current < MAX_EDITOR_CONTENT_WIDTH,
                 },
                 presets,
                 cx.listener(move |this, e: &ClickEvent, _, cx| {
                     let s = step_w(e);
-                    this.mutate_preferences(|p| { p.editor_content_width_unlimited = false; p.editor_content_width = p.editor_content_width.saturating_sub(s); }, cx);
+                    this.mutate_preferences(
+                        |p| {
+                            p.editor_content_width_unlimited = false;
+                            p.editor_content_width = p.editor_content_width.saturating_sub(s);
+                        },
+                        cx,
+                    );
                 }),
                 cx.listener(move |this, e: &ClickEvent, _, cx| {
                     let s = step_w(e);
-                    this.mutate_preferences(|p| { p.editor_content_width_unlimited = false; p.editor_content_width = p.editor_content_width.saturating_add(s); }, cx);
+                    this.mutate_preferences(
+                        |p| {
+                            p.editor_content_width_unlimited = false;
+                            p.editor_content_width = p.editor_content_width.saturating_add(s);
+                        },
+                        cx,
+                    );
                 }),
                 theme,
                 visual_prefs,
@@ -259,7 +324,10 @@ pub(crate) fn render(
             desc_unlimited,
             unlimited,
             cx.listener(|this, _, _window, cx| {
-                this.mutate_preferences(|p| p.editor_content_width_unlimited = !p.editor_content_width_unlimited, cx);
+                this.mutate_preferences(
+                    |p| p.editor_content_width_unlimited = !p.editor_content_width_unlimited,
+                    cx,
+                );
             }),
             theme,
         ));
@@ -279,7 +347,10 @@ pub(crate) fn render(
     let mut aid_rows = Vec::new();
     let label_brackets = i18n.text("label_auto_pair_brackets");
     let desc_brackets = i18n.text("desc_auto_pair_brackets");
-    if matches_query(query, &[&label_brackets, &desc_brackets, "pair brackets 括号"]) {
+    if matches_query(
+        query,
+        &[&label_brackets, &desc_brackets, "pair brackets 括号"],
+    ) {
         aid_rows.push(settings_switch_row(
             "settings-auto-pair-brackets",
             Some("icon/ui/code.svg"),
@@ -295,7 +366,10 @@ pub(crate) fn render(
 
     let label_md_pair = i18n.text("label_auto_pair_markdown");
     let desc_md_pair = i18n.text("desc_auto_pair_markdown");
-    if matches_query(query, &[&label_md_pair, &desc_md_pair, "pair markdown 标记"]) {
+    if matches_query(
+        query,
+        &[&label_md_pair, &desc_md_pair, "pair markdown 标记"],
+    ) {
         aid_rows.push(settings_switch_row(
             "settings-auto-pair-markdown",
             Some("icon/ui/sigma.svg"),

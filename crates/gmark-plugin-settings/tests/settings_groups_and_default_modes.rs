@@ -47,9 +47,8 @@ async fn nav_groups_and_all_eleven_sections_render_cleanly_including_compact_hei
         ..SettingsHostHooks::default()
     };
 
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -98,11 +97,25 @@ async fn nav_groups_and_all_eleven_sections_render_cleanly_including_compact_hei
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
-    assert!(visual.debug_bounds("settings-format-mode-svg-preview").is_some());
-    assert!(visual.debug_bounds("settings-format-mode-svg-source").is_some());
-    assert!(visual.debug_bounds("settings-format-mode-svg-split").is_some());
     assert!(
-        visual.debug_bounds("settings-format-mode-svg-live").is_none(),
+        visual
+            .debug_bounds("settings-format-mode-svg-preview")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-format-mode-svg-source")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-format-mode-svg-split")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-format-mode-svg-live")
+            .is_none(),
         "SVG default mode selector must never offer 'live' option"
     );
     assert!(
@@ -124,7 +137,9 @@ async fn nav_groups_and_all_eleven_sections_render_cleanly_including_compact_hei
         .expect("large file threshold box should render");
     assert!(mib_bounds.size.width >= px(100.0));
     assert!(
-        visual.debug_bounds("settings-format-mode-svg-preview").is_none(),
+        visual
+            .debug_bounds("settings-format-mode-svg-preview")
+            .is_none(),
         "SVG mode selector must belong to ImagesAndSvg, not LargeFilesAndText"
     );
 
@@ -136,11 +151,25 @@ async fn nav_groups_and_all_eleven_sections_render_cleanly_including_compact_hei
         .expect("select editor");
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
-    assert!(visual.debug_bounds("settings-overview-mode-svg-preview").is_some());
-    assert!(visual.debug_bounds("settings-overview-mode-svg-source").is_some());
-    assert!(visual.debug_bounds("settings-overview-mode-svg-split").is_some());
     assert!(
-        visual.debug_bounds("settings-overview-mode-svg-live").is_none(),
+        visual
+            .debug_bounds("settings-overview-mode-svg-preview")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-overview-mode-svg-source")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-overview-mode-svg-split")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("settings-overview-mode-svg-live")
+            .is_none(),
         "Editor overview SVG selector must never offer 'live' option"
     );
 
@@ -161,9 +190,7 @@ async fn nav_groups_and_all_eleven_sections_render_cleanly_including_compact_hei
 }
 
 #[gpui::test]
-async fn real_time_search_finds_structured_data_svg_media_and_large_files(
-    cx: &mut TestAppContext,
-) {
+async fn real_time_search_finds_structured_data_svg_media_and_large_files(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
     let hooks = SettingsHostHooks {
         persist_preferences: Arc::new(|_| Ok(())),
@@ -171,9 +198,8 @@ async fn real_time_search_finds_structured_data_svg_media_and_large_files(
         ..SettingsHostHooks::default()
     };
 
-    let window = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let window =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     window
@@ -272,9 +298,8 @@ async fn changing_format_default_modes_applies_immediately_and_persists_with_svg
         ..SettingsHostHooks::default()
     };
 
-    let window = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let window =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     window
@@ -307,7 +332,8 @@ async fn changing_format_default_modes_applies_immediately_and_persists_with_svg
     // 每次编辑都应立即通知宿主 apply_preferences（联动 OpenRouter）
     assert_eq!(applied_modes.lock().expect("lock").len(), 7);
 
-    cx.background_executor.advance_clock(Duration::from_millis(40));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(40));
     cx.run_until_parked();
 
     let saved = persisted_modes.lock().expect("lock");

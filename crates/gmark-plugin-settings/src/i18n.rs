@@ -35,7 +35,12 @@ impl SettingsI18n {
     pub(crate) fn current(cx: &App) -> Self {
         let (language_id, ui) = cx
             .try_global::<I18nManager>()
-            .map(|manager| (manager.current_language_id().to_owned(), manager.strings_arc()))
+            .map(|manager| {
+                (
+                    manager.current_language_id().to_owned(),
+                    manager.strings_arc(),
+                )
+            })
             .unwrap_or_else(|| (DEFAULT_LANGUAGE_ID.to_owned(), default_en_us_ui()));
         let bundle = resolve_cached_bundle(&language_id);
         Self { bundle, ui }
@@ -100,9 +105,8 @@ fn resolve_cached_bundle(language_id: &str) -> Arc<TranslationBundle> {
         } else {
             BUILTIN_LANGUAGE_EN_US_ID
         };
-        builtin_bundle(fallback_id).unwrap_or_else(|| {
-            I18nCatalog::new_with_language_id(DEFAULT_LANGUAGE_ID).strings_arc()
-        })
+        builtin_bundle(fallback_id)
+            .unwrap_or_else(|| I18nCatalog::new_with_language_id(DEFAULT_LANGUAGE_ID).strings_arc())
     });
     if let Ok(mut guard) = custom_bundle_cache().lock() {
         guard.insert(language_id.to_owned(), Arc::clone(&resolved));
@@ -123,10 +127,7 @@ fn load_custom_bundle_from_system_dir(language_id: &str) -> Option<Arc<Translati
 
 /// 将快捷键分组枚举映射为当前语言的本地化标题。
 #[must_use]
-pub(crate) fn shortcut_category_label(
-    category: ShortcutCategory,
-    strings: &I18nStrings,
-) -> String {
+pub(crate) fn shortcut_category_label(category: ShortcutCategory, strings: &I18nStrings) -> String {
     match category {
         ShortcutCategory::File => strings.preferences_shortcuts_group_file.clone(),
         ShortcutCategory::Edit => strings.preferences_shortcuts_group_edit.clone(),
@@ -185,9 +186,9 @@ pub(crate) fn shortcut_command_label(command: ShortcutCommand, strings: &I18nStr
         ShortcutCommand::WordSelectRight => strings.preferences_shortcut_word_select_right.clone(),
         ShortcutCommand::SelectHome => strings.preferences_shortcut_select_home.clone(),
         ShortcutCommand::SelectEnd => strings.preferences_shortcut_select_end.clone(),
-        ShortcutCommand::SelectToDocumentStart => {
-            strings.preferences_shortcut_select_to_document_start.clone()
-        }
+        ShortcutCommand::SelectToDocumentStart => strings
+            .preferences_shortcut_select_to_document_start
+            .clone(),
         ShortcutCommand::SelectToDocumentEnd => {
             strings.preferences_shortcut_select_to_document_end.clone()
         }
@@ -268,7 +269,9 @@ pub(crate) fn shortcut_command_label(command: ShortcutCommand, strings: &I18nStr
         ShortcutCommand::MoveTabToPaneRight => {
             strings.preferences_shortcut_move_tab_to_pane_right.clone()
         }
-        ShortcutCommand::MoveTabToPaneUp => strings.preferences_shortcut_move_tab_to_pane_up.clone(),
+        ShortcutCommand::MoveTabToPaneUp => {
+            strings.preferences_shortcut_move_tab_to_pane_up.clone()
+        }
         ShortcutCommand::MoveTabToPaneDown => {
             strings.preferences_shortcut_move_tab_to_pane_down.clone()
         }

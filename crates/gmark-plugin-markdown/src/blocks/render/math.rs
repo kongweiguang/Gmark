@@ -412,45 +412,45 @@ impl Block {
             .selection
             .as_ref()
             .is_some_and(|sel| sel.start < span.range.end && sel.end > span.range.start);
-        let rendered = match crate::render::latex::render_inline_math_svg(&math.body, color, math_size)
-        {
-            Ok(rendered) => {
-                let image = match crate::render::latex::fit_inline_math_display_size(
-                    &rendered.svg,
-                    max_height,
-                ) {
-                    Some((width, height)) => img(rendered.path)
-                        .w(px(width))
-                        .h(px(height))
-                        .object_fit(ObjectFit::Contain),
-                    None => img(rendered.path)
-                        .max_h(px(max_height))
-                        .object_fit(ObjectFit::Contain),
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(max_height))
-                    .child(image)
-                    .into_any_element()
-            }
-            Err(_) => self.render_inline_text_segment(
-                &math.source,
-                span,
-                super::inline_runs::InlineTextSegmentOpts {
-                    find_highlight,
-                    selected,
-                    probe_range: None,
-                },
-                theme,
-                InlineTextStyle {
-                    base_color,
-                    font_size,
-                    font_weight: FontWeight::NORMAL,
-                },
-                cx,
-            ),
-        };
+        let rendered =
+            match crate::render::latex::render_inline_math_svg(&math.body, color, math_size) {
+                Ok(rendered) => {
+                    let image = match crate::render::latex::fit_inline_math_display_size(
+                        &rendered.svg,
+                        max_height,
+                    ) {
+                        Some((width, height)) => img(rendered.path)
+                            .w(px(width))
+                            .h(px(height))
+                            .object_fit(ObjectFit::Contain),
+                        None => img(rendered.path)
+                            .max_h(px(max_height))
+                            .object_fit(ObjectFit::Contain),
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(max_height))
+                        .child(image)
+                        .into_any_element()
+                }
+                Err(_) => self.render_inline_text_segment(
+                    &math.source,
+                    span,
+                    super::inline_runs::InlineTextSegmentOpts {
+                        find_highlight,
+                        selected,
+                        probe_range: None,
+                    },
+                    theme,
+                    InlineTextStyle {
+                        base_color,
+                        font_size,
+                        font_weight: FontWeight::NORMAL,
+                    },
+                    cx,
+                ),
+            };
         let block = cx.entity().downgrade();
         let source = math.source.clone();
         let range = span.range.clone();
@@ -487,7 +487,9 @@ impl Block {
             }
         }
         if selected {
-            container = container.rounded(px(2.0)).bg(theme.colors.workbench.selection);
+            container = container
+                .rounded(px(2.0))
+                .bg(theme.colors.workbench.selection);
         }
         if run_ctx.track_segments {
             container = container.child(super::selectable_elements::segment_bounds_probe_canvas(

@@ -91,7 +91,10 @@ impl SourceSurfaceView {
         };
         let transaction = Transaction::new(
             DocumentRevision(base_revision),
-            vec![SourceEdit::new(range.clone(), Arc::<str>::from(replacement))],
+            vec![SourceEdit::new(
+                range.clone(),
+                Arc::<str>::from(replacement),
+            )],
         );
         if let Err(error) = self.document.apply_typing_transaction(
             transaction_id,
@@ -136,13 +139,7 @@ impl SourceSurfaceView {
                 cx,
             );
         } else {
-            self.focus_line_at_with_preferred_x(
-                target_line,
-                col,
-                Some(desired_x),
-                window,
-                cx,
-            );
+            self.focus_line_at_with_preferred_x(target_line, col, Some(desired_x), window, cx);
         }
     }
 
@@ -237,7 +234,15 @@ impl SourceSurfaceView {
     /// Computes dynamic PageUp/PageDown line step from actual viewport height and row height.
     #[must_use]
     pub(super) fn viewport_page_step(&self) -> usize {
-        let viewport_h = f32::from(self.scroll_handle.0.borrow().base_handle.bounds().size.height);
+        let viewport_h = f32::from(
+            self.scroll_handle
+                .0
+                .borrow()
+                .base_handle
+                .bounds()
+                .size
+                .height,
+        );
         if viewport_h > 1.0 && self.source_row_height.is_finite() && self.source_row_height > 0.0 {
             (viewport_h / self.source_row_height).floor().max(1.0) as usize
         } else {
@@ -363,7 +368,10 @@ impl SourceSurfaceView {
         selection_after: SourceSelection,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.explicit_read_only || self.encoding_read_only_locked || self.reloading || edits.is_empty()
+        if self.explicit_read_only
+            || self.encoding_read_only_locked
+            || self.reloading
+            || edits.is_empty()
         {
             return false;
         }

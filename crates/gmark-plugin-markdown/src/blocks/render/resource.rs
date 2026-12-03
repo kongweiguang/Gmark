@@ -95,12 +95,14 @@ impl Block {
                 (ResourceLocation::Url(_), _) => {
                     resource_text(strings, "resource_open_link", ui.media_open_link)
                 }
-                (ResourceLocation::Local(_), StandardMediaKind::Video | StandardMediaKind::Audio) => {
-                    resource_text(strings, "resource_play", ui.media_play)
-                }
-                (ResourceLocation::Local(_), StandardMediaKind::File | StandardMediaKind::Image) => {
-                    resource_text(strings, "resource_open", ui.media_open)
-                }
+                (
+                    ResourceLocation::Local(_),
+                    StandardMediaKind::Video | StandardMediaKind::Audio,
+                ) => resource_text(strings, "resource_play", ui.media_play),
+                (
+                    ResourceLocation::Local(_),
+                    StandardMediaKind::File | StandardMediaKind::Image,
+                ) => resource_text(strings, "resource_open", ui.media_open),
             }
         };
         let reveal_path = record.local_path().map(std::path::Path::to_path_buf);
@@ -259,9 +261,7 @@ impl Block {
                         .bg(wb.control_surface)
                         .hover(|this| this.bg(wb.control_hover))
                         .cursor_pointer()
-                        .tooltip(move |_window, cx| {
-                            gmark_ui::ui_tooltip(reveal_label.clone(), cx)
-                        })
+                        .tooltip(move |_window, cx| gmark_ui::ui_tooltip(reveal_label.clone(), cx))
                         .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                             cx.stop_propagation();
                         })

@@ -40,8 +40,14 @@ fn normalize_export_base_dir_resolves_document_file_paths_to_parent_directory() 
     let doc = dir.path().join("notes.md");
     fs::write(&doc, "# Hello\n").expect("write md");
 
-    assert_eq!(normalize_export_base_dir(Some(dir.path())), Some(dir.path()));
-    assert_eq!(normalize_export_base_dir(Some(doc.as_path())), Some(dir.path()));
+    assert_eq!(
+        normalize_export_base_dir(Some(dir.path())),
+        Some(dir.path())
+    );
+    assert_eq!(
+        normalize_export_base_dir(Some(doc.as_path())),
+        Some(dir.path())
+    );
 
     let unsaved = dir.path().join("draft.md");
     assert_eq!(
@@ -76,7 +82,8 @@ fn local_image_inlining_supports_percent_decoded_cjk_spaces_and_ico_and_rejects_
         "![Icon](favicon.ico)\n\n",
         "![Huge](huge.bmp)\n",
     );
-    let html = render_html_with_base_dir(markdown, &ExportTheme::default(), "Test", Some(dir.path()));
+    let html =
+        render_html_with_base_dir(markdown, &ExportTheme::default(), "Test", Some(dir.path()));
     assert!(
         html.contains("alt=\"Spaced\"") && html.matches("data:image/png;base64,").count() == 2,
         "percent-decoded spaced and CJK PNG paths must both inline: {html}"
@@ -221,8 +228,14 @@ fn html_resource_export_uses_localized_status_badges_for_en_us_and_zh_cn() {
         html_en.contains("href=\"./out.assets/spec.pdf\""),
         "prepared card must carry copied href: {html_en}"
     );
-    assert!(html_en.contains(">Ready<"), "en-US status must say Ready: {html_en}");
-    assert!(html_en.contains(">Missing<"), "en-US status must say Missing: {html_en}");
+    assert!(
+        html_en.contains(">Ready<"),
+        "en-US status must say Ready: {html_en}"
+    );
+    assert!(
+        html_en.contains(">Missing<"),
+        "en-US status must say Missing: {html_en}"
+    );
     assert!(
         html_en.contains(">Unsupported protocol<"),
         "en-US unsafe status must say Unsupported protocol: {html_en}"

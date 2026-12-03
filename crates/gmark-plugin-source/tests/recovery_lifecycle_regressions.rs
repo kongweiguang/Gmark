@@ -47,7 +47,10 @@ fn wait_for_journal_file(
         {
             return path;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for journal file");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for journal file"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -89,7 +92,10 @@ fn paged_read_only_open_creates_no_journal_until_first_edit(cx: &mut TestAppCont
     assert!(
         handle
             .surface()
-            .read_with(visual, |view, _| view.document().recovery_state().journal_path())
+            .read_with(visual, |view, _| view
+                .document()
+                .recovery_state()
+                .journal_path())
             .is_none()
     );
 
@@ -102,7 +108,9 @@ fn paged_read_only_open_creates_no_journal_until_first_edit(cx: &mut TestAppCont
     let journal_path = wait_for_journal_file(handle.surface(), visual);
     assert!(journal_path.exists());
     assert_eq!(
-        list_paged_recovery_journals(&recovery_dir).expect("list").len(),
+        list_paged_recovery_journals(&recovery_dir)
+            .expect("list")
+            .len(),
         1
     );
 }
@@ -209,7 +217,9 @@ fn paged_recovery_rebind_and_discard_removes_original_journal_without_resurrecti
             "resumed surface must bind the original .large-journal without duplicating it"
         );
         assert_eq!(
-            list_paged_recovery_journals(&recovery_dir).expect("list").len(),
+            list_paged_recovery_journals(&recovery_dir)
+                .expect("list")
+                .len(),
             1
         );
 
@@ -359,6 +369,7 @@ fn source_edit_undo_back_to_clean_clears_resident_and_paged_journals(cx: &mut Te
     assert!(fresh_journal.exists());
     let replayed = replay_paged_recovery(&fresh_journal).expect("replay fresh");
     let len = replayed.document.len();
-    let text = String::from_utf8(replayed.document.read_range(0..len).expect("read")).expect("utf8");
+    let text =
+        String::from_utf8(replayed.document.read_range(0..len).expect("read")).expect("utf8");
     assert_eq!(text, "AGAIN base\n");
 }

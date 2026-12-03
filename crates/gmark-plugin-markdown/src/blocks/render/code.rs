@@ -292,14 +292,22 @@ impl Block {
                 button.child(SharedString::from(strings.code_copied.clone()))
             });
         let wrap_tooltip: SharedString = if zh {
-            if wrapped { "关闭自动换行" } else { "开启自动换行" }
+            if wrapped {
+                "关闭自动换行"
+            } else {
+                "开启自动换行"
+            }
         } else if wrapped {
             "Disable Word Wrap"
         } else {
             "Enable Word Wrap"
         }
         .into();
-        let wrap_color = if wrapped { wb.accent } else { wb.text_secondary };
+        let wrap_color = if wrapped {
+            wb.accent
+        } else {
+            wb.text_secondary
+        };
         let wrap_button = div()
             .id(SharedString::from(format!("code-block-wrap-{block_id}")))
             .debug_selector(|| "code-block-wrap-toggle".to_owned())
@@ -359,7 +367,9 @@ impl Block {
             .px(px(blocks.code_block_padding_x))
             .py(px(blocks.code_block_padding_y))
             .font_family(code_font)
-            .when(!wrapped, |body| body.overflow_x_scroll().whitespace_nowrap())
+            .when(!wrapped, |body| {
+                body.overflow_x_scroll().whitespace_nowrap()
+            })
             .child(BlockTextElement::new(cx.entity(), is_placeholder));
         let code_surface = div()
             .debug_selector(|| "code-block-surface".to_owned())

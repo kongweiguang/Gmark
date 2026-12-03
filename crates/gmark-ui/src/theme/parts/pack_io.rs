@@ -69,50 +69,25 @@ pub struct PackLoadDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackError {
     /// 文件或文本超过 256 KiB 上限。
-    SizeLimitExceeded {
-        bytes: usize,
-        limit: usize,
-    },
+    SizeLimitExceeded { bytes: usize, limit: usize },
     /// 文件扩展名既不是 `.json` 也不是 `.toml`。
-    UnsupportedFormat {
-        path: PathBuf,
-    },
+    UnsupportedFormat { path: PathBuf },
     /// 包标识为空、过长或包含非法路径字符。
-    InvalidId {
-        id: String,
-        reason: &'static str,
-    },
+    InvalidId { id: String, reason: &'static str },
     /// 不受支持的 `schema_version`。
-    UnsupportedSchemaVersion {
-        version: u32,
-    },
+    UnsupportedSchemaVersion { version: u32 },
     /// 检测到循环 `extends` 继承。
-    CyclicInheritance {
-        chain: Vec<String>,
-    },
+    CyclicInheritance { chain: Vec<String> },
     /// 继承深度超过上限。
-    InheritanceTooDeep {
-        id: String,
-        limit: usize,
-    },
+    InheritanceTooDeep { id: String, limit: usize },
     /// 引用的基类包不存在。
-    MissingBase {
-        id: String,
-        extends: String,
-    },
+    MissingBase { id: String, extends: String },
     /// 请求切换的目标包不存在。
-    NotFound {
-        id: String,
-    },
+    NotFound { id: String },
     /// JSON/TOML 语法或字段反序列化错误。
-    Parse {
-        message: String,
-    },
+    Parse { message: String },
     /// 文件系统读取或写入失败。
-    Io {
-        path: PathBuf,
-        message: String,
-    },
+    Io { path: PathBuf, message: String },
 }
 
 impl fmt::Display for PackError {
@@ -138,7 +113,11 @@ impl fmt::Display for PackError {
                 )
             }
             Self::CyclicInheritance { chain } => {
-                write!(f, "cyclic pack inheritance detected: {}", chain.join(" -> "))
+                write!(
+                    f,
+                    "cyclic pack inheritance detected: {}",
+                    chain.join(" -> ")
+                )
             }
             Self::InheritanceTooDeep { id, limit } => {
                 write!(
@@ -274,7 +253,12 @@ pub fn list_pack_files(dir: &Path) -> Result<Vec<PathBuf>, PackError> {
 }
 
 /// 将已校验的包文本原子写入目标目录（通过同目录临时文件重命名，避免半截写入）。
-pub fn write_pack_file(dest_dir: &Path, id: &str, format: PackFormat, text: &str) -> Result<PathBuf, PackError> {
+pub fn write_pack_file(
+    dest_dir: &Path,
+    id: &str,
+    format: PackFormat,
+    text: &str,
+) -> Result<PathBuf, PackError> {
     validate_pack_id(id)?;
     ensure_within_size_limit(text.len())?;
     fs::create_dir_all(dest_dir).map_err(|error| PackError::Io {

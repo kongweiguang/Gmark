@@ -18,9 +18,7 @@ use gmark_plugin_structured::{
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::workspace::build_jump_line_command;
 use gmark_workbench::{CommandDispatchResult, DocumentCommand};
-use gpui::{
-    Focusable as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size,
-};
+use gpui::{Focusable as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use tempfile::TempDir;
 
 use common::init_test_app;
@@ -195,7 +193,10 @@ fn truncate_bounded_delimited_bytes_respects_lf_cr_and_utf8_char_boundaries() {
     // 4. Complete UTF-8 with no newline stays intact.
     let mut intact = "abc😀中文".as_bytes().to_vec();
     truncate_bounded_delimited_bytes(&mut intact);
-    assert_eq!(std::str::from_utf8(&intact).expect("valid utf8"), "abc😀中文");
+    assert_eq!(
+        std::str::from_utf8(&intact).expect("valid utf8"),
+        "abc😀中文"
+    );
 }
 
 #[gpui::test]

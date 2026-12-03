@@ -17,10 +17,9 @@ use gmark_workbench::{
     chrome::{
         MenuBarItem, MenuBarView, StandardChromeSlot, TITLEBAR_BUTTON_WIDTH, TitleBarConfig,
         TitlebarControlStrategy, TitlebarDoubleClickStrategy, TitlebarDragStrategy,
-        WORKBENCH_TITLEBAR_HEIGHT, build_view_mode_picker_overlay_localized,
-        open_view_mode_picker, titlebar_control_strategy_for_target_os,
-        titlebar_double_click_strategy_for_target_os, titlebar_drag_strategy_for_target_os,
-        titlebar_maximize_icon,
+        WORKBENCH_TITLEBAR_HEIGHT, build_view_mode_picker_overlay_localized, open_view_mode_picker,
+        titlebar_control_strategy_for_target_os, titlebar_double_click_strategy_for_target_os,
+        titlebar_drag_strategy_for_target_os, titlebar_maximize_icon,
     },
     overlay::mode_picker_icon_for_item_id,
     workspace::{
@@ -133,17 +132,31 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     assert_eq!(paged_md.icon, "icon/ui/info.svg");
 
     use gmark_document_core::{DocumentMode, DocumentModeOption};
-    let picker_entries = |format: FormatId, modes: &[(DocumentMode, &'static str)]| -> Vec<(String, &'static str, bool)> {
+    let picker_entries = |format: FormatId,
+                          modes: &[(DocumentMode, &'static str)]|
+     -> Vec<(String, &'static str, bool)> {
         let snap = ChromeSnapshot {
             format_id: Some(format),
-            capabilities: DocumentCapabilities { supports_view_modes: true, ..DocumentCapabilities::default() },
-            available_modes: modes.iter().map(|&(m, l)| DocumentModeOption::new(m, l)).collect(),
+            capabilities: DocumentCapabilities {
+                supports_view_modes: true,
+                ..DocumentCapabilities::default()
+            },
+            available_modes: modes
+                .iter()
+                .map(|&(m, l)| DocumentModeOption::new(m, l))
+                .collect(),
             ..ChromeSnapshot::default()
         };
         build_view_mode_picker_overlay_localized(&snap, &zh)
             .options
             .into_iter()
-            .map(|o| (o.label.to_string(), mode_picker_icon_for_item_id(o.id.as_ref()), o.disabled))
+            .map(|o| {
+                (
+                    o.label.to_string(),
+                    mode_picker_icon_for_item_id(o.id.as_ref()),
+                    o.disabled,
+                )
+            })
             .collect()
     };
 
@@ -207,9 +220,7 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
 }
 
 #[gpui::test]
-fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
-    cx: &mut TestAppContext,
-) {
+fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mut TestAppContext) {
     init_test_app(cx);
     cx.update(|cx| I18nManager::init_with_language_id(cx, "zh-CN"));
 
@@ -241,11 +252,36 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
 
     // 依次打开 Markdown / JSON / JSONL / CSV / TSV / SVG / Image / Text，验证动态顶级菜单与右侧导航栏。
     let format_cases = [
-        (FormatId::MARKDOWN, DocumentCapabilities::markdown(), "live", "Markdown"),
-        (FormatId::JSON, DocumentCapabilities::structured(), "JSON 图谱", "JSON"),
-        (FormatId::JSON_LINES, DocumentCapabilities::structured(), "JSONL", "JSONL"),
-        (FormatId::CSV, DocumentCapabilities::structured(), "表格", "CSV"),
-        (FormatId::TSV, DocumentCapabilities::structured(), "表格", "TSV"),
+        (
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            "live",
+            "Markdown",
+        ),
+        (
+            FormatId::JSON,
+            DocumentCapabilities::structured(),
+            "JSON 图谱",
+            "JSON",
+        ),
+        (
+            FormatId::JSON_LINES,
+            DocumentCapabilities::structured(),
+            "JSONL",
+            "JSONL",
+        ),
+        (
+            FormatId::CSV,
+            DocumentCapabilities::structured(),
+            "表格",
+            "CSV",
+        ),
+        (
+            FormatId::TSV,
+            DocumentCapabilities::structured(),
+            "表格",
+            "TSV",
+        ),
         (
             FormatId::SVG,
             DocumentCapabilities {
@@ -256,8 +292,18 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
             "SVG Preview",
             "SVG",
         ),
-        (FormatId::IMAGE, DocumentCapabilities::read_only_media(), "image", "图片"),
-        (FormatId::PLAIN_TEXT, DocumentCapabilities::source_text(), "source", "文本"),
+        (
+            FormatId::IMAGE,
+            DocumentCapabilities::read_only_media(),
+            "image",
+            "图片",
+        ),
+        (
+            FormatId::PLAIN_TEXT,
+            DocumentCapabilities::source_text(),
+            "source",
+            "文本",
+        ),
     ];
 
     for (format, caps, mode, expected_menu_label) in format_cases {
@@ -317,12 +363,18 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
     assert!(vcx.debug_bounds("wb-menubar-trigger-0").is_some());
 
     // 校验展开一级菜单后遮罩从 34px 标题栏下沿开始，不吞掉同栏其它菜单触发器的直接切换。
-    let file_trigger = vcx.debug_bounds("wb-menubar-trigger-0").expect("file trigger");
-    let edit_trigger = vcx.debug_bounds("wb-menubar-trigger-1").expect("edit trigger");
+    let file_trigger = vcx
+        .debug_bounds("wb-menubar-trigger-0")
+        .expect("file trigger");
+    let edit_trigger = vcx
+        .debug_bounds("wb-menubar-trigger-1")
+        .expect("edit trigger");
     vcx.simulate_click(file_trigger.center(), Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));
-    let backdrop = vcx.debug_bounds("wb-menubar-backdrop").expect("menubar backdrop");
+    let backdrop = vcx
+        .debug_bounds("wb-menubar-backdrop")
+        .expect("menubar backdrop");
     assert!(
         backdrop.top() >= px(WORKBENCH_TITLEBAR_HEIGHT),
         "menubar backdrop must not occlude 34px titlebar: {backdrop:?}"
@@ -352,7 +404,9 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
 
     // 切换工作区至搜索模式后直接呈现搜索框。
     vcx.update(|_window, cx| {
-        sidebar.update(cx, |s, cx| s.set_active_tab(WorkspaceSidebarTab::Search, cx));
+        sidebar.update(cx, |s, cx| {
+            s.set_active_tab(WorkspaceSidebarTab::Search, cx)
+        });
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(vcx.debug_bounds("wb-workspace-search-input").is_some());
@@ -410,11 +464,36 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
 
     // 1. 打开 5 个标签页，最后一个为活动标签 sample.json，验证其整体与关闭按钮均在视口内不被裁切。
     let tab_specs = [
-        ("01-markdown-basics.md", FormatId::MARKDOWN, DocumentCapabilities::markdown(), "live"),
-        ("02-tables-and-code.md", FormatId::MARKDOWN, DocumentCapabilities::markdown(), "live"),
-        ("03-math-and-mermaid.md", FormatId::MARKDOWN, DocumentCapabilities::markdown(), "live"),
-        ("sample.csv", FormatId::CSV, DocumentCapabilities::structured(), "表格"),
-        ("sample.json", FormatId::JSON, DocumentCapabilities::structured(), "JSON 图谱"),
+        (
+            "01-markdown-basics.md",
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            "live",
+        ),
+        (
+            "02-tables-and-code.md",
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            "live",
+        ),
+        (
+            "03-math-and-mermaid.md",
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            "live",
+        ),
+        (
+            "sample.csv",
+            FormatId::CSV,
+            DocumentCapabilities::structured(),
+            "表格",
+        ),
+        (
+            "sample.json",
+            FormatId::JSON,
+            DocumentCapabilities::structured(),
+            "JSON 图谱",
+        ),
     ];
     let mut last_item = None;
     vcx.update(|_window, cx| {
@@ -449,7 +528,9 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
     );
 
     // 2. 验证右下角模式按钮为正方形纯图标按钮（宽 == 高 == 状态栏高度），不平铺模式文字。
-    let status_bounds = vcx.debug_bounds("wb-status-bar").expect("status bar bounds");
+    let status_bounds = vcx
+        .debug_bounds("wb-status-bar")
+        .expect("status bar bounds");
     let mode_btn_bounds = vcx
         .debug_bounds("wb-status-mode-switch")
         .expect("status mode icon button bounds");
@@ -473,7 +554,11 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
     assert!(vcx.debug_bounds("wb-status-picker-check-0").is_some());
 
     // 即使焦点位于会吞掉按键的子编辑器视图，capture_key_down 仍应先拦截 ↑/↓/Enter/Space/Esc。
-    json_item.state.lock().expect("json state").swallow_key_downs = true;
+    json_item
+        .state
+        .lock()
+        .expect("json state")
+        .swallow_key_downs = true;
     vcx.update(|window, cx| {
         let editor_focus = json_item.view_entity.read(cx).focus_handle(cx);
         window.focus(&editor_focus, cx);

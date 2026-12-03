@@ -311,11 +311,13 @@ impl SharedRecoveryState {
                 msg
             })?;
         let (ack_tx, ack_rx) = mpsc::sync_channel::<Result<(), String>>(1);
-        sender.send(RecoveryJob::Flush { ack: ack_tx }).map_err(|_| {
-            let msg = "source recovery thread disconnected during flush".to_owned();
-            self.set_error(msg.clone());
-            msg
-        })?;
+        sender
+            .send(RecoveryJob::Flush { ack: ack_tx })
+            .map_err(|_| {
+                let msg = "source recovery thread disconnected during flush".to_owned();
+                self.set_error(msg.clone());
+                msg
+            })?;
         let Some(limit) = timeout else {
             return Ok(());
         };

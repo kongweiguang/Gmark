@@ -330,8 +330,12 @@ fn export_options_defaults_and_standard_markdown_media_modes_work_without_propri
     );
     assert!(custom_html.contains("href=\"./custom.assets/diagram.svg\">Diagram</a>"));
     assert!(!custom_html.contains("<img "));
-    assert!(custom_html.contains("<video controls preload=\"metadata\" src=\"./custom.assets/clip.mp4\"></video>"));
-    assert!(custom_html.contains("<audio controls preload=\"metadata\" src=\"./custom.assets/track.mp3\"></audio>"));
+    assert!(custom_html.contains(
+        "<video controls preload=\"metadata\" src=\"./custom.assets/clip.mp4\"></video>"
+    ));
+    assert!(custom_html.contains(
+        "<audio controls preload=\"metadata\" src=\"./custom.assets/track.mp3\"></audio>"
+    ));
     assert!(custom_html.contains("gmark-resource-kind\">FILE"));
     assert!(custom_html.contains("href=\"./custom.assets/spec.pdf\""));
     assert!(!custom_html.contains("<video src=\"raw.mp4\">"));
@@ -359,11 +363,26 @@ fn export_blocks_smuggled_javascript_vbscript_and_file_schemes_across_all_media_
     ] {
         let html = render_html_with_options(payload, &theme, "Sec", None, &link_images);
         let lower = html.to_ascii_lowercase();
-        assert!(!lower.contains("<a "), "unexpected clickable link for {payload}: {html}");
-        assert!(!lower.contains("href="), "unexpected href attribute for {payload}: {html}");
-        assert!(!lower.contains("src="), "unexpected src attribute for {payload}: {html}");
-        assert!(html.contains("<div class=\"gmark-resource-card\">"), "expected inert card for {payload}: {html}");
-        assert!(html.contains("协议不支持"), "expected unsafe status card for {payload}: {html}");
+        assert!(
+            !lower.contains("<a "),
+            "unexpected clickable link for {payload}: {html}"
+        );
+        assert!(
+            !lower.contains("href="),
+            "unexpected href attribute for {payload}: {html}"
+        );
+        assert!(
+            !lower.contains("src="),
+            "unexpected src attribute for {payload}: {html}"
+        );
+        assert!(
+            html.contains("<div class=\"gmark-resource-card\">"),
+            "expected inert card for {payload}: {html}"
+        );
+        assert!(
+            html.contains("协议不支持"),
+            "expected unsafe status card for {payload}: {html}"
+        );
     }
 
     for media_payload in [
@@ -373,8 +392,14 @@ fn export_blocks_smuggled_javascript_vbscript_and_file_schemes_across_all_media_
     ] {
         let html = render_html_with_options(media_payload, &theme, "Sec", None, &link_images);
         let lower = html.to_ascii_lowercase();
-        assert!(!lower.contains("<video"), "unexpected <video> for {media_payload}: {html}");
-        assert!(!lower.contains("src="), "unexpected src attribute for {media_payload}: {html}");
+        assert!(
+            !lower.contains("<video"),
+            "unexpected <video> for {media_payload}: {html}"
+        );
+        assert!(
+            !lower.contains("src="),
+            "unexpected src attribute for {media_payload}: {html}"
+        );
     }
 
     let legacy_vbscript = render_html(
@@ -407,14 +432,19 @@ fn two_stage_inline_export_preserves_extensionless_legacy_explicit_video_links()
         "[Local](./video.dat \"gmark:resource;type=video\")"
     );
 
-    let direct_html =
-        render_html_with_options(markdown, &ExportTheme::default(), "Direct", Some(&root), &options);
+    let direct_html = render_html_with_options(
+        markdown,
+        &ExportTheme::default(),
+        "Direct",
+        Some(&root),
+        &options,
+    );
     assert!(direct_html.contains(
         "<video controls preload=\"metadata\" src=\"https://example.test/stream\"></video>"
     ));
-    assert!(direct_html.contains(
-        "<video controls preload=\"metadata\" src=\"./video.dat\"></video>"
-    ));
+    assert!(
+        direct_html.contains("<video controls preload=\"metadata\" src=\"./video.dat\"></video>")
+    );
     assert!(!direct_html.contains("gmark:resource"));
 
     let prepared = prepare_html_resources_with_options(

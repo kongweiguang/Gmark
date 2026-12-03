@@ -210,16 +210,43 @@ impl SettingsView {
         }
     }
 
-    #[must_use] pub const fn item_id(&self) -> PaneItemId { self.item_id }
-    #[must_use] pub fn preferences(&self) -> &AppPreferences { &self.preferences }
-    #[must_use] pub const fn active_section(&self) -> SettingsSection { self.active_section }
-    #[must_use] pub fn search_query(&self) -> &str { &self.search_query }
-    #[must_use] pub fn edit_generation(&self) -> u64 { self.autosave.edit_generation() }
-    #[must_use] pub fn saved_generation(&self) -> u64 { self.autosave.saved_generation() }
-    #[must_use] pub fn save_error(&self) -> Option<&str> { self.save_error.as_deref() }
-    #[must_use] pub const fn is_reset_confirmation_pending(&self) -> bool { self.confirm_reset_pending }
+    #[must_use]
+    pub const fn item_id(&self) -> PaneItemId {
+        self.item_id
+    }
+    #[must_use]
+    pub fn preferences(&self) -> &AppPreferences {
+        &self.preferences
+    }
+    #[must_use]
+    pub const fn active_section(&self) -> SettingsSection {
+        self.active_section
+    }
+    #[must_use]
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+    #[must_use]
+    pub fn edit_generation(&self) -> u64 {
+        self.autosave.edit_generation()
+    }
+    #[must_use]
+    pub fn saved_generation(&self) -> u64 {
+        self.autosave.saved_generation()
+    }
+    #[must_use]
+    pub fn save_error(&self) -> Option<&str> {
+        self.save_error.as_deref()
+    }
+    #[must_use]
+    pub const fn is_reset_confirmation_pending(&self) -> bool {
+        self.confirm_reset_pending
+    }
     /// 返回自视图创建以来触发磁盘主题色板同步的次数（供性能回归测试验证非主题变更零扫盘）。
-    #[must_use] pub const fn swatch_disk_sync_count(&self) -> usize { self.swatch_disk_sync_count }
+    #[must_use]
+    pub const fn swatch_disk_sync_count(&self) -> usize {
+        self.swatch_disk_sync_count
+    }
 
     /// 切换左侧激活分区并取消未确认的重置提示。
     pub fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -343,12 +370,7 @@ impl SettingsView {
     ///
     /// SVG 仅支持 `preview` / `source` / `split`，传入非法值（含 `live`）将经
     /// `FormatDefaultModes::normalized()` 自动安全回退至 `preview`。
-    pub fn set_format_default_mode(
-        &mut self,
-        format_id: &str,
-        mode: &str,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_format_default_mode(&mut self, format_id: &str, mode: &str, cx: &mut Context<Self>) {
         let mode_owned = mode.to_owned();
         let format_key = format_id.trim().to_ascii_lowercase();
         self.mutate_preferences(

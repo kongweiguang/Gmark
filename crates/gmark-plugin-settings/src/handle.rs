@@ -21,7 +21,9 @@ use gmark_plugin_sdk::{
     PreparedSave, SaveMode, StatusBarContribution,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
-use gpui::{AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window};
+use gpui::{
+    AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
+};
 
 use crate::hooks::SettingsHostHooks;
 use crate::i18n::SettingsI18n;
@@ -180,7 +182,9 @@ impl PaneItemHandle for SettingsPaneItemHandle {
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
         StatusBarContribution {
-            mode_label: Some(SharedString::from(SettingsI18n::current(cx).text("tab_title"))),
+            mode_label: Some(SharedString::from(
+                SettingsI18n::current(cx).text("tab_title"),
+            )),
             read_only: false,
             ..StatusBarContribution::default()
         }

@@ -243,7 +243,8 @@ impl SourceSurfaceView {
         visible_total: usize,
         row_height: f32,
     ) -> bool {
-        if visible_total <= SOURCE_LIST_WINDOW_ROWS || !row_height.is_finite() || row_height <= 0.0 {
+        if visible_total <= SOURCE_LIST_WINDOW_ROWS || !row_height.is_finite() || row_height <= 0.0
+        {
             return false;
         }
         let max_origin = visible_total.saturating_sub(SOURCE_LIST_WINDOW_ROWS);
@@ -381,7 +382,9 @@ impl SourceSurfaceView {
             return;
         }
         let total_lines = self.line_count();
-        let context_start = visible.start.saturating_sub(HIGHLIGHT_CONTEXT_PADDING_LINES);
+        let context_start = visible
+            .start
+            .saturating_sub(HIGHLIGHT_CONTEXT_PADDING_LINES);
         let context_end = visible
             .end
             .saturating_add(HIGHLIGHT_CONTEXT_PADDING_LINES)

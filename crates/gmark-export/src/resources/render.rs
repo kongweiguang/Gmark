@@ -120,12 +120,12 @@ pub(crate) fn render_inline_media_html(
     let escaped_href = escape_html(href);
     let escaped_label = escape_html(&link.label);
     let element = match link.kind {
-        StandardMediaKind::Video => format!(
-            "<video controls preload=\"metadata\" src=\"{escaped_href}\"></video>"
-        ),
-        StandardMediaKind::Audio => format!(
-            "<audio controls preload=\"metadata\" src=\"{escaped_href}\"></audio>"
-        ),
+        StandardMediaKind::Video => {
+            format!("<video controls preload=\"metadata\" src=\"{escaped_href}\"></video>")
+        }
+        StandardMediaKind::Audio => {
+            format!("<audio controls preload=\"metadata\" src=\"{escaped_href}\"></audio>")
+        }
         StandardMediaKind::Image | StandardMediaKind::File => {
             return render_resource_card_html(link, Some(href), locale.status_ready());
         }
@@ -164,8 +164,8 @@ pub(crate) fn render_prepared_inline_media_markdown(
     if !link.is_legacy_resource_marker {
         return standard;
     }
-    let reparsed_matches = parse_standard_media_link(&standard, None)
-        .is_some_and(|parsed| parsed.kind == link.kind);
+    let reparsed_matches =
+        parse_standard_media_link(&standard, None).is_some_and(|parsed| parsed.kind == link.kind);
     if reparsed_matches {
         return standard;
     }

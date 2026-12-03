@@ -291,7 +291,9 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
     assert!(visual_cx.debug_bounds("wb-titlebar-format-badge").is_none());
     assert!(
         visual_cx.debug_bounds("wb-titlebar-quick-open").is_none()
-            && visual_cx.debug_bounds("wb-titlebar-command-palette").is_none()
+            && visual_cx
+                .debug_bounds("wb-titlebar-command-palette")
+                .is_none()
             && visual_cx.debug_bounds("wb-titlebar-doc-sidebar").is_none()
             && visual_cx.debug_bounds("wb-titlebar-updates").is_none()
             && visual_cx.debug_bounds("wb-titlebar-settings").is_some()

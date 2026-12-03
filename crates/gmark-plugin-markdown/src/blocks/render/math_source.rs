@@ -225,8 +225,9 @@ impl Block {
             match crate::render::latex::render_inline_math_svg(&body, text_color, font_size) {
                 Ok(rendered) => {
                     if let Some(session) = visible_session {
-                        let projection =
-                            gmark_math_edit::MathVisualProjection::from_document(session.document());
+                        let projection = gmark_math_edit::MathVisualProjection::from_document(
+                            session.document(),
+                        );
                         render_math_editing_svg_content(
                             &rendered,
                             theme,

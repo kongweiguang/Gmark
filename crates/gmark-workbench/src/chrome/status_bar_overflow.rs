@@ -72,7 +72,10 @@ pub fn partition_status_bar_overflow(
         if config.show_cursor_position
             && let Some(cursor_text) = &summary.cursor_text
         {
-            entries.push(info_entry("overflow-cursor".to_owned(), cursor_text.clone()));
+            entries.push(info_entry(
+                "overflow-cursor".to_owned(),
+                cursor_text.clone(),
+            ));
         }
         if config.show_word_count
             && let Some(word_count_text) = &summary.word_count_text
@@ -123,10 +126,7 @@ pub fn open_status_overflow_picker(
     if options.is_empty() {
         return false;
     }
-    let initial_selected = options
-        .iter()
-        .position(|entry| !entry.disabled)
-        .or(Some(0));
+    let initial_selected = options.iter().position(|entry| !entry.disabled).or(Some(0));
     let picker = StatusPickerOverlay {
         category: "status_overflow".into(),
         options,

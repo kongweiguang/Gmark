@@ -12,9 +12,7 @@ use anyhow::anyhow;
 use gmark_markdown::{ResourceLocation, StandardMediaKind};
 
 use crate::markup::{is_closing_fence, opening_fence};
-use crate::{
-    ExportCancellation, ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions,
-};
+use crate::{ExportCancellation, ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions};
 
 use assets::{
     cleanup_created_resources, ensure_export_asset_directory, public_export_asset_path,
@@ -233,10 +231,9 @@ pub fn prepare_html_resources_with_locale<C: ExportCancellation + ?Sized>(
             }
             let rendered = match (link.kind, mode) {
                 (_, ExportMediaMode::Card)
-                | (
-                    StandardMediaKind::File | StandardMediaKind::Image,
-                    ExportMediaMode::Inline,
-                ) => render_resource_card_html(&link, href.as_deref(), status),
+                | (StandardMediaKind::File | StandardMediaKind::Image, ExportMediaMode::Inline) => {
+                    render_resource_card_html(&link, href.as_deref(), status)
+                }
                 (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
                     match href.as_deref() {
                         Some(target_href) => {
@@ -251,11 +248,7 @@ pub fn prepare_html_resources_with_locale<C: ExportCancellation + ?Sized>(
                         render_resource_card_html(&link, None, status)
                     }
                     None if !is_safe_export_url(&link.destination, true) => {
-                        render_resource_card_html(
-                            &link,
-                            None,
-                            locale.status_unsupported_protocol(),
-                        )
+                        render_resource_card_html(&link, None, locale.status_unsupported_protocol())
                     }
                     None => render_standard_link_markdown(&link, &link.destination, true),
                 },
@@ -348,12 +341,11 @@ pub(crate) fn rewrite_standalone_media_blocks(
             }
             let rendered = match (link.kind, mode) {
                 (_, ExportMediaMode::Card)
-                | (
-                    StandardMediaKind::File | StandardMediaKind::Image,
-                    ExportMediaMode::Inline,
-                ) => {
+                | (StandardMediaKind::File | StandardMediaKind::Image, ExportMediaMode::Inline) => {
                     let (href, status) = match &link.location {
-                        ResourceLocation::Local(_) if is_file_uri_destination(&link.destination) => {
+                        ResourceLocation::Local(_)
+                            if is_file_uri_destination(&link.destination) =>
+                        {
                             (None, locale.status_unsupported_protocol())
                         }
                         ResourceLocation::Local(path) if path.is_file() => {
@@ -373,22 +365,14 @@ pub(crate) fn rewrite_standalone_media_blocks(
                 }
                 (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
                     if link.is_unsafe_url() || !is_safe_export_url(&link.destination, false) {
-                        render_resource_card_html(
-                            &link,
-                            None,
-                            locale.status_unsupported_protocol(),
-                        )
+                        render_resource_card_html(&link, None, locale.status_unsupported_protocol())
                     } else {
                         render_inline_media_html(&link, &link.destination, locale)
                     }
                 }
                 (_, ExportMediaMode::Link) => {
                     if link.is_unsafe_url() || !is_safe_export_url(&link.destination, true) {
-                        render_resource_card_html(
-                            &link,
-                            None,
-                            locale.status_unsupported_protocol(),
-                        )
+                        render_resource_card_html(&link, None, locale.status_unsupported_protocol())
                     } else if link.is_image_syntax {
                         render_standard_link_html(&link, &link.destination, locale)
                     } else if link.is_legacy_resource_marker {

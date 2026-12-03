@@ -19,10 +19,10 @@ use gmark_paged_document::{
 use thiserror::Error;
 
 mod controller;
-#[path = "lib_parts/save_snapshot.rs"]
-mod save_snapshot;
 mod recovery;
 mod resident;
+#[path = "lib_parts/save_snapshot.rs"]
+mod save_snapshot;
 #[path = "lib_parts/session_io.rs"]
 mod session_io;
 

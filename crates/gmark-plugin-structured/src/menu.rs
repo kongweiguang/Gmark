@@ -58,16 +58,8 @@ pub(crate) fn build_structured_menu_contribution(
                 ),
             ],
         ),
-        "tsv" => (
-            "menu.format.tsv",
-            "TSV",
-            delimited_items(zh, mode_disabled),
-        ),
-        _ => (
-            "menu.format.csv",
-            "CSV",
-            delimited_items(zh, mode_disabled),
-        ),
+        "tsv" => ("menu.format.tsv", "TSV", delimited_items(zh, mode_disabled)),
+        _ => ("menu.format.csv", "CSV", delimited_items(zh, mode_disabled)),
     };
 
     items.push(DocumentMenuEntry::Separator);

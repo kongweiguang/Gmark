@@ -73,8 +73,10 @@ impl MarkdownView {
                     return None;
                 }
                 let text = blk.selectable_display_text();
-                let lo = clamp_char_boundary(text, blk.selected_range.start.min(blk.selected_range.end));
-                let hi = clamp_char_boundary(text, blk.selected_range.start.max(blk.selected_range.end));
+                let lo =
+                    clamp_char_boundary(text, blk.selected_range.start.min(blk.selected_range.end));
+                let hi =
+                    clamp_char_boundary(text, blk.selected_range.start.max(blk.selected_range.end));
                 (hi > lo).then(|| count_characters(&text[lo..hi]))
             });
             self.live_selection_chars = self
@@ -289,12 +291,7 @@ impl MarkdownView {
             return (hi > lo).then(|| text[lo..hi].to_owned());
         }
         let mut out = String::new();
-        for (idx, item) in visible
-            .iter()
-            .enumerate()
-            .take(end_idx + 1)
-            .skip(start_idx)
-        {
+        for (idx, item) in visible.iter().enumerate().take(end_idx + 1).skip(start_idx) {
             if idx > start_idx {
                 out.push('\n');
             }
@@ -328,18 +325,16 @@ impl MarkdownView {
             return line;
         }
         let visible = self.tree.visible_blocks();
-        let Some(root_vis_idx) = self.tree.visible_index_for_entity_id(root_entity.entity_id())
+        let Some(root_vis_idx) = self
+            .tree
+            .visible_index_for_entity_id(root_entity.entity_id())
         else {
             return line;
         };
         let Some(target_vis_idx) = self.tree.visible_index_for_entity_id(entity_id) else {
             return line;
         };
-        for item in visible
-            .iter()
-            .take(target_vis_idx)
-            .skip(root_vis_idx)
-        {
+        for item in visible.iter().take(target_vis_idx).skip(root_vis_idx) {
             let text = item.entity.read(cx).display_text();
             line = line.saturating_add(1 + text.bytes().filter(|&b| b == b'\n').count());
         }

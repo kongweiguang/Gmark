@@ -424,34 +424,173 @@ pub(super) fn build_table_axis_context_menu_request_with_alignment(
     };
     let mut items = match kind {
         TableAxisKind::Row => vec![
-            entry("table-row-insert-above", ui.table_insert_row_above.to_owned(), false, format!("markdown:table_row:insert_above:{index}")),
-            entry("table-row-insert-below", ui.table_insert_row_below.to_owned(), false, format!("markdown:table_row:insert_below:{index}")),
-            entry("table-row-duplicate", (if zh { "复制当前行" } else { "Duplicate Row" }).to_owned(), false, format!("markdown:set_block:table_row_duplicate:{index}")),
-            entry("table-row-clear", (if zh { "清空当前行" } else { "Clear Row" }).to_owned(), false, format!("markdown:set_block:table_row_clear:{index}")),
-            entry("table-row-move-up", (if zh { "上移行" } else { "Move Row Up" }).to_owned(), false, format!("markdown:set_block:table_row_move_up:{index}")),
-            entry("table-row-move-down", (if zh { "下移行" } else { "Move Row Down" }).to_owned(), false, format!("markdown:set_block:table_row_move_down:{index}")),
-            entry("table-row-delete", ui.table_delete_row.clone(), true, format!("markdown:table_row:delete:{index}")),
-            entry("table-delete-whole", (if zh { "删除整张表格" } else { "Delete Table" }).to_owned(), true, "markdown:set_block:table_delete_whole".to_owned()),
+            entry(
+                "table-row-insert-above",
+                ui.table_insert_row_above.to_owned(),
+                false,
+                format!("markdown:table_row:insert_above:{index}"),
+            ),
+            entry(
+                "table-row-insert-below",
+                ui.table_insert_row_below.to_owned(),
+                false,
+                format!("markdown:table_row:insert_below:{index}"),
+            ),
+            entry(
+                "table-row-duplicate",
+                (if zh {
+                    "复制当前行"
+                } else {
+                    "Duplicate Row"
+                })
+                .to_owned(),
+                false,
+                format!("markdown:set_block:table_row_duplicate:{index}"),
+            ),
+            entry(
+                "table-row-clear",
+                (if zh { "清空当前行" } else { "Clear Row" }).to_owned(),
+                false,
+                format!("markdown:set_block:table_row_clear:{index}"),
+            ),
+            entry(
+                "table-row-move-up",
+                (if zh { "上移行" } else { "Move Row Up" }).to_owned(),
+                false,
+                format!("markdown:set_block:table_row_move_up:{index}"),
+            ),
+            entry(
+                "table-row-move-down",
+                (if zh { "下移行" } else { "Move Row Down" }).to_owned(),
+                false,
+                format!("markdown:set_block:table_row_move_down:{index}"),
+            ),
+            entry(
+                "table-row-delete",
+                ui.table_delete_row.clone(),
+                true,
+                format!("markdown:table_row:delete:{index}"),
+            ),
+            entry(
+                "table-delete-whole",
+                (if zh {
+                    "删除整张表格"
+                } else {
+                    "Delete Table"
+                })
+                .to_owned(),
+                true,
+                "markdown:set_block:table_delete_whole".to_owned(),
+            ),
         ],
         TableAxisKind::Column => {
             let align = current_alignment.unwrap_or(TableColumnAlignment::Default);
             vec![
-                entry("table-col-insert-left", ui.table_insert_col_left.to_owned(), false, format!("markdown:table_col:insert_left:{index}")),
-                entry("table-col-insert-right", ui.table_insert_col_right.to_owned(), false, format!("markdown:table_col:insert_right:{index}")),
-                entry("table-col-align-left", align_label(&ui.table_align_left, matches!(align, TableColumnAlignment::Left | TableColumnAlignment::Default)), false, format!("markdown:table_col:align_left:{index}")),
-                entry("table-col-align-center", align_label(&ui.table_align_center, align == TableColumnAlignment::Center), false, format!("markdown:table_col:align_center:{index}")),
-                entry("table-col-align-right", align_label(&ui.table_align_right, align == TableColumnAlignment::Right), false, format!("markdown:table_col:align_right:{index}")),
-                entry("table-col-duplicate", (if zh { "复制当前列" } else { "Duplicate Column" }).to_owned(), false, format!("markdown:set_block:table_col_duplicate:{index}")),
-                entry("table-col-clear", (if zh { "清空当前列" } else { "Clear Column" }).to_owned(), false, format!("markdown:set_block:table_col_clear:{index}")),
-                entry("table-col-move-left", (if zh { "左移列" } else { "Move Column Left" }).to_owned(), false, format!("markdown:set_block:table_col_move_left:{index}")),
-                entry("table-col-move-right", (if zh { "右移列" } else { "Move Column Right" }).to_owned(), false, format!("markdown:set_block:table_col_move_right:{index}")),
-                entry("table-col-delete", ui.table_delete_col.clone(), true, format!("markdown:table_col:delete:{index}")),
-                entry("table-delete-whole", (if zh { "删除整张表格" } else { "Delete Table" }).to_owned(), true, "markdown:set_block:table_delete_whole".to_owned()),
+                entry(
+                    "table-col-insert-left",
+                    ui.table_insert_col_left.to_owned(),
+                    false,
+                    format!("markdown:table_col:insert_left:{index}"),
+                ),
+                entry(
+                    "table-col-insert-right",
+                    ui.table_insert_col_right.to_owned(),
+                    false,
+                    format!("markdown:table_col:insert_right:{index}"),
+                ),
+                entry(
+                    "table-col-align-left",
+                    align_label(
+                        &ui.table_align_left,
+                        matches!(
+                            align,
+                            TableColumnAlignment::Left | TableColumnAlignment::Default
+                        ),
+                    ),
+                    false,
+                    format!("markdown:table_col:align_left:{index}"),
+                ),
+                entry(
+                    "table-col-align-center",
+                    align_label(
+                        &ui.table_align_center,
+                        align == TableColumnAlignment::Center,
+                    ),
+                    false,
+                    format!("markdown:table_col:align_center:{index}"),
+                ),
+                entry(
+                    "table-col-align-right",
+                    align_label(&ui.table_align_right, align == TableColumnAlignment::Right),
+                    false,
+                    format!("markdown:table_col:align_right:{index}"),
+                ),
+                entry(
+                    "table-col-duplicate",
+                    (if zh {
+                        "复制当前列"
+                    } else {
+                        "Duplicate Column"
+                    })
+                    .to_owned(),
+                    false,
+                    format!("markdown:set_block:table_col_duplicate:{index}"),
+                ),
+                entry(
+                    "table-col-clear",
+                    (if zh {
+                        "清空当前列"
+                    } else {
+                        "Clear Column"
+                    })
+                    .to_owned(),
+                    false,
+                    format!("markdown:set_block:table_col_clear:{index}"),
+                ),
+                entry(
+                    "table-col-move-left",
+                    (if zh { "左移列" } else { "Move Column Left" }).to_owned(),
+                    false,
+                    format!("markdown:set_block:table_col_move_left:{index}"),
+                ),
+                entry(
+                    "table-col-move-right",
+                    (if zh { "右移列" } else { "Move Column Right" }).to_owned(),
+                    false,
+                    format!("markdown:set_block:table_col_move_right:{index}"),
+                ),
+                entry(
+                    "table-col-delete",
+                    ui.table_delete_col.clone(),
+                    true,
+                    format!("markdown:table_col:delete:{index}"),
+                ),
+                entry(
+                    "table-delete-whole",
+                    (if zh {
+                        "删除整张表格"
+                    } else {
+                        "Delete Table"
+                    })
+                    .to_owned(),
+                    true,
+                    "markdown:set_block:table_delete_whole".to_owned(),
+                ),
             ]
         }
     };
-    items.push(entry("table-insert-dialog", ui.table_insert_menu.to_owned(), false, "markdown:table_insert:3x3".to_owned()));
-    items.push(entry("table-merge-fragments", ui.table_merge_menu.to_owned(), false, "markdown:table_merge".to_owned()));
+    items.push(entry(
+        "table-insert-dialog",
+        ui.table_insert_menu.to_owned(),
+        false,
+        "markdown:table_insert:3x3".to_owned(),
+    ));
+    items.push(entry(
+        "table-merge-fragments",
+        ui.table_merge_menu.to_owned(),
+        false,
+        "markdown:table_merge".to_owned(),
+    ));
     OverlayRequest::OpenContextMenu {
         title: Some(label),
         anchor_x,

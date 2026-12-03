@@ -383,9 +383,7 @@ fn consume_edit(
                 }
                 let mut edits = Vec::new();
                 edits.try_reserve_exact(edit_count as usize).map_err(|_| {
-                    PagedDocumentError::Recovery(
-                        "recovery batch edit allocation failed".to_owned(),
-                    )
+                    PagedDocumentError::Recovery("recovery batch edit allocation failed".to_owned())
                 })?;
                 *pending_batch = Some(PendingBatchReplace {
                     transaction,

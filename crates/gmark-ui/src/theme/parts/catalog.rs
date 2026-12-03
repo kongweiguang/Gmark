@@ -4,8 +4,8 @@ use super::*;
 use std::{path::PathBuf, sync::Arc};
 
 use gmark_config::{
-    AppDirs, DEFAULT_MARKDOWN_STYLE_ID, normalize_editor_content_width,
-    normalize_editor_font_size, normalize_editor_line_height_percent, read_app_preferences,
+    AppDirs, DEFAULT_MARKDOWN_STYLE_ID, normalize_editor_content_width, normalize_editor_font_size,
+    normalize_editor_line_height_percent, read_app_preferences,
 };
 use gpui::{App, Global, WindowAppearance};
 

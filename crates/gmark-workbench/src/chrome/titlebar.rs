@@ -262,12 +262,34 @@ fn render_right_utility_actions(
         .first()
         .map(|raw| format_shortcut_for_display(raw))
         .unwrap_or_else(|| format_shortcut_for_display("secondary-,"));
-    let settings_tip: SharedString = if zh { format!("设置 ({shortcut})") } else { format!("Settings ({shortcut})") }.into();
+    let settings_tip: SharedString = if zh {
+        format!("设置 ({shortcut})")
+    } else {
+        format!("Settings ({shortcut})")
+    }
+    .into();
     let update_btn = callbacks.has_pending_update.then(|| {
-        let tip = callbacks.update_tooltip.clone().unwrap_or_else(|| strings.update_available_title.clone().into());
-        titlebar_action_button("wb-titlebar-updates", TITLEBAR_UPDATE_ICON, tip, true, callbacks.on_check_updates.clone(), style)
+        let tip = callbacks
+            .update_tooltip
+            .clone()
+            .unwrap_or_else(|| strings.update_available_title.clone().into());
+        titlebar_action_button(
+            "wb-titlebar-updates",
+            TITLEBAR_UPDATE_ICON,
+            tip,
+            true,
+            callbacks.on_check_updates.clone(),
+            style,
+        )
     });
-    let settings_btn = titlebar_action_button("wb-titlebar-settings", TITLEBAR_SETTINGS_ICON, settings_tip, false, callbacks.on_open_settings.clone(), style);
+    let settings_btn = titlebar_action_button(
+        "wb-titlebar-settings",
+        TITLEBAR_SETTINGS_ICON,
+        settings_tip,
+        false,
+        callbacks.on_open_settings.clone(),
+        style,
+    );
 
     div()
         .id("wb-titlebar-actions")
@@ -282,7 +304,13 @@ fn render_right_utility_actions(
         .when_some(update_btn, |this, btn| this.child(btn))
         .child(settings_btn)
         .when(show_trailing_divider, |this| {
-            this.child(div().w(px(1.0)).h(px(14.0)).mx(px(4.0)).bg(style.material.border))
+            this.child(
+                div()
+                    .w(px(1.0))
+                    .h(px(14.0))
+                    .mx(px(4.0))
+                    .bg(style.material.border),
+            )
         })
         .into_any_element()
 }
@@ -308,7 +336,12 @@ fn titlebar_action_button(
         .cursor_pointer()
         .hover(move |s| s.bg(style.hover_bg))
         .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
-        .child(svg().path(icon_path).size(px(14.0)).text_color(style.action_icon))
+        .child(
+            svg()
+                .path(icon_path)
+                .size(px(14.0))
+                .text_color(style.action_icon),
+        )
         .when(show_badge_dot, |this| {
             this.child(
                 div()
@@ -466,7 +499,12 @@ fn window_control_button(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(style.hover_bg))
-        .child(svg().path(icon).size(px(TITLEBAR_ICON_SIZE)).text_color(style.icon));
+        .child(
+            svg()
+                .path(icon)
+                .size(px(TITLEBAR_ICON_SIZE))
+                .text_color(style.icon),
+        );
     match strategy {
         TitlebarControlStrategy::SystemHitTest => btn.window_control_area(area).into_any_element(),
         TitlebarControlStrategy::AppCallback => btn

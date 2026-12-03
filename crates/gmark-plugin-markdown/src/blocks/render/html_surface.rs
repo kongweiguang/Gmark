@@ -46,10 +46,9 @@ impl Block {
             if let Ok(buf) = self.html_rendered_text_buffer.lock() {
                 self.html_rendered_text = buf.clone();
             }
-            let bounds_probe =
-                super::selectable_elements::bounds_probe_canvas(std::sync::Arc::clone(
-                    &self.visual_fallback_bounds,
-                ));
+            let bounds_probe = super::selectable_elements::bounds_probe_canvas(
+                std::sync::Arc::clone(&self.visual_fallback_bounds),
+            );
             let html_surface = div()
                 .debug_selector(|| "rendered-html-surface".to_owned())
                 .relative()

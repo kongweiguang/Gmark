@@ -141,7 +141,12 @@ impl PaneItemHandle for ModeStubItem {
     fn fork_view(&self, _window: &mut Window, _cx: &mut App) -> Result<AnyPaneItem> {
         Ok(AnyPaneItem::new(self.clone()))
     }
-    fn prepare_save(&self, _mode: SaveMode, _window: &mut Window, _cx: &mut App) -> Result<PreparedSave> {
+    fn prepare_save(
+        &self,
+        _mode: SaveMode,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<PreparedSave> {
         Ok(PreparedSave::Unsupported("stub".into()))
     }
     fn execute_save(&self, _p: &Path, _c: bool, _w: &mut Window, _cx: &mut App) -> Result<()> {
@@ -287,7 +292,10 @@ fn titlebar_update_and_settings_buttons_trigger_callbacks_and_singleton_settings
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(settings_clicks.load(Ordering::SeqCst), 2);
     let tab_count = wb.read_with(vcx, |this, _| this.pane_tree().all_tabs().len());
-    assert_eq!(tab_count, 2, "must contain only note.md + 1 singleton settings tab");
+    assert_eq!(
+        tab_count, 2,
+        "must contain only note.md + 1 singleton settings tab"
+    );
     assert!(
         vcx.debug_bounds("wb-status-mode-switch").is_none(),
         "Settings tab must hide bottom-right mode button"
@@ -455,22 +463,73 @@ fn titlebar_update_button_is_on_demand_and_click_preserves_ready_state(cx: &mut 
 
     // 1. 纯模型真值：无更新/信息态隐藏，可用/进行中/就绪/可操作失败态显示。
     for hidden in [
-        UpdatePanelState::Hidden, UpdatePanelState::Restoring, UpdatePanelState::Checking,
-        UpdatePanelState::UpToDate { current_version: "1.0".into(), latest_version: "1.0".into() },
-        UpdatePanelState::Succeeded { version: "1.1".into(), message: "ok".into() },
+        UpdatePanelState::Hidden,
+        UpdatePanelState::Restoring,
+        UpdatePanelState::Checking,
+        UpdatePanelState::UpToDate {
+            current_version: "1.0".into(),
+            latest_version: "1.0".into(),
+        },
+        UpdatePanelState::Succeeded {
+            version: "1.1".into(),
+            message: "ok".into(),
+        },
         UpdatePanelState::UnconfiguredDevBuild,
-        UpdatePanelState::Failed { message: "err".into(), retryable: false, has_manual_download: false },
-    ] { assert!(!hidden.shows_titlebar_button(), "expected hidden for {hidden:?}"); }
+        UpdatePanelState::Failed {
+            message: "err".into(),
+            retryable: false,
+            has_manual_download: false,
+        },
+    ] {
+        assert!(
+            !hidden.shows_titlebar_button(),
+            "expected hidden for {hidden:?}"
+        );
+    }
     for visible in [
-        UpdatePanelState::Available { version: "1.2".into(), notes: "".into(), can_self_install: true, unsigned: false },
-        UpdatePanelState::Downloading { version: "1.2".into(), downloaded_bytes: 50, total_bytes: 100, bytes_per_second: 10 },
-        UpdatePanelState::Paused { version: "1.2".into(), downloaded_bytes: 50, total_bytes: 100 },
-        UpdatePanelState::Verifying { version: "1.2".into() },
-        UpdatePanelState::Ready { version: "1.2".into(), unsigned: false },
-        UpdatePanelState::StagingInstall { version: "1.2".into() },
-        UpdatePanelState::Failed { message: "net".into(), retryable: true, has_manual_download: false },
-        UpdatePanelState::Failed { message: "sig".into(), retryable: false, has_manual_download: true },
-    ] { assert!(visible.shows_titlebar_button(), "expected visible for {visible:?}"); }
+        UpdatePanelState::Available {
+            version: "1.2".into(),
+            notes: "".into(),
+            can_self_install: true,
+            unsigned: false,
+        },
+        UpdatePanelState::Downloading {
+            version: "1.2".into(),
+            downloaded_bytes: 50,
+            total_bytes: 100,
+            bytes_per_second: 10,
+        },
+        UpdatePanelState::Paused {
+            version: "1.2".into(),
+            downloaded_bytes: 50,
+            total_bytes: 100,
+        },
+        UpdatePanelState::Verifying {
+            version: "1.2".into(),
+        },
+        UpdatePanelState::Ready {
+            version: "1.2".into(),
+            unsigned: false,
+        },
+        UpdatePanelState::StagingInstall {
+            version: "1.2".into(),
+        },
+        UpdatePanelState::Failed {
+            message: "net".into(),
+            retryable: true,
+            has_manual_download: false,
+        },
+        UpdatePanelState::Failed {
+            message: "sig".into(),
+            retryable: false,
+            has_manual_download: true,
+        },
+    ] {
+        assert!(
+            visible.shows_titlebar_button(),
+            "expected visible for {visible:?}"
+        );
+    }
 
     // 2. 真实顶栏渲染：Hidden 隐藏按钮、Ready 显示按钮，点击聚焦面板且绝不覆盖 Ready 状态。
     let mut panel_out = None;
@@ -478,9 +537,16 @@ fn titlebar_update_button_is_on_demand_and_click_preserves_ready_state(cx: &mut 
         let mut wb = Workbench::new(cx);
         let panel = cx.new(UpdatePanelView::new);
         let panel_cb = panel.clone();
-        let mut slot = StandardChromeSlot::for_workbench(cx.entity().downgrade()).with_update_panel(panel.clone());
-        slot.titlebar_config = TitleBarConfig { enabled: true, app_name: "GMark".into(), show_window_controls: true };
-        slot.titlebar_callbacks.on_check_updates = Some(Rc::new(move |w, cx| { let _ = panel_cb.update(cx, |v, cx| v.focus_panel(w, cx)); }));
+        let mut slot = StandardChromeSlot::for_workbench(cx.entity().downgrade())
+            .with_update_panel(panel.clone());
+        slot.titlebar_config = TitleBarConfig {
+            enabled: true,
+            app_name: "GMark".into(),
+            show_window_controls: true,
+        };
+        slot.titlebar_callbacks.on_check_updates = Some(Rc::new(move |w, cx| {
+            let _ = panel_cb.update(cx, |v, cx| v.focus_panel(w, cx));
+        }));
         wb.set_chrome_slot(Box::new(slot), cx);
         panel_out = Some(panel);
         wb
@@ -488,10 +554,21 @@ fn titlebar_update_button_is_on_demand_and_click_preserves_ready_state(cx: &mut 
     let panel = panel_out.expect("update panel");
     vcx.simulate_resize(size(px(1200.0), px(720.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(vcx.debug_bounds("wb-titlebar-updates").is_none() && vcx.debug_bounds("wb-titlebar-settings").is_some());
-    let ready = UpdatePanelState::Ready { version: "1.2.0".into(), unsigned: false };
-    vcx.update(|w, cx| { panel.update(cx, |v, cx| v.set_state(ready.clone(), cx)); w.draw(cx).clear(cx); });
-    let btn = vcx.debug_bounds("wb-titlebar-updates").expect("update button visible in Ready");
+    assert!(
+        vcx.debug_bounds("wb-titlebar-updates").is_none()
+            && vcx.debug_bounds("wb-titlebar-settings").is_some()
+    );
+    let ready = UpdatePanelState::Ready {
+        version: "1.2.0".into(),
+        unsigned: false,
+    };
+    vcx.update(|w, cx| {
+        panel.update(cx, |v, cx| v.set_state(ready.clone(), cx));
+        w.draw(cx).clear(cx);
+    });
+    let btn = vcx
+        .debug_bounds("wb-titlebar-updates")
+        .expect("update button visible in Ready");
     vcx.simulate_click(btn.center(), Modifiers::none());
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert_eq!(panel.read_with(vcx, |v, _| v.state().clone()), ready);

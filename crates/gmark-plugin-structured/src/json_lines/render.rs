@@ -226,7 +226,9 @@ pub fn render_json_lines_panel(
                                 )
                                 .child(
                                     div()
-                                        .debug_selector(move || format!("jsonl-badge-{display_row}"))
+                                        .debug_selector(move || {
+                                            format!("jsonl-badge-{display_row}")
+                                        })
                                         .w(px(badge_w))
                                         .h(px(badge_h))
                                         .flex_shrink_0()

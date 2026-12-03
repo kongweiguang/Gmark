@@ -33,20 +33,8 @@ pub(crate) fn localize_mode_label(raw: &str, strings: &I18nStrings) -> SharedStr
         return SharedString::from(if zh { "分屏" } else { "Split" });
     }
     match lower.as_str() {
-        "live"
-        | "rendered"
-        | "json graph"
-        | "table"
-        | "jsonl"
-        | "structure"
-        | "structure view"
-        | "实时"
-        | "实时编辑"
-        | "实时渲染"
-        | "实时预览"
-        | "json 图谱"
-        | "表格"
-        | "结构视图"
+        "live" | "rendered" | "json graph" | "table" | "jsonl" | "structure" | "structure view"
+        | "实时" | "实时编辑" | "实时渲染" | "实时预览" | "json 图谱" | "表格" | "结构视图"
         | "结构化" => SharedString::from(if zh { "实时编辑" } else { "Live" }),
         "paged source" | "分页源码" => {
             SharedString::from(if zh { "分页源码" } else { "Paged Source" })

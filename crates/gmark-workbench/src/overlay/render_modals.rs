@@ -52,13 +52,9 @@ pub(super) fn render_modal(
         ModalDialogState::ResourceTitle(data) => {
             render_resource_title_modal(data, callbacks, dismiss, theme, strings)
         }
-        ModalDialogState::DiagramOverlay(data) => render_diagram_modal(
-            data.title.clone(),
-            callbacks,
-            dismiss,
-            theme,
-            strings,
-        ),
+        ModalDialogState::DiagramOverlay(data) => {
+            render_diagram_modal(data.title.clone(), callbacks, dismiss, theme, strings)
+        }
         ModalDialogState::Custom(data)
             if matches!(data.kind.as_ref(), "mermaid_svg" | "diagram_overlay") =>
         {
@@ -89,17 +85,15 @@ pub(super) fn render_modal(
                 .child(footer)
                 .into_any_element()
         }
-        ModalDialogState::WorkspaceOp(data) => {
-            render_simple_close_modal(
-                "wb-modal-workspace-op",
-                data.operation.clone(),
-                data.detail.clone(),
-                data.destructive,
-                dismiss,
-                theme,
-                strings,
-            )
-        }
+        ModalDialogState::WorkspaceOp(data) => render_simple_close_modal(
+            "wb-modal-workspace-op",
+            data.operation.clone(),
+            data.detail.clone(),
+            data.destructive,
+            dismiss,
+            theme,
+            strings,
+        ),
         ModalDialogState::Custom(data) => render_simple_close_modal(
             "wb-modal-custom",
             data.title.clone(),
@@ -357,10 +351,10 @@ fn render_export_progress_modal(
     let wb = &theme.colors.workbench;
     let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let progress_text = match data.progress {
-        Some(pct) => strings
-            .shell
-            .export_progress_percent_template
-            .replace("{percent}", &((pct.clamp(0.0, 1.0) * 100.0) as u32).to_string()),
+        Some(pct) => strings.shell.export_progress_percent_template.replace(
+            "{percent}",
+            &((pct.clamp(0.0, 1.0) * 100.0) as u32).to_string(),
+        ),
         None => strings.export_in_progress.clone(),
     };
     let bar_fraction = data.progress.unwrap_or(0.35).clamp(0.05, 1.0);

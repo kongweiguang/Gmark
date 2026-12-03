@@ -122,6 +122,9 @@ fn paged_source_initial_view_request_forces_paged_backend_even_below_resident_li
                 cx,
             )
             .expect("create paged handle");
-        assert_eq!(handle.surface().read(cx).backend_kind(), DocumentBackendKind::Paged);
+        assert_eq!(
+            handle.surface().read(cx).backend_kind(),
+            DocumentBackendKind::Paged
+        );
     });
 }

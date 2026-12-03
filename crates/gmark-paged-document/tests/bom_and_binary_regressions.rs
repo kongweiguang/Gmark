@@ -96,7 +96,10 @@ fn delimited_index_skips_excel_utf8_bom_for_plain_and_quoted_headers() {
         let reloaded =
             DelimitedIndex::build_cached(&source, options, &cache_dir).expect("reload cached");
         assert_eq!(reloaded.headers(), index.headers());
-        let header = reloaded.read_header().expect("read header").expect("has header");
+        let header = reloaded
+            .read_header()
+            .expect("read header")
+            .expect("has header");
         assert_eq!(header.fields[0], expected_first_header);
         let rows = reloaded
             .read_records(0, expected_data_rows as usize)

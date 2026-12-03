@@ -9,9 +9,7 @@ use gmark_plugin_sdk::NoticeLevel;
 use gpui::{Context, Entity, EntityId};
 
 use crate::blocks::{Block, BlockKind, TableAxisAction};
-use crate::markdown::table::{
-    TableAxisKind, TableCellPosition, TableColumnAlignment, TableData,
-};
+use crate::markdown::table::{TableAxisKind, TableCellPosition, TableColumnAlignment, TableData};
 
 pub use crate::markdown::table::merge_markdown_table_fragments;
 
@@ -265,7 +263,12 @@ impl MarkdownView {
     }
 
     /// 上下移动指定视觉行（`delta < 0` 上移，`delta > 0` 下移）。
-    pub fn move_table_row(&mut self, visual_row: usize, delta: i32, cx: &mut Context<Self>) -> bool {
+    pub fn move_table_row(
+        &mut self,
+        visual_row: usize,
+        delta: i32,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.mutate_target_table(cx, |table| table.move_row(visual_row, delta))
     }
 
@@ -314,7 +317,8 @@ impl MarkdownView {
             table_block.update(cx, |blk, cx| {
                 blk.clear_table_runtime();
                 blk.record.table = None;
-                blk.record.set_title(crate::markdown::inline::InlineTextTree::plain(""));
+                blk.record
+                    .set_title(crate::markdown::inline::InlineTextTree::plain(""));
                 blk.convert_to_paragraph(cx);
             });
             self.rebuild_table_runtimes(cx);

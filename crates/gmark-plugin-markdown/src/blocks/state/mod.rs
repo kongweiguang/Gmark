@@ -291,15 +291,19 @@ impl BlockKind {
     }
 
     fn shortcut_space_len(rest: &str) -> Option<usize> {
-        rest.starts_with(' ')
-            .then_some(1)
-            .or_else(|| rest.starts_with('\u{3000}').then_some('\u{3000}'.len_utf8()))
+        rest.starts_with(' ').then_some(1).or_else(|| {
+            rest.starts_with('\u{3000}')
+                .then_some('\u{3000}'.len_utf8())
+        })
     }
 
     fn shortcut_separator_len(rest: &str) -> Option<usize> {
         (rest.starts_with(' ') || rest.starts_with('\t'))
             .then_some(1)
-            .or_else(|| rest.starts_with('\u{3000}').then_some('\u{3000}'.len_utf8()))
+            .or_else(|| {
+                rest.starts_with('\u{3000}')
+                    .then_some('\u{3000}'.len_utf8())
+            })
     }
 
     pub fn parse_atx_heading_line(line: &str) -> Option<(u8, String)> {
@@ -484,8 +488,7 @@ impl BlockKind {
             return None;
         }
 
-        Self::shortcut_separator_len(&value[digit_len + 1..])
-            .map(|sep_len| digit_len + 1 + sep_len)
+        Self::shortcut_separator_len(&value[digit_len + 1..]).map(|sep_len| digit_len + 1 + sep_len)
     }
 }
 

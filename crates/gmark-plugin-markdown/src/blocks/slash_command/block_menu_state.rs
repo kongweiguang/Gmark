@@ -208,22 +208,88 @@ pub(super) fn render_insert_below_submenu(
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let insert_items: [(&'static str, &'static str, EditingCommandId); 12] = [
-        ("table", if zh { "表格" } else { "Table" }, EditingCommandId::Table),
-        ("code", if zh { "代码块" } else { "Code Block" }, EditingCommandId::CodeBlock),
-        ("math", if zh { "公式块" } else { "Math Block" }, EditingCommandId::Math),
+        (
+            "table",
+            if zh { "表格" } else { "Table" },
+            EditingCommandId::Table,
+        ),
+        (
+            "code",
+            if zh { "代码块" } else { "Code Block" },
+            EditingCommandId::CodeBlock,
+        ),
+        (
+            "math",
+            if zh { "公式块" } else { "Math Block" },
+            EditingCommandId::Math,
+        ),
         ("mermaid", "Mermaid", EditingCommandId::Mermaid),
-        ("note", if zh { "高亮块 · Note" } else { "Callout · Note" }, EditingCommandId::CalloutNote),
-        ("tip", if zh { "高亮块 · Tip" } else { "Callout · Tip" }, EditingCommandId::CalloutTip),
-        ("important", if zh { "高亮块 · Important" } else { "Callout · Important" }, EditingCommandId::CalloutImportant),
-        ("warning", if zh { "高亮块 · Warning" } else { "Callout · Warning" }, EditingCommandId::CalloutWarning),
-        ("caution", if zh { "高亮块 · Caution" } else { "Callout · Caution" }, EditingCommandId::CalloutCaution),
-        ("image", if zh { "图片" } else { "Image" }, EditingCommandId::Image),
-        ("divider", if zh { "分隔线" } else { "Divider" }, EditingCommandId::HorizontalRule),
-        ("footnote", if zh { "脚注" } else { "Footnote" }, EditingCommandId::FootnoteDefinition),
+        (
+            "note",
+            if zh {
+                "高亮块 · Note"
+            } else {
+                "Callout · Note"
+            },
+            EditingCommandId::CalloutNote,
+        ),
+        (
+            "tip",
+            if zh {
+                "高亮块 · Tip"
+            } else {
+                "Callout · Tip"
+            },
+            EditingCommandId::CalloutTip,
+        ),
+        (
+            "important",
+            if zh {
+                "高亮块 · Important"
+            } else {
+                "Callout · Important"
+            },
+            EditingCommandId::CalloutImportant,
+        ),
+        (
+            "warning",
+            if zh {
+                "高亮块 · Warning"
+            } else {
+                "Callout · Warning"
+            },
+            EditingCommandId::CalloutWarning,
+        ),
+        (
+            "caution",
+            if zh {
+                "高亮块 · Caution"
+            } else {
+                "Callout · Caution"
+            },
+            EditingCommandId::CalloutCaution,
+        ),
+        (
+            "image",
+            if zh { "图片" } else { "Image" },
+            EditingCommandId::Image,
+        ),
+        (
+            "divider",
+            if zh { "分隔线" } else { "Divider" },
+            EditingCommandId::HorizontalRule,
+        ),
+        (
+            "footnote",
+            if zh { "脚注" } else { "Footnote" },
+            EditingCommandId::FootnoteDefinition,
+        ),
     ];
 
     div()
-        .id(SharedString::from(format!("block-menu-insert-sub-{block_id}")))
+        .id(SharedString::from(format!(
+            "block-menu-insert-sub-{block_id}"
+        )))
         .debug_selector(|| "block-action-insert-submenu".to_owned())
         .absolute()
         .left(px(submenu_left))
@@ -244,7 +310,9 @@ pub(super) fn render_insert_below_submenu(
             let target = block.clone();
             let icon = cmd.descriptor().icon_path;
             div()
-                .id(SharedString::from(format!("block-menu-ins-{id}-{block_id}")))
+                .id(SharedString::from(format!(
+                    "block-menu-ins-{id}-{block_id}"
+                )))
                 .debug_selector(move || format!("block-menu-insert-{id}"))
                 .w_full()
                 .h(px(26.0))
@@ -264,8 +332,18 @@ pub(super) fn render_insert_below_submenu(
                         cx.notify();
                     });
                 })
-                .child(svg().path(icon).size(px(13.0)).text_color(wb.text_secondary))
-                .child(div().text_size(px(12.0)).text_color(wb.text_primary).child(label))
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(13.0))
+                        .text_color(wb.text_secondary),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(wb.text_primary)
+                        .child(label),
+                )
         }))
         .into_any_element()
 }

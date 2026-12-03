@@ -20,7 +20,9 @@ impl Block {
     }
 
     pub fn convert_to_paragraph(&mut self, cx: &mut Context<Self>) {
-        if self.is_read_only() { return; }
+        if self.is_read_only() {
+            return;
+        }
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.record.kind = BlockKind::Paragraph;
         self.record.raw_fallback = None;
@@ -28,7 +30,9 @@ impl Block {
         self.mark_changed(cx);
     }
     pub fn convert_to_separator(&mut self, cx: &mut Context<Self>) {
-        if self.is_read_only() { return; }
+        if self.is_read_only() {
+            return;
+        }
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.make_separator();
         cx.emit(BlockEvent::Changed);
@@ -52,7 +56,9 @@ impl Block {
     }
 
     pub fn enter_code_block(&mut self, language: Option<SharedString>, cx: &mut Context<Self>) {
-        if self.is_read_only() { return; }
+        if self.is_read_only() {
+            return;
+        }
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.clear_inline_projection();
         self.record.kind = BlockKind::CodeBlock { language };
@@ -71,7 +77,9 @@ impl Block {
 
     /// 将直接输入的 Mermaid 围栏升级为原生工作台，并把光标放在围栏正文中。
     pub fn enter_mermaid_block(&mut self, fence: CodeFenceOpening, cx: &mut Context<Self>) {
-        if self.is_read_only() { return; }
+        if self.is_read_only() {
+            return;
+        }
         let opening = self.display_text().trim_end().to_owned();
         let closing = fence.ch.to_string().repeat(fence.len);
         let source = format!("{opening}\n\n{closing}");
@@ -96,7 +104,9 @@ impl Block {
     /// the formula source between the fences (empty for a fresh `$$` block), and
     /// the caret lands at the start of that body line.
     pub fn enter_math_block(&mut self, body: &str, cx: &mut Context<Self>) {
-        if self.is_read_only() { return; }
+        if self.is_read_only() {
+            return;
+        }
         let source = format!("$$\n{body}\n$$");
         let cursor = "$$\n".len();
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
@@ -177,12 +187,16 @@ impl Block {
 
     /// 显式格式命令保留选区方向，不套用键入闭合符时的光标逃逸规则。
     pub fn clear_inline_formatting(&mut self, cx: &mut Context<Self>) {
-        if self.is_read_only() || self.defer_inline_command_if_composing(EditingCommandId::ClearFormatting, cx) {
+        if self.is_read_only()
+            || self.defer_inline_command_if_composing(EditingCommandId::ClearFormatting, cx)
+        {
             return;
         }
         if self.editor_selection_range.is_some() {
             if self.editor_selection_supports_inline_commands {
-                cx.emit(BlockEvent::RequestEditingCommand { command: EditingCommandId::ClearFormatting });
+                cx.emit(BlockEvent::RequestEditingCommand {
+                    command: EditingCommandId::ClearFormatting,
+                });
             }
             return;
         }
@@ -307,7 +321,10 @@ impl Block {
     /// Exposes the active visual-column anchor in window-absolute X coordinates
     /// so Editor preserves exact horizontal alignment when focus crosses blocks of different indents.
     pub fn preferred_visual_x(&self) -> Pixels {
-        let origin_x = self.last_bounds.map(|bounds| bounds.left()).unwrap_or(px(0.0));
+        let origin_x = self
+            .last_bounds
+            .map(|bounds| bounds.left())
+            .unwrap_or(px(0.0));
         origin_x + self.vertical_anchor_x()
     }
 
@@ -464,7 +481,12 @@ impl Block {
 
     /// Moves one visual line while retaining the horizontal target across short rows.
     /// A false result leaves state untouched so Editor can transfer focus at block edges.
-    pub fn move_cursor_vertically(&mut self, direction: i32, preferred_x: Pixels, cx: &mut Context<Self>) -> bool {
+    pub fn move_cursor_vertically(
+        &mut self,
+        direction: i32,
+        preferred_x: Pixels,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(target) = self.vertical_cursor_target(direction, preferred_x) else {
             return false;
         };
@@ -473,7 +495,12 @@ impl Block {
     }
 
     /// Extends selection by one visual line while keeping its source anchor stable.
-    pub fn select_cursor_vertically(&mut self, direction: i32, preferred_x: Pixels, cx: &mut Context<Self>) -> bool {
+    pub fn select_cursor_vertically(
+        &mut self,
+        direction: i32,
+        preferred_x: Pixels,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let (anchor, _) = self.selection_anchor_focus();
         let Some(focus) = self.vertical_cursor_target(direction, preferred_x) else {
             return false;

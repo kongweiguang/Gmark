@@ -168,7 +168,11 @@ pub(super) fn build_outline_contribution(
             if let Some(bytes) = v.file_len() {
                 entries.push(media_info_entry(
                     "info:size",
-                    format!("{}: {}", strings.file_size_tooltip(), format_file_size(bytes)),
+                    format!(
+                        "{}: {}",
+                        strings.file_size_tooltip(),
+                        format_file_size(bytes)
+                    ),
                 ));
             }
             entries.push(media_info_entry(

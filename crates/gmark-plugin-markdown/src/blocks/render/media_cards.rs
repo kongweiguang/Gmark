@@ -85,7 +85,9 @@ pub fn media_extension_badge(destination: &str, kind: StandardMediaKind) -> Stri
     Path::new(stripped)
         .extension()
         .and_then(|ext| ext.to_str())
-        .filter(|ext| !ext.is_empty() && ext.len() <= 6 && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+        .filter(|ext| {
+            !ext.is_empty() && ext.len() <= 6 && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        })
         .map(|ext| ext.to_ascii_uppercase())
         .unwrap_or_else(|| kind.badge_label().to_owned())
 }
@@ -253,9 +255,7 @@ impl Block {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .tooltip(move |_window, cx| {
-                            gmark_ui::ui_tooltip(reveal_label.clone(), cx)
-                        })
+                        .tooltip(move |_window, cx| gmark_ui::ui_tooltip(reveal_label.clone(), cx))
                         .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                             cx.stop_propagation();
                         })

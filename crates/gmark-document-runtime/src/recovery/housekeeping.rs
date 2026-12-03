@@ -122,11 +122,7 @@ pub(crate) fn sweep_resident_recovery_dir_with_policy(
     }
 
     if invalid_files.len() <= max_invalid_count
-        && invalid_files
-            .iter()
-            .map(|(_, len, _)| *len)
-            .sum::<u64>()
-            <= max_invalid_bytes
+        && invalid_files.iter().map(|(_, len, _)| *len).sum::<u64>() <= max_invalid_bytes
     {
         return;
     }

@@ -71,14 +71,20 @@ fn untitled_edit_crash_recover_rebind_discard_never_resurrects(cx: &mut TestAppC
             .recovery_state()
             .journal_path()
             .expect("journal path created");
-        assert!(path.exists(), "journal must exist on disk before simulated crash");
+        assert!(
+            path.exists(),
+            "journal must exist on disk before simulated crash"
+        );
         path
     });
 
     // 2. Simulate restart: scan `recovery_dir` and recover the unsaved draft.
     let recovered_docs = load_recovery_documents(&recovery_dir).expect("scan recovery dir");
     assert_eq!(recovered_docs.len(), 1);
-    let recovered = recovered_docs.into_iter().next().expect("one recovered doc");
+    let recovered = recovered_docs
+        .into_iter()
+        .next()
+        .expect("one recovered doc");
     assert_eq!(recovered.journal_path, original_journal_path);
     assert!(recovered.source.contains("Unsaved Draft"));
 
@@ -86,11 +92,7 @@ fn untitled_edit_crash_recover_rebind_discard_never_resurrects(cx: &mut TestAppC
     vcx.update(|_window, cx| {
         let (doc, probe) = SharedMarkdownDocument::new_untitled(&recovered.source).expect("doc");
         // Mark document dirty as `open_recovery` does and rebind original journal.
-        doc.handle()
-            .lock()
-            .expect("lock")
-            .session_mut()
-            .dirty = true;
+        doc.handle().lock().expect("lock").session_mut().dirty = true;
         let resumed = RecoveryJournal::resume(&recovered);
         doc.recovery_state()
             .attach_resumed_journal(resumed)
@@ -100,7 +102,9 @@ fn untitled_edit_crash_recover_rebind_discard_never_resurrects(cx: &mut TestAppC
             doc_id,
             doc.recovery_state().recovered_flag(),
         );
-        assert!(gmark_plugin_source::recovery::is_recovered_session_active(doc_id));
+        assert!(gmark_plugin_source::recovery::is_recovered_session_active(
+            doc_id
+        ));
 
         let config = MarkdownViewConfig {
             item_id: PaneItemId::new(),
@@ -111,7 +115,10 @@ fn untitled_edit_crash_recover_rebind_discard_never_resurrects(cx: &mut TestAppC
 
         // Verify `recovered_from_crash` is active and blocks auto-save.
         let is_recovered = view.read(cx).is_recovered_from_crash();
-        assert!(is_recovered, "recovered document must set recovered_from_crash=true");
+        assert!(
+            is_recovered,
+            "recovered document must set recovered_from_crash=true"
+        );
         assert!(!AutoSaveEligibility::can_schedule(AutoSaveScheduleInput {
             preference: AutoSavePreference::AfterDelay,
             has_file_path: true,
@@ -162,7 +169,10 @@ fn untitled_edit_crash_recover_rebind_discard_never_resurrects(cx: &mut TestAppC
                     "live",
                 )
                 .expect("late record must not fail");
-            assert!(!late_written, "Discarded terminal state must block late writes");
+            assert!(
+                !late_written,
+                "Discarded terminal state must block late writes"
+            );
             assert!(!view.flush_recovery_checkpoint_now(cx).expect("late flush"));
         });
     });
@@ -224,11 +234,17 @@ fn markdown_edit_undo_back_to_clean_deletes_journal_and_leaves_zero_artifacts(
             .recovery_state()
             .journal_path()
             .expect("journal path");
-        assert!(journal.exists(), "journal must exist while document is dirty");
+        assert!(
+            journal.exists(),
+            "journal must exist while document is dirty"
+        );
 
         // Undo back to clean -> is_dirty() returns to false -> journal deleted immediately!
         handle.dispatch_command(DocumentCommand::Undo, window, cx);
-        assert!(!handle.is_dirty(cx), "undo must return document to clean state");
+        assert!(
+            !handle.is_dirty(cx),
+            "undo must return document to clean state"
+        );
         assert!(
             !journal.exists(),
             "undoing back to clean state must immediately remove .journal"
@@ -238,7 +254,10 @@ fn markdown_edit_undo_back_to_clean_deletes_journal_and_leaves_zero_artifacts(
 
     assert!(!journal_path.exists());
     let recovered = load_recovery_documents(&recovery_dir).expect("scan recovery");
-    assert!(recovered.is_empty(), "clean closed document must leave 0 recovery journals");
+    assert!(
+        recovered.is_empty(),
+        "clean closed document must leave 0 recovery journals"
+    );
 }
 
 #[gpui::test]

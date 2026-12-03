@@ -54,7 +54,10 @@ fn color_value_parses_hex_rgba_legacy_hsla_and_round_trips() -> Result<()> {
     let restored: ColorValue = serde_json::from_str(&legacy_json)?;
     assert_eq!(restored.to_rgba8(), (37, 99, 235, 255));
     let round_tripped_hsla: Hsla = restored.into();
-    assert_eq!(ColorValue::from(round_tripped_hsla).to_hex_string(), "#2563EB");
+    assert_eq!(
+        ColorValue::from(round_tripped_hsla).to_hex_string(),
+        "#2563EB"
+    );
 
     // 校验 12 套内置主题关键色往返无精度丢失
     for theme in [
@@ -300,7 +303,8 @@ fn theme_manager_import_export_open_ids_and_hot_reload() -> Result<()> {
     let staging_dir = temp.path().join("staging");
     fs::create_dir_all(&staging_dir)?;
 
-    let mut manager = ThemeManager::with_pack_dirs(Some(themes_dir.clone()), Some(styles_dir.clone()));
+    let mut manager =
+        ThemeManager::with_pack_dirs(Some(themes_dir.clone()), Some(styles_dir.clone()));
 
     // 内置列表含 12 套核心 + 3 套精选 JSON 预设，样式列表含 3 套内置预设
     assert!(manager.available_themes().len() >= 15);

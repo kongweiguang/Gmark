@@ -35,11 +35,6 @@ pub use resource::{
     ParsedResource, RESOURCE_MARKER, ResourceKind, ResourceLocation, ResourceRecord,
     ResourceStatus, parse_resource_parts,
 };
-pub use standard_media::{
-    StandardMediaKind, StandardMediaLink, classify_standard_media_link,
-    format_standard_markdown_link, is_audio_extension, is_image_extension, is_video_extension,
-    parse_standard_media_link,
-};
 pub use serializer::{
     MarkdownSerializer, SerializationMode, serialize_canonical_markdown,
     serialize_inlines_canonical, serialize_markdown, serialize_table_canonical,
@@ -47,6 +42,11 @@ pub use serializer::{
 pub use source::{
     LineEnding, LineEndingSummary, SourceFormat, SourceFormatError, SourceMap, SourceRange,
     SourceRangeError,
+};
+pub use standard_media::{
+    StandardMediaKind, StandardMediaLink, classify_standard_media_link,
+    format_standard_markdown_link, is_audio_extension, is_image_extension, is_video_extension,
+    parse_standard_media_link,
 };
 pub use table::{Table, TableAlignment, TableCell};
 pub use toc::{TableOfContents, TocEntry, slugify};

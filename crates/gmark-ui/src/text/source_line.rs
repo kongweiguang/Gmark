@@ -254,7 +254,14 @@ impl SourceLine {
         emit_change: bool,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text_in_visible_range_with_origin(range, text, new_selection, emit_change, false, cx);
+        self.replace_text_in_visible_range_with_origin(
+            range,
+            text,
+            new_selection,
+            emit_change,
+            false,
+            cx,
+        );
     }
 
     /// Returns the host-projected cross-line selection overlay on this row, if set.

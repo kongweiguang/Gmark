@@ -18,9 +18,7 @@ use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, Shared
 
 use crate::chrome::{ChromeSnapshot, RecentFilesProvider, ShellActionCallback, ShellChromeAction};
 use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel};
-use crate::pane_tree::{
-    PaneId, PaneTabEntry, SessionChromeMetadata, serialize_pane_tree_session,
-};
+use crate::pane_tree::{PaneId, PaneTabEntry, SessionChromeMetadata, serialize_pane_tree_session};
 use crate::workspace::WorkspaceSlotSnapshot;
 
 use super::{ClosedTabRecord, WorkbenchEvent};
@@ -53,8 +51,7 @@ pub type ExternalDropHandler =
     Arc<dyn Fn(Vec<PathBuf>, bool, PaneId, &mut Window, &mut App) + Send + Sync>;
 
 /// 宿主外部文件夹拖放打开回调（作为工作区文件夹挂载或新窗打开，绝不进入普通文件替换弹窗）。
-pub type ExternalFolderDropHandler =
-    Arc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App) + Send + Sync>;
+pub type ExternalFolderDropHandler = Arc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App) + Send + Sync>;
 
 /// 宿主视图模式回退切换回调（当插件视图本身不支持目标模式如 SVG `preview -> split` 时由组合根接管）。
 pub type ViewModeFallbackHandler =
@@ -148,22 +145,38 @@ pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str)
     if trimmed.is_empty() {
         return format!("Untitled.{default_ext}");
     }
-    if PathBuf::from(trimmed).extension().is_some() { trimmed.to_owned() } else { format!("{trimmed}.{default_ext}") }
+    if PathBuf::from(trimmed).extension().is_some() {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}.{default_ext}")
+    }
 }
 
 impl super::Workbench {
     /// 注册桌面宿主另存为对话框回调（覆盖 `SaveAs`、未命名 `Save` 及关闭流程 `PromptSaveAs`）。
-    pub fn set_on_save_as_request(&mut self, handler: SaveAsPromptHandler) { self.host_hooks.on_save_as_request = Some(handler); }
+    pub fn set_on_save_as_request(&mut self, handler: SaveAsPromptHandler) {
+        self.host_hooks.on_save_as_request = Some(handler);
+    }
     /// 注册桌面宿主导出命令回调（`ExportHtml`/`ExportPdf`/`ExportImage`/`ExportSelection`）。
-    pub fn set_on_export_request(&mut self, handler: ExportCommandHandler) { self.host_hooks.on_export_request = Some(handler); }
+    pub fn set_on_export_request(&mut self, handler: ExportCommandHandler) {
+        self.host_hooks.on_export_request = Some(handler);
+    }
     /// 注册桌面宿主外部拖放打开回调。
-    pub fn set_on_external_drop(&mut self, handler: ExternalDropHandler) { self.host_hooks.on_external_drop = Some(handler); }
+    pub fn set_on_external_drop(&mut self, handler: ExternalDropHandler) {
+        self.host_hooks.on_external_drop = Some(handler);
+    }
     /// 注册桌面宿主外部文件夹拖放打开回调。
-    pub fn set_on_external_folder_drop(&mut self, handler: ExternalFolderDropHandler) { self.host_hooks.on_external_folder_drop = Some(handler); }
+    pub fn set_on_external_folder_drop(&mut self, handler: ExternalFolderDropHandler) {
+        self.host_hooks.on_external_folder_drop = Some(handler);
+    }
     /// 注册窗口级壳层动作回调（供 `ShowDocumentOutline` 与自定义状态栏按钮统一派发壳层动作）。
-    pub fn set_on_shell_action(&mut self, handler: ShellActionCallback) { self.host_hooks.on_shell_action = Some(handler); }
+    pub fn set_on_shell_action(&mut self, handler: ShellActionCallback) {
+        self.host_hooks.on_shell_action = Some(handler);
+    }
     /// 注册视图模式切换回退回调（例如 SVG 预览态直切 `split` 分屏模式）。
-    pub fn set_on_view_mode_fallback(&mut self, handler: ViewModeFallbackHandler) { self.host_hooks.on_view_mode_fallback = Some(handler); }
+    pub fn set_on_view_mode_fallback(&mut self, handler: ViewModeFallbackHandler) {
+        self.host_hooks.on_view_mode_fallback = Some(handler);
+    }
 
     /// 触发壳层动作回调（若未注册则返回 `false`）。
     pub(super) fn trigger_shell_action(
@@ -383,7 +396,10 @@ impl super::Workbench {
             .tab_scroll_handles
             .retain(|id, _| live_panes.contains(id));
         for pane_id in live_panes {
-            self.modal_aux.tab_scroll_handles.entry(pane_id).or_default();
+            self.modal_aux
+                .tab_scroll_handles
+                .entry(pane_id)
+                .or_default();
         }
     }
 

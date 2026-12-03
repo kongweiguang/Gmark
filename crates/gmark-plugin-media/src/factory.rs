@@ -282,7 +282,8 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 let Some(path) = open.path else {
                     bail!("SVG preview requires a file path");
                 };
-                let state = merge_svg_initial_view(open.view_state.as_ref(), open.initial_view.as_ref());
+                let state =
+                    merge_svg_initial_view(open.view_state.as_ref(), open.initial_view.as_ref());
                 let hooks = self.hooks.clone();
                 if let Ok(doc) = SvgDocumentView::create_from_path(
                     item_id,
@@ -293,11 +294,11 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 ) {
                     let preview = doc.read(cx).preview_view().clone();
                     return Ok(
-                        MediaPaneItemHandle::svg_document(item_id, doc, preview).into_any_item(),
+                        MediaPaneItemHandle::svg_document(item_id, doc, preview).into_any_item()
                     );
                 }
-                let view =
-                    cx.new(|cx| SvgPreviewView::from_path(item_id, path, state.as_ref(), hooks, cx));
+                let view = cx
+                    .new(|cx| SvgPreviewView::from_path(item_id, path, state.as_ref(), hooks, cx));
                 Ok(MediaPaneItemHandle::svg(item_id, view).into_any_item())
             }
             "open_failure" => {
@@ -309,7 +310,9 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 let message = decoded
                     .failure_message
                     .filter(|msg| !msg.trim().is_empty())
-                    .unwrap_or_else(|| MediaStrings::for_app(cx).open_failed_fallback_message(&path));
+                    .unwrap_or_else(|| {
+                        MediaStrings::for_app(cx).open_failed_fallback_message(&path)
+                    });
                 let kind = decoded
                     .failure_kind
                     .unwrap_or_else(|| OpenFailureKind::classify(&message, path_extension(&path)));

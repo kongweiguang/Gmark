@@ -32,7 +32,8 @@ fn init_ui_globals(cx: &mut TestAppContext) {
 }
 
 fn slice_of(text: &str, range: Range<usize>) -> &str {
-    text.get(range).expect("selection range must be valid UTF-8")
+    text.get(range)
+        .expect("selection range must be valid UTF-8")
 }
 
 /// Verifies `WordCharClass` classification and `word_range_at` across identifiers, CJK mixed
@@ -52,7 +53,16 @@ fn word_range_at_classifies_identifiers_cjk_operators_whitespace_and_utf8_safely
 
     let code = "let foo_bar_123 = snake_case + camelCase == std::io && a -> b;";
     for token in [
-        "let", "foo_bar_123", "snake_case", "camelCase", "==", "::", "&&", "->", "std", "io",
+        "let",
+        "foo_bar_123",
+        "snake_case",
+        "camelCase",
+        "==",
+        "::",
+        "&&",
+        "->",
+        "std",
+        "io",
     ] {
         let start = code.find(token).expect("token present");
         let mid = start + token.len() / 2;
@@ -86,10 +96,7 @@ fn word_range_at_classifies_identifiers_cjk_operators_whitespace_and_utf8_safely
         slice_of(mixed, word_range_at(mixed, at("한국어") + 1)),
         "한국어"
     );
-    assert_eq!(
-        slice_of(mixed, word_range_at(mixed, at("abc") + 1)),
-        "abc"
-    );
+    assert_eq!(slice_of(mixed, word_range_at(mixed, at("abc") + 1)), "abc");
 
     // Consecutive horizontal whitespace groups together without crossing newlines.
     let spaces = "a   \t  \n  b";
@@ -121,15 +128,23 @@ fn extend_unit_selection_supports_bidirectional_word_line_and_char_drags() {
 
     // Dragging forward extends by whole words and keeps `reversed == false`.
     let gamma_mid = text.find("gamma").expect("gamma present") + 2;
-    let (fwd, fwd_rev) =
-        extend_unit_selection(text, beta_range.clone(), gamma_mid, SelectionGranularity::Word);
+    let (fwd, fwd_rev) = extend_unit_selection(
+        text,
+        beta_range.clone(),
+        gamma_mid,
+        SelectionGranularity::Word,
+    );
     assert!(!fwd_rev);
     assert_eq!(slice_of(text, fwd), "beta_2 gamma");
 
     // Dragging forward onto operator group `==` selects the whole operator group.
     let eq_start = text.find("==").expect("eq present");
-    let (fwd_op, fwd_op_rev) =
-        extend_unit_selection(text, beta_range.clone(), eq_start, SelectionGranularity::Word);
+    let (fwd_op, fwd_op_rev) = extend_unit_selection(
+        text,
+        beta_range.clone(),
+        eq_start,
+        SelectionGranularity::Word,
+    );
     assert!(!fwd_op_rev);
     assert_eq!(slice_of(text, fwd_op), "beta_2 gamma ==");
 
@@ -448,7 +463,11 @@ async fn text_input_multi_click_drag_stop_propagation_and_mouse_up_out(cx: &mut 
     // Double-click `foo_bar_123`: stops propagation and enables word-level dragging.
     send_left_down(cx, pt_middle, 2);
     cx.run_until_parked();
-    assert_eq!(parent_clicks.get(), 0, "TextInput double click must not bubble");
+    assert_eq!(
+        parent_clicks.get(),
+        0,
+        "TextInput double click must not bubble"
+    );
     view.read_with(cx, |view, cx| {
         let input = view.input.read(cx);
         assert_eq!(slice_of(sample, input.selected_range()), "foo_bar_123");
@@ -464,7 +483,10 @@ async fn text_input_multi_click_drag_stop_propagation_and_mouse_up_out(cx: &mut 
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
         let input = view.input.read(cx);
-        assert_eq!(slice_of(sample, input.selected_range()), "foo_bar_123 gamma");
+        assert_eq!(
+            slice_of(sample, input.selected_range()),
+            "foo_bar_123 gamma"
+        );
         assert!(!input.selection_reversed());
     });
 
@@ -472,7 +494,10 @@ async fn text_input_multi_click_drag_stop_propagation_and_mouse_up_out(cx: &mut 
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
         let input = view.input.read(cx);
-        assert_eq!(slice_of(sample, input.selected_range()), "alpha foo_bar_123");
+        assert_eq!(
+            slice_of(sample, input.selected_range()),
+            "alpha foo_bar_123"
+        );
         assert!(input.selection_reversed());
     });
 
@@ -489,7 +514,11 @@ async fn text_input_multi_click_drag_stop_propagation_and_mouse_up_out(cx: &mut 
     send_left_down(cx, pt_middle, 3);
     send_left_up(cx, pt_outside, 3);
     cx.run_until_parked();
-    assert_eq!(parent_clicks.get(), 0, "TextInput triple click must not bubble");
+    assert_eq!(
+        parent_clicks.get(),
+        0,
+        "TextInput triple click must not bubble"
+    );
     view.read_with(cx, |view, cx| {
         let input = view.input.read(cx);
         assert_eq!(input.selected_range(), 0..sample.len());

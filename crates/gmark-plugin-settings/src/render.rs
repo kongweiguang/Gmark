@@ -38,8 +38,7 @@ impl Render for SettingsView {
         let match_counts = self.matching_sections(cx);
 
         let nav_rail = self.render_nav_rail(&theme, visual_prefs, &i18n, &match_counts, cx);
-        let content_pane =
-            self.render_content_pane(&theme, visual_prefs, &i18n, &match_counts, cx);
+        let content_pane = self.render_content_pane(&theme, visual_prefs, &i18n, &match_counts, cx);
         let nav_bg = nav_rail_background(theme.as_ref());
 
         div()
@@ -95,12 +94,13 @@ impl SettingsView {
 
         let search_box = self.render_search_box(theme, visual_prefs, is_searching, cx);
 
-        let mut rail = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(div().flex_shrink_0().p(px(10.0)).pb(px(8.0)).child(search_box));
+        let mut rail = div().size_full().flex().flex_col().overflow_hidden().child(
+            div()
+                .flex_shrink_0()
+                .p(px(10.0))
+                .pb(px(8.0))
+                .child(search_box),
+        );
 
         if is_searching {
             let mut results_scroll = div()
@@ -211,7 +211,11 @@ impl SettingsView {
     ) -> AnyElement {
         let wb = &theme.colors.workbench;
         let solid = wb.material(SurfaceKind::Solid, visual_prefs);
-        let search_bg = if wb.editor_surface.l > 0.5 { wb.elevated_surface } else { wb.input_surface };
+        let search_bg = if wb.editor_surface.l > 0.5 {
+            wb.elevated_surface
+        } else {
+            wb.input_surface
+        };
         div()
             .id("settings-search-box")
             .debug_selector(|| "settings-search-box".to_owned())
@@ -411,14 +415,8 @@ impl SettingsView {
 
         let section_title = i18n.text(self.active_section.nav_label_key());
         let section_desc = i18n.text(self.active_section.page_desc_key());
-        let page_actions = sections::render_page_actions(
-            self,
-            self.active_section,
-            theme,
-            visual_prefs,
-            i18n,
-            cx,
-        );
+        let page_actions =
+            sections::render_page_actions(self, self.active_section, theme, visual_prefs, i18n, cx);
         inner = inner.child(settings_page_header(
             section_title,
             Some(section_desc.into()),
@@ -469,7 +467,11 @@ impl SettingsView {
 /// 浅色模式下左侧导航栏沿用编辑画布底色，使活动「设置」标签底边无缝衔接内容区。
 fn nav_rail_background(theme: &Theme) -> Hsla {
     let wb = &theme.colors.workbench;
-    if wb.editor_surface.l > 0.5 { wb.editor_surface } else { wb.navigation_surface }
+    if wb.editor_surface.l > 0.5 {
+        wb.editor_surface
+    } else {
+        wb.navigation_surface
+    }
 }
 
 /// 渲染 `11px` 弱化导航分组标题（参考 Kerminal 侧栏分组视觉规范）。

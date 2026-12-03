@@ -268,11 +268,7 @@ impl StructuredSurfaceView {
     ) {
         let zero_based = one_based_line.saturating_sub(1);
         let _ = self.source_surface.update(cx, |source, cx| {
-            source.dispatch_document_command(
-                build_jump_line_command(one_based_line),
-                window,
-                cx,
-            )
+            source.dispatch_document_command(build_jump_line_command(one_based_line), window, cx)
         });
         let line_start_offset = self
             .source_surface
@@ -290,7 +286,9 @@ impl StructuredSurfaceView {
                         .filter(|(_, n)| {
                             n.source.range.start <= offset && offset <= n.source.range.end
                         })
-                        .min_by_key(|(_, n)| n.source.range.end.saturating_sub(n.source.range.start))
+                        .min_by_key(|(_, n)| {
+                            n.source.range.end.saturating_sub(n.source.range.start)
+                        })
                         .map(|(idx, n)| (idx, n.id.clone()));
                     if let Some((idx, id)) = hit {
                         graph.selected_item = Some(id);
@@ -299,18 +297,19 @@ impl StructuredSurfaceView {
                 }
             }
             StructuredDomain::Tabular(tabular) => {
-                let resolved = line_start_offset
-                    .and_then(|offset| tabular.model.record_for_byte_offset(offset))
-                    .or_else(|| {
-                        if tabular.model.has_headers && one_based_line <= 1 {
-                            Some(None)
-                        } else {
-                            let idx = one_based_line
-                                .saturating_sub(if tabular.model.has_headers { 2 } else { 1 })
-                                as u64;
-                            (idx < tabular.model.total_record_count()).then_some(Some(idx))
-                        }
-                    });
+                let resolved =
+                    line_start_offset
+                        .and_then(|offset| tabular.model.record_for_byte_offset(offset))
+                        .or_else(|| {
+                            if tabular.model.has_headers && one_based_line <= 1 {
+                                Some(None)
+                            } else {
+                                let idx = one_based_line
+                                    .saturating_sub(if tabular.model.has_headers { 2 } else { 1 })
+                                    as u64;
+                                (idx < tabular.model.total_record_count()).then_some(Some(idx))
+                            }
+                        });
                 if let Some(target_record) = resolved {
                     let col = tabular.selected_cell.map_or(0, |c| c.column);
                     tabular.selected_cell = Some(TabularCellCoord {

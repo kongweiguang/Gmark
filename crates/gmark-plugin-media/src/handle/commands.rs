@@ -8,7 +8,9 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_plugin_sdk::workspace_commands::{parse_path_deleted_command, parse_path_renamed_command};
+use gmark_plugin_sdk::workspace_commands::{
+    parse_path_deleted_command, parse_path_renamed_command,
+};
 use gmark_plugin_sdk::{AnyPaneItem, CommandDispatchResult, DocumentCommand, PaneItemId};
 use gpui::{App, AppContext as _, Window};
 
@@ -249,7 +251,10 @@ pub(super) fn fork_media_item(
         MediaPaneItemKind::SvgDocument { document, .. } => {
             let (forked_doc, forked_preview) =
                 crate::svg_document::SvgDocumentView::fork_document_view(document, next_id, cx)?;
-            Ok(MediaPaneItemHandle::svg_document(next_id, forked_doc, forked_preview).into_any_item())
+            Ok(
+                MediaPaneItemHandle::svg_document(next_id, forked_doc, forked_preview)
+                    .into_any_item(),
+            )
         }
         MediaPaneItemKind::OpenFailure(view) => {
             let (path, failure_kind, message, hooks) = {

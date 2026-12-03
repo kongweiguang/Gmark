@@ -294,7 +294,12 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
         ("gmark-infrastructure", &["windows", "gmark-workbench"]),
         (
             "gmark-ui",
-            &["gmark-plugin-sdk", "gmark-workbench", "gmark-plugin-source", "gmark"],
+            &[
+                "gmark-plugin-sdk",
+                "gmark-workbench",
+                "gmark-plugin-source",
+                "gmark",
+            ],
         ),
         (
             "gmark-plugin-sdk",

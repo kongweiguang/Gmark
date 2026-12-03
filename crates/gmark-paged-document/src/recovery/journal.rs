@@ -137,8 +137,9 @@ impl PagedRecoveryJournal {
         if edits.is_empty() {
             return Ok(());
         }
-        let edit_count = u32::try_from(edits.len())
-            .map_err(|_| PagedDocumentError::Recovery("too many recovery batch edits".to_owned()))?;
+        let edit_count = u32::try_from(edits.len()).map_err(|_| {
+            PagedDocumentError::Recovery("too many recovery batch edits".to_owned())
+        })?;
         if edit_count > MAX_RECOVERY_BATCH_EDITS {
             return Err(PagedDocumentError::Recovery(
                 "recovery batch exceeds the edit limit".to_owned(),
@@ -245,7 +246,9 @@ impl gmark_document_core::RecoveryBackend for PagedRecoveryJournal {
         if transaction.edits.len() > 1 {
             return self
                 .record_replace_batch(&transaction.edits, record.selection, view)
-                .map_err(|error| gmark_document_core::PersistenceError::Recovery(error.to_string()));
+                .map_err(|error| {
+                    gmark_document_core::PersistenceError::Recovery(error.to_string())
+                });
         }
         let edit = &transaction.edits[0];
         match typing_group {

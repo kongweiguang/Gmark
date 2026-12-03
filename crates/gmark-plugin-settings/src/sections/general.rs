@@ -36,7 +36,10 @@ pub(crate) fn render(
     let mut lang_rows = Vec::new();
     let label_lang = i18n.text("label_language");
     let desc_lang = i18n.text("desc_language");
-    if matches_query(query, &[&label_lang, &desc_lang, "language locale 语言 中文 english"]) {
+    if matches_query(
+        query,
+        &[&label_lang, &desc_lang, "language locale 语言 中文 english"],
+    ) {
         let languages = cx
             .try_global::<I18nManager>()
             .map(|manager| manager.available_languages().to_vec())
@@ -118,7 +121,10 @@ pub(crate) fn render(
 
     let label_startup = i18n.text("label_startup_open");
     let desc_startup = i18n.text("desc_startup_open");
-    if matches_query(query, &[&label_startup, &desc_startup, "startup session 启动 会话"]) {
+    if matches_query(
+        query,
+        &[&label_startup, &desc_startup, "startup session 启动 会话"],
+    ) {
         let weak = cx.entity().downgrade();
         let control = segmented_selector(
             "settings-startup",
@@ -167,7 +173,14 @@ pub(crate) fn render(
     let mut save_rows = Vec::new();
     let label_autosave = i18n.text("label_auto_save");
     let desc_autosave = i18n.text("desc_auto_save");
-    if matches_query(query, &[&label_autosave, &desc_autosave, "autosave auto save 自动保存"]) {
+    if matches_query(
+        query,
+        &[
+            &label_autosave,
+            &desc_autosave,
+            "autosave auto save 自动保存",
+        ],
+    ) {
         let weak = cx.entity().downgrade();
         let control = segmented_selector(
             "settings-autosave",

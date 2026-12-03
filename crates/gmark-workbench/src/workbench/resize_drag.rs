@@ -70,7 +70,11 @@ pub(super) fn split_node_span(
 
 impl Workbench {
     /// 推算 `PaneTree` 主体内容容器的近似像素宽高（供拆分线拖拽按真实跨度折算比例）。
-    pub(super) fn pane_tree_container_size(&self, window: &Window, status_bar_height: f32) -> (f32, f32) {
+    pub(super) fn pane_tree_container_size(
+        &self,
+        window: &Window,
+        status_bar_height: f32,
+    ) -> (f32, f32) {
         let viewport = window.viewport_size();
         let layout = self.responsive_layout(window);
         let ws_width = if layout.workspace_sidebar.is_docked() {
@@ -141,9 +145,7 @@ impl Workbench {
         let path_key: String = if path.is_empty() {
             "root".to_owned()
         } else {
-            path.iter()
-                .map(|b| if *b { '1' } else { '0' })
-                .collect()
+            path.iter().map(|b| if *b { '1' } else { '0' }).collect()
         };
         let selector = format!("wb-pane-split-handle-{path_key}");
         let handle_id = SharedString::from(selector.clone());
@@ -169,7 +171,8 @@ impl Workbench {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                let (w, h) = this.pane_tree_container_size(window, status_bar_height);
+                                let (w, h) =
+                                    this.pane_tree_container_size(window, status_bar_height);
                                 let (ax, start_ratio, span) =
                                     split_node_span(this.pane_tree.root(), &drag_path, w, h);
                                 this.modal_aux.resize_drag = Some(WorkbenchResizeDrag::PaneSplit {
@@ -204,7 +207,8 @@ impl Workbench {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                let (w, h) = this.pane_tree_container_size(window, status_bar_height);
+                                let (w, h) =
+                                    this.pane_tree_container_size(window, status_bar_height);
                                 let (ax, start_ratio, span) =
                                     split_node_span(this.pane_tree.root(), &drag_path, w, h);
                                 this.modal_aux.resize_drag = Some(WorkbenchResizeDrag::PaneSplit {
@@ -298,9 +302,8 @@ impl Workbench {
                     SplitAxis::Horizontal => f32::from(event.position.x),
                     SplitAxis::Vertical => f32::from(event.position.y),
                 };
-                let next_ratio =
-                    (start_ratio + (current_pos - start_pos) / span.max(1.0))
-                        .clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
+                let next_ratio = (start_ratio + (current_pos - start_pos) / span.max(1.0))
+                    .clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
                 let _ = self.pane_tree.set_split_ratio_at_path(&path, next_ratio);
                 cx.notify();
             }

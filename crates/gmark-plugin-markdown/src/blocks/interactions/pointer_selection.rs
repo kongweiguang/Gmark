@@ -82,7 +82,8 @@ impl Block {
             self.move_to(current_offset, cx);
             return;
         };
-        if granularity == super::super::PointerSelectionGranularity::Word && self.projection.is_some()
+        if granularity == super::super::PointerSelectionGranularity::Word
+            && self.projection.is_some()
         {
             let word = gmark_ui::text_editing::word_range_at(self.display_text(), current_offset);
             let clean = self.current_to_clean_range(word.clone());

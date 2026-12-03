@@ -109,22 +109,21 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
 
     let (dir, _workbench, md_view, vcx) = open_markdown_in_workbench("notes.md", "Start", cx);
 
-    let emit_local_paste = |behavior: ResourceInsertBehavior,
-                            src: &std::path::Path,
-                            vcx: &mut VisualTestContext| {
-        let blk = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
-        let src_path = src.to_path_buf();
-        vcx.update(|_window, cx| {
-            MarkdownEditorSettings::set_image_paste_behavior(behavior, cx);
-            blk.update(cx, |_, cx| {
-                cx.emit(BlockEvent::RequestPasteImage {
-                    leading: InlineTextTree::plain(""),
-                    source: PastedImageSource::LocalPath(src_path),
-                    trailing: InlineTextTree::plain(""),
+    let emit_local_paste =
+        |behavior: ResourceInsertBehavior, src: &std::path::Path, vcx: &mut VisualTestContext| {
+            let blk = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
+            let src_path = src.to_path_buf();
+            vcx.update(|_window, cx| {
+                MarkdownEditorSettings::set_image_paste_behavior(behavior, cx);
+                blk.update(cx, |_, cx| {
+                    cx.emit(BlockEvent::RequestPasteImage {
+                        leading: InlineTextTree::plain(""),
+                        source: PastedImageSource::LocalPath(src_path),
+                        trailing: InlineTextTree::plain(""),
+                    });
                 });
             });
-        });
-    };
+        };
 
     // 1. None：不复制文件到文档目录。
     emit_local_paste(ResourceInsertBehavior::None, &src_none, vcx);
@@ -132,7 +131,10 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
     assert!(!dir.path().join("assets").join("none.png").exists());
     vcx.read(|cx| {
         let md = md_view.read(cx).markdown_source_snapshot(cx);
-        assert!(md.contains("none.png"), "None must link original image: {md}");
+        assert!(
+            md.contains("none.png"),
+            "None must link original image: {md}"
+        );
         assert!(!md.contains("./assets/none.png"));
     });
 
@@ -141,7 +143,10 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
     assert!(dir.path().join("doc.png").is_file());
     vcx.read(|cx| {
         let md = md_view.read(cx).markdown_source_snapshot(cx);
-        assert!(md.contains("![doc.png](./doc.png)"), "CopyToDocumentFolder mismatch: {md}");
+        assert!(
+            md.contains("![doc.png](./doc.png)"),
+            "CopyToDocumentFolder mismatch: {md}"
+        );
     });
 
     // 3. CopyToAssetsFolder：复制到 assets/ 目录。
@@ -156,7 +161,11 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
     });
 
     // 4. CopyToNamedAssetsFolder：复制到 notes.assets/ 目录（含剪贴板图片验证）。
-    emit_local_paste(ResourceInsertBehavior::CopyToNamedAssetsFolder, &src_named, vcx);
+    emit_local_paste(
+        ResourceInsertBehavior::CopyToNamedAssetsFolder,
+        &src_named,
+        vcx,
+    );
     assert!(dir.path().join("notes.assets").join("named.png").is_file());
     vcx.read(|cx| {
         let md = md_view.read(cx).markdown_source_snapshot(cx);
@@ -181,7 +190,12 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
             });
         });
     });
-    assert!(dir.path().join("notes.assets").join("pasted-image.png").is_file());
+    assert!(
+        dir.path()
+            .join("notes.assets")
+            .join("pasted-image.png")
+            .is_file()
+    );
     vcx.read(|cx| {
         let md = md_view.read(cx).markdown_source_snapshot(cx);
         assert!(
@@ -192,9 +206,7 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
 }
 
 #[gpui::test]
-fn editor_font_family_and_spell_check_preferences_apply_and_clear_cleanly(
-    cx: &mut TestAppContext,
-) {
+fn editor_font_family_and_spell_check_preferences_apply_and_clear_cleanly(cx: &mut TestAppContext) {
     let (_dir, workbench, md_view, vcx) = open_markdown_in_workbench(
         "spell.md",
         "Ths is a mispelled sentnce for spellchecking.",
@@ -341,11 +353,27 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
     vcx.run_until_parked();
 
     let zh_items = build_editor_context_menu_items(false, true, true);
-    assert!(zh_items.iter().any(|e| e.label.as_ref() == "剪切" && !e.disabled));
-    assert!(zh_items.iter().any(|e| e.label.as_ref() == "复制为 Markdown"));
+    assert!(
+        zh_items
+            .iter()
+            .any(|e| e.label.as_ref() == "剪切" && !e.disabled)
+    );
+    assert!(
+        zh_items
+            .iter()
+            .any(|e| e.label.as_ref() == "复制为 Markdown")
+    );
     let ro_items = build_editor_context_menu_items(true, false, false);
-    assert!(ro_items.iter().any(|e| e.label.as_ref() == "Cut" && e.disabled));
-    assert!(ro_items.iter().any(|e| e.label.as_ref() == "Copy" && e.disabled));
+    assert!(
+        ro_items
+            .iter()
+            .any(|e| e.label.as_ref() == "Cut" && e.disabled)
+    );
+    assert!(
+        ro_items
+            .iter()
+            .any(|e| e.label.as_ref() == "Copy" && e.disabled)
+    );
 
     // 右键点击渲染区触发 OverlayStack ContextMenu。
     let click_pos = point(
@@ -430,7 +458,10 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
     });
     vcx.read(|cx| {
         let md = md_view.read(cx).markdown_source_snapshot(cx);
-        assert!(md.contains("Replaced"), "context paste must update document: {md}");
+        assert!(
+            md.contains("Replaced"),
+            "context paste must update document: {md}"
+        );
     });
 
     // 表格轴右键仍走独立表格轴菜单，与正文右键互不冲突。

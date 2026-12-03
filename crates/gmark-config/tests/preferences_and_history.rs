@@ -372,7 +372,10 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
     fs::write(dirs.app_config_file(), legacy_toml)?;
     let loaded_legacy = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(loaded_legacy.editor_font_size, 18);
-    assert_eq!(loaded_legacy.default_view_modes, FormatDefaultModes::default());
+    assert_eq!(
+        loaded_legacy.default_view_modes,
+        FormatDefaultModes::default()
+    );
 
     // 3. 合法配置 TOML 序列化/反序列化往返精确保持。
     let custom = AppPreferences {
@@ -406,7 +409,9 @@ svg = "live"
     assert_eq!(loaded_invalid.default_view_modes.csv_tsv, "preview");
     assert_eq!(loaded_invalid.default_view_modes.svg, "preview");
     assert_eq!(
-        loaded_invalid.default_view_modes.default_mode_for_format("svg"),
+        loaded_invalid
+            .default_view_modes
+            .default_mode_for_format("svg"),
         "preview"
     );
 

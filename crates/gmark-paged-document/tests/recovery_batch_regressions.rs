@@ -71,8 +71,8 @@ fn paged_recovery_replays_multi_edit_batch_with_subsequent_edits_and_single_undo
     let mut recovered = replay_paged_recovery(journal.path()).expect("replay batch journal");
     assert_eq!(recovered.read_status, PagedRecoveryReadStatus::Complete);
     let len = recovered.document.len();
-    let final_text = String::from_utf8(recovered.document.read_range(0..len).expect("read"))
-        .expect("utf8");
+    let final_text =
+        String::from_utf8(recovered.document.read_range(0..len).expect("read")).expect("utf8");
     assert_eq!(final_text, "alpha BAR11 beta BAR22 gamma BAR33 OMEGA\n");
 
     // 第一次 Undo 撤销后续单点编辑。
@@ -159,8 +159,8 @@ fn paged_recovery_drops_truncated_multi_edit_batch_atomically() {
         PagedRecoveryReadStatus::TruncatedTail
     );
     let len = recovered.document.len();
-    let text = String::from_utf8(recovered.document.read_range(0..len).expect("read"))
-        .expect("utf8");
+    let text =
+        String::from_utf8(recovered.document.read_range(0..len).expect("read")).expect("utf8");
     assert_eq!(
         text, "ONE two three four\n",
         "incomplete multi-edit batch must not partially mutate document"

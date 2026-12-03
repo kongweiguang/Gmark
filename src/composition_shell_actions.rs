@@ -9,9 +9,9 @@ use gmark_document_core::FormatId;
 use gmark_workbench::{DocumentOpenRequest, NoticeLevel, Workbench};
 use gpui::{App, BorrowAppContext as _, WeakEntity, Window, WindowAppearance};
 
-use gmark_ui::theme::ThemePalette;
 use crate::i18n::I18nManager;
 use crate::theme::{ThemeAppearance, ThemeManager};
+use gmark_ui::theme::ThemePalette;
 
 /// 派发自绘菜单栏与命令面板发出的 `shell:*` 扩展壳层指令。
 pub(super) fn dispatch_custom_shell_action(
@@ -145,15 +145,12 @@ pub(super) fn apply_theme_appearance_to_manager(
     fallback_custom_id: Option<&str>,
 ) -> (bool, ThemePalette, Option<String>) {
     let platform_changed = manager.update_system_appearance(platform);
-    let active_custom = manager
-        .custom_theme_id()
-        .map(str::to_owned)
-        .or_else(|| {
-            fallback_custom_id
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-        });
+    let active_custom = manager.custom_theme_id().map(str::to_owned).or_else(|| {
+        fallback_custom_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    });
 
     if let Some(custom_id) = active_custom {
         let family_candidate = custom_id

@@ -225,7 +225,12 @@ impl SourceSurfaceView {
         self.document.recovery_state().clear_recovered_from_crash();
         if self.recovery_dir.is_some() && self.document.recovery_state().has_active_journal() {
             let mut post_save_snapshot = self.document.save_snapshot().unwrap_or(snapshot);
-            if post_save_snapshot.identity.canonical_path.as_os_str().is_empty() {
+            if post_save_snapshot
+                .identity
+                .canonical_path
+                .as_os_str()
+                .is_empty()
+            {
                 post_save_snapshot.identity.canonical_path = target_path.to_path_buf();
             }
             if let Err(error) = self.document.recovery_state().checkpoint_and_flush(

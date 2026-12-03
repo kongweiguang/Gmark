@@ -344,7 +344,11 @@ impl SourcePluginFactory {
     #[must_use]
     pub fn new(options: SourceOpenOptions) -> Self {
         let descriptor = builtin_source_descriptor();
-        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id.clone()).collect();
+        let format_ids = descriptor
+            .formats
+            .iter()
+            .map(|fmt| fmt.id.clone())
+            .collect();
         Self {
             descriptor,
             format_ids,

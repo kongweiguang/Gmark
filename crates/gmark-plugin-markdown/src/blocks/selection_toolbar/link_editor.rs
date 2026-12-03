@@ -193,8 +193,7 @@ impl Block {
             .unwrap_or_else(|| "Remove".to_owned());
         let popover_min_left = (f32::from(text_bounds.left()) + VIEWPORT_INSET)
             .max(f32::from(owner_viewport.left()) + VIEWPORT_INSET);
-        let popover_right = (f32::from(text_bounds.right())
-            .min(f32::from(owner_viewport.right()))
+        let popover_right = (f32::from(text_bounds.right()).min(f32::from(owner_viewport.right()))
             - VIEWPORT_INSET)
             .max(popover_min_left + 1.0);
         let popover_width = 292.0_f32.min(popover_right - popover_min_left);

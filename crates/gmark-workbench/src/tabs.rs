@@ -256,7 +256,9 @@ pub fn render_pane_tab_strip(
                     .line_clamp(1)
                     .text_left()
                     .text_size(px(text_size))
-                    .when(active && is_focused_pane, |el| el.font_weight(FontWeight::MEDIUM))
+                    .when(active && is_focused_pane, |el| {
+                        el.font_weight(FontWeight::MEDIUM)
+                    })
                     .text_color(if active && is_focused_pane {
                         style.active_text
                     } else {
@@ -408,7 +410,14 @@ pub fn render_pane_tab_strip(
                 .drag_over::<TabDragPayload>(move |s, _, _, _| s.bg(strip_drop_bg))
                 .when_some(on_drop_strip, |this, on_drop| {
                     this.on_drop::<TabDragPayload>(move |payload, window, cx| {
-                        on_drop(payload.source_pane, payload.tab_id, pane_id, None, window, cx);
+                        on_drop(
+                            payload.source_pane,
+                            payload.tab_id,
+                            pane_id,
+                            None,
+                            window,
+                            cx,
+                        );
                     })
                 })
                 .children(tabs),

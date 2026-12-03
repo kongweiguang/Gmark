@@ -88,11 +88,7 @@ pub fn split_inline_piece_for_selection<'a>(
         ));
     }
     if rel_end < text.len() {
-        out.push((
-            (base_offset + rel_end)..piece_end,
-            &text[rel_end..],
-            false,
-        ));
+        out.push(((base_offset + rel_end)..piece_end, &text[rel_end..], false));
     }
     out
 }
@@ -118,7 +114,9 @@ pub fn mixed_inline_index_for_position(
             && position.y >= bounds.top()
             && position.y <= bounds.bottom()
         {
-            return Some(interpolate_offset_in_segment(text, range, *bounds, position.x));
+            return Some(interpolate_offset_in_segment(
+                text, range, *bounds, position.x,
+            ));
         }
     }
 
@@ -171,7 +169,9 @@ pub fn mixed_inline_index_for_position(
     } else if position.x >= bounds.right() {
         Some(clamp_utf8_boundary(text, range.end))
     } else {
-        Some(interpolate_offset_in_segment(text, &range, bounds, position.x))
+        Some(interpolate_offset_in_segment(
+            text, &range, bounds, position.x,
+        ))
     }
 }
 
@@ -247,17 +247,13 @@ pub fn html_flow_index_for_position(
                 da.total_cmp(&db)
             })
         })?;
-    let local = wrapped_lines_closest_index(
-        &target.lines,
-        target.bounds,
-        target.line_height,
-        position,
-    );
-    let max_local = target.text_range.end.saturating_sub(target.text_range.start);
-    let global = target
+    let local =
+        wrapped_lines_closest_index(&target.lines, target.bounds, target.line_height, position);
+    let max_local = target
         .text_range
-        .start
-        .saturating_add(local.min(max_local));
+        .end
+        .saturating_sub(target.text_range.start);
+    let global = target.text_range.start.saturating_add(local.min(max_local));
     Some(clamp_utf8_boundary(text, global))
 }
 
@@ -288,7 +284,10 @@ fn wrapped_lines_closest_index(
     for (idx, line) in lines.iter().enumerate() {
         let line_bottom = line_origin.y + line.size(line_height).height;
         if position.y <= line_bottom || idx + 1 == lines.len() {
-            let within = point(position.x - line_origin.x, (position.y - line_origin.y).max(px(0.0)));
+            let within = point(
+                position.x - line_origin.x,
+                (position.y - line_origin.y).max(px(0.0)),
+            );
             let local = match line.closest_index_for_position(within, line_height) {
                 Ok(i) | Err(i) => i,
             };

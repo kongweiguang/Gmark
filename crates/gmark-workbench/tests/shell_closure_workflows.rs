@@ -90,7 +90,10 @@ fn expanded_menu_bar_model_and_titlebar_badge_cover_required_items_and_i18n() {
         "menu.edit.format",
         "menu.edit.folding",
     ] {
-        assert!(edit_ids.iter().any(|id| id == required), "missing {required}");
+        assert!(
+            edit_ids.iter().any(|id| id == required),
+            "missing {required}"
+        );
     }
 
     let format_label_zh = default_top_level_menus_localized(&zh)[1]
@@ -287,15 +290,21 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
     assert!(cancel_flag.load(Ordering::Acquire));
 
     let commands = item.state.lock().expect("state").received_commands.clone();
-    assert!(commands.contains(&DocumentCommand::Custom("markdown:insert_table:5x1".to_owned())));
+    assert!(commands.contains(&DocumentCommand::Custom(
+        "markdown:insert_table:5x1".to_owned()
+    )));
     assert!(commands.contains(&DocumentCommand::Custom(
         "markdown:merge_table_fragments".to_owned()
     )));
     assert!(commands.contains(&DocumentCommand::Custom(
         "markdown:insert_resource_with_title:Diagram Asset".to_owned()
     )));
-    assert!(commands.contains(&DocumentCommand::Custom("document:reload_from_disk".to_owned())));
-    assert!(commands.contains(&DocumentCommand::Custom("document:overwrite_disk".to_owned())));
+    assert!(commands.contains(&DocumentCommand::Custom(
+        "document:reload_from_disk".to_owned()
+    )));
+    assert!(commands.contains(&DocumentCommand::Custom(
+        "document:overwrite_disk".to_owned()
+    )));
     assert!(commands.contains(&DocumentCommand::Custom(
         "document:convert_encoding_utf8".to_owned()
     )));

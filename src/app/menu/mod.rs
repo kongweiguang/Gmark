@@ -153,13 +153,13 @@ mod windows;
 use cli_support::applescript_string_literal;
 #[cfg(target_os = "macos")]
 use cli_support::is_cli_symlink_current_app;
-pub(crate) use command_support::{prompt_open_folder_in_window, show_about_dialog_on_workbench};
 use command_support::{
     action_to_document_command, open_crash_reports, open_recent_file,
     request_update_check_on_active_workbench, show_about_dialog_on_active_workbench,
     show_window_prompt, toggle_document_sidebar_for_window, toggle_workspace_sidebar_for_window,
     with_active_workbench,
 };
+pub(crate) use command_support::{prompt_open_folder_in_window, show_about_dialog_on_workbench};
 pub(crate) use file_prompts::prompt_and_import_language_config_public;
 use file_prompts::{
     prompt_and_import_language_config, prompt_and_open_files, prompt_and_open_safe_source,

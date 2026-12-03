@@ -66,7 +66,8 @@ pub(super) fn build_host_session(
     let plan = host_plan(&profile, &probe);
     let file_identity = FileIdentity::from(&source_identity);
     let store = if probe.strategy == OpenStrategy::Paged {
-        let index = LineIndex::build(prepared.source()).map_err(|error| format_error_chain(&error))?;
+        let index =
+            LineIndex::build(prepared.source()).map_err(|error| format_error_chain(&error))?;
         let document = PagedDocument::from_prepared(prepared, index)
             .map_err(|error| format_error_chain(&error))?;
         DocumentStore::Paged(Box::new(document))

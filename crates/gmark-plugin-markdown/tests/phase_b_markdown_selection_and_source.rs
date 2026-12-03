@@ -42,7 +42,12 @@ fn init_globals(cx: &mut App) {
 fn open_markdown(
     content: &str,
     cx: &mut TestAppContext,
-) -> (TempDir, Entity<Workbench>, Entity<MarkdownView>, VisualTestContext) {
+) -> (
+    TempDir,
+    Entity<Workbench>,
+    Entity<MarkdownView>,
+    VisualTestContext,
+) {
     cx.update(init_globals);
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("phase_b.md");
@@ -54,7 +59,13 @@ fn open_markdown(
         });
         let mut registry = PluginFactoryRegistry::new();
         registry
-            .register(MarkdownPluginFactory::new(MarkdownOpenOptions { event_sink: Some(event_sink), ..MarkdownOpenOptions::default() }).into_arc())
+            .register(
+                MarkdownPluginFactory::new(MarkdownOpenOptions {
+                    event_sink: Some(event_sink),
+                    ..MarkdownOpenOptions::default()
+                })
+                .into_arc(),
+            )
             .expect("register markdown factory");
         Workbench::with_factories(Arc::new(registry), cx)
     });
@@ -63,13 +74,21 @@ fn open_markdown(
     let md_view = vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.open_document(
-                DocumentOpenRequest::for_path(FormatId::MARKDOWN, path.clone(), OpenEntryPoint::WorkspaceTree),
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
                 None,
                 window,
                 cx,
             )
             .expect("open markdown");
-            wb.focused_item().expect("focused item").view().downcast::<MarkdownView>().expect("markdown view")
+            wb.focused_item()
+                .expect("focused item")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("markdown view")
         })
     });
     render_frames(&mut vcx, &md_view, 3);
@@ -207,7 +226,10 @@ fn rc2_source_and_split_reuse_shared_source_surface_and_split_host_with_single_l
             source.shared_document_id(),
         )
     });
-    assert_eq!(lease_count, 1, "MarkdownView + SourceSurfaceView must share one lease");
+    assert_eq!(
+        lease_count, 1,
+        "MarkdownView + SourceSurfaceView must share one lease"
+    );
     assert_eq!(shared_id, source_id);
 
     vcx.update(|_window, cx| {
@@ -224,11 +246,16 @@ fn rc2_source_and_split_reuse_shared_source_surface_and_split_host_with_single_l
         source.update(cx, |src, cx| {
             let len = src.document().len();
             src.document()
-                .replace_range(0..len, "# 更新标题\n\n来自统一源码层的新内容。\n".to_owned())
+                .replace_range(
+                    0..len,
+                    "# 更新标题\n\n来自统一源码层的新内容。\n".to_owned(),
+                )
                 .expect("replace via source surface");
             src.sync_from_shared_document(cx);
         });
-        view.update(cx, |md, cx| { let _ = md.sync_from_shared_document(cx); });
+        view.update(cx, |md, cx| {
+            let _ = md.sync_from_shared_document(cx);
+        });
     });
     render_frames(&mut vcx, &view, 2);
     vcx.read(|cx| {
@@ -236,7 +263,10 @@ fn rc2_source_and_split_reuse_shared_source_surface_and_split_host_with_single_l
         let blocks = md.tree().visible_blocks();
         assert!(md.is_dirty());
         assert_eq!(blocks[0].entity.read(cx).display_text(), "更新标题");
-        assert_eq!(blocks[1].entity.read(cx).display_text(), "来自统一源码层的新内容。");
+        assert_eq!(
+            blocks[1].entity.read(cx).display_text(),
+            "来自统一源码层的新内容。"
+        );
     });
     for mode in [MarkdownViewMode::Source, MarkdownViewMode::Live] {
         vcx.update(|_window, cx| view.update(cx, |md, cx| md.set_view_mode(mode, cx)));
@@ -244,7 +274,12 @@ fn rc2_source_and_split_reuse_shared_source_surface_and_split_host_with_single_l
     }
     vcx.read(|cx| {
         assert!(view.read(cx).is_dirty());
-        assert!(view.read(cx).document().text().contains("来自统一源码层的新内容。"));
+        assert!(
+            view.read(cx)
+                .document()
+                .text()
+                .contains("来自统一源码层的新内容。")
+        );
     });
     let forked = vcx.update(|_window, cx| {
         MarkdownView::fork_from_existing(&view, Default::default(), cx).expect("fork view")
@@ -360,7 +395,12 @@ fn rc3_and_rc4_mixed_inline_html_frontmatter_math_and_inputs_selection(cx: &mut 
     let (fm_block, mixed_block, html_block, math_block, code_block) = vcx.read(|cx| {
         let blocks = view.read(cx).tree().visible_blocks();
         let find = |pred: &dyn Fn(&Block) -> bool| {
-            blocks.iter().find(|b| pred(b.entity.read(cx))).expect("expected block").entity.clone()
+            blocks
+                .iter()
+                .find(|b| pred(b.entity.read(cx)))
+                .expect("expected block")
+                .entity
+                .clone()
         };
         (
             find(&|b| b.record.is_yaml_frontmatter()),
@@ -371,17 +411,38 @@ fn rc3_and_rc4_mixed_inline_html_frontmatter_math_and_inputs_selection(cx: &mut 
         )
     });
     let fm_pt = point_inside_substring(&fm_block, "AlphaMeta", &mut vcx);
-    assert_eq!(copy_from_read_only_double_click(&mut vcx, &fm_block, fm_pt).as_deref(), Some("AlphaMeta"));
+    assert_eq!(
+        copy_from_read_only_double_click(&mut vcx, &fm_block, fm_pt).as_deref(),
+        Some("AlphaMeta")
+    );
     let mixed_pt = point_inside_substring(&mixed_block, "MixedTargetWord", &mut vcx);
-    assert_eq!(copy_from_read_only_double_click(&mut vcx, &mixed_block, mixed_pt).as_deref(), Some("MixedTargetWord"));
+    assert_eq!(
+        copy_from_read_only_double_click(&mut vcx, &mixed_block, mixed_pt).as_deref(),
+        Some("MixedTargetWord")
+    );
     assert!(vcx.read(|cx| html_block.read(cx).uses_rendered_html_selection()));
     let html_pt = point_inside_substring(&html_block, "HtmlTargetWord", &mut vcx);
-    assert_eq!(copy_from_read_only_double_click(&mut vcx, &html_block, html_pt).as_deref(), Some("HtmlTargetWord"));
-    let math_pt = vcx.read(|cx| math_block.read(cx).visual_bounds().expect("math bounds").center());
-    assert!(copy_from_read_only_double_click(&mut vcx, &math_block, math_pt).as_deref().is_some_and(|s| s.contains("E = mc^2")));
+    assert_eq!(
+        copy_from_read_only_double_click(&mut vcx, &html_block, html_pt).as_deref(),
+        Some("HtmlTargetWord")
+    );
+    let math_pt = vcx.read(|cx| {
+        math_block
+            .read(cx)
+            .visual_bounds()
+            .expect("math bounds")
+            .center()
+    });
+    assert!(
+        copy_from_read_only_double_click(&mut vcx, &math_block, math_pt)
+            .as_deref()
+            .is_some_and(|s| s.contains("E = mc^2"))
+    );
 
     // RC4：切回 Live 模式验证代码语言框与公式 LaTeX 源码框双三击选词/全选。
-    vcx.update(|_window, cx| view.update(cx, |md, cx| md.set_view_mode(MarkdownViewMode::Live, cx)));
+    vcx.update(|_window, cx| {
+        view.update(cx, |md, cx| md.set_view_mode(MarkdownViewMode::Live, cx))
+    });
     render_frames(&mut vcx, &view, 2);
 
     vcx.update(|window, cx| {
@@ -389,7 +450,10 @@ fn rc3_and_rc4_mixed_inline_html_frontmatter_math_and_inputs_selection(cx: &mut 
             let bounds = blk.code_language_last_bounds.expect("code language bounds");
             let pt = point(bounds.left() + px(4.0), bounds.center().y);
             blk.on_code_language_mouse_down(&mouse_down_event(pt, 2), window, cx);
-            assert_eq!(&blk.code_language_text()[blk.code_language_selected_range.clone()], "rust");
+            assert_eq!(
+                &blk.code_language_text()[blk.code_language_selected_range.clone()],
+                "rust"
+            );
             blk.on_code_language_mouse_down(&mouse_down_event(pt, 3), window, cx);
             assert_eq!(
                 &blk.code_language_text()[blk.code_language_selected_range.clone()],
@@ -446,7 +510,11 @@ fn rc6_cross_block_drag_and_select_all_projection_copy_and_clear(cx: &mut TestAp
             let md = view.read(cx);
             assert!(md.cross_block_selection().is_some());
             assert!(blocks[0].read(cx).editor_selection_range.is_none());
-            assert!(blocks[1..=3].iter().all(|b| b.read(cx).editor_selection_range.is_some()));
+            assert!(
+                blocks[1..=3]
+                    .iter()
+                    .all(|b| b.read(cx).editor_selection_range.is_some())
+            );
             let snap = md.selected_text_snapshot(cx).expect("cross snapshot");
             assert!(snap.contains("第二段 gamma delta"));
             assert_eq!(
@@ -464,7 +532,11 @@ fn rc6_cross_block_drag_and_select_all_projection_copy_and_clear(cx: &mut TestAp
         render_frames(&mut vcx, &view, 1);
         vcx.read(|cx| {
             assert!(view.read(cx).cross_block_selection().is_none());
-            assert!(blocks.iter().all(|b| b.read(cx).editor_selection_range.is_none()));
+            assert!(
+                blocks
+                    .iter()
+                    .all(|b| b.read(cx).editor_selection_range.is_none())
+            );
         });
 
         focus_block(&mut vcx, &blocks[1]);
@@ -472,7 +544,11 @@ fn rc6_cross_block_drag_and_select_all_projection_copy_and_clear(cx: &mut TestAp
         render_frames(&mut vcx, &view, 2);
         vcx.read(|cx| {
             assert!(view.read(cx).cross_block_selection().is_some());
-            assert!(blocks.iter().all(|b| b.read(cx).editor_selection_range.is_some()));
+            assert!(
+                blocks
+                    .iter()
+                    .all(|b| b.read(cx).editor_selection_range.is_some())
+            );
         });
         vcx.dispatch_action(Copy);
         vcx.run_until_parked();
@@ -487,7 +563,11 @@ fn rc6_cross_block_drag_and_select_all_projection_copy_and_clear(cx: &mut TestAp
         render_frames(&mut vcx, &view, 1);
         vcx.read(|cx| {
             assert!(view.read(cx).cross_block_selection().is_none());
-            assert!(blocks.iter().all(|b| b.read(cx).editor_selection_range.is_none()));
+            assert!(
+                blocks
+                    .iter()
+                    .all(|b| b.read(cx).editor_selection_range.is_none())
+            );
         });
     }
 }

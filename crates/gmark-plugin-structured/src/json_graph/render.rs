@@ -83,9 +83,11 @@ pub fn render_json_graph_panel(
     }
 
     let layout = state.ensure_layout();
-    let parse_error = state.parse_error_detail.as_ref().map(|(offset, msg)| {
-        i18n::json_graph_parse_error(cx, *offset, msg.as_ref())
-    }).or_else(|| state.parse_error.clone());
+    let parse_error = state
+        .parse_error_detail
+        .as_ref()
+        .map(|(offset, msg)| i18n::json_graph_parse_error(cx, *offset, msg.as_ref()))
+        .or_else(|| state.parse_error.clone());
     let floating = render_json_graph_floating_controls(state, colors, prefs, cx);
     let (viewport_w, viewport_h) = measured.unwrap_or((960.0, 600.0));
 

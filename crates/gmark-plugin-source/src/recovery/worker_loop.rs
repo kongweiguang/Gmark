@@ -277,10 +277,10 @@ impl WorkerContext {
         }
         self.journal_redo_depth = 0;
 
-        let current_ok = self.last_record_revision.is_none_or(|prev| revision >= prev);
-        if current_ok
-            && let Some(active) = self.journal.as_mut()
-        {
+        let current_ok = self
+            .last_record_revision
+            .is_none_or(|prev| revision >= prev);
+        if current_ok && let Some(active) = self.journal.as_mut() {
             let is_paged = active.is_paged();
             let mut retired_current = false;
             if let Err(error) = active.checkpoint_snapshot(snapshot) {
@@ -298,7 +298,8 @@ impl WorkerContext {
                         self.last_checkpoint_error = Some(detail);
                     }
                 } else if let Some(err) = marker_err {
-                    self.last_checkpoint_error = Some(format!("{error}; suppression failed: {err}"));
+                    self.last_checkpoint_error =
+                        Some(format!("{error}; suppression failed: {err}"));
                 }
             } else if let Some(state) = shared.upgrade() {
                 state.record_checkpoint_completed();

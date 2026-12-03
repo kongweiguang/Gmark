@@ -245,7 +245,10 @@ fn render_transient(
                             .width(480.0)
                             .child(
                                 div()
-                                    .text_size(px(theme.typography.dialog_body_size.clamp(12.0, 14.0)))
+                                    .text_size(px(theme
+                                        .typography
+                                        .dialog_body_size
+                                        .clamp(12.0, 14.0)))
                                     .text_color(wb.text_primary)
                                     .child(if quick_open.query.is_empty() {
                                         SharedString::from(strings.quick_open_title.clone())
@@ -273,7 +276,10 @@ fn render_transient(
                                 .width(320.0)
                                 .child(
                                     div()
-                                        .text_size(px(theme.typography.dialog_body_size.clamp(12.0, 14.0)))
+                                        .text_size(px(theme
+                                            .typography
+                                            .dialog_body_size
+                                            .clamp(12.0, 14.0)))
                                         .text_color(wb.text_primary)
                                         .child(other.kind_name()),
                                 ),
@@ -333,7 +339,9 @@ fn render_view_mode_picker_popover(
         } else {
             wb.text_primary
         };
-        let disabled_tooltip = disabled.then(|| picker.tooltip_for(index).cloned()).flatten();
+        let disabled_tooltip = disabled
+            .then(|| picker.tooltip_for(index).cloned())
+            .flatten();
         let row_selector = format!("wb-status-picker-item-{index}");
         let mut row = div()
             .id(("wb-status-picker-item", index))

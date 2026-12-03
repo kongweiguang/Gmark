@@ -246,11 +246,8 @@ pub fn extract_cross_line_edit_replacement(
         .zip(new_rem.bytes().rev())
         .take_while(|(a, b)| a == b)
         .count();
-    let ins_end = clamp_grapheme_boundary(
-        new_rem,
-        new_rem.len().saturating_sub(common_suffix),
-        false,
-    );
+    let ins_end =
+        clamp_grapheme_boundary(new_rem, new_rem.len().saturating_sub(common_suffix), false);
     new_rem[..ins_end].to_owned()
 }
 

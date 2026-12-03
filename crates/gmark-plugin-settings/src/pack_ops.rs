@@ -97,7 +97,11 @@ impl SettingsView {
     }
 
     /// 切换 Markdown 样式预设并立即刷新全窗与自动落盘。
-    pub fn select_markdown_style_id(&mut self, style_id: impl Into<String>, cx: &mut Context<Self>) {
+    pub fn select_markdown_style_id(
+        &mut self,
+        style_id: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
         let style_id = style_id.into();
         self.mutate_preferences(
             |prefs| {

@@ -39,9 +39,8 @@ impl SvgDocumentView {
         };
         let config = Self::source_config(next_id, &hooks);
         let forked_source = SourceSurfaceView::fork_entity(&source, config, cx)?;
-        let doc = cx.new(|cx| {
-            Self::from_source_entity(next_id, forked_source, Some(&state), hooks, cx)
-        });
+        let doc =
+            cx.new(|cx| Self::from_source_entity(next_id, forked_source, Some(&state), hooks, cx));
         let preview = doc.read(cx).preview.clone();
         Ok((doc, preview))
     }
@@ -66,8 +65,9 @@ impl SvgDocumentView {
             // 仅由 `preview.handle_path_deleted` 发出唯一一条本地化删除告警，`source` 静默同步外部冲突态防重复弹窗。
             self.source
                 .update(cx, |src, cx| src.set_external_conflict(true, cx));
-            self.preview
-                .update(cx, |prev, cx| prev.handle_path_deleted(&deleted_path, window, cx));
+            self.preview.update(cx, |prev, cx| {
+                prev.handle_path_deleted(&deleted_path, window, cx)
+            });
             return CommandDispatchResult::Handled;
         }
 
@@ -96,8 +96,9 @@ impl SvgDocumentView {
             }
             DocumentCommand::Custom(ref name) if parse_zoom_command(name).is_some() => {
                 if let Some(action) = parse_zoom_command(name) {
-                    self.preview
-                        .update(cx, |prev, cx| prev.apply_zoom_action_with_last_fit(action, cx));
+                    self.preview.update(cx, |prev, cx| {
+                        prev.apply_zoom_action_with_last_fit(action, cx)
+                    });
                 }
                 CommandDispatchResult::Handled
             }
@@ -122,8 +123,9 @@ impl SvgDocumentView {
                         ),
                     }
                 } else {
-                    self.preview
-                        .update(cx, |prev, cx| prev.emit_save_as_empty_path_error(window, cx));
+                    self.preview.update(cx, |prev, cx| {
+                        prev.emit_save_as_empty_path_error(window, cx)
+                    });
                 }
                 CommandDispatchResult::Handled
             }
@@ -160,8 +162,9 @@ impl SvgDocumentView {
                         "SVG preview mode does not support command '{other:?}'"
                     ))
                 } else {
-                    self.source
-                        .update(cx, |src, cx| src.dispatch_document_command(other, window, cx))
+                    self.source.update(cx, |src, cx| {
+                        src.dispatch_document_command(other, window, cx)
+                    })
                 }
             }
         }
@@ -181,8 +184,9 @@ impl SvgDocumentView {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let previous_path = self.source.read(cx).file_path();
-        self.source
-            .update(cx, |src, cx| src.execute_save(target_path, convert_to_utf8, cx))?;
+        self.source.update(cx, |src, cx| {
+            src.execute_save(target_path, convert_to_utf8, cx)
+        })?;
         let (new_path, is_dirty) = {
             let src = self.source.read(cx);
             (src.file_path(), src.is_dirty())
@@ -249,8 +253,7 @@ impl SvgDocumentView {
 
     /// 从磁盘重新加载内容并刷新实时 SVG 预览。
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        self.source
-            .update(cx, |src, cx| src.reload_from_disk(cx))?;
+        self.source.update(cx, |src, cx| src.reload_from_disk(cx))?;
         self.last_observed_revision = Some(self.source.read(cx).document().revision());
         self.preview
             .update(cx, |prev, cx| prev.invalidate_raster_cache(cx));
@@ -258,12 +261,7 @@ impl SvgDocumentView {
         Ok(())
     }
 
-    fn emit_pane_event(
-        &self,
-        event: PaneItemEvent,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn emit_pane_event(&self, event: PaneItemEvent, window: &mut Window, cx: &mut App) {
         if let Some(sink) = self.hooks.event_sink.clone() {
             window.defer(cx, move |window, cx| {
                 sink(event, window, cx);

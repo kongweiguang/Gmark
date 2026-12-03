@@ -87,10 +87,8 @@ fn open_md_in_workbench<'a>(
 /// 核心 `BlockEvent` 接线：合并、上下导航、列表缩进/反缩进/降级、拖拽重排、多行/图片粘贴、斜杠与编辑命令、跨块选区替换与锚点链接。
 #[gpui::test]
 fn core_block_events_are_wired_end_to_end(cx: &mut TestAppContext) {
-    let (dir, _wb, md_view, vcx) = open_md_in_workbench(
-        "# Intro\n\n- Item A\n- Item B\n\nAlpha\n\nBeta\n",
-        cx,
-    );
+    let (dir, _wb, md_view, vcx) =
+        open_md_in_workbench("# Intro\n\n- Item A\n- Item B\n\nAlpha\n\nBeta\n", cx);
 
     // 1. 列表缩进 -> 降级子段落 -> 反缩进。
     let item_b = vcx.read(|cx| {

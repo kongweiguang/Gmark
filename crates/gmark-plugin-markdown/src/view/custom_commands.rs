@@ -21,8 +21,8 @@ use crate::link_completion::parse_link_complete_command;
 use crate::markdown::table::TableColumnAlignment;
 use crate::view_state::{MarkdownTabIdentity, SharedMarkdownViewState};
 
-use super::io::MarkdownSaveMode;
 use super::MarkdownView;
+use super::io::MarkdownSaveMode;
 
 const TABLE_INSERT_MODAL_PREFIX: &str = "markdown:table_insert:";
 const TABLE_INSERT_EXEC_PREFIX: &str = "markdown:insert_table:";
@@ -238,7 +238,12 @@ impl MarkdownView {
                         CommandDispatchResult::Handled
                     }
                     Err(error) => {
-                        self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
+                        self.emit_notice_deferred(
+                            NoticeLevel::Error,
+                            error.to_string(),
+                            window,
+                            cx,
+                        );
                         CommandDispatchResult::Ignored
                     }
                 },
@@ -274,30 +279,36 @@ impl MarkdownView {
             let target = PathBuf::from(trimmed);
             return Some(
                 match self.execute_save_with_mode(&target, false, MarkdownSaveMode::SaveAs, cx) {
-                Ok(()) => {
-                    self.emit_dirty_changed(window, cx);
-                    let title = self.localized_title(cx);
-                    self.emit_pane_event(
-                        PaneItemEvent::TitleChanged {
-                            item_id: self.item_id,
-                            title,
-                        },
-                        window,
-                        cx,
-                    );
-                    self.emit_notice_deferred(
-                        NoticeLevel::Info,
-                        format!("{}{}", ui.save_success_prefix, target.display()),
-                        window,
-                        cx,
-                    );
-                    CommandDispatchResult::Handled
-                }
-                Err(error) => {
-                    self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
-                    CommandDispatchResult::Ignored
-                }
-            });
+                    Ok(()) => {
+                        self.emit_dirty_changed(window, cx);
+                        let title = self.localized_title(cx);
+                        self.emit_pane_event(
+                            PaneItemEvent::TitleChanged {
+                                item_id: self.item_id,
+                                title,
+                            },
+                            window,
+                            cx,
+                        );
+                        self.emit_notice_deferred(
+                            NoticeLevel::Info,
+                            format!("{}{}", ui.save_success_prefix, target.display()),
+                            window,
+                            cx,
+                        );
+                        CommandDispatchResult::Handled
+                    }
+                    Err(error) => {
+                        self.emit_notice_deferred(
+                            NoticeLevel::Error,
+                            error.to_string(),
+                            window,
+                            cx,
+                        );
+                        CommandDispatchResult::Ignored
+                    }
+                },
+            );
         }
         if let Some(raw_path) = custom
             .strip_prefix(EXPORT_MERMAID_SVG_PREFIX)

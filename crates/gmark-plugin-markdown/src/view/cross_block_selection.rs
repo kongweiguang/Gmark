@@ -65,12 +65,7 @@ impl MarkdownView {
                         selection.anchor_offset,
                     )
                 };
-                for (idx, item) in visible
-                    .iter()
-                    .enumerate()
-                    .take(end_idx + 1)
-                    .skip(start_idx)
-                {
+                for (idx, item) in visible.iter().enumerate().take(end_idx + 1).skip(start_idx) {
                     let blk = item.entity.read(cx);
                     let clean_text = blk.selectable_clean_text();
                     let clean_len = clean_text.len();
@@ -217,11 +212,7 @@ impl MarkdownView {
     }
 
     /// 根据当前窗口坐标更新跨块拖拽选区（同时暴露给集成测试验证几何跨块选区链路）。
-    pub fn update_cross_block_drag_at(
-        &mut self,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn update_cross_block_drag_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(mut session) = self.pointer_block_drag.clone() else {
             return;
         };
@@ -298,11 +289,7 @@ impl MarkdownView {
     }
 
     /// 清除非当前点击块的局部单块选区，避免 Preview 模式下切换点击后残留多个孤立高亮块。
-    fn clear_other_blocks_local_selection(
-        &self,
-        keep_block: EntityId,
-        cx: &mut Context<Self>,
-    ) {
+    fn clear_other_blocks_local_selection(&self, keep_block: EntityId, cx: &mut Context<Self>) {
         let blocks: Vec<Entity<Block>> = self
             .tree
             .visible_blocks()

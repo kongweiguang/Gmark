@@ -41,7 +41,14 @@ pub fn render_html_with_options(
     base_dir: Option<&Path>,
     options: &ExportOptions,
 ) -> String {
-    render_html_with_locale(markdown, theme, title, base_dir, options, ExportLocale::ZhCn)
+    render_html_with_locale(
+        markdown,
+        theme,
+        title,
+        base_dir,
+        options,
+        ExportLocale::ZhCn,
+    )
 }
 
 /// Builds browser HTML with explicit export presentation options and resource badge locale.

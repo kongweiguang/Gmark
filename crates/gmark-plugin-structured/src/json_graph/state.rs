@@ -109,7 +109,12 @@ impl JsonGraphState {
             );
             input.set_prefix_slot(
                 Some(TextInputSlot::Element(Arc::new(|_window, cx| {
-                    let icon_color = cx.global::<ThemeManager>().current_arc().colors.workbench.icon;
+                    let icon_color = cx
+                        .global::<ThemeManager>()
+                        .current_arc()
+                        .colors
+                        .workbench
+                        .icon;
                     svg()
                         .path(ICON_SEARCH)
                         .size(px(13.0))
@@ -460,11 +465,8 @@ impl JsonGraphState {
 
     fn recompute_matches(&mut self) {
         self.active_match = 0;
-        self.matches = self
-            .snapshot
-            .as_ref()
-            .map_or_else(Vec::new, |snap| {
-                collect_graph_matches(snap.projection(), &self.filter_query)
-            });
+        self.matches = self.snapshot.as_ref().map_or_else(Vec::new, |snap| {
+            collect_graph_matches(snap.projection(), &self.filter_query)
+        });
     }
 }

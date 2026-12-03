@@ -99,8 +99,14 @@ pub(crate) fn render(
     // 1. 明暗模式
     let label_mode = i18n.text("label_color_mode");
     let desc_mode = i18n.text("desc_color_mode");
-    if matches_query(query, &[&label_mode, &desc_mode, "appearance light dark system 明暗 浅色 深色"])
-    {
+    if matches_query(
+        query,
+        &[
+            &label_mode,
+            &desc_mode,
+            "appearance light dark system 明暗 浅色 深色",
+        ],
+    ) {
         let weak = cx.entity().downgrade();
         let control = segmented_selector(
             "settings-appearance-mode",
@@ -123,27 +129,29 @@ pub(crate) fn render(
             ],
             view.preferences.theme_appearance,
             Rc::new(move |next, _window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.mutate_preferences(
-                        |prefs| {
-                            prefs.theme_appearance = next;
-                            // 若当前处于内置调色板或具体明暗 ID，切回按极性解析，保留用户自定义主题族。
-                            if prefs.custom_theme_id.as_deref().is_some_and(|id| {
-                                id.ends_with("-light") || id.ends_with("-dark")
-                            }) && let Some(base) = prefs
-                                .custom_theme_id
-                                .as_deref()
-                                .and_then(|id| {
-                                    id.strip_suffix("-light").or_else(|| id.strip_suffix("-dark"))
-                                })
-                                .map(str::to_owned)
-                            {
-                                prefs.custom_theme_id = Some(base);
-                            }
-                        },
-                        cx,
-                    );
-                });
+                let _ =
+                    weak.update(cx, |this, cx| {
+                        this.mutate_preferences(
+                            |prefs| {
+                                prefs.theme_appearance = next;
+                                // 若当前处于内置调色板或具体明暗 ID，切回按极性解析，保留用户自定义主题族。
+                                if prefs.custom_theme_id.as_deref().is_some_and(|id| {
+                                    id.ends_with("-light") || id.ends_with("-dark")
+                                }) && let Some(base) = prefs
+                                    .custom_theme_id
+                                    .as_deref()
+                                    .and_then(|id| {
+                                        id.strip_suffix("-light")
+                                            .or_else(|| id.strip_suffix("-dark"))
+                                    })
+                                    .map(str::to_owned)
+                                {
+                                    prefs.custom_theme_id = Some(base);
+                                }
+                            },
+                            cx,
+                        );
+                    });
             }),
             theme,
             visual_prefs,
@@ -238,12 +246,8 @@ pub(crate) fn render(
             );
         if expanded {
             for line in diagnostics {
-                diag_box = diag_box.child(
-                    div()
-                        .text_xs()
-                        .text_color(wb.text_secondary)
-                        .child(line),
-                );
+                diag_box =
+                    diag_box.child(div().text_xs().text_color(wb.text_secondary).child(line));
             }
         }
         blocks.push(diag_box.into_any_element());
@@ -264,9 +268,7 @@ pub(crate) fn render(
                 WindowAppearance::Light | WindowAppearance::VibrantLight => {
                     ThemePackAppearance::Light
                 }
-                WindowAppearance::Dark | WindowAppearance::VibrantDark => {
-                    ThemePackAppearance::Dark
-                }
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemePackAppearance::Dark,
             },
         });
     let families = view.available_theme_families(cx);

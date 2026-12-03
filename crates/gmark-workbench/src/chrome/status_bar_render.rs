@@ -135,7 +135,10 @@ pub fn render_status_bar(
     let mut right_items: Vec<AnyElement> = Vec::new();
     if has_document && !overflow.fold_secondary {
         for (idx, segment) in snapshot.status_bar.custom_segments.iter().enumerate() {
-            let tooltip = segment.tooltip.clone().unwrap_or_else(|| segment.label.clone());
+            let tooltip = segment
+                .tooltip
+                .clone()
+                .unwrap_or_else(|| segment.label.clone());
             let selector = format!("wb-status-segment-{}", segment.id);
             right_items.push(
                 div()
@@ -153,26 +156,60 @@ pub fn render_status_bar(
             );
         }
         if summary.read_only {
-            right_items.push(render_static_label("wb-status-readonly", localize_read_only_label(&strings), d.status_bar_height, d.status_bar_text_size, style.warning));
+            right_items.push(render_static_label(
+                "wb-status-readonly",
+                localize_read_only_label(&strings),
+                d.status_bar_height,
+                d.status_bar_text_size,
+                style.warning,
+            ));
         }
         if let Some(encoding) = summary.encoding_label {
-            right_items.push(render_static_label("wb-status-encoding", encoding, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
+            right_items.push(render_static_label(
+                "wb-status-encoding",
+                encoding,
+                d.status_bar_height,
+                d.status_bar_text_size,
+                style.text_secondary,
+            ));
         }
         if let Some(language) = snapshot.status_bar.language_label.clone() {
-            right_items.push(render_static_label("wb-status-language", language, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
+            right_items.push(render_static_label(
+                "wb-status-language",
+                language,
+                d.status_bar_height,
+                d.status_bar_text_size,
+                style.text_secondary,
+            ));
         }
     }
 
-    if has_document && !overflow.fold_metrics && config.show_cursor_position
+    if has_document
+        && !overflow.fold_metrics
+        && config.show_cursor_position
         && let Some(cursor_text) = summary.cursor_text
     {
-        right_items.push(render_static_label("wb-status-cursor", cursor_text, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
+        right_items.push(render_static_label(
+            "wb-status-cursor",
+            cursor_text,
+            d.status_bar_height,
+            d.status_bar_text_size,
+            style.text_secondary,
+        ));
     }
 
-    if has_document && !overflow.fold_metrics && config.show_word_count
+    if has_document
+        && !overflow.fold_metrics
+        && config.show_word_count
         && let Some(word_count_text) = summary.word_count_text
     {
-        right_items.push(render_static_label("wb-status-word-count", word_count_text, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
+        right_items.push(render_static_label(
+            "wb-status-word-count",
+            word_count_text,
+            d.status_bar_height,
+            d.status_bar_text_size,
+            style.text_secondary,
+        ));
     }
 
     if has_document && !overflow.fold_secondary {
@@ -190,16 +227,29 @@ pub fn render_status_bar(
 
     if has_document && !overflow.overflow_entries.is_empty() {
         let entries = overflow.overflow_entries;
-        let overflow_tooltip: SharedString = if is_chinese_strings(&strings) { "更多状态信息".into() } else { "More status info".into() };
+        let overflow_tooltip: SharedString = if is_chinese_strings(&strings) {
+            "更多状态信息".into()
+        } else {
+            "More status info".into()
+        };
         let on_overflow = callbacks.on_open_overflow_picker.clone().map(|cb| {
             std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
                 cb(entries.clone(), window, cx);
             }) as StatusBarActionCallback
         });
-        right_items.push(render_icon_button("wb-status-overflow-toggle", OVERFLOW_ICON, overflow_tooltip, false, on_overflow, d.status_bar_height, style));
+        right_items.push(render_icon_button(
+            "wb-status-overflow-toggle",
+            OVERFLOW_ICON,
+            overflow_tooltip,
+            false,
+            on_overflow,
+            d.status_bar_height,
+            style,
+        ));
     }
 
-    if has_document && config.show_line_ending_picker
+    if has_document
+        && config.show_line_ending_picker
         && let Some(line_ending) = summary.line_ending_label
     {
         right_items.push(render_picker_button(
@@ -224,7 +274,10 @@ pub fn render_status_bar(
             .active_mode
             .map(gmark_document_core::DocumentMode::default_icon_path)
             .unwrap_or_else(|| {
-                let raw = snapshot.status_bar.mode_label.as_deref()
+                let raw = snapshot
+                    .status_bar
+                    .mode_label
+                    .as_deref()
                     .or(summary.mode_label.as_deref())
                     .unwrap_or("live");
                 icon_for_mode_label(raw)
@@ -287,7 +340,8 @@ pub fn render_status_bar(
 pub(crate) fn icon_for_mode_label(label: &str) -> &'static str {
     let trimmed = label.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("split") || trimmed.contains("分屏") || trimmed.contains("源码与预览") {
+    if lower.contains("split") || trimmed.contains("分屏") || trimmed.contains("源码与预览")
+    {
         MODE_SPLIT_ICON
     } else if lower.contains("source") || trimmed.contains("源码") {
         MODE_SOURCE_ICON
@@ -393,7 +447,11 @@ fn render_picker_button(
     text_size: f32,
     style: StatusBarSurfaceStyle,
 ) -> AnyElement {
-    let fg = if enabled { style.text_primary } else { style.text_muted };
+    let fg = if enabled {
+        style.text_primary
+    } else {
+        style.text_muted
+    };
     div()
         .id(id)
         .debug_selector(move || id.to_owned())

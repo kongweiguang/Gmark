@@ -33,9 +33,7 @@ use tempfile::TempDir;
 use common::init_test_app;
 
 #[gpui::test]
-fn resident_long_line_shows_horizontal_scrollbar_and_scrolls_horizontally(
-    cx: &mut TestAppContext,
-) {
+fn resident_long_line_shows_horizontal_scrollbar_and_scrolls_horizontally(cx: &mut TestAppContext) {
     init_test_app(cx);
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("long.jsonl");
@@ -275,7 +273,10 @@ fn external_conflict_save_as_and_workspace_commands_end_to_end(cx: &mut TestAppC
             ),
             CommandDispatchResult::Handled
         );
-        assert_eq!(handle.file_path(cx).as_deref(), Some(save_as_path.as_path()));
+        assert_eq!(
+            handle.file_path(cx).as_deref(),
+            Some(save_as_path.as_path())
+        );
         assert_eq!(handle.title(cx).as_ref(), "notes_copy.txt");
     });
     assert!(save_as_path.exists());
@@ -290,7 +291,10 @@ fn external_conflict_save_as_and_workspace_commands_end_to_end(cx: &mut TestAppC
             ),
             CommandDispatchResult::Handled
         );
-        assert_eq!(handle.file_path(cx).as_deref(), Some(renamed_path.as_path()));
+        assert_eq!(
+            handle.file_path(cx).as_deref(),
+            Some(renamed_path.as_path())
+        );
         assert_eq!(handle.title(cx).as_ref(), "notes_renamed.txt");
 
         assert_eq!(
@@ -340,13 +344,17 @@ fn external_conflict_save_as_and_workspace_commands_end_to_end(cx: &mut TestAppC
     });
     visual_cx.run_until_parked();
     assert!(
-        recorded_events.lock().expect("lock").iter().any(|ev| matches!(
-            ev,
-            PaneItemEvent::RequestOverlay {
-                request: OverlayRequest::OpenCustomModal { kind, .. },
-                ..
-            } if kind.as_ref() == "encoding_conversion"
-        )),
+        recorded_events
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|ev| matches!(
+                ev,
+                PaneItemEvent::RequestOverlay {
+                    request: OverlayRequest::OpenCustomModal { kind, .. },
+                    ..
+                } if kind.as_ref() == "encoding_conversion"
+            )),
         "saving dirty non-UTF-8 document must request encoding_conversion modal"
     );
     visual_cx.update(|window, cx| {

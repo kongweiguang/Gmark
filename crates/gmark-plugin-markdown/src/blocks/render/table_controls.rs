@@ -46,8 +46,12 @@ impl TableUiOverlayStore {
     }
 
     pub fn has_open_menu(cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .is_some_and(|store| store.entries.values().any(|entry| entry.open_menu.is_some()))
+        cx.try_global::<Self>().is_some_and(|store| {
+            store
+                .entries
+                .values()
+                .any(|entry| entry.open_menu.is_some())
+        })
     }
 
     pub(super) fn set_hovered_cell(
@@ -101,12 +105,7 @@ impl TableUiOverlayStore {
         changed
     }
 
-    pub fn toggle_menu(
-        table_id: Uuid,
-        kind: TableAxisKind,
-        index: usize,
-        cx: &mut App,
-    ) {
+    pub fn toggle_menu(table_id: Uuid, kind: TableAxisKind, index: usize, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
@@ -230,8 +229,12 @@ pub(super) fn render_table_external_controls(
         let col_left: f32 = column_widths.iter().take(col).sum();
         let pill_w = 26.0f32;
         let pill_h = 13.0f32;
-        let pill_left =
-            clamped_table_column_pill_left(col_left, column_widths[col], pill_w, visible_right_edge);
+        let pill_left = clamped_table_column_pill_left(
+            col_left,
+            column_widths[col],
+            pill_w,
+            visible_right_edge,
+        );
         let is_open = open_menu == Some((TableAxisKind::Column, col));
         let hover_block = weak_table.clone();
         let click_block = weak_table.clone();
@@ -262,7 +265,10 @@ pub(super) fn render_table_external_controls(
                 } else {
                     wb.elevated_surface
                 })
-                .hover(|this| this.bg(wb.control_hover).border_color(wb.accent.opacity(0.5)))
+                .hover(|this| {
+                    this.bg(wb.control_hover)
+                        .border_color(wb.accent.opacity(0.5))
+                })
                 .cursor_pointer()
                 .on_hover(move |hovered, _w, cx| {
                     let _ = hover_block.update(cx, |_block, cx| {
@@ -296,7 +302,11 @@ pub(super) fn render_table_external_controls(
                     svg()
                         .path(MORE_HORIZONTAL_ICON)
                         .size(px(12.0))
-                        .text_color(if is_open { wb.accent } else { wb.text_secondary }),
+                        .text_color(if is_open {
+                            wb.accent
+                        } else {
+                            wb.text_secondary
+                        }),
                 )
                 .into_any_element(),
         );
@@ -365,7 +375,10 @@ pub(super) fn render_table_external_controls(
                 } else {
                     wb.elevated_surface
                 })
-                .hover(|this| this.bg(wb.control_hover).border_color(wb.accent.opacity(0.5)))
+                .hover(|this| {
+                    this.bg(wb.control_hover)
+                        .border_color(wb.accent.opacity(0.5))
+                })
                 .cursor_pointer()
                 .on_hover(move |hovered, _w, cx| {
                     let _ = hover_block.update(cx, |_block, cx| {
@@ -399,7 +412,11 @@ pub(super) fn render_table_external_controls(
                     svg()
                         .path(MORE_HORIZONTAL_ICON)
                         .size(px(11.0))
-                        .text_color(if is_open { wb.accent } else { wb.text_secondary }),
+                        .text_color(if is_open {
+                            wb.accent
+                        } else {
+                            wb.text_secondary
+                        }),
                 )
                 .into_any_element(),
         );
@@ -428,7 +445,9 @@ pub(super) fn render_table_external_controls(
         let append_col_block = weak_table.clone();
         controls.push(
             div()
-                .id(ElementId::Name(format!("table-append-column-button-{table_id}").into()))
+                .id(ElementId::Name(
+                    format!("table-append-column-button-{table_id}").into(),
+                ))
                 .debug_selector(|| "table-append-column-button".to_owned())
                 .absolute()
                 .top(px(TABLE_SAFE_MARGIN_Y))
@@ -452,7 +471,12 @@ pub(super) fn render_table_external_controls(
                         }
                     });
                 })
-                .child(svg().path(PLUS_ICON).size(px(10.0)).text_color(wb.text_tertiary))
+                .child(
+                    svg()
+                        .path(PLUS_ICON)
+                        .size(px(10.0))
+                        .text_color(wb.text_tertiary),
+                )
                 .into_any_element(),
         );
 
@@ -460,7 +484,9 @@ pub(super) fn render_table_external_controls(
         let append_row_block = weak_table;
         controls.push(
             div()
-                .id(ElementId::Name(format!("table-append-row-button-{table_id}").into()))
+                .id(ElementId::Name(
+                    format!("table-append-row-button-{table_id}").into(),
+                ))
                 .debug_selector(|| "table-append-row-button".to_owned())
                 .absolute()
                 .left_0()
@@ -484,7 +510,12 @@ pub(super) fn render_table_external_controls(
                         }
                     });
                 })
-                .child(svg().path(PLUS_ICON).size(px(10.0)).text_color(wb.text_tertiary))
+                .child(
+                    svg()
+                        .path(PLUS_ICON)
+                        .size(px(10.0))
+                        .text_color(wb.text_tertiary),
+                )
                 .into_any_element(),
         );
     }

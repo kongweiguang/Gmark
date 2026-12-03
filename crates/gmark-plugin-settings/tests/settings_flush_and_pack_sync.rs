@@ -29,9 +29,7 @@ fn init_globals(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn dropping_settings_window_within_debounce_window_flushes_on_drop(
-    cx: &mut TestAppContext,
-) {
+async fn dropping_settings_window_within_debounce_window_flushes_on_drop(cx: &mut TestAppContext) {
     init_globals(cx);
     let persisted = Arc::new(Mutex::new(Vec::<AppPreferences>::new()));
     let persisted_clone = Arc::clone(&persisted);
@@ -45,9 +43,8 @@ async fn dropping_settings_window_within_debounce_window_flushes_on_drop(
         ..SettingsHostHooks::default()
     };
 
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     handle
@@ -120,9 +117,8 @@ async fn importing_packs_via_settings_view_does_not_roll_back_on_subsequent_edit
         ..SettingsHostHooks::default()
     };
 
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     handle
@@ -142,7 +138,8 @@ async fn importing_packs_via_settings_view_does_not_roll_back_on_subsequent_edit
         })
         .expect("window should update");
 
-    cx.background_executor.advance_clock(Duration::from_millis(40));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(40));
     cx.run_until_parked();
 
     let saved = persisted.lock().expect("lock");

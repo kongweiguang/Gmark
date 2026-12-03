@@ -112,8 +112,13 @@ async fn editor_settings_control_font_folding_and_format_on_save(cx: &mut TestAp
 
     // 2. Saving with format_on_save=false preserves compact JSON.
     view.update(visual, |v, cx| {
-        assert!(v.replace_document_range(0..v.document().len(), r#"{"b":3,"a":{"nested":true}}"#, cx));
-        v.execute_save(&json_path, false, cx).expect("save without format");
+        assert!(v.replace_document_range(
+            0..v.document().len(),
+            r#"{"b":3,"a":{"nested":true}}"#,
+            cx
+        ));
+        v.execute_save(&json_path, false, cx)
+            .expect("save without format");
     });
     let saved_compact = std::fs::read_to_string(&json_path).expect("read compact");
     assert_eq!(saved_compact, r#"{"b":3,"a":{"nested":true}}"#);
@@ -135,8 +140,13 @@ async fn editor_settings_control_font_folding_and_format_on_save(cx: &mut TestAp
 
     // 4. Saving with format_on_save=true pretty-formats valid JSON before atomic write.
     view.update(visual, |v, cx| {
-        assert!(v.replace_document_range(0..v.document().len(), r#"{"b":4,"a":{"nested":false}}"#, cx));
-        v.execute_save(&json_path, false, cx).expect("save with format_on_save");
+        assert!(v.replace_document_range(
+            0..v.document().len(),
+            r#"{"b":4,"a":{"nested":false}}"#,
+            cx
+        ));
+        v.execute_save(&json_path, false, cx)
+            .expect("save with format_on_save");
     });
     let saved_formatted = std::fs::read_to_string(&json_path).expect("read formatted");
     assert!(
@@ -263,8 +273,20 @@ async fn context_menu_emits_localized_overlay_and_executes_commands(cx: &mut Tes
         expected_format
     );
     // Cut and Copy disabled when selection is empty.
-    assert!(menu_items.iter().find(|i| i.id.as_ref() == "source-ctx-cut").unwrap().disabled);
-    assert!(menu_items.iter().find(|i| i.id.as_ref() == "source-ctx-copy").unwrap().disabled);
+    assert!(
+        menu_items
+            .iter()
+            .find(|i| i.id.as_ref() == "source-ctx-cut")
+            .unwrap()
+            .disabled
+    );
+    assert!(
+        menu_items
+            .iter()
+            .find(|i| i.id.as_ref() == "source-ctx-copy")
+            .unwrap()
+            .disabled
+    );
 
     // Dispatch Select All -> Copy -> Cut -> Paste via DocumentCommand::Custom.
     visual.update(|window, cx| {
@@ -304,7 +326,10 @@ async fn context_menu_emits_localized_overlay_and_executes_commands(cx: &mut Tes
                 ),
                 CommandDispatchResult::Handled
             );
-            let bytes = v.document().read_range(0..v.document().len()).expect("read");
+            let bytes = v
+                .document()
+                .read_range(0..v.document().len())
+                .expect("read");
             assert_eq!(String::from_utf8_lossy(&bytes), "{\"pasted\":1}");
         });
     });

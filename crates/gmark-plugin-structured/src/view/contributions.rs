@@ -268,8 +268,7 @@ impl StructuredSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if matches!(action, PaneAccessibilityAction::ActivateFind)
-            && self.mode.is_full_structured()
+        if matches!(action, PaneAccessibilityAction::ActivateFind) && self.mode.is_full_structured()
         {
             self.focus_filter_input(window, cx);
             return true;

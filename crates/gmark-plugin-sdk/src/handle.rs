@@ -147,11 +147,8 @@ pub trait PaneItemHandle: Send + Sync {
     }
 
     /// 在确认预期持有租约数后安全丢弃未保存修改。
-    fn discard_unsaved(
-        &self,
-        expected_owned_leases: usize,
-        cx: &mut App,
-    ) -> Result<DiscardOutcome>;
+    fn discard_unsaved(&self, expected_owned_leases: usize, cx: &mut App)
+    -> Result<DiscardOutcome>;
 
     /// 在共享文档被丢弃修改后通知关联视图同步清理/检查点其恢复状态。
     fn checkpoint_discarded_recovery(&self, cx: &mut App) -> Result<()>;

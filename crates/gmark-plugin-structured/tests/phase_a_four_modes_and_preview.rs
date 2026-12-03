@@ -24,7 +24,11 @@ fn all_four_structured_formats_expose_live_source_split_preview_modes(cx: &mut T
     let dir = TempDir::new().expect("tempdir");
     let cases = [
         (FormatId::JSON, "sample.json", "{\"a\":1}\n"),
-        (FormatId::JSON_LINES, "sample.jsonl", "{\"a\":1}\n{\"a\":2}\n"),
+        (
+            FormatId::JSON_LINES,
+            "sample.jsonl",
+            "{\"a\":1}\n{\"a\":2}\n",
+        ),
         (FormatId::CSV, "sample.csv", "name,score\nAlice,90\n"),
         (FormatId::TSV, "sample.tsv", "name\tscore\nBob\t80\n"),
     ];
@@ -252,14 +256,28 @@ fn csv_and_jsonl_preview_block_edits_while_allowing_sort_filter_copy_and_split_r
             // Selecting and clicking again in Preview never opens cell edit.
             view.tabular_select_or_edit_cell(cell, window, cx);
             view.tabular_select_or_edit_cell(cell, window, cx);
-            assert!(view.tabular_state().expect("tabular").editing_cell.is_none());
+            assert!(
+                view.tabular_state()
+                    .expect("tabular")
+                    .editing_cell
+                    .is_none()
+            );
             // Header double-click does not open header rename in Preview.
             view.tabular_handle_header_click(0, 2, window, cx);
-            assert!(view.tabular_state().expect("tabular").editing_cell.is_none());
+            assert!(
+                view.tabular_state()
+                    .expect("tabular")
+                    .editing_cell
+                    .is_none()
+            );
             // Sorting works in Preview.
             view.tabular_set_sort(0, SortDirection::Ascending, cx);
             assert_eq!(
-                view.tabular_state().expect("tabular").model.sort.map(|s| s.direction),
+                view.tabular_state()
+                    .expect("tabular")
+                    .model
+                    .sort
+                    .map(|s| s.direction),
                 Some(SortDirection::Ascending)
             );
         });
@@ -268,8 +286,16 @@ fn csv_and_jsonl_preview_block_edits_while_allowing_sort_filter_copy_and_split_r
             .surface()
             .read(cx)
             .build_tabular_context_menu_entries(cell, cx);
-        assert!(entries.iter().any(|e| e.id.as_ref() == "tabular-ctx-edit" && e.disabled));
-        assert!(entries.iter().any(|e| e.id.as_ref() == "tabular-ctx-copy" && !e.disabled));
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.id.as_ref() == "tabular-ctx-edit" && e.disabled)
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.id.as_ref() == "tabular-ctx-copy" && !e.disabled)
+        );
         assert_eq!(
             csv.dispatch_command(
                 DocumentCommand::Custom("structured:tabular:edit_cell:0:0".to_owned()),
@@ -322,7 +348,12 @@ fn csv_and_jsonl_preview_block_edits_while_allowing_sort_filter_copy_and_split_r
         jsonl.surface().update(cx, |view, cx| {
             view.jsonl_select_or_edit_record(1, window, cx);
             view.jsonl_select_or_edit_record(1, window, cx);
-            assert!(view.json_lines_state().expect("jsonl").editing_record.is_none());
+            assert!(
+                view.json_lines_state()
+                    .expect("jsonl")
+                    .editing_record
+                    .is_none()
+            );
             assert!(!view.begin_jsonl_record_edit(1, Some(window), cx));
         });
         assert_eq!(

@@ -206,7 +206,9 @@ impl MarkdownView {
             EditingCommandId::Italic => self.apply_inline(block, InlineFormat::Italic, cx),
             EditingCommandId::Underline => self.apply_inline(block, InlineFormat::Underline, cx),
             EditingCommandId::Highlight => self.apply_inline(block, InlineFormat::Highlight, cx),
-            EditingCommandId::Superscript => self.apply_inline(block, InlineFormat::Superscript, cx),
+            EditingCommandId::Superscript => {
+                self.apply_inline(block, InlineFormat::Superscript, cx)
+            }
             EditingCommandId::Subscript => self.apply_inline(block, InlineFormat::Subscript, cx),
             EditingCommandId::Strikethrough => {
                 self.apply_inline(block, InlineFormat::Strikethrough, cx)
@@ -228,7 +230,11 @@ impl MarkdownView {
     }
 
     /// 响应 `markdown:set_block:<tag>` 原生菜单与扩展表格轴命令。
-    pub(super) fn set_active_block_kind_by_tag(&mut self, tag: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn set_active_block_kind_by_tag(
+        &mut self,
+        tag: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.is_rendered_read_only() {
             return false;
         }
@@ -295,7 +301,12 @@ impl MarkdownView {
         None
     }
 
-    fn apply_inline(&mut self, block: &Entity<Block>, format: InlineFormat, cx: &mut Context<Self>) {
+    fn apply_inline(
+        &mut self,
+        block: &Entity<Block>,
+        format: InlineFormat,
+        cx: &mut Context<Self>,
+    ) {
         block.update(cx, |blk, cx| blk.toggle_inline_format(format, cx));
         self.commit_tree_to_shared_document(cx);
     }

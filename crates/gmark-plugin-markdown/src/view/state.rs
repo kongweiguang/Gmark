@@ -329,8 +329,10 @@ impl MarkdownView {
     /// 返回当前光标 1-based `(line, column)`（Live / Split 渲染区跟随活跃块，其余由共享选区按字素列计算）。
     #[must_use]
     pub fn cursor_line_and_column(&self) -> (usize, usize) {
-        if matches!(self.view_mode, MarkdownViewMode::Live | MarkdownViewMode::Split)
-            && let Some(pos) = self.live_cursor_position
+        if matches!(
+            self.view_mode,
+            MarkdownViewMode::Live | MarkdownViewMode::Split
+        ) && let Some(pos) = self.live_cursor_position
         {
             return pos;
         }

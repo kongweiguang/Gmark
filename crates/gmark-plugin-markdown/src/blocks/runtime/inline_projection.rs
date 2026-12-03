@@ -21,7 +21,8 @@ impl Block {
         if self.has_ime_composition() {
             return;
         }
-        let supports_projection = !self.is_read_only() && self.edit_mode.supports_inline_projection();
+        let supports_projection =
+            !self.is_read_only() && self.edit_mode.supports_inline_projection();
         if !focused || !supports_projection {
             self.clear_inline_projection();
             return;

@@ -191,18 +191,19 @@ async fn source_line_soft_wrap_range_bounds_anchors_to_focus_visual_row(cx: &mut
     });
     visual.run_until_parked();
 
-    let (full_bounds, end_caret_bounds, line_height_ok) = host.update_in(visual, |host, window, cx| {
-        host.line.update(cx, |src, cx| {
-            let len_utf16 = src.text().encode_utf16().count();
-            let fallback = Bounds::new(point(px(0.0), px(0.0)), size(px(160.0), px(80.0)));
-            let range_b = src.bounds_for_range(0..len_utf16, fallback, window, cx);
-            let caret_b = src.bounds_for_range(len_utf16..len_utf16, fallback, window, cx);
-            let single_row_height = range_b
-                .zip(caret_b)
-                .is_some_and(|(r, c)| (r.size.height - c.size.height).abs() <= px(1.0));
-            (range_b, caret_b, single_row_height)
-        })
-    });
+    let (full_bounds, end_caret_bounds, line_height_ok) =
+        host.update_in(visual, |host, window, cx| {
+            host.line.update(cx, |src, cx| {
+                let len_utf16 = src.text().encode_utf16().count();
+                let fallback = Bounds::new(point(px(0.0), px(0.0)), size(px(160.0), px(80.0)));
+                let range_b = src.bounds_for_range(0..len_utf16, fallback, window, cx);
+                let caret_b = src.bounds_for_range(len_utf16..len_utf16, fallback, window, cx);
+                let single_row_height = range_b
+                    .zip(caret_b)
+                    .is_some_and(|(r, c)| (r.size.height - c.size.height).abs() <= px(1.0));
+                (range_b, caret_b, single_row_height)
+            })
+        });
 
     let Some(range_b) = full_bounds else {
         panic!("expected shaped SourceLine bounds_for_range");

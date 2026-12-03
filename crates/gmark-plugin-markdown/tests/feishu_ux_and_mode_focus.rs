@@ -37,7 +37,12 @@ fn open_doc<'a>(
     lang: &str,
     content: &str,
     cx: &'a mut TestAppContext,
-) -> (TempDir, Entity<Workbench>, Entity<MarkdownView>, &'a mut VisualTestContext) {
+) -> (
+    TempDir,
+    Entity<Workbench>,
+    Entity<MarkdownView>,
+    &'a mut VisualTestContext,
+) {
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("feishu-ux.md");
     std::fs::write(&path, content).expect("write md");
@@ -109,7 +114,12 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
     vcx.update(|window, cx| {
         let view = md_view.read(cx);
         assert_eq!(view.view_mode(), MarkdownViewMode::Source);
-        assert!(view.source_surface().read(cx).focus_handle(cx).is_focused(window));
+        assert!(
+            view.source_surface()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
     });
 
     // Source -> Live：焦点立即恢复至活动块。
@@ -120,7 +130,13 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
         let active_id = view.active_block_id().expect("active block");
         let active_block = view.tree().block_entity_by_id(active_id).expect("block");
         assert!(active_block.read(cx).focus_handle.is_focused(window));
-        assert!(!view.source_surface().read(cx).focus_handle(cx).is_focused(window));
+        assert!(
+            !view
+                .source_surface()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
     });
 
     // Source -> Preview：焦点恢复至渲染容器主焦点句柄，且 Ctrl+F（Find）立即可用。
@@ -130,7 +146,13 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
         let view = md_view.read(cx);
         assert_eq!(view.view_mode(), MarkdownViewMode::Preview);
         assert!(view.focus_handle(cx).is_focused(window));
-        assert!(!view.source_surface().read(cx).focus_handle(cx).is_focused(window));
+        assert!(
+            !view
+                .source_surface()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
     });
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
@@ -216,7 +238,10 @@ async fn canonical_four_mode_names_and_code_folding_preference(cx: &mut TestAppC
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("heading-fold-slot").is_none());
-    assert_eq!(vcx.read(|cx| md_view.read(cx).tree().visible_blocks().len()), 2);
+    assert_eq!(
+        vcx.read(|cx| md_view.read(cx).tree().visible_blocks().len()),
+        2
+    );
 }
 
 /// 3. 已勾选任务项删除线/淡化视觉状态 + 浮动选区格式栏实时高亮已激活格式。
@@ -350,7 +375,11 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
     assert_eq!(BlockKind::detect_markdown_shortcut("[link](url)"), None);
 
     // 5b. 空列表项/空任务项二次回车退出恢复为普通段落 + Tab / Shift+Tab 缩进。
-    let (_dir, workbench, md_view, vcx) = open_doc("zh-CN", "- 第一项\n- 第二项\n\n- [ ] 待办\n\n> 引用正文\n", cx);
+    let (_dir, workbench, md_view, vcx) = open_doc(
+        "zh-CN",
+        "- 第一项\n- 第二项\n\n- [ ] 待办\n\n> 引用正文\n",
+        cx,
+    );
 
     // Tab 缩进第二项，Shift+Tab 反缩进回顶层。
     let second_item = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[1].entity.clone());
@@ -394,7 +423,11 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
     vcx.run_until_parked();
     let new_empty_task = vcx.read(|cx| {
         let id = md_view.read(cx).active_block_id().expect("new task id");
-        md_view.read(cx).tree().block_entity_by_id(id).expect("new task")
+        md_view
+            .read(cx)
+            .tree()
+            .block_entity_by_id(id)
+            .expect("new task")
     });
     vcx.read(|cx| {
         assert_eq!(
@@ -441,7 +474,11 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
     vcx.read(|cx| {
         assert_eq!(quote_block.read(cx).display_text(), "引用正文");
         let after_id = md_view.read(cx).active_block_id().expect("after quote");
-        let after = md_view.read(cx).tree().block_entity_by_id(after_id).expect("para");
+        let after = md_view
+            .read(cx)
+            .tree()
+            .block_entity_by_id(after_id)
+            .expect("para");
         assert_eq!(after.read(cx).kind(), BlockKind::Paragraph);
     });
 
@@ -473,7 +510,15 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
     );
     // 确认单独的 `---` 段落按 Enter 可在 Live 中立即转为 Separator。
     let sep_block = vcx.update(|_window, cx| {
-        cx.new(|cx| Block::with_record(cx, BlockRecord::new(BlockKind::Paragraph, InlineTextTree::plain("---".to_owned()))))
+        cx.new(|cx| {
+            Block::with_record(
+                cx,
+                BlockRecord::new(
+                    BlockKind::Paragraph,
+                    InlineTextTree::plain("---".to_owned()),
+                ),
+            )
+        })
     });
     vcx.update(|window, cx| {
         sep_block.update(cx, |blk, cx| {
@@ -481,5 +526,8 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
             blk.on_newline(&Newline, window, cx);
         });
     });
-    assert_eq!(vcx.read(|cx| sep_block.read(cx).kind()), BlockKind::Separator);
+    assert_eq!(
+        vcx.read(|cx| sep_block.read(cx).kind()),
+        BlockKind::Separator
+    );
 }

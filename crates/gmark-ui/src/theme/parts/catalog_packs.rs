@@ -187,18 +187,18 @@ impl ThemeManager {
             self.current_markdown_style_id = DEFAULT_MARKDOWN_STYLE_ID.to_owned();
         }
 
-        let (next_id, mut next_theme) = match self.theme_registry.resolve_theme(&self.current_theme_id)
-        {
-            Ok(theme) => (self.current_theme_id.clone(), theme),
-            Err(_) => {
-                self.custom_theme_id = None;
-                build_theme(
-                    self.selected_preference.appearance,
-                    self.selected_preference.palette,
-                    self.last_platform_appearance,
-                )
-            }
-        };
+        let (next_id, mut next_theme) =
+            match self.theme_registry.resolve_theme(&self.current_theme_id) {
+                Ok(theme) => (self.current_theme_id.clone(), theme),
+                Err(_) => {
+                    self.custom_theme_id = None;
+                    build_theme(
+                        self.selected_preference.appearance,
+                        self.selected_preference.palette,
+                        self.last_platform_appearance,
+                    )
+                }
+            };
         let apply_style = self.current_markdown_style_id != DEFAULT_MARKDOWN_STYLE_ID;
         self.apply_style_and_overrides(&mut next_theme, apply_style);
 
@@ -237,7 +237,11 @@ impl ThemeManager {
                     ThemeAppearance::System => concrete_appearance,
                     fixed => fixed,
                 };
-                return Ok((id.to_owned(), None, ThemePreference::new(effective, palette)));
+                return Ok((
+                    id.to_owned(),
+                    None,
+                    ThemePreference::new(effective, palette),
+                ));
             }
             return Ok((
                 id.to_owned(),

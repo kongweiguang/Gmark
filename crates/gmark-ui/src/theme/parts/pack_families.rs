@@ -57,10 +57,12 @@ pub(super) fn group_theme_families<'a>(
 
     for (summary, explicit_family) in items {
         let candidate_id = derive_family_id(&summary.id, explicit_family);
-        let slot_occupied = map.get(&candidate_id).is_some_and(|existing| match summary.appearance {
-            ThemePackAppearance::Light => existing.light.is_some(),
-            ThemePackAppearance::Dark => existing.dark.is_some(),
-        });
+        let slot_occupied =
+            map.get(&candidate_id)
+                .is_some_and(|existing| match summary.appearance {
+                    ThemePackAppearance::Light => existing.light.is_some(),
+                    ThemePackAppearance::Dark => existing.dark.is_some(),
+                });
         let family_id = if slot_occupied {
             summary.id.clone()
         } else {

@@ -141,7 +141,10 @@ impl Block {
                 (GridGlyph::Text("1≡"), EditingCommandId::NumberedList),
             ],
             [
-                (GridGlyph::Icon(ICON_LIST_CHECKS), EditingCommandId::TaskList),
+                (
+                    GridGlyph::Icon(ICON_LIST_CHECKS),
+                    EditingCommandId::TaskList,
+                ),
                 (GridGlyph::Text("{}"), EditingCommandId::CodeBlock),
                 (GridGlyph::Text("❝"), EditingCommandId::Quote),
                 (GridGlyph::Text("◫"), EditingCommandId::CalloutNote),
@@ -151,124 +154,143 @@ impl Block {
         ];
         let can_convert_block = !matches!(
             kind,
-            BlockKind::Table | BlockKind::Separator | BlockKind::MathBlock | BlockKind::MermaidBlock
+            BlockKind::Table
+                | BlockKind::Separator
+                | BlockKind::MathBlock
+                | BlockKind::MermaidBlock
         );
 
-        let grid = div().w_full().flex().flex_col().gap(px(4.0)).children(
-            grid_rows.into_iter().map(|row| {
-                div().w_full().flex().gap(px(4.0)).children(row.into_iter().map(
-                    |(glyph, cmd)| {
-                        let active = kind_matches_grid_command(&kind, cmd);
-                        let available = can_convert_block && cmd.is_available(context);
-                        let target = block.clone();
-                        let glyph_color = if active { wb.accent } else { wb.text_primary };
-                        let tooltip = SharedString::from(
-                            strings
-                                .slash_commands
-                                .get(cmd.descriptor().localization_key)
-                                .cloned()
-                                .unwrap_or_else(|| cmd.descriptor().localization_key.to_owned()),
-                        );
-                        let glyph_el = match glyph {
-                            GridGlyph::Text(label) => div().child(label).into_any_element(),
-                            GridGlyph::Icon(path) => svg()
-                                .path(path)
-                                .size(px(13.0))
-                                .text_color(glyph_color)
-                                .into_any_element(),
-                        };
-                        div()
-                            .id(SharedString::from(format!(
-                                "block-menu-grid-{cmd:?}-{block_id}"
-                            )))
-                            .debug_selector(move || format!("block-menu-grid-{cmd:?}"))
-                            .flex_1()
-                            .h(px(30.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.0))
-                            .border(px(1.0))
-                            .border_color(if active {
-                                wb.accent
-                            } else {
-                                wb.border_subtle.opacity(0.6)
-                            })
-                            .bg(if active {
-                                wb.accent_soft
-                            } else {
-                                wb.control_surface.opacity(0.55)
-                            })
-                            .text_size(px(11.5))
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(glyph_color)
-                            .opacity(if available || active { 1.0 } else { 0.36 })
-                            .tooltip(move |_w, cx| gmark_ui::ui_tooltip(tooltip.clone(), cx))
-                            .when(available, |btn| {
-                                btn.cursor_pointer()
-                                    .hover(|this| this.bg(wb.control_hover))
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
-                                        cx.stop_propagation();
-                                    })
-                                    .on_click(move |_e, _w, cx| {
-                                        cx.stop_propagation();
-                                        BlockActionMenuStore::close_menu(cx);
-                                        let _ = target.update(cx, |_blk, cx| {
-                                            cx.emit(BlockEvent::RequestEditingCommand {
-                                                command: cmd,
-                                            });
-                                            cx.notify();
-                                        });
-                                    })
-                            })
-                            .child(glyph_el)
-                    },
-                ))
-            }),
-        );
-
-        let make_action_row = |id: &'static str,
-                               icon: &'static str,
-                               label: &'static str,
-                               danger: bool,
-                               disabled: bool,
-                               on_trigger: Box<dyn Fn(&mut App) + 'static>| {
-            let text_color = if danger { wb.danger } else { wb.text_primary };
-            let icon_color = if danger { wb.danger } else { wb.text_secondary };
-            let hover_bg = if danger {
-                wb.danger.opacity(0.12)
-            } else {
-                wb.control_hover
-            };
+        let grid =
             div()
-                .id(SharedString::from(format!("block-menu-act-{id}-{block_id}")))
-                .debug_selector(move || format!("block-menu-act-{id}"))
                 .w_full()
-                .h(px(28.0))
-                .px(px(8.0))
                 .flex()
-                .items_center()
-                .gap(px(8.0))
-                .rounded(px(5.0))
-                .opacity(if disabled { 0.4 } else { 1.0 })
-                .when(!disabled, |row| {
-                    row.cursor_pointer()
-                        .hover(move |this| this.bg(hover_bg))
-                        .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
-                        .on_click(move |_e, _w, cx| {
-                            cx.stop_propagation();
-                            BlockActionMenuStore::close_menu(cx);
-                            on_trigger(cx);
-                        })
-                })
-                .child(svg().path(icon).size(px(13.0)).text_color(icon_color))
-                .child(div().text_size(px(12.0)).text_color(text_color).child(label))
-                .into_any_element()
-        };
+                .flex_col()
+                .gap(px(4.0))
+                .children(grid_rows.into_iter().map(|row| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap(px(4.0))
+                        .children(row.into_iter().map(|(glyph, cmd)| {
+                            let active = kind_matches_grid_command(&kind, cmd);
+                            let available = can_convert_block && cmd.is_available(context);
+                            let target = block.clone();
+                            let glyph_color = if active { wb.accent } else { wb.text_primary };
+                            let tooltip = SharedString::from(
+                                strings
+                                    .slash_commands
+                                    .get(cmd.descriptor().localization_key)
+                                    .cloned()
+                                    .unwrap_or_else(|| {
+                                        cmd.descriptor().localization_key.to_owned()
+                                    }),
+                            );
+                            let glyph_el = match glyph {
+                                GridGlyph::Text(label) => div().child(label).into_any_element(),
+                                GridGlyph::Icon(path) => svg()
+                                    .path(path)
+                                    .size(px(13.0))
+                                    .text_color(glyph_color)
+                                    .into_any_element(),
+                            };
+                            div()
+                                .id(SharedString::from(format!(
+                                    "block-menu-grid-{cmd:?}-{block_id}"
+                                )))
+                                .debug_selector(move || format!("block-menu-grid-{cmd:?}"))
+                                .flex_1()
+                                .h(px(30.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.0))
+                                .border(px(1.0))
+                                .border_color(if active {
+                                    wb.accent
+                                } else {
+                                    wb.border_subtle.opacity(0.6)
+                                })
+                                .bg(if active {
+                                    wb.accent_soft
+                                } else {
+                                    wb.control_surface.opacity(0.55)
+                                })
+                                .text_size(px(11.5))
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(glyph_color)
+                                .opacity(if available || active { 1.0 } else { 0.36 })
+                                .tooltip(move |_w, cx| gmark_ui::ui_tooltip(tooltip.clone(), cx))
+                                .when(available, |btn| {
+                                    btn.cursor_pointer()
+                                        .hover(|this| this.bg(wb.control_hover))
+                                        .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(move |_e, _w, cx| {
+                                            cx.stop_propagation();
+                                            BlockActionMenuStore::close_menu(cx);
+                                            let _ = target.update(cx, |_blk, cx| {
+                                                cx.emit(BlockEvent::RequestEditingCommand {
+                                                    command: cmd,
+                                                });
+                                                cx.notify();
+                                            });
+                                        })
+                                })
+                                .child(glyph_el)
+                        }))
+                }));
+
+        let make_action_row =
+            |id: &'static str,
+             icon: &'static str,
+             label: &'static str,
+             danger: bool,
+             disabled: bool,
+             on_trigger: Box<dyn Fn(&mut App) + 'static>| {
+                let text_color = if danger { wb.danger } else { wb.text_primary };
+                let icon_color = if danger { wb.danger } else { wb.text_secondary };
+                let hover_bg = if danger {
+                    wb.danger.opacity(0.12)
+                } else {
+                    wb.control_hover
+                };
+                div()
+                    .id(SharedString::from(format!(
+                        "block-menu-act-{id}-{block_id}"
+                    )))
+                    .debug_selector(move || format!("block-menu-act-{id}"))
+                    .w_full()
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .rounded(px(5.0))
+                    .opacity(if disabled { 0.4 } else { 1.0 })
+                    .when(!disabled, |row| {
+                        row.cursor_pointer()
+                            .hover(move |this| this.bg(hover_bg))
+                            .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                            .on_click(move |_e, _w, cx| {
+                                cx.stop_propagation();
+                                BlockActionMenuStore::close_menu(cx);
+                                on_trigger(cx);
+                            })
+                    })
+                    .child(svg().path(icon).size(px(13.0)).text_color(icon_color))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(text_color)
+                            .child(label),
+                    )
+                    .into_any_element()
+            };
 
         let divider = || {
             div()
@@ -315,53 +337,57 @@ impl Block {
 
         let hover_sub_block = block.clone();
         let click_sub_block = block.clone();
-        let insert_trigger = div()
-            .id(SharedString::from(format!("block-menu-insert-below-{block_id}")))
-            .debug_selector(|| "block-action-insert-below".to_owned())
-            .relative()
-            .w_full()
-            .h(px(28.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .rounded(px(5.0))
-            .when(submenu_open, |this| this.bg(wb.control_hover))
-            .hover(|this| this.bg(wb.control_hover))
-            .cursor_pointer()
-            .on_hover(move |hovered, _w, cx| {
-                if *hovered {
-                    BlockActionMenuStore::set_insert_submenu(true, cx);
-                    let _ = hover_sub_block.update(cx, |_blk, cx| cx.notify());
-                }
-            })
-            .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
-            .on_click(move |_e, _w, cx| {
-                cx.stop_propagation();
-                let next = !BlockActionMenuStore::is_insert_submenu_open(cx);
-                BlockActionMenuStore::set_insert_submenu(next, cx);
-                let _ = click_sub_block.update(cx, |_blk, cx| cx.notify());
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(svg().path(ICON_PLUS).size(px(13.0)).text_color(wb.accent))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(wb.text_primary)
-                            .child(if zh { "在下方添加" } else { "Insert Below" }),
-                    ),
-            )
-            .child(
-                svg()
-                    .path(ICON_CHEVRON_RIGHT)
-                    .size(px(12.0))
-                    .text_color(wb.text_tertiary),
-            )
-            .children(insert_submenu);
+        let insert_trigger =
+            div()
+                .id(SharedString::from(format!(
+                    "block-menu-insert-below-{block_id}"
+                )))
+                .debug_selector(|| "block-action-insert-below".to_owned())
+                .relative()
+                .w_full()
+                .h(px(28.0))
+                .px(px(8.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .rounded(px(5.0))
+                .when(submenu_open, |this| this.bg(wb.control_hover))
+                .hover(|this| this.bg(wb.control_hover))
+                .cursor_pointer()
+                .on_hover(move |hovered, _w, cx| {
+                    if *hovered {
+                        BlockActionMenuStore::set_insert_submenu(true, cx);
+                        let _ = hover_sub_block.update(cx, |_blk, cx| cx.notify());
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                .on_click(move |_e, _w, cx| {
+                    cx.stop_propagation();
+                    let next = !BlockActionMenuStore::is_insert_submenu_open(cx);
+                    BlockActionMenuStore::set_insert_submenu(next, cx);
+                    let _ = click_sub_block.update(cx, |_blk, cx| cx.notify());
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(svg().path(ICON_PLUS).size(px(13.0)).text_color(wb.accent))
+                        .child(div().text_size(px(12.0)).text_color(wb.text_primary).child(
+                            if zh {
+                                "在下方添加"
+                            } else {
+                                "Insert Below"
+                            },
+                        )),
+                )
+                .child(
+                    svg()
+                        .path(ICON_CHEVRON_RIGHT)
+                        .size(px(12.0))
+                        .text_color(wb.text_tertiary),
+                )
+                .children(insert_submenu);
 
         let panel = div()
             .id(SharedString::from(format!("block-action-menu-{block_id}")))
@@ -383,14 +409,67 @@ impl Block {
             .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
             .child(grid)
             .child(divider())
-            .child(make_action_row("cut", ICON_SCISSORS, if zh { "剪切" } else { "Cut" }, false, false, emit_clip(BlockClipboardAction::Cut)))
-            .child(make_action_row("copy", ICON_COPY, if zh { "复制" } else { "Copy" }, false, false, emit_clip(BlockClipboardAction::Copy)))
-            .child(make_action_row("copy-md", ICON_CLIPBOARD, if zh { "复制为 Markdown" } else { "Copy as Markdown" }, false, false, emit_clip(BlockClipboardAction::CopyAsMarkdown)))
-            .child(make_action_row("duplicate", ICON_FILES, if zh { "创建副本" } else { "Duplicate" }, false, false, emit_cmd(EditingCommandId::DuplicateBlock)))
-            .child(make_action_row("move-up", ICON_ARROW_UP, if zh { "上移" } else { "Move Up" }, false, move_up_disabled, emit_cmd(EditingCommandId::MoveBlockUp)))
-            .child(make_action_row("move-down", ICON_ARROW_DOWN, if zh { "下移" } else { "Move Down" }, false, move_down_disabled, emit_cmd(EditingCommandId::MoveBlockDown)))
+            .child(make_action_row(
+                "cut",
+                ICON_SCISSORS,
+                if zh { "剪切" } else { "Cut" },
+                false,
+                false,
+                emit_clip(BlockClipboardAction::Cut),
+            ))
+            .child(make_action_row(
+                "copy",
+                ICON_COPY,
+                if zh { "复制" } else { "Copy" },
+                false,
+                false,
+                emit_clip(BlockClipboardAction::Copy),
+            ))
+            .child(make_action_row(
+                "copy-md",
+                ICON_CLIPBOARD,
+                if zh {
+                    "复制为 Markdown"
+                } else {
+                    "Copy as Markdown"
+                },
+                false,
+                false,
+                emit_clip(BlockClipboardAction::CopyAsMarkdown),
+            ))
+            .child(make_action_row(
+                "duplicate",
+                ICON_FILES,
+                if zh { "创建副本" } else { "Duplicate" },
+                false,
+                false,
+                emit_cmd(EditingCommandId::DuplicateBlock),
+            ))
+            .child(make_action_row(
+                "move-up",
+                ICON_ARROW_UP,
+                if zh { "上移" } else { "Move Up" },
+                false,
+                move_up_disabled,
+                emit_cmd(EditingCommandId::MoveBlockUp),
+            ))
+            .child(make_action_row(
+                "move-down",
+                ICON_ARROW_DOWN,
+                if zh { "下移" } else { "Move Down" },
+                false,
+                move_down_disabled,
+                emit_cmd(EditingCommandId::MoveBlockDown),
+            ))
             .child(divider())
-            .child(make_action_row("delete", ICON_TRASH, if zh { "删除" } else { "Delete" }, true, false, emit_cmd(EditingCommandId::DeleteBlock)))
+            .child(make_action_row(
+                "delete",
+                ICON_TRASH,
+                if zh { "删除" } else { "Delete" },
+                true,
+                false,
+                emit_cmd(EditingCommandId::DeleteBlock),
+            ))
             .child(divider())
             .child(insert_trigger);
 

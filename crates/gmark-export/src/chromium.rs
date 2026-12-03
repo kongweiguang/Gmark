@@ -39,7 +39,9 @@ pub fn normalize_export_base_dir(base_path: Option<&Path>) -> Option<&Path> {
         return Some(path);
     }
     if path.is_file() {
-        return path.parent().filter(|parent| !parent.as_os_str().is_empty());
+        return path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
     }
     if path.extension().is_some() {
         return path

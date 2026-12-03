@@ -99,7 +99,12 @@ fn close_prompt_save_as_uses_target_document_metadata_and_closes_unsaved_modal(
 #[gpui::test]
 fn encoding_conversion_custom_modal_reads_real_item_encoding(cx: &mut TestAppContext) {
     init_test_app(cx);
-    let doc = MockDocData::new("legacy.txt", "hello", Some(PathBuf::from("legacy.txt")), true);
+    let doc = MockDocData::new(
+        "legacy.txt",
+        "hello",
+        Some(PathBuf::from("legacy.txt")),
+        true,
+    );
     doc.lock().expect("doc").encoding = TextEncoding::Legacy("GBK".to_owned());
 
     let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
@@ -180,21 +185,117 @@ fn status_picker_active_detection_supports_both_zh_cn_and_en_us_mode_labels() {
     let zh = I18nStrings::zh_cn();
     let en = I18nStrings::en_us();
 
-    assert!(is_status_picker_entry_active("view_mode", "mode-live", Some("实时"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-source", Some("源码"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-source", Some("分页源码"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-split", Some("分屏"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-split", Some("源码与预览"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-preview", Some("SVG 预览"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("表格"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("JSON 图谱"), None, &zh));
-    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("JSONL"), None, &zh));
-    assert!(!is_status_picker_entry_active("view_mode", "mode-live", Some("源码"), None, &zh));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-live",
+        Some("实时"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-source",
+        Some("源码"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-source",
+        Some("分页源码"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-split",
+        Some("分屏"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-split",
+        Some("源码与预览"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-preview",
+        Some("SVG 预览"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-structure",
+        Some("表格"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-structure",
+        Some("JSON 图谱"),
+        None,
+        &zh
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-structure",
+        Some("JSONL"),
+        None,
+        &zh
+    ));
+    assert!(!is_status_picker_entry_active(
+        "view_mode",
+        "mode-live",
+        Some("源码"),
+        None,
+        &zh
+    ));
 
-    assert!(is_status_picker_entry_active("view_mode", "mode-live", Some("Live"), None, &en));
-    assert!(is_status_picker_entry_active("view_mode", "mode-source", Some("Paged Source"), None, &en));
-    assert!(is_status_picker_entry_active("view_mode", "mode-split", Some("Split"), None, &en));
-    assert!(is_status_picker_entry_active("view_mode", "mode-preview", Some("SVG Preview"), None, &en));
-    assert!(is_status_picker_entry_active("view_mode", "mode-structure", Some("Table"), None, &en));
-    assert!(is_status_picker_entry_active("line_ending", "line-ending-crlf", None, Some("CRLF"), &zh));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-live",
+        Some("Live"),
+        None,
+        &en
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-source",
+        Some("Paged Source"),
+        None,
+        &en
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-split",
+        Some("Split"),
+        None,
+        &en
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-preview",
+        Some("SVG Preview"),
+        None,
+        &en
+    ));
+    assert!(is_status_picker_entry_active(
+        "view_mode",
+        "mode-structure",
+        Some("Table"),
+        None,
+        &en
+    ));
+    assert!(is_status_picker_entry_active(
+        "line_ending",
+        "line-ending-crlf",
+        None,
+        Some("CRLF"),
+        &zh
+    ));
 }

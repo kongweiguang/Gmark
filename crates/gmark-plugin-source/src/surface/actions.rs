@@ -14,9 +14,7 @@ use gpui::{ClipboardItem, Context, Focusable as _, Pixels, ScrollStrategy, Windo
 
 use crate::i18n;
 
-use super::selection::{
-    SourceTextPoint, SourceTextRange, extract_cross_line_edit_replacement,
-};
+use super::selection::{SourceTextPoint, SourceTextRange, extract_cross_line_edit_replacement};
 use super::{SourceSurfaceEvent, SourceSurfaceView};
 
 impl SourceSurfaceView {
@@ -290,7 +288,8 @@ impl SourceSurfaceView {
         self.scroll_to_real_line(clamped_line, ScrollStrategy::Center);
         self.ensure_horizontal_column_visible(
             clamped_line,
-            self.source_window_start.saturating_add(clamped_local as u64),
+            self.source_window_start
+                .saturating_add(clamped_local as u64),
             cx,
         );
         if let Some(entity) = self.ensure_row_line(clamped_line, cx) {
@@ -331,23 +330,19 @@ impl SourceSurfaceView {
                         .cross_line_selection
                         .and_then(|r| r.projected_range_for_line(line, row_win.text.len()))
                         .unwrap_or(0..0);
-                    let replacement = extract_cross_line_edit_replacement(
-                        row_win.text.as_ref(),
-                        projected,
-                        text,
-                    );
+                    let replacement =
+                        extract_cross_line_edit_replacement(row_win.text.as_ref(), projected, text);
                     let _ = self.replace_document_range(doc_range, &replacement, cx);
                     return;
                 }
                 let content_range = row_win.content_range.clone();
-                let Some((local_range, inserted)) =
-                    super::typing_and_vertical::minimal_line_diff(row_win.text.as_ref(), text.as_str())
-                else {
+                let Some((local_range, inserted)) = super::typing_and_vertical::minimal_line_diff(
+                    row_win.text.as_ref(),
+                    text.as_str(),
+                ) else {
                     return;
                 };
-                let doc_range = content_range
-                    .start
-                    .saturating_add(local_range.start as u64)
+                let doc_range = content_range.start.saturating_add(local_range.start as u64)
                     ..content_range.start.saturating_add(local_range.end as u64);
                 let from_ime = self
                     .row_lines

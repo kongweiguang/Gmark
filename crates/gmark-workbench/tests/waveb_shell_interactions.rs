@@ -24,9 +24,7 @@ use gmark_workbench::{
     },
     workspace::{WorkspaceSidebarSlot, WorkspaceSidebarView},
 };
-use gpui::{
-    AppContext as _, Modifiers, MouseButton, TestAppContext, point, px, size,
-};
+use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, point, px, size};
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
@@ -104,9 +102,24 @@ fn status_bar_selection_without_word_count_custom_buttons_overflow_and_global_se
         };
         let medium = partition_status_bar_overflow(&snap, &summary, &medium_cfg, cx);
         assert!(medium.fold_secondary && !medium.fold_metrics);
-        assert!(medium.overflow_entries.iter().any(|e| e.id.as_ref() == "overflow-encoding"));
-        assert!(medium.overflow_entries.iter().any(|e| e.id.as_ref() == "overflow-btn-fmt"));
-        assert!(!medium.overflow_entries.iter().any(|e| e.id.as_ref() == "overflow-cursor"));
+        assert!(
+            medium
+                .overflow_entries
+                .iter()
+                .any(|e| e.id.as_ref() == "overflow-encoding")
+        );
+        assert!(
+            medium
+                .overflow_entries
+                .iter()
+                .any(|e| e.id.as_ref() == "overflow-btn-fmt")
+        );
+        assert!(
+            !medium
+                .overflow_entries
+                .iter()
+                .any(|e| e.id.as_ref() == "overflow-cursor")
+        );
 
         let compact_cfg = StatusBarConfig {
             custom_buttons: vec![custom_btn.clone()],
@@ -115,8 +128,18 @@ fn status_bar_selection_without_word_count_custom_buttons_overflow_and_global_se
         };
         let compact = partition_status_bar_overflow(&snap, &summary, &compact_cfg, cx);
         assert!(compact.fold_secondary && compact.fold_metrics);
-        assert!(compact.overflow_entries.iter().any(|e| e.id.as_ref() == "overflow-cursor"));
-        assert!(compact.overflow_entries.iter().any(|e| e.id.as_ref() == "overflow-word-count"));
+        assert!(
+            compact
+                .overflow_entries
+                .iter()
+                .any(|e| e.id.as_ref() == "overflow-cursor")
+        );
+        assert!(
+            compact
+                .overflow_entries
+                .iter()
+                .any(|e| e.id.as_ref() == "overflow-word-count")
+        );
     });
 
     // 3. 溢出菜单走 OverlayStack::StatusPicker，触发自定义按钮命令回派给壳层动作钩子。
@@ -156,7 +179,10 @@ fn status_bar_selection_without_word_count_custom_buttons_overflow_and_global_se
             );
         });
     });
-    assert_eq!(triggered.lock().expect("lock").as_slice(), &["shell:custom_fmt"]);
+    assert_eq!(
+        triggered.lock().expect("lock").as_slice(),
+        &["shell:custom_fmt"]
+    );
 }
 
 #[gpui::test]
@@ -179,20 +205,40 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
     vcx.update(|window, cx| {
         let doc_a = MockDocData::new("a.md", "# A", None, false);
         let doc_b = MockDocData::new("b.md", "# B", None, false);
-        let item_a = MockPaneItem::create(FormatId::MARKDOWN, DocumentCapabilities::markdown(), doc_a, "live", None, cx);
-        let item_b = MockPaneItem::create(FormatId::MARKDOWN, DocumentCapabilities::markdown(), doc_b, "live", None, cx);
+        let item_a = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            doc_a,
+            "live",
+            None,
+            cx,
+        );
+        let item_b = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            doc_b,
+            "live",
+            None,
+            cx,
+        );
         wb.update(cx, |wb, cx| {
             let p1 = wb.focused_pane_id();
-            wb.open_item_in_pane(p1, item_a.into_any(), true, cx).expect("open a");
-            let (p2, _) = wb.split_focused(PaneSplitDirection::Right, false, None, window, cx).expect("split");
-            wb.open_item_in_pane(p2, item_b.into_any(), true, cx).expect("open b");
+            wb.open_item_in_pane(p1, item_a.into_any(), true, cx)
+                .expect("open a");
+            let (p2, _) = wb
+                .split_focused(PaneSplitDirection::Right, false, None, window, cx)
+                .expect("split");
+            wb.open_item_in_pane(p2, item_b.into_any(), true, cx)
+                .expect("open b");
         });
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
     // 1. 左侧工作区侧栏拖拽调宽。
     let ws_before = sidebar.read_with(vcx, |s, _| s.width());
-    let ws_handle = vcx.debug_bounds("wb-workspace-resize-handle").expect("ws resize handle");
+    let ws_handle = vcx
+        .debug_bounds("wb-workspace-resize-handle")
+        .expect("ws resize handle");
     vcx.simulate_mouse_down(ws_handle.center(), MouseButton::Left, Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     vcx.simulate_mouse_move(
@@ -209,7 +255,11 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
     assert!(sidebar.read_with(vcx, |s, _| s.width()) > ws_before + 20.0);
 
     // 2. 右侧文档导航侧栏拖拽调宽（向左拖变宽）。
-    let doc_before = wb.read_with(vcx, |w, cx| w.serialize_session(cx).document_sidebar_width.unwrap_or(0.0));
+    let doc_before = wb.read_with(vcx, |w, cx| {
+        w.serialize_session(cx)
+            .document_sidebar_width
+            .unwrap_or(0.0)
+    });
     let doc_handle = vcx
         .debug_bounds("wb-document-sidebar-resize-handle")
         .expect("doc sidebar resize handle");
@@ -226,7 +276,11 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
         Modifiers::none(),
     );
     vcx.update(|window, cx| window.draw(cx).clear(cx));
-    let doc_after = wb.read_with(vcx, |w, cx| w.serialize_session(cx).document_sidebar_width.unwrap_or(0.0));
+    let doc_after = wb.read_with(vcx, |w, cx| {
+        w.serialize_session(cx)
+            .document_sidebar_width
+            .unwrap_or(0.0)
+    });
     assert!(doc_after > doc_before + 20.0);
 
     // 3. 多窗格拆分线拖拽调比。
@@ -250,7 +304,10 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
         gmark_workbench::PaneNode::Split { ratio, .. } => *ratio,
         _ => panic!("expected split root"),
     });
-    assert!(ratio > 0.55, "split ratio should increase after dragging right, got {ratio}");
+    assert!(
+        ratio > 0.55,
+        "split ratio should increase after dragging right, got {ratio}"
+    );
 }
 
 #[gpui::test]
@@ -285,17 +342,35 @@ fn tab_middle_click_context_menu_reorder_cross_pane_move_and_last_tab_close(
 
     let (pane_id, t1, t2, t3) = vcx.update(|_window, cx| {
         let mk = |name: &str, cx: &mut gpui::App| {
-            let doc = MockDocData::new(name, "# Doc", Some(PathBuf::from(format!("/tmp/{name}"))), false);
-            MockPaneItem::create(FormatId::MARKDOWN, DocumentCapabilities::markdown(), doc, "live", None, cx)
+            let doc = MockDocData::new(
+                name,
+                "# Doc",
+                Some(PathBuf::from(format!("/tmp/{name}"))),
+                false,
+            );
+            MockPaneItem::create(
+                FormatId::MARKDOWN,
+                DocumentCapabilities::markdown(),
+                doc,
+                "live",
+                None,
+                cx,
+            )
         };
         let i1 = mk("one.md", cx);
         let i2 = mk("two.md", cx);
         let i3 = mk("three.md", cx);
         wb.update(cx, |wb, cx| {
             let p = wb.focused_pane_id();
-            let t1 = wb.open_item_in_pane(p, i1.into_any(), true, cx).expect("t1");
-            let t2 = wb.open_item_in_pane(p, i2.into_any(), true, cx).expect("t2");
-            let t3 = wb.open_item_in_pane(p, i3.into_any(), true, cx).expect("t3");
+            let t1 = wb
+                .open_item_in_pane(p, i1.into_any(), true, cx)
+                .expect("t1");
+            let t2 = wb
+                .open_item_in_pane(p, i2.into_any(), true, cx)
+                .expect("t2");
+            let t3 = wb
+                .open_item_in_pane(p, i3.into_any(), true, cx)
+                .expect("t3");
             (p, t1, t2, t3)
         })
     });
@@ -316,7 +391,14 @@ fn tab_middle_click_context_menu_reorder_cross_pane_move_and_last_tab_close(
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             wb.handle_tab_drop(pane_id, t3, pane_id, Some(0), window, cx);
-            let ids: Vec<_> = wb.pane_tree().pane(pane_id).unwrap().tabs().iter().map(|t| t.tab_id).collect();
+            let ids: Vec<_> = wb
+                .pane_tree()
+                .pane(pane_id)
+                .unwrap()
+                .tabs()
+                .iter()
+                .map(|t| t.tab_id)
+                .collect();
             assert_eq!(ids, vec![t3, t1, t2]);
         });
     });
@@ -388,7 +470,11 @@ fn unconfigured_dev_build_update_panel_is_localized_and_has_no_retry_button(
     let zh = I18nStrings::zh_cn();
     assert!(zh.shell.update_panel_unconfigured_key.contains("开发构建"));
     let en = I18nStrings::en_us();
-    assert!(en.shell.update_panel_unconfigured_key.contains("development build"));
+    assert!(
+        en.shell
+            .update_panel_unconfigured_key
+            .contains("development build")
+    );
     let _ = UpdatePanelAction::Dismiss;
 }
 

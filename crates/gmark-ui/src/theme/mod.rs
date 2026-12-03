@@ -256,11 +256,11 @@ pub use markdown_style::{
     MarkdownTypographyTokens,
 };
 
+pub mod pack;
 #[path = "parts/pack_colors.rs"]
 mod pack_colors;
 #[path = "parts/pack_families.rs"]
 mod pack_families;
-pub mod pack;
 pub use pack::{ThemeFamily, ThemePack, ThemePackAppearance, ThemePackRegistry, ThemeSummary};
 pub use pack_colors::ThemePackColors;
 

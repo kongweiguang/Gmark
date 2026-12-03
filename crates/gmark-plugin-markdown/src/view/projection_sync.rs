@@ -389,18 +389,18 @@ impl MarkdownView {
         let content_end = map_source_to_content(sel_range.end as usize);
 
         entity.update(cx, |block, cx| {
-            let (visible_start, visible_end) =
-                if block.uses_raw_text_editing() || block.kind().is_code_block() {
-                    (content_start, content_end)
-                } else {
-                    let map = block.record.title.markdown_offset_map();
-                    let clean_start = map.markdown_to_visible_offset(content_start);
-                    let clean_end = map.markdown_to_visible_offset(content_end);
-                    let range = block.clean_to_current_range(
-                        clean_start.min(clean_end)..clean_start.max(clean_end),
-                    );
-                    (range.start, range.end)
-                };
+            let (visible_start, visible_end) = if block.uses_raw_text_editing()
+                || block.kind().is_code_block()
+            {
+                (content_start, content_end)
+            } else {
+                let map = block.record.title.markdown_offset_map();
+                let clean_start = map.markdown_to_visible_offset(content_start);
+                let clean_end = map.markdown_to_visible_offset(content_end);
+                let range = block
+                    .clean_to_current_range(clean_start.min(clean_end)..clean_start.max(clean_end));
+                (range.start, range.end)
+            };
             let text = block.display_text().to_owned();
             let lo = gmark_ui::text_editing::clamp_grapheme_boundary(
                 &text,

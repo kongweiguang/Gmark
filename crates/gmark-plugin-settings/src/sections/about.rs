@@ -131,16 +131,13 @@ pub(crate) fn render(
                                             .text_color(wb.text_primary)
                                             .child("GMark"),
                                     )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(wb.text_tertiary)
-                                            .child(format!(
-                                                "{} v{}",
-                                                i18n.text("about_version_label"),
-                                                view.hooks.app_version
-                                            )),
-                                    ),
+                                    .child(div().text_xs().text_color(wb.text_tertiary).child(
+                                        format!(
+                                            "{} v{}",
+                                            i18n.text("about_version_label"),
+                                            view.hooks.app_version
+                                        ),
+                                    )),
                             )
                             .child(
                                 div()
@@ -167,7 +164,11 @@ pub(crate) fn render(
     let desc_reset = i18n.text("desc_reset_defaults");
     if matches_query(
         query,
-        &[&label_reset, &desc_reset, "reset restore default factory 重置 恢复默认"],
+        &[
+            &label_reset,
+            &desc_reset,
+            "reset restore default factory 重置 恢复默认",
+        ],
     ) {
         let control = if view.confirm_reset_pending {
             div()

@@ -174,10 +174,7 @@ pub(super) fn build_file_menu(
     }
 }
 
-pub(super) fn build_edit_menu(
-    strings: &I18nStrings,
-    state: &MenuBarRuntimeState,
-) -> TopLevelMenu {
+pub(super) fn build_edit_menu(strings: &I18nStrings, state: &MenuBarRuntimeState) -> TopLevelMenu {
     let key = |cmd| shortcut_label(&state.shortcut_overrides, cmd);
 
     TopLevelMenu {
@@ -314,10 +311,7 @@ pub(super) fn build_edit_menu(
     }
 }
 
-pub(super) fn build_view_menu(
-    strings: &I18nStrings,
-    state: &MenuBarRuntimeState,
-) -> TopLevelMenu {
+pub(super) fn build_view_menu(strings: &I18nStrings, state: &MenuBarRuntimeState) -> TopLevelMenu {
     let key = |cmd| shortcut_label(&state.shortcut_overrides, cmd);
     let multi_pane_req = if state.pane_count > 1 {
         CommandCapabilityRequirement::Always
@@ -432,22 +426,78 @@ pub(super) fn build_help_menu(strings: &I18nStrings) -> TopLevelMenu {
         id: "menu.help".into(),
         label: strings.menu_help.clone().into(),
         items: vec![
-            menu_shell_item("menu.help.updates", strings.menu_check_updates.clone(), None, false, CommandCapabilityRequirement::Always, ShellChromeAction::CheckUpdates),
-            menu_custom_shell("menu.help.crash_reports", strings.menu_open_crash_reports.clone(), None, "shell:open_crash_reports"),
+            menu_shell_item(
+                "menu.help.updates",
+                strings.menu_check_updates.clone(),
+                None,
+                false,
+                CommandCapabilityRequirement::Always,
+                ShellChromeAction::CheckUpdates,
+            ),
+            menu_custom_shell(
+                "menu.help.crash_reports",
+                strings.menu_open_crash_reports.clone(),
+                None,
+                "shell:open_crash_reports",
+            ),
             MenuBarItem::Separator,
-            menu_custom_shell("menu.help.about", strings.help_about_title.clone(), None, "shell:about"),
+            menu_custom_shell(
+                "menu.help.about",
+                strings.help_about_title.clone(),
+                None,
+                "shell:about",
+            ),
         ],
     }
 }
 
-fn menu_doc_item(id: &'static str, label: String, shortcut: Option<String>, requirement: CommandCapabilityRequirement, command: DocumentCommand) -> MenuBarItem {
-    MenuBarItem::Action { id: id.into(), label: label.into(), shortcut: shortcut.map(Into::into), checked: false, requirement, action: PaletteAction::Document(command) }
+fn menu_doc_item(
+    id: &'static str,
+    label: String,
+    shortcut: Option<String>,
+    requirement: CommandCapabilityRequirement,
+    command: DocumentCommand,
+) -> MenuBarItem {
+    MenuBarItem::Action {
+        id: id.into(),
+        label: label.into(),
+        shortcut: shortcut.map(Into::into),
+        checked: false,
+        requirement,
+        action: PaletteAction::Document(command),
+    }
 }
 
-fn menu_shell_item(id: &'static str, label: String, shortcut: Option<String>, checked: bool, requirement: CommandCapabilityRequirement, action: ShellChromeAction) -> MenuBarItem {
-    MenuBarItem::Action { id: id.into(), label: label.into(), shortcut: shortcut.map(Into::into), checked, requirement, action: PaletteAction::Shell(action) }
+fn menu_shell_item(
+    id: &'static str,
+    label: String,
+    shortcut: Option<String>,
+    checked: bool,
+    requirement: CommandCapabilityRequirement,
+    action: ShellChromeAction,
+) -> MenuBarItem {
+    MenuBarItem::Action {
+        id: id.into(),
+        label: label.into(),
+        shortcut: shortcut.map(Into::into),
+        checked,
+        requirement,
+        action: PaletteAction::Shell(action),
+    }
 }
 
-fn menu_custom_shell(id: &'static str, label: String, shortcut: Option<String>, command: &'static str) -> MenuBarItem {
-    menu_shell_item(id, label, shortcut, false, CommandCapabilityRequirement::Always, ShellChromeAction::Custom(command.into()))
+fn menu_custom_shell(
+    id: &'static str,
+    label: String,
+    shortcut: Option<String>,
+    command: &'static str,
+) -> MenuBarItem {
+    menu_shell_item(
+        id,
+        label,
+        shortcut,
+        false,
+        CommandCapabilityRequirement::Always,
+        ShellChromeAction::Custom(command.into()),
+    )
 }

@@ -418,9 +418,7 @@ fn status_bar_pickers_route_through_overlay_stack_and_respect_capabilities(
 }
 
 #[gpui::test]
-fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(
-    cx: &mut TestAppContext,
-) {
+fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(cx: &mut TestAppContext) {
     init_test_app(cx);
     let (workbench, visual_cx) = cx.add_window_view(|_window, cx| {
         let mut wb = Workbench::new(cx);
@@ -461,7 +459,11 @@ fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(
         visual_cx.debug_bounds("wb-status-mode-switch").is_none(),
         "OpenFailure tab must not render misleading pencil mode button"
     );
-    assert!(visual_cx.debug_bounds("wb-status-segment-open-failure-kind").is_some());
+    assert!(
+        visual_cx
+            .debug_bounds("wb-status-segment-open-failure-kind")
+            .is_some()
+    );
 
     // 2. Settings 标签页（带 mode_label="设置" 但 supports_view_modes=false）同样不得渲染模式图标按钮。
     visual_cx.update(|_window, cx| {

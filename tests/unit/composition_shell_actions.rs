@@ -62,7 +62,10 @@ fn custom_shell_actions_execute_in_frame_without_active_window_reentry(cx: &mut 
         dispatch_custom_shell_action("shell:new_tab", &weak_wb, window, cx);
     });
     let tab_count = wb_entity.read_with(&vcx, |wb, _cx| wb.pane_tree().all_tabs().len());
-    assert_eq!(tab_count, 2, "shell:new_tab must add an untitled tab in-frame");
+    assert_eq!(
+        tab_count, 2,
+        "shell:new_tab must add an untitled tab in-frame"
+    );
 
     // 2. 在窗口更新帧内派发 shell:about：直接弹出「关于 GMark」信息弹窗。
     vcx.update(|window, cx| {

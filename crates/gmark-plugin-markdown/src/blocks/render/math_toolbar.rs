@@ -67,76 +67,401 @@ fn palette_items(tab: MathToolbarTab) -> Vec<PaletteEntry> {
     };
     match tab {
         MathToolbarTab::Common => vec![
-            item("fraction", "x/y", MathEditCommand::InsertFraction, r"\frac{}{}"),
+            item(
+                "fraction",
+                "x/y",
+                MathEditCommand::InsertFraction,
+                r"\frac{}{}",
+            ),
             item("sqrt", "√", MathEditCommand::InsertSquareRoot, r"\sqrt{}"),
-            item("nth_root", "ⁿ√", MathEditCommand::InsertNthRoot, r"\sqrt[]{}"),
-            item("superscript", "x²", MathEditCommand::InsertSuperscript, "^{}"),
+            item(
+                "nth_root",
+                "ⁿ√",
+                MathEditCommand::InsertNthRoot,
+                r"\sqrt[]{}",
+            ),
+            item(
+                "superscript",
+                "x²",
+                MathEditCommand::InsertSuperscript,
+                "^{}",
+            ),
             item("subscript", "x₂", MathEditCommand::InsertSubscript, "_{}"),
-            item("paren", "()", MathEditCommand::InsertDelimiter(MathDelimiterPair::Parentheses), r"\left( {} \right)"),
-            item("bracket", "[]", MathEditCommand::InsertDelimiter(MathDelimiterPair::Brackets), r"\left[ {} \right]"),
-            item("brace", "{}", MathEditCommand::InsertDelimiter(MathDelimiterPair::Braces), r"\left\{ {} \right\}"),
-            item("abs", "|x|", MathEditCommand::InsertDelimiter(MathDelimiterPair::AbsoluteValue), r"\left| {} \right|"),
-            item("norm", "‖x‖", MathEditCommand::InsertDelimiter(MathDelimiterPair::Norm), r"\left\| {} \right\|"),
-            item("integral", "∫", MathEditCommand::InsertOperatorWithLimits("int".into()), r"\int_{}^{} "),
-            item("sum", "∑", MathEditCommand::InsertOperatorWithLimits("sum".into()), r"\sum_{}^{} "),
-            item("product", "∏", MathEditCommand::InsertOperatorWithLimits("prod".into()), r"\prod_{}^{} "),
-            item("limit", "lim", MathEditCommand::InsertText(r"\lim_{}".into()), r"\lim_{}"),
-            item("text_mode", "T", MathEditCommand::InsertTextMode, r"\text{}"),
-            item("overline", "x̄", MathEditCommand::InsertText(r"\overline{}".into()), r"\overline{}"),
+            item(
+                "paren",
+                "()",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::Parentheses),
+                r"\left( {} \right)",
+            ),
+            item(
+                "bracket",
+                "[]",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::Brackets),
+                r"\left[ {} \right]",
+            ),
+            item(
+                "brace",
+                "{}",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::Braces),
+                r"\left\{ {} \right\}",
+            ),
+            item(
+                "abs",
+                "|x|",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::AbsoluteValue),
+                r"\left| {} \right|",
+            ),
+            item(
+                "norm",
+                "‖x‖",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::Norm),
+                r"\left\| {} \right\|",
+            ),
+            item(
+                "integral",
+                "∫",
+                MathEditCommand::InsertOperatorWithLimits("int".into()),
+                r"\int_{}^{} ",
+            ),
+            item(
+                "sum",
+                "∑",
+                MathEditCommand::InsertOperatorWithLimits("sum".into()),
+                r"\sum_{}^{} ",
+            ),
+            item(
+                "product",
+                "∏",
+                MathEditCommand::InsertOperatorWithLimits("prod".into()),
+                r"\prod_{}^{} ",
+            ),
+            item(
+                "limit",
+                "lim",
+                MathEditCommand::InsertText(r"\lim_{}".into()),
+                r"\lim_{}",
+            ),
+            item(
+                "text_mode",
+                "T",
+                MathEditCommand::InsertTextMode,
+                r"\text{}",
+            ),
+            item(
+                "overline",
+                "x̄",
+                MathEditCommand::InsertText(r"\overline{}".into()),
+                r"\overline{}",
+            ),
         ],
         MathToolbarTab::Greek => vec![
-            item("alpha", "α", MathEditCommand::InsertText(r"\alpha".into()), r"\alpha "),
-            item("beta", "β", MathEditCommand::InsertText(r"\beta".into()), r"\beta "),
-            item("gamma", "γ", MathEditCommand::InsertText(r"\gamma".into()), r"\gamma "),
-            item("delta", "δ", MathEditCommand::InsertText(r"\delta".into()), r"\delta "),
-            item("epsilon", "ε", MathEditCommand::InsertText(r"\epsilon".into()), r"\epsilon "),
-            item("theta", "θ", MathEditCommand::InsertText(r"\theta".into()), r"\theta "),
-            item("lambda", "λ", MathEditCommand::InsertText(r"\lambda".into()), r"\lambda "),
-            item("mu", "μ", MathEditCommand::InsertText(r"\mu".into()), r"\mu "),
-            item("pi", "π", MathEditCommand::InsertText(r"\pi".into()), r"\pi "),
-            item("rho", "ρ", MathEditCommand::InsertText(r"\rho".into()), r"\rho "),
-            item("sigma", "σ", MathEditCommand::InsertText(r"\sigma".into()), r"\sigma "),
-            item("phi", "φ", MathEditCommand::InsertText(r"\phi".into()), r"\phi "),
-            item("omega", "ω", MathEditCommand::InsertText(r"\omega".into()), r"\omega "),
-            item("uppercase_delta", "Δ", MathEditCommand::InsertText(r"\Delta".into()), r"\Delta "),
-            item("uppercase_sigma", "Σ", MathEditCommand::InsertText(r"\Sigma".into()), r"\Sigma "),
-            item("uppercase_omega", "Ω", MathEditCommand::InsertText(r"\Omega".into()), r"\Omega "),
+            item(
+                "alpha",
+                "α",
+                MathEditCommand::InsertText(r"\alpha".into()),
+                r"\alpha ",
+            ),
+            item(
+                "beta",
+                "β",
+                MathEditCommand::InsertText(r"\beta".into()),
+                r"\beta ",
+            ),
+            item(
+                "gamma",
+                "γ",
+                MathEditCommand::InsertText(r"\gamma".into()),
+                r"\gamma ",
+            ),
+            item(
+                "delta",
+                "δ",
+                MathEditCommand::InsertText(r"\delta".into()),
+                r"\delta ",
+            ),
+            item(
+                "epsilon",
+                "ε",
+                MathEditCommand::InsertText(r"\epsilon".into()),
+                r"\epsilon ",
+            ),
+            item(
+                "theta",
+                "θ",
+                MathEditCommand::InsertText(r"\theta".into()),
+                r"\theta ",
+            ),
+            item(
+                "lambda",
+                "λ",
+                MathEditCommand::InsertText(r"\lambda".into()),
+                r"\lambda ",
+            ),
+            item(
+                "mu",
+                "μ",
+                MathEditCommand::InsertText(r"\mu".into()),
+                r"\mu ",
+            ),
+            item(
+                "pi",
+                "π",
+                MathEditCommand::InsertText(r"\pi".into()),
+                r"\pi ",
+            ),
+            item(
+                "rho",
+                "ρ",
+                MathEditCommand::InsertText(r"\rho".into()),
+                r"\rho ",
+            ),
+            item(
+                "sigma",
+                "σ",
+                MathEditCommand::InsertText(r"\sigma".into()),
+                r"\sigma ",
+            ),
+            item(
+                "phi",
+                "φ",
+                MathEditCommand::InsertText(r"\phi".into()),
+                r"\phi ",
+            ),
+            item(
+                "omega",
+                "ω",
+                MathEditCommand::InsertText(r"\omega".into()),
+                r"\omega ",
+            ),
+            item(
+                "uppercase_delta",
+                "Δ",
+                MathEditCommand::InsertText(r"\Delta".into()),
+                r"\Delta ",
+            ),
+            item(
+                "uppercase_sigma",
+                "Σ",
+                MathEditCommand::InsertText(r"\Sigma".into()),
+                r"\Sigma ",
+            ),
+            item(
+                "uppercase_omega",
+                "Ω",
+                MathEditCommand::InsertText(r"\Omega".into()),
+                r"\Omega ",
+            ),
         ],
         MathToolbarTab::Relations => vec![
-            item("less_or_equal", "≤", MathEditCommand::InsertText(r"\le".into()), r"\le "),
-            item("greater_or_equal", "≥", MathEditCommand::InsertText(r"\ge".into()), r"\ge "),
-            item("not_equal", "≠", MathEditCommand::InsertText(r"\ne".into()), r"\ne "),
-            item("approximately", "≈", MathEditCommand::InsertText(r"\approx".into()), r"\approx "),
-            item("equiv", "≡", MathEditCommand::InsertText(r"\equiv".into()), r"\equiv "),
-            item("plus_minus", "±", MathEditCommand::InsertText(r"\pm".into()), r"\pm "),
-            item("times", "×", MathEditCommand::InsertText(r"\times".into()), r"\times "),
-            item("divide", "÷", MathEditCommand::InsertText(r"\div".into()), r"\div "),
-            item("dot", "·", MathEditCommand::InsertText(r"\cdot".into()), r"\cdot "),
-            item("right_arrow", "→", MathEditCommand::InsertText(r"\to".into()), r"\to "),
-            item("implies", "⇒", MathEditCommand::InsertText(r"\Rightarrow".into()), r"\Rightarrow "),
-            item("iff", "⇔", MathEditCommand::InsertText(r"\Leftrightarrow".into()), r"\Leftrightarrow "),
-            item("infinity", "∞", MathEditCommand::InsertText(r"\infty".into()), r"\infty "),
-            item("partial", "∂", MathEditCommand::InsertText(r"\partial".into()), r"\partial "),
-            item("nabla", "∇", MathEditCommand::InsertText(r"\nabla".into()), r"\nabla "),
-            item("member", "∈", MathEditCommand::InsertText(r"\in".into()), r"\in "),
+            item(
+                "less_or_equal",
+                "≤",
+                MathEditCommand::InsertText(r"\le".into()),
+                r"\le ",
+            ),
+            item(
+                "greater_or_equal",
+                "≥",
+                MathEditCommand::InsertText(r"\ge".into()),
+                r"\ge ",
+            ),
+            item(
+                "not_equal",
+                "≠",
+                MathEditCommand::InsertText(r"\ne".into()),
+                r"\ne ",
+            ),
+            item(
+                "approximately",
+                "≈",
+                MathEditCommand::InsertText(r"\approx".into()),
+                r"\approx ",
+            ),
+            item(
+                "equiv",
+                "≡",
+                MathEditCommand::InsertText(r"\equiv".into()),
+                r"\equiv ",
+            ),
+            item(
+                "plus_minus",
+                "±",
+                MathEditCommand::InsertText(r"\pm".into()),
+                r"\pm ",
+            ),
+            item(
+                "times",
+                "×",
+                MathEditCommand::InsertText(r"\times".into()),
+                r"\times ",
+            ),
+            item(
+                "divide",
+                "÷",
+                MathEditCommand::InsertText(r"\div".into()),
+                r"\div ",
+            ),
+            item(
+                "dot",
+                "·",
+                MathEditCommand::InsertText(r"\cdot".into()),
+                r"\cdot ",
+            ),
+            item(
+                "right_arrow",
+                "→",
+                MathEditCommand::InsertText(r"\to".into()),
+                r"\to ",
+            ),
+            item(
+                "implies",
+                "⇒",
+                MathEditCommand::InsertText(r"\Rightarrow".into()),
+                r"\Rightarrow ",
+            ),
+            item(
+                "iff",
+                "⇔",
+                MathEditCommand::InsertText(r"\Leftrightarrow".into()),
+                r"\Leftrightarrow ",
+            ),
+            item(
+                "infinity",
+                "∞",
+                MathEditCommand::InsertText(r"\infty".into()),
+                r"\infty ",
+            ),
+            item(
+                "partial",
+                "∂",
+                MathEditCommand::InsertText(r"\partial".into()),
+                r"\partial ",
+            ),
+            item(
+                "nabla",
+                "∇",
+                MathEditCommand::InsertText(r"\nabla".into()),
+                r"\nabla ",
+            ),
+            item(
+                "member",
+                "∈",
+                MathEditCommand::InsertText(r"\in".into()),
+                r"\in ",
+            ),
         ],
         MathToolbarTab::Matrix => vec![
-            item("matrix", "2×2", MathEditCommand::InsertMatrix { rows: 2, columns: 2 }, r"\begin{pmatrix} {} & \\ & \end{pmatrix}"),
-            item("matrix_3x3", "3×3", MathEditCommand::InsertMatrix { rows: 3, columns: 3 }, r"\begin{pmatrix} {} & & \\ & & \\ & & \end{pmatrix}"),
-            item("bmatrix", "[M]", MathEditCommand::InsertText(r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}".into()), r"\begin{bmatrix} {} & \\ & \end{bmatrix}"),
-            item("vmatrix", "|M|", MathEditCommand::InsertText(r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}".into()), r"\begin{vmatrix} {} & \\ & \end{vmatrix}"),
-            item("cases", "{⋮", MathEditCommand::InsertCases { rows: 2 }, r"\begin{cases} {} \\ \end{cases}"),
-            item("aligned", "=⋮", MathEditCommand::InsertAligned { rows: 2, columns: 2 }, r"\begin{aligned} {} &= \\ &= \end{aligned}"),
-            item("col_vec", "⋮", MathEditCommand::InsertMatrix { rows: 2, columns: 1 }, r"\begin{pmatrix} {} \\ \end{pmatrix}"),
-            item("row_vec", "⋯", MathEditCommand::InsertMatrix { rows: 1, columns: 2 }, r"\begin{pmatrix} {} & \end{pmatrix}"),
-            item("angle", "⟨⟩", MathEditCommand::InsertDelimiter(MathDelimiterPair::Angle), r"\langle {} \rangle"),
-            item("floor", "⌊⌋", MathEditCommand::InsertDelimiter(MathDelimiterPair::Floor), r"\lfloor {} \rfloor"),
-            item("ceil", "⌈⌉", MathEditCommand::InsertDelimiter(MathDelimiterPair::Ceil), r"\lceil {} \rceil"),
-            item("vec", "v⃗", MathEditCommand::InsertText(r"\vec{}".into()), r"\vec{}"),
-            item("hat", "x̂", MathEditCommand::InsertText(r"\hat{}".into()), r"\hat{}"),
-            item("mathbb_r", "ℝ", MathEditCommand::InsertText(r"\mathbb{R}".into()), r"\mathbb{R}"),
-            item("binom", "Cⁿₖ", MathEditCommand::InsertText(r"\binom{}{}".into()), r"\binom{}{}"),
-            item("quad", "␣", MathEditCommand::InsertText(r"\quad ".into()), r"\quad "),
+            item(
+                "matrix",
+                "2×2",
+                MathEditCommand::InsertMatrix {
+                    rows: 2,
+                    columns: 2,
+                },
+                r"\begin{pmatrix} {} & \\ & \end{pmatrix}",
+            ),
+            item(
+                "matrix_3x3",
+                "3×3",
+                MathEditCommand::InsertMatrix {
+                    rows: 3,
+                    columns: 3,
+                },
+                r"\begin{pmatrix} {} & & \\ & & \\ & & \end{pmatrix}",
+            ),
+            item(
+                "bmatrix",
+                "[M]",
+                MathEditCommand::InsertText(r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}".into()),
+                r"\begin{bmatrix} {} & \\ & \end{bmatrix}",
+            ),
+            item(
+                "vmatrix",
+                "|M|",
+                MathEditCommand::InsertText(r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}".into()),
+                r"\begin{vmatrix} {} & \\ & \end{vmatrix}",
+            ),
+            item(
+                "cases",
+                "{⋮",
+                MathEditCommand::InsertCases { rows: 2 },
+                r"\begin{cases} {} \\ \end{cases}",
+            ),
+            item(
+                "aligned",
+                "=⋮",
+                MathEditCommand::InsertAligned {
+                    rows: 2,
+                    columns: 2,
+                },
+                r"\begin{aligned} {} &= \\ &= \end{aligned}",
+            ),
+            item(
+                "col_vec",
+                "⋮",
+                MathEditCommand::InsertMatrix {
+                    rows: 2,
+                    columns: 1,
+                },
+                r"\begin{pmatrix} {} \\ \end{pmatrix}",
+            ),
+            item(
+                "row_vec",
+                "⋯",
+                MathEditCommand::InsertMatrix {
+                    rows: 1,
+                    columns: 2,
+                },
+                r"\begin{pmatrix} {} & \end{pmatrix}",
+            ),
+            item(
+                "angle",
+                "⟨⟩",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::Angle),
+                r"\langle {} \rangle",
+            ),
+            item(
+                "floor",
+                "⌊⌋",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::Floor),
+                r"\lfloor {} \rfloor",
+            ),
+            item(
+                "ceil",
+                "⌈⌉",
+                MathEditCommand::InsertDelimiter(MathDelimiterPair::Ceil),
+                r"\lceil {} \rceil",
+            ),
+            item(
+                "vec",
+                "v⃗",
+                MathEditCommand::InsertText(r"\vec{}".into()),
+                r"\vec{}",
+            ),
+            item(
+                "hat",
+                "x̂",
+                MathEditCommand::InsertText(r"\hat{}".into()),
+                r"\hat{}",
+            ),
+            item(
+                "mathbb_r",
+                "ℝ",
+                MathEditCommand::InsertText(r"\mathbb{R}".into()),
+                r"\mathbb{R}",
+            ),
+            item(
+                "binom",
+                "Cⁿₖ",
+                MathEditCommand::InsertText(r"\binom{}{}".into()),
+                r"\binom{}{}",
+            ),
+            item(
+                "quad",
+                "␣",
+                MathEditCommand::InsertText(r"\quad ".into()),
+                r"\quad ",
+            ),
         ],
     }
 }
@@ -169,7 +494,11 @@ impl Block {
         let structured = self.math_edit_session.is_some();
 
         let mode_label = if structured {
-            if zh { "2D 图形 · LaTeX" } else { "2D Visual · LaTeX" }
+            if zh {
+                "2D 图形 · LaTeX"
+            } else {
+                "2D Visual · LaTeX"
+            }
         } else if zh {
             "LaTeX 源码模式"
         } else {
@@ -299,13 +628,32 @@ impl Block {
             );
 
         let tabs_spec = [
-            ("math-palette-symbols", if zh { "常用结构" } else { "Common" }, MathToolbarTab::Common),
-            ("math-palette-greek", if zh { "希腊字母" } else { "Greek" }, MathToolbarTab::Greek),
-            ("math-palette-relations", if zh { "关系运算" } else { "Relations" }, MathToolbarTab::Relations),
-            ("math-palette-structures", if zh { "矩阵对齐" } else { "Matrix" }, MathToolbarTab::Matrix),
+            (
+                "math-palette-symbols",
+                if zh { "常用结构" } else { "Common" },
+                MathToolbarTab::Common,
+            ),
+            (
+                "math-palette-greek",
+                if zh { "希腊字母" } else { "Greek" },
+                MathToolbarTab::Greek,
+            ),
+            (
+                "math-palette-relations",
+                if zh { "关系运算" } else { "Relations" },
+                MathToolbarTab::Relations,
+            ),
+            (
+                "math-palette-structures",
+                if zh { "矩阵对齐" } else { "Matrix" },
+                MathToolbarTab::Matrix,
+            ),
         ];
-        let tab_bar = div().w_full().flex().gap(px(4.0)).children(tabs_spec.into_iter().map(
-            |(id, label, target_tab)| {
+        let tab_bar = div()
+            .w_full()
+            .flex()
+            .gap(px(4.0))
+            .children(tabs_spec.into_iter().map(|(id, label, target_tab)| {
                 let click_block = block.clone();
                 let active = active_tab == target_tab;
                 div()
@@ -341,8 +689,7 @@ impl Block {
                         let _ = click_block.update(cx, |_block, cx| cx.notify());
                     })
                     .child(label)
-            },
-        ));
+            }));
 
         let items = palette_items(active_tab);
         let rows = items.chunks(8).map(|row| {

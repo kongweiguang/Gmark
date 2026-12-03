@@ -4,7 +4,10 @@
 //! 覆盖单实例复用与会话隔离、8 分区实时搜索、即改即生效 + CAS 防抖单飞自动落盘、
 //! 主题/样式导入导出、恢复默认以及真实 GPUI 渲染不塌陷。
 
-use std::sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::Duration;
 
 use anyhow::bail;
@@ -94,7 +97,10 @@ async fn singleton_settings_tab_reuses_instance_and_skips_session_and_split(
             );
             let caps = item.capabilities(cx);
             assert!(caps.searchable && !caps.can_split_same_document);
-            assert_eq!(item.dispatch_command(DocumentCommand::Find, window, cx), CommandDispatchResult::Handled);
+            assert_eq!(
+                item.dispatch_command(DocumentCommand::Find, window, cx),
+                CommandDispatchResult::Handled
+            );
 
             // 单实例工具标签禁止拆分复制
             assert!(
@@ -130,9 +136,8 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
         ..SettingsHostHooks::default()
     };
 
-    let window = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let window =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     window
@@ -141,7 +146,11 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
             view.set_search_query("nord", cx);
             let counts = view.matching_sections(cx);
             assert!(
-                counts.get(&SettingsSection::Appearance).copied().unwrap_or(0) > 0,
+                counts
+                    .get(&SettingsSection::Appearance)
+                    .copied()
+                    .unwrap_or(0)
+                    > 0,
                 "searching 'nord' should match Appearance section"
             );
             assert_eq!(view.active_section(), SettingsSection::Appearance);
@@ -171,7 +180,11 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
             view.set_search_query("save_document", cx);
             let counts = view.matching_sections(cx);
             assert!(
-                counts.get(&SettingsSection::Shortcuts).copied().unwrap_or(0) > 0,
+                counts
+                    .get(&SettingsSection::Shortcuts)
+                    .copied()
+                    .unwrap_or(0)
+                    > 0,
                 "searching 'save_document' should match Shortcuts section"
             );
 
@@ -212,19 +225,24 @@ async fn immediate_apply_and_cas_debounced_single_flight_persistence(cx: &mut Te
         ..SettingsHostHooks::default()
     };
 
-    let window = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let window =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     // 快速连续三次修改：每次立即应用到运行态 ThemeManager，防抖后只落盘最后状态
     window
         .update(cx, |view, _window, cx| {
             view.mutate_preferences(|p| p.editor_font_size = 18, cx);
-            assert_eq!(cx.global::<ThemeManager>().current().typography.text_size, 18.0);
+            assert_eq!(
+                cx.global::<ThemeManager>().current().typography.text_size,
+                18.0
+            );
 
             view.mutate_preferences(|p| p.editor_font_size = 20, cx);
-            assert_eq!(cx.global::<ThemeManager>().current().typography.text_size, 20.0);
+            assert_eq!(
+                cx.global::<ThemeManager>().current().typography.text_size,
+                20.0
+            );
 
             view.mutate_preferences(
                 |p| {
@@ -238,7 +256,8 @@ async fn immediate_apply_and_cas_debounced_single_flight_persistence(cx: &mut Te
         })
         .expect("settings view should update");
 
-    cx.background_executor.advance_clock(Duration::from_millis(40));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(40));
     cx.run_until_parked();
 
     assert_eq!(
@@ -264,7 +283,8 @@ async fn immediate_apply_and_cas_debounced_single_flight_persistence(cx: &mut Te
             view.mutate_preferences(|p| p.spell_check = false, cx);
         })
         .expect("settings view should update");
-    cx.background_executor.advance_clock(Duration::from_millis(40));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(40));
     cx.run_until_parked();
 
     window
@@ -282,7 +302,8 @@ async fn immediate_apply_and_cas_debounced_single_flight_persistence(cx: &mut Te
             view.mutate_preferences(|p| p.code_folding = false, cx);
         })
         .expect("settings view should update");
-    cx.background_executor.advance_clock(Duration::from_millis(40));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(40));
     cx.run_until_parked();
 
     window
@@ -344,9 +365,8 @@ async fn theme_and_style_import_export_and_reset_defaults_roundtrip(cx: &mut Tes
         ..SettingsHostHooks::default()
     };
 
-    let window = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let window =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     window
@@ -400,9 +420,8 @@ async fn settings_view_renders_all_eight_sections_without_input_collapse(cx: &mu
         ..SettingsHostHooks::default()
     };
 
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(960.0), px(680.0)));
@@ -464,8 +483,12 @@ async fn closing_settings_tab_within_debounce_window_flushes_latest_preferences(
                             }),
                             ..SettingsHostHooks::default()
                         };
-                        let (view, item) =
-                            create_settings_pane_item(AppPreferences::default(), hooks, window, cx)?;
+                        let (view, item) = create_settings_pane_item(
+                            AppPreferences::default(),
+                            hooks,
+                            window,
+                            cx,
+                        )?;
                         captured = Some(view);
                         Ok(item)
                     },

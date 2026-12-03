@@ -13,6 +13,7 @@ use gmark_document::Revision;
 use gmark_document_core::FormatId;
 use gmark_math_edit::{MathDocument, MathVisualProjection};
 use gmark_plugin_markdown::blocks::TableAxisAction;
+use gmark_plugin_markdown::i18n::markdown_strings;
 use gmark_plugin_markdown::{
     Block, BlockEvent, BlockKind, BlockRecord, CalloutVariant, CrossBlockSelection,
     EditingCommandId, InlineTextTree, MarkdownEditorSettings, MarkdownOpenOptions,
@@ -20,7 +21,6 @@ use gmark_plugin_markdown::{
     TableAxisKind, TableColumnAlignment, TableData, UndoCaptureKind,
     build_table_axis_context_menu_request_with_strings,
 };
-use gmark_plugin_markdown::i18n::markdown_strings;
 use gmark_plugin_sdk::OverlayRequest;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -151,9 +151,18 @@ fn math_geometry_hit_test_cursor_resolves_fraction_slots_and_margin_fallback() {
 
 #[test]
 fn editing_command_registry_exposes_real_shortcut_labels() {
-    assert_eq!(EditingCommandId::Paragraph.descriptor().shortcut, Some("Mod-0"));
-    assert_eq!(EditingCommandId::Heading1.descriptor().shortcut, Some("Mod-1"));
-    assert_eq!(EditingCommandId::Heading6.descriptor().shortcut, Some("Mod-6"));
+    assert_eq!(
+        EditingCommandId::Paragraph.descriptor().shortcut,
+        Some("Mod-0")
+    );
+    assert_eq!(
+        EditingCommandId::Heading1.descriptor().shortcut,
+        Some("Mod-1")
+    );
+    assert_eq!(
+        EditingCommandId::Heading6.descriptor().shortcut,
+        Some("Mod-6")
+    );
     assert_eq!(
         EditingCommandId::InlineCode.descriptor().shortcut,
         Some("Mod-Shift-`")
@@ -213,7 +222,11 @@ fn table_tab_advance_axis_actions_and_overlay_menu_entries(cx: &mut TestAppConte
     vcx.run_until_parked();
     vcx.read(|cx| {
         let table = view.read(cx).tree().visible_blocks()[1].entity.clone();
-        let rt = table.read(cx).table_runtime.as_ref().expect("table runtime");
+        let rt = table
+            .read(cx)
+            .table_runtime
+            .as_ref()
+            .expect("table runtime");
         assert_eq!(rt.rows.len(), 2, "Tab at last cell must append a body row");
         assert_eq!(
             view.read(cx).active_block_id(),
@@ -237,7 +250,13 @@ fn table_tab_advance_axis_actions_and_overlay_menu_entries(cx: &mut TestAppConte
     vcx.read(|cx| {
         let table = view.read(cx).tree().visible_blocks()[1].entity.clone();
         assert_eq!(
-            table.read(cx).record.table.as_ref().expect("table").column_count(),
+            table
+                .read(cx)
+                .record
+                .table
+                .as_ref()
+                .expect("table")
+                .column_count(),
             3
         );
     });
@@ -250,7 +269,10 @@ fn inline_math_unclosed_latex_preserves_range_and_auto_recovers(cx: &mut TestApp
         cx.new(|cx| {
             Block::with_record(
                 cx,
-                BlockRecord::new(BlockKind::Paragraph, InlineTextTree::from_markdown("x $a+b$ y")),
+                BlockRecord::new(
+                    BlockKind::Paragraph,
+                    InlineTextTree::from_markdown("x $a+b$ y"),
+                ),
             )
         })
     });

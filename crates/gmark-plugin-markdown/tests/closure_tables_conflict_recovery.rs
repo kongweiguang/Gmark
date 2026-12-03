@@ -436,8 +436,8 @@ fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestApp
     let gbk_path = dir_enc.path().join("gbk.md");
     // GB18030 编码的 "# 标题\n\n中文内容\n"，避免依赖外部 crate。
     let gbk_bytes: &[u8] = &[
-        b'#', b' ', 0xB1, 0xEA, 0xCC, 0xE2, b'\n', b'\n', 0xD6, 0xD0, 0xCE, 0xC4, 0xC4, 0xDA,
-        0xC8, 0xDD, b'\n',
+        b'#', b' ', 0xB1, 0xEA, 0xCC, 0xE2, b'\n', b'\n', 0xD6, 0xD0, 0xCE, 0xC4, 0xC4, 0xDA, 0xC8,
+        0xDD, b'\n',
     ];
     std::fs::write(&gbk_path, gbk_bytes).expect("write gbk");
     let gbk_view = vcx.update(|window, cx| {

@@ -29,7 +29,15 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
     );
 
     // 双极性家族包含 light & dark；单极性 Nord 仅有 dark
-    for id in ["gmark", "paper", "xcode", "fleet", "obsidian", "claude", "solarized"] {
+    for id in [
+        "gmark",
+        "paper",
+        "xcode",
+        "fleet",
+        "obsidian",
+        "claude",
+        "solarized",
+    ] {
         let fam = registry.family(id).expect("dual-polarity family");
         assert!(fam.is_dual_polarity(), "{id} must have light and dark");
         assert!(fam.is_builtin);

@@ -150,7 +150,9 @@ impl Block {
             let weak = cx.entity().downgrade();
             deferred(
                 div()
-                    .id(SharedString::from(format!("callout-variant-menu-{block_id}")))
+                    .id(SharedString::from(format!(
+                        "callout-variant-menu-{block_id}"
+                    )))
                     .debug_selector(|| "callout-variant-menu".to_owned())
                     .absolute()
                     .left_0()

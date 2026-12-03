@@ -65,9 +65,8 @@ pub use status_bar::{
 };
 pub use status_bar_overflow::{
     STATUS_BAR_CUSTOM_ACTION_PREFIX, STATUS_BAR_OVERFLOW_COMPACT_BREAKPOINT,
-    STATUS_BAR_OVERFLOW_WIDE_BREAKPOINT, StatusBarOverflowPartition,
-    dispatch_status_bar_action_id, normalized_action_id, open_status_overflow_picker,
-    partition_status_bar_overflow,
+    STATUS_BAR_OVERFLOW_WIDE_BREAKPOINT, StatusBarOverflowPartition, dispatch_status_bar_action_id,
+    normalized_action_id, open_status_overflow_picker, partition_status_bar_overflow,
 };
 pub use titlebar::{
     TITLEBAR_BUTTON_WIDTH, TITLEBAR_ICON_SIZE, TitleBarCallback, TitleBarCallbacks, TitleBarConfig,

@@ -61,13 +61,19 @@ impl MediaPaneItemHandle {
     /// Wraps an [`ImagePreviewView`] entity as a media pane item handle.
     #[must_use]
     pub const fn image(item_id: PaneItemId, view: Entity<ImagePreviewView>) -> Self {
-        Self { item_id, kind: MediaPaneItemKind::Image(view) }
+        Self {
+            item_id,
+            kind: MediaPaneItemKind::Image(view),
+        }
     }
 
     /// Wraps an [`SvgPreviewView`] entity as a media pane item handle.
     #[must_use]
     pub const fn svg(item_id: PaneItemId, view: Entity<SvgPreviewView>) -> Self {
-        Self { item_id, kind: MediaPaneItemKind::Svg(view) }
+        Self {
+            item_id,
+            kind: MediaPaneItemKind::Svg(view),
+        }
     }
 
     /// Wraps a native three-mode [`SvgDocumentView`] (`Source` / `Split` / `Preview`) and its preview entity.
@@ -77,13 +83,19 @@ impl MediaPaneItemHandle {
         document: Entity<SvgDocumentView>,
         preview: Entity<SvgPreviewView>,
     ) -> Self {
-        Self { item_id, kind: MediaPaneItemKind::SvgDocument { document, preview } }
+        Self {
+            item_id,
+            kind: MediaPaneItemKind::SvgDocument { document, preview },
+        }
     }
 
     /// Wraps an [`OpenFailureView`] entity as a media pane item handle.
     #[must_use]
     pub const fn open_failure(item_id: PaneItemId, view: Entity<OpenFailureView>) -> Self {
-        Self { item_id, kind: MediaPaneItemKind::OpenFailure(view) }
+        Self {
+            item_id,
+            kind: MediaPaneItemKind::OpenFailure(view),
+        }
     }
 
     /// Converts this typed handle into a type-erased [`AnyPaneItem`].
@@ -165,9 +177,11 @@ impl PaneItemHandle for MediaPaneItemHandle {
         match &self.kind {
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => None,
             MediaPaneItemKind::Svg(view) => view.read(cx).shared_document_id(),
-            MediaPaneItemKind::SvgDocument { document, .. } => {
-                document.read(cx).source_view().read(cx).shared_document_id()
-            }
+            MediaPaneItemKind::SvgDocument { document, .. } => document
+                .read(cx)
+                .source_view()
+                .read(cx)
+                .shared_document_id(),
         }
     }
 
@@ -227,8 +241,14 @@ impl PaneItemHandle for MediaPaneItemHandle {
             MediaPaneItemKind::Svg(_) => {
                 let i18n = strings();
                 vec![
-                    DocumentModeOption::new(DocumentMode::Source, i18n.status_bar_mode_source.clone()),
-                    DocumentModeOption::new(DocumentMode::Preview, i18n.status_bar_mode_preview.clone()),
+                    DocumentModeOption::new(
+                        DocumentMode::Source,
+                        i18n.status_bar_mode_source.clone(),
+                    ),
+                    DocumentModeOption::new(
+                        DocumentMode::Preview,
+                        i18n.status_bar_mode_preview.clone(),
+                    ),
                 ]
             }
             MediaPaneItemKind::Image(_) => {
@@ -328,9 +348,9 @@ impl PaneItemHandle for MediaPaneItemHandle {
         cx: &mut App,
     ) -> Result<()> {
         match &self.kind {
-            MediaPaneItemKind::Image(view) => view.update(cx, |v, cx| {
-                v.execute_save_as_copy(target_path, window, cx)
-            }),
+            MediaPaneItemKind::Image(view) => {
+                view.update(cx, |v, cx| v.execute_save_as_copy(target_path, window, cx))
+            }
             MediaPaneItemKind::Svg(view) => view.update(cx, |v, cx| {
                 v.execute_save(target_path, convert_to_utf8, window, cx)
             }),
@@ -478,14 +498,17 @@ impl PaneItemHandle for MediaPaneItemHandle {
 
     fn icon_path(&self, _cx: &App) -> Option<SharedString> {
         match &self.kind {
-            MediaPaneItemKind::Image(_) | MediaPaneItemKind::Svg(_) | MediaPaneItemKind::SvgDocument { .. } => {
-                Some("icon/ui/image.svg".into())
-            }
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::SvgDocument { .. } => Some("icon/ui/image.svg".into()),
             MediaPaneItemKind::OpenFailure(_) => Some("icon/ui/triangle-alert.svg".into()),
         }
     }
 
-    fn document_menu_contribution(&self, cx: &App) -> Option<gmark_plugin_sdk::DocumentMenuContribution> {
+    fn document_menu_contribution(
+        &self,
+        cx: &App,
+    ) -> Option<gmark_plugin_sdk::DocumentMenuContribution> {
         menu::build_media_menu_contribution(&self.kind, self.capabilities(cx), cx)
     }
 }

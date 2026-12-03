@@ -36,17 +36,21 @@ fn raster_stage_layout_centers_vertically_when_image_fits_viewport() {
 fn image_format_label_maps_supported_extensions() {
     assert_eq!(image_format_label_from_path("a.png".as_ref()), Some("PNG"));
     assert_eq!(image_format_label_from_path("a.jpg".as_ref()), Some("JPEG"));
-    assert_eq!(image_format_label_from_path("a.JPEG".as_ref()), Some("JPEG"));
-    assert_eq!(image_format_label_from_path("a.webp".as_ref()), Some("WEBP"));
+    assert_eq!(
+        image_format_label_from_path("a.JPEG".as_ref()),
+        Some("JPEG")
+    );
+    assert_eq!(
+        image_format_label_from_path("a.webp".as_ref()),
+        Some("WEBP")
+    );
     assert_eq!(image_format_label_from_path("a.gif".as_ref()), Some("GIF"));
     assert_eq!(image_format_label_from_path("a.bmp".as_ref()), Some("BMP"));
     assert_eq!(image_format_label_from_path("a.txt".as_ref()), None);
 }
 
 #[gpui::test]
-fn image_status_bar_reports_format_and_open_failure_preserves_real_reason(
-    cx: &mut TestAppContext,
-) {
+fn image_status_bar_reports_format_and_open_failure_preserves_real_reason(cx: &mut TestAppContext) {
     common::init_test_app(cx);
     let dir = TempDir::new().expect("tempdir");
     let png_path = dir.path().join("photo.png");

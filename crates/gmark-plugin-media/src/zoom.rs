@@ -137,10 +137,9 @@ pub fn media_offset_after_anchored_zoom(params: AnchoredZoomParams) -> Point<Pix
         - canvas_left(params.new_canvas_width)
         - image_x * params.new_scale)
         .min(0.0);
-    let next_y = (f32::from(params.pointer.y)
-        - canvas_top(new_canvas_height)
-        - image_y * params.new_scale)
-        .min(0.0);
+    let next_y =
+        (f32::from(params.pointer.y) - canvas_top(new_canvas_height) - image_y * params.new_scale)
+            .min(0.0);
     point(px(next_x), px(next_y))
 }
 

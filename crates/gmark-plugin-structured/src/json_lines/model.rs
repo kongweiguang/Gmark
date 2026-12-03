@@ -93,7 +93,12 @@ impl JsonLinesState {
             );
             input.set_prefix_slot(
                 Some(TextInputSlot::Element(Arc::new(|_window, cx| {
-                    let icon_color = cx.global::<ThemeManager>().current_arc().colors.workbench.icon;
+                    let icon_color = cx
+                        .global::<ThemeManager>()
+                        .current_arc()
+                        .colors
+                        .workbench
+                        .icon;
                     svg()
                         .path(ICON_SEARCH)
                         .size(px(13.0))
@@ -219,7 +224,11 @@ impl JsonLinesState {
     pub fn set_filter_query(&mut self, query: String) {
         self.filter_query = query;
         self.recompute_filter();
-        if self.filtered_indices.as_ref().is_some_and(|v| !v.is_empty()) {
+        if self
+            .filtered_indices
+            .as_ref()
+            .is_some_and(|v| !v.is_empty())
+        {
             self.scroll_handle
                 .scroll_to_item(self.active_match, ScrollStrategy::Center);
         }
@@ -319,19 +328,22 @@ impl JsonLinesState {
             return PreparedJsonLinesOutcome::Rejected;
         }
         let session = self.edit_session.clone().or_else(|| {
-            self.records().get(record_idx).map(|rec| JsonLinesEditSession {
-                record_index: record_idx,
-                document_epoch,
-                base_revision: document.revision(),
-                range: rec.source.range.clone(),
-                original: String::new(),
-            })
+            self.records()
+                .get(record_idx)
+                .map(|rec| JsonLinesEditSession {
+                    record_index: record_idx,
+                    document_epoch,
+                    base_revision: document.revision(),
+                    range: rec.source.range.clone(),
+                    original: String::new(),
+                })
         });
         let Some(session) = session else {
             self.cancel_record_edit();
             return PreparedJsonLinesOutcome::Unchanged;
         };
-        if session.document_epoch != document_epoch || document.revision() != session.base_revision {
+        if session.document_epoch != document_epoch || document.revision() != session.base_revision
+        {
             self.error = Some(i18n::jsonl_edit_stale_error(cx));
             return PreparedJsonLinesOutcome::Rejected;
         }
@@ -427,7 +439,10 @@ impl JsonLinesState {
                 let hits_summary = !hits_raw && rec.summary.to_lowercase().contains(&query);
                 let hits_key = !hits_raw
                     && !hits_summary
-                    && rec.top_keys.iter().any(|k| k.to_lowercase().contains(&query));
+                    && rec
+                        .top_keys
+                        .iter()
+                        .any(|k| k.to_lowercase().contains(&query));
                 let hits_err = !hits_raw
                     && !hits_summary
                     && !hits_key

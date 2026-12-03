@@ -293,7 +293,8 @@ impl Workbench {
             let entity = weak.clone();
             Some(Box::new(move |window: &mut Window, cx: &mut App| {
                 let _ = entity.update(cx, |this, cx| f(this, window, cx));
-            }) as Box<dyn Fn(&mut Window, &mut App) + 'static>)
+            })
+                as Box<dyn Fn(&mut Window, &mut App) + 'static>)
         };
 
         let weak_dismiss_transient = weak.clone();

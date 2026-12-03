@@ -71,8 +71,7 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         let key = (window.window_handle().window_id(), cx.entity().entity_id());
-        let newly_inserted =
-            BLOCK_IME_BLUR_REGISTERED.with(|set| set.borrow_mut().insert(key));
+        let newly_inserted = BLOCK_IME_BLUR_REGISTERED.with(|set| set.borrow_mut().insert(key));
         if !newly_inserted {
             return;
         }

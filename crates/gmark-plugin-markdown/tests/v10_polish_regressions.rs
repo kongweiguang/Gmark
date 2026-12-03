@@ -228,8 +228,16 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
         .expect("row capsule must remain mounted when hovered");
 
     // 3. 点击左侧行 `⋯` 句柄：成功打开行菜单且表格 Y 严格 0 跳动。
-    vcx.simulate_mouse_down(row_capsule_hovered.center(), MouseButton::Left, Modifiers::none());
-    vcx.simulate_mouse_up(row_capsule_hovered.center(), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_down(
+        row_capsule_hovered.center(),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(
+        row_capsule_hovered.center(),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -253,10 +261,8 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
 fn callout_icon_aligns_left_with_callout_body_and_fold_button_sits_on_right(
     cx: &mut TestAppContext,
 ) {
-    let (_dir, _md_view, vcx) = open_live_markdown(
-        "> [!NOTE]\n> Callout 正文与图标严格左对齐。\n",
-        cx,
-    );
+    let (_dir, _md_view, vcx) =
+        open_live_markdown("> [!NOTE]\n> Callout 正文与图标严格左对齐。\n", cx);
     vcx.simulate_resize(size(px(1200.0), px(800.0)));
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
@@ -314,9 +320,18 @@ fn markdown_context_menu_derives_platform_shortcuts_for_all_commands() {
             .find(|item| item.id.as_ref() == id)
             .and_then(|item| item.shortcut.as_ref().map(|s| s.to_string()))
     };
-    assert_eq!(find_shortcut("markdown-ctx-cut"), expected(ShortcutCommand::Cut));
-    assert_eq!(find_shortcut("markdown-ctx-copy"), expected(ShortcutCommand::Copy));
-    assert_eq!(find_shortcut("markdown-ctx-paste"), expected(ShortcutCommand::Paste));
+    assert_eq!(
+        find_shortcut("markdown-ctx-cut"),
+        expected(ShortcutCommand::Cut)
+    );
+    assert_eq!(
+        find_shortcut("markdown-ctx-copy"),
+        expected(ShortcutCommand::Copy)
+    );
+    assert_eq!(
+        find_shortcut("markdown-ctx-paste"),
+        expected(ShortcutCommand::Paste)
+    );
     assert_eq!(
         find_shortcut("markdown-ctx-select-all"),
         expected(ShortcutCommand::SelectAll)

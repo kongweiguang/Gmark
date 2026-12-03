@@ -3,17 +3,17 @@
 //! Floating Find/Replace bar, Go-To-Line/Byte bar, external-conflict banner, and encoding banner
 //! for `SourceSurfaceView`.
 
+use gmark_plugin_sdk::{DocumentCommand, NoticeLevel};
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gmark_plugin_sdk::{DocumentCommand, NoticeLevel};
 use gpui::{AnyElement, Context, SharedString, Styled, div, prelude::*, px, relative, svg};
 
 use crate::i18n;
 use crate::window::text_encoding_label;
 
-use super::commands::{OVERWRITE_DISK_COMMAND, RELOAD_FROM_DISK_COMMAND};
 use super::SourceSurfaceView;
+use super::commands::{OVERWRITE_DISK_COMMAND, RELOAD_FROM_DISK_COMMAND};
 
 const FIND_CASE_ICON: &str = "icon/ui/case-sensitive.svg";
 const FIND_WORD_ICON: &str = "icon/ui/whole-word.svg";

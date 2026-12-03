@@ -347,7 +347,9 @@ impl Block {
                     position,
                 )
         {
-            return self.clean_to_current_range(clean_offset..clean_offset).start;
+            return self
+                .clean_to_current_range(clean_offset..clean_offset)
+                .start;
         }
 
         if let Ok(segments) = self.html_flow_segments.lock()

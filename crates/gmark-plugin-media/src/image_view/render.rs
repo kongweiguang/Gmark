@@ -10,9 +10,7 @@ use super::canvas::{render_image_message, render_tiled_image_canvas};
 use super::{ImagePreviewView, current_theme};
 use crate::i18n::current_strings;
 use crate::image_decode::{ImagePreviewAssetLoader, register_image_asset_tiles};
-use crate::image_toolbar::{
-    ZoomToolbarProps, render_viewport_bounds_probe, render_zoom_toolbar,
-};
+use crate::image_toolbar::{ZoomToolbarProps, render_viewport_bounds_probe, render_zoom_toolbar};
 use crate::zoom::{
     MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction, compute_fit_stage_layout,
     should_fit_image_height,

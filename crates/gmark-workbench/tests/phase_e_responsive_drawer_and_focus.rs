@@ -27,8 +27,8 @@ use gmark_workbench::{
 };
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, Modifiers, MouseButton, Render,
-    SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+    InteractiveElement as _, IntoElement, Modifiers, MouseButton, Render, SharedString,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
 };
 
 fn init_workbench_test_globals(cx: &mut TestAppContext) {

@@ -186,9 +186,7 @@ impl SourceSurfaceView {
                     ))
                 }
             }
-            DocumentCommand::Custom(ref raw) => {
-                self.dispatch_custom_command(raw, &cmd, window, cx)
-            }
+            DocumentCommand::Custom(ref raw) => self.dispatch_custom_command(raw, &cmd, window, cx),
             other => CommandDispatchResult::Unsupported(format!(
                 "source plugin does not support command {other:?}"
             )),

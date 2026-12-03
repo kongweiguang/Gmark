@@ -122,7 +122,10 @@ pub struct SvgDocumentView {
 }
 
 impl SvgDocumentView {
-    pub(super) fn source_config(item_id: PaneItemId, hooks: &MediaHostHooks) -> SourceSurfaceConfig {
+    pub(super) fn source_config(
+        item_id: PaneItemId,
+        hooks: &MediaHostHooks,
+    ) -> SourceSurfaceConfig {
         SourceSurfaceConfig {
             item_id,
             recovery_dir: hooks.recovery_dir.clone(),
@@ -141,13 +144,8 @@ impl SvgDocumentView {
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         let config = Self::source_config(item_id, &hooks);
-        let source = SourceSurfaceView::create_from_existing_lease(
-            lease,
-            FormatId::SVG,
-            path,
-            config,
-            cx,
-        )?;
+        let source =
+            SourceSurfaceView::create_from_existing_lease(lease, FormatId::SVG, path, config, cx)?;
         let state = initial_state.cloned();
         Ok(cx.new(|cx| Self::from_source_entity(item_id, source, state.as_ref(), hooks, cx)))
     }
@@ -382,10 +380,7 @@ impl SvgDocumentView {
         vec![
             source_opt,
             DocumentModeOption::new(DocumentMode::Split, split_short),
-            DocumentModeOption::new(
-                DocumentMode::Preview,
-                i18n.status_bar_mode_preview.clone(),
-            ),
+            DocumentModeOption::new(DocumentMode::Preview, i18n.status_bar_mode_preview.clone()),
         ]
     }
 

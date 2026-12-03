@@ -94,9 +94,13 @@ pub fn format_language_label_for_path(
 #[must_use]
 pub fn paged_mode_banner(cx: &App) -> SharedString {
     if is_chinese(cx) {
-        SharedString::from("大文件分页源码模式：按视口流式加载，已禁用实时渲染、代码折叠与格式化以保持流畅。")
+        SharedString::from(
+            "大文件分页源码模式：按视口流式加载，已禁用实时渲染、代码折叠与格式化以保持流畅。",
+        )
     } else {
-        SharedString::from("Large-file Paged Source mode: streaming viewport only; live preview, folding, and formatting are disabled.")
+        SharedString::from(
+            "Large-file Paged Source mode: streaming viewport only; live preview, folding, and formatting are disabled.",
+        )
     }
 }
 

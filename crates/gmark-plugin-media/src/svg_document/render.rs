@@ -104,12 +104,15 @@ impl SvgDocumentView {
                                     this.set_mode(SvgViewMode::Preview, Some(window), cx);
                                     cx.stop_propagation();
                                 }))
-                                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                        this.set_mode(SvgViewMode::Preview, Some(window), cx);
-                                        cx.stop_propagation();
-                                    }
-                                })),
+                                .on_key_down(cx.listener(
+                                    move |this, event: &KeyDownEvent, window, cx| {
+                                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        {
+                                            this.set_mode(SvgViewMode::Preview, Some(window), cx);
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                )),
                         ),
                 )
             })

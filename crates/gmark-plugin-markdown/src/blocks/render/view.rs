@@ -97,10 +97,11 @@ impl Render for Block {
             let is_header = cell_position
                 .map(|position| position.is_header())
                 .unwrap_or(false);
-            let is_striped_body_row = crate::settings::MarkdownEditorSettings::table_stripe_enabled(cx)
-                && cell_position
-                    .and_then(|position| position.body_row_index())
-                    .is_some_and(|row| row % 2 == 1);
+            let is_striped_body_row =
+                crate::settings::MarkdownEditorSettings::table_stripe_enabled(cx)
+                    && cell_position
+                        .and_then(|position| position.body_row_index())
+                        .is_some_and(|row| row % 2 == 1);
             // The header row is only styled distinctly (shaded background, medium
             // weight) when the show-table-headers preference is enabled.
             let style_as_header =
@@ -427,14 +428,8 @@ impl Render for Block {
             .then(|| self.render_slash_menu(&theme, &strings, viewport, cx))
             .flatten();
         let block_group: SharedString = format!("block-context-{}", self.record.id).into();
-        let block_gutter = self.render_block_gutter(
-            focused,
-            block_group.clone(),
-            &theme,
-            &strings,
-            viewport,
-            cx,
-        );
+        let block_gutter =
+            self.render_block_gutter(focused, block_group.clone(), &theme, &strings, viewport, cx);
         let block_highlight_overlay =
             crate::blocks::slash_command::BlockActionMenuStore::render_block_highlight_overlay(
                 self.record.id,

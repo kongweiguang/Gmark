@@ -41,7 +41,8 @@ fn build_long_markdown_fixture() -> String {
         "# GMark 渲染能力总览".to_owned(),
         String::new(),
         "> [!NOTE] 提示块".to_owned(),
-        "> 多行提示块会把多个块归并进单一顶层 Callout 行，用于验证渲染行索引与块索引分离。".to_owned(),
+        "> 多行提示块会把多个块归并进单一顶层 Callout 行，用于验证渲染行索引与块索引分离。"
+            .to_owned(),
         String::new(),
     ];
     for section in 1..=5 {
@@ -61,7 +62,9 @@ fn build_long_markdown_fixture() -> String {
     lines.push("```".to_owned());
     lines.push(String::new());
     for tail in 1..=10 {
-        lines.push(format!("尾声补充段落 {tail}，确保第 6 节之后仍有充足可滚内容。"));
+        lines.push(format!(
+            "尾声补充段落 {tail}，确保第 6 节之后仍有充足可滚内容。"
+        ));
         lines.push(String::new());
     }
     lines.join("\n")
@@ -69,7 +72,12 @@ fn build_long_markdown_fixture() -> String {
 
 fn open_long_markdown(
     cx: &mut TestAppContext,
-) -> (TempDir, Entity<Workbench>, Entity<MarkdownView>, VisualTestContext) {
+) -> (
+    TempDir,
+    Entity<Workbench>,
+    Entity<MarkdownView>,
+    VisualTestContext,
+) {
     cx.update(init_globals);
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("outline_scroll.md");
@@ -156,7 +164,10 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
             .find(|e| e.title.as_ref().contains("6. 代码、公式与图表"))
             .expect("section 6 heading")
             .clone();
-        assert!(target.source_line > 80, "section 6 must be far down the document");
+        assert!(
+            target.source_line > 80,
+            "section 6 must be far down the document"
+        );
         (first, target)
     });
 

@@ -77,8 +77,14 @@ fn architecture_rejects_plugin_depending_on_workbench_or_sdk_depending_on_plugin
     fixture.write_workspace(&["gmark-plugin-sdk", "gmark-workbench", "gmark-plugin-demo"]);
 
     let err = xtask::run_at(&fixture.root, "architecture").unwrap_err();
-    assert!(err.contains("must not depend on 'gmark-workbench'"), "{err}");
-    assert!(err.contains("must not reference 'gmark_workbench'"), "{err}");
+    assert!(
+        err.contains("must not depend on 'gmark-workbench'"),
+        "{err}"
+    );
+    assert!(
+        err.contains("must not reference 'gmark_workbench'"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -112,7 +118,11 @@ fn architecture_allows_markdown_plugin_to_reuse_source_plugin_only() {
     );
 
     // Sibling plugins outside the source-kernel whitelist remain forbidden.
-    fixture.write_crate("gmark-plugin-media", &["gmark-plugin-markdown"], "pub fn media() {}");
+    fixture.write_crate(
+        "gmark-plugin-media",
+        &["gmark-plugin-markdown"],
+        "pub fn media() {}",
+    );
     fixture.write_workspace(&[
         "gmark-plugin-source",
         "gmark-plugin-markdown",

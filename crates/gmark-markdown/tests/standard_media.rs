@@ -47,7 +47,10 @@ fn parses_standard_standalone_media_and_local_file_links_by_extension() {
     assert!(!image.is_legacy_resource_marker);
     assert_eq!(image.label, "Logo");
     assert_eq!(image.title.as_deref(), Some("App Logo"));
-    assert_eq!(image.local_path(), Some(Path::new("/workspace/docs/image.png")));
+    assert_eq!(
+        image.local_path(),
+        Some(Path::new("/workspace/docs/image.png"))
+    );
     assert_eq!(image.to_markdown(), "![Logo](./image.png \"App Logo\")");
 
     let video = classify_standard_media_link("[Demo](video.mp4)", Some(base))
@@ -69,7 +72,10 @@ fn parses_standard_standalone_media_and_local_file_links_by_extension() {
         .expect("standard audio link should parse");
     assert_eq!(audio.kind, StandardMediaKind::Audio);
     assert!(!audio.is_image_syntax);
-    assert_eq!(audio.local_path(), Some(Path::new("/workspace/docs/audio.mp3")));
+    assert_eq!(
+        audio.local_path(),
+        Some(Path::new("/workspace/docs/audio.mp3"))
+    );
 
     let remote_audio =
         parse_standard_media_link("[Podcast](https://cdn.example.test/episode.m4a)", None)
@@ -80,7 +86,10 @@ fn parses_standard_standalone_media_and_local_file_links_by_extension() {
         .expect("standard local file link should parse");
     assert_eq!(file.kind, StandardMediaKind::File);
     assert!(!file.is_image_syntax);
-    assert_eq!(file.local_path(), Some(Path::new("/workspace/docs/doc.pdf")));
+    assert_eq!(
+        file.local_path(),
+        Some(Path::new("/workspace/docs/doc.pdf"))
+    );
 
     let document = parse_markdown("[clip](clip.mp4)");
     assert_eq!(document.blocks.len(), 1);

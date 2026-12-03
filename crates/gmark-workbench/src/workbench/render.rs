@@ -281,7 +281,8 @@ impl Workbench {
                 let mut second_path = path.clone();
                 second_path.push(true);
                 let first_el = self.render_pane_node(first, first_path, theme, divider_color, cx);
-                let second_el = self.render_pane_node(second, second_path, theme, divider_color, cx);
+                let second_el =
+                    self.render_pane_node(second, second_path, theme, divider_color, cx);
                 let divider = self.render_split_divider(
                     *axis,
                     path,

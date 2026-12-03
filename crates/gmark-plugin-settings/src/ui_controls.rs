@@ -234,11 +234,7 @@ pub(crate) fn stepper_with_presets(
                 } else {
                     FontWeight::NORMAL
                 })
-                .text_color(if active {
-                    wb.accent
-                } else {
-                    wb.text_secondary
-                })
+                .text_color(if active { wb.accent } else { wb.text_secondary })
                 .cursor_pointer()
                 .when(!active, |this| {
                     this.hover(move |s| s.bg(wb.control_hover).text_color(wb.text_primary))

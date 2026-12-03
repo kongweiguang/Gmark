@@ -46,7 +46,11 @@ pub(crate) fn render(
     if section_hit
         || matches_query(
             query,
-            &[&json_label, &json_desc, "json default mode live source split preview"],
+            &[
+                &json_label,
+                &json_desc,
+                "json default mode live source split preview",
+            ],
         )
     {
         let weak = cx.entity().downgrade();
@@ -77,7 +81,11 @@ pub(crate) fn render(
     if section_hit
         || matches_query(
             query,
-            &[&jsonl_label, &jsonl_desc, "jsonl ndjson json lines default mode"],
+            &[
+                &jsonl_label,
+                &jsonl_desc,
+                "jsonl ndjson json lines default mode",
+            ],
         )
     {
         let weak = cx.entity().downgrade();
@@ -108,7 +116,11 @@ pub(crate) fn render(
     if section_hit
         || matches_query(
             query,
-            &[&csv_label, &csv_desc, "csv tsv table tabular default mode 表格"],
+            &[
+                &csv_label,
+                &csv_desc,
+                "csv tsv table tabular default mode 表格",
+            ],
         )
     {
         let weak = cx.entity().downgrade();
@@ -148,7 +160,11 @@ pub(crate) fn render(
     let mut behavior_rows = Vec::new();
     let note_label = i18n.text("label_structured_preview_note");
     let note_desc = i18n.text("desc_structured_preview_note");
-    if section_hit || matches_query(query, &[&note_label, &note_desc, "preview readonly 渲染 预览"])
+    if section_hit
+        || matches_query(
+            query,
+            &[&note_label, &note_desc, "preview readonly 渲染 预览"],
+        )
     {
         behavior_rows.push(settings_row(
             "settings-row-structured-preview-note",

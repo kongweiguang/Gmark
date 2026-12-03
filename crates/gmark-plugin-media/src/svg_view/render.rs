@@ -204,12 +204,32 @@ impl SvgPreviewView {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(svg().path("icon/ui/triangle-alert.svg").size(px(14.0)).flex_shrink_0().text_color(wb.danger))
-            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().truncate().text_size(px(12.0)).text_color(wb.text_primary).child(message))
+            .child(
+                svg()
+                    .path("icon/ui/triangle-alert.svg")
+                    .size(px(14.0))
+                    .flex_shrink_0()
+                    .text_color(wb.danger),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(wb.text_primary)
+                    .child(message),
+            )
             .into_any_element()
     }
 
-    fn render_empty_error_card(&self, error: &str, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+    fn render_empty_error_card(
+        &self,
+        error: &str,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let wb = &theme.colors.workbench;
         let media_strings = MediaStrings::for_app(cx);
         let show_switch = !self.embedded_in_split;
@@ -228,9 +248,26 @@ impl SvgPreviewView {
             .justify_center()
             .gap(px(10.0))
             .text_align(TextAlign::Center)
-            .child(svg().path("icon/ui/triangle-alert.svg").size(px(28.0)).text_color(wb.warning))
-            .child(div().text_size(px(15.0)).font_weight(FontWeight::MEDIUM).text_color(wb.text_primary).child(media_strings.svg_preview_error_title()))
-            .child(div().max_w(px(520.0)).text_size(px(12.5)).text_color(wb.text_secondary).child(error.to_owned()))
+            .child(
+                svg()
+                    .path("icon/ui/triangle-alert.svg")
+                    .size(px(28.0))
+                    .text_color(wb.warning),
+            )
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(wb.text_primary)
+                    .child(media_strings.svg_preview_error_title()),
+            )
+            .child(
+                div()
+                    .max_w(px(520.0))
+                    .text_size(px(12.5))
+                    .text_color(wb.text_secondary)
+                    .child(error.to_owned()),
+            )
             .when(show_switch, |this| {
                 this.child(
                     div()
@@ -250,7 +287,12 @@ impl SvgPreviewView {
                         .cursor_pointer()
                         .text_size(px(13.0))
                         .text_color(wb.text_primary)
-                        .child(svg().path("icon/ui/source.svg").size(px(14.0)).text_color(wb.icon))
+                        .child(
+                            svg()
+                                .path("icon/ui/source.svg")
+                                .size(px(14.0))
+                                .text_color(wb.icon),
+                        )
                         .child(media_strings.source_label())
                         .on_click(move |_event, window, cx| {
                             let _ = weak_switch.update(cx, |view, cx| {
@@ -266,7 +308,10 @@ impl SvgPreviewView {
         &self,
         viewport_width: f32,
         viewport_height: f32,
-    ) -> (Option<Arc<crate::svg_raster::SvgPreviewAsset>>, Option<crate::zoom::MediaStageLayout>) {
+    ) -> (
+        Option<Arc<crate::svg_raster::SvgPreviewAsset>>,
+        Option<crate::zoom::MediaStageLayout>,
+    ) {
         let display_asset = self
             .active_asset
             .as_ref()

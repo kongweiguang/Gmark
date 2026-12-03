@@ -84,9 +84,7 @@ impl Block {
             .table
             .as_ref()
             .filter(|table| table_has_unbreakable_content(table))
-            .map(|table| {
-                host_width.max(TableColumnLayout::intrinsic_width(table, window, theme))
-            })
+            .map(|table| host_width.max(TableColumnLayout::intrinsic_width(table, window, theme)))
             .unwrap_or(host_width);
         let measured_layout = self
             .record

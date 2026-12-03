@@ -11,9 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
-    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId,
-};
+use gmark_document_core::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
@@ -156,7 +154,11 @@ impl PaneItemHandle for PolicyPaneItem {
     ) -> Result<PreparedSave> {
         Ok(PreparedSave::Unsupported("tool".to_owned()))
     }
-    fn discard_unsaved(&self, _expected_owned_leases: usize, _cx: &mut App) -> Result<DiscardOutcome> {
+    fn discard_unsaved(
+        &self,
+        _expected_owned_leases: usize,
+        _cx: &mut App,
+    ) -> Result<DiscardOutcome> {
         Ok(DiscardOutcome::NotDirty)
     }
     fn checkpoint_discarded_recovery(&self, _cx: &mut App) -> Result<()> {

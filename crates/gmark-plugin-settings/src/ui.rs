@@ -256,10 +256,7 @@ pub(crate) fn settings_switch_row(
 }
 
 /// 渲染克制的无描边浅底纯文字只读信息胶囊（用于固定模式与只读策略说明，避免误以为可点击按钮）。
-pub(crate) fn settings_readonly_badge(
-    label: impl Into<SharedString>,
-    theme: &Theme,
-) -> AnyElement {
+pub(crate) fn settings_readonly_badge(label: impl Into<SharedString>, theme: &Theme) -> AnyElement {
     let wb = &theme.colors.workbench;
     div()
         .px(px(10.0))

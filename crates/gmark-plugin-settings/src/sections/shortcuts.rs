@@ -81,8 +81,11 @@ pub(crate) fn render(
             .filter(|def| def.category == category)
         {
             let cmd_label = shortcut_command_label(def.command, ui);
-            let keys =
-                resolved_shortcut_keys_for_platform(&view.preferences.keybindings, def.command, platform);
+            let keys = resolved_shortcut_keys_for_platform(
+                &view.preferences.keybindings,
+                def.command,
+                platform,
+            );
             let formatted_keys: Vec<String> = keys
                 .iter()
                 .map(|raw| format_shortcut_for_platform(raw, platform))
@@ -136,18 +139,8 @@ pub(crate) fn render(
                             .flex()
                             .flex_col()
                             .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(wb.text_primary)
-                                    .child(cmd_label),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(wb.text_tertiary)
-                                    .child(def.id),
-                            ),
+                            .child(div().text_sm().text_color(wb.text_primary).child(cmd_label))
+                            .child(div().text_xs().text_color(wb.text_tertiary).child(def.id)),
                     )
                     .child(div().flex_shrink_0().child(key_pills))
                     .into_any_element(),

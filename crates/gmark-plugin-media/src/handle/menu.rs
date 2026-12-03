@@ -27,14 +27,30 @@ pub(super) fn build_media_menu_contribution(
                 id: "menu.format.svg".into(),
                 label: "SVG".into(),
                 items: vec![
-                    zoom_action("menu.format.svg_zoom_in", if zh { "放大" } else { "Zoom In" }, "media.zoom_in"),
-                    zoom_action("menu.format.svg_zoom_out", if zh { "缩小" } else { "Zoom Out" }, "media.zoom_out"),
+                    zoom_action(
+                        "menu.format.svg_zoom_in",
+                        if zh { "放大" } else { "Zoom In" },
+                        "media.zoom_in",
+                    ),
+                    zoom_action(
+                        "menu.format.svg_zoom_out",
+                        if zh { "缩小" } else { "Zoom Out" },
+                        "media.zoom_out",
+                    ),
                     zoom_action(
                         "menu.format.svg_zoom_reset",
-                        if zh { "实际大小 (100%)" } else { "Actual Size (100%)" },
+                        if zh {
+                            "实际大小 (100%)"
+                        } else {
+                            "Actual Size (100%)"
+                        },
                         "media.zoom_reset",
                     ),
-                    zoom_action("menu.format.svg_fit", if zh { "适配视图" } else { "Fit View" }, "media.fit_width"),
+                    zoom_action(
+                        "menu.format.svg_fit",
+                        if zh { "适配视图" } else { "Fit View" },
+                        "media.fit_width",
+                    ),
                     DocumentMenuEntry::Separator,
                     DocumentMenuEntry::Action {
                         id: "menu.format.export_selection".into(),
@@ -60,14 +76,30 @@ pub(super) fn build_media_menu_contribution(
             id: "menu.format.image".into(),
             label: if zh { "图片" } else { "Image" }.into(),
             items: vec![
-                zoom_action("menu.format.image_zoom_in", if zh { "放大" } else { "Zoom In" }, "media.zoom_in"),
-                zoom_action("menu.format.image_zoom_out", if zh { "缩小" } else { "Zoom Out" }, "media.zoom_out"),
+                zoom_action(
+                    "menu.format.image_zoom_in",
+                    if zh { "放大" } else { "Zoom In" },
+                    "media.zoom_in",
+                ),
+                zoom_action(
+                    "menu.format.image_zoom_out",
+                    if zh { "缩小" } else { "Zoom Out" },
+                    "media.zoom_out",
+                ),
                 zoom_action(
                     "menu.format.image_zoom_reset",
-                    if zh { "实际大小 (100%)" } else { "Actual Size (100%)" },
+                    if zh {
+                        "实际大小 (100%)"
+                    } else {
+                        "Actual Size (100%)"
+                    },
                     "media.zoom_reset",
                 ),
-                zoom_action("menu.format.image_fit", if zh { "适配视图" } else { "Fit View" }, "media.fit_width"),
+                zoom_action(
+                    "menu.format.image_fit",
+                    if zh { "适配视图" } else { "Fit View" },
+                    "media.fit_width",
+                ),
                 DocumentMenuEntry::Separator,
                 DocumentMenuEntry::Action {
                     id: "menu.format.document_info".into(),
@@ -82,7 +114,11 @@ pub(super) fn build_media_menu_contribution(
     }
 }
 
-fn zoom_action(id: &'static str, label: &'static str, custom_cmd: &'static str) -> DocumentMenuEntry {
+fn zoom_action(
+    id: &'static str,
+    label: &'static str,
+    custom_cmd: &'static str,
+) -> DocumentMenuEntry {
     DocumentMenuEntry::Action {
         id: id.into(),
         label: label.into(),

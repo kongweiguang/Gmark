@@ -54,6 +54,7 @@ pub use media_controls::{
     ImageRotation, MediaBackdropMode, MediaDragPanState, format_file_size, render_media_backdrop,
 };
 pub use open_failure_view::OpenFailureView;
+pub use svg_document::{SvgDocumentView, SvgViewMode};
 pub use svg_raster::{
     MAX_EMBEDDED_RASTER_BYTES, MAX_EMBEDDED_RASTER_PIXELS, MAX_EMBEDDED_RASTER_SIDE,
     MAX_SVG_SOURCE_BYTES, SVG_PREVIEW_MAX_EDGE, SVG_PREVIEW_MAX_PIXELS, SvgPreviewAsset,
@@ -61,7 +62,6 @@ pub use svg_raster::{
     parse_restricted_svg, rasterize_svg_preview, rasterize_svg_preview_at_scale,
     read_bounded_svg_bytes, svg_preview_raster_size, svg_raster_quality_tier, warm_svg_font_db,
 };
-pub use svg_document::{SvgDocumentView, SvgViewMode};
 pub use svg_view::SvgPreviewView;
 pub use view_state::{MediaViewKind, MediaViewState, OpenFailureKind, sanitize_zoom};
 pub use zoom::{

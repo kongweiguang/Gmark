@@ -74,9 +74,8 @@ async fn importing_language_via_settings_view_syncs_preferences_and_does_not_rol
         ..SettingsHostHooks::default()
     };
 
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     handle
@@ -86,12 +85,18 @@ async fn importing_language_via_settings_view_syncs_preferences_and_does_not_rol
                 .expect("import language should succeed");
             assert_eq!(imported, "ja-custom");
             assert_eq!(view.preferences().default_language_id, "ja-custom");
-            assert_eq!(cx.global::<I18nManager>().current_language_id(), "ja-custom");
+            assert_eq!(
+                cx.global::<I18nManager>().current_language_id(),
+                "ja-custom"
+            );
 
             // 紧接着修改任意其他设置项：严禁把刚导入的语言回滚为旧值
             view.mutate_preferences(|p| p.spell_check = false, cx);
             assert_eq!(view.preferences().default_language_id, "ja-custom");
-            assert_eq!(cx.global::<I18nManager>().current_language_id(), "ja-custom");
+            assert_eq!(
+                cx.global::<I18nManager>().current_language_id(),
+                "ja-custom"
+            );
 
             // 自定义语言包的 settings_tab 翻译应立即参与搜索索引
             view.set_search_query("一般設定", cx);
@@ -103,7 +108,8 @@ async fn importing_language_via_settings_view_syncs_preferences_and_does_not_rol
         })
         .expect("settings view should update");
 
-    cx.background_executor.advance_clock(Duration::from_millis(40));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(40));
     cx.run_until_parked();
 
     let saved = persisted.lock().expect("lock");
@@ -124,7 +130,9 @@ async fn search_index_maps_code_folding_to_desc_code_folding_and_keeps_format_on
         "label_code_folding must map to desc_code_folding"
     );
     assert!(
-        !source.contains("label_key: \"label_code_folding\",\n        desc_key: \"desc_format_on_save\""),
+        !source.contains(
+            "label_key: \"label_code_folding\",\n        desc_key: \"desc_format_on_save\""
+        ),
         "label_code_folding must not map to desc_format_on_save"
     );
 
@@ -132,9 +140,8 @@ async fn search_index_maps_code_folding_to_desc_code_folding_and_keeps_format_on
         persist_preferences: Arc::new(|_| Ok(())),
         ..SettingsHostHooks::default()
     };
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     handle
@@ -143,7 +150,11 @@ async fn search_index_maps_code_folding_to_desc_code_folding_and_keeps_format_on
             view.set_search_query("结构节点折叠", cx);
             let fold_hits = view.matching_sections(cx);
             assert!(
-                fold_hits.get(&SettingsSection::Editor).copied().unwrap_or(0) > 0,
+                fold_hits
+                    .get(&SettingsSection::Editor)
+                    .copied()
+                    .unwrap_or(0)
+                    > 0,
                 "searching desc_code_folding copy must hit Editor section"
             );
 
@@ -262,9 +273,8 @@ async fn about_section_renders_native_bitmap_logo_without_monochrome_svg_tint(
         persist_preferences: Arc::new(|_| Ok(())),
         ..SettingsHostHooks::default()
     };
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -287,7 +297,8 @@ async fn about_section_renders_native_bitmap_logo_without_monochrome_svg_tint(
 #[gpui::test]
 async fn builtin_plugins_are_localized_in_chinese_search_and_render(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
-    let mut plugins = SettingsPluginMetadata::from_registry(&DocumentPluginRegistry::builtin_default());
+    let mut plugins =
+        SettingsPluginMetadata::from_registry(&DocumentPluginRegistry::builtin_default());
     plugins.push(SettingsPluginMetadata {
         id: SharedString::from("gmark.settings"),
         display_name: SharedString::from("Settings Center"),
@@ -300,14 +311,18 @@ async fn builtin_plugins_are_localized_in_chinese_search_and_render(cx: &mut Tes
         plugins,
         ..SettingsHostHooks::default()
     };
-    let handle = cx.add_window(|window, cx| {
-        SettingsView::new(AppPreferences::default(), hooks, window, cx)
-    });
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
     handle
         .update(cx, |view, _window, cx| {
-            for kw in ["结构化数据", "媒体与矢量图", "纯文本与大文件源码", "设置中心"] {
+            for kw in [
+                "结构化数据",
+                "媒体与矢量图",
+                "纯文本与大文件源码",
+                "设置中心",
+            ] {
                 view.set_search_query(kw, cx);
                 let hits = view.matching_sections(cx);
                 assert!(

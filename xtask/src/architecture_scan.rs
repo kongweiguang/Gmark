@@ -54,7 +54,11 @@ pub(super) fn root_module_path(root: &Path, path: &Path) -> Option<Vec<String>> 
     Some(components)
 }
 
-pub(super) fn references_root_module(tokens: &[Token], module_path: &[String], target: &str) -> bool {
+pub(super) fn references_root_module(
+    tokens: &[Token],
+    module_path: &[String],
+    target: &str,
+) -> bool {
     let mut index = 0;
     while index < tokens.len() {
         if tokens[index].is("crate")

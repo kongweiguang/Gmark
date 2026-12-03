@@ -325,7 +325,11 @@ fn render_media_and_insert_rows(
     let insert_desc = i18n.text("desc_resource_insert");
     if matches_query(
         query,
-        &[&insert_label, &insert_desc, "paste drop image resource assets 粘贴 拖入 图片 资源"],
+        &[
+            &insert_label,
+            &insert_desc,
+            "paste drop image resource assets 粘贴 拖入 图片 资源",
+        ],
     ) {
         let weak_paste = cx.entity().downgrade();
         rows.push(settings_row(

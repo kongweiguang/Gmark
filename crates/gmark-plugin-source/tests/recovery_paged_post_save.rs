@@ -118,7 +118,7 @@ fn paged_save_recreates_replacement_journal_for_subsequent_edits(cx: &mut TestAp
     let recovered = replay_paged_recovery(&second_journal).expect("replay post-save journal");
     assert_eq!(recovered.read_status, PagedRecoveryReadStatus::Complete);
     let len = recovered.document.len();
-    let text = String::from_utf8(recovered.document.read_range(0..len).expect("read"))
-        .expect("utf8");
+    let text =
+        String::from_utf8(recovered.document.read_range(0..len).expect("read")).expect("utf8");
     assert_eq!(text, "SAVED0 POSTSAVE\nline-1 stable\n");
 }

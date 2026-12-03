@@ -172,25 +172,13 @@ fn block_action_menu_renders_as_sibling_of_gutter_under_block_root(cx: &mut Test
         let strings = cx.global::<I18nManager>().strings_arc();
         let viewport = size(px(640.0), px(800.0));
         block.update(cx, |blk, cx| {
-            let closed = blk.render_block_gutter(
-                true,
-                "block-group".into(),
-                &theme,
-                &strings,
-                viewport,
-                cx,
-            );
+            let closed =
+                blk.render_block_gutter(true, "block-group".into(), &theme, &strings, viewport, cx);
             assert_eq!(closed.len(), 1, "closed gutter should emit only capsule");
 
             BlockActionMenuStore::toggle_menu(block_id, cx);
-            let open = blk.render_block_gutter(
-                true,
-                "block-group".into(),
-                &theme,
-                &strings,
-                viewport,
-                cx,
-            );
+            let open =
+                blk.render_block_gutter(true, "block-group".into(), &theme, &strings, viewport, cx);
             assert_eq!(
                 open.len(),
                 2,
@@ -202,9 +190,7 @@ fn block_action_menu_renders_as_sibling_of_gutter_under_block_root(cx: &mut Test
 }
 
 #[gpui::test]
-fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(
-    cx: &mut TestAppContext,
-) {
+fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &mut TestAppContext) {
     let md = "First paragraph\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n> [!NOTE]\n> body\n";
     let (_dir, view, vcx) = open_live_markdown(md, cx);
 

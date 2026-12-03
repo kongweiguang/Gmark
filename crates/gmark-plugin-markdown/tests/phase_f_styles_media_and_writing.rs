@@ -55,7 +55,12 @@ fn init_test_globals(cx: &mut App) {
 fn open_markdown_in_workbench<'a>(
     content: &str,
     cx: &'a mut TestAppContext,
-) -> (TempDir, Entity<Workbench>, Entity<MarkdownView>, &'a mut VisualTestContext) {
+) -> (
+    TempDir,
+    Entity<Workbench>,
+    Entity<MarkdownView>,
+    &'a mut VisualTestContext,
+) {
     let dir = TempDir::new().expect("tempdir");
     let file_path = dir.path().join("phase-f.md");
     std::fs::write(&file_path, content).expect("write markdown");
@@ -126,8 +131,18 @@ async fn f1_markdown_style_presets_drive_live_layout_and_inline_code_color(
         vcx.run_until_parked();
         (
             f32::from(vcx.debug_bounds("heading-level-1").expect("h1").size.height),
-            f32::from(vcx.debug_bounds("callout-surface").expect("callout").size.height),
-            f32::from(vcx.debug_bounds("code-block-surface").expect("code").size.height),
+            f32::from(
+                vcx.debug_bounds("callout-surface")
+                    .expect("callout")
+                    .size
+                    .height,
+            ),
+            f32::from(
+                vcx.debug_bounds("code-block-surface")
+                    .expect("code")
+                    .size
+                    .height,
+            ),
         )
     };
 
@@ -150,9 +165,8 @@ fn f2_media_display_preferences_matrix_covers_standard_and_legacy_links() {
     let legacy_video =
         classify_standard_media_link(r#"[旧视频](./old.mp4 "gmark:resource;type=video")"#, None)
             .expect("legacy video");
-    let legacy_file =
-        classify_standard_media_link(r#"[旧附件](./old.zip "gmark:resource")"#, None)
-            .expect("legacy file");
+    let legacy_file = classify_standard_media_link(r#"[旧附件](./old.zip "gmark:resource")"#, None)
+        .expect("legacy file");
 
     assert_eq!(img.kind, StandardMediaKind::Image);
     assert_eq!(video.kind, StandardMediaKind::Video);
@@ -170,7 +184,10 @@ fn f2_media_display_preferences_matrix_covers_standard_and_legacy_links() {
         video_audio_mode: AttachmentDisplayMode::Card,
         file_mode: AttachmentDisplayMode::Card,
     };
-    assert_eq!(resolve_media_presentation(&img, all_cards), ResolvedMediaPresentation::ImageCard);
+    assert_eq!(
+        resolve_media_presentation(&img, all_cards),
+        ResolvedMediaPresentation::ImageCard
+    );
     assert_eq!(
         resolve_media_presentation(&video, all_cards),
         ResolvedMediaPresentation::AttachmentCard(StandardMediaKind::Video)
@@ -189,7 +206,10 @@ fn f2_media_display_preferences_matrix_covers_standard_and_legacy_links() {
         video_audio_mode: AttachmentDisplayMode::Link,
         file_mode: AttachmentDisplayMode::Link,
     };
-    assert_eq!(resolve_media_presentation(&img, all_links), ResolvedMediaPresentation::ImageLink);
+    assert_eq!(
+        resolve_media_presentation(&img, all_links),
+        ResolvedMediaPresentation::ImageLink
+    );
     assert_eq!(
         resolve_media_presentation(&video, all_links),
         ResolvedMediaPresentation::AttachmentLink(StandardMediaKind::Video)
@@ -272,7 +292,10 @@ async fn f2_live_media_display_preferences_render_and_insert_pure_commonmark(
         });
     });
     let saved_text = vcx.read(|cx| md_view.read(cx).document().text());
-    let tail = saved_text.rsplit_once("gmark:resource").map(|(_, r)| r).unwrap_or(&saved_text);
+    let tail = saved_text
+        .rsplit_once("gmark:resource")
+        .map(|(_, r)| r)
+        .unwrap_or(&saved_text);
     assert!(tail.contains("![shot.png]("));
     assert!(tail.contains("[demo-new.mp4]("));
     assert!(!tail.contains("gmark:resource") && !tail.contains("{width="));
@@ -370,12 +393,16 @@ async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppCo
         let heading = cx.new(|cx| {
             let mut b = Block::with_record(
                 cx,
-                BlockRecord::new(BlockKind::Heading { level: 1 }, InlineTextTree::plain("对齐锚点标题")),
+                BlockRecord::new(
+                    BlockKind::Heading { level: 1 },
+                    InlineTextTree::plain("对齐锚点标题"),
+                ),
             );
             b.presentation_fold_key = Some("h1:anchor".into());
             b
         });
-        let paragraph = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("正文对齐校验段落")));
+        let paragraph =
+            cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("正文对齐校验段落")));
         (heading, paragraph)
     });
     let (_harness, vcx) = cx.add_window_view(|_window, _cx| BlockStackHarness {
@@ -383,10 +410,14 @@ async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppCo
     });
     vcx.run_until_parked();
 
-    let gutter = vcx.debug_bounds("block-context-gutter").expect("left gutter");
+    let gutter = vcx
+        .debug_bounds("block-context-gutter")
+        .expect("left gutter");
     let add_btn = vcx.debug_bounds("block-context-add").expect("+ button");
     let fold_slot = vcx.debug_bounds("heading-fold-slot").expect("fold slot");
-    let heading_title = vcx.debug_bounds("heading-fold-title").expect("heading title");
+    let heading_title = vcx
+        .debug_bounds("heading-fold-title")
+        .expect("heading title");
     assert!(gutter.right() <= fold_slot.left() && add_btn.right() <= heading_title.left());
     let (h_left, p_left) = vcx.read(|cx| {
         (
@@ -397,7 +428,8 @@ async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppCo
     assert!((f32::from(h_left) - f32::from(p_left)).abs() < 0.5);
 
     // Live MarkdownView：`+` 插入空段并打开 `/` 菜单、过滤并提交 Callout、复制与删除块
-    let (_dir, workbench, md_view, vcx) = open_markdown_in_workbench("第一段文本\n\n第二段文本", cx);
+    let (_dir, workbench, md_view, vcx) =
+        open_markdown_in_workbench("第一段文本\n\n第二段文本", cx);
     let first_block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
     vcx.update(|_window, cx| {
         first_block.update(cx, |_blk, cx| {
@@ -418,7 +450,10 @@ async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppCo
         inserted.update(cx, |blk, cx| {
             blk.replace_text_in_visible_range(0..0, "/callout", None, false, cx);
             blk.refresh_slash_menu(cx);
-            assert!(blk.slash_menu_filtered_commands().contains(&EditingCommandId::CalloutNote));
+            assert!(
+                blk.slash_menu_filtered_commands()
+                    .contains(&EditingCommandId::CalloutNote)
+            );
             assert!(blk.commit_slash_menu(cx));
         });
     });
@@ -427,18 +462,28 @@ async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppCo
 
     vcx.update(|_window, cx| {
         first_block.update(cx, |_blk, cx| {
-            cx.emit(BlockEvent::RequestEditingCommand { command: EditingCommandId::DuplicateBlock });
+            cx.emit(BlockEvent::RequestEditingCommand {
+                command: EditingCommandId::DuplicateBlock,
+            });
         });
     });
     vcx.run_until_parked();
-    assert_eq!(vcx.read(|cx| md_view.read(cx).tree().visible_blocks().len()), 4);
+    assert_eq!(
+        vcx.read(|cx| md_view.read(cx).tree().visible_blocks().len()),
+        4
+    );
     vcx.update(|_window, cx| {
         first_block.update(cx, |_blk, cx| {
-            cx.emit(BlockEvent::RequestEditingCommand { command: EditingCommandId::DeleteBlock });
+            cx.emit(BlockEvent::RequestEditingCommand {
+                command: EditingCommandId::DeleteBlock,
+            });
         });
     });
     vcx.run_until_parked();
-    assert_eq!(vcx.read(|cx| md_view.read(cx).tree().visible_blocks().len()), 3);
+    assert_eq!(
+        vcx.read(|cx| md_view.read(cx).tree().visible_blocks().len()),
+        3
+    );
 
     // 浮动选区栏：Live 包裹/取消包裹 Bold / Highlight / InlineMath，Escape/Preview 隐藏
     let target = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());

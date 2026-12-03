@@ -102,11 +102,9 @@ impl SourceSurfaceView {
         self.format_running = false;
         self.format_task = Task::ready(());
         let active_label = i18n::formatting_status(cx);
-        if self
-            .status_message
-            .as_ref()
-            .is_some_and(|msg| msg.as_ref() == active_label.as_ref() || msg.as_ref() == "Formatting…")
-        {
+        if self.status_message.as_ref().is_some_and(|msg| {
+            msg.as_ref() == active_label.as_ref() || msg.as_ref() == "Formatting…"
+        }) {
             self.status_message = None;
         }
         cx.notify();

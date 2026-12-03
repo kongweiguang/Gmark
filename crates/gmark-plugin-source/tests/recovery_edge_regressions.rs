@@ -44,7 +44,10 @@ fn wait_for_journal_with_min_len(
         {
             return path;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for journal write");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for journal write"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -128,9 +131,8 @@ fn paged_edit_undo_to_clean_redo_edit_replays_exact_content(cx: &mut TestAppCont
         if let Ok(recovered) = replay_paged_recovery(&rebuilt_journal) {
             assert_eq!(recovered.read_status, PagedRecoveryReadStatus::Complete);
             let len = recovered.document.len();
-            replayed_text =
-                String::from_utf8(recovered.document.read_range(0..len).expect("read"))
-                    .expect("utf8");
+            replayed_text = String::from_utf8(recovered.document.read_range(0..len).expect("read"))
+                .expect("utf8");
             if replayed_text == expected_text {
                 break;
             }
@@ -222,7 +224,10 @@ fn paged_save_as_updates_worker_source_path_for_subsequent_lazy_recovery(cx: &mu
                 break;
             }
         }
-        assert!(Instant::now() < deadline, "timed out replaying Save As B journal");
+        assert!(
+            Instant::now() < deadline,
+            "timed out replaying Save As B journal"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -271,13 +276,17 @@ fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
 
     visual.update(|_window, cx| {
         surface.update(cx, |view, cx| {
-            view.execute_save(&path, false, cx).expect("save despite locked journal");
+            view.execute_save(&path, false, cx)
+                .expect("save despite locked journal");
         });
     });
     // Worker must have cleared `journal_path` instead of reusing the retired/suppressed path.
     assert!(
         surface
-            .read_with(visual, |view, _| view.document().recovery_state().journal_path())
+            .read_with(visual, |view, _| view
+                .document()
+                .recovery_state()
+                .journal_path())
             .is_none(),
         "retired resident journal slot must be cleared to None"
     );
@@ -298,7 +307,10 @@ fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
         {
             break p;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for fresh resident journal");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for fresh resident journal"
+        );
         std::thread::sleep(Duration::from_millis(10));
     };
     assert_ne!(new_journal, old_journal);

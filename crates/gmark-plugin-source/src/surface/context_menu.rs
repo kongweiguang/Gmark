@@ -178,7 +178,10 @@ impl SourceSurfaceView {
                 command: Some(DocumentCommand::CollapseFold),
             };
         }
-        if let Some(region) = self.fold_projection.region_at_or_enclosing(self.active_line) {
+        if let Some(region) = self
+            .fold_projection
+            .region_at_or_enclosing(self.active_line)
+        {
             let collapsed = self.fold_projection.is_collapsed(region.id);
             OverlayMenuEntry {
                 id: if collapsed {

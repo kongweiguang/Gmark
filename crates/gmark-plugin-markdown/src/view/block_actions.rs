@@ -172,7 +172,10 @@ impl MarkdownView {
         for (idx, raw_line) in lines.iter().enumerate().skip(1) {
             let is_last = idx + 1 == lines.len();
             let mut record = if split_physical_lines {
-                BlockRecord::new(sibling_kind.clone(), InlineTextTree::from_markdown(raw_line))
+                BlockRecord::new(
+                    sibling_kind.clone(),
+                    InlineTextTree::from_markdown(raw_line),
+                )
             } else {
                 parse_single_pasted_line(raw_line)
             };
@@ -189,7 +192,10 @@ impl MarkdownView {
             });
             new_blocks.push(entity);
         }
-        let last_id = new_blocks.last().map(Entity::entity_id).unwrap_or(entity_id);
+        let last_id = new_blocks
+            .last()
+            .map(Entity::entity_id)
+            .unwrap_or(entity_id);
         self.tree
             .insert_blocks_at(location.parent, location.index + 1, new_blocks, cx);
         self.resubscribe_blocks(cx);
@@ -353,8 +359,10 @@ fn persist_mermaid_svg_payload(slot: &str, existing_path: &Path, svg: &str) -> S
             return cached_path.to_string_lossy().into_owned();
         }
     }
-    let fallback_path =
-        std::env::temp_dir().join(format!("gmark-mermaid-overlay-{slot}-{}.svg", std::process::id()));
+    let fallback_path = std::env::temp_dir().join(format!(
+        "gmark-mermaid-overlay-{slot}-{}.svg",
+        std::process::id()
+    ));
     if std::fs::write(&fallback_path, svg.as_bytes()).is_ok() {
         return fallback_path.to_string_lossy().into_owned();
     }
@@ -364,11 +372,20 @@ fn persist_mermaid_svg_payload(slot: &str, existing_path: &Path, svg: &str) -> S
 fn parse_single_pasted_line(line: &str) -> BlockRecord {
     let trimmed = line.trim_start();
     if let Some(rest) = trimmed.strip_prefix("# ") {
-        BlockRecord::new(BlockKind::Heading { level: 1 }, InlineTextTree::from_markdown(rest))
+        BlockRecord::new(
+            BlockKind::Heading { level: 1 },
+            InlineTextTree::from_markdown(rest),
+        )
     } else if let Some(rest) = trimmed.strip_prefix("## ") {
-        BlockRecord::new(BlockKind::Heading { level: 2 }, InlineTextTree::from_markdown(rest))
+        BlockRecord::new(
+            BlockKind::Heading { level: 2 },
+            InlineTextTree::from_markdown(rest),
+        )
     } else if let Some(rest) = trimmed.strip_prefix("### ") {
-        BlockRecord::new(BlockKind::Heading { level: 3 }, InlineTextTree::from_markdown(rest))
+        BlockRecord::new(
+            BlockKind::Heading { level: 3 },
+            InlineTextTree::from_markdown(rest),
+        )
     } else if let Some(rest) = trimmed
         .strip_prefix("- [x] ")
         .or_else(|| trimmed.strip_prefix("- [X] "))
@@ -382,8 +399,14 @@ fn parse_single_pasted_line(line: &str) -> BlockRecord {
             BlockKind::TaskListItem { checked: false },
             InlineTextTree::from_markdown(rest),
         )
-    } else if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-        BlockRecord::new(BlockKind::BulletedListItem, InlineTextTree::from_markdown(rest))
+    } else if let Some(rest) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+    {
+        BlockRecord::new(
+            BlockKind::BulletedListItem,
+            InlineTextTree::from_markdown(rest),
+        )
     } else if let Some(rest) = trimmed.strip_prefix("> ") {
         BlockRecord::new(BlockKind::Quote, InlineTextTree::from_markdown(rest))
     } else {

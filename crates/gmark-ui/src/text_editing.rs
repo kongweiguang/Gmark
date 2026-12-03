@@ -317,8 +317,12 @@ pub fn extend_unit_selection(
                 (anchor, false)
             }
         }
-        SelectionGranularity::Word => extend_resolved_unit(anchor, focus, word_range_at(text, focus)),
-        SelectionGranularity::Line => extend_resolved_unit(anchor, focus, line_range_at(text, focus)),
+        SelectionGranularity::Word => {
+            extend_resolved_unit(anchor, focus, word_range_at(text, focus))
+        }
+        SelectionGranularity::Line => {
+            extend_resolved_unit(anchor, focus, line_range_at(text, focus))
+        }
     }
 }
 

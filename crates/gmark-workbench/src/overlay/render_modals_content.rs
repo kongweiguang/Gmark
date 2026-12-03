@@ -30,7 +30,10 @@ pub(super) fn render_table_insert_modal(
     let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let rows = data.rows.clamp(MIN_TABLE_DIM, MAX_TABLE_DIM);
     let cols = data.columns.clamp(MIN_TABLE_DIM, MAX_TABLE_DIM);
-    let on_adjust = callbacks.on_table_insert_adjust.take().map(std::rc::Rc::new);
+    let on_adjust = callbacks
+        .on_table_insert_adjust
+        .take()
+        .map(std::rc::Rc::new);
 
     let stepper_row = |id_prefix: &'static str,
                        label: String,
@@ -242,22 +245,18 @@ pub(super) fn render_resource_title_modal(
         .child(DialogHeader::new(
             strings.shell.resource_title_modal_title.clone(),
         ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(input_area)
-                .when(!data.source_path.as_os_str().is_empty(), |this| {
-                    this.child(
-                        div()
-                            .text_size(px(body_size * 0.85))
-                            .text_color(wb.text_tertiary)
-                            .truncate()
-                            .child(data.source_path.display().to_string()),
-                    )
-                }),
-        )
+        .child(div().flex().flex_col().gap(px(8.0)).child(input_area).when(
+            !data.source_path.as_os_str().is_empty(),
+            |this| {
+                this.child(
+                    div()
+                        .text_size(px(body_size * 0.85))
+                        .text_color(wb.text_tertiary)
+                        .truncate()
+                        .child(data.source_path.display().to_string()),
+                )
+            },
+        ))
         .child(footer)
         .into_any_element()
 }

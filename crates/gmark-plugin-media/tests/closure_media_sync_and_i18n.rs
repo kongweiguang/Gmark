@@ -222,11 +222,7 @@ async fn save_as_and_workspace_rename_delete_sync_work_end_to_end_for_svg_and_im
     events.lock().expect("lock events").clear();
     visual.update(|window, cx| {
         assert_eq!(
-            svg_handle.dispatch_command(
-                build_path_deleted_command(&svg_renamed_path),
-                window,
-                cx
-            ),
+            svg_handle.dispatch_command(build_path_deleted_command(&svg_renamed_path), window, cx),
             CommandDispatchResult::Handled
         );
         assert!(
@@ -357,10 +353,24 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
         assert!(zh.saved_as_notice(&svg_path).contains("已另存为"));
         assert!(zh.save_failed_notice("disk full").contains("保存失败"));
         assert!(zh.file_deleted_notice(&svg_path).contains("已从磁盘删除"));
-        assert_eq!(zh.encoding_confirmation_notice(&TextEncoding::Utf16Le).as_ref(), "保存前请先确认将编码（UTF-16 LE）转换为 UTF-8。");
-        assert_eq!(zh.encoding_confirmation_notice(&TextEncoding::Legacy("GBK".to_owned())).as_ref(), "保存前请先确认将编码（GBK）转换为 UTF-8。");
-        assert_eq!(zh.save_as_path_required_notice().as_ref(), "请指定另存为目标路径。");
-        assert!(zh.source_image_missing_detail(&png_path).contains("原图片文件不存在"));
+        assert_eq!(
+            zh.encoding_confirmation_notice(&TextEncoding::Utf16Le)
+                .as_ref(),
+            "保存前请先确认将编码（UTF-16 LE）转换为 UTF-8。"
+        );
+        assert_eq!(
+            zh.encoding_confirmation_notice(&TextEncoding::Legacy("GBK".to_owned()))
+                .as_ref(),
+            "保存前请先确认将编码（GBK）转换为 UTF-8。"
+        );
+        assert_eq!(
+            zh.save_as_path_required_notice().as_ref(),
+            "请指定另存为目标路径。"
+        );
+        assert!(
+            zh.source_image_missing_detail(&png_path)
+                .contains("原图片文件不存在")
+        );
 
         let svg_status = svg_handle.status_bar_contribution(cx);
         assert_eq!(svg_status.mode_label.as_deref(), Some("SVG 预览"));
@@ -452,6 +462,14 @@ async fn media_chrome_and_notices_are_fully_localized_in_zh_cn_and_en_us(cx: &mu
     });
     visual.run_until_parked();
     let recorded = notices.lock().expect("lock notices");
-    assert!(recorded.iter().any(|(lvl, msg)| *lvl == NoticeLevel::Info && msg == "请指定另存为目标路径。"));
-    assert!(recorded.iter().any(|(lvl, msg)| *lvl == NoticeLevel::Error && msg.contains("原图片文件不存在")));
+    assert!(
+        recorded
+            .iter()
+            .any(|(lvl, msg)| *lvl == NoticeLevel::Info && msg == "请指定另存为目标路径。")
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|(lvl, msg)| *lvl == NoticeLevel::Error && msg.contains("原图片文件不存在"))
+    );
 }

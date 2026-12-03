@@ -41,9 +41,18 @@ async fn shortcuts_platform_switcher_updates_display_and_search_matching(cx: &mu
     vcx.simulate_resize(size(px(1100.0), px(760.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    assert!(vcx.debug_bounds("settings-shortcuts-platform-windows").is_some());
-    assert!(vcx.debug_bounds("settings-shortcuts-platform-macos").is_some());
-    assert!(vcx.debug_bounds("settings-shortcuts-platform-linux").is_some());
+    assert!(
+        vcx.debug_bounds("settings-shortcuts-platform-windows")
+            .is_some()
+    );
+    assert!(
+        vcx.debug_bounds("settings-shortcuts-platform-macos")
+            .is_some()
+    );
+    assert!(
+        vcx.debug_bounds("settings-shortcuts-platform-linux")
+            .is_some()
+    );
 
     handle
         .update(cx, |view, _w, cx| {
@@ -54,7 +63,11 @@ async fn shortcuts_platform_switcher_updates_display_and_search_matching(cx: &mu
             view.set_search_query("⌥⌘1", cx);
             let mac_hits = view.matching_sections(cx);
             assert!(
-                mac_hits.get(&SettingsSection::Shortcuts).copied().unwrap_or(0) > 0,
+                mac_hits
+                    .get(&SettingsSection::Shortcuts)
+                    .copied()
+                    .unwrap_or(0)
+                    > 0,
                 "macOS platform must match ⌥⌘1 for ToggleWorkspace"
             );
 
@@ -75,7 +88,10 @@ async fn shortcuts_platform_switcher_updates_display_and_search_matching(cx: &mu
             view.set_shortcut_platform(ShortcutPlatform::Windows, cx);
             let win_hits = view.matching_sections(cx);
             assert_eq!(
-                win_hits.get(&SettingsSection::Shortcuts).copied().unwrap_or(0),
+                win_hits
+                    .get(&SettingsSection::Shortcuts)
+                    .copied()
+                    .unwrap_or(0),
                 0,
                 "Windows platform has no default Ctrl+Q binding"
             );

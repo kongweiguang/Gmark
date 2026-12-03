@@ -76,7 +76,9 @@ pub(super) fn render_axis_popover(
             wb.control_hover
         };
         div()
-            .id(SharedString::from(format!("table-axis-menu-{id}-{table_id}")))
+            .id(SharedString::from(format!(
+                "table-axis-menu-{id}-{table_id}"
+            )))
             .debug_selector(move || format!("table-axis-menu-{id}"))
             .w_full()
             .h(px(28.0))
@@ -110,7 +112,12 @@ pub(super) fn render_axis_popover(
                     .items_center()
                     .gap(px(7.0))
                     .child(svg().path(icon).size(px(13.0)).text_color(icon_color))
-                    .child(div().text_size(px(12.0)).text_color(text_color).child(label)),
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(text_color)
+                            .child(label),
+                    ),
             )
             .when(checked, |item| {
                 item.child(svg().path(CHECK_ICON).size(px(12.0)).text_color(wb.accent))
@@ -130,33 +137,228 @@ pub(super) fn render_axis_popover(
     let mut rows: Vec<AnyElement> = Vec::with_capacity(14);
     match kind {
         TableAxisKind::Row => {
-            rows.push(make_row("insert-above", PLUS_ICON, if zh { "在上方插入行" } else { "Insert Row Above" }, false, false, false, TableAxisAction::InsertBefore));
-            rows.push(make_row("insert-below", PLUS_ICON, if zh { "在下方插入行" } else { "Insert Row Below" }, false, false, false, TableAxisAction::InsertAfter));
+            rows.push(make_row(
+                "insert-above",
+                PLUS_ICON,
+                if zh {
+                    "在上方插入行"
+                } else {
+                    "Insert Row Above"
+                },
+                false,
+                false,
+                false,
+                TableAxisAction::InsertBefore,
+            ));
+            rows.push(make_row(
+                "insert-below",
+                PLUS_ICON,
+                if zh {
+                    "在下方插入行"
+                } else {
+                    "Insert Row Below"
+                },
+                false,
+                false,
+                false,
+                TableAxisAction::InsertAfter,
+            ));
             rows.push(divider());
-            rows.push(make_row("duplicate-row", COPY_ICON, if zh { "复制当前行" } else { "Duplicate Row" }, false, false, false, TableAxisAction::Duplicate));
-            rows.push(make_row("clear-row", CLEAR_ICON, if zh { "清空当前行" } else { "Clear Row" }, false, false, false, TableAxisAction::Clear));
-            rows.push(make_row("move-row-up", ARROW_UP_ICON, if zh { "上移行" } else { "Move Row Up" }, false, false, index == 0, TableAxisAction::MoveBackward));
-            rows.push(make_row("move-row-down", ARROW_DOWN_ICON, if zh { "下移行" } else { "Move Row Down" }, false, false, index + 1 >= total_count, TableAxisAction::MoveForward));
+            rows.push(make_row(
+                "duplicate-row",
+                COPY_ICON,
+                if zh {
+                    "复制当前行"
+                } else {
+                    "Duplicate Row"
+                },
+                false,
+                false,
+                false,
+                TableAxisAction::Duplicate,
+            ));
+            rows.push(make_row(
+                "clear-row",
+                CLEAR_ICON,
+                if zh { "清空当前行" } else { "Clear Row" },
+                false,
+                false,
+                false,
+                TableAxisAction::Clear,
+            ));
+            rows.push(make_row(
+                "move-row-up",
+                ARROW_UP_ICON,
+                if zh { "上移行" } else { "Move Row Up" },
+                false,
+                false,
+                index == 0,
+                TableAxisAction::MoveBackward,
+            ));
+            rows.push(make_row(
+                "move-row-down",
+                ARROW_DOWN_ICON,
+                if zh { "下移行" } else { "Move Row Down" },
+                false,
+                false,
+                index + 1 >= total_count,
+                TableAxisAction::MoveForward,
+            ));
             rows.push(divider());
-            rows.push(make_row("delete-row", TRASH_ICON, if zh { "删除当前行" } else { "Delete Row" }, false, true, total_count <= 1, TableAxisAction::DeleteAxis));
-            rows.push(make_row("delete-table", TRASH_ICON, if zh { "删除整张表格" } else { "Delete Table" }, false, true, false, TableAxisAction::DeleteTable));
+            rows.push(make_row(
+                "delete-row",
+                TRASH_ICON,
+                if zh { "删除当前行" } else { "Delete Row" },
+                false,
+                true,
+                total_count <= 1,
+                TableAxisAction::DeleteAxis,
+            ));
+            rows.push(make_row(
+                "delete-table",
+                TRASH_ICON,
+                if zh {
+                    "删除整张表格"
+                } else {
+                    "Delete Table"
+                },
+                false,
+                true,
+                false,
+                TableAxisAction::DeleteTable,
+            ));
         }
         TableAxisKind::Column => {
             let align = current_alignment.unwrap_or(TableColumnAlignment::Default);
-            rows.push(make_row("insert-left", PLUS_ICON, if zh { "在左侧插入列" } else { "Insert Column Left" }, false, false, false, TableAxisAction::InsertBefore));
-            rows.push(make_row("insert-right", PLUS_ICON, if zh { "在右侧插入列" } else { "Insert Column Right" }, false, false, false, TableAxisAction::InsertAfter));
+            rows.push(make_row(
+                "insert-left",
+                PLUS_ICON,
+                if zh {
+                    "在左侧插入列"
+                } else {
+                    "Insert Column Left"
+                },
+                false,
+                false,
+                false,
+                TableAxisAction::InsertBefore,
+            ));
+            rows.push(make_row(
+                "insert-right",
+                PLUS_ICON,
+                if zh {
+                    "在右侧插入列"
+                } else {
+                    "Insert Column Right"
+                },
+                false,
+                false,
+                false,
+                TableAxisAction::InsertAfter,
+            ));
             rows.push(divider());
-            rows.push(make_row("align-left", ALIGN_LEFT_ICON, if zh { "左对齐" } else { "Align Left" }, matches!(align, TableColumnAlignment::Left | TableColumnAlignment::Default), false, false, TableAxisAction::Align(TableColumnAlignment::Left)));
-            rows.push(make_row("align-center", ALIGN_CENTER_ICON, if zh { "居中对齐" } else { "Align Center" }, align == TableColumnAlignment::Center, false, false, TableAxisAction::Align(TableColumnAlignment::Center)));
-            rows.push(make_row("align-right", ALIGN_RIGHT_ICON, if zh { "右对齐" } else { "Align Right" }, align == TableColumnAlignment::Right, false, false, TableAxisAction::Align(TableColumnAlignment::Right)));
+            rows.push(make_row(
+                "align-left",
+                ALIGN_LEFT_ICON,
+                if zh { "左对齐" } else { "Align Left" },
+                matches!(
+                    align,
+                    TableColumnAlignment::Left | TableColumnAlignment::Default
+                ),
+                false,
+                false,
+                TableAxisAction::Align(TableColumnAlignment::Left),
+            ));
+            rows.push(make_row(
+                "align-center",
+                ALIGN_CENTER_ICON,
+                if zh { "居中对齐" } else { "Align Center" },
+                align == TableColumnAlignment::Center,
+                false,
+                false,
+                TableAxisAction::Align(TableColumnAlignment::Center),
+            ));
+            rows.push(make_row(
+                "align-right",
+                ALIGN_RIGHT_ICON,
+                if zh { "右对齐" } else { "Align Right" },
+                align == TableColumnAlignment::Right,
+                false,
+                false,
+                TableAxisAction::Align(TableColumnAlignment::Right),
+            ));
             rows.push(divider());
-            rows.push(make_row("duplicate-col", COPY_ICON, if zh { "复制当前列" } else { "Duplicate Column" }, false, false, false, TableAxisAction::Duplicate));
-            rows.push(make_row("clear-col", CLEAR_ICON, if zh { "清空当前列" } else { "Clear Column" }, false, false, false, TableAxisAction::Clear));
-            rows.push(make_row("move-col-left", ARROW_LEFT_ICON, if zh { "左移列" } else { "Move Column Left" }, false, false, index == 0, TableAxisAction::MoveBackward));
-            rows.push(make_row("move-col-right", ARROW_RIGHT_ICON, if zh { "右移列" } else { "Move Column Right" }, false, false, index + 1 >= total_count, TableAxisAction::MoveForward));
+            rows.push(make_row(
+                "duplicate-col",
+                COPY_ICON,
+                if zh {
+                    "复制当前列"
+                } else {
+                    "Duplicate Column"
+                },
+                false,
+                false,
+                false,
+                TableAxisAction::Duplicate,
+            ));
+            rows.push(make_row(
+                "clear-col",
+                CLEAR_ICON,
+                if zh {
+                    "清空当前列"
+                } else {
+                    "Clear Column"
+                },
+                false,
+                false,
+                false,
+                TableAxisAction::Clear,
+            ));
+            rows.push(make_row(
+                "move-col-left",
+                ARROW_LEFT_ICON,
+                if zh { "左移列" } else { "Move Column Left" },
+                false,
+                false,
+                index == 0,
+                TableAxisAction::MoveBackward,
+            ));
+            rows.push(make_row(
+                "move-col-right",
+                ARROW_RIGHT_ICON,
+                if zh { "右移列" } else { "Move Column Right" },
+                false,
+                false,
+                index + 1 >= total_count,
+                TableAxisAction::MoveForward,
+            ));
             rows.push(divider());
-            rows.push(make_row("delete-col", TRASH_ICON, if zh { "删除当前列" } else { "Delete Column" }, false, true, total_count <= 1, TableAxisAction::DeleteAxis));
-            rows.push(make_row("delete-table", TRASH_ICON, if zh { "删除整张表格" } else { "Delete Table" }, false, true, false, TableAxisAction::DeleteTable));
+            rows.push(make_row(
+                "delete-col",
+                TRASH_ICON,
+                if zh {
+                    "删除当前列"
+                } else {
+                    "Delete Column"
+                },
+                false,
+                true,
+                total_count <= 1,
+                TableAxisAction::DeleteAxis,
+            ));
+            rows.push(make_row(
+                "delete-table",
+                TRASH_ICON,
+                if zh {
+                    "删除整张表格"
+                } else {
+                    "Delete Table"
+                },
+                false,
+                true,
+                false,
+                TableAxisAction::DeleteTable,
+            ));
         }
     }
 

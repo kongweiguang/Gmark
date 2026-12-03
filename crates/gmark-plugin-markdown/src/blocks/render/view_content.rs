@@ -340,10 +340,14 @@ impl Block {
                 self.last_bounds = None;
                 let wb = &c.workbench;
                 let block_id_uuid = self.record.id;
-                let collapsed = quote_edges::FrontmatterCollapseStore::is_collapsed(block_id_uuid, cx);
+                let collapsed =
+                    quote_edges::FrontmatterCollapseStore::is_collapsed(block_id_uuid, cx);
                 let (body_offset, body) =
                     super::rich_selection::frontmatter_body_byte_span(self.display_text())
-                        .unwrap_or((0, yaml_frontmatter_body(self.display_text()).unwrap_or_default()));
+                        .unwrap_or((
+                            0,
+                            yaml_frontmatter_body(self.display_text()).unwrap_or_default(),
+                        ));
                 let prop_count = body
                     .lines()
                     .filter(|line| {

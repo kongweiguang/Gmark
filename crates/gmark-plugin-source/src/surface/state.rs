@@ -8,13 +8,13 @@ use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gmark_document_core::{DocumentBackendKind, DocumentCapabilities, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_paged_document::SearchMatch;
+use gmark_plugin_sdk::{DetachGuard, DocumentCommand, StatusBarContribution};
 use gmark_source_tools::SourceLanguage;
 use gmark_ui::accessibility::{
     AccessibilityFold, AccessibilityFoldTarget, AccessibilityMode, PaneAccessibilityAction,
     PaneAccessibilitySnapshot,
 };
 use gmark_ui::text::SourceLine;
-use gmark_plugin_sdk::{DetachGuard, DocumentCommand, StatusBarContribution};
 use gpui::{App, Context, Entity, SharedString, Window, point, px};
 
 use crate::folding::FoldProjectionIndex;

@@ -108,7 +108,11 @@ impl SourceSurfaceView {
         let row_len = self.row_text_string(clamped_line).len();
         if event.modifiers.shift {
             let anchor = self.current_selection_anchor_point();
-            let focus_col = if clamped_line >= anchor.line { row_len } else { 0 };
+            let focus_col = if clamped_line >= anchor.line {
+                row_len
+            } else {
+                0
+            };
             self.start_shift_pointer_drag(
                 anchor,
                 SourceTextPoint::new(clamped_line, focus_col),

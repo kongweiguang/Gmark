@@ -448,10 +448,7 @@ fn zh_cn_chrome_localizes_menus_status_bar_and_uses_noun_title_for_outline(
         };
 
         let summary = gmark_workbench::chrome::summarize_status_bar_localized(&snapshot, &strings);
-        assert_eq!(
-            summary.mode_label.as_ref().map(AsRef::as_ref),
-            Some("预览")
-        );
+        assert_eq!(summary.mode_label.as_ref().map(AsRef::as_ref), Some("预览"));
         assert_eq!(
             summary.cursor_text.as_ref().map(AsRef::as_ref),
             Some("行 3, 列 7")

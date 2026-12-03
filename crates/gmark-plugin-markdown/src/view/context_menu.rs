@@ -144,7 +144,8 @@ impl MarkdownView {
     ) {
         let has_selection = self.selected_text_snapshot(cx).is_some();
         let chinese = crate::i18n::is_chinese(cx);
-        let items = build_editor_context_menu_items(self.is_editing_blocked(), has_selection, chinese);
+        let items =
+            build_editor_context_menu_items(self.is_editing_blocked(), has_selection, chinese);
         self.request_context_menu_overlay(None, anchor_x, anchor_y, items, window, cx);
     }
 
@@ -223,7 +224,11 @@ impl MarkdownView {
             let hi = clamp_char_boundary(&text, range.end as usize);
             if hi > lo {
                 cx.write_to_clipboard(ClipboardItem::new_string(text[lo..hi].to_owned()));
-                if self.document.replace_range((lo as u64)..(hi as u64), "").is_ok() {
+                if self
+                    .document
+                    .replace_range((lo as u64)..(hi as u64), "")
+                    .is_ok()
+                {
                     self.last_observed_revision = self.document.revision();
                     self.sync_source_surface_from_shared(cx);
                     self.rebuild_projection_from_document(cx);
@@ -244,7 +249,10 @@ impl MarkdownView {
         CommandDispatchResult::Handled
     }
 
-    pub(super) fn execute_context_copy_markdown(&self, cx: &mut Context<Self>) -> CommandDispatchResult {
+    pub(super) fn execute_context_copy_markdown(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> CommandDispatchResult {
         let markdown = self.context_copy_markdown_payload(cx);
         if markdown.is_empty() {
             return CommandDispatchResult::Ignored;

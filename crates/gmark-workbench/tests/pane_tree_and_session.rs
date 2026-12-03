@@ -336,9 +336,9 @@ fn plugin_factory_registry_validates_duplicates_and_missing_factories() {
     let empty_factory = MockPluginFactory::with_explicit_formats(md_desc, Vec::new());
     assert_eq!(
         registry.register(Arc::new(empty_factory)),
-        Err(PluginFactoryRegistryError::EmptyFormatIds(std::borrow::Cow::Borrowed(
-            "gmark.markdown"
-        )))
+        Err(PluginFactoryRegistryError::EmptyFormatIds(
+            std::borrow::Cow::Borrowed("gmark.markdown")
+        ))
     );
 
     // 注册剩余全部内置插件后，完整性校验通过。

@@ -140,7 +140,9 @@ fn wrap_paged_port_error(
     match error {
         gmark_paged_document::PagedDocumentError::Io { .. }
         | gmark_paged_document::PagedDocumentError::Persist { .. } => anyhow::Error::new(error),
-        other => anyhow::Error::new(other).context(format!("failed to {action} '{}'", path.display())),
+        other => {
+            anyhow::Error::new(other).context(format!("failed to {action} '{}'", path.display()))
+        }
     }
 }
 
@@ -174,8 +176,8 @@ pub struct StdPagedSourcePort;
 impl PagedSourcePort for StdPagedSourcePort {
     /// 打开本地 `FileSource` 并构造 `PreparedUtf8Source`。
     fn prepare_paged_source(&self, path: &Path, probe: &OpenProbe) -> Result<PreparedUtf8Source> {
-        let source = FileSource::open(path)
-            .map_err(|error| wrap_paged_port_error("open", path, error))?;
+        let source =
+            FileSource::open(path).map_err(|error| wrap_paged_port_error("open", path, error))?;
         prepare_utf8_source(source, probe.encoding.clone())
             .with_context(|| format!("failed to prepare paged source for '{}'", path.display()))
     }

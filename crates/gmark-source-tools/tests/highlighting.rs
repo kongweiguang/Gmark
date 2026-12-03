@@ -74,8 +74,7 @@ fn official_grammar_bundle_produces_semantic_rust_spans() {
 #[cfg(feature = "code-highlight-official")]
 #[test]
 fn extended_tree_sitter_captures_map_to_semantic_token_classes() {
-    let rust_src =
-        "struct Item { count: f64 }\nfn run(flag: bool, item: Item) { if flag { let _ = ('x', item.count, true); } }\n";
+    let rust_src = "struct Item { count: f64 }\nfn run(flag: bool, item: Item) { if flag { let _ = ('x', item.count, true); } }\n";
     let rust_hl = highlight_source(SourceLanguage::Rust, rust_src);
     assert_eq!(rust_hl.engine, HighlightEngine::TreeSitter);
     let has_rust = |class, text: &str| {

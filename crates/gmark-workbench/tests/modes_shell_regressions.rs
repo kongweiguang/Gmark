@@ -203,11 +203,15 @@ fn format_menus_and_status_summary_enforce_canonical_four_mode_names_and_svg_tre
             ..ChromeSnapshot::default()
         };
         assert_eq!(
-            summarize_status_bar_localized(&snap, &zh).mode_label.as_deref(),
+            summarize_status_bar_localized(&snap, &zh)
+                .mode_label
+                .as_deref(),
             Some(expected_zh)
         );
         assert_eq!(
-            summarize_status_bar_localized(&snap, &en).mode_label.as_deref(),
+            summarize_status_bar_localized(&snap, &en)
+                .mode_label
+                .as_deref(),
             Some(expected_en)
         );
     }

@@ -329,7 +329,8 @@ pub(super) fn render_grouped_document_rows(
                     .iter()
                     .any(|visible| visible.entity.entity_id() == active_id)
             });
-            let group_opacity = super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
+            let group_opacity =
+                super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
             let target_row_index = rows.len();
             for visible in &visible_blocks[group_start..index] {
                 row_index_by_entity.insert(visible.entity.entity_id(), target_row_index);
@@ -391,7 +392,8 @@ pub(super) fn render_grouped_document_rows(
                     .iter()
                     .any(|visible| visible.entity.entity_id() == active_id)
             });
-            let group_opacity = super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
+            let group_opacity =
+                super::focus_modes::focus_row_opacity(focus_mode, group_active, false);
             let target_row_index = rows.len();
             for visible in &visible_blocks[group_start..index] {
                 row_index_by_entity.insert(visible.entity.entity_id(), target_row_index);

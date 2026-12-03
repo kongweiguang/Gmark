@@ -130,8 +130,11 @@ impl Block {
         let cache = tree.render_cache();
         let text = cache.visible_text();
         let track_segments = std::ptr::eq(tree, &self.record.title);
-        let find_matches: &[(std::ops::Range<usize>, bool)] =
-            if track_segments { &self.find_match_ranges } else { &[] };
+        let find_matches: &[(std::ops::Range<usize>, bool)] = if track_segments {
+            &self.find_match_ranges
+        } else {
+            &[]
+        };
         let selection = track_segments
             .then(|| self.active_clean_selection_range())
             .flatten();
@@ -223,13 +226,16 @@ impl Block {
         let mut chunk_offset = base_offset;
         for word in inline_word_chunks(text, span.style.code, has_background) {
             let mut piece_offset = chunk_offset;
-            for piece in split_inline_text_for_find_matches(word, chunk_offset, run_ctx.find_matches)
+            for piece in
+                split_inline_text_for_find_matches(word, chunk_offset, run_ctx.find_matches)
             {
-                for (sub_range, sub_text, selected) in super::rich_selection::split_inline_piece_for_selection(
-                    piece.text,
-                    piece_offset,
-                    run_ctx.selection.as_ref(),
-                ) {
+                for (sub_range, sub_text, selected) in
+                    super::rich_selection::split_inline_piece_for_selection(
+                        piece.text,
+                        piece_offset,
+                        run_ctx.selection.as_ref(),
+                    )
+                {
                     let probe = run_ctx.track_segments.then_some(sub_range);
                     segments.push(self.render_inline_text_segment(
                         sub_text,
@@ -382,15 +388,18 @@ impl Block {
             }
         }
         if selected {
-            element = element.rounded(px(2.0)).bg(theme.colors.workbench.selection);
+            element = element
+                .rounded(px(2.0))
+                .bg(theme.colors.workbench.selection);
         }
         if let Some(range) = probe_range {
-            element = element.relative().child(
-                super::selectable_elements::segment_bounds_probe_canvas(
-                    range,
-                    std::sync::Arc::clone(&self.mixed_inline_segment_bounds),
-                ),
-            );
+            element =
+                element
+                    .relative()
+                    .child(super::selectable_elements::segment_bounds_probe_canvas(
+                        range,
+                        std::sync::Arc::clone(&self.mixed_inline_segment_bounds),
+                    ));
         }
 
         // This run renders as plain (non-interactive) text, so a link inside a

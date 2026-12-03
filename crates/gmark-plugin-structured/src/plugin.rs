@@ -338,7 +338,11 @@ impl StructuredPluginFactory {
     #[must_use]
     pub fn new(options: StructuredOpenOptions) -> Self {
         let descriptor = builtin_structured_descriptor();
-        let format_ids = descriptor.formats.iter().map(|fmt| fmt.id.clone()).collect();
+        let format_ids = descriptor
+            .formats
+            .iter()
+            .map(|fmt| fmt.id.clone())
+            .collect();
         Self {
             descriptor,
             format_ids,

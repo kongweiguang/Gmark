@@ -125,8 +125,8 @@ impl Block {
             cx,
         );
         let ms_typo = &theme.markdown_style.typography;
-        let fold_top = ((style.font_size * ms_typo.heading_line_height - FOLD_BUTTON_SIZE) / 2.0)
-            .max(0.0);
+        let fold_top =
+            ((style.font_size * ms_typo.heading_line_height - FOLD_BUTTON_SIZE) / 2.0).max(0.0);
         let fold_slot = fold_button.map(|button| {
             div()
                 .debug_selector(|| "heading-fold-slot".to_owned())

@@ -32,19 +32,43 @@ use gpui::{
 };
 use tempfile::TempDir;
 
-fn send_down(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize, modifiers: Modifiers) {
-    cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count, first_mouse: false });
+fn send_down(
+    cx: &mut VisualTestContext,
+    position: Point<Pixels>,
+    click_count: usize,
+    modifiers: Modifiers,
+) {
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers,
+        click_count,
+        first_mouse: false,
+    });
 }
 
 fn send_drag(cx: &mut VisualTestContext, position: Point<Pixels>, pressed: bool) {
-    cx.simulate_event(MouseMoveEvent { position, pressed_button: pressed.then_some(MouseButton::Left), modifiers: Modifiers::none() });
+    cx.simulate_event(MouseMoveEvent {
+        position,
+        pressed_button: pressed.then_some(MouseButton::Left),
+        modifiers: Modifiers::none(),
+    });
 }
 
 fn send_up(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
-    cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::none(), click_count });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count,
+    });
 }
 
-fn line_bounds(view: &gpui::Entity<SourceSurfaceView>, cx: &mut VisualTestContext, line: usize) -> Bounds<Pixels> {
+fn line_bounds(
+    view: &gpui::Entity<SourceSurfaceView>,
+    cx: &mut VisualTestContext,
+    line: usize,
+) -> Bounds<Pixels> {
     view.read_with(cx, |v, cx| {
         v.mounted_line(line)
             .expect("line mounted")
@@ -56,7 +80,10 @@ fn line_bounds(view: &gpui::Entity<SourceSurfaceView>, cx: &mut VisualTestContex
 
 fn full_doc_text(view: &gpui::Entity<SourceSurfaceView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |v, _| {
-        let bytes = v.document().read_range(0..v.document().len()).expect("read doc");
+        let bytes = v
+            .document()
+            .read_range(0..v.document().len())
+            .expect("read doc");
         String::from_utf8_lossy(&bytes).into_owned()
     })
 }
@@ -67,8 +94,13 @@ fn open_untitled<'a>(
 ) -> (gpui::Entity<SourceSurfaceView>, &'a mut VisualTestContext) {
     let owned = text.to_owned();
     let (view, vcx) = cx.add_window_view(move |_window, cx| {
-        SourceSurfaceView::new_untitled(FormatId::PLAIN_TEXT, &owned, SourceSurfaceConfig::default(), cx)
-            .expect("create view")
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            &owned,
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .expect("create view")
     });
     vcx.run_until_parked();
     (view, vcx)
@@ -122,12 +154,17 @@ fn pure_cross_line_drag_autoscroll_and_edit_diff_math() {
     assert!(compute_edge_autoscroll_delta(10.0, 0.0, 400.0).is_some_and(|d| d > 0.0 && d <= 28.0));
     assert_eq!(compute_edge_autoscroll_delta(200.0, 0.0, 400.0), None);
     assert!(
-        compute_edge_autoscroll_delta(395.0, 0.0, 400.0)
-            .is_some_and(|d| (-28.0..0.0).contains(&d))
+        compute_edge_autoscroll_delta(395.0, 0.0, 400.0).is_some_and(|d| (-28.0..0.0).contains(&d))
     );
-    assert_eq!(compute_edge_autoscroll_delta(9999.0, 0.0, 400.0), Some(-28.0));
+    assert_eq!(
+        compute_edge_autoscroll_delta(9999.0, 0.0, 400.0),
+        Some(-28.0)
+    );
     // Cross-line edit diff extracts exact typed text even when matching adjacent chars.
-    assert_eq!(extract_cross_line_edit_replacement("foo bar", 0..3, "X bar"), "X");
+    assert_eq!(
+        extract_cross_line_edit_replacement("foo bar", 0..3, "X bar"),
+        "X"
+    );
     assert_eq!(extract_cross_line_edit_replacement("aaa", 1..3, "aa"), "a");
 }
 
@@ -150,7 +187,10 @@ async fn rc1_clicks_double_triple_gutter_trailing_and_shift_click(cx: &mut TestA
     cx.run_until_parked();
     view.read_with(cx, |v, cx| {
         let (_, col) = v.cursor_line_and_column();
-        assert!(col > 1, "single click must not reset column to 1, got {col}");
+        assert!(
+            col > 1,
+            "single click must not reset column to 1, got {col}"
+        );
         assert!(v.mounted_line(0).unwrap().read(cx).cursor_offset() > 0);
     });
 
@@ -159,7 +199,10 @@ async fn rc1_clicks_double_triple_gutter_trailing_and_shift_click(cx: &mut TestA
     send_up(cx, click_word, 2);
     cx.run_until_parked();
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.selected_text_snapshot(cx).as_deref(), Some("snake_case_var"));
+        assert_eq!(
+            v.selected_text_snapshot(cx).as_deref(),
+            Some("snake_case_var")
+        );
         assert!(!v.is_pointer_drag_active());
     });
 
@@ -212,7 +255,9 @@ async fn rc1_clicks_double_triple_gutter_trailing_and_shift_click(cx: &mut TestA
     cx.run_until_parked();
     view.read_with(cx, |v, cx| {
         assert!(v.has_cross_line_selection());
-        let snap = v.selected_text_snapshot(cx).expect("shift cross-line selection");
+        let snap = v
+            .selected_text_snapshot(cx)
+            .expect("shift cross-line selection");
         assert!(snap.contains("second_line_word tail"), "got: {snap:?}");
     });
 }
@@ -220,10 +265,7 @@ async fn rc1_clicks_double_triple_gutter_trailing_and_shift_click(cx: &mut TestA
 #[gpui::test]
 async fn cross_line_pointer_drags_three_granularities_and_clear_paths(cx: &mut TestAppContext) {
     common::init_test_app(cx);
-    let (view, cx) = open_untitled(
-        cx,
-        "alpha beta\ngamma_one delta\nepsilon zeta\nomega final",
-    );
+    let (view, cx) = open_untitled(cx, "alpha beta\ngamma_one delta\nepsilon zeta\nomega final");
 
     let b0 = line_bounds(&view, cx, 0);
     let b1 = line_bounds(&view, cx, 1);
@@ -298,8 +340,14 @@ async fn cross_line_pointer_drags_three_granularities_and_clear_paths(cx: &mut T
     cx.run_until_parked();
     view.read_with(cx, |v, cx| {
         assert!(!v.has_cross_line_selection());
-        assert_eq!(v.mounted_line(0).unwrap().read(cx).projected_selection(), None);
-        assert_eq!(v.mounted_line(1).unwrap().read(cx).projected_selection(), None);
+        assert_eq!(
+            v.mounted_line(0).unwrap().read(cx).projected_selection(),
+            None
+        );
+        assert_eq!(
+            v.mounted_line(1).unwrap().read(cx).projected_selection(),
+            None
+        );
     });
 
     view.update(cx, |v, cx| v.select_all_document(cx));
@@ -308,7 +356,10 @@ async fn cross_line_pointer_drags_three_granularities_and_clear_paths(cx: &mut T
     view.read_with(cx, |v, cx| {
         assert!(!v.has_cross_line_selection());
         assert_eq!(v.selected_text_snapshot(cx), None);
-        assert_eq!(v.mounted_line(0).unwrap().read(cx).projected_selection(), None);
+        assert_eq!(
+            v.mounted_line(0).unwrap().read(cx).projected_selection(),
+            None
+        );
     });
 }
 
@@ -330,8 +381,20 @@ async fn cross_line_editing_undo_select_all_and_grapheme_count(cx: &mut TestAppC
     view.read_with(cx, |v, cx| {
         assert_eq!(v.selected_text_chars(), 17);
         assert_eq!(v.status_bar_contribution().selection_chars, Some(17));
-        assert!(v.mounted_line(0).unwrap().read(cx).projected_selection().is_some());
-        assert!(v.mounted_line(1).unwrap().read(cx).projected_selection().is_some());
+        assert!(
+            v.mounted_line(0)
+                .unwrap()
+                .read(cx)
+                .projected_selection()
+                .is_some()
+        );
+        assert!(
+            v.mounted_line(1)
+                .unwrap()
+                .read(cx)
+                .projected_selection()
+                .is_some()
+        );
     });
     assert_eq!(
         cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
@@ -395,7 +458,12 @@ async fn read_only_and_paged_large_file_cross_line_selection_and_copy(cx: &mut T
 
     let b0 = line_bounds(&ro_view, cx, 0);
     let b1 = line_bounds(&ro_view, cx, 1);
-    send_down(cx, point(b0.left() + px(15.0), b0.center().y), 2, Modifiers::none());
+    send_down(
+        cx,
+        point(b0.left() + px(15.0), b0.center().y),
+        2,
+        Modifiers::none(),
+    );
     cx.run_until_parked();
     send_drag(cx, point(b1.left() + px(25.0), b1.center().y), true);
     send_up(cx, point(b1.left() + px(25.0), b1.center().y), 2);
@@ -404,7 +472,10 @@ async fn read_only_and_paged_large_file_cross_line_selection_and_copy(cx: &mut T
     let copied_expected = "first_word second\nthird_word";
     ro_view.read_with(cx, |v, cx| {
         assert!(v.is_read_only());
-        assert_eq!(v.selected_text_snapshot(cx).as_deref(), Some(copied_expected));
+        assert_eq!(
+            v.selected_text_snapshot(cx).as_deref(),
+            Some(copied_expected)
+        );
         assert_eq!(v.selected_text_chars(), copied_expected.len());
     });
     cx.update(|window, cx| {
@@ -445,8 +516,15 @@ async fn read_only_and_paged_large_file_cross_line_selection_and_copy(cx: &mut T
     file.flush().expect("flush");
     drop(file);
     let (paged_view, paged_cx) = cx.add_window_view(|_window, cx| {
-        SourceSurfaceView::open_file(path.clone(), FormatId::PLAIN_TEXT, Default::default(), None, SourceSurfaceConfig::default(), cx)
-            .expect("open paged file")
+        SourceSurfaceView::open_file(
+            path.clone(),
+            FormatId::PLAIN_TEXT,
+            Default::default(),
+            None,
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .expect("open paged file")
     });
     paged_cx.run_until_parked();
 

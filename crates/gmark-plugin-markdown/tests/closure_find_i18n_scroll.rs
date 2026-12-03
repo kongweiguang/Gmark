@@ -64,7 +64,10 @@ fn mixed_inline_find_highlight_splits_normal_and_active_matches_with_utf8() {
     let second_start = text.rfind("Gmark").expect("second Gmark");
     let second_end = second_start + "Gmark".len();
 
-    let matches = vec![(first_start..first_end, true), (second_start..second_end, false)];
+    let matches = vec![
+        (first_start..first_end, true),
+        (second_start..second_end, false),
+    ];
     let pieces = split_inline_text_for_find_matches(text, 0, &matches);
     assert_eq!(pieces.len(), 4);
     assert_eq!(pieces[0].text, "Gmark");
@@ -166,11 +169,8 @@ fn mixed_inline_paragraph_find_active_match_highlights_in_live_view(cx: &mut Tes
             "mixed inline visual block must hold active find match: {:?}",
             blk.find_match_ranges
         );
-        let pieces = split_inline_text_for_find_matches(
-            blk.display_text(),
-            0,
-            &blk.find_match_ranges,
-        );
+        let pieces =
+            split_inline_text_for_find_matches(blk.display_text(), 0, &blk.find_match_ranges);
         assert!(
             pieces
                 .iter()
@@ -220,7 +220,12 @@ fn source_horizontal_scroll_clamps_on_shared_source_surface(cx: &mut TestAppCont
     vcx.read(|cx| {
         assert_eq!(md_view.read(cx).source_horizontal_scroll_px(cx), 0.0);
         assert!(
-            md_view.read(cx).source_surface().read(cx).max_content_width_px() > 500.0,
+            md_view
+                .read(cx)
+                .source_surface()
+                .read(cx)
+                .max_content_width_px()
+                > 500.0,
             "shared SourceSurfaceView must measure long line width"
         );
     });
@@ -397,7 +402,13 @@ fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut Te
         let _ = window.draw(cx);
     });
     vcx.run_until_parked();
-    let source_max_w = vcx.read(|cx| md_view.read(cx).source_surface().read(cx).max_content_width_px());
+    let source_max_w = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .source_surface()
+            .read(cx)
+            .max_content_width_px()
+    });
 
     vcx.update(|window, cx| {
         md_view.update(cx, |view, cx| {

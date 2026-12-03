@@ -40,7 +40,10 @@ async fn resident_large_multibyte_utf8_copy_snapshot_and_cut_across_256k_chunks(
         v.select_all_document(cx);
         v.copy_selection(cx);
         assert_eq!(v.error_message(), None);
-        assert_eq!(v.selected_text_snapshot(cx).as_deref(), Some(expected.as_str()));
+        assert_eq!(
+            v.selected_text_snapshot(cx).as_deref(),
+            Some(expected.as_str())
+        );
     });
     let copied = vcx
         .read_from_clipboard()
@@ -72,7 +75,8 @@ async fn oversized_selection_cut_preserves_document_and_retains_error_message(
     {
         let mut file = std::fs::File::create(&path).expect("create 65 MiB file");
         for _ in 0..1_040 {
-            file.write_all(block.as_bytes()).expect("write 64 KiB block");
+            file.write_all(block.as_bytes())
+                .expect("write 64 KiB block");
         }
         file.flush().expect("flush");
     }
@@ -104,7 +108,10 @@ async fn oversized_selection_cut_preserves_document_and_retains_error_message(
             expected_len,
             "failed oversized cut must never delete document content"
         );
-        assert!(!v.is_dirty(), "failed oversized cut must not mark document dirty");
+        assert!(
+            !v.is_dirty(),
+            "failed oversized cut must not mark document dirty"
+        );
         assert!(
             v.error_message().is_some(),
             "failed oversized cut must preserve clipboard-limit error banner"
@@ -169,7 +176,9 @@ async fn scrolled_markdown_source_converges_without_highlight_ping_pong_loop(
     common::init_test_app(cx);
     let mut markdown = String::new();
     for i in 0..150 {
-        markdown.push_str(&format!("## Heading {i}\nParagraph with **bold** and `code_{i}`.\n"));
+        markdown.push_str(&format!(
+            "## Heading {i}\nParagraph with **bold** and `code_{i}`.\n"
+        ));
     }
 
     let (view, vcx) = cx.add_window_view(move |_window, cx| {

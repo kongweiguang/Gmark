@@ -16,9 +16,7 @@ use gmark_plugin_sdk::{
     clamp_split_ratio,
 };
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
-use gpui::{
-    AppContext as _, Bounds, EmptyView, TestAppContext, point, px, size,
-};
+use gpui::{AppContext as _, Bounds, EmptyView, TestAppContext, point, px, size};
 
 #[test]
 fn open_ids_support_zero_alloc_borrowed_and_dynamic_owned_values() {
@@ -41,8 +39,7 @@ fn open_ids_support_zero_alloc_borrowed_and_dynamic_owned_values() {
         serde_json::to_string(&custom_format).expect("serialize FormatId"),
         "\"toml\""
     );
-    let roundtrip: FormatId =
-        serde_json::from_str("\"settings\"").expect("deserialize FormatId");
+    let roundtrip: FormatId = serde_json::from_str("\"settings\"").expect("deserialize FormatId");
     assert_eq!(roundtrip, FormatId::SETTINGS);
 }
 
@@ -68,12 +65,18 @@ fn document_mode_set_and_options_cover_four_mode_and_svg_presets() {
     assert_eq!(opt.id.as_ref(), "mode-preview");
     assert_eq!(opt.icon_path.as_ref(), "icon/ui/preview.svg");
 
-    assert_eq!(DocumentMode::from_str_compat("rendered"), Some(DocumentMode::Live));
+    assert_eq!(
+        DocumentMode::from_str_compat("rendered"),
+        Some(DocumentMode::Live)
+    );
     assert_eq!(
         DocumentMode::from_str_compat("svg-preview"),
         Some(DocumentMode::Preview)
     );
-    assert_eq!(DocumentMode::from_str_compat("split"), Some(DocumentMode::Split));
+    assert_eq!(
+        DocumentMode::from_str_compat("split"),
+        Some(DocumentMode::Split)
+    );
     assert_eq!(
         DocumentMode::from_str_compat("paged-source"),
         Some(DocumentMode::Source)
@@ -156,7 +159,12 @@ fn declarative_contribution_registry_validates_filters_and_orders() {
         })
     );
 
-    assert_eq!(registry.commands_for_format(Some(&FormatId::MARKDOWN)).len(), 2);
+    assert_eq!(
+        registry
+            .commands_for_format(Some(&FormatId::MARKDOWN))
+            .len(),
+        2
+    );
     assert_eq!(registry.commands_for_format(Some(&FormatId::JSON)).len(), 1);
     assert_eq!(registry.commands_for_format(None).len(), 1);
 

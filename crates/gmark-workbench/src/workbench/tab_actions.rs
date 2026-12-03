@@ -57,22 +57,42 @@ impl Workbench {
         };
 
         let items = vec![
-            item("tab-ctx-close", strings.menu_close_tab.clone(), "close", false),
+            item(
+                "tab-ctx-close",
+                strings.menu_close_tab.clone(),
+                "close",
+                false,
+            ),
             item(
                 "tab-ctx-close-others",
-                if zh { "关闭其他标签" } else { "Close Other Tabs" }.to_owned(),
+                if zh {
+                    "关闭其他标签"
+                } else {
+                    "Close Other Tabs"
+                }
+                .to_owned(),
                 "close_others",
                 !has_others,
             ),
             item(
                 "tab-ctx-close-right",
-                if zh { "关闭右侧标签" } else { "Close Tabs to the Right" }.to_owned(),
+                if zh {
+                    "关闭右侧标签"
+                } else {
+                    "Close Tabs to the Right"
+                }
+                .to_owned(),
                 "close_right",
                 !has_right,
             ),
             item(
                 "tab-ctx-copy-path",
-                if zh { "复制文件路径" } else { "Copy File Path" }.to_owned(),
+                if zh {
+                    "复制文件路径"
+                } else {
+                    "Copy File Path"
+                }
+                .to_owned(),
                 "copy_path",
                 !has_path,
             ),
@@ -149,7 +169,10 @@ impl Workbench {
                     .pane_tree
                     .pane(pane_id)
                     .and_then(|leaf| {
-                        let idx = leaf.tabs().iter().position(|entry| entry.tab_id == tab_id)?;
+                        let idx = leaf
+                            .tabs()
+                            .iter()
+                            .position(|entry| entry.tab_id == tab_id)?;
                         Some(
                             leaf.tabs()[idx + 1..]
                                 .iter()
@@ -225,7 +248,11 @@ impl Workbench {
                 }
             }
             Err(error) => {
-                self.push_notice(NoticeLevel::Warning, SharedString::from(error.to_string()), cx);
+                self.push_notice(
+                    NoticeLevel::Warning,
+                    SharedString::from(error.to_string()),
+                    cx,
+                );
             }
         }
     }

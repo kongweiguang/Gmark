@@ -372,7 +372,9 @@ impl Block {
             let selected = available && index == state.selected;
             let trigger_range = state.trigger_range.clone();
             let hint = slash_command_hint(command, ui);
-            let syntax_hint = markdown_syntax_hint(command).map(SharedString::from).or_else(|| descriptor.shortcut.map(super::format_slash_shortcut_hint));
+            let syntax_hint = markdown_syntax_hint(command)
+                .map(SharedString::from)
+                .or_else(|| descriptor.shortcut.map(super::format_slash_shortcut_hint));
             let row = div()
                 .id(SharedString::from(format!("slash-command-{command:?}")))
                 .min_h(px(d.menu_item_height.max(38.0)))
@@ -430,16 +432,13 @@ impl Block {
                         } else {
                             palette.icon
                         })
-                        .child(
-                            svg()
-                                .path(descriptor.icon_path)
-                                .size(px(15.0))
-                                .text_color(if selected {
-                                    palette.accent
-                                } else {
-                                    palette.icon
-                                }),
-                        ),
+                        .child(svg().path(descriptor.icon_path).size(px(15.0)).text_color(
+                            if selected {
+                                palette.accent
+                            } else {
+                                palette.icon
+                            },
+                        )),
                 )
                 .child(
                     div()

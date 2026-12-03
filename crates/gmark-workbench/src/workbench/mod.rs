@@ -156,19 +156,51 @@ impl Workbench {
         cx.notify();
     }
 
-    #[must_use] pub const fn window_id(&self) -> Uuid { self.window_id }
-    #[must_use] pub fn pane_tree(&self) -> &PaneTree { &self.pane_tree }
-    #[must_use] pub fn overlays(&self) -> &OverlayStack { &self.overlays }
-    #[must_use] pub fn factories(&self) -> &Arc<PluginFactoryRegistry> { &self.factories }
-    #[must_use] pub fn focused_pane_id(&self) -> PaneId { self.pane_tree.focused_pane() }
-    #[must_use] pub fn focused_item(&self) -> Option<AnyPaneItem> { self.pane_tree.focused_item() }
-    #[must_use] pub fn window_close_completed(&self) -> bool { self.window_close_completed }
-    #[must_use] pub fn closed_tabs(&self) -> &[ClosedTabRecord] { &self.closed_tabs }
+    #[must_use]
+    pub const fn window_id(&self) -> Uuid {
+        self.window_id
+    }
+    #[must_use]
+    pub fn pane_tree(&self) -> &PaneTree {
+        &self.pane_tree
+    }
+    #[must_use]
+    pub fn overlays(&self) -> &OverlayStack {
+        &self.overlays
+    }
+    #[must_use]
+    pub fn factories(&self) -> &Arc<PluginFactoryRegistry> {
+        &self.factories
+    }
+    #[must_use]
+    pub fn focused_pane_id(&self) -> PaneId {
+        self.pane_tree.focused_pane()
+    }
+    #[must_use]
+    pub fn focused_item(&self) -> Option<AnyPaneItem> {
+        self.pane_tree.focused_item()
+    }
+    #[must_use]
+    pub fn window_close_completed(&self) -> bool {
+        self.window_close_completed
+    }
+    #[must_use]
+    pub fn closed_tabs(&self) -> &[ClosedTabRecord] {
+        &self.closed_tabs
+    }
     /// 弹出最近关闭的一条标签历史，供 `ReopenClosedTab` 沿统一路由恢复。
-    pub fn pop_closed_tab(&mut self) -> Option<ClosedTabRecord> { self.closed_tabs.pop() }
-    #[must_use] pub fn last_notice(&self) -> Option<&(NoticeLevel, SharedString)> { self.last_notice.as_ref() }
+    pub fn pop_closed_tab(&mut self) -> Option<ClosedTabRecord> {
+        self.closed_tabs.pop()
+    }
+    #[must_use]
+    pub fn last_notice(&self) -> Option<&(NoticeLevel, SharedString)> {
+        self.last_notice.as_ref()
+    }
     /// 按 `PaneItemId` 查询所属 `(PaneId, TabId)`，供测试和事件联动定位使用。
-    #[must_use] pub fn locate_item(&self, item_id: PaneItemId) -> Option<(PaneId, TabId)> { self.pane_tree.find_item(item_id) }
+    #[must_use]
+    pub fn locate_item(&self, item_id: PaneItemId) -> Option<(PaneId, TabId)> {
+        self.pane_tree.find_item(item_id)
+    }
 
     /// 在指定窗格插入 `AnyPaneItem` 并按需激活，返回稳定 `TabId`。
     pub fn open_item_in_pane(
@@ -232,18 +264,18 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(PaneId, TabId)> {
-        let existing = self
-            .pane_tree
-            .all_tabs()
-            .into_iter()
-            .find_map(|(pane_id, entry)| match entry.item.persistence_policy() {
-                PanePersistencePolicy::SingletonTool { key: existing_key }
-                    if existing_key.as_ref() == key =>
-                {
-                    Some((pane_id, entry.tab_id))
-                }
-                _ => None,
-            });
+        let existing =
+            self.pane_tree
+                .all_tabs()
+                .into_iter()
+                .find_map(|(pane_id, entry)| match entry.item.persistence_policy() {
+                    PanePersistencePolicy::SingletonTool { key: existing_key }
+                        if existing_key.as_ref() == key =>
+                    {
+                        Some((pane_id, entry.tab_id))
+                    }
+                    _ => None,
+                });
         if let Some((pane_id, tab_id)) = existing {
             self.set_active_tab(pane_id, tab_id, window, cx)?;
             return Ok((pane_id, tab_id));

@@ -28,9 +28,9 @@ use gpui::{
     div, prelude::*,
 };
 
+use super::MarkdownView;
 use super::mode::MarkdownViewConfig;
 use super::shared_doc::SharedMarkdownDocument;
-use super::MarkdownView;
 
 /// 供 `SplitViewHost` 右栏承载的轻量渲染代理视图，将绘制委托回所属 `MarkdownView`。
 pub(super) struct MarkdownRenderedPane {
@@ -132,8 +132,9 @@ pub(super) fn subscribe_embedded_source_surface(
     source_surface: &Entity<SourceSurfaceView>,
     cx: &mut Context<MarkdownView>,
 ) -> Subscription {
-    cx.subscribe(source_surface, |this, _, event: &SourceSurfaceEvent, cx| {
-        match event {
+    cx.subscribe(
+        source_surface,
+        |this, _, event: &SourceSurfaceEvent, cx| match event {
             SourceSurfaceEvent::ContentChanged { .. } => {
                 let _ = this.sync_from_shared_document(cx);
                 this.schedule_recovery_persist(cx);
@@ -167,8 +168,8 @@ pub(super) fn subscribe_embedded_source_surface(
                 this.set_all_blocks_read_only(read_only, cx);
                 cx.notify();
             }
-        }
-    })
+        },
+    )
 }
 
 impl MarkdownView {

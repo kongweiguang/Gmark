@@ -243,30 +243,28 @@ pub(super) fn render_open_menu_dropdown(
 
     // 遮罩从标题栏下沿开始覆盖内容区，避免拦截标题栏内一级菜单的点击与悬停切换。
     let top_offset = px(d.menu_bar_height.max(super::WORKBENCH_TITLEBAR_HEIGHT));
-    let backdrop = anchored()
-        .position(point(px(0.0), top_offset))
-        .child(
-            div()
-                .id("wb-menubar-backdrop")
-                .debug_selector(|| "wb-menubar-backdrop".to_owned())
-                .w(viewport.width)
-                .h((viewport.height - top_offset).max(px(0.0)))
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.close_menu_with_focus_restore(window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _, window, cx| {
-                        this.close_menu_with_focus_restore(window, cx);
-                        cx.stop_propagation();
-                    }),
-                ),
-        );
+    let backdrop = anchored().position(point(px(0.0), top_offset)).child(
+        div()
+            .id("wb-menubar-backdrop")
+            .debug_selector(|| "wb-menubar-backdrop".to_owned())
+            .w(viewport.width)
+            .h((viewport.height - top_offset).max(px(0.0)))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.close_menu_with_focus_restore(window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| {
+                    this.close_menu_with_focus_restore(window, cx);
+                    cx.stop_propagation();
+                }),
+            ),
+    );
     let overlay = div()
         .child(backdrop)
         .child(

@@ -252,7 +252,10 @@ impl SourceSurfaceView {
                 preferred_x,
             } => {
                 let visible_total = self.fold_projection.visible_line_count().max(1);
-                let next_vis = self.fold_projection.visible_line_for_real(line).saturating_add(1);
+                let next_vis = self
+                    .fold_projection
+                    .visible_line_for_real(line)
+                    .saturating_add(1);
                 if next_vis < visible_total {
                     let next = self.fold_projection.real_line_for_visible(next_vis);
                     self.move_vertically_to_line(line, next, extend, preferred_x, window, cx);
@@ -262,13 +265,24 @@ impl SourceSurfaceView {
                 let visible_idx = self.fold_projection.visible_line_for_real(line);
                 if let Some(prev_vis) = visible_idx.checked_sub(1) {
                     let prev = self.fold_projection.real_line_for_visible(prev_vis);
-                    let end = self.ensure_row_window(prev).map(|w| w.text.len()).unwrap_or(0);
-                    self.move_or_extend_to_point(SourceTextPoint::new(prev, end), extend, window, cx);
+                    let end = self
+                        .ensure_row_window(prev)
+                        .map(|w| w.text.len())
+                        .unwrap_or(0);
+                    self.move_or_extend_to_point(
+                        SourceTextPoint::new(prev, end),
+                        extend,
+                        window,
+                        cx,
+                    );
                 }
             }
             SourceLineHostAction::MoveRightBoundary { extend } => {
                 let visible_total = self.fold_projection.visible_line_count().max(1);
-                let next_vis = self.fold_projection.visible_line_for_real(line).saturating_add(1);
+                let next_vis = self
+                    .fold_projection
+                    .visible_line_for_real(line)
+                    .saturating_add(1);
                 if next_vis < visible_total {
                     let next = self.fold_projection.real_line_for_visible(next_vis);
                     self.move_or_extend_to_point(SourceTextPoint::new(next, 0), extend, window, cx);
@@ -299,7 +313,10 @@ impl SourceSurfaceView {
             }
             SourceLineHostAction::MoveToDocumentEnd { extend } => {
                 let last = self.line_count().saturating_sub(1);
-                let end = self.ensure_row_window(last).map(|w| w.text.len()).unwrap_or(0);
+                let end = self
+                    .ensure_row_window(last)
+                    .map(|w| w.text.len())
+                    .unwrap_or(0);
                 self.move_or_extend_to_point(SourceTextPoint::new(last, end), extend, window, cx);
             }
             SourceLineHostAction::InsertNewline => {
@@ -466,8 +483,7 @@ impl SourceSurfaceView {
                 .fold_projection
                 .real_line_for_visible(self.source_list_origin.saturating_sub(1));
             self.scroll_to_real_line(real, ScrollStrategy::Top);
-        } else if delta_y < 0.0
-            && self.source_list_origin.saturating_add(list_len) < visible_total
+        } else if delta_y < 0.0 && self.source_list_origin.saturating_add(list_len) < visible_total
         {
             let real = self
                 .fold_projection

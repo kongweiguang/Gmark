@@ -248,7 +248,9 @@ fn wrap_paged_io_error(
     match error {
         gmark_paged_document::PagedDocumentError::Io { .. }
         | gmark_paged_document::PagedDocumentError::Persist { .. } => anyhow::Error::new(error),
-        other => anyhow::Error::new(other).context(format!("failed to {action} '{}'", path.display())),
+        other => {
+            anyhow::Error::new(other).context(format!("failed to {action} '{}'", path.display()))
+        }
     }
 }
 

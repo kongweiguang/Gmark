@@ -344,27 +344,52 @@ impl MarkdownView {
                     );
                 }
             }
-            Ok(PreparedSave::NeedsEncodingConfirmation { target_path, encoding }) => {
-                self.emit_notice_deferred(NoticeLevel::Warning, ui.save_confirm_encoding, window, cx);
+            Ok(PreparedSave::NeedsEncodingConfirmation {
+                target_path,
+                encoding,
+            }) => {
+                self.emit_notice_deferred(
+                    NoticeLevel::Warning,
+                    ui.save_confirm_encoding,
+                    window,
+                    cx,
+                );
                 let label = markdown_encoding_label(&encoding);
-                let request = build_encoding_conversion_overlay_request(Some(&target_path), &label, cx);
+                let request =
+                    build_encoding_conversion_overlay_request(Some(&target_path), &label, cx);
                 self.emit_pane_event(
-                    PaneItemEvent::RequestOverlay { item_id: self.item_id, request },
+                    PaneItemEvent::RequestOverlay {
+                        item_id: self.item_id,
+                        request,
+                    },
                     window,
                     cx,
                 );
             }
             Ok(PreparedSave::NeedsExternalConflictResolution { target_path }) => {
-                self.emit_notice_deferred(NoticeLevel::Warning, ui.save_external_conflict, window, cx);
+                self.emit_notice_deferred(
+                    NoticeLevel::Warning,
+                    ui.save_external_conflict,
+                    window,
+                    cx,
+                );
                 let request = build_external_conflict_overlay_request(Some(&target_path), cx);
                 self.emit_pane_event(
-                    PaneItemEvent::RequestOverlay { item_id: self.item_id, request },
+                    PaneItemEvent::RequestOverlay {
+                        item_id: self.item_id,
+                        request,
+                    },
                     window,
                     cx,
                 );
             }
             Ok(PreparedSave::NeedsSaveAs) => {
-                self.emit_notice_deferred(NoticeLevel::Info, ui.save_untitled_needs_path, window, cx);
+                self.emit_notice_deferred(
+                    NoticeLevel::Info,
+                    ui.save_untitled_needs_path,
+                    window,
+                    cx,
+                );
             }
             Ok(PreparedSave::NotDirty) => {}
             Ok(PreparedSave::Unsupported(reason)) => {

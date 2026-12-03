@@ -33,9 +33,7 @@ use gmark_plugin_structured::{
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::workspace::build_jump_line_command;
-use gmark_workbench::{
-    CommandDispatchResult, DocumentCommand, PaneItemEvent, PaneItemEventSink,
-};
+use gmark_workbench::{CommandDispatchResult, DocumentCommand, PaneItemEvent, PaneItemEventSink};
 use gpui::{
     Focusable as _, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px,
     size,
@@ -151,7 +149,13 @@ async fn tabular_multiline_cell_bom_has_headers_override_filter_and_jump_line(
                 column: 1,
             };
             assert!(v.begin_tabular_cell_edit(coord, Some(window), cx));
-            let text = v.tabular_state().unwrap().cell_input.read(cx).text().to_owned();
+            let text = v
+                .tabular_state()
+                .unwrap()
+                .cell_input
+                .read(cx)
+                .text()
+                .to_owned();
             assert_eq!(text, "line1\nline2");
             assert!(
                 !v.commit_tabular_cell_edit(cx),
@@ -216,17 +220,29 @@ async fn tabular_multiline_cell_bom_has_headers_override_filter_and_jump_line(
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             let _ = v.dispatch_document_command(build_jump_line_command(1), window, cx);
-            assert_eq!(v.tabular_state().unwrap().selected_cell.unwrap().record, None);
+            assert_eq!(
+                v.tabular_state().unwrap().selected_cell.unwrap().record,
+                None
+            );
             let _ = v.dispatch_document_command(build_jump_line_command(3), window, cx);
-            assert_eq!(v.tabular_state().unwrap().selected_cell.unwrap().record, Some(0));
+            assert_eq!(
+                v.tabular_state().unwrap().selected_cell.unwrap().record,
+                Some(0)
+            );
             let _ = v.dispatch_document_command(build_jump_line_command(4), window, cx);
-            assert_eq!(v.tabular_state().unwrap().selected_cell.unwrap().record, Some(1));
+            assert_eq!(
+                v.tabular_state().unwrap().selected_cell.unwrap().record,
+                Some(1)
+            );
 
             // Toggle has_headers off: header row becomes record 0 (total records increases by 1).
             let before = v.tabular_state().unwrap().model.total_record_count();
             v.tabular_toggle_has_headers(cx);
             assert!(!v.tabular_state().unwrap().model.has_headers);
-            assert_eq!(v.tabular_state().unwrap().model.total_record_count(), before + 1);
+            assert_eq!(
+                v.tabular_state().unwrap().model.total_record_count(),
+                before + 1
+            );
         });
     });
 }
@@ -258,7 +274,10 @@ fn jsonl_bom_blank_lines_and_full_search_on_sample_jsonl() {
         .expect("downcast");
     assert_eq!(snap.total_records, 3);
     assert_eq!(snap.valid_records, 3);
-    assert_eq!(snap.invalid_records, 0, "blank lines must not count as Invalid");
+    assert_eq!(
+        snap.invalid_records, 0,
+        "blank lines must not count as Invalid"
+    );
     assert_eq!(snap.records()[0].line_number, 1);
     assert_eq!(snap.records()[1].line_number, 4);
     assert!(snap.records()[1].search_text.contains("数学公式"));
@@ -324,9 +343,10 @@ async fn jsonl_single_line_compaction_optimistic_lock_and_dirty_event(cx: &mut T
                     input.set_text_silent("{\"id\":2,\"title\":\"stale\"}", cx)
                 });
             // Simulate concurrent modification in source pane.
-            assert!(v.source_surface().update(cx, |src, cx| {
-                src.replace_document_range(0..1, "{", cx)
-            }));
+            assert!(
+                v.source_surface()
+                    .update(cx, |src, cx| { src.replace_document_range(0..1, "{", cx) })
+            );
             assert!(
                 !v.commit_jsonl_record_edit(cx),
                 "stale revision must block JSONL overwrite"
@@ -342,8 +362,13 @@ async fn json_graph_empty_doc_type_replacement_pan_zoom_undo_focus_and_preview_b
 ) {
     common::init_test_app(cx);
     // 1. Empty JSON doc renders empty state cleanly with parse_error == None.
-    let (empty_view, empty_visual) =
-        create_view(cx, FormatId::JSON, "\u{feff}  \n", StructuredViewMode::Live, None);
+    let (empty_view, empty_visual) = create_view(
+        cx,
+        FormatId::JSON,
+        "\u{feff}  \n",
+        StructuredViewMode::Live,
+        None,
+    );
     empty_view.read_with(empty_visual, |v, _| {
         let graph = v.json_graph_state().expect("graph");
         assert!(graph.parse_error.is_none());
@@ -367,14 +392,14 @@ async fn json_graph_empty_doc_type_replacement_pan_zoom_undo_focus_and_preview_b
 
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
-            let owner_id = v.json_graph_state().unwrap().nodes()[0].fields[0].id.clone();
+            let owner_id = v.json_graph_state().unwrap().nodes()[0].fields[0]
+                .id
+                .clone();
             assert!(v.begin_json_graph_edit_for(&owner_id, Some(window), cx));
             v.json_graph_state()
                 .unwrap()
                 .edit_input
-                .update(cx, |input, cx| {
-                    input.set_text_silent("{\"k\":[1]}", cx)
-                });
+                .update(cx, |input, cx| input.set_text_silent("{\"k\":[1]}", cx));
             v.commit_json_graph_edit(cx);
             assert!(v.json_graph_state().unwrap().edit_error.is_none());
             assert!(v.source_surface().read(cx).is_dirty());

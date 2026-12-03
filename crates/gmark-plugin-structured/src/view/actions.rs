@@ -268,7 +268,9 @@ impl StructuredSurfaceView {
                 .lock()
                 .ok()
                 .and_then(|b| *b)
-                .map_or((0.0, 0.0), |b| (f32::from(b.origin.x), f32::from(b.origin.y)));
+                .map_or((0.0, 0.0), |b| {
+                    (f32::from(b.origin.x), f32::from(b.origin.y))
+                });
             let anchor_x = f32::from(event.position.x) - origin_x;
             let anchor_y = f32::from(event.position.y) - origin_y;
             let zoom_delta = if dy > 0.0 { 0.1 } else { -0.1 };

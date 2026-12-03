@@ -5,8 +5,8 @@
 
 use gmark_ui::text::source_line_number_digits_width;
 use gpui::{
-    Context, Font, Hsla, MouseButton, MouseMoveEvent, ScrollEvent, ScrollStrategy, TextRun,
-    Window, px,
+    Context, Font, Hsla, MouseButton, MouseMoveEvent, ScrollEvent, ScrollStrategy, TextRun, Window,
+    px,
 };
 
 use crate::window::{

@@ -101,7 +101,10 @@ fn settings_normalizers_clamp_step_and_strip_control_chars() {
 
 #[test]
 fn editor_settings_propagate_media_display_style_id_and_resource_insert_behavior() {
-    assert_eq!(normalize_markdown_style_id("   "), DEFAULT_MARKDOWN_STYLE_ID);
+    assert_eq!(
+        normalize_markdown_style_id("   "),
+        DEFAULT_MARKDOWN_STYLE_ID
+    );
     assert_eq!(normalize_markdown_style_id("  editorial\n\t "), "editorial");
 
     let prefs = AppPreferences {

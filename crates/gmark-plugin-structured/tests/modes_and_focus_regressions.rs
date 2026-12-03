@@ -11,9 +11,7 @@ mod common;
 
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::{DocumentMode, FormatId};
-use gmark_plugin_structured::{
-    StructuredOpenOptions, StructuredPluginFactory, StructuredViewMode,
-};
+use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory, StructuredViewMode};
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemHandle as _,
@@ -152,10 +150,17 @@ fn structured_mode_switch_transfers_keyboard_focus_to_active_surface(cx: &mut Te
 
         // Live -> Source transfers focus into embedded source_surface.
         assert_eq!(
-            handle.dispatch_command(DocumentCommand::SetViewMode("source".to_owned()), window, cx),
+            handle.dispatch_command(
+                DocumentCommand::SetViewMode("source".to_owned()),
+                window,
+                cx
+            ),
             CommandDispatchResult::Handled
         );
-        assert_eq!(handle.surface().read(cx).view_mode(), StructuredViewMode::Source);
+        assert_eq!(
+            handle.surface().read(cx).view_mode(),
+            StructuredViewMode::Source
+        );
         assert!(source_focus.is_focused(window));
 
         // Source -> Live returns focus to structured surface root handle.

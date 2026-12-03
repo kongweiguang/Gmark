@@ -26,8 +26,14 @@ pub(crate) fn render(
     let mut chrome_rows = Vec::new();
     let label_hidden = i18n.text("label_show_hidden_files");
     let desc_hidden = i18n.text("desc_show_hidden_files");
-    if matches_query(query, &[&label_hidden, &desc_hidden, "hidden files workspace 隐藏文件 工作区"])
-    {
+    if matches_query(
+        query,
+        &[
+            &label_hidden,
+            &desc_hidden,
+            "hidden files workspace 隐藏文件 工作区",
+        ],
+    ) {
         chrome_rows.push(settings_switch_row(
             "settings-show-hidden-files",
             Some("icon/workspace/folder.svg"),
@@ -43,7 +49,14 @@ pub(crate) fn render(
 
     let label_tab_actions = i18n.text("label_show_tab_bar_actions");
     let desc_tab_actions = i18n.text("desc_show_tab_bar_actions");
-    if matches_query(query, &[&label_tab_actions, &desc_tab_actions, "tab bar actions 标签栏"]) {
+    if matches_query(
+        query,
+        &[
+            &label_tab_actions,
+            &desc_tab_actions,
+            "tab bar actions 标签栏",
+        ],
+    ) {
         chrome_rows.push(settings_switch_row(
             "settings-show-tab-bar-actions",
             Some("icon/ui/sliders.svg"),
@@ -51,10 +64,7 @@ pub(crate) fn render(
             desc_tab_actions,
             view.preferences.show_tab_bar_actions,
             cx.listener(|this, _, _window, cx| {
-                this.mutate_preferences(
-                    |p| p.show_tab_bar_actions = !p.show_tab_bar_actions,
-                    cx,
-                );
+                this.mutate_preferences(|p| p.show_tab_bar_actions = !p.show_tab_bar_actions, cx);
             }),
             theme,
         ));
@@ -90,8 +100,14 @@ pub(crate) fn render(
 
     let label_sidebar = i18n.text("label_status_sidebar_toggle");
     let desc_sidebar = i18n.text("desc_status_sidebar_toggle");
-    if matches_query(query, &[&label_sidebar, &desc_sidebar, "status bar sidebar outline 侧栏 大纲"])
-    {
+    if matches_query(
+        query,
+        &[
+            &label_sidebar,
+            &desc_sidebar,
+            "status bar sidebar outline 侧栏 大纲",
+        ],
+    ) {
         sb_rows.push(settings_switch_row(
             "settings-status-sidebar-toggle",
             Some("icon/ui/panel-left.svg"),
@@ -112,7 +128,11 @@ pub(crate) fn render(
     let desc_mode = i18n.text("desc_status_mode_switch");
     if matches_query(
         query,
-        &[&label_mode, &desc_mode, "status bar mode live source split preview 模式"],
+        &[
+            &label_mode,
+            &desc_mode,
+            "status bar mode live source split preview 模式",
+        ],
     ) {
         sb_rows.push(settings_switch_row(
             "settings-status-mode-switch",
@@ -132,7 +152,10 @@ pub(crate) fn render(
 
     let label_words = i18n.text("label_status_word_count");
     let desc_words = i18n.text("desc_status_word_count");
-    if matches_query(query, &[&label_words, &desc_words, "status bar word count 字数"]) {
+    if matches_query(
+        query,
+        &[&label_words, &desc_words, "status bar word count 字数"],
+    ) {
         sb_rows.push(settings_switch_row(
             "settings-status-word-count",
             Some("icon/ui/type.svg"),
@@ -151,7 +174,10 @@ pub(crate) fn render(
 
     let label_cursor = i18n.text("label_status_cursor");
     let desc_cursor = i18n.text("desc_status_cursor");
-    if matches_query(query, &[&label_cursor, &desc_cursor, "status bar cursor 光标"]) {
+    if matches_query(
+        query,
+        &[&label_cursor, &desc_cursor, "status bar cursor 光标"],
+    ) {
         sb_rows.push(settings_switch_row(
             "settings-status-cursor",
             Some("icon/ui/code.svg"),

@@ -349,16 +349,15 @@ impl MarkdownView {
         let (top_padding, bottom_padding) =
             self.rendered_vertical_padding_px(viewport_height, ms_layout.editor_padding);
         let _ = self.ensure_typewriter_caret_centered(window, cx);
-        let editor_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx).or_else(
-            || {
+        let editor_font =
+            crate::settings::MarkdownEditorSettings::editor_font_family(cx).or_else(|| {
                 ms_typo
                     .body_font_family
                     .as_deref()
                     .map(str::trim)
                     .filter(|family| !family.is_empty())
                     .map(|family| gpui::SharedString::from(family.to_owned()))
-            },
-        );
+            });
         let rendered = super::render_rows::render_grouped_document_rows(
             &visible_blocks,
             &super::render_rows::RenderedRowsLayout {

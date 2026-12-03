@@ -113,7 +113,8 @@ impl MarkdownView {
     pub fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_state.close();
         self.go_to_visible = true;
-        let placeholder = SharedString::from(crate::i18n::markdown_strings(cx).go_to_line_placeholder);
+        let placeholder =
+            SharedString::from(crate::i18n::markdown_strings(cx).go_to_line_placeholder);
         self.go_to_input.update(cx, |input, cx| {
             if input.options().placeholder != placeholder {
                 input.set_placeholder(placeholder, cx);

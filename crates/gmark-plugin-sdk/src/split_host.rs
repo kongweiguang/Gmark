@@ -347,12 +347,7 @@ pub struct SplitViewHost {
 impl SplitViewHost {
     /// 构造承载 `left` 与 `right` 两个子视图的可拖拽分屏组合器。
     #[must_use]
-    pub fn new(
-        id_prefix: &'static str,
-        left: AnyView,
-        right: AnyView,
-        initial_ratio: f32,
-    ) -> Self {
+    pub fn new(id_prefix: &'static str, left: AnyView, right: AnyView, initial_ratio: f32) -> Self {
         Self {
             id_prefix,
             left,

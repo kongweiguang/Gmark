@@ -21,11 +21,13 @@ use super::{
 };
 
 pub use super::pack_colors::{
-    ChromeColorsPatch, EditorColorsPatch, MarkdownColorsPatch, MediaColorsPatch,
-    SyntaxColorsPatch, WorkbenchColorsPatch,
+    ChromeColorsPatch, EditorColorsPatch, MarkdownColorsPatch, MediaColorsPatch, SyntaxColorsPatch,
+    WorkbenchColorsPatch,
 };
 pub use super::pack_families::ThemeFamily;
-pub use super::pack_io::{MAX_PACK_BYTES, PackError as ThemePackError, PackFormat as ThemePackFormat};
+pub use super::pack_io::{
+    MAX_PACK_BYTES, PackError as ThemePackError, PackFormat as ThemePackFormat,
+};
 
 const BUILTIN_THEME_NORD_DARK_JSON: &str = include_str!("../../assets/themes/nord-dark.json");
 const BUILTIN_THEME_SOLARIZED_LIGHT_JSON: &str =
@@ -184,7 +186,12 @@ enum ThemeSource {
     Pack(Box<ThemePack>),
 }
 
-type BuiltinNativeSpec = (&'static str, &'static str, ThemePackAppearance, fn() -> Theme);
+type BuiltinNativeSpec = (
+    &'static str,
+    &'static str,
+    ThemePackAppearance,
+    fn() -> Theme,
+);
 
 #[derive(Debug, Clone)]
 struct ThemeEntry {
@@ -219,18 +226,78 @@ impl ThemePackRegistry {
 
     fn insert_builtin_entries(&mut self) {
         let natives: [BuiltinNativeSpec; 12] = [
-            ("gmark-dark", "GMark Dark", ThemePackAppearance::Dark, Theme::gmark_dark),
-            ("gmark-light", "GMark Light", ThemePackAppearance::Light, Theme::gmark_light),
-            ("paper-dark", "Paper Dark", ThemePackAppearance::Dark, Theme::paper_dark),
-            ("paper-light", "Paper Light", ThemePackAppearance::Light, Theme::paper_light),
-            ("xcode-dark", "Xcode Dark", ThemePackAppearance::Dark, Theme::xcode_dark),
-            ("xcode-light", "Xcode Light", ThemePackAppearance::Light, Theme::xcode_light),
-            ("fleet-dark", "Fleet Dark", ThemePackAppearance::Dark, Theme::fleet_dark),
-            ("fleet-light", "Fleet Light", ThemePackAppearance::Light, Theme::fleet_light),
-            ("obsidian-dark", "Obsidian Dark", ThemePackAppearance::Dark, Theme::obsidian_dark),
-            ("obsidian-light", "Obsidian Light", ThemePackAppearance::Light, Theme::obsidian_light),
-            ("claude-dark", "Claude Dark", ThemePackAppearance::Dark, Theme::claude_dark),
-            ("claude-light", "Claude Light", ThemePackAppearance::Light, Theme::claude_light),
+            (
+                "gmark-dark",
+                "GMark Dark",
+                ThemePackAppearance::Dark,
+                Theme::gmark_dark,
+            ),
+            (
+                "gmark-light",
+                "GMark Light",
+                ThemePackAppearance::Light,
+                Theme::gmark_light,
+            ),
+            (
+                "paper-dark",
+                "Paper Dark",
+                ThemePackAppearance::Dark,
+                Theme::paper_dark,
+            ),
+            (
+                "paper-light",
+                "Paper Light",
+                ThemePackAppearance::Light,
+                Theme::paper_light,
+            ),
+            (
+                "xcode-dark",
+                "Xcode Dark",
+                ThemePackAppearance::Dark,
+                Theme::xcode_dark,
+            ),
+            (
+                "xcode-light",
+                "Xcode Light",
+                ThemePackAppearance::Light,
+                Theme::xcode_light,
+            ),
+            (
+                "fleet-dark",
+                "Fleet Dark",
+                ThemePackAppearance::Dark,
+                Theme::fleet_dark,
+            ),
+            (
+                "fleet-light",
+                "Fleet Light",
+                ThemePackAppearance::Light,
+                Theme::fleet_light,
+            ),
+            (
+                "obsidian-dark",
+                "Obsidian Dark",
+                ThemePackAppearance::Dark,
+                Theme::obsidian_dark,
+            ),
+            (
+                "obsidian-light",
+                "Obsidian Light",
+                ThemePackAppearance::Light,
+                Theme::obsidian_light,
+            ),
+            (
+                "claude-dark",
+                "Claude Dark",
+                ThemePackAppearance::Dark,
+                Theme::claude_dark,
+            ),
+            (
+                "claude-light",
+                "Claude Light",
+                ThemePackAppearance::Light,
+                Theme::claude_light,
+            ),
         ];
         for (id, name, appearance, builder) in natives {
             self.entries.insert(

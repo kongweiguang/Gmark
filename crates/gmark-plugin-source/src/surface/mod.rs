@@ -29,8 +29,8 @@ pub use context_menu::{
 };
 pub use pointer_drag::PointerDragSession;
 pub use selection::{
-    SourceTextPoint, SourceTextRange, compute_cross_line_drag_range,
-    compute_edge_autoscroll_delta, extract_cross_line_edit_replacement,
+    SourceTextPoint, SourceTextRange, compute_cross_line_drag_range, compute_edge_autoscroll_delta,
+    extract_cross_line_edit_replacement,
 };
 pub use settings::SourceEditorSettings;
 
@@ -41,15 +41,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
-use gmark_application::{DocumentService, EditorSettingsState};
 use gmark_application::workflows::EncodingConversionGate;
+use gmark_application::{DocumentService, EditorSettingsState};
 use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection, TextEncoding, TypingGroupId};
 use gmark_document_runtime::DocumentEventSubscription;
 use gmark_paged_document::{OpenProbe, SearchCancellation, SearchMatch, SearchOptions};
+use gmark_plugin_sdk::{PaneItemEvent, PaneItemEventSink, PaneItemId};
 use gmark_source_tools::{IncrementalFoldParser, SourceLanguage};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
-use gmark_plugin_sdk::{PaneItemEvent, PaneItemEventSink, PaneItemId};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     SharedString, Subscription, Task, UniformListScrollHandle,
@@ -307,8 +307,11 @@ impl SourceSurfaceView {
             }
         });
 
-        let editor_settings =
-            settings::resolve_initial_editor_settings(config.editor_settings, config.folding_enabled, cx);
+        let editor_settings = settings::resolve_initial_editor_settings(
+            config.editor_settings,
+            config.folding_enabled,
+            cx,
+        );
         let effective_folding = editor_settings.code_folding;
 
         let line_count = document.line_count().min(usize::MAX as u64) as usize;

@@ -95,7 +95,9 @@ impl MarkdownView {
         let prev_kind = prev_entity.read(cx).kind();
         // 段首 Backspace 遇分隔线：直接删除分隔线块并保持当前块焦点。
         if prev_kind == BlockKind::Separator {
-            let _ = self.tree.remove_block_by_id_raw(prev_entity.entity_id(), cx);
+            let _ = self
+                .tree
+                .remove_block_by_id_raw(prev_entity.entity_id(), cx);
             self.tree.rebuild_metadata_and_snapshot(cx);
             self.resubscribe_blocks(cx);
             self.focus_block_on_next_frame(entity_id, cx);
@@ -325,8 +327,7 @@ impl MarkdownView {
         } else {
             let body = cx.new(|cx| Block::with_record(cx, BlockRecord::paragraph("")));
             let body_id = body.entity_id();
-            self.tree
-                .insert_blocks_at(Some(callout), 0, vec![body], cx);
+            self.tree.insert_blocks_at(Some(callout), 0, vec![body], cx);
             self.resubscribe_blocks(cx);
             self.commit_tree_to_shared_document(cx);
             body_id
@@ -397,22 +398,38 @@ impl MarkdownView {
             return;
         };
         let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
-            (anchor_idx, selection.anchor_offset, head_idx, selection.head_offset)
+            (
+                anchor_idx,
+                selection.anchor_offset,
+                head_idx,
+                selection.head_offset,
+            )
         } else {
-            (head_idx, selection.head_offset, anchor_idx, selection.anchor_offset)
+            (
+                head_idx,
+                selection.head_offset,
+                anchor_idx,
+                selection.anchor_offset,
+            )
         };
         let start_block = visible[start_idx].entity.clone();
         let end_block = visible[end_idx].entity.clone();
         let (prefix_tree, _) = {
             let blk = start_block.read(cx);
-            blk.record.title.split_at(blk.current_to_clean_offset(start_off))
+            blk.record
+                .title
+                .split_at(blk.current_to_clean_offset(start_off))
         };
         let (_, suffix_tree) = {
             let blk = end_block.read(cx);
-            blk.record.title.split_at(blk.current_to_clean_offset(end_off))
+            blk.record
+                .title
+                .split_at(blk.current_to_clean_offset(end_off))
         };
         for item in visible[start_idx + 1..=end_idx].iter().rev() {
-            let _ = self.tree.remove_block_by_id_raw(item.entity.entity_id(), cx);
+            let _ = self
+                .tree
+                .remove_block_by_id_raw(item.entity.entity_id(), cx);
         }
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         let focus_target_id = if normalized.contains('\n') {
@@ -435,14 +452,19 @@ impl MarkdownView {
                     last_caret = tree.visible_text().len();
                     tree.append_tree(suffix_tree.clone());
                 }
-                inserted.push(cx.new(|cx| Block::with_record(cx, BlockRecord::new(BlockKind::Paragraph, tree))));
+                inserted.push(cx.new(|cx| {
+                    Block::with_record(cx, BlockRecord::new(BlockKind::Paragraph, tree))
+                }));
             }
             let last_block = inserted.last().cloned();
             if let Some(loc) = self.tree.find_block_location(start_block.entity_id()) {
-                self.tree.insert_blocks_at_raw(loc.parent, loc.index + 1, inserted, cx);
+                self.tree
+                    .insert_blocks_at_raw(loc.parent, loc.index + 1, inserted, cx);
             }
             if let Some(last) = last_block {
-                last.update(cx, |blk, cx| blk.move_to_with_preferred_x(last_caret, None, cx));
+                last.update(cx, |blk, cx| {
+                    blk.move_to_with_preferred_x(last_caret, None, cx)
+                });
                 last.entity_id()
             } else {
                 start_block.entity_id()
@@ -469,7 +491,11 @@ impl MarkdownView {
     }
 
     fn is_ancestor_of(&self, candidate_ancestor: EntityId, mut node: EntityId) -> bool {
-        while let Some(parent) = self.tree.find_block_location(node).and_then(|loc| loc.parent) {
+        while let Some(parent) = self
+            .tree
+            .find_block_location(node)
+            .and_then(|loc| loc.parent)
+        {
             if parent.entity_id() == candidate_ancestor {
                 return true;
             }
@@ -486,10 +512,18 @@ impl MarkdownView {
     ) -> Option<EntityId> {
         let mut matched = None;
         loop {
-            if self.tree.block_entity_by_id(node).is_some_and(|e| predicate(e.read(cx).kind())) {
+            if self
+                .tree
+                .block_entity_by_id(node)
+                .is_some_and(|e| predicate(e.read(cx).kind()))
+            {
                 matched = Some(node);
             }
-            let Some(parent) = self.tree.find_block_location(node).and_then(|loc| loc.parent) else {
+            let Some(parent) = self
+                .tree
+                .find_block_location(node)
+                .and_then(|loc| loc.parent)
+            else {
                 break;
             };
             node = parent.entity_id();

@@ -304,8 +304,7 @@ fn multiline_highlight_batch_preserves_block_comment_context_across_lines() {
         (3usize, "fn after() {}".to_owned()),
     ];
     let cancel = AtomicUsize::new(0);
-    let batch =
-        compute_highlight_batch(Some("rust"), 1, &lines, &cancel).expect("highlight batch");
+    let batch = compute_highlight_batch(Some("rust"), 1, &lines, &cancel).expect("highlight batch");
     let middle_spans = batch.spans.get(&1).expect("middle line highlighted");
     assert!(
         middle_spans
@@ -360,7 +359,10 @@ fn replace_all_is_single_undo_replace_current_advances_and_ro_guards_replace_bar
             assert_eq!(surface.search_results().len(), 3);
             let replaced = surface.replace_all(cx);
             assert_eq!(replaced, 3);
-            assert_eq!(read_all_doc_text(surface), "bar alpha\nbar beta\nbar gamma\n");
+            assert_eq!(
+                read_all_doc_text(surface),
+                "bar alpha\nbar beta\nbar gamma\n"
+            );
             assert_eq!(
                 surface.dispatch_document_command(DocumentCommand::Undo, window, cx),
                 CommandDispatchResult::Handled
