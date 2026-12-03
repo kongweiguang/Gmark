@@ -14,7 +14,13 @@ use uuid::Uuid;
 const ARTIFACT_URL: &str =
     "https://github.com/kongweiguang/gmark/releases/download/v0.2.0/gmark.AppImage";
 
+/// Resolve Unix temporary-directory aliases before creating the plan so that the
+/// path checks still detect links inside the transaction instead of the host's temp root.
 fn v1_plan(root: &Path) -> ApplyPlanV1 {
+    #[cfg(unix)]
+    let resolved_root = fs::canonicalize(root).unwrap();
+    #[cfg(unix)]
+    let root = resolved_root.as_path();
     let transaction = root.join("v0.2.0");
     let target = root.join("gmark.AppImage");
     ApplyPlanV1 {
@@ -43,9 +49,14 @@ fn v2_plan(root: &Path) -> ApplyPlanV2 {
     ApplyPlanV2::from_v1(&v1_plan(root), Uuid::from_u128(1))
 }
 
+/// Compare against the resolved Unix fixture path because macOS commonly aliases its temp root.
 #[test]
 fn v2_plan_round_trip_uses_fixed_transaction_files() {
     let root = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let expected_root = fs::canonicalize(root.path()).unwrap();
+    #[cfg(not(unix))]
+    let expected_root = root.path().to_path_buf();
     let plan = v2_plan(root.path());
     let path = plan
         .transaction_dir()
@@ -59,15 +70,14 @@ fn v2_plan_round_trip_uses_fixed_transaction_files() {
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(json["schema_version"], 2);
     assert_eq!(json["feedback_mode"], "progress_file");
-    let transaction_dir = root
-        .path()
+    let transaction_dir = expected_root
         .join("v0.2.0")
         .join(ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(Uuid::from_u128(1).hyphenated().to_string());
     assert_eq!(plan.progress_path, transaction_dir.join("progress.json"));
     assert_eq!(
         plan.expected_install_root,
-        root.path().join("gmark.AppImage")
+        expected_root.join("gmark.AppImage")
     );
     assert!(
         plan.backup_path
@@ -89,6 +99,7 @@ fn repeated_attempts_of_the_same_version_have_isolated_roots() {
     validate_apply_plan_v2(&second, &Platform::new("linux", "x86_64")).unwrap();
 }
 
+/// Construct the escape from the resolved fixture so the rejection is not caused by its host alias.
 #[test]
 fn v2_plan_rejects_unknown_fields_and_path_escape() {
     let root = tempfile::tempdir().unwrap();
@@ -98,7 +109,11 @@ fn v2_plan_rejects_unknown_fields_and_path_escape() {
     assert!(serde_json::from_value::<ApplyPlanV2>(json).is_err());
 
     let mut escaped = plan.clone();
-    escaped.progress_path = root.path().join("v0.2.0/../progress.json");
+    escaped.progress_path = plan
+        .expected_install_root
+        .parent()
+        .unwrap()
+        .join("v0.2.0/../progress.json");
     assert!(matches!(
         validate_apply_plan_v2(&escaped, &Platform::new("linux", "x86_64")),
         Err(UpdateCoreError::Protocol(_))
@@ -144,6 +159,7 @@ fn feedback_and_phase_values_are_serializable() {
     assert_eq!(phase, "\"waiting_for_exit\"");
 }
 
+/// An actual transaction symlink must be rejected even when the system temp root is an alias.
 #[cfg(unix)]
 #[test]
 fn v2_validator_rejects_a_symlinked_transaction_directory() {
@@ -159,5 +175,6 @@ fn v2_validator_rejects_a_symlinked_transaction_directory() {
     )
     .unwrap();
     let plan = v2_plan(root.path());
-    assert!(validate_apply_plan_v2(&plan, &Platform::new("linux", "x86_64")).is_err());
+    let error = validate_apply_plan_v2(&plan, &Platform::new("linux", "x86_64")).unwrap_err();
+    assert!(error.to_string().contains("symlink or reparse point"));
 }
