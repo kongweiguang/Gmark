@@ -125,20 +125,21 @@ impl UpdateCoordinator {
         }
     }
 
+    /// Linux updates must target a writable, managed AppImage rather than a symlink.
     pub(crate) fn can_self_install() -> bool {
         #[cfg(target_os = "linux")]
         {
             let Some(path) = std::env::var_os("APPIMAGE").map(PathBuf::from) else {
                 return false;
             };
-            return super::velopack::is_managed_install()
+            super::velopack::is_managed_install()
                 && std::fs::symlink_metadata(path)
                     .map(|metadata| {
                         metadata.file_type().is_file()
                             && !metadata.file_type().is_symlink()
                             && !metadata.permissions().readonly()
                     })
-                    .unwrap_or(false);
+                    .unwrap_or(false)
         }
         #[cfg(not(target_os = "linux"))]
         super::velopack::is_managed_install()
