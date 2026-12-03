@@ -2,10 +2,12 @@
 
 //! Platform lifecycle, startup restoration, and helper acknowledgement wiring.
 
+#[cfg(windows)]
+use std::path::Component;
 use std::{
     fs::{self, File},
     io::{Read as _, Write as _},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use tempfile::NamedTempFile;
