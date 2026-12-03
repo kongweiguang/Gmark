@@ -131,7 +131,10 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
     assert_eq!(image.allowed_views, vec![ViewDescriptor::image_preview()]);
     assert_eq!(
         image.default_capabilities,
-        DocumentCapabilities::read_only_media()
+        DocumentCapabilities {
+            has_document_sidebar: true,
+            ..DocumentCapabilities::read_only_media()
+        }
     );
     assert_eq!(image.legacy_document_format, None);
 }
