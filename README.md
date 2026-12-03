@@ -73,7 +73,7 @@ Markdown 当前支持：
 
 ### CSV 与 TSV
 
-CSV、TSV 与 TAB 文件进入结构化表格，而不是被当成图片或普通 Markdown。表格支持单元格编辑、行列维护、筛选、列导航、源码/结构切换和大数据量虚拟化。下图直接打开了 [`gmark-docs/data/table/sample.csv`](gmark-docs/data/table/sample.csv)。
+CSV、TSV 与 TAB 文件进入结构化表格，而不是被当成图片或普通 Markdown。表格支持单元格编辑、原子增删行列、列宽拖拽与双击自适应、首列冻结、连续水平滚动、筛选、排序、源码/结构切换和大数据量虚拟化。下图直接打开了 [`gmark-docs/data/table/sample.csv`](gmark-docs/data/table/sample.csv)。
 
 <p align="center">
   <img
@@ -92,13 +92,13 @@ JSONL/NDJSON 提供源码与逐条记录结构。JSON Graph 单次投影最多�
 | **Markdown 编辑** | Live / Source / Split / Preview、扩展 Markdown、表格、Callout、任务、脚注、安全 HTML、资源卡片。 |
 | **代码与源码** | 行号、语言感知高亮、结构折叠、查找替换、行尾切换；严格 JSON/JSONL 内置格式化。 |
 | **数学与图表** | LaTeX 源码输入、二维公式编辑、符号/结构面板；Mermaid Source / Preview / Split。 |
-| **结构化数据** | JSON Graph、JSON/JSONL 结构导航、CSV/TSV 虚拟化表格、筛选、编辑和源码定位。 |
-| **工作区** | 文件树、大纲、跨文件搜索、快速打开、命令面板、多标签、多窗口和会话恢复。 |
+| **结构化数据** | JSON Graph、JSON/JSONL 结构导航、CSV/TSV 虚拟化表格（列宽调整、首列冻结、连续横滚、筛选排序、原子增删行列与源码定位）。 |
+| **工作区** | 文件树、大纲、跨文件正则搜索与原子替换（遵循 `.gitignore` 与路径过滤）、快速打开、命令面板、多标签、多窗口和会话恢复。 |
 | **大文件** | 默认超过 16 MiB 自动进入 Paged Source，按可见区域读取并继续搜索、编辑和保存。 |
 | **资源与预览** | PNG/JPEG/GIF/WebP/BMP 图片缩放预览；SVG Source / Preview / Split；拖放和资源插入。 |
 | **导出** | Markdown 导出完整 HTML、PNG 或 PDF，并处理数学、Mermaid 与可用的本地资源。 |
 | **保存与恢复** | 可选延时自动保存、外部修改检查、原子写回、异常退出恢复和冲突保护。 |
-| **个性化** | 浅色/深色/跟随系统，Xcode/Fleet/Obsidian/Claude 配色，可配置快捷键和无障碍选项。 |
+| **个性化** | 浅色/深色/跟随系统，Paper（默认）/Xcode/Fleet/Obsidian/Claude 配色，可配置快捷键和无障碍选项。 |
 
 PDF 和 PNG 导出需要本机安装 Chrome、Chromium 或 Edge；Windows 下首选浏览器启动失败时会自动尝试其他已安装的浏览器。
 
@@ -210,7 +210,7 @@ v0.2.0 将配置、状态、缓存与运行时数据分别写入用户主目录�
 
 ## 从源码构建
 
-准备 Rust 1.95.0 和当前平台的 GPUI 构建依赖，然后运行：
+准备 Rust 1.98.0 和当前平台的 GPUI 构建依赖，然后运行：
 
 ```text
 cargo build --release --locked
