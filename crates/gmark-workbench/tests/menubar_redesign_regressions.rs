@@ -78,94 +78,30 @@ struct ClipboardCaptureHandle {
 }
 
 impl PaneItemHandle for ClipboardCaptureHandle {
-    fn item_id(&self) -> PaneItemId {
-        self.item_id
-    }
-    fn format_id(&self) -> FormatId {
-        FormatId::MARKDOWN
-    }
-    fn file_path(&self, _cx: &App) -> Option<std::path::PathBuf> {
-        None
-    }
-    fn shared_document_id(&self, _cx: &App) -> Option<DocumentId> {
-        None
-    }
-    fn title(&self, _cx: &App) -> SharedString {
-        "capture.md".into()
-    }
-    fn is_dirty(&self, _cx: &App) -> bool {
-        false
-    }
-    fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
-        DocumentCapabilities::markdown()
-    }
-    fn dispatch_command(
-        &self,
-        _cmd: DocumentCommand,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> CommandDispatchResult {
-        CommandDispatchResult::Handled
-    }
-    fn can_detach(&self, _cx: &App) -> DetachGuard {
-        DetachGuard::Allowed
-    }
+    fn item_id(&self) -> PaneItemId { self.item_id }
+    fn format_id(&self) -> FormatId { FormatId::MARKDOWN }
+    fn file_path(&self, _cx: &App) -> Option<std::path::PathBuf> { None }
+    fn shared_document_id(&self, _cx: &App) -> Option<DocumentId> { None }
+    fn title(&self, _cx: &App) -> SharedString { "capture.md".into() }
+    fn is_dirty(&self, _cx: &App) -> bool { false }
+    fn capabilities(&self, _cx: &App) -> DocumentCapabilities { DocumentCapabilities::markdown() }
+    fn dispatch_command(&self, _c: DocumentCommand, _w: &mut Window, _cx: &mut App) -> CommandDispatchResult { CommandDispatchResult::Handled }
+    fn can_detach(&self, _cx: &App) -> DetachGuard { DetachGuard::Allowed }
     fn detach_state(&self, _cx: &App) -> DetachedPaneState {
-        DetachedPaneState {
-            item_id: self.item_id,
-            format_id: FormatId::MARKDOWN,
-            file_path: None,
-            shared_document_id: None,
-            dirty: false,
-            view_state: Default::default(),
-        }
+        DetachedPaneState { item_id: self.item_id, format_id: FormatId::MARKDOWN, file_path: None, shared_document_id: None, dirty: false, view_state: Default::default() }
     }
-    fn fork_view(&self, _window: &mut Window, _cx: &mut App) -> anyhow::Result<AnyPaneItem> {
-        anyhow::bail!("unused in regression test")
-    }
-    fn prepare_save(
-        &self,
-        _mode: SaveMode,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> anyhow::Result<PreparedSave> {
-        Ok(PreparedSave::NotDirty)
-    }
-    fn discard_unsaved(&self, _expected: usize, _cx: &mut App) -> anyhow::Result<DiscardOutcome> {
-        Ok(DiscardOutcome::NotDirty)
-    }
-    fn checkpoint_discarded_recovery(&self, _cx: &mut App) -> anyhow::Result<()> {
-        Ok(())
-    }
-    fn reload_from_disk(&self, _cx: &mut App) -> anyhow::Result<()> {
-        Ok(())
-    }
-    fn status_bar_contribution(&self, _cx: &App) -> StatusBarContribution {
-        StatusBarContribution::default()
-    }
-    fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
-        OutlineContribution::default()
-    }
-    fn accessibility_snapshot(&self, _cx: &App) -> PaneAccessibilitySnapshot {
-        PaneAccessibilitySnapshot::default()
-    }
-    fn dispatch_accessibility_action(
-        &self,
-        _action: PaneAccessibilityAction,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> bool {
-        false
-    }
-    fn serialize_view_state(&self, _cx: &App) -> gmark_config::WorkspaceSessionPaneViewState {
-        Default::default()
-    }
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.view.read(cx).focus_handle(cx)
-    }
-    fn view(&self) -> AnyView {
-        self.view.clone().into()
-    }
+    fn fork_view(&self, _w: &mut Window, _cx: &mut App) -> anyhow::Result<AnyPaneItem> { anyhow::bail!("unused") }
+    fn prepare_save(&self, _m: SaveMode, _w: &mut Window, _cx: &mut App) -> anyhow::Result<PreparedSave> { Ok(PreparedSave::NotDirty) }
+    fn discard_unsaved(&self, _e: usize, _cx: &mut App) -> anyhow::Result<DiscardOutcome> { Ok(DiscardOutcome::NotDirty) }
+    fn checkpoint_discarded_recovery(&self, _cx: &mut App) -> anyhow::Result<()> { Ok(()) }
+    fn reload_from_disk(&self, _cx: &mut App) -> anyhow::Result<()> { Ok(()) }
+    fn status_bar_contribution(&self, _cx: &App) -> StatusBarContribution { StatusBarContribution::default() }
+    fn outline_contribution(&self, _cx: &App) -> OutlineContribution { OutlineContribution::default() }
+    fn accessibility_snapshot(&self, _cx: &App) -> PaneAccessibilitySnapshot { PaneAccessibilitySnapshot::default() }
+    fn dispatch_accessibility_action(&self, _a: PaneAccessibilityAction, _w: &mut Window, _cx: &mut App) -> bool { false }
+    fn serialize_view_state(&self, _cx: &App) -> gmark_config::WorkspaceSessionPaneViewState { Default::default() }
+    fn focus_handle(&self, cx: &App) -> FocusHandle { self.view.read(cx).focus_handle(cx) }
+    fn view(&self) -> AnyView { self.view.clone().into() }
 }
 
 #[gpui::test]
@@ -259,6 +195,15 @@ fn self_drawn_menu_restores_focus_before_dispatching_cut_copy_paste_select_all(
 #[test]
 fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_source_in_palette() {
     let zh = I18nStrings::zh_cn();
+    fn action_ids(items: &[MenuBarItem]) -> Vec<&str> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                MenuBarItem::Action { id, .. } => Some(id.as_ref()),
+                _ => None,
+            })
+            .collect()
+    }
 
     // 1. 无焦点文档、Settings 与 OpenFailure 均隐藏第 4 菜单（绝不伪造「文本」菜单）。
     for fmt in [None, Some(FormatId::SETTINGS), Some(FormatId::OPEN_FAILURE)] {
@@ -271,49 +216,24 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
     let md_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::MARKDOWN), None);
     assert_eq!(md_menus.len(), 5);
     assert_eq!(md_menus[3].id.as_ref(), "menu.format.markdown");
-    let export_sub_ids: Vec<String> = md_menus[3]
+    let export_sub = md_menus[3]
         .items
         .iter()
         .find_map(|item| match item {
-            MenuBarItem::Submenu { id, items, .. } if id.as_ref() == "menu.format.export" => {
-                Some(
-                    items
-                        .iter()
-                        .filter_map(|sub| match sub {
-                            MenuBarItem::Action { id, .. } => Some(id.to_string()),
-                            _ => None,
-                        })
-                        .collect(),
-                )
-            }
+            MenuBarItem::Submenu { id, items, .. } if id.as_ref() == "menu.format.export" => Some(items),
             _ => None,
         })
         .expect("markdown export submenu");
     assert_eq!(
-        export_sub_ids,
-        vec![
-            "menu.format.export.html",
-            "menu.format.export.pdf",
-            "menu.format.export.image",
-        ]
+        action_ids(export_sub),
+        vec!["menu.format.export.html", "menu.format.export.pdf", "menu.format.export.image"]
     );
-    assert!(md_menus[3].items.iter().all(|item| !matches!(
-        item,
-        MenuBarItem::Action { id, .. } if id.as_ref() == "menu.format.outline"
-    )));
+    assert!(!action_ids(&md_menus[3].items).contains(&"menu.format.outline"));
 
     // 3. SVG 与图片菜单提供完整 4 项缩放命令，且 SVG 去除重复保存/切换模式。
     let svg_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::SVG), None);
-    let svg_ids: Vec<&str> = svg_menus[3]
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            MenuBarItem::Action { id, .. } => Some(id.as_ref()),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        svg_ids,
+        action_ids(&svg_menus[3].items),
         vec![
             "menu.format.svg_zoom_in",
             "menu.format.svg_zoom_out",
@@ -323,18 +243,9 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
             "menu.format.document_info",
         ]
     );
-
     let img_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::IMAGE), None);
-    let img_ids: Vec<&str> = img_menus[3]
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            MenuBarItem::Action { id, .. } => Some(id.as_ref()),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        img_ids,
+        action_ids(&img_menus[3].items),
         vec![
             "menu.format.image_zoom_in",
             "menu.format.image_zoom_out",
@@ -344,27 +255,13 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
         ]
     );
 
-    // 4. 帮助菜单移除了 404 的隐私说明外链。
-    let help_ids: Vec<&str> = md_menus[4]
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            MenuBarItem::Action { id, .. } => Some(id.as_ref()),
-            _ => None,
-        })
-        .collect();
+    // 4. 帮助菜单移除了 404 的隐私说明外链；命令面板保留「以安全源码模式打开…」。
     assert_eq!(
-        help_ids,
+        action_ids(&md_menus[4].items),
         vec!["menu.help.updates", "menu.help.crash_reports", "menu.help.about"]
     );
-
-    // 5. 「以安全源码模式打开…」虽移出文件菜单主干，但仍完整保留在命令面板。
     let palette = default_command_palette_catalog_localized(&zh);
-    assert!(
-        palette
-            .iter()
-            .any(|cmd| cmd.id.as_ref() == "shell.open_safe_source")
-    );
+    assert!(palette.iter().any(|cmd| cmd.id.as_ref() == "shell.open_safe_source"));
 }
 
 #[gpui::test]
@@ -479,4 +376,118 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
         .collect();
     assert_eq!(checked_themes, vec!["menu.view.theme_dark"]);
     let _ = ShortcutCommand::OpenPreferences;
+}
+
+#[gpui::test]
+fn menu_bar_focus_restore_handles_multi_switch_cancel_shrink_and_stale_handle(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let received_a = Arc::new(Mutex::new(Vec::new()));
+    let received_b = Arc::new(Mutex::new(Vec::new()));
+    let (mut menu_bar_out, mut view_a_out) = (None, None);
+    let recv_a = Arc::clone(&received_a);
+    let (wb, vcx) = cx.add_window_view(|window, cx| {
+        let mut wb = Workbench::new(cx);
+        let weak_wb = cx.entity().downgrade();
+        let bar = cx.new(|cx| {
+            let mut view = MenuBarView::new(weak_wb.clone(), cx);
+            view.set_on_shell_action(Arc::new(|action, window, cx| {
+                if let ShellChromeAction::Custom(cmd) = action && cmd.as_ref() == "shell:copy" {
+                    window.dispatch_action(Box::new(Copy), cx);
+                }
+            }));
+            view
+        });
+        menu_bar_out = Some(bar.clone());
+        wb.set_chrome_slot(Box::new(StandardChromeSlot::for_workbench(weak_wb).with_menu_bar(bar)), cx);
+        let view_a = cx.new(|cx| ClipboardCaptureView { focus_handle: cx.focus_handle(), received: recv_a });
+        view_a_out = Some(view_a.clone());
+        let item_a = ClipboardCaptureHandle { item_id: PaneItemId::new(), view: view_a };
+        wb.open_item_in_focused_pane(AnyPaneItem::new(item_a), cx).expect("open A");
+        let focus = wb.focused_item().expect("item A").focus_handle(cx);
+        window.focus(&focus, cx);
+        wb
+    });
+    let menu_bar = menu_bar_out.expect("menu bar");
+    let view_a = view_a_out.expect("view A");
+    vcx.simulate_resize(size(px(1200.0), px(720.0)));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // 1. 连续切换多个一级菜单（File -> View -> Edit）后激活 Copy，焦点不得误存为 MenuBarView 自身且送达编辑器 A。
+    vcx.update(|window, cx| {
+        let focus_a = view_a.read(cx).focus_handle(cx);
+        window.focus(&focus_a, cx);
+        menu_bar.update(cx, |bar, cx| {
+            bar.toggle_menu_with_focus(0, window, cx);
+            bar.toggle_menu_with_focus(2, window, cx);
+            bar.hover_switch_menu(1, cx);
+            let idx = bar.find_item_index(1, "menu.edit.copy").expect("copy");
+            assert!(bar.activate_item(1, idx, window, cx));
+        });
+        assert!(focus_a.is_focused(window));
+    });
+    assert_eq!(*received_a.lock().expect("lock"), vec!["copy"]);
+
+    // 2. Escape、遮罩点击与点击 GMark 品牌词标收起均将焦点恢复至编辑器 A。
+    vcx.update(|window, cx| {
+        menu_bar.update(cx, |bar, cx| bar.toggle_menu_with_focus(0, window, cx));
+        window.draw(cx).clear(cx);
+    });
+    vcx.simulate_keystrokes("escape");
+    vcx.update(|window, cx| {
+        assert_eq!(menu_bar.read(cx).open_menu_index(), None);
+        assert!(view_a.read(cx).focus_handle(cx).is_focused(window));
+        menu_bar.update(cx, |bar, cx| bar.toggle_menu_with_focus(0, window, cx));
+        window.draw(cx).clear(cx);
+    });
+    vcx.simulate_click(gpui::point(px(900.0), px(400.0)), gpui::Modifiers::none());
+    vcx.update(|window, cx| {
+        assert_eq!(menu_bar.read(cx).open_menu_index(), None);
+        assert!(view_a.read(cx).focus_handle(cx).is_focused(window));
+        menu_bar.update(cx, |bar, cx| {
+            bar.toggle_menu_with_focus(1, window, cx);
+            bar.toggle_expanded_with_focus(window, cx);
+            assert!(!bar.is_expanded());
+            assert_eq!(bar.open_menu_index(), None);
+            bar.toggle_expanded_with_focus(window, cx);
+        });
+        assert!(view_a.read(cx).focus_handle(cx).is_focused(window));
+    });
+
+    // 3. 展开第 5 个菜单（索引 4：帮助）时关闭文档使菜单从 5 项收缩至 4 项（原焦点句柄亦失效）：
+    //    render 自动重置 open_menu_index 与 restore_focus，不 panic；随后打开编辑器 B 并重新开菜单可精准捕获 B 焦点。
+    vcx.update(|window, cx| {
+        menu_bar.update(cx, |bar, cx| bar.toggle_menu_with_focus(4, window, cx));
+        assert_eq!(menu_bar.read(cx).open_menu_index(), Some(4));
+        wb.update(cx, |wb, cx| {
+            let pane = wb.focused_pane_id();
+            let tab = wb.pane_tree().pane(pane).and_then(|p| p.active_tab_id()).expect("tab A");
+            let _ = wb.request_close_tab(pane, tab, window, cx);
+        });
+        window.draw(cx).clear(cx);
+        assert_eq!(menu_bar.read(cx).menus().len(), 4);
+        assert_eq!(menu_bar.read(cx).open_menu_index(), None);
+    });
+
+    // 关闭状态时原句柄失效，再次取消/恢复不 panic，且新打开编辑器 B 后可正常捕获并派发 Copy 到 B。
+    let recv_b = Arc::clone(&received_b);
+    let view_b = vcx.update(|window, cx| {
+        menu_bar.update(cx, |bar, cx| bar.close_menu_with_focus_restore(window, cx));
+        let view_b = cx.new(|cx| ClipboardCaptureView { focus_handle: cx.focus_handle(), received: recv_b });
+        let item_b = ClipboardCaptureHandle { item_id: PaneItemId::new(), view: view_b.clone() };
+        wb.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(AnyPaneItem::new(item_b), cx).expect("open B");
+        });
+        let focus_b = view_b.read(cx).focus_handle(cx);
+        window.focus(&focus_b, cx);
+        window.draw(cx).clear(cx);
+        menu_bar.update(cx, |bar, cx| {
+            bar.toggle_menu_with_focus(1, window, cx);
+            let idx = bar.find_item_index(1, "menu.edit.copy").expect("copy");
+            assert!(bar.activate_item(1, idx, window, cx));
+        });
+        assert!(focus_b.is_focused(window));
+        view_b
+    });
+    let _ = view_b;
+    assert_eq!(*received_b.lock().expect("lock"), vec!["copy"]);
 }

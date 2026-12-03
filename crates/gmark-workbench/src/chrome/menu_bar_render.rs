@@ -41,9 +41,9 @@ pub(super) fn render_brand_button(
         .text_color(style.text_primary)
         .whitespace_nowrap()
         .child("GMark")
-        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
             if event.standard_click() {
-                this.toggle_expanded(cx);
+                this.toggle_expanded_with_focus(window, cx);
             }
         }))
         .into_any_element()
