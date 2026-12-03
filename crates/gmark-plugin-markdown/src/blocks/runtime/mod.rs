@@ -297,8 +297,7 @@ pub struct Block {
     pub table_column_layout: Option<TableColumnLayout>,
     pub table_view_key: Option<SharedString>,
     pub table_column_resize_session: Option<TableColumnResizeSession>,
-    pub table_column_resize_focus_handle: FocusHandle,
-    pub table_column_resize_boundary: Option<usize>,
+    pub table_column_resize_focus_handles: Vec<FocusHandle>,
     /// Visible-text range of an inline `$...$` fragment while it is being
     /// edited structurally. Display-math blocks leave this unset.
     pub math_edit_inline_range: Option<Range<usize>>,

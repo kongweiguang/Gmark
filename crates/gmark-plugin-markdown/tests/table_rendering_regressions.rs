@@ -9,15 +9,15 @@ use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
-    TableCellPosition, TableColumnAlignment,
+    TableCellPosition, TableColumnAlignment, TableColumnLayout,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gmark_workbench::DocumentOpenRequest;
 use gpui::{
-    App, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
-    VisualTestContext, Window, div, px,
+    App, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
+    TestAppContext, VisualTestContext, Window, div, point, px,
 };
 use tempfile::TempDir;
 
@@ -29,7 +29,9 @@ impl Render for MarkdownViewHost {
     }
 }
 
+/// 使用实际快捷键绑定，确保焦点控件与编辑器动作的分发顺序同真实应用一致。
 fn init_markdown_globals(cx: &mut App) {
+    gmark_ui::actions::install_keybindings(cx, &Default::default());
     cx.set_global(ThemeManager::default());
     cx.set_global(I18nManager::default());
     VisualPreferencesManager::init(cx, Default::default());
@@ -482,4 +484,418 @@ async fn last_table_cell_stays_inside_surface_border(cx: &mut TestAppContext) {
             );
         });
     }
+}
+
+/// 超宽表格的键盘和鼠标步长都应以渲染后的内容宽度计算，不受可视区域宽度影响。
+#[gpui::test]
+async fn wide_table_keyboard_and_mouse_resize_share_rendered_width(cx: &mut TestAppContext) {
+    let source = format!(
+        "| short | {} |\n| --- | --- |\n| a | b |\n",
+        "longword".repeat(300)
+    );
+    let (_dir, view, vcx) = open_markdown_view_in_window(&source, MarkdownViewMode::Live, cx);
+    vcx.run_until_parked();
+    let table = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|entry| entry.entity.read(cx).kind() == BlockKind::Table)
+            .expect("wide table exists")
+            .entity
+            .clone()
+    });
+    table.update(vcx, |block, cx| {
+        block.set_table_column_layout(TableColumnLayout::from_fractions(&[0.10, 0.90]));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let surface = vcx
+        .debug_bounds("table-surface")
+        .expect("table surface rendered");
+    let (host_width, border_width, before) = vcx.read(|cx| {
+        let block = table.read(cx);
+        let border = cx
+            .global::<ThemeManager>()
+            .current()
+            .markdown_style
+            .blocks
+            .table_border_width;
+        (
+            f32::from(block.last_bounds.expect("host bounds").size.width),
+            border,
+            block
+                .table_column_layout
+                .as_ref()
+                .expect("layout")
+                .fraction(0),
+        )
+    });
+    let content_width = f32::from(surface.size.width) - 2.0 * border_width;
+    assert!(
+        content_width > host_width * 1.5,
+        "fixture must overflow the host"
+    );
+    let divider = point(
+        surface.left() + px(border_width + before * content_width),
+        surface.top() + px(20.0),
+    );
+    vcx.simulate_mouse_move(divider, None, Modifiers::none());
+    vcx.simulate_click(divider, Modifiers::none());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("right");
+    vcx.run_until_parked();
+    let keyboard = vcx.read(|cx| {
+        table
+            .read(cx)
+            .table_column_layout
+            .as_ref()
+            .expect("layout")
+            .fraction(0)
+    });
+    assert!(
+        ((keyboard - before) * content_width - 8.0).abs() < 0.75,
+        "Right must move the rendered divider 8px: before={before}, after={keyboard}, content={content_width}, host={host_width}"
+    );
+
+    table.update(vcx, |block, cx| {
+        block.set_table_column_layout(TableColumnLayout::from_fractions(&[before, 1.0 - before]));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_mouse_move(divider, None, Modifiers::none());
+    vcx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+    let moved = point(divider.x + px(8.0), divider.y);
+    vcx.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::none());
+    vcx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    let mouse = vcx.read(|cx| {
+        table
+            .read(cx)
+            .table_column_layout
+            .as_ref()
+            .expect("layout")
+            .fraction(0)
+    });
+    assert!(
+        ((mouse - before) * content_width - 8.0).abs() < 0.75,
+        "mouse drag must move the same rendered divider 8px: before={before}, after={mouse}"
+    );
+}
+
+/// 每条分隔线必须保有独立焦点，否则第一列按键会落到最后一列的监听器。
+#[gpui::test]
+async fn three_column_keyboard_resize_follows_clicked_divider(cx: &mut TestAppContext) {
+    let source = "| one | two | three |\n| --- | --- | --- |\n| a | b | c |\n";
+    let (_dir, view, vcx) = open_markdown_view_in_window(source, MarkdownViewMode::Live, cx);
+    vcx.run_until_parked();
+    let table = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|entry| entry.entity.read(cx).kind() == BlockKind::Table)
+            .expect("table exists")
+            .entity
+            .clone()
+    });
+    table.update(vcx, |block, cx| {
+        block.set_table_column_layout(TableColumnLayout::from_fractions(&[0.25, 0.35, 0.40]));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let surface = vcx.debug_bounds("table-surface").expect("surface rendered");
+    let (border, before) = vcx.read(|cx| {
+        let border = cx
+            .global::<ThemeManager>()
+            .current()
+            .markdown_style
+            .blocks
+            .table_border_width;
+        (
+            border,
+            table
+                .read(cx)
+                .table_column_layout
+                .as_ref()
+                .expect("layout")
+                .fractions(),
+        )
+    });
+    let content_width = f32::from(surface.size.width) - 2.0 * border;
+    let divider = point(
+        surface.left() + px(border + before[0] * content_width),
+        surface.top() + px(20.0),
+    );
+    vcx.simulate_mouse_move(divider, None, Modifiers::none());
+    vcx.simulate_click(divider, Modifiers::none());
+    vcx.simulate_keystrokes("right");
+    vcx.run_until_parked();
+    let after = vcx.read(|cx| {
+        table
+            .read(cx)
+            .table_column_layout
+            .as_ref()
+            .expect("layout")
+            .fractions()
+    });
+    assert!(
+        ((after[0] - before[0]) * content_width - 8.0).abs() < 0.75,
+        "first divider must move 8px, before={before:?}, after={after:?}"
+    );
+    assert!(
+        (after[2] - before[2]).abs() < 0.0001,
+        "unrelated third column must remain unchanged, before={before:?}, after={after:?}"
+    );
+    for (key, expected_delta) in [("left", -8.0), ("home", -32.0), ("end", 32.0)] {
+        let previous = vcx.read(|cx| {
+            table
+                .read(cx)
+                .table_column_layout
+                .as_ref()
+                .unwrap()
+                .fraction(0)
+        });
+        vcx.simulate_keystrokes(key);
+        vcx.run_until_parked();
+        let next = vcx.read(|cx| {
+            table
+                .read(cx)
+                .table_column_layout
+                .as_ref()
+                .unwrap()
+                .fraction(0)
+        });
+        assert!(
+            ((next - previous) * content_width - expected_delta).abs() < 0.75,
+            "{key} must move {expected_delta}px, before={previous}, after={next}"
+        );
+    }
+    table.update(vcx, |block, cx| {
+        let minimum = 48.0 / content_width;
+        block.set_table_column_layout(TableColumnLayout::from_fractions(&[
+            0.5,
+            minimum,
+            0.5 - minimum,
+        ]));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let (before_limit, cursor) = vcx.read(|cx| {
+        let block = table.read(cx);
+        (
+            block.table_column_layout.as_ref().unwrap().fractions(),
+            block.cursor_offset(),
+        )
+    });
+    vcx.simulate_keystrokes("right");
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let block = table.read(cx);
+        assert_eq!(
+            block.table_column_layout.as_ref().unwrap().fractions(),
+            before_limit
+        );
+        assert_eq!(
+            block.cursor_offset(),
+            cursor,
+            "limit must not move the parent editor cursor"
+        );
+    });
+}
+
+/// 只读切换可能发生在拖拽中，残留鼠标、键盘或双击复位均不得继续修改布局。
+#[gpui::test]
+async fn table_resize_stops_when_read_only_during_drag(cx: &mut TestAppContext) {
+    let source = "| one | two |\n| --- | --- |\n| a | b |\n";
+    let (_dir, view, vcx) = open_markdown_view_in_window(source, MarkdownViewMode::Live, cx);
+    vcx.run_until_parked();
+    let table = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|entry| entry.entity.read(cx).kind() == BlockKind::Table)
+            .expect("table exists")
+            .entity
+            .clone()
+    });
+    let surface = vcx.debug_bounds("table-surface").expect("surface rendered");
+    let (border, before) = vcx.read(|cx| {
+        let border = cx
+            .global::<ThemeManager>()
+            .current()
+            .markdown_style
+            .blocks
+            .table_border_width;
+        (
+            border,
+            table
+                .read(cx)
+                .table_column_layout
+                .as_ref()
+                .expect("layout")
+                .fractions(),
+        )
+    });
+    let content_width = f32::from(surface.size.width) - 2.0 * border;
+    let divider = point(
+        surface.left() + px(border + before[0] * content_width),
+        surface.top() + px(20.0),
+    );
+    vcx.simulate_mouse_move(divider, None, Modifiers::none());
+    vcx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+    vcx.read(|cx| {
+        assert!(
+            table.read(cx).table_column_resize_session.is_some(),
+            "drag started"
+        )
+    });
+    table.update(vcx, |block, cx| {
+        block.set_read_only(true);
+        assert!(
+            block.table_column_resize_session.is_none(),
+            "read-only must cancel drag"
+        );
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_mouse_move(
+        point(divider.x + px(20.0), divider.y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    table.update(vcx, |block, cx| {
+        assert!(!block.update_table_column_resize(divider.x + px(20.0), cx));
+        block.resize_table_column_by_delta(0, content_width, 8.0, cx);
+        block.reset_table_column_layout(cx);
+        assert_eq!(
+            block
+                .table_column_layout
+                .as_ref()
+                .expect("layout preserved")
+                .fractions(),
+            before
+        );
+    });
+    vcx.simulate_mouse_up(
+        point(divider.x + px(20.0), divider.y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+}
+
+/// 源码模式隐藏表格时可能错过鼠标释放，返回后普通拖选不能复活旧的列宽手势。
+#[gpui::test]
+async fn table_resize_is_cancelled_across_source_mode(cx: &mut TestAppContext) {
+    let source = "| one | two |\n| --- | --- |\n| a | b |\n";
+    let (_dir, view, vcx) = open_markdown_view_in_window(source, MarkdownViewMode::Live, cx);
+    vcx.run_until_parked();
+    let table = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|entry| entry.entity.read(cx).kind() == BlockKind::Table)
+            .expect("table exists")
+            .entity
+            .clone()
+    });
+    let surface = vcx.debug_bounds("table-surface").expect("surface rendered");
+    let (border, before) = vcx.read(|cx| {
+        (
+            cx.global::<ThemeManager>()
+                .current()
+                .markdown_style
+                .blocks
+                .table_border_width,
+            table
+                .read(cx)
+                .table_column_layout
+                .as_ref()
+                .expect("layout")
+                .fractions(),
+        )
+    });
+    let content_width = f32::from(surface.size.width) - 2.0 * border;
+    let divider = point(
+        surface.left() + px(border + before[0] * content_width),
+        surface.top() + px(20.0),
+    );
+    vcx.simulate_mouse_move(divider, None, Modifiers::none());
+    vcx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+    vcx.read(|cx| {
+        assert!(
+            table.read(cx).table_column_resize_session.is_some(),
+            "drag started"
+        )
+    });
+    view.update(vcx, |view, cx| {
+        view.set_view_mode(MarkdownViewMode::Source, cx)
+    });
+    vcx.run_until_parked();
+    vcx.simulate_mouse_up(divider, MouseButton::Left, Modifiers::none());
+    view.update(vcx, |view, cx| {
+        view.set_view_mode(MarkdownViewMode::Live, cx)
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(
+            table.read(cx).table_column_resize_session.is_none(),
+            "mode switch must cancel drag"
+        )
+    });
+    table.update(vcx, |block, cx| {
+        assert!(!block.update_table_column_resize(divider.x + px(20.0), cx));
+        assert_eq!(
+            block
+                .table_column_layout
+                .as_ref()
+                .expect("layout")
+                .fractions(),
+            before
+        );
+    });
+}
+
+/// 系统丢失释放事件时，无按键移动应终止会话，防止下一次拖选继续调整列宽。
+#[gpui::test]
+async fn table_resize_is_cancelled_on_unpressed_mouse_move(cx: &mut TestAppContext) {
+    let source = "| one | two |\n| --- | --- |\n| a | b |\n";
+    let (_dir, view, vcx) = open_markdown_view_in_window(source, MarkdownViewMode::Live, cx);
+    vcx.run_until_parked();
+    let table = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|entry| entry.entity.read(cx).kind() == BlockKind::Table)
+            .expect("table exists")
+            .entity
+            .clone()
+    });
+    let surface = vcx.debug_bounds("table-surface").expect("surface rendered");
+    let divider = point(
+        surface.left() + surface.size.width / 2.0,
+        surface.top() + px(20.0),
+    );
+    vcx.simulate_mouse_move(divider, None, Modifiers::none());
+    vcx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+    vcx.read(|cx| {
+        assert!(
+            table.read(cx).table_column_resize_session.is_some(),
+            "drag started"
+        )
+    });
+    vcx.simulate_mouse_move(
+        point(divider.x + px(2.0), divider.y),
+        None,
+        Modifiers::none(),
+    );
+    vcx.read(|cx| {
+        assert!(
+            table.read(cx).table_column_resize_session.is_none(),
+            "unpressed move must cancel drag"
+        )
+    });
 }

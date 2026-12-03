@@ -82,10 +82,15 @@ impl MarkdownView {
         self.view_mode
     }
 
-    /// 切换本窗格独立的视图模式，并同步块的只读态、替换栏可见性、源码表面与无障碍修订号。
+    /// 切换模式前结束表格手势，避免隐藏表格错过鼠标释放后恢复旧拖拽。
     pub fn set_view_mode(&mut self, mode: MarkdownViewMode, cx: &mut Context<Self>) {
         if self.view_mode == mode {
             return;
+        }
+        for entry in self.tree.visible_blocks() {
+            entry.entity.update(cx, |block, cx| {
+                block.finish_table_column_resize(cx);
+            });
         }
         self.view_mode = mode;
         if mode.is_read_only_projection() {

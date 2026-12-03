@@ -50,18 +50,17 @@ impl Block {
         self.table_column_layout = layout;
     }
 
+    /// 拖拽只保存本次起点与实际内容宽度；焦点由所属分隔线独立持有。
     pub fn start_table_column_resize(
         &mut self,
         boundary: usize,
         start_x: Pixels,
         table_width: f32,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.is_read_only() || self.table_column_layout.is_none() {
             return;
         }
-        self.table_column_resize_boundary = Some(boundary);
         self.table_column_resize_session =
             self.table_column_layout
                 .clone()
@@ -71,16 +70,19 @@ impl Block {
                     start_layout,
                     table_width: table_width.max(1.0),
                 });
-        self.table_column_resize_focus_handle.focus(window, cx);
         cx.stop_propagation();
         cx.notify();
     }
 
+    /// 只读切换立即阻止仍存活的拖拽会话修改列宽。
     pub fn update_table_column_resize(
         &mut self,
         pointer_x: Pixels,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.is_read_only() {
+            return false;
+        }
         let Some(session) = self.table_column_resize_session.as_ref() else {
             return false;
         };
@@ -104,15 +106,16 @@ impl Block {
         true
     }
 
+    /// 结束拖拽时清除会话，键盘焦点仍由当前分隔线持有。
     pub fn finish_table_column_resize(&mut self, cx: &mut Context<Self>) -> bool {
         let changed = self.table_column_resize_session.take().is_some();
-        self.table_column_resize_boundary = None;
         if changed {
             cx.notify();
         }
         changed
     }
 
+    /// 丢失释放事件后以无按键的移动结束会话，避免后续拖选误改列宽。
     pub fn on_table_column_resize_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
@@ -121,6 +124,8 @@ impl Block {
     ) {
         if event.dragging() {
             self.update_table_column_resize(event.position.x, cx);
+        } else {
+            self.finish_table_column_resize(cx);
         }
     }
 
@@ -133,10 +138,13 @@ impl Block {
         self.finish_table_column_resize(cx);
     }
 
+    /// 复位会放弃当前拖拽，并同步已持久化的列宽状态。
     pub fn reset_table_column_layout(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() {
+            return;
+        }
         self.table_column_layout = None;
         self.table_column_resize_session = None;
-        self.table_column_resize_boundary = None;
         if let Some(key) = self.table_view_key.as_ref() {
             cx.emit(BlockEvent::ResetTableColumnLayout {
                 key: key.to_string(),
@@ -145,31 +153,22 @@ impl Block {
         cx.notify();
     }
 
-    pub fn on_table_column_resize_key(
+    /// 使用实际渲染宽度调整列宽，统一处理可配置快捷键对应的步长。
+    pub fn resize_table_column_by_delta(
         &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
+        boundary: usize,
+        content_width: f32,
+        delta: f32,
         cx: &mut Context<Self>,
     ) {
-        let Some(boundary) = self.table_column_resize_boundary else {
+        if self.is_read_only() {
             return;
-        };
-        let delta = match event.keystroke.key.as_str() {
-            "left" => -8.0,
-            "right" => 8.0,
-            "home" => -32.0,
-            "end" => 32.0,
-            _ => return,
-        };
+        }
         let Some(layout) = self.table_column_layout.clone() else {
             return;
         };
-        let width = self
-            .last_bounds
-            .map(|bounds| f32::from(bounds.size.width))
-            .unwrap_or(800.0);
         let mut next = layout;
-        if !next.resize_boundary(boundary, delta, width.max(1.0), 48.0) {
+        if !next.resize_boundary(boundary, delta, content_width.max(1.0), 48.0) {
             return;
         }
         self.table_column_layout = Some(next.clone());
@@ -179,11 +178,11 @@ impl Block {
                 fractions: next.fractions(),
             });
         }
-        self.table_column_resize_focus_handle.focus(window, cx);
         cx.stop_propagation();
         cx.notify();
     }
 
+    /// 解除表格运行时关联时同时释放瞬态拖拽，避免旧文档状态泄漏。
     pub fn clear_table_runtime(&mut self) {
         self.table_runtime = None;
         self.table_axis_preview = None;
@@ -202,7 +201,7 @@ impl Block {
         self.table_column_layout = None;
         self.table_view_key = None;
         self.table_column_resize_session = None;
-        self.table_column_resize_boundary = None;
+        self.table_column_resize_focus_handles.clear();
     }
 
     pub fn set_table_axis_visual_state(

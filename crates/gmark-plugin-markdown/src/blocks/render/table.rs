@@ -6,6 +6,7 @@ use super::table_controls::{
 };
 use super::*;
 use crate::markdown::table::TableData;
+use gmark_ui::actions::{End, Home, MoveLeft, MoveRight};
 
 impl Block {
     /// 渲染零抖动原生表格：外容器恒定 `py(14px)`，表格本体宽高在悬停/聚焦/开菜单时严格不变，
@@ -108,6 +109,7 @@ impl Block {
         let weak_table_block = cx.entity().downgrade();
         let table_entity_id = self.record.id;
         let divider_hover = wb.control_hover;
+        let divider_focus = wb.focus_ring;
 
         let (header_row, body_rows) = self.render_table_header_and_body_rows(
             runtime,
@@ -126,19 +128,34 @@ impl Block {
         rows.extend(body_rows);
 
         let mut divider_offset_px = 0.0f32;
-        let divider_focus_handle = self.table_column_resize_focus_handle.clone();
+        let divider_count = column_count.saturating_sub(1);
+        while self.table_column_resize_focus_handles.len() < divider_count {
+            self.table_column_resize_focus_handles
+                .push(cx.focus_handle());
+        }
+        self.table_column_resize_focus_handles
+            .truncate(divider_count);
+        let divider_focus_handles = self.table_column_resize_focus_handles.clone();
         let divider_block = weak_table_block.clone();
         let dividers = column_widths
             .iter()
             .copied()
             .enumerate()
-            .take(column_count.saturating_sub(1))
+            .take(if self.is_read_only() {
+                0
+            } else {
+                divider_count
+            })
             .map(move |(boundary, col_width)| {
                 divider_offset_px += col_width;
                 let offset_px = divider_offset_px;
-                let focus_handle = divider_focus_handle.clone();
+                let focus_handle = divider_focus_handles[boundary].clone();
+                let mouse_focus = focus_handle.clone();
                 let block = divider_block.clone();
-                let key_block = divider_block.clone();
+                let left_block = divider_block.clone();
+                let right_block = divider_block.clone();
+                let home_block = divider_block.clone();
+                let end_block = divider_block.clone();
                 div()
                     .id(ElementId::Name(
                         format!("table-column-divider-{table_entity_id}-{boundary}").into(),
@@ -152,7 +169,9 @@ impl Block {
                     .tab_index(0)
                     .track_focus(&focus_handle)
                     .hover(move |this| this.bg(divider_hover.opacity(0.5)))
+                    .focus(move |this| this.bg(divider_focus.opacity(0.35)))
                     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                        mouse_focus.focus(window, cx);
                         let _ = block.update(cx, |block, cx| {
                             if event.click_count >= 2 {
                                 block.reset_table_column_layout(cx);
@@ -161,17 +180,35 @@ impl Block {
                                     boundary,
                                     event.position.x,
                                     content_width,
-                                    window,
                                     cx,
                                 );
                             }
                         });
                         cx.stop_propagation();
                     })
-                    .on_key_down(move |event, window, cx| {
-                        let _ = key_block.update(cx, |block, cx| {
-                            block.table_column_resize_boundary = Some(boundary);
-                            block.on_table_column_resize_key(event, window, cx);
+                    // 子节点消费导航动作，即使列宽触及下限也不能交给父编辑器移动光标。
+                    .on_action(move |_: &MoveLeft, _, cx| {
+                        cx.stop_propagation();
+                        let _ = left_block.update(cx, |block, cx| {
+                            block.resize_table_column_by_delta(boundary, content_width, -8.0, cx);
+                        });
+                    })
+                    .on_action(move |_: &MoveRight, _, cx| {
+                        cx.stop_propagation();
+                        let _ = right_block.update(cx, |block, cx| {
+                            block.resize_table_column_by_delta(boundary, content_width, 8.0, cx);
+                        });
+                    })
+                    .on_action(move |_: &Home, _, cx| {
+                        cx.stop_propagation();
+                        let _ = home_block.update(cx, |block, cx| {
+                            block.resize_table_column_by_delta(boundary, content_width, -32.0, cx);
+                        });
+                    })
+                    .on_action(move |_: &End, _, cx| {
+                        cx.stop_propagation();
+                        let _ = end_block.update(cx, |block, cx| {
+                            block.resize_table_column_by_delta(boundary, content_width, 32.0, cx);
                         });
                     })
                     .into_any_element()

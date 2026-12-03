@@ -38,6 +38,8 @@ impl Block {
         self.code_language_marked_range = None;
         self.math_marked_range = None;
         if read_only {
+            // 只读期间可能错过释放事件，解锁后不能恢复旧手势。
+            self.table_column_resize_session = None;
             self.selection_toolbar_link_input = None;
             self.selection_toolbar_link_focus = None;
             self.selection_toolbar_link_range = None;
