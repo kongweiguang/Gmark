@@ -55,7 +55,7 @@ mod acknowledgement;
 mod startup;
 
 pub(crate) use acknowledgement::{take_update_acknowledgement, write_update_acknowledgement};
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 pub(crate) use acknowledgement::{
     validate_external_v2_install_binding_against, write_update_acknowledgement_for_target,
 };

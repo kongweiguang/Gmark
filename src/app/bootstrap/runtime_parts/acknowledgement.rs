@@ -23,7 +23,7 @@ pub(crate) fn write_update_acknowledgement(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 // 原因：测试夹具需要复用生产校验流程并显式绑定安装目标，避免为测试引入旁路协议。
 pub(crate) fn write_update_acknowledgement_for_target(
     requested_path: &Path,

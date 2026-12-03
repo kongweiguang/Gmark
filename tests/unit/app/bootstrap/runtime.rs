@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use gmark_update_core::{ApplyPlanV1, ApplyPlanV2, write_apply_plan, write_apply_plan_v2};
 
+use super::{take_update_acknowledgement, write_update_acknowledgement};
+#[cfg(not(target_os = "macos"))]
 use super::{
-    take_update_acknowledgement, validate_external_v2_install_binding_against,
-    write_update_acknowledgement, write_update_acknowledgement_for_target,
+    validate_external_v2_install_binding_against, write_update_acknowledgement_for_target,
 };
 
 const TARGET_VERSION: &str = "1.1.0";
@@ -542,6 +543,8 @@ fn v2_active_transaction(updates_root: &Path) -> PathBuf {
     plan.acknowledgement_path
 }
 
+#[cfg(not(target_os = "macos"))]
+// 原因：仅非 macOS 的安装路径夹具需要篡改计划，以验证绑定校验拒绝伪造内容。
 fn rewrite_v2_plan(transaction: &Path, plan: &ApplyPlanV2) {
     std::fs::write(
         transaction.join(ApplyPlanV2::PLAN_FILE_NAME),
