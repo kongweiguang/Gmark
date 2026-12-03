@@ -8,11 +8,26 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 
-/// 剥离 Windows 扩展长路径前缀（`\\?\` / `\\?\UNC\`）并做尽力规范化，
-/// 使工作区路径、临时目录路径与 `DocumentService` 路径在全平台下稳定对齐。
+/// 剥离 Windows 扩展长路径前缀并尽力规范化；缺失路径仍解析最深的现存祖先，
+/// 保证创建或删除前后的目录别名能够与工作区真实路径对齐。
 #[must_use]
 pub fn normalize_workspace_path(path: &Path) -> PathBuf {
-    let resolved = fs::canonicalize(path).unwrap_or_else(|_| clean_lexical_path(path));
+    let resolved = fs::canonicalize(path)
+        .ok()
+        .or_else(|| {
+            path.ancestors().skip(1).find_map(|ancestor| {
+                let suffix = path.strip_prefix(ancestor).ok()?;
+                let base = if ancestor.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    ancestor
+                };
+                fs::canonicalize(base)
+                    .ok()
+                    .map(|resolved| clean_lexical_path(&resolved.join(suffix)))
+            })
+        })
+        .unwrap_or_else(|| clean_lexical_path(path));
     strip_windows_verbatim_prefix(&resolved)
 }
 

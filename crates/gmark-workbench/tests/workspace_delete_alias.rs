@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use gmark_workbench::workspace::{
-    DirectoryTrashPort, normalize_workspace_path, path_is_within, paths_match,
+    DirectoryTrashPort, GitIgnoreStack, normalize_workspace_path, path_is_within, paths_match,
     plan_workspace_delete,
 };
 use tempfile::TempDir;
@@ -78,6 +78,51 @@ fn deleting_through_a_parent_alias_keeps_the_tab_path_identifiable() {
     fs::remove_dir(&replacement).expect("remove planned target");
     create_directory_alias(&inside_target, &replacement);
     assert!(replacement_plan.execute(&trash_port).is_err());
+}
+
+/// 不存在的文件仍需继承已存在祖先的真实路径，否则别名会让忽略规则失效。
+#[test]
+fn missing_paths_use_the_resolved_existing_ancestor() {
+    let temp = TempDir::new().expect("workspace fixture");
+    let real_root = temp.path().join("real");
+    let alias_root = temp.path().join("alias");
+    fs::create_dir_all(real_root.join("sub")).expect("create workspace");
+    fs::create_dir(real_root.join(".git")).expect("create metadata directory");
+    fs::write(real_root.join(".gitignore"), "*.log\nbuild/\n").expect("write ignore rules");
+    create_directory_alias(&real_root, &alias_root);
+
+    let real_sub = normalize_workspace_path(&real_root.join("sub"));
+    assert_eq!(
+        normalize_workspace_path(&alias_root.join("sub/missing/deep.md")),
+        real_sub.join("missing/deep.md")
+    );
+    assert_eq!(
+        normalize_workspace_path(&alias_root.join("sub/../missing.md")),
+        normalize_workspace_path(&real_root).join("missing.md")
+    );
+    #[cfg(windows)]
+    {
+        let alternate_case = std::path::PathBuf::from(alias_root.to_string_lossy().to_uppercase());
+        assert_eq!(
+            normalize_workspace_path(&alternate_case.join("sub/missing.md")),
+            real_sub.join("missing.md")
+        );
+    }
+
+    let stack = GitIgnoreStack::for_root(&alias_root);
+    assert!(stack.is_ignored(&alias_root.join(".git/HEAD"), false));
+    assert!(stack.is_ignored(&alias_root.join("missing.log"), false));
+    assert!(stack.is_ignored(&alias_root.join("build/nested/output"), false));
+    assert!(!stack.is_ignored(&alias_root.join("sub/missing.md"), false));
+
+    let outside = TempDir::new().expect("outside workspace");
+    create_directory_alias(outside.path(), &real_root.join("outside"));
+    let missing_outside = alias_root.join("outside/missing.md");
+    assert_eq!(
+        normalize_workspace_path(&missing_outside),
+        normalize_workspace_path(outside.path()).join("missing.md")
+    );
+    assert!(!path_is_within(&missing_outside, &real_root));
 }
 
 /// Windows 使用无需管理员权限的目录联接，Unix 使用符号链接，固定相同的路径别名场景。
