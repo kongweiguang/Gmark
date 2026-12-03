@@ -2,7 +2,7 @@
 
 //! Backend-agnostic CSV/TSV index, sliding row/column window, header toggle, and session layout.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -14,6 +14,12 @@ pub use super::query::{PreparedTabularEdit, compare_cell_values, delimited_recor
 
 /// Default visible column window width for wide CSV/TSV files.
 pub const DEFAULT_COLUMN_WINDOW: usize = DEFAULT_DELIMITED_COLUMN_WINDOW;
+/// Minimum allowed user-configured column width in pixels.
+pub const MIN_COLUMN_WIDTH: f32 = 64.0;
+/// Maximum allowed user-configured column width in pixels.
+pub const MAX_COLUMN_WIDTH: f32 = 640.0;
+/// Upper bound applied when auto-fitting a column from sampled cell content.
+pub const AUTO_FIT_MAX_COLUMN_WIDTH: f32 = 480.0;
 pub(super) const MAX_FILTER_RESULTS: usize = 50_000;
 pub(super) const MAX_SORTABLE_ROWS: u64 = 20_000;
 
@@ -46,13 +52,19 @@ pub struct ColumnSort {
 }
 
 /// Serializable layout snapshot persisted inside `WorkspaceSessionPaneViewState::table_layout`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TabularLayoutSnapshot {
     pub column_window_start: usize,
     pub filter_column: Option<usize>,
     pub sort: Option<ColumnSort>,
     #[serde(default = "default_has_headers")]
     pub has_headers: bool,
+    #[serde(default)]
+    pub column_widths: BTreeMap<usize, f32>,
+    #[serde(default)]
+    pub pinned_columns: usize,
+    #[serde(default)]
+    pub horizontal_scroll_px: f32,
 }
 
 impl Default for TabularLayoutSnapshot {
@@ -62,6 +74,9 @@ impl Default for TabularLayoutSnapshot {
             filter_column: None,
             sort: None,
             has_headers: true,
+            column_widths: BTreeMap::new(),
+            pinned_columns: 0,
+            horizontal_scroll_px: 0.0,
         }
     }
 }
@@ -74,6 +89,11 @@ pub struct TabularModel {
     pub index: Option<DelimitedIndex>,
     pub column_window_start: usize,
     pub column_window_size: usize,
+    pub column_widths: BTreeMap<usize, f32>,
+    pub pinned_columns: usize,
+    pub horizontal_scroll_px: f32,
+    pub last_viewport_width: f32,
+    pub last_text_size: f32,
     pub filter_query: String,
     pub filter_column: Option<usize>,
     pub sort: Option<ColumnSort>,
@@ -94,6 +114,11 @@ impl TabularModel {
             index: None,
             column_window_start: 0,
             column_window_size: DEFAULT_COLUMN_WINDOW,
+            column_widths: BTreeMap::new(),
+            pinned_columns: 0,
+            horizontal_scroll_px: 0.0,
+            last_viewport_width: 0.0,
+            last_text_size: 16.0,
             filter_query: String::new(),
             filter_column: None,
             sort: None,
@@ -110,7 +135,10 @@ impl TabularModel {
     /// write to exact document byte ranges without corrupting or duplicating the BOM.
     pub fn rebuild_from_bytes(&mut self, bytes: Arc<[u8]>) -> Result<(), String> {
         let (index_bytes, bom_offset) = if bytes.starts_with(UTF8_BOM) {
-            (Arc::<[u8]>::from(&bytes[UTF8_BOM.len()..]), UTF8_BOM.len() as u64)
+            (
+                Arc::<[u8]>::from(&bytes[UTF8_BOM.len()..]),
+                UTF8_BOM.len() as u64,
+            )
         } else {
             (bytes, 0)
         };
@@ -127,6 +155,8 @@ impl TabularModel {
         self.index = Some(index);
         self.cell_overrides.clear();
         self.source_edits.clear();
+        self.column_widths.retain(|&col, _| col < col_count);
+        self.pinned_columns = self.pinned_columns.min(col_count.min(1));
         if self.column_window_start >= col_count {
             self.column_window_start = 0;
         }
@@ -136,6 +166,7 @@ impl TabularModel {
         if self.sort.is_some_and(|s| s.column >= col_count) {
             self.sort = None;
         }
+        self.clamp_horizontal_scroll_to_last_viewport();
         self.recompute_display_rows();
         Ok(())
     }
@@ -188,6 +219,7 @@ impl TabularModel {
         let total = self.column_count();
         if total <= self.column_window_size {
             self.column_window_start = 0;
+            self.horizontal_scroll_px = 0.0;
             return;
         }
         if forward {
@@ -200,6 +232,15 @@ impl TabularModel {
             self.column_window_start = self
                 .column_window_start
                 .saturating_sub(self.column_window_size);
+        }
+        let target_col = self
+            .column_window_start
+            .max(self.effective_pinned_columns());
+        if let Some((start_x, _)) =
+            self.column_x_span_in_scrollable(target_col, self.last_text_size)
+        {
+            self.horizontal_scroll_px = start_x;
+            self.clamp_horizontal_scroll_to_last_viewport();
         }
     }
 
@@ -329,7 +370,8 @@ impl TabularModel {
         self.recompute_display_rows();
     }
 
-    /// Serializes tabular column-window/filter/sort/header layout for `WorkspaceSessionPaneViewState`.
+    /// Serializes tabular column-window/width/pin/scroll/filter/sort/header layout for
+    /// `WorkspaceSessionPaneViewState`.
     #[must_use]
     pub fn serialize_layout(&self) -> serde_json::Value {
         serde_json::to_value(TabularLayoutSnapshot {
@@ -337,19 +379,45 @@ impl TabularModel {
             filter_column: self.filter_column,
             sort: self.sort,
             has_headers: self.has_headers,
+            column_widths: self.column_widths.clone(),
+            pinned_columns: self.effective_pinned_columns(),
+            horizontal_scroll_px: if self.horizontal_scroll_px.is_finite() {
+                self.horizontal_scroll_px.max(0.0)
+            } else {
+                0.0
+            },
         })
         .unwrap_or(serde_json::Value::Null)
     }
 
-    /// Restores tabular column-window/filter/sort/header layout from a persisted session JSON value.
+    /// Restores tabular layout from a persisted session JSON value (backward-compatible with
+    /// older snapshots lacking `column_widths`, `pinned_columns`, or `horizontal_scroll_px`).
     pub fn restore_layout(&mut self, value: &serde_json::Value) {
         let Ok(snapshot) = serde_json::from_value::<TabularLayoutSnapshot>(value.clone()) else {
             return;
         };
+        let col_count = self.column_count();
         self.column_window_start = snapshot.column_window_start;
         self.filter_column = snapshot.filter_column;
         self.sort = snapshot.sort;
         self.has_headers = snapshot.has_headers;
+        self.column_widths = snapshot
+            .column_widths
+            .into_iter()
+            .filter(|&(col, w)| w.is_finite() && (col_count == 0 || col < col_count))
+            .map(|(col, w)| (col, w.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)))
+            .collect();
+        self.pinned_columns = if col_count == 0 {
+            snapshot.pinned_columns.min(1)
+        } else {
+            snapshot.pinned_columns.min(col_count.min(1))
+        };
+        self.horizontal_scroll_px = if snapshot.horizontal_scroll_px.is_finite() {
+            snapshot.horizontal_scroll_px.max(0.0)
+        } else {
+            0.0
+        };
+        self.clamp_horizontal_scroll_to_last_viewport();
         self.recompute_display_rows();
     }
 }

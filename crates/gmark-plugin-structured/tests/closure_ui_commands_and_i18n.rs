@@ -38,7 +38,10 @@ fn tabular_column_paging_and_geometry_bounds() {
     // 6 columns * 160 + 52 = 1012px. In a 630px Split pane only 3 columns fit: 52 + 3*160 = 532px.
     assert_eq!(tabular_visible_column_capacity(630.0), 3);
     assert_eq!(tabular_visible_column_capacity(1100.0), 6);
-    assert_eq!(tabular_grid_width(3), TABULAR_ROW_NUMBER_WIDTH + 3.0 * TABULAR_CELL_WIDTH);
+    assert_eq!(
+        tabular_grid_width(3),
+        TABULAR_ROW_NUMBER_WIDTH + 3.0 * TABULAR_CELL_WIDTH
+    );
 
     let mut model = TabularModel::new(b',');
     let csv = b"id,title,kind,status,score,notes\n1,Math,math,ready,98,ok\n";
@@ -110,7 +113,8 @@ fn csv_split_header_and_data_cells_stay_pixel_aligned_without_stray_border(
     });
 
     // Verify column 0, 1, 2 header cells align pixel-for-pixel with row 0 data cells.
-    const HEADER_SELECTORS: [&str; 3] = ["tabular-header-0", "tabular-header-1", "tabular-header-2"];
+    const HEADER_SELECTORS: [&str; 3] =
+        ["tabular-header-0", "tabular-header-1", "tabular-header-2"];
     const CELL_SELECTORS: [&str; 3] = ["tabular-cell-0-0", "tabular-cell-0-1", "tabular-cell-0-2"];
     for col in 0..3 {
         let header = visual_cx
@@ -134,23 +138,24 @@ fn csv_split_header_and_data_cells_stay_pixel_aligned_without_stray_border(
         );
     }
 
-    // Header strip must end cleanly at exact grid width (no stray trailing border).
+    // Header strip width must match the single-source-of-truth HorizontalColumnSlice rendered width
+    // (clipped to Split pane width for wide tables, never overflowing or drawing stray borders).
     let header_strip = visual_cx
         .debug_bounds("structured-tabular-header")
         .expect("header strip bounds");
-    let visible_cols = visual_cx.update(|_window, cx| {
-        view.read(cx)
-            .tabular_state()
-            .expect("tabular")
-            .model
-            .visible_column_range()
-            .len()
+    let expected_rendered_w = visual_cx.update(|_window, cx| {
+        let tab = view.read(cx).tabular_state().expect("tabular");
+        gmark_plugin_structured::tabular::compute_horizontal_slice(
+            &tab.model,
+            tab.measured_viewport_width(),
+            16.0,
+        )
+        .rendered_grid_width_px
     });
     assert!(
-        (f32::from(header_strip.size.width) - tabular_grid_width(visible_cols)).abs() <= 1.0,
-        "header width ({:?}) must match exact grid width ({})",
+        (f32::from(header_strip.size.width) - expected_rendered_w).abs() <= 1.0,
+        "header width ({:?}) must match exact rendered grid width ({expected_rendered_w})",
         header_strip.size.width,
-        tabular_grid_width(visible_cols)
     );
 }
 
@@ -159,11 +164,8 @@ fn jsonl_rows_span_full_width_and_status_labels_are_human_readable(cx: &mut Test
     init_test_app(cx);
     let dir = TempDir::new().expect("tempdir");
     let jsonl_path = dir.path().join("sample.jsonl");
-    std::fs::write(
-        &jsonl_path,
-        "{\"a\":1}\n{\"b\":\"short\"}\n{\"c\":true}\n",
-    )
-    .expect("write jsonl");
+    std::fs::write(&jsonl_path, "{\"a\":1}\n{\"b\":\"short\"}\n{\"c\":true}\n")
+        .expect("write jsonl");
 
     let (view, visual_cx) = cx.add_window_view(|_window, cx| {
         let (doc, probe) = SharedSourceDocument::open_path(
@@ -199,7 +201,8 @@ fn jsonl_rows_span_full_width_and_status_labels_are_human_readable(cx: &mut Test
         .debug_bounds("jsonl-row-1")
         .expect("jsonl row 1 bounds");
     assert!(
-        f32::from(row0.size.width) >= 880.0 && (f32::from(row0.size.width) - f32::from(row1.size.width)).abs() <= 1.0,
+        f32::from(row0.size.width) >= 880.0
+            && (f32::from(row0.size.width) - f32::from(row1.size.width)).abs() <= 1.0,
         "JSONL rows must stretch full width evenly without jagged shrinkage: row0={row0:?}, row1={row1:?}"
     );
 
@@ -246,9 +249,8 @@ fn json_graph_auto_fits_when_switching_to_split_mode(cx: &mut TestAppContext) {
         let _ = window.draw(cx);
     });
 
-    let wide_zoom = visual_cx.update(|_window, cx| {
-        view.read(cx).json_graph_state().expect("graph").zoom
-    });
+    let wide_zoom =
+        visual_cx.update(|_window, cx| view.read(cx).json_graph_state().expect("graph").zoom);
 
     // Switch into Split mode: right canvas shrinks to ~650px and must auto-fit camera cleanly.
     visual_cx.update(|window, cx| {
@@ -288,11 +290,7 @@ fn structured_inspector_outline_jump_save_as_and_workspace_commands(cx: &mut Tes
     .expect("write json");
 
     let csv_path = dir.path().join("wide.csv");
-    std::fs::write(
-        &csv_path,
-        "c1,c2,c3,c4,c5,c6\na,b,c,d,e,f\n",
-    )
-    .expect("write csv");
+    std::fs::write(&csv_path, "c1,c2,c3,c4,c5,c6\na,b,c,d,e,f\n").expect("write csv");
 
     let factory = StructuredPluginFactory::new(StructuredOpenOptions::default());
     let (_, visual_cx) = cx.add_window_view(|_, _| gpui::EmptyView);

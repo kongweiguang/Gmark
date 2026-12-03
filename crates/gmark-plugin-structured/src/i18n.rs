@@ -195,6 +195,100 @@ pub fn tabular_rows_cols_tooltip(cx: &App) -> SharedString {
     pick(cx, "行数 × 列数", "Rows × Columns")
 }
 
+/// Localized compact Freeze Col 1 toggle label in the CSV/TSV toolbar.
+#[must_use]
+pub fn tabular_freeze_col_one(cx: &App, pinned: bool) -> SharedString {
+    if pinned {
+        pick(cx, "首列已冻结", "Col 1 Frozen")
+    } else {
+        pick(cx, "冻结首列", "Freeze Col 1")
+    }
+}
+
+/// Localized compact `+ Row` toolbar button label.
+#[must_use]
+pub fn tabular_add_row(cx: &App) -> SharedString {
+    pick(cx, "新增行", "Row")
+}
+
+/// Localized context menu entry: insert an empty row above the clicked row.
+#[must_use]
+pub fn tabular_ctx_insert_row_above(cx: &App) -> SharedString {
+    pick(cx, "在上方插入行", "Insert Row Above")
+}
+
+/// Localized context menu entry: insert an empty row below the clicked row.
+#[must_use]
+pub fn tabular_ctx_insert_row_below(cx: &App) -> SharedString {
+    pick(cx, "在下方插入行", "Insert Row Below")
+}
+
+/// Localized context menu entry: delete the clicked row.
+#[must_use]
+pub fn tabular_ctx_delete_row(cx: &App) -> SharedString {
+    pick(cx, "删除当前行", "Delete Row")
+}
+
+/// Localized context menu entry: insert an empty column to the left of the clicked column.
+#[must_use]
+pub fn tabular_ctx_insert_col_left(cx: &App) -> SharedString {
+    pick(cx, "在左侧插入列", "Insert Column Left")
+}
+
+/// Localized context menu entry: insert an empty column to the right of the clicked column.
+#[must_use]
+pub fn tabular_ctx_insert_col_right(cx: &App) -> SharedString {
+    pick(cx, "在右侧插入列", "Insert Column Right")
+}
+
+/// Localized context menu entry: delete the clicked column.
+#[must_use]
+pub fn tabular_ctx_delete_col(cx: &App) -> SharedString {
+    pick(cx, "删除当前列", "Delete Column")
+}
+
+/// Localized context menu entry: auto-fit the clicked column's width from sampled content.
+#[must_use]
+pub fn tabular_ctx_autofit_col(cx: &App) -> SharedString {
+    pick(cx, "自适应列宽", "Auto-fit Column Width")
+}
+
+/// Localized context menu entry: reset the clicked column's width to default.
+#[must_use]
+pub fn tabular_ctx_reset_col_width(cx: &App) -> SharedString {
+    pick(cx, "重置列宽", "Reset Column Width")
+}
+
+/// Localized context menu entry: freeze or unfreeze column 1.
+#[must_use]
+pub fn tabular_ctx_pin_first_col(cx: &App, pinned: bool) -> SharedString {
+    if pinned {
+        pick(cx, "取消冻结首列", "Unfreeze First Column")
+    } else {
+        pick(cx, "冻结首列", "Freeze First Column")
+    }
+}
+
+/// Localized error when column insert/delete is attempted on a truncated large CSV/TSV file.
+#[must_use]
+pub fn tabular_truncated_column_edit_error(cx: &App) -> SharedString {
+    pick(
+        cx,
+        "文件过大（仅投影前 16 MiB），无法执行整表增删列。",
+        "Cannot insert or delete columns on a truncated large file (> 16 MiB).",
+    )
+}
+
+/// Localized error when attempting to delete the only remaining column of a table.
+#[must_use]
+pub fn tabular_last_column_delete_error(cx: &App) -> SharedString {
+    pick(
+        cx,
+        "无法删除最后一列。",
+        "Cannot delete the last remaining column.",
+    )
+}
+
 // ---- JSON Lines (JSONL) ----
 
 /// Localized placeholder for the JSONL record filter input.
@@ -206,7 +300,11 @@ pub fn jsonl_filter_placeholder(cx: &App) -> SharedString {
 /// Localized placeholder for the JSONL single-line record editor.
 #[must_use]
 pub fn jsonl_edit_placeholder(cx: &App) -> SharedString {
-    pick(cx, "输入合法的单行 JSON 值…", "Valid single-line JSON value…")
+    pick(
+        cx,
+        "输入合法的单行 JSON 值…",
+        "Valid single-line JSON value…",
+    )
 }
 
 /// Localized toolbar validation statistics for JSONL.
@@ -215,7 +313,9 @@ pub fn jsonl_validation_summary(cx: &App, total: u64, valid: u64, invalid: u64) 
     if is_chinese(cx) {
         SharedString::from(format!("{total} 条记录 · {valid} 有效 · {invalid} 无效"))
     } else {
-        SharedString::from(format!("{total} records · {valid} valid · {invalid} invalid"))
+        SharedString::from(format!(
+            "{total} records · {valid} valid · {invalid} invalid"
+        ))
     }
 }
 
@@ -232,7 +332,11 @@ pub fn jsonl_status_summary(cx: &App, valid: u64, total: u64, invalid: u64) -> S
 /// Localized tooltip for the JSONL status-bar segment.
 #[must_use]
 pub fn jsonl_status_tooltip(cx: &App) -> SharedString {
-    pick(cx, "JSONL 流式校验统计", "JSONL streaming validation summary")
+    pick(
+        cx,
+        "JSONL 流式校验统计",
+        "JSONL streaming validation summary",
+    )
 }
 
 /// Localized empty-state message for JSONL views.

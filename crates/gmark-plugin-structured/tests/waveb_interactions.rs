@@ -18,9 +18,7 @@ use gmark_plugin_structured::{
     TabularCellCoord,
 };
 use gmark_ui::i18n::I18nManager;
-use gmark_workbench::{
-    CommandDispatchResult, OverlayRequest, PaneItemEvent, PaneItemEventSink,
-};
+use gmark_workbench::{CommandDispatchResult, OverlayRequest, PaneItemEvent, PaneItemEventSink};
 use gpui::{Focusable as _, TestAppContext, point, px, size};
 
 fn create_structured_view<'a>(
@@ -311,9 +309,29 @@ async fn tabular_supports_header_double_click_keyboard_nav_context_menu_and_snap
             _ => None,
         })
         .expect("tabular context menu overlay");
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 14);
     assert!(items.iter().any(|i| i.label.as_ref() == "编辑单元格"));
     assert!(items.iter().any(|i| i.label.as_ref() == "按此列降序排序"));
+    assert!(
+        items
+            .iter()
+            .any(|i| i.id.as_ref() == "tabular-ctx-insert-row-below")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i.id.as_ref() == "tabular-ctx-delete-row")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i.id.as_ref() == "tabular-ctx-autofit-col")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i.id.as_ref() == "tabular-ctx-toggle-pin")
+    );
 
     let sort_desc_cmd = items
         .iter()

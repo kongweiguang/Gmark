@@ -32,6 +32,24 @@ pub enum PreparedTabularOutcome {
     Rejected,
 }
 
+/// Active column-width resize drag state captured by the window-level drag backdrop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColumnResizeDrag {
+    pub column: usize,
+    pub start_x: f32,
+    pub start_width: f32,
+}
+
+/// Active horizontal scrollbar thumb drag state captured by the window-level drag backdrop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HorizontalScrollDrag {
+    pub start_x: f32,
+    pub start_scroll_x: f32,
+    pub track_width: f32,
+    pub thumb_width: f32,
+    pub max_scroll_x: f32,
+}
+
 /// Interactive state container owned by `StructuredSurfaceView` for CSV/TSV documents.
 pub struct TabularState {
     pub model: TabularModel,
@@ -42,6 +60,9 @@ pub struct TabularState {
     pub editing_cell: Option<TabularCellCoord>,
     pub editing_original: Option<String>,
     pub last_header_click_prev_sort: Option<(usize, Option<ColumnSort>)>,
+    pub column_resize_drag: Option<ColumnResizeDrag>,
+    pub hscroll_drag: Option<HorizontalScrollDrag>,
+    pub last_text_size: f32,
     pub active_match: usize,
     pub truncated: bool,
     pub error: Option<SharedString>,
@@ -64,7 +85,12 @@ impl TabularState {
             );
             input.set_prefix_slot(
                 Some(TextInputSlot::Element(Arc::new(|_window, cx| {
-                    let icon_color = cx.global::<ThemeManager>().current_arc().colors.workbench.icon;
+                    let icon_color = cx
+                        .global::<ThemeManager>()
+                        .current_arc()
+                        .colors
+                        .workbench
+                        .icon;
                     svg()
                         .path(ICON_SEARCH)
                         .size(px(13.0))
@@ -101,11 +127,24 @@ impl TabularState {
             editing_cell: None,
             editing_original: None,
             last_header_click_prev_sort: None,
+            column_resize_drag: None,
+            hscroll_drag: None,
+            last_text_size: 16.0,
             active_match: 0,
             truncated: false,
             error: None,
             viewport_bounds: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Returns the most recently measured panel width in pixels, or `0.0` before the first draw.
+    #[must_use]
+    pub fn measured_viewport_width(&self) -> f32 {
+        self.viewport_bounds
+            .lock()
+            .ok()
+            .and_then(|b| *b)
+            .map_or(0.0, |b| f32::from(b.size.width))
     }
 
     /// Refreshes locale-sensitive placeholders when the global UI language changes.
@@ -117,16 +156,14 @@ impl TabularState {
 
     /// Synchronizes the visible column window width against the latest measured panel bounds.
     pub fn sync_viewport_column_window_for_font(&mut self, text_size: f32) -> bool {
-        let width = self
-            .viewport_bounds
-            .lock()
-            .ok()
-            .and_then(|b| *b)
-            .map(|b| f32::from(b.size.width));
-        if let Some(width) = width
-            && width > 1.0
-        {
-            return self.model.sync_viewport_width_for_font(width, text_size);
+        if text_size.is_finite() {
+            self.last_text_size = text_size.clamp(10.0, 40.0);
+        }
+        let width = self.measured_viewport_width();
+        if width > 1.0 {
+            return self
+                .model
+                .sync_viewport_width_for_font(width, self.last_text_size);
         }
         false
     }
@@ -160,9 +197,11 @@ impl TabularState {
             truncate_bounded_delimited_bytes(&mut bytes);
         }
 
-        // Clear any open inline edit draft because the underlying index is being replaced.
+        // Clear any open inline edit draft or active drag because the underlying index is replaced.
         self.editing_cell = None;
         self.editing_original = None;
+        self.column_resize_drag = None;
+        self.hscroll_drag = None;
 
         let arc: Arc<[u8]> = bytes.into();
         match self.model.rebuild_from_bytes(arc) {
@@ -194,7 +233,10 @@ impl TabularState {
                     return;
                 }
             };
-            self.selected_cell = Some(TabularCellCoord { record, column: col });
+            self.selected_cell = Some(TabularCellCoord {
+                record,
+                column: col,
+            });
         }
     }
 
@@ -283,7 +325,8 @@ impl TabularState {
         read_only: bool,
         cx: &App,
     ) -> bool {
-        let PreparedTabularOutcome::Apply(prepared) = self.prepare_cell_edit(document, read_only, cx)
+        let PreparedTabularOutcome::Apply(prepared) =
+            self.prepare_cell_edit(document, read_only, cx)
         else {
             return false;
         };
@@ -344,10 +387,17 @@ impl TabularState {
         }
     }
 
-    /// Selects `coord`, ensures its column is inside the horizontal window, and scrolls vertically.
+    /// Selects `coord`, scrolls its column smoothly into view, and scrolls vertically.
     pub fn reveal_cell(&mut self, coord: TabularCellCoord) {
         self.selected_cell = Some(coord);
-        self.model.ensure_column_visible(coord.column);
+        let viewport = self.measured_viewport_width();
+        let text_size = self.last_text_size;
+        if viewport > 1.0 {
+            self.model
+                .ensure_column_visible_in_viewport(coord.column, viewport, text_size);
+        } else {
+            self.model.ensure_column_visible(coord.column);
+        }
         if let Some(rec) = coord.record
             && let Some(display_row) = self.model.display_row_for_record(rec)
         {
@@ -358,72 +408,12 @@ impl TabularState {
 
     /// Computes the next or previous logical cell coordinate for `Tab` / `Shift+Tab` stepping.
     #[must_use]
-    pub fn adjacent_cell(&self, current: TabularCellCoord, forward: bool) -> Option<TabularCellCoord> {
-        let cols = self.model.column_count();
-        let rows = self.model.visible_row_count();
-        if cols == 0 {
-            return None;
-        }
-        if current.record.is_none() {
-            if forward {
-                if current.column + 1 < cols {
-                    return Some(TabularCellCoord {
-                        record: None,
-                        column: current.column + 1,
-                    });
-                }
-                return self.model.record_at_display_row(0).map(|rec| TabularCellCoord {
-                    record: Some(rec),
-                    column: 0,
-                });
-            }
-            if current.column > 0 {
-                return Some(TabularCellCoord {
-                    record: None,
-                    column: current.column - 1,
-                });
-            }
-            return None;
-        }
-        let cur_display = current
-            .record
-            .and_then(|rec| self.model.display_row_for_record(rec))?;
-        if forward {
-            if current.column + 1 < cols {
-                Some(TabularCellCoord {
-                    record: current.record,
-                    column: current.column + 1,
-                })
-            } else if cur_display + 1 < rows {
-                self.model
-                    .record_at_display_row(cur_display + 1)
-                    .map(|rec| TabularCellCoord {
-                        record: Some(rec),
-                        column: 0,
-                    })
-            } else {
-                None
-            }
-        } else if current.column > 0 {
-            Some(TabularCellCoord {
-                record: current.record,
-                column: current.column - 1,
-            })
-        } else if cur_display > 0 {
-            self.model
-                .record_at_display_row(cur_display - 1)
-                .map(|rec| TabularCellCoord {
-                    record: Some(rec),
-                    column: cols - 1,
-                })
-        } else if self.model.has_headers {
-            Some(TabularCellCoord {
-                record: None,
-                column: cols - 1,
-            })
-        } else {
-            None
-        }
+    pub fn adjacent_cell(
+        &self,
+        current: TabularCellCoord,
+        forward: bool,
+    ) -> Option<TabularCellCoord> {
+        self.model.adjacent_cell(current, forward)
     }
 
     /// Returns whether `coord` is highlighted by the current filter/find query (`Some(is_active)`).

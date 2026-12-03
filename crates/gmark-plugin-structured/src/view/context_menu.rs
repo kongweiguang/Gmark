@@ -11,15 +11,13 @@ use gpui::{App, ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
 use crate::i18n;
 use crate::json_graph::editing as json_editing;
-use crate::tabular::{SortDirection, TabularCellCoord};
+use crate::tabular::TabularCellCoord;
+use crate::tabular::context_menu::{
+    TabularContextAction, TabularContextMenuInfo, build_tabular_menu_entries,
+    parse_tabular_context_action,
+};
 
 use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
-
-const TABULAR_EDIT_PREFIX: &str = "structured:tabular:edit_cell:";
-const TABULAR_COPY_PREFIX: &str = "structured:tabular:copy_cell:";
-const TABULAR_SORT_ASC_PREFIX: &str = "structured:tabular:sort_asc:";
-const TABULAR_SORT_DESC_PREFIX: &str = "structured:tabular:sort_desc:";
-const TABULAR_JUMP_PREFIX: &str = "structured:tabular:jump_source:";
 
 const JSONL_EDIT_PREFIX: &str = "structured:jsonl:edit_record:";
 const JSONL_COPY_PREFIX: &str = "structured:jsonl:copy_json:";
@@ -75,90 +73,23 @@ impl StructuredSurfaceView {
         coord: TabularCellCoord,
         cx: &App,
     ) -> Vec<OverlayMenuEntry> {
-        let zh = i18n::is_chinese(cx);
-        let has_headers = matches!(
-            &self.domain,
-            StructuredDomain::Tabular(t) if t.model.has_headers
-        );
-        let edit_disabled = self.is_read_only_effective(cx) || (coord.record.is_none() && !has_headers);
-        let row_token = encode_tabular_row(coord.record);
-        let col = coord.column;
-        let edit_label = match (zh, coord.record.is_none()) {
-            (true, true) => "编辑列名",
-            (true, false) => "编辑单元格",
-            (false, true) => "Edit Column Header",
-            (false, false) => "Edit Cell",
+        let info = match &self.domain {
+            StructuredDomain::Tabular(t) => TabularContextMenuInfo {
+                read_only: self.is_read_only_effective(cx),
+                has_headers: t.model.has_headers,
+                truncated: t.truncated,
+                column_count: t.model.column_count(),
+                pinned_first_col: t.model.effective_pinned_columns() > 0,
+            },
+            _ => TabularContextMenuInfo {
+                read_only: true,
+                has_headers: false,
+                truncated: false,
+                column_count: 0,
+                pinned_first_col: false,
+            },
         };
-        let copy_label = match (zh, coord.record.is_none()) {
-            (true, true) => "复制列名",
-            (true, false) => "复制单元格",
-            (false, true) => "Copy Column Header",
-            (false, false) => "Copy Cell",
-        };
-        vec![
-            OverlayMenuEntry {
-                id: "tabular-ctx-edit".into(),
-                label: SharedString::from(edit_label),
-                shortcut: Some("Enter".into()),
-                disabled: edit_disabled,
-                danger: false,
-                command: Some(DocumentCommand::Custom(format!(
-                    "{TABULAR_EDIT_PREFIX}{row_token}:{col}"
-                ))),
-            },
-            OverlayMenuEntry {
-                id: "tabular-ctx-copy".into(),
-                label: SharedString::from(copy_label),
-                shortcut: None,
-                disabled: false,
-                danger: false,
-                command: Some(DocumentCommand::Custom(format!(
-                    "{TABULAR_COPY_PREFIX}{row_token}:{col}"
-                ))),
-            },
-            OverlayMenuEntry {
-                id: "tabular-ctx-sort-asc".into(),
-                label: SharedString::from(if zh {
-                    "按此列升序排序"
-                } else {
-                    "Sort Column Ascending"
-                }),
-                shortcut: None,
-                disabled: false,
-                danger: false,
-                command: Some(DocumentCommand::Custom(format!(
-                    "{TABULAR_SORT_ASC_PREFIX}{col}"
-                ))),
-            },
-            OverlayMenuEntry {
-                id: "tabular-ctx-sort-desc".into(),
-                label: SharedString::from(if zh {
-                    "按此列降序排序"
-                } else {
-                    "Sort Column Descending"
-                }),
-                shortcut: None,
-                disabled: false,
-                danger: false,
-                command: Some(DocumentCommand::Custom(format!(
-                    "{TABULAR_SORT_DESC_PREFIX}{col}"
-                ))),
-            },
-            OverlayMenuEntry {
-                id: "tabular-ctx-jump-source".into(),
-                label: SharedString::from(if zh {
-                    "跳至对应源码行"
-                } else {
-                    "Jump to Source Line"
-                }),
-                shortcut: None,
-                disabled: false,
-                danger: false,
-                command: Some(DocumentCommand::Custom(format!(
-                    "{TABULAR_JUMP_PREFIX}{row_token}"
-                ))),
-            },
-        ]
+        build_tabular_menu_entries(coord, info, cx)
     }
 
     /// Selects `coord` and emits `OverlayRequest::OpenContextMenu` for a CSV/TSV cell or header.
@@ -271,43 +202,8 @@ impl StructuredSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<CommandDispatchResult> {
-        if let Some(rest) = raw.strip_prefix(TABULAR_EDIT_PREFIX)
-            && let Some(coord) = parse_tabular_coord(rest)
-        {
-            if self.mode.is_read_only_projection() {
-                return Some(CommandDispatchResult::Ignored);
-            }
-            let _ = self.begin_tabular_cell_edit(coord, Some(window), cx);
-            return Some(CommandDispatchResult::Handled);
-        }
-        if let Some(rest) = raw.strip_prefix(TABULAR_COPY_PREFIX)
-            && let Some(coord) = parse_tabular_coord(rest)
-        {
-            if let StructuredDomain::Tabular(tabular) = &self.domain
-                && let Some(value) = tabular.model.cell_value(coord)
-            {
-                cx.write_to_clipboard(ClipboardItem::new_string(value));
-            }
-            return Some(CommandDispatchResult::Handled);
-        }
-        if let Some(col_str) = raw.strip_prefix(TABULAR_SORT_ASC_PREFIX)
-            && let Ok(col) = col_str.parse::<usize>()
-        {
-            self.tabular_set_sort(col, SortDirection::Ascending, cx);
-            return Some(CommandDispatchResult::Handled);
-        }
-        if let Some(col_str) = raw.strip_prefix(TABULAR_SORT_DESC_PREFIX)
-            && let Ok(col) = col_str.parse::<usize>()
-        {
-            self.tabular_set_sort(col, SortDirection::Descending, cx);
-            return Some(CommandDispatchResult::Handled);
-        }
-        if let Some(row_str) = raw.strip_prefix(TABULAR_JUMP_PREFIX)
-            && let Some(record) = parse_tabular_row(row_str)
-        {
-            let zero_based_line = self.tabular_source_line_for_record(record, cx);
-            self.reveal_source_line_from_structure(zero_based_line, window, cx);
-            return Some(CommandDispatchResult::Handled);
+        if let Some(action) = parse_tabular_context_action(raw) {
+            return Some(self.dispatch_tabular_context_action(action, window, cx));
         }
         if let Some(idx_str) = raw.strip_prefix(JSONL_EDIT_PREFIX)
             && let Ok(idx) = idx_str.parse::<usize>()
@@ -378,6 +274,99 @@ impl StructuredSurfaceView {
         rec.saturating_add(1).min(usize::MAX as u64) as usize
     }
 
+    fn dispatch_tabular_context_action(
+        &mut self,
+        action: TabularContextAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CommandDispatchResult {
+        match action {
+            TabularContextAction::EditCell(coord) => {
+                if self.is_read_only_effective(cx) {
+                    return CommandDispatchResult::Ignored;
+                }
+                let _ = self.begin_tabular_cell_edit(coord, Some(window), cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::CopyCell(coord) => {
+                if let StructuredDomain::Tabular(tabular) = &self.domain
+                    && let Some(value) = tabular.model.cell_value(coord)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(value));
+                }
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::InsertRowAbove(record) => {
+                if self.is_read_only_effective(cx) || record.is_none() {
+                    return CommandDispatchResult::Ignored;
+                }
+                let _ = self.tabular_insert_row(record, true, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::InsertRowBelow(record) => {
+                if self.is_read_only_effective(cx) {
+                    return CommandDispatchResult::Ignored;
+                }
+                // Right-clicking the header and choosing Insert Row Below inserts at row 0.
+                let (target, above) = match record {
+                    Some(rec) => (Some(rec), false),
+                    None => (None, true),
+                };
+                let _ = self.tabular_insert_row(target, above, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::DeleteRow(record) => {
+                if self.is_read_only_effective(cx) {
+                    return CommandDispatchResult::Ignored;
+                }
+                let _ = self.tabular_delete_row(record, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::InsertColumnLeft(col) => {
+                if self.is_read_only_effective(cx) {
+                    return CommandDispatchResult::Ignored;
+                }
+                let _ = self.tabular_insert_column(col, true, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::InsertColumnRight(col) => {
+                if self.is_read_only_effective(cx) {
+                    return CommandDispatchResult::Ignored;
+                }
+                let _ = self.tabular_insert_column(col, false, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::DeleteColumn(col) => {
+                if self.is_read_only_effective(cx) {
+                    return CommandDispatchResult::Ignored;
+                }
+                let _ = self.tabular_delete_column(col, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::AutoFitColumn(col) => {
+                self.tabular_auto_fit_column(col, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::ResetColumnWidth(col) => {
+                self.tabular_reset_column_width(col, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::TogglePinFirstColumn => {
+                self.tabular_toggle_pin_first_column(cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::SortColumn(col, direction) => {
+                self.tabular_set_sort(col, direction, cx);
+                CommandDispatchResult::Handled
+            }
+            TabularContextAction::JumpToSource(record) => {
+                let zero_based_line = self.tabular_source_line_for_record(record, cx);
+                self.reveal_source_line_from_structure(zero_based_line, window, cx);
+                CommandDispatchResult::Handled
+            }
+        }
+    }
+
     fn reveal_source_line_from_structure(
         &mut self,
         zero_based_line: usize,
@@ -401,26 +390,4 @@ impl StructuredSurfaceView {
         });
         cx.notify();
     }
-}
-
-fn encode_tabular_row(record: Option<u64>) -> String {
-    match record {
-        Some(rec) => rec.to_string(),
-        None => "header".to_owned(),
-    }
-}
-
-fn parse_tabular_row(token: &str) -> Option<Option<u64>> {
-    if token == "header" {
-        Some(None)
-    } else {
-        token.parse::<u64>().ok().map(Some)
-    }
-}
-
-fn parse_tabular_coord(raw: &str) -> Option<TabularCellCoord> {
-    let (row_str, col_str) = raw.split_once(':')?;
-    let record = parse_tabular_row(row_str)?;
-    let column = col_str.parse::<usize>().ok()?;
-    Some(TabularCellCoord { record, column })
 }

@@ -12,9 +12,13 @@ use gmark_paged_document::{
 };
 use gmark_plugin_source::SharedSourceDocument;
 
+use super::layout::HorizontalColumnSlice;
 use super::model::{
-    MAX_FILTER_RESULTS, MAX_SORTABLE_ROWS, SortDirection, TabularCellCoord, TabularModel,
+    AUTO_FIT_MAX_COLUMN_WIDTH, MAX_FILTER_RESULTS, MAX_SORTABLE_ROWS, MIN_COLUMN_WIDTH,
+    SortDirection, TabularCellCoord, TabularModel,
 };
+
+const AUTO_FIT_SAMPLE_ROWS: usize = 128;
 
 /// Pre-validated CSV/TSV record edit ready to be written via `SourceSurfaceView::replace_document_range`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,10 +170,136 @@ impl TabularModel {
             return Ok(false);
         };
         document
-            .replace_range(prepared.document_range.clone(), prepared.replacement.clone())
+            .replace_range(
+                prepared.document_range.clone(),
+                prepared.replacement.clone(),
+            )
             .map_err(|err| err.to_string())?;
         self.record_committed_edit(&prepared);
         Ok(true)
+    }
+
+    /// Reads ONLY the pinned and visible scrollable cells for `record_index` in O(visible cols),
+    /// applying any uncommitted inline `cell_overrides`.
+    #[must_use]
+    pub fn read_row_cells_for_slice(
+        &self,
+        record_index: u64,
+        slice: &HorizontalColumnSlice,
+    ) -> (Vec<String>, Vec<String>) {
+        let Some(index) = &self.index else {
+            return (Vec::new(), Vec::new());
+        };
+        let pinned_count = slice.pinned_count;
+        let vis = slice.visible_scrollable.clone();
+        let (mut pinned, mut scrollable) =
+            if pinned_count > 0 && !vis.is_empty() && vis.start == pinned_count {
+                let mut combined = index
+                    .read_records_columns(record_index, 1, 0..vis.end)
+                    .ok()
+                    .and_then(|mut rows| rows.pop())
+                    .map(|row| row.fields)
+                    .unwrap_or_else(|| vec![String::new(); vis.end]);
+                combined.resize(vis.end, String::new());
+                let scroll_part = combined.split_off(pinned_count);
+                (combined, scroll_part)
+            } else {
+                let p = if pinned_count > 0 {
+                    let mut fields = index
+                        .read_records_columns(record_index, 1, 0..pinned_count)
+                        .ok()
+                        .and_then(|mut rows| rows.pop())
+                        .map(|row| row.fields)
+                        .unwrap_or_else(|| vec![String::new(); pinned_count]);
+                    fields.resize(pinned_count, String::new());
+                    fields
+                } else {
+                    Vec::new()
+                };
+                let s = if !vis.is_empty() {
+                    let len = vis.len();
+                    let mut fields = index
+                        .read_records_columns(record_index, 1, vis.clone())
+                        .ok()
+                        .and_then(|mut rows| rows.pop())
+                        .map(|row| row.fields)
+                        .unwrap_or_else(|| vec![String::new(); len]);
+                    fields.resize(len, String::new());
+                    fields
+                } else {
+                    Vec::new()
+                };
+                (p, s)
+            };
+        for (col, slot) in pinned.iter_mut().enumerate() {
+            if let Some(override_val) = self.cell_overrides.get(&TabularCellCoord {
+                record: Some(record_index),
+                column: col,
+            }) {
+                *slot = override_val.clone();
+            }
+        }
+        for (offset, col) in vis.enumerate() {
+            if let Some(override_val) = self.cell_overrides.get(&TabularCellCoord {
+                record: Some(record_index),
+                column: col,
+            }) && let Some(slot) = scrollable.get_mut(offset)
+            {
+                *slot = override_val.clone();
+            }
+        }
+        (pinned, scrollable)
+    }
+
+    /// Auto-fits `column`'s width by sampling its header plus up to the first 128 visible rows,
+    /// clamping the resulting width to `[MIN_COLUMN_WIDTH, AUTO_FIT_MAX_COLUMN_WIDTH]`.
+    pub fn auto_fit_column_width(&mut self, column: usize, text_size: f32) -> Option<f32> {
+        let index = self.index.as_ref()?;
+        if column >= index.column_count() {
+            return None;
+        }
+        let mut max_units = 0.0_f32;
+        if self.has_headers
+            && let Some(header) = self.cell_value(TabularCellCoord {
+                record: None,
+                column,
+            })
+        {
+            // Reserve 2 extra units for optional sort indicator (" ▲"/" ▼").
+            max_units = max_units.max(estimated_text_units(&header) + 2.0);
+        }
+        if let Some(rows) = &self.display_rows {
+            for &rec in rows.iter().take(AUTO_FIT_SAMPLE_ROWS) {
+                if let Some(val) = self.cell_value(TabularCellCoord {
+                    record: Some(rec),
+                    column,
+                }) {
+                    max_units = max_units.max(estimated_text_units(&val));
+                }
+            }
+        } else {
+            let sample_count = (index.record_count() as usize).min(AUTO_FIT_SAMPLE_ROWS);
+            if let Ok(records) = index.read_records_columns(0, sample_count, column..column + 1) {
+                for rec in records {
+                    let text = self
+                        .cell_overrides
+                        .get(&TabularCellCoord {
+                            record: Some(rec.record_index),
+                            column,
+                        })
+                        .map(String::as_str)
+                        .or_else(|| rec.fields.first().map(String::as_str))
+                        .unwrap_or("");
+                    max_units = max_units.max(estimated_text_units(text));
+                }
+            }
+        }
+        let cell_font = (text_size.clamp(10.0, 40.0) * 0.82).clamp(10.0, 40.0);
+        let width = (max_units * cell_font * 0.62 + 28.0)
+            .clamp(MIN_COLUMN_WIDTH, AUTO_FIT_MAX_COLUMN_WIDTH)
+            .round();
+        let _ = self.set_column_width(column, width);
+        Some(width)
     }
 
     pub(super) fn effective_record_fields(&self, record_index: u64) -> Option<Vec<String>> {
@@ -340,4 +470,14 @@ pub fn delimited_record_terminator(bytes: &[u8]) -> &'static str {
     } else {
         ""
     }
+}
+
+fn estimated_text_units(text: &str) -> f32 {
+    text.split(['\n', '\r'])
+        .map(|line| {
+            line.chars()
+                .map(|ch| if ch.is_ascii() { 1.0_f32 } else { 1.85_f32 })
+                .sum::<f32>()
+        })
+        .fold(0.0_f32, f32::max)
 }

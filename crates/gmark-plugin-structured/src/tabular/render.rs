@@ -2,173 +2,82 @@
 
 //! GPUI virtualized grid renderer for CSV/TSV tables.
 //!
-//! Uses `uniform_list` for O(visible rows) rendering, `text_input_host` for inline cell editing
-//! and row filtering, typography-scaled row height & column widths (zero `TextInput` clipping
-//! across 10–40px / 100–300%), first-row header toggle, empty states, and row hover feedback.
+//! Shares a single [`HorizontalColumnSlice`] between the sticky header and every `uniform_list`
+//! data row for 0px header/body drift and O(visible columns) rendering, with pinned first column,
+//! 6px right-edge column resize handles, double-click auto-fit, horizontal trackpad / `Shift+Wheel`
+//! scrolling, and a minimal bottom horizontal scrollbar.
 
 use std::sync::Arc;
 
 use gmark_config::ResolvedVisualPreferences;
-use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
-    ClickEvent, Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Styled, canvas,
-    div, prelude::*, px, uniform_list,
+    Context, Div, ScrollEvent, SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px,
+    uniform_list,
 };
 
 use crate::i18n;
 use crate::view::StructuredSurfaceView;
 
-use super::layout::{
-    tabular_cell_width_px, tabular_grid_width_for_font, tabular_row_height_px,
-    tabular_row_number_width_px,
-};
-use super::model::{SortDirection, TabularCellCoord};
+use super::cells::{DataCellSpec, TabularCellStyle, render_data_cell, render_header_strip};
+use super::layout::{compute_horizontal_slice, tabular_row_height_px};
+use super::model::TabularCellCoord;
+use super::scrollbar::{render_horizontal_scrollbar, render_tabular_drag_backdrop};
 use super::state::TabularState;
 use super::toolbar::render_tabular_toolbar;
 
-/// Renders the virtualized CSV/TSV table with toolbar, sticky header, and inline cell editor.
+/// Theme and typography bundle passed into [`render_tabular_panel`].
+pub struct TabularRenderStyle<'a> {
+    pub read_only: bool,
+    pub colors: &'a ThemeColors,
+    pub typography: &'a ThemeTypography,
+    pub font_family: SharedString,
+    pub prefs: ResolvedVisualPreferences,
+}
+
+/// Renders the virtualized CSV/TSV table with toolbar, sticky header, pinned column,
+/// resizable column handles, inline cell editor, and bottom horizontal scrollbar.
 pub fn render_tabular_panel(
     state: &mut TabularState,
-    colors: &ThemeColors,
-    typography: &ThemeTypography,
-    font_family: SharedString,
-    prefs: ResolvedVisualPreferences,
+    style: TabularRenderStyle<'_>,
+    window: &Window,
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Stateful<Div> {
+    let TabularRenderStyle {
+        read_only,
+        colors,
+        typography,
+        font_family,
+        prefs,
+    } = style;
     let text_size = typography.text_size.clamp(10.0, 40.0);
     let row_height = tabular_row_height_px(text_size, typography.text_line_height);
-    let cell_width = tabular_cell_width_px(text_size);
-    let row_num_width = tabular_row_number_width_px(text_size);
     let cell_font_size = (text_size * 0.82).clamp(10.0, 40.0);
     let gutter_font_size = (text_size * 0.72).clamp(10.0, 28.0);
 
     state.sync_viewport_column_window_for_font(text_size);
+    let viewport_width = state.measured_viewport_width();
+    let slice = compute_horizontal_slice(&state.model, viewport_width, text_size);
+
     let wb = &colors.workbench;
     let content_mat = wb.material(SurfaceKind::Solid, prefs);
-    let col_range = state.model.visible_column_range();
     let total_cols = state.model.column_count();
     let visible_rows = state.model.visible_row_count();
-    let has_headers = state.model.has_headers;
     let has_filter = !state.model.filter_query.trim().is_empty();
     let headers = state.model.headers();
-    let sort = state.model.sort;
     let error = state.error.clone();
     let truncated = state.truncated;
-    let table_width = tabular_grid_width_for_font(col_range.len(), text_size);
 
-    let toolbar = render_tabular_toolbar(state, wb, content_mat, cx);
-
-    let header_cells: Vec<_> = col_range
-        .clone()
-        .map(|col| {
-            let label = if !has_headers {
-                i18n::tabular_column_fallback(cx, col + 1)
-            } else {
-                headers
-                    .get(col)
-                    .filter(|s| !s.trim().is_empty())
-                    .cloned()
-                    .unwrap_or_else(|| i18n::tabular_column_fallback(cx, col + 1))
-            };
-            let sort_marker = match sort {
-                Some(s) if s.column == col && s.direction == SortDirection::Ascending => " ▲",
-                Some(s) if s.column == col && s.direction == SortDirection::Descending => " ▼",
-                _ => "",
-            };
-            let title = format!("{label}{sort_marker}");
-            let is_editing = has_headers
-                && state.editing_cell
-                    == Some(TabularCellCoord {
-                        record: None,
-                        column: col,
-                    });
-            let mut cell = div()
-                .id(("tabular-header", col))
-                .debug_selector(move || format!("tabular-header-{col}"))
-                .w(px(cell_width))
-                .h(px(row_height))
-                .flex_shrink_0()
-                .px(px(if is_editing { 4.0 } else { 8.0 }))
-                .flex()
-                .items_center()
-                .border_r_1()
-                .border_color(colors.table_border)
-                .bg(colors.table_header_bg)
-                .hover(|s| s.bg(wb.control_hover))
-                .cursor_pointer()
-                .font_family(font_family.clone())
-                .text_size(px(cell_font_size))
-                .text_color(wb.text_primary)
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    this.tabular_handle_header_click(col, event.click_count(), window, cx);
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.open_tabular_context_menu(
-                            TabularCellCoord {
-                                record: None,
-                                column: col,
-                            },
-                            event.position,
-                            window,
-                            cx,
-                        );
-                    }),
-                );
-            if is_editing {
-                cell = cell.child(text_input_host(&state.cell_input));
-            } else {
-                cell = cell.child(title);
-            }
-            cell
-        })
-        .collect();
-
-    let header_row = (total_cols > 0).then(|| {
-        div()
-            .id("structured-tabular-header-strip")
-            .w_full()
-            .h(px(row_height))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .bg(content_mat.background)
-            .child(
-                div()
-                    .id("structured-tabular-header")
-                    .debug_selector(|| "structured-tabular-header".to_owned())
-                    .w(px(table_width))
-                    .h(px(row_height))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(colors.table_border)
-                    .bg(colors.table_header_bg)
-                    .child(
-                        div()
-                            .debug_selector(|| "tabular-header-rownum".to_owned())
-                            .w(px(row_num_width))
-                            .h(px(row_height))
-                            .flex_shrink_0()
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .border_r_1()
-                            .border_color(colors.table_border)
-                            .text_size(px(gutter_font_size))
-                            .text_color(wb.text_tertiary)
-                            .child("#"),
-                    )
-                    .children(header_cells),
-            )
-    });
+    let toolbar = render_tabular_toolbar(state, &slice, read_only, wb, content_mat, cx);
+    let header_style = TabularCellStyle {
+        row_height,
+        cell_font_size,
+        gutter_font_size,
+        colors,
+        font_family: &font_family,
+    };
+    let header_row = (total_cols > 0)
+        .then(|| render_header_strip(state, &slice, &headers, content_mat, header_style, cx));
 
     let list_colors = colors.clone();
     let list_font_family = font_family;
@@ -193,117 +102,120 @@ pub fn render_tabular_panel(
                 let Some(tabular) = view.tabular_state() else {
                     return Vec::new();
                 };
-                let col_range = tabular.model.visible_column_range();
-                let row_width = tabular_grid_width_for_font(col_range.len(), text_size);
-                let wb = &list_colors.workbench;
+                let row_slice = compute_horizontal_slice(
+                    &tabular.model,
+                    tabular.measured_viewport_width(),
+                    text_size,
+                );
+                let has_scrollable = row_slice.total_scrollable_width_px > 0.0;
+                let cell_style = TabularCellStyle {
+                    row_height,
+                    cell_font_size,
+                    gutter_font_size,
+                    colors: &list_colors,
+                    font_family: &list_font_family,
+                };
                 range
                     .filter_map(|display_row| {
                         let record_idx = tabular.model.record_at_display_row(display_row)?;
-                        let values = tabular.model.read_visible_row_cells(record_idx);
-                        let cells: Vec<_> = col_range
+                        let (pinned_vals, scroll_vals) = tabular
+                            .model
+                            .read_row_cells_for_slice(record_idx, &row_slice);
+                        let pinned_cells: Vec<_> = (0..row_slice.pinned_count)
+                            .map(|col| {
+                                let w = row_slice.pinned_widths[col];
+                                let val = pinned_vals.get(col).cloned().unwrap_or_default();
+                                let pinned_edge =
+                                    col + 1 == row_slice.pinned_count && has_scrollable;
+                                render_data_cell(
+                                    tabular,
+                                    DataCellSpec {
+                                        display_row,
+                                        coord: TabularCellCoord {
+                                            record: Some(record_idx),
+                                            column: col,
+                                        },
+                                        width: w,
+                                        text: val,
+                                        pinned_edge,
+                                    },
+                                    cell_style,
+                                    cx,
+                                )
+                            })
+                            .collect();
+                        let scroll_cells: Vec<_> = row_slice
+                            .visible_scrollable
                             .clone()
                             .enumerate()
                             .map(|(offset, col)| {
-                                let coord = TabularCellCoord {
-                                    record: Some(record_idx),
-                                    column: col,
-                                };
-                                let text = values.get(offset).cloned().unwrap_or_default();
-                                let is_selected = tabular.selected_cell == Some(coord);
-                                let is_editing = tabular.editing_cell == Some(coord);
-                                let cell_bg = match tabular.cell_match_highlight(coord) {
-                                    Some(true) => list_colors.find_match_active_bg,
-                                    Some(false) => list_colors.find_match_bg,
-                                    None if is_selected => wb.selection,
-                                    None => list_colors.table_cell_bg,
-                                };
-                                let mut cell = div()
-                                    .id(("tabular-cell", display_row * 256 + offset))
-                                    .debug_selector(move || {
-                                        format!("tabular-cell-{display_row}-{col}")
-                                    })
-                                    .w(px(cell_width))
-                                    .h(px(row_height))
-                                    .flex_shrink_0()
-                                    .px(px(if is_editing {
-                                        3.0
-                                    } else if is_selected {
-                                        7.0
-                                    } else {
-                                        8.0
-                                    }))
-                                    .flex()
-                                    .items_center()
-                                    .when(is_selected || is_editing, |el| {
-                                        el.border_1()
-                                            .border_color(list_colors.table_cell_active_outline)
-                                    })
-                                    .when(!is_selected && !is_editing, |el| {
-                                        el.border_r_1()
-                                            .border_color(list_colors.table_border)
-                                            .hover(|s| s.bg(wb.control_hover))
-                                    })
-                                    .bg(cell_bg)
-                                    .font_family(list_font_family.clone())
-                                    .text_size(px(cell_font_size))
-                                    .text_color(list_colors.text_default)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.tabular_select_or_edit_cell(coord, window, cx);
-                                    }))
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(
-                                            move |this, event: &MouseDownEvent, window, cx| {
-                                                cx.stop_propagation();
-                                                this.open_tabular_context_menu(
-                                                    coord,
-                                                    event.position,
-                                                    window,
-                                                    cx,
-                                                );
-                                            },
-                                        ),
-                                    );
-                                if is_editing {
-                                    cell = cell.child(text_input_host(&tabular.cell_input));
-                                } else {
-                                    cell = cell.child(text);
-                                }
-                                cell
+                                let w = row_slice.visible_scrollable_widths[offset];
+                                let val = scroll_vals.get(offset).cloned().unwrap_or_default();
+                                render_data_cell(
+                                    tabular,
+                                    DataCellSpec {
+                                        display_row,
+                                        coord: TabularCellCoord {
+                                            record: Some(record_idx),
+                                            column: col,
+                                        },
+                                        width: w,
+                                        text: val,
+                                        pinned_edge: false,
+                                    },
+                                    cell_style,
+                                    cx,
+                                )
                             })
                             .collect();
-
-                        Some(
-                            div()
-                                .id(("tabular-row", display_row))
-                                .w(px(row_width))
-                                .h(px(row_height))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .border_b_1()
-                                .border_color(list_colors.table_border)
-                                .child(
-                                    div()
-                                        .w(px(row_num_width))
-                                        .h(px(row_height))
-                                        .flex_shrink_0()
-                                        .px(px(6.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_end()
-                                        .border_r_1()
-                                        .border_color(list_colors.table_border)
-                                        .bg(list_colors.table_header_bg)
-                                        .text_size(px(gutter_font_size))
-                                        .text_color(wb.text_tertiary)
-                                        .child((record_idx + 1).to_string()),
-                                )
-                                .children(cells),
-                        )
+                        let wb = &list_colors.workbench;
+                        let mut row_el = div()
+                            .id(("tabular-row", display_row))
+                            .w(px(row_slice.rendered_grid_width_px))
+                            .h(px(row_height))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .border_b_1()
+                            .border_color(list_colors.table_border)
+                            .child(
+                                div()
+                                    .w(px(row_slice.row_number_width_px))
+                                    .h(px(row_height))
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .border_r_1()
+                                    .border_color(list_colors.table_border)
+                                    .bg(list_colors.table_header_bg)
+                                    .text_size(px(gutter_font_size))
+                                    .text_color(wb.text_tertiary)
+                                    .child((record_idx + 1).to_string()),
+                            )
+                            .children(pinned_cells);
+                        if row_slice.scrollable_clip_width_px > 0.0 {
+                            row_el = row_el.child(
+                                div()
+                                    .relative()
+                                    .w(px(row_slice.scrollable_clip_width_px))
+                                    .h(px(row_height))
+                                    .flex_shrink_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left(px(row_slice.left_offset_px))
+                                            .h(px(row_height))
+                                            .flex()
+                                            .items_center()
+                                            .children(scroll_cells),
+                                    ),
+                            );
+                        }
+                        Some(row_el)
                     })
                     .collect()
             }),
@@ -312,6 +224,9 @@ pub fn render_tabular_panel(
         .size_full()
         .into_any_element()
     };
+
+    let hscrollbar = render_horizontal_scrollbar(state, &slice, colors, content_mat, cx);
+    let drag_backdrop = render_tabular_drag_backdrop(state, window, cx);
 
     let bounds_slot = Arc::clone(&state.viewport_bounds);
     let weak_view = cx.weak_entity();
@@ -347,6 +262,11 @@ pub fn render_tabular_panel(
         .flex_col()
         .overflow_hidden()
         .bg(content_mat.background)
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+            if this.tabular_handle_scroll_wheel(event, cx) {
+                cx.stop_propagation();
+            }
+        }))
         .child(bounds_probe)
         .child(toolbar)
         .children(truncated.then(|| {
@@ -373,4 +293,6 @@ pub fn render_tabular_panel(
                 .overflow_hidden()
                 .child(body_el),
         )
+        .children(hscrollbar)
+        .children(drag_backdrop)
 }

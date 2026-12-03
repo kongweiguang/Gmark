@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::json_graph::render::{JsonGraphRenderStyle, render_json_graph_panel};
 use crate::json_lines::render::render_json_lines_panel;
-use crate::tabular::render::render_tabular_panel;
+use crate::tabular::render::{TabularRenderStyle, render_tabular_panel};
 
 use super::{PendingFocusTarget, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
 
@@ -158,10 +158,19 @@ impl StructuredSurfaceView {
                 cx,
             )
             .into_any_element(),
-            StructuredDomain::Tabular(tabular) => {
-                render_tabular_panel(tabular, colors, typography, font_family, prefs, cx)
-                    .into_any_element()
-            }
+            StructuredDomain::Tabular(tabular) => render_tabular_panel(
+                tabular,
+                TabularRenderStyle {
+                    read_only,
+                    colors,
+                    typography,
+                    font_family,
+                    prefs,
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
             StructuredDomain::JsonLines(jsonl) => {
                 render_json_lines_panel(jsonl, colors, typography, font_family, prefs, cx)
                     .into_any_element()
@@ -178,14 +187,8 @@ impl StructuredSurfaceView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let structured_el = self.render_structured_subdomain(
-            colors,
-            typography,
-            font_family,
-            prefs,
-            window,
-            cx,
-        );
+        let structured_el =
+            self.render_structured_subdomain(colors, typography, font_family, prefs, window, cx);
         let left_el = self.source_surface.clone().into_any_element();
         let state_snapshot = self.split_state.clone();
         render_split_container(

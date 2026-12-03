@@ -60,7 +60,9 @@ impl StructuredSurfaceView {
 
         let handled = match &self.domain {
             StructuredDomain::JsonGraph(_) => self.handle_json_graph_key(key, window, cx),
-            StructuredDomain::Tabular(_) => self.handle_tabular_key(key, window, cx),
+            StructuredDomain::Tabular(_) => {
+                self.handle_tabular_key(key, event.keystroke.modifiers.shift, window, cx)
+            }
             StructuredDomain::JsonLines(_) => self.handle_jsonl_key(key, window, cx),
         };
         if handled {
@@ -72,8 +74,16 @@ impl StructuredSurfaceView {
         match &self.domain {
             StructuredDomain::JsonGraph(graph) => {
                 graph.edit_target.is_some()
-                    || graph.filter_input.read(cx).focus_handle(cx).is_focused(window)
-                    || graph.edit_input.read(cx).focus_handle(cx).is_focused(window)
+                    || graph
+                        .filter_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                    || graph
+                        .edit_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
             }
             StructuredDomain::Tabular(tabular) => {
                 tabular.editing_cell.is_some()
@@ -82,12 +92,24 @@ impl StructuredSurfaceView {
                         .read(cx)
                         .focus_handle(cx)
                         .is_focused(window)
-                    || tabular.cell_input.read(cx).focus_handle(cx).is_focused(window)
+                    || tabular
+                        .cell_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
             }
             StructuredDomain::JsonLines(jsonl) => {
                 jsonl.editing_record.is_some()
-                    || jsonl.filter_input.read(cx).focus_handle(cx).is_focused(window)
-                    || jsonl.edit_input.read(cx).focus_handle(cx).is_focused(window)
+                    || jsonl
+                        .filter_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                    || jsonl
+                        .edit_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
             }
         }
     }
@@ -322,6 +344,7 @@ impl StructuredSurfaceView {
     fn handle_tabular_key(
         &mut self,
         key: &str,
+        shift: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -335,6 +358,7 @@ impl StructuredSurfaceView {
                 };
                 self.navigate_tabular(dir, cx)
             }
+            "tab" => self.step_tabular_selection(!shift, cx),
             "enter" => {
                 if self.mode.is_read_only_projection() {
                     return false;
@@ -382,7 +406,10 @@ impl StructuredSurfaceView {
             .and_then(|rec| tabular.model.display_row_for_record(rec));
 
         let (next_display_row, next_col) = match dir {
-            NavDirection::Up => (cur_display_row.unwrap_or(0).saturating_sub(1), current.column),
+            NavDirection::Up => (
+                cur_display_row.unwrap_or(0).saturating_sub(1),
+                current.column,
+            ),
             NavDirection::Down => {
                 let next_row = match cur_display_row {
                     Some(row) => row.saturating_add(1).min(visible_rows.saturating_sub(1)),
@@ -396,7 +423,10 @@ impl StructuredSurfaceView {
             ),
             NavDirection::Right => (
                 cur_display_row.unwrap_or(0),
-                current.column.saturating_add(1).min(total_cols.saturating_sub(1)),
+                current
+                    .column
+                    .saturating_add(1)
+                    .min(total_cols.saturating_sub(1)),
             ),
         };
 
@@ -413,12 +443,23 @@ impl StructuredSurfaceView {
         true
     }
 
-    fn handle_jsonl_key(
-        &mut self,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn step_tabular_selection(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let StructuredDomain::Tabular(tabular) = &mut self.domain else {
+            return false;
+        };
+        let current = tabular.selected_cell.unwrap_or(TabularCellCoord {
+            record: tabular.model.record_at_display_row(0),
+            column: 0,
+        });
+        let Some(next) = tabular.adjacent_cell(current, forward) else {
+            return false;
+        };
+        tabular.reveal_cell(next);
+        cx.notify();
+        true
+    }
+
+    fn handle_jsonl_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
             "up" | "down" => {
                 let StructuredDomain::JsonLines(jsonl) = &mut self.domain else {
