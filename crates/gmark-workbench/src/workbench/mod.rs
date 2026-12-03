@@ -9,6 +9,8 @@
 //! - 通过 `window.defer` 异步接收子视图回传的 `PaneItemEvent`，彻底消除持锁重入；
 //! - 委托 `close.rs` 执行按 `DocumentId` 去重的关闭工作流闭环（根治 BUG-01/02）。
 
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
+mod client_window_decoration;
 mod close;
 mod close_exec;
 mod empty_state;

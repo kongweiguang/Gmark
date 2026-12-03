@@ -4655,6 +4655,7 @@ dependencies = [
  "gmark-i18n",
  "gmark-plugin-sdk",
  "gmark-ui",
+ "gpui-kit",
  "gpui-pre",
  "regex",
  "serde",

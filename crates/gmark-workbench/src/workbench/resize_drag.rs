@@ -69,13 +69,13 @@ pub(super) fn split_node_span(
 }
 
 impl Workbench {
-    /// 推算 `PaneTree` 主体内容容器的近似像素宽高（供拆分线拖拽按真实跨度折算比例）。
+    /// 使用不含客户端边框的内容尺寸，避免分隔线拖动时按阴影区域稀释比例。
     pub(super) fn pane_tree_container_size(
         &self,
         window: &Window,
         status_bar_height: f32,
     ) -> (f32, f32) {
-        let viewport = window.viewport_size();
+        let (content_width, content_height) = super::layout::workbench_content_size(window);
         let layout = self.responsive_layout(window);
         let ws_width = if layout.workspace_sidebar.is_docked() {
             self.workspace_slot.sidebar_width().unwrap_or(0.0)
@@ -87,9 +87,8 @@ impl Workbench {
         } else {
             0.0
         };
-        let width = (f32::from(viewport.width) - ws_width - doc_width).max(1.0);
-        let height =
-            (f32::from(viewport.height) - WORKBENCH_TITLEBAR_HEIGHT - status_bar_height).max(1.0);
+        let width = (content_width - ws_width - doc_width).max(1.0);
+        let height = (content_height - WORKBENCH_TITLEBAR_HEIGHT - status_bar_height).max(1.0);
         (width, height)
     }
 

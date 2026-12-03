@@ -11,6 +11,129 @@
 /// 工作台进入紧凑抽屉降级模式的视口宽度断点（px）。
 pub const WORKBENCH_COMPACT_BREAKPOINT_PX: f32 = 900.0;
 
+/// 客户端窗口的阴影宽度同时用于布局预算和组件配置，避免自由边尺寸漂移。
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
+pub(super) const CLIENT_WINDOW_SHADOW_SIZE: gpui::Pixels = gpui::px(20.0);
+
+/// 响应式布局以可见正文宽度为准；平台窗口边框仅在客户端装饰时占用内容空间。
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
+fn client_content_width(viewport: f32, decorations: gpui::Decorations) -> f32 {
+    client_content_axis(viewport, decorations, |tiling| (tiling.left, tiling.right))
+}
+
+/// 拖动纵向分隔线时必须以正文高度计算比例，不能将窗口阴影算入分屏空间。
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
+fn client_content_height(viewport: f32, decorations: gpui::Decorations) -> f32 {
+    client_content_axis(viewport, decorations, |tiling| (tiling.top, tiling.bottom))
+}
+
+/// 宽高统一按每条自由边扣除框线，贴靠或服务器装饰不减去不存在的阴影。
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
+fn client_content_axis(
+    viewport: f32,
+    decorations: gpui::Decorations,
+    tiled_edges: impl FnOnce(gpui::Tiling) -> (bool, bool),
+) -> f32 {
+    if !viewport.is_finite() {
+        return viewport;
+    }
+    let gpui::Decorations::Client { tiling } = decorations else {
+        return viewport;
+    };
+    // gpui-kit 在每条自由边绘制阴影及 1px 边框；贴靠边两者都不占位。
+    let edge = f32::from(CLIENT_WINDOW_SHADOW_SIZE + gpui::px(1.0));
+    let (first_tiled, second_tiled) = tiled_edges(tiling);
+    let free_edges = u8::from(!first_tiled) + u8::from(!second_tiled);
+    (viewport - edge * f32::from(free_edges)).max(0.0)
+}
+
+/// 非客户端装饰平台沿用原视口尺寸，保证 Windows 和 macOS 的布局和拖拽行为不变。
+pub(super) fn workbench_content_size(window: &gpui::Window) -> (f32, f32) {
+    let viewport = window.viewport_size();
+    let width = f32::from(viewport.width);
+    let height = f32::from(viewport.height);
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        let decorations = window.window_decorations();
+        (
+            client_content_width(width, decorations),
+            client_content_height(height, decorations),
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    {
+        (width, height)
+    }
+}
+
+#[cfg(test)]
+mod client_window_layout_tests {
+    use super::*;
+    use gpui::{Decorations, Tiling};
+
+    /// 阈值附近要扣除实际自由边，避免侧栏在正文空间不足时误判为停靠。
+    #[test]
+    fn client_frame_width_tracks_free_edges_at_compact_breakpoint() {
+        let client = |tiling| Decorations::Client { tiling };
+        let free = client(Tiling::default());
+        let one_tiled = client(Tiling {
+            left: true,
+            ..Tiling::default()
+        });
+        let all_tiled = client(Tiling::tiled());
+        let layout = |width, decorations| {
+            resolve_workbench_layout(
+                client_content_width(width, decorations),
+                true,
+                true,
+                false,
+                false,
+            )
+        };
+        assert!(layout(920.0, free).is_compact);
+        assert!(layout(920.0, one_tiled).is_compact);
+        assert!(!layout(921.0, one_tiled).is_compact);
+        assert!(!layout(900.0, all_tiled).is_compact);
+        assert!(!layout(900.0, Decorations::Server).is_compact);
+    }
+
+    /// 不同贴靠状态下的纵向跨度必须排除存在的阴影和边框。
+    #[test]
+    fn client_frame_height_tracks_free_edges_for_pane_resize() {
+        assert_eq!(
+            client_content_height(
+                800.0,
+                Decorations::Client {
+                    tiling: Tiling::default()
+                }
+            ),
+            758.0
+        );
+        assert_eq!(
+            client_content_height(
+                800.0,
+                Decorations::Client {
+                    tiling: Tiling {
+                        top: true,
+                        ..Tiling::default()
+                    }
+                }
+            ),
+            779.0
+        );
+        assert_eq!(
+            client_content_height(
+                800.0,
+                Decorations::Client {
+                    tiling: Tiling::tiled()
+                }
+            ),
+            800.0
+        );
+        assert_eq!(client_content_height(800.0, Decorations::Server), 800.0);
+    }
+}
+
 /// 单个侧栏在当前帧中的最终呈现方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarPresentation {
@@ -96,10 +219,10 @@ pub fn resolve_workbench_layout(
 }
 
 impl super::Workbench {
-    /// 计算当前窗口视口下的工作台响应式布局结果（不修改任何持久化侧栏偏好）。
+    /// 以可见工作台宽度计算布局，客户端窗口阴影不得占用侧栏预算。
     #[must_use]
     pub fn responsive_layout(&self, window: &gpui::Window) -> ResponsiveWorkbenchLayout {
-        let width = f32::from(window.viewport_size().width);
+        let (width, _) = workbench_content_size(window);
         let ws_open = self.workspace_slot.sidebar_open().unwrap_or(false);
         let doc_open = self.chrome_slot.document_sidebar_open().unwrap_or(false);
         resolve_workbench_layout(
@@ -127,12 +250,12 @@ impl super::Workbench {
         snapshot
     }
 
-    /// 渲染帧首同步瞬态抽屉收起状态：视口拉宽至 `>= 900px` 或侧栏显式关闭后自动清空临时收起标志。
+    /// 以正文实际宽度同步抽屉状态，避免阴影区导致抽屉过早恢复停靠。
     pub(super) fn sync_and_resolve_layout(
         &mut self,
         window: &gpui::Window,
     ) -> ResponsiveWorkbenchLayout {
-        let width = f32::from(window.viewport_size().width);
+        let (width, _) = workbench_content_size(window);
         let ws_open = self.workspace_slot.sidebar_open().unwrap_or(false);
         let doc_open = self.chrome_slot.document_sidebar_open().unwrap_or(false);
         if !width.is_finite() || width >= WORKBENCH_COMPACT_BREAKPOINT_PX {

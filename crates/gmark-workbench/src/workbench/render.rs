@@ -32,6 +32,7 @@ use crate::tabs::{PaneTabStripCallbacks, render_pane_tab_strip};
 use super::Workbench;
 
 impl Render for Workbench {
+    /// Linux 客户端装饰复用框架边框以保持贴靠、缩放命中区及平台 inset 一致。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_tab_scroll_handles();
         let theme = cx.global::<ThemeManager>().current_arc();
@@ -224,7 +225,11 @@ impl Render for Workbench {
                 this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }));
 
-        root.when_some(titlebar, |this, element| this.child(element))
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let root = root.child(super::client_window_decoration::resize_capture());
+
+        let content = root
+            .when_some(titlebar, |this, element| this.child(element))
             .child(
                 div()
                     .relative()
@@ -255,7 +260,21 @@ impl Render for Workbench {
             )
             .when_some(status_bar, |this, element| this.child(element))
             .when_some(resize_backdrop, |this, element| this.child(element))
-            .when_some(overlay_layer, |this, element| this.child(element))
+            .when_some(overlay_layer, |this, element| this.child(element));
+
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        {
+            // 显式指定尺寸：上游组件在 FreeBSD 的默认阴影为零，无法形成可缩放边缘。
+            gpui_kit::component::window_border()
+                .shadow_size(super::layout::CLIENT_WINDOW_SHADOW_SIZE)
+                .resize_hit_size(super::client_window_decoration::RESIZE_HIT_SIZE)
+                .child(content)
+                .into_any_element()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        {
+            content.into_any_element()
+        }
     }
 }
 

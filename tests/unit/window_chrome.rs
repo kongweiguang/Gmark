@@ -22,6 +22,26 @@ fn linux_and_freebsd_request_client_decorations() {
     assert_eq!(window_decorations_for_target_os("unknown"), None);
 }
 
+/// 客户端阴影依赖 X11 合成透明像素，不能仅靠 Wayland 自动启用 alpha。
+#[test]
+fn linux_client_window_supports_transparent_shadows() {
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1080.0), px(720.0)));
+    for os in ["linux", "freebsd"] {
+        let options = gmark_window_options_for_target_os(os, "GMark".into(), bounds);
+        assert_eq!(
+            options.window_background,
+            WindowBackgroundAppearance::Transparent
+        );
+    }
+    for os in ["windows", "macos"] {
+        let options = gmark_window_options_for_target_os(os, "GMark".into(), bounds);
+        assert_eq!(
+            options.window_background,
+            WindowBackgroundAppearance::Opaque
+        );
+    }
+}
+
 #[test]
 fn restored_window_is_clamped_to_current_display() {
     let display = Bounds::new(point(px(100.0), px(50.0)), size(px(1920.0), px(1080.0)));

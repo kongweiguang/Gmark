@@ -46,7 +46,8 @@ pub(crate) fn gmark_window_options_for_target_os(
     gmark_window_options_with_bounds_for_target_os(target_os, title, WindowBounds::Windowed(bounds))
 }
 
-/// Builds GPUI [`WindowOptions`] for an explicit target OS and [`WindowBounds`] state.
+/// Linux 的 X11 合成需要显式 alpha；Wayland 的客户端装饰也使用透明窗口绘制阴影。
+/// 其他平台保持系统原生不透明窗口，避免改变其窗口材质。
 pub(crate) fn gmark_window_options_with_bounds_for_target_os(
     target_os: &str,
     title: SharedString,
@@ -57,7 +58,11 @@ pub(crate) fn gmark_window_options_with_bounds_for_target_os(
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(640.0), px(420.0))),
         titlebar: Some(titlebar_options_for_target_os(target_os, title)),
-        window_background: WindowBackgroundAppearance::Opaque,
+        window_background: if matches!(target_os, "linux" | "freebsd") {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
         window_decorations: window_decorations_for_target_os(target_os),
         ..WindowOptions::default()
     }
