@@ -21,7 +21,7 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use crate::chrome::{RecentFilesProvider, ShellChromeAction};
+use crate::chrome::{RecentFilesProvider, ShellActionCallback, ShellChromeAction};
 use crate::contracts::{DocumentOpenRequest, NoticeLevel};
 use crate::i18n::{current_i18n, is_chinese_strings};
 
@@ -191,9 +191,7 @@ impl EmptyWorkbenchView {
                 .hover(move |s| s.bg(control_hover))
                 .active(move |s| s.bg(control_pressed))
                 .on_click(move |_, window, cx| {
-                    let _ = wb_ref.update(cx, |this, cx| {
-                        this.trigger_empty_workbench_action(kind, window, cx);
-                    });
+                    dispatch_empty_workbench_action(&wb_ref, kind, window, cx);
                 })
                 .child(
                     div()
@@ -236,10 +234,7 @@ impl EmptyWorkbenchView {
                 .active(move |s| s.bg(control_pressed))
                 .tooltip(move |_window, cx| ui_tooltip(tooltip_path.clone(), cx))
                 .on_click(move |_, window, cx| {
-                    let cmd = format!("shell:open_recent:{full_path}");
-                    let _ = wb_ref.update(cx, |this, cx| {
-                        let _ = this.trigger_shell_action(ShellChromeAction::Custom(cmd.into()), window, cx);
-                    });
+                    dispatch_empty_recent_file(&wb_ref, &full_path, window, cx);
                 })
                 .child(
                     div()
@@ -269,70 +264,78 @@ impl EmptyWorkbenchView {
             .id("wb-empty-state")
             .debug_selector(|| "wb-empty-state".to_owned())
             .flex_1().size_full().min_w(px(0.0)).min_h(px(0.0))
-            .px(px(20.0)).py(px(16.0))
-            .flex().items_center().justify_center().overflow_hidden()
+            .overflow_y_scroll()
             .bg(wb.editor_surface)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                let _ = focus_wb.update(cx, |this, cx| {
-                    if !this.focus_handle.is_focused(window) {
-                        window.focus(&this.focus_handle, cx);
-                    }
-                });
+                let handle = focus_wb
+                    .read_with(cx, |this, _| this.focus_handle.clone())
+                    .ok();
+                if let Some(handle) = handle
+                    && !handle.is_focused(window)
+                {
+                    window.focus(&handle, cx);
+                }
             })
             .child(
                 div()
-                    .id("wb-empty-state-content")
-                    .debug_selector(|| "wb-empty-state-content".to_owned())
-                    .w_full().max_w(px(EMPTY_CONTENT_MAX_WIDTH)).min_w(px(0.0))
-                    .flex().flex_col().items_center().gap(px(16.0)).overflow_hidden()
+                    .w_full().min_h(relative(1.0)).min_w(px(0.0))
+                    .px(px(20.0)).py(px(16.0))
+                    .flex().items_center().justify_center()
                     .child(
                         div()
-                            .w_full().flex().flex_col().items_center().gap(px(4.0))
+                            .id("wb-empty-state-content")
+                            .debug_selector(|| "wb-empty-state-content".to_owned())
+                            .w_full().max_w(px(EMPTY_CONTENT_MAX_WIDTH)).min_w(px(0.0))
+                            .flex().flex_col().items_center().gap(px(16.0)).overflow_hidden()
                             .child(
                                 div()
-                                    .text_size(px(EMPTY_TITLE_FONT_SIZE))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(text_primary)
-                                    .child(model.title),
+                                    .w_full().flex().flex_col().items_center().gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(EMPTY_TITLE_FONT_SIZE))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(text_primary)
+                                            .child(model.title),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full().text_center().overflow_hidden().text_ellipsis().line_clamp(2)
+                                            .text_size(px(EMPTY_SUBTITLE_FONT_SIZE))
+                                            .text_color(text_tertiary)
+                                            .child(model.subtitle),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .w_full().text_center().overflow_hidden().text_ellipsis().line_clamp(2)
-                                    .text_size(px(EMPTY_SUBTITLE_FONT_SIZE))
-                                    .text_color(text_tertiary)
-                                    .child(model.subtitle),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("wb-empty-actions")
-                            .debug_selector(|| "wb-empty-actions".to_owned())
-                            .w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0))
-                            .children(action_rows),
-                    )
-                    .when(has_recent, |this| {
-                        this.child(
-                            div()
-                                .id("wb-empty-recent-section")
-                                .debug_selector(|| "wb-empty-recent-section".to_owned())
-                                .w_full().min_w(px(0.0)).pt(px(10.0))
-                                .border_t_1().border_color(border_subtle)
-                                .flex().flex_col().gap(px(4.0))
-                                .child(
+                                    .id("wb-empty-actions")
+                                    .debug_selector(|| "wb-empty-actions".to_owned())
+                                    .w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0))
+                                    .children(action_rows),
+                            )
+                            .when(has_recent, |this| {
+                                this.child(
                                     div()
-                                        .px(px(10.0))
-                                        .text_size(px(EMPTY_SECTION_FONT_SIZE))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(text_tertiary)
-                                        .child(recent_heading),
+                                        .id("wb-empty-recent-section")
+                                        .debug_selector(|| "wb-empty-recent-section".to_owned())
+                                        .w_full().min_w(px(0.0)).pt(px(10.0))
+                                        .border_t_1().border_color(border_subtle)
+                                        .flex().flex_col().gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .px(px(10.0))
+                                                .text_size(px(EMPTY_SECTION_FONT_SIZE))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(text_tertiary)
+                                                .child(recent_heading),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0))
+                                                .children(recent_rows),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0))
-                                        .children(recent_rows),
-                                ),
-                        )
-                    }),
+                            }),
+                    ),
             )
             .into_any_element()
     }
@@ -420,47 +423,8 @@ impl Workbench {
         }
     }
 
-    pub(super) fn trigger_empty_workbench_action(
-        &mut self,
-        kind: EmptyWorkbenchActionKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match kind {
-            EmptyWorkbenchActionKind::NewMarkdown => {
-                if !self.focus_handle.is_focused(window) {
-                    window.focus(&self.focus_handle, cx);
-                }
-                window.dispatch_action(Box::new(NewTab), cx);
-            }
-            EmptyWorkbenchActionKind::OpenFile => {
-                if !self.trigger_shell_action(
-                    ShellChromeAction::Custom("shell:open_file".into()),
-                    window,
-                    cx,
-                ) {
-                    window.dispatch_action(Box::new(OpenFile), cx);
-                }
-            }
-            EmptyWorkbenchActionKind::OpenFolder => {
-                if !self.trigger_shell_action(
-                    ShellChromeAction::Custom("shell:open_folder".into()),
-                    window,
-                    cx,
-                ) {
-                    window.dispatch_action(Box::new(OpenFolder), cx);
-                }
-            }
-            EmptyWorkbenchActionKind::ReopenClosedTab => {
-                if !self.trigger_shell_action(
-                    ShellChromeAction::Custom("shell:reopen_closed_tab".into()),
-                    window,
-                    cx,
-                ) {
-                    window.dispatch_action(Box::new(ReopenClosedTab), cx);
-                }
-            }
-        }
+    pub(super) fn shell_action_handler(&self) -> Option<ShellActionCallback> {
+        self.host_hooks.on_shell_action.clone()
     }
 
     pub(super) fn render_empty_workbench_view(
@@ -470,5 +434,61 @@ impl Workbench {
     ) -> AnyElement {
         let model = self.empty_workbench_model(cx);
         EmptyWorkbenchView::render(model, cx.entity().downgrade(), theme)
+    }
+}
+
+/// 在彻底释放 `Entity<Workbench>` 借用后再执行空态欢迎页主操作，杜绝宿主回调内重入更新工作台失败。
+fn dispatch_empty_workbench_action(
+    weak_wb: &WeakEntity<Workbench>,
+    kind: EmptyWorkbenchActionKind,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if kind == EmptyWorkbenchActionKind::NewMarkdown {
+        let handle = weak_wb
+            .read_with(cx, |this, _| this.focus_handle.clone())
+            .ok();
+        if let Some(handle) = handle
+            && !handle.is_focused(window)
+        {
+            window.focus(&handle, cx);
+        }
+        window.dispatch_action(Box::new(NewTab), cx);
+        return;
+    }
+
+    let handler = weak_wb
+        .read_with(cx, |this, _| this.shell_action_handler())
+        .ok()
+        .flatten();
+    let (shell_cmd, fallback): (&'static str, Box<dyn Action>) = match kind {
+        EmptyWorkbenchActionKind::OpenFile => ("shell:open_file", Box::new(OpenFile)),
+        EmptyWorkbenchActionKind::OpenFolder => ("shell:open_folder", Box::new(OpenFolder)),
+        EmptyWorkbenchActionKind::ReopenClosedTab => {
+            ("shell:reopen_closed_tab", Box::new(ReopenClosedTab))
+        }
+        EmptyWorkbenchActionKind::NewMarkdown => return,
+    };
+    if let Some(handler) = handler {
+        handler(ShellChromeAction::Custom(shell_cmd.into()), window, cx);
+    } else {
+        window.dispatch_action(fallback, cx);
+    }
+}
+
+/// 在彻底释放 `Entity<Workbench>` 借用后再执行最近文件点击回调。
+fn dispatch_empty_recent_file(
+    weak_wb: &WeakEntity<Workbench>,
+    full_path: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let handler = weak_wb
+        .read_with(cx, |this, _| this.shell_action_handler())
+        .ok()
+        .flatten();
+    if let Some(handler) = handler {
+        let cmd = format!("shell:open_recent:{full_path}");
+        handler(ShellChromeAction::Custom(cmd.into()), window, cx);
     }
 }

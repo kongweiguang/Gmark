@@ -40,50 +40,22 @@ struct MarkdownTestFactory {
 impl MarkdownTestFactory {
     fn new() -> Self {
         let descriptor = DocumentPluginRegistry::builtin_default()
-            .all()
-            .iter()
+            .all().iter()
             .find(|d| d.formats.iter().any(|f| f.id == FormatId::MARKDOWN))
             .expect("markdown descriptor")
             .clone();
-        Self {
-            descriptor,
-            format_ids: vec![FormatId::MARKDOWN],
-        }
+        Self { descriptor, format_ids: vec![FormatId::MARKDOWN] }
     }
 }
 
 impl DocumentPluginFactory for MarkdownTestFactory {
-    fn format_ids(&self) -> &[FormatId] {
-        &self.format_ids
-    }
+    fn format_ids(&self) -> &[FormatId] { &self.format_ids }
+    fn descriptor(&self) -> &DocumentPluginDescriptor { &self.descriptor }
 
-    fn descriptor(&self) -> &DocumentPluginDescriptor {
-        &self.descriptor
-    }
-
-    fn create_item(
-        &self,
-        open: DocumentOpenRequest,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Result<AnyPaneItem> {
-        let title = open
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("Untitled")
-            .to_owned();
+    fn create_item(&self, open: DocumentOpenRequest, _window: &mut Window, cx: &mut App) -> Result<AnyPaneItem> {
+        let title = open.path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("Untitled").to_owned();
         let doc = MockDocData::new(&title, "# New", open.path, false);
-        let item = MockPaneItem::create(
-            open.format_id,
-            DocumentCapabilities::markdown(),
-            doc,
-            "live",
-            open.item_id,
-            cx,
-        );
-        Ok(item.into_any())
+        Ok(MockPaneItem::create(open.format_id, DocumentCapabilities::markdown(), doc, "live", open.item_id, cx).into_any())
     }
 }
 
@@ -448,4 +420,61 @@ fn closed_tabs_capped_at_32_fifo_skips_untitled_and_session_omits_untitled_recov
             WorkspaceSessionDocumentRef::File(disk_path)
         );
     });
+}
+
+#[gpui::test]
+fn empty_state_clicks_allow_reentrant_workbench_update_in_shell_action(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let (wb, vcx) = workbench_with_markdown_factory(cx);
+    let recent_path = PathBuf::from("/tmp/gmark/recent-a.md");
+    let closed_path = PathBuf::from("/tmp/gmark/closed-a.md");
+    let wb_weak = wb.downgrade();
+    let handled: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&handled);
+    let recent_clone = recent_path.clone();
+
+    vcx.update(|window, cx| {
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN, DocumentCapabilities::markdown(),
+            MockDocData::new("closed-a.md", "# Closed", Some(closed_path.clone()), false),
+            "live", None, cx,
+        );
+        wb.update(cx, |wb, cx| {
+            wb.set_recent_files_provider(Arc::new(move |_| vec![recent_clone.clone()]));
+            wb.set_on_shell_action(Arc::new(move |action, _window, cx| {
+                if let ShellChromeAction::Custom(cmd) = action {
+                    let updated = wb_weak.update(cx, |wb, cx| {
+                        if cmd.as_ref() == "shell:reopen_closed_tab" {
+                            assert_eq!(wb.pop_closed_tab().and_then(|r| r.path), Some(closed_path.clone()));
+                        }
+                        wb.show_notice(NoticeLevel::Info, cmd.clone(), cx);
+                    });
+                    assert!(updated.is_ok(), "shell action callback must not hit re-entrant Workbench borrow");
+                    log.lock().expect("log").push(cmd.to_string());
+                }
+            }));
+            let pane = wb.focused_pane_id();
+            let tab = wb.open_item_in_pane(pane, item.into_any(), true, cx).expect("open");
+            assert_eq!(wb.request_close_tab(pane, tab, window, cx), CloseRequestOutcome::ClosedImmediately);
+        });
+    });
+    vcx.simulate_resize(size(px(800.0), px(600.0)));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    for selector in ["wb-empty-open-file", "wb-empty-open-folder", "wb-empty-recent-0", "wb-empty-reopen-closed"] {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("missing {selector}"));
+        vcx.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::none());
+    }
+    assert_eq!(
+        *handled.lock().expect("handled"),
+        vec![
+            "shell:open_file".to_owned(),
+            "shell:open_folder".to_owned(),
+            format!("shell:open_recent:{}", recent_path.display()),
+            "shell:reopen_closed_tab".to_owned(),
+        ]
+    );
+    assert!(wb.read_with(vcx, |wb, _| wb.closed_tabs().is_empty()));
+    assert_eq!(wb.read_with(vcx, |wb, _| wb.last_notice().map(|(_, m)| m.to_string())), Some("shell:reopen_closed_tab".to_owned()));
 }
