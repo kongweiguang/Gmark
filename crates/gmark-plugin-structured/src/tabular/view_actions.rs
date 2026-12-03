@@ -8,7 +8,7 @@ use gmark_ui::theme::ThemeManager;
 use gpui::{Context, ScrollEvent, px};
 
 use crate::i18n;
-use crate::view::{StructuredDomain, StructuredSurfaceView};
+use crate::view::{PendingFocusTarget, StructuredDomain, StructuredSurfaceView};
 
 use super::model::TabularCellCoord;
 use super::mutations::{
@@ -223,6 +223,28 @@ impl StructuredSurfaceView {
         shift_horizontal || dx.abs() > dy.abs()
     }
 
+    fn guard_tabular_writable(&mut self, cx: &mut Context<Self>) -> bool {
+        self.commit_or_cancel_tabular_edit_on_blur(cx);
+        if self.is_read_only_effective(cx) {
+            if let StructuredDomain::Tabular(tabular) = &mut self.domain {
+                tabular.error = Some(i18n::tabular_read_only_error(cx));
+            }
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
+    fn apply_tabular_range(
+        &mut self,
+        range: std::ops::Range<u64>,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.source_surface
+            .update(cx, |s, cx| s.replace_document_range(range, replacement, cx))
+    }
+
     /// Atomically inserts an empty delimited row above or below `target_record` (or appends when
     /// `target_record` is `None` and `above == false`).
     pub fn tabular_insert_row(
@@ -231,12 +253,7 @@ impl StructuredSurfaceView {
         above: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.commit_or_cancel_tabular_edit_on_blur(cx);
-        if self.is_read_only_effective(cx) {
-            if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-                tabular.error = Some(i18n::tabular_read_only_error(cx));
-            }
-            cx.notify();
+        if !self.guard_tabular_writable(cx) {
             return false;
         }
         let doc = self.source_surface.read(cx).document().clone();
@@ -254,14 +271,7 @@ impl StructuredSurfaceView {
             }
             _ => return false,
         };
-        let applied = self.source_surface.update(cx, |source, cx| {
-            source.replace_document_range(
-                prepared.document_range.clone(),
-                &prepared.replacement,
-                cx,
-            )
-        });
-        if !applied {
+        if !self.apply_tabular_range(prepared.document_range.clone(), &prepared.replacement, cx) {
             return false;
         }
         self.rebuild_projection(cx);
@@ -275,18 +285,14 @@ impl StructuredSurfaceView {
                 tabular.reveal_cell(focus);
             }
         }
+        self.pending_focus = Some(PendingFocusTarget::Surface);
         cx.notify();
         true
     }
 
     /// Atomically deletes `target_record` through `SourceSurfaceView::replace_document_range`.
     pub fn tabular_delete_row(&mut self, target_record: u64, cx: &mut Context<Self>) -> bool {
-        self.commit_or_cancel_tabular_edit_on_blur(cx);
-        if self.is_read_only_effective(cx) {
-            if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-                tabular.error = Some(i18n::tabular_read_only_error(cx));
-            }
-            cx.notify();
+        if !self.guard_tabular_writable(cx) {
             return false;
         }
         let doc = self.source_surface.read(cx).document().clone();
@@ -304,14 +310,7 @@ impl StructuredSurfaceView {
             }
             _ => return false,
         };
-        let applied = self.source_surface.update(cx, |source, cx| {
-            source.replace_document_range(
-                prepared.document_range.clone(),
-                &prepared.replacement,
-                cx,
-            )
-        });
-        if !applied {
+        if !self.apply_tabular_range(prepared.document_range.clone(), &prepared.replacement, cx) {
             return false;
         }
         self.rebuild_projection(cx);
@@ -327,6 +326,7 @@ impl StructuredSurfaceView {
                 tabular.selected_cell = None;
             }
         }
+        self.pending_focus = Some(PendingFocusTarget::Surface);
         cx.notify();
         true
     }
@@ -339,12 +339,7 @@ impl StructuredSurfaceView {
         before: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.commit_or_cancel_tabular_edit_on_blur(cx);
-        if self.is_read_only_effective(cx) {
-            if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-                tabular.error = Some(i18n::tabular_read_only_error(cx));
-            }
-            cx.notify();
+        if !self.guard_tabular_writable(cx) {
             return false;
         }
         let doc = self.source_surface.read(cx).document().clone();
@@ -390,14 +385,7 @@ impl StructuredSurfaceView {
             }
             _ => return false,
         };
-        let applied = self.source_surface.update(cx, |source, cx| {
-            source.replace_document_range(
-                prepared.document_range.clone(),
-                &prepared.replacement,
-                cx,
-            )
-        });
-        if !applied {
+        if !self.apply_tabular_range(prepared.document_range.clone(), &prepared.replacement, cx) {
             if let StructuredDomain::Tabular(tabular) = &mut self.domain {
                 tabular.model.column_widths = backup.0;
                 tabular.model.filter_column = backup.1;
@@ -417,6 +405,7 @@ impl StructuredSurfaceView {
             };
             tabular.reveal_cell(focus);
         }
+        self.pending_focus = Some(PendingFocusTarget::Surface);
         cx.notify();
         true
     }
@@ -424,12 +413,7 @@ impl StructuredSurfaceView {
     /// Atomically deletes `target_col` across all records as ONE document replacement so a single
     /// `Ctrl+Z` restores the column losslessly, shifting column widths/sort/filter indices.
     pub fn tabular_delete_column(&mut self, target_col: usize, cx: &mut Context<Self>) -> bool {
-        self.commit_or_cancel_tabular_edit_on_blur(cx);
-        if self.is_read_only_effective(cx) {
-            if let StructuredDomain::Tabular(tabular) = &mut self.domain {
-                tabular.error = Some(i18n::tabular_read_only_error(cx));
-            }
-            cx.notify();
+        if !self.guard_tabular_writable(cx) {
             return false;
         }
         let doc = self.source_surface.read(cx).document().clone();
@@ -469,14 +453,7 @@ impl StructuredSurfaceView {
             }
             _ => return false,
         };
-        let applied = self.source_surface.update(cx, |source, cx| {
-            source.replace_document_range(
-                prepared.document_range.clone(),
-                &prepared.replacement,
-                cx,
-            )
-        });
-        if !applied {
+        if !self.apply_tabular_range(prepared.document_range.clone(), &prepared.replacement, cx) {
             if let StructuredDomain::Tabular(tabular) = &mut self.domain {
                 tabular.model.column_widths = backup.0;
                 tabular.model.filter_column = backup.1;
@@ -494,6 +471,7 @@ impl StructuredSurfaceView {
                 tabular.reveal_cell(focus);
             }
         }
+        self.pending_focus = Some(PendingFocusTarget::Surface);
         cx.notify();
         true
     }

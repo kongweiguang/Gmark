@@ -192,17 +192,16 @@ fn render_header_cell(
         .right_0()
         .w(px(6.0))
         .cursor_col_resize()
-        .flex()
-        .justify_end()
-        .child(
-            div()
-                .w(px(if is_resizing { 2.0 } else { 1.0 }))
-                .h_full()
-                .when(is_resizing, |el| el.bg(colors.table_cell_active_outline))
-                .when(!is_resizing, |el| {
-                    el.hover(|s| s.bg(colors.table_cell_active_outline))
-                }),
-        )
+        .when(is_resizing, |el| {
+            el.border_r_2()
+                .border_color(colors.table_cell_active_outline)
+        })
+        .when(!is_resizing, |el| {
+            el.hover(|s| {
+                s.border_r_2()
+                    .border_color(colors.table_cell_active_outline)
+            })
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
