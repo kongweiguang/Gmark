@@ -11,6 +11,7 @@
 
 mod close;
 mod close_exec;
+mod empty_state;
 mod events;
 mod hooks;
 pub mod layout;
@@ -40,14 +41,24 @@ use crate::pane_tree::{
 use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
 
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
+pub use empty_state::{
+    EMPTY_ACTION_FONT_SIZE, EMPTY_MAX_RECENT_FILES, EMPTY_RECENT_NAME_FONT_SIZE,
+    EMPTY_RECENT_PATH_FONT_SIZE, EMPTY_SECTION_FONT_SIZE, EMPTY_SHORTCUT_FONT_SIZE,
+    EMPTY_SUBTITLE_FONT_SIZE, EMPTY_TITLE_FONT_SIZE, EmptyWorkbenchActionItem,
+    EmptyWorkbenchActionKind, EmptyWorkbenchModel, EmptyWorkbenchRecentItem, EmptyWorkbenchView,
+};
 pub use gmark_plugin_sdk::ClosedTabRecord;
 pub use hooks::{
     ExportCommandHandler, ExternalDropHandler, ExternalFolderDropHandler, SaveAsPromptHandler,
     SaveAsPromptRequest, ViewModeFallbackHandler,
 };
 pub use layout::{
-    ResponsiveWorkbenchLayout, SidebarPresentation, WORKBENCH_COMPACT_BREAKPOINT_PX, resolve_workbench_layout,
+    ResponsiveWorkbenchLayout, SidebarPresentation, WORKBENCH_COMPACT_BREAKPOINT_PX,
+    resolve_workbench_layout,
 };
+
+/// `Workbench::closed_tabs` 保留的最大历史条数（超限 FIFO 裁剪）。
+pub const MAX_CLOSED_TABS_HISTORY: usize = 32;
 
 /// `Workbench` 向宿主窗口或集成测试发出的高层事件。
 #[derive(Clone, Debug, PartialEq)]
@@ -145,61 +156,19 @@ impl Workbench {
         cx.notify();
     }
 
-    #[must_use]
-    pub const fn window_id(&self) -> Uuid {
-        self.window_id
-    }
-
-    #[must_use]
-    pub fn pane_tree(&self) -> &PaneTree {
-        &self.pane_tree
-    }
-
-    #[must_use]
-    pub fn overlays(&self) -> &OverlayStack {
-        &self.overlays
-    }
-
-    #[must_use]
-    pub fn factories(&self) -> &Arc<PluginFactoryRegistry> {
-        &self.factories
-    }
-
-    #[must_use]
-    pub fn focused_pane_id(&self) -> PaneId {
-        self.pane_tree.focused_pane()
-    }
-
-    #[must_use]
-    pub fn focused_item(&self) -> Option<AnyPaneItem> {
-        self.pane_tree.focused_item()
-    }
-
-    #[must_use]
-    pub fn window_close_completed(&self) -> bool {
-        self.window_close_completed
-    }
-
-    #[must_use]
-    pub fn closed_tabs(&self) -> &[ClosedTabRecord] {
-        &self.closed_tabs
-    }
-
+    #[must_use] pub const fn window_id(&self) -> Uuid { self.window_id }
+    #[must_use] pub fn pane_tree(&self) -> &PaneTree { &self.pane_tree }
+    #[must_use] pub fn overlays(&self) -> &OverlayStack { &self.overlays }
+    #[must_use] pub fn factories(&self) -> &Arc<PluginFactoryRegistry> { &self.factories }
+    #[must_use] pub fn focused_pane_id(&self) -> PaneId { self.pane_tree.focused_pane() }
+    #[must_use] pub fn focused_item(&self) -> Option<AnyPaneItem> { self.pane_tree.focused_item() }
+    #[must_use] pub fn window_close_completed(&self) -> bool { self.window_close_completed }
+    #[must_use] pub fn closed_tabs(&self) -> &[ClosedTabRecord] { &self.closed_tabs }
     /// 弹出最近关闭的一条标签历史，供 `ReopenClosedTab` 沿统一路由恢复。
-    pub fn pop_closed_tab(&mut self) -> Option<ClosedTabRecord> {
-        self.closed_tabs.pop()
-    }
-
-    #[must_use]
-    pub fn last_notice(&self) -> Option<&(NoticeLevel, SharedString)> {
-        self.last_notice.as_ref()
-    }
-
+    pub fn pop_closed_tab(&mut self) -> Option<ClosedTabRecord> { self.closed_tabs.pop() }
+    #[must_use] pub fn last_notice(&self) -> Option<&(NoticeLevel, SharedString)> { self.last_notice.as_ref() }
     /// 按 `PaneItemId` 查询所属 `(PaneId, TabId)`，供测试和事件联动定位使用。
-    #[must_use]
-    pub fn locate_item(&self, item_id: PaneItemId) -> Option<(PaneId, TabId)> {
-        self.pane_tree.find_item(item_id)
-    }
+    #[must_use] pub fn locate_item(&self, item_id: PaneItemId) -> Option<(PaneId, TabId)> { self.pane_tree.find_item(item_id) }
 
     /// 在指定窗格插入 `AnyPaneItem` 并按需激活，返回稳定 `TabId`。
     pub fn open_item_in_pane(
@@ -245,8 +214,10 @@ impl Workbench {
         }
         crate::settings::GlobalEditorSettings::apply_default_view_to_request(&mut request, cx);
         let item = self.factories.create_item(request, window, cx)?;
+        let focus = item.focus_handle(cx);
         let pane_id = target_pane.unwrap_or_else(|| self.pane_tree.focused_pane());
         let tab_id = self.open_item_in_pane(pane_id, item, true, cx)?;
+        window.focus(&focus, cx);
         Ok((pane_id, tab_id))
     }
 
@@ -315,6 +286,8 @@ impl Workbench {
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
             window.focus(&handle, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
         }
         cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
         cx.notify();
@@ -332,6 +305,8 @@ impl Workbench {
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
             window.focus(&handle, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
         }
         cx.emit(WorkbenchEvent::FocusedPaneChanged(target));
         cx.notify();

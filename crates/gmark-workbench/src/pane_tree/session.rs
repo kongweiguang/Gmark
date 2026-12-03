@@ -51,20 +51,14 @@ pub fn serialize_pane_tree_session(
             .tabs()
             .iter()
             .filter(|entry| entry.item.persistence_policy().persists_in_session())
-            .map(|entry| {
-                let document = if let Some(path) = entry.item.file_path(cx) {
-                    WorkspaceSessionDocumentRef::File(path)
-                } else {
-                    WorkspaceSessionDocumentRef::Recovery(
-                        entry.recovery_id.unwrap_or_else(|| entry.tab_id.as_uuid()),
-                    )
-                };
-                WorkspaceSessionTab {
+            .filter_map(|entry| {
+                let path = entry.item.file_path(cx)?;
+                Some(WorkspaceSessionTab {
                     id: entry.tab_id.as_uuid(),
-                    document,
+                    document: WorkspaceSessionDocumentRef::File(path),
                     pinned: entry.pinned,
                     state: entry.item.serialize_view_state(cx),
-                }
+                })
             })
             .collect();
         let active_tab = leaf

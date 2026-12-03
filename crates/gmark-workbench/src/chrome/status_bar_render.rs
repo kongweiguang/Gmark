@@ -10,8 +10,8 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::chrome::ChromeSnapshot;
 use crate::chrome::status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
-    StatusBarSurfaceStyle, resolve_status_bar_sidebar_active, status_bar_surface_style,
-    summarize_status_bar_localized,
+    StatusBarSurfaceStyle, has_focused_document, resolve_status_bar_sidebar_active,
+    status_bar_surface_style, summarize_status_bar_localized,
 };
 use crate::chrome::status_bar_overflow::partition_status_bar_overflow;
 use crate::contracts::NoticeLevel;
@@ -130,14 +130,12 @@ pub fn render_status_bar(
         );
     }
 
+    let has_document = has_focused_document(snapshot);
     let overflow = partition_status_bar_overflow(snapshot, &summary, config, cx);
     let mut right_items: Vec<AnyElement> = Vec::new();
-    if !overflow.fold_secondary {
+    if has_document && !overflow.fold_secondary {
         for (idx, segment) in snapshot.status_bar.custom_segments.iter().enumerate() {
-            let tooltip = segment
-                .tooltip
-                .clone()
-                .unwrap_or_else(|| segment.label.clone());
+            let tooltip = segment.tooltip.clone().unwrap_or_else(|| segment.label.clone());
             let selector = format!("wb-status-segment-{}", segment.id);
             right_items.push(
                 div()
@@ -155,61 +153,29 @@ pub fn render_status_bar(
             );
         }
         if summary.read_only {
-            right_items.push(render_static_label(
-                "wb-status-readonly",
-                localize_read_only_label(&strings),
-                d.status_bar_height,
-                d.status_bar_text_size,
-                style.warning,
-            ));
+            right_items.push(render_static_label("wb-status-readonly", localize_read_only_label(&strings), d.status_bar_height, d.status_bar_text_size, style.warning));
         }
         if let Some(encoding) = summary.encoding_label {
-            right_items.push(render_static_label(
-                "wb-status-encoding",
-                encoding,
-                d.status_bar_height,
-                d.status_bar_text_size,
-                style.text_secondary,
-            ));
+            right_items.push(render_static_label("wb-status-encoding", encoding, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
         }
         if let Some(language) = snapshot.status_bar.language_label.clone() {
-            right_items.push(render_static_label(
-                "wb-status-language",
-                language,
-                d.status_bar_height,
-                d.status_bar_text_size,
-                style.text_secondary,
-            ));
+            right_items.push(render_static_label("wb-status-language", language, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
         }
     }
 
-    if !overflow.fold_metrics
-        && config.show_cursor_position
+    if has_document && !overflow.fold_metrics && config.show_cursor_position
         && let Some(cursor_text) = summary.cursor_text
     {
-        right_items.push(render_static_label(
-            "wb-status-cursor",
-            cursor_text,
-            d.status_bar_height,
-            d.status_bar_text_size,
-            style.text_secondary,
-        ));
+        right_items.push(render_static_label("wb-status-cursor", cursor_text, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
     }
 
-    if !overflow.fold_metrics
-        && config.show_word_count
+    if has_document && !overflow.fold_metrics && config.show_word_count
         && let Some(word_count_text) = summary.word_count_text
     {
-        right_items.push(render_static_label(
-            "wb-status-word-count",
-            word_count_text,
-            d.status_bar_height,
-            d.status_bar_text_size,
-            style.text_secondary,
-        ));
+        right_items.push(render_static_label("wb-status-word-count", word_count_text, d.status_bar_height, d.status_bar_text_size, style.text_secondary));
     }
 
-    if !overflow.fold_secondary {
+    if has_document && !overflow.fold_secondary {
         for (idx, button) in config.custom_buttons.iter().enumerate() {
             right_items.push(render_custom_button(
                 idx,
@@ -222,30 +188,18 @@ pub fn render_status_bar(
         }
     }
 
-    if !overflow.overflow_entries.is_empty() {
+    if has_document && !overflow.overflow_entries.is_empty() {
         let entries = overflow.overflow_entries;
-        let overflow_tooltip: SharedString = if is_chinese_strings(&strings) {
-            "更多状态信息".into()
-        } else {
-            "More status info".into()
-        };
+        let overflow_tooltip: SharedString = if is_chinese_strings(&strings) { "更多状态信息".into() } else { "More status info".into() };
         let on_overflow = callbacks.on_open_overflow_picker.clone().map(|cb| {
             std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
                 cb(entries.clone(), window, cx);
             }) as StatusBarActionCallback
         });
-        right_items.push(render_icon_button(
-            "wb-status-overflow-toggle",
-            OVERFLOW_ICON,
-            overflow_tooltip,
-            false,
-            on_overflow,
-            d.status_bar_height,
-            style,
-        ));
+        right_items.push(render_icon_button("wb-status-overflow-toggle", OVERFLOW_ICON, overflow_tooltip, false, on_overflow, d.status_bar_height, style));
     }
 
-    if config.show_line_ending_picker
+    if has_document && config.show_line_ending_picker
         && let Some(line_ending) = summary.line_ending_label
     {
         right_items.push(render_picker_button(
@@ -259,8 +213,9 @@ pub fn render_status_bar(
         ));
     }
 
-    // 所有真实文档格式渲染右下角模式图标按钮；OpenFailure/Settings 等非文档工具页隐藏该按钮。
-    if config.show_mode_switch
+    // 所有真实文档格式渲染右下角模式图标按钮；空态及 OpenFailure/Settings 等非文档工具页隐藏该按钮。
+    if has_document
+        && config.show_mode_switch
         && summary.mode_picker_enabled
         && !snapshot.available_modes.is_empty()
         && (summary.mode_label.is_some() || snapshot.active_mode.is_some())

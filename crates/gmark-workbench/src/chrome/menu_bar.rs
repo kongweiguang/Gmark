@@ -150,6 +150,21 @@ impl MenuBarView {
         self.recent_files_provider = Some(provider);
     }
 
+    /// 返回当前挂载的最近文件快照提供器（供工作台空态欢迎页复用）。
+    #[must_use]
+    pub fn recent_files_provider(&self) -> Option<RecentFilesProvider> {
+        self.recent_files_provider.clone()
+    }
+
+    /// 读取当前最近打开文件列表快照。
+    #[must_use]
+    pub fn recent_files(&self, cx: &App) -> Vec<PathBuf> {
+        self.recent_files_provider
+            .as_ref()
+            .map(|provider| provider(cx))
+            .unwrap_or_default()
+    }
+
     /// 返回当前展开的一级菜单索引。
     #[must_use]
     pub const fn open_menu_index(&self) -> Option<usize> {
@@ -181,18 +196,23 @@ impl MenuBarView {
             self.restore_focus = Some(focused);
             return;
         }
-        self.restore_focus = self
-            .workbench
-            .upgrade()
-            .and_then(|wb| wb.read(cx).focused_item().map(|item| item.focus_handle(cx)));
+        self.restore_focus = self.workbench.upgrade().map(|wb| {
+            let view = wb.read(cx);
+            view.focused_item()
+                .map(|item| item.focus_handle(cx))
+                .unwrap_or_else(|| view.focus_handle(cx))
+        });
     }
 
-    /// 将焦点还原到打开菜单前的编辑器/输入框，若缺失则回退到当前焦点窗格项句柄。
+    /// 将焦点还原到打开菜单前的编辑器/输入框，若缺失则回退到当前焦点窗格项或工作台根句柄。
     pub(super) fn restore_focus_to_target(&mut self, window: &mut Window, cx: &mut App) {
         let target = self.restore_focus.take().or_else(|| {
-            self.workbench
-                .upgrade()
-                .and_then(|wb| wb.read(cx).focused_item().map(|item| item.focus_handle(cx)))
+            self.workbench.upgrade().map(|wb| {
+                let view = wb.read(cx);
+                view.focused_item()
+                    .map(|item| item.focus_handle(cx))
+                    .unwrap_or_else(|| view.focus_handle(cx))
+            })
         });
         if let Some(handle) = target
             && !handle.is_focused(window)

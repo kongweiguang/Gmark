@@ -165,15 +165,27 @@ pub struct StatusBarDisplaySummary {
     pub custom_segment_labels: Vec<SharedString>,
 }
 
+/// 判断当前 `ChromeSnapshot` 是否对应已打开的焦点文档（空态无文档时返回 `false`）。
+#[must_use]
+pub(crate) fn has_focused_document(snapshot: &ChromeSnapshot) -> bool {
+    snapshot.focused_tab.is_some() || snapshot.format_id.is_some()
+}
+
 /// 将当前焦点窗格的 `ChromeSnapshot` 按当前 `I18nStrings` 映射为本地化状态栏展示摘要。
 ///
 /// 仅消费焦点项贡献与共享视图计数，确保多窗格切换焦点时状态栏即时反映新焦点项，
-/// 同时消除中文环境下的中英混排。
+/// 同时消除中文环境下的中英混排；无焦点文档时仅保留通知，隐藏全部文档专属字段。
 #[must_use]
 pub fn summarize_status_bar_localized(
     snapshot: &ChromeSnapshot,
     strings: &I18nStrings,
 ) -> StatusBarDisplaySummary {
+    if !has_focused_document(snapshot) {
+        return StatusBarDisplaySummary {
+            notice: snapshot.notice.clone(),
+            ..StatusBarDisplaySummary::default()
+        };
+    }
     let contrib = &snapshot.status_bar;
     let chinese = is_chinese_strings(strings);
     let cursor_text = match (contrib.cursor_line, contrib.cursor_column) {

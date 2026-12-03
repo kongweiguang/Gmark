@@ -7,6 +7,8 @@
 //! - 模式切换与行尾选择器自动绑定 `Workbench` 唯一 `OverlayStack`；
 //! - 右侧大纲侧栏仅消费 `ChromeSnapshot.outline` 与 `WorkbenchThemeTokens::material`。
 
+use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::*;
@@ -43,6 +45,7 @@ pub struct StandardChromeSlot {
     pub status_bar_callbacks: StatusBarCallbacks,
     pub document_sidebar_open: bool,
     pub document_sidebar_width: f32,
+    recent_files_forwarded: Cell<bool>,
 }
 
 impl Default for StandardChromeSlot {
@@ -59,6 +62,7 @@ impl Default for StandardChromeSlot {
             status_bar_callbacks: StatusBarCallbacks::default(),
             document_sidebar_open: false,
             document_sidebar_width: 240.0,
+            recent_files_forwarded: Cell::new(false),
         }
     }
 }
@@ -149,6 +153,30 @@ impl StandardChromeSlot {
         self
     }
 
+    fn forward_recent_files_provider_once(&self, window: &mut Window, cx: &mut App) {
+        if self.recent_files_forwarded.get() {
+            return;
+        }
+        let Some(provider) = self
+            .menu_bar
+            .as_ref()
+            .and_then(|bar| bar.read(cx).recent_files_provider())
+        else {
+            return;
+        };
+        let Some(wb) = self.workbench.clone() else {
+            return;
+        };
+        self.recent_files_forwarded.set(true);
+        window.defer(cx, move |_window, cx| {
+            let _ = wb.update(cx, |wb, cx| {
+                if wb.set_recent_files_provider_if_unset(provider) {
+                    cx.notify();
+                }
+            });
+        });
+    }
+
     /// 绑定右侧快捷动作的动态更新状态（按需显隐与语义化提示文案）并渲染标题栏。
     pub fn render_titlebar_with_update_state(
         &self,
@@ -157,6 +185,7 @@ impl StandardChromeSlot {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        self.forward_recent_files_provider_once(window, cx);
         let mut callbacks = self.titlebar_callbacks.clone();
         callbacks.has_pending_update = update_state.shows_titlebar_button();
         callbacks.update_tooltip = if callbacks.has_pending_update {
@@ -317,6 +346,13 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
         self.update_panel
             .as_ref()
             .is_some_and(|panel| panel.update(cx, |view, cx| view.dismiss_from_escape(window, cx)))
+    }
+
+    fn recent_files(&self, cx: &App) -> Vec<PathBuf> {
+        self.menu_bar
+            .as_ref()
+            .map(|bar| bar.read(cx).recent_files(cx))
+            .unwrap_or_default()
     }
 }
 

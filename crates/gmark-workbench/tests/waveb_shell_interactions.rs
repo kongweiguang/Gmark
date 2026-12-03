@@ -353,13 +353,19 @@ fn tab_middle_click_context_menu_reorder_cross_pane_move_and_last_tab_close(
     assert!(wb.read_with(vcx, |wb, _| wb.pane_tree().tab(pane_id, t3).is_none()));
     assert!(!closed_window.load(Ordering::SeqCst));
 
-    // 关闭单窗格最后一个标签 t1 时发射 WindowCloseCompleted，不留僵死空窗。
+    // 关闭单窗格最后一个标签 t1 时绝不发射 WindowCloseCompleted，而是进入空态欢迎页并隐藏空 Tab 栏。
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             let _ = wb.request_close_tab(pane_id, t1, window, cx);
+            assert!(wb.pane_tree().all_tabs().is_empty());
+            assert_eq!(wb.pane_tree().pane_count(), 1);
+            assert!(!wb.window_close_completed());
         });
     });
-    assert!(closed_window.load(Ordering::SeqCst));
+    assert!(!closed_window.load(Ordering::SeqCst));
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("wb-empty-state").is_some());
+    assert!(vcx.debug_bounds("ui-tab-0").is_none());
 }
 
 #[gpui::test]

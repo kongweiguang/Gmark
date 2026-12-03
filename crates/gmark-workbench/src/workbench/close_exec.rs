@@ -252,12 +252,12 @@ impl Workbench {
         match scope {
             CloseTargetScope::SingleTab { .. } => {
                 if let Some((pane_id, tab_id)) = single_target {
-                    self.finish_close_single_tab(pane_id, tab_id, cx);
+                    self.finish_close_single_tab(pane_id, tab_id, window, cx);
                 }
             }
             CloseTargetScope::Pane { .. } => {
                 if let Some(pane_id) = pane_target {
-                    self.finish_close_pane_tabs(pane_id, cx);
+                    self.finish_close_pane_tabs(pane_id, window, cx);
                 }
             }
             CloseTargetScope::Window => {
@@ -268,8 +268,14 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 关闭指定窗格内的全部标签（逐条记录关闭历史），空非根叶子随后自动折叠至兄弟边界。
-    pub(super) fn finish_close_pane_tabs(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
+    /// 关闭指定窗格内的全部标签（逐条记录关闭历史），空非根叶子随后自动折叠至兄弟边界；
+    /// 即使关闭后退化为单根空叶子也绝不关闭窗口，而是将焦点切回工作台根句柄以进入空态欢迎页。
+    pub(super) fn finish_close_pane_tabs(
+        &mut self,
+        pane_id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let tab_ids: Vec<TabId> = self
             .pane_tree
             .pane(pane_id)
@@ -284,13 +290,7 @@ impl Workbench {
                 }
             }
         }
-        if self.pane_tree.pane_count() == 1
-            && self.pane_tree.all_tabs().is_empty()
-            && !self.window_close_completed
-        {
-            self.window_close_completed = true;
-            cx.emit(WorkbenchEvent::WindowCloseCompleted);
-        }
+        self.restore_focus_after_tab_close(window, cx);
         cx.notify();
     }
 
@@ -298,19 +298,23 @@ impl Workbench {
         &mut self,
         pane_id: PaneId,
         tab_id: TabId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Ok(removed) = self.pane_tree.close_tab_entry(pane_id, tab_id) {
             self.record_closed_tab(pane_id, &removed, cx);
         }
-        // 关闭单窗格最后一个标签后不再遗留空白无 Tab 僵死窗口，直接触发单点窗口关闭完成事件。
-        if self.pane_tree.pane_count() == 1
-            && self.pane_tree.all_tabs().is_empty()
-            && !self.window_close_completed
-        {
-            self.window_close_completed = true;
-            cx.emit(WorkbenchEvent::WindowCloseCompleted);
-        }
+        self.restore_focus_after_tab_close(window, cx);
         cx.notify();
+    }
+
+    /// 关闭标签或窗格后同步焦点：仍有焦点文档时聚焦该文档，无标签时立即切回 `self.focus_handle` 保障空态快捷键可用。
+    fn restore_focus_after_tab_close(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.pane_tree.focused_item() {
+            let handle = item.focus_handle(cx);
+            window.focus(&handle, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
     }
 }
