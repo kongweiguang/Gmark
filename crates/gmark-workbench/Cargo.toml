@@ -31,6 +31,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# GPUI 测试宏会识别目标专属依赖并展开为 gpui_kit 路径，测试需在所有平台提供该依赖。
+gpui_kit.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
