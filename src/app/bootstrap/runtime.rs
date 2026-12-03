@@ -11,17 +11,17 @@ use std::{
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "windows", unix))]
 use futures::StreamExt;
 #[cfg(target_os = "macos")]
 use futures::channel::mpsc;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", unix))]
 use gpui::Global;
 use gpui::{App, BorrowAppContext};
 
 #[cfg(target_os = "macos")]
 use crate::file_url::parse_file_url;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", unix))]
 use crate::single_instance;
 use crate::{
     app::document_service::DocumentService,

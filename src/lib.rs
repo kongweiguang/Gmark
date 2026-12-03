@@ -21,7 +21,7 @@ pub(crate) use app::bootstrap::cli;
 pub(crate) use app::diagnostics::{crash_report, perf};
 pub(crate) use app::{app_menu, config, preferences, updater};
 pub(crate) use platform::accessibility;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", unix))]
 pub(crate) use platform::single_instance;
 #[cfg(target_os = "macos")]
 pub(crate) use platform::url as file_url;

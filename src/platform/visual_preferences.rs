@@ -85,9 +85,246 @@ fn high_contrast_from_system_parameters() -> bool {
     result.is_ok() && state.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+/// 通过 `defaults` 一次性读取 macOS 通用辅助功能布尔项；无 shell 调用，失败时安全回退为 `false`。
+fn read_macos_universal_access_key(key: &str) -> bool {
+    let Ok(output) = std::process::Command::new("defaults")
+        .args(["read", "com.apple.universalaccess", key])
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    std::str::from_utf8(&output.stdout)
+        .map(parse_macos_universal_access_bool)
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
 fn platform_snapshot() -> SystemVisualPreferences {
-    // Explicit overrides remain fully functional. Native macOS/Linux signal
-    // wiring requires target-platform validation before it can be claimed.
+    SystemVisualPreferences {
+        reduced_motion: read_macos_universal_access_key("reduceMotion"),
+        reduced_transparency: read_macos_universal_access_key("reduceTransparency"),
+        high_contrast: read_macos_universal_access_key("increaseContrast"),
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+/// 解析 `defaults read com.apple.universalaccess` 的布尔文本输出（`1`/`true`/`YES`），
+/// 异常或未设置文本一律安全回退为 `false`。
+#[must_use]
+pub(crate) fn parse_macos_universal_access_bool(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed == "1" || trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes")
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+const MAX_GTK_SETTINGS_BYTES: u64 = 64 * 1024;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_config_dir() -> Option<std::path::PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        let path = std::path::PathBuf::from(xdg);
+        if path.is_absolute() {
+            return Some(path);
+        }
+    }
+    directories::BaseDirs::new().map(|dirs| dirs.config_dir().to_path_buf())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+/// 有界读取 GTK `settings.ini`，防止异常大文件或非法 UTF-8 影响启动与建窗。
+fn read_bounded_utf8(path: &std::path::Path) -> Option<String> {
+    use std::io::Read as _;
+
+    let file = std::fs::File::open(path).ok()?;
+    let mut buffer = Vec::new();
+    file.take(MAX_GTK_SETTINGS_BYTES)
+        .read_to_end(&mut buffer)
+        .ok()?;
+    String::from_utf8(buffer).ok()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+/// 直接调用 `gsettings get`（无 shell），命令缺失或返回非零状态时返回 `None`。
+fn run_gsettings_get(schema: &str, key: &str) -> Option<String> {
+    let output = std::process::Command::new("gsettings")
+        .args(["get", schema, key])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn platform_snapshot() -> SystemVisualPreferences {
+    let gtk_theme_env = std::env::var("GTK_THEME").ok();
+    let config_dir = linux_config_dir();
+    let gtk3_ini = config_dir
+        .as_deref()
+        .and_then(|dir| read_bounded_utf8(&dir.join("gtk-3.0").join("settings.ini")));
+    let gtk4_ini = config_dir
+        .as_deref()
+        .and_then(|dir| read_bounded_utf8(&dir.join("gtk-4.0").join("settings.ini")));
+
+    resolve_linux_preferences_with_probes(
+        gtk_theme_env.as_deref(),
+        gtk3_ini.as_deref(),
+        gtk4_ini.as_deref(),
+        || run_gsettings_get("org.gnome.desktop.interface", "enable-animations"),
+        || run_gsettings_get("org.gnome.desktop.a11y.interface", "high-contrast"),
+        || run_gsettings_get("org.gnome.desktop.interface", "gtk-theme"),
+    )
+}
+
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+/// 按“环境变量 -> GTK settings.ini -> gsettings 按需回退”的顺序解析 Linux 视觉无障碍信号。
+///
+/// 优先使用纯内存与本地文件信号，仅在缺少明确结果时才触发外部 `gsettings` 探测。
+fn resolve_linux_preferences_with_probes<FA, FH, FT>(
+    gtk_theme_env: Option<&str>,
+    gtk3_ini: Option<&str>,
+    gtk4_ini: Option<&str>,
+    probe_gsettings_animations: FA,
+    probe_gsettings_high_contrast: FH,
+    probe_gsettings_theme: FT,
+) -> SystemVisualPreferences
+where
+    FA: FnOnce() -> Option<String>,
+    FH: FnOnce() -> Option<String>,
+    FT: FnOnce() -> Option<String>,
+{
+    let mut reduced_motion = None;
+    let mut high_contrast = gtk_theme_env
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(parse_linux_theme_high_contrast);
+
+    for ini in [gtk3_ini, gtk4_ini].into_iter().flatten() {
+        let (ini_motion, ini_contrast) = parse_gtk_settings_ini(ini);
+        reduced_motion = reduced_motion.or(ini_motion);
+        high_contrast = high_contrast.or(ini_contrast);
+    }
+
+    if reduced_motion.is_none() {
+        reduced_motion = probe_gsettings_animations()
+            .as_deref()
+            .and_then(parse_gsettings_bool)
+            .map(|enabled| !enabled);
+    }
+
+    if high_contrast.is_none() {
+        high_contrast = probe_gsettings_high_contrast()
+            .as_deref()
+            .and_then(parse_gsettings_bool)
+            .or_else(|| {
+                probe_gsettings_theme()
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(parse_linux_theme_high_contrast)
+            });
+    }
+
+    SystemVisualPreferences {
+        reduced_motion: reduced_motion.unwrap_or(false),
+        reduced_transparency: false,
+        high_contrast: high_contrast.unwrap_or(false),
+    }
+}
+
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+/// 解析 GTK `settings.ini` 中的 `[Settings]` 节，返回 `(reduced_motion, high_contrast)`。
+#[must_use]
+pub(crate) fn parse_gtk_settings_ini(content: &str) -> (Option<bool>, Option<bool>) {
+    let mut in_settings_section = true;
+    let mut reduced_motion = None;
+    let mut high_contrast = None;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(section) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            in_settings_section = section.trim().eq_ignore_ascii_case("Settings");
+            continue;
+        }
+        if !in_settings_section {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("gtk-enable-animations") {
+            if let Some(enabled) = parse_gtk_ini_bool(value) {
+                reduced_motion = Some(!enabled);
+            }
+        } else if key.eq_ignore_ascii_case("gtk-theme-name") {
+            let trimmed = value.trim_matches(['"', '\'']).trim();
+            if !trimmed.is_empty() {
+                high_contrast = Some(parse_linux_theme_high_contrast(trimmed));
+            }
+        }
+    }
+
+    (reduced_motion, high_contrast)
+}
+
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn parse_gtk_ini_bool(raw: &str) -> Option<bool> {
+    let trimmed = raw.trim();
+    if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes")
+    {
+        Some(true)
+    } else if trimmed == "0"
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+/// 解析 `gsettings get` 返回的布尔值（`true`/`false`），无效输出返回 `None`。
+#[must_use]
+pub(crate) fn parse_gsettings_bool(raw: &str) -> Option<bool> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if trimmed.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+/// 判断 GTK / GNOME 主题名是否属于高对比度主题（兼容引号、变体后缀与连字符写法）。
+#[must_use]
+pub(crate) fn parse_linux_theme_high_contrast(theme: &str) -> bool {
+    let normalized = theme.trim().trim_matches(['\'', '"']).to_ascii_lowercase();
+    normalized.contains("highcontrast")
+        || normalized.contains("high-contrast")
+        || normalized.contains("high_contrast")
+}
+
+#[cfg(not(any(target_os = "windows", unix)))]
+fn platform_snapshot() -> SystemVisualPreferences {
     SystemVisualPreferences::default()
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/visual_preferences.rs"]
+mod tests;

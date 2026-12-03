@@ -1,14 +1,17 @@
 // @author kongweiguang
 
-//! Windows single-instance ownership and bounded local file-open forwarding.
+//! Cross-platform single-instance ownership and bounded local file-open forwarding.
 //!
-//! Windows AF_UNIX endpoints must fit in the 108-byte `sun_path` buffer, including its NUL
-//! terminator. We validate that `SUN_LEN` invariant before binding the endpoint under
-//! `~/.gmark/runtime`.
+//! AF_UNIX endpoints must fit in the platform `sun_path` buffer (103 bytes on macOS,
+//! 107 bytes on Windows/Linux excluding the NUL terminator). Endpoints are placed under
+//! `~/.gmark/runtime` when within budget, and deterministically fall back to
+//! `std::env::temp_dir()` keyed by the installation ID hash when the home path is too long.
 
 use std::collections::{HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -23,6 +26,7 @@ use fs4::fs_std::FileExt as _;
 use futures::channel::mpsc;
 use gmark_config::{AppDirs, load_or_create_installation_id_with_dirs};
 use sha2::{Digest as _, Sha256};
+#[cfg(target_os = "windows")]
 use uds_windows::{UnixListener, UnixStream};
 
 const PROTOCOL_MAGIC: [u8; 8] = *b"GMARKI02";
@@ -34,7 +38,10 @@ const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_DELAY: Duration = Duration::from_millis(25);
-const WINDOWS_AF_UNIX_MAX_PATH_BYTES: usize = 107;
+#[cfg(target_os = "macos")]
+const MAX_AF_UNIX_PATH_BYTES: usize = 103;
+#[cfg(not(target_os = "macos"))]
+const MAX_AF_UNIX_PATH_BYTES: usize = 107;
 const SOCKET_ID_HASH_BYTES: usize = 12;
 const MAX_COMPLETED_REQUEST_IDS: usize = 256;
 const UI_ACCEPT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -95,18 +102,38 @@ pub(crate) fn acquire(paths: &[PathBuf]) -> anyhow::Result<InstanceLaunch> {
     acquire_with_paths(&dirs.instance_lock_file(), &socket_path, paths)
 }
 
+/// 为当前安装解析稳定的 AF_UNIX 套接字路径。
+///
+/// 优先使用 `runtime_root`；若用户目录过长超出平台 `sun_path` 字节上限，则确定性
+/// 回退到系统临时目录并继续沿用按 `installation_id` 哈希隔离的文件名，避免长家目录
+/// 启动失败且不与其他安装实例冲突。
 fn instance_socket_path(
     runtime_root: &Path,
     installation_id: uuid::Uuid,
 ) -> anyhow::Result<PathBuf> {
-    let socket_path = runtime_root.join(instance_socket_file_name(installation_id));
-    validate_socket_path(&socket_path).with_context(|| {
+    instance_socket_path_with_fallback(runtime_root, &std::env::temp_dir(), installation_id)
+}
+
+/// 在给定运行目录与回退临时目录之间选择满足 `SUN_LEN` 约束的确定性套接字路径。
+fn instance_socket_path_with_fallback(
+    runtime_root: &Path,
+    fallback_root: &Path,
+    installation_id: uuid::Uuid,
+) -> anyhow::Result<PathBuf> {
+    let file_name = instance_socket_file_name(installation_id);
+    let primary = runtime_root.join(&file_name);
+    if validate_socket_path(&primary).is_ok() {
+        return Ok(primary);
+    }
+    let fallback = fallback_root.join(&file_name);
+    validate_socket_path(&fallback).with_context(|| {
         format!(
-            "cannot use Gmark runtime root '{}' for the Windows AF_UNIX IPC endpoint",
-            runtime_root.display()
+            "cannot use Gmark runtime root '{}' or temp fallback '{}' for the AF_UNIX IPC endpoint",
+            runtime_root.display(),
+            fallback_root.display()
         )
     })?;
-    Ok(socket_path)
+    Ok(fallback)
 }
 
 fn instance_socket_file_name(installation_id: uuid::Uuid) -> String {
@@ -131,20 +158,20 @@ fn hash_prefix(digest: &[u8]) -> String {
 fn validate_socket_path(path: &Path) -> anyhow::Result<()> {
     let path = path.to_str().ok_or_else(|| {
         anyhow::anyhow!(
-            "Windows AF_UNIX IPC endpoint '{}' is not valid UTF-8",
+            "AF_UNIX IPC endpoint '{}' is not valid UTF-8",
             path.display()
         )
     })?;
     let bytes = path.as_bytes();
-    if bytes.len() > WINDOWS_AF_UNIX_MAX_PATH_BYTES {
+    if bytes.len() > MAX_AF_UNIX_PATH_BYTES {
         bail!(
-            "Windows AF_UNIX IPC endpoint '{path}' is {} UTF-8 bytes; SUN_LEN allows at most \
-             {WINDOWS_AF_UNIX_MAX_PATH_BYTES}",
+            "AF_UNIX IPC endpoint '{path}' is {} UTF-8 bytes; SUN_LEN allows at most \
+             {MAX_AF_UNIX_PATH_BYTES}",
             bytes.len()
         );
     }
     if bytes.contains(&0) {
-        bail!("Windows AF_UNIX IPC endpoint contains a NUL byte");
+        bail!("AF_UNIX IPC endpoint contains a NUL byte");
     }
     Ok(())
 }
@@ -208,6 +235,16 @@ fn acquire_with_paths(
     }
 }
 
+/// 移除残留套接字文件（缺失时忽略），供主实例持锁后清理上次异常退出遗留端点。
+fn remove_stale_socket(socket_path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(socket_path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error)
+            .with_context(|| format!("failed to remove stale IPC '{}'", socket_path.display())),
+    }
+}
+
 fn start_primary(lock_file: File, socket_path: &Path) -> anyhow::Result<InstanceLaunch> {
     validate_socket_path(socket_path)?;
     if let Some(parent) = socket_path.parent() {
@@ -218,17 +255,26 @@ fn start_primary(lock_file: File, socket_path: &Path) -> anyhow::Result<Instance
             )
         })?;
     }
-    match std::fs::remove_file(socket_path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error).with_context(|| {
-                format!("failed to remove stale IPC '{}'", socket_path.display())
-            });
+    remove_stale_socket(socket_path)?;
+    let listener = match UnixListener::bind(socket_path) {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            remove_stale_socket(socket_path)?;
+            UnixListener::bind(socket_path)
+                .with_context(|| format!("failed to bind IPC '{}'", socket_path.display()))?
         }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to bind IPC '{}'", socket_path.display()));
+        }
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let permissions = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(socket_path, permissions)
+            .with_context(|| format!("failed to protect IPC socket '{}'", socket_path.display()))?;
     }
-    let listener = UnixListener::bind(socket_path)
-        .with_context(|| format!("failed to bind IPC '{}'", socket_path.display()))?;
     listener
         .set_nonblocking(true)
         .context("failed to configure nonblocking instance IPC")?;

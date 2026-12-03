@@ -257,12 +257,12 @@ regex.workspace = true
 image.workspace = true
 png.workspace = true
 flate2 = "1"
+fs4 = { version = "=0.13.1", default-features = false, features = ["sync"] }
 tar = "0.4"
 sys-locale = "0.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 uds_windows = "=1.2.1"
-fs4 = { version = "=0.13.1", default-features = false, features = ["sync"] }
 accesskit_windows = "=0.34.0"
 windows = { version = "=0.62.0", features = ["UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 

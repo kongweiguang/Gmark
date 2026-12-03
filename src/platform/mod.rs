@@ -7,7 +7,7 @@
 
 pub(crate) mod accessibility;
 pub(crate) mod identity;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", unix))]
 pub(crate) mod single_instance;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod url;

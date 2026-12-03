@@ -1,16 +1,19 @@
 // @author kongweiguang
 
 use super::{
-    InstanceLaunch, InstanceMessage, MAX_COMPLETED_REQUEST_IDS, MAX_PATHS, NACK, PROTOCOL_MAGIC,
-    acquire_with_paths, instance_socket_path, read_message, remember_completed_request,
-    write_message,
+    InstanceLaunch, InstanceMessage, MAX_AF_UNIX_PATH_BYTES, MAX_COMPLETED_REQUEST_IDS, MAX_PATHS,
+    NACK, PROTOCOL_MAGIC, acquire_with_paths, instance_socket_path,
+    instance_socket_path_with_fallback, read_message, remember_completed_request, write_message,
 };
 use futures::StreamExt as _;
 use std::collections::{HashSet, VecDeque};
 use std::io::{Read as _, Write as _};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
+#[cfg(target_os = "windows")]
 use uds_windows::UnixStream;
 
 #[test]
@@ -44,20 +47,80 @@ fn installation_ids_isolate_socket_paths_without_an_environment_override() {
 }
 
 #[test]
-fn overlong_runtime_root_returns_actionable_error() {
+fn overlong_runtime_root_falls_back_deterministically_to_temp_dir() {
     let installation_id = uuid::Uuid::parse_str("6ba7b810-9dad-11d1-80b4-00c04fd430c8").unwrap();
+    let second_installation_id =
+        uuid::Uuid::parse_str("6ba7b811-9dad-11d1-80b4-00c04fd430c8").unwrap();
     let runtime_root = PathBuf::from(r"C:\Users\gmark\.gmark\runtime").join("x".repeat(160));
+    let fallback_root = std::env::temp_dir();
 
     assert!(
-        runtime_root.to_string_lossy().len() >= 108,
-        "the injected runtime root must exceed the Windows AF_UNIX SUN_LEN budget"
+        runtime_root.to_string_lossy().len() > MAX_AF_UNIX_PATH_BYTES,
+        "the injected runtime root must exceed the platform AF_UNIX SUN_LEN budget"
     );
 
-    let error = instance_socket_path(&runtime_root, installation_id).unwrap_err();
+    let first =
+        instance_socket_path_with_fallback(&runtime_root, &fallback_root, installation_id).unwrap();
+    let repeat = instance_socket_path(&runtime_root, installation_id).unwrap();
+    let second =
+        instance_socket_path_with_fallback(&runtime_root, &fallback_root, second_installation_id)
+            .unwrap();
+
+    assert!(first.starts_with(&fallback_root));
+    assert_eq!(first, repeat);
+    assert_ne!(first, second);
+    assert!(first.to_string_lossy().len() <= MAX_AF_UNIX_PATH_BYTES);
+}
+
+#[test]
+fn overlong_runtime_and_fallback_roots_return_actionable_error() {
+    let installation_id = uuid::Uuid::parse_str("6ba7b810-9dad-11d1-80b4-00c04fd430c8").unwrap();
+    let runtime_root = PathBuf::from(r"C:\Users\gmark\.gmark\runtime").join("x".repeat(160));
+    let fallback_root = PathBuf::from(r"C:\Users\gmark\AppData\Temp").join("y".repeat(160));
+
+    let error = instance_socket_path_with_fallback(&runtime_root, &fallback_root, installation_id)
+        .unwrap_err();
     let message = format!("{error:#}");
 
     assert!(message.contains("SUN_LEN"), "{message}");
     assert!(message.contains("runtime root"), "{message}");
+    assert!(message.contains("temp fallback"), "{message}");
+}
+
+#[test]
+fn stale_socket_file_is_recovered_when_primary_acquires_lock() {
+    let root = std::env::temp_dir().join(format!("gmark-instance-stale-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let lock = root.join("instance.lock");
+    let socket = std::env::temp_dir().join(format!("gmi-{}.sock", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&socket, b"stale-socket-placeholder").unwrap();
+
+    let InstanceLaunch::Primary {
+        guard,
+        mut receiver,
+    } = acquire_with_paths(&lock, &socket, &[]).unwrap()
+    else {
+        panic!("primary must recover and bind over a stale socket file");
+    };
+
+    let paths = vec![PathBuf::from("notes/recovered.md")];
+    let forwarded = std::thread::spawn({
+        let lock = lock.clone();
+        let socket = socket.clone();
+        let paths = paths.clone();
+        move || acquire_with_paths(&lock, &socket, &paths).unwrap()
+    });
+    let request = futures::executor::block_on(receiver.next()).unwrap();
+    assert_eq!(request.message.paths, paths);
+    request.respond(true);
+    assert!(matches!(
+        forwarded.join().unwrap(),
+        InstanceLaunch::Forwarded
+    ));
+
+    drop(guard);
+    assert!(!socket.exists());
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

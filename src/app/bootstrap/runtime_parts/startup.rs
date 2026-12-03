@@ -27,12 +27,12 @@ fn install_system_theme_observer(cx: &mut App) {
     .detach();
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", unix))]
 struct SingleInstanceState {
     _guard: single_instance::InstanceGuard,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", unix))]
 impl Global for SingleInstanceState {}
 
 // 原因：统一把 CLI 相对路径转换为进程工作目录下的绝对路径，避免平台窗口打开分支各自解释路径。
@@ -45,7 +45,7 @@ fn absolute_input_path(path: PathBuf) -> PathBuf {
         .unwrap_or(path)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", unix))]
 // 原因：单实例转发复用统一路径路由入口，确保目录与目录+文件组合与首次 CLI 启动语义一致。
 fn handle_instance_message(cx: &mut App, message: single_instance::InstanceMessage) {
     if message.paths.is_empty() {
@@ -237,9 +237,7 @@ fn install_prepared_startup_state(
         remove_startup_first_frame(cx, first_frame.take());
         return;
     }
-    if !opened_recovery
-        && let Some(path) = prepared.recent_file
-    {
+    if !opened_recovery && let Some(path) = prepared.recent_file {
         if let Err(error) = app_menu::open_file_in_new_window(cx, &path) {
             eprintln!("failed to open recent file '{}': {error}", path.display());
         } else {
@@ -358,17 +356,6 @@ pub(crate) fn run_app() {
         .map(absolute_input_path)
         .collect::<Vec<_>>();
 
-    #[cfg(target_os = "windows")]
-    let (single_instance_guard, mut single_instance_rx) =
-        match single_instance::acquire(&input_paths) {
-            Ok(single_instance::InstanceLaunch::Primary { guard, receiver }) => (guard, receiver),
-            Ok(single_instance::InstanceLaunch::Forwarded) => return,
-            Err(error) => {
-                eprintln!("failed to establish gmark single-instance IPC: {error:#}");
-                std::process::exit(1);
-            }
-        };
-
     #[cfg(not(target_os = "macos"))]
     let _ = detach;
 
@@ -393,6 +380,17 @@ pub(crate) fn run_app() {
         return;
     }
 
+    #[cfg(any(target_os = "windows", unix))]
+    let (single_instance_guard, mut single_instance_rx) =
+        match single_instance::acquire(&input_paths) {
+            Ok(single_instance::InstanceLaunch::Primary { guard, receiver }) => (guard, receiver),
+            Ok(single_instance::InstanceLaunch::Forwarded) => return,
+            Err(error) => {
+                eprintln!("failed to establish gmark single-instance IPC: {error:#}");
+                std::process::exit(1);
+            }
+        };
+
     #[cfg(target_os = "macos")]
     let (open_file_tx, mut open_file_rx) = mpsc::unbounded::<PathBuf>();
 
@@ -412,7 +410,7 @@ pub(crate) fn run_app() {
     }
 
     app.run(move |cx: &mut App| {
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", unix))]
         cx.set_global(SingleInstanceState {
             _guard: single_instance_guard,
         });
@@ -449,7 +447,7 @@ pub(crate) fn run_app() {
         init_app_menu(cx);
         install_system_theme_observer(cx);
 
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", unix))]
         cx.spawn(async move |cx| {
             while let Some(request) = single_instance_rx.next().await {
                 let message = request.message.clone();

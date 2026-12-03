@@ -68,3 +68,14 @@ jobs:
             libvulkan-dev
       - name: Compile platform-specific binaries and tests
         run: cargo check --workspace --all-targets --all-features --locked
+      - name: Lint workspace with Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Run repository quality and architecture gates
+        run: |
+          cargo run -p xtask -- quality
+          cargo test -p xtask --locked
+      - name: Run headless cross-platform unit and integration tests
+        run: |
+          cargo test --locked -p gmark-config -p gmark-document-core -p gmark-document -p gmark-document-runtime -p gmark-export -p gmark-i18n -p gmark-json-graph -p gmark-markdown -p gmark-math-edit -p gmark-paged-document -p gmark-recovery-codec -p gmark-source-tools -p gmark-update-core -p gmark-application -p gmark-infrastructure
+          cargo test --lib -p gmark --locked single_instance
+          cargo test --lib -p gmark --locked visual_preferences
