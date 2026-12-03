@@ -4,6 +4,7 @@
 
 use super::text::PrepaintState;
 use super::*;
+/// 行号使用与布局阶段一致的字号间距，确保正文定位和绘制不分叉。
 pub(super) fn paint_block_text(
     element: &mut BlockTextElement,
     prepaint: &mut PrepaintState,
@@ -76,7 +77,8 @@ pub(super) fn paint_block_text(
     let lines = Arc::clone(&prepaint.lines);
     let text_align = element.input.read(cx).text_align();
     let text_bounds = prepaint.text_bounds;
-    let line_number_gap = px(SOURCE_LINE_NUMBER_GAP);
+    let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+    let line_number_gap = gmark_ui::text::source_line_number_gap(font_size);
     let line_numbers = std::mem::take(&mut prepaint.source_line_numbers);
     for (top, line_number) in &line_numbers {
         let line_number_width = line_number.x_for_index(line_number.len());

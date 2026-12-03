@@ -12,23 +12,18 @@ use super::{Block, BlockImeCompositionOwner, code_highlight_color};
 use crate::markdown::html::HtmlCssColor;
 use gmark_ui::theme::{ThemeColors, ThemeManager};
 
-const SOURCE_LINE_NUMBER_MIN_DIGITS: usize = 2;
-const SOURCE_LINE_NUMBER_GAP: f32 = 12.0;
-const SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO: f32 = 0.62;
-
 pub(super) fn source_line_count(text: &str) -> usize {
     text.split('\n').count().max(1)
 }
 
 /// 按全文件最大行号预留数字宽度，边距由各源码表面独立决定。
 pub fn source_line_number_digits_width(line_count: usize, font_size: Pixels) -> Pixels {
-    let digits = (line_count.max(1).ilog10() as usize + 1).max(SOURCE_LINE_NUMBER_MIN_DIGITS);
-    px(digits as f32 * f32::from(font_size) * SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO)
+    gmark_ui::text::source_line_number_digits_width(line_count, font_size)
 }
 
 /// Block 内的正文测量与绘制共用同一行号槽位和文本间距。
 pub(super) fn source_line_number_gutter_width(line_count: usize, font_size: Pixels) -> Pixels {
-    source_line_number_digits_width(line_count, font_size) + px(SOURCE_LINE_NUMBER_GAP)
+    gmark_ui::text::source_line_number_gutter_width(line_count, font_size)
 }
 
 pub(super) fn source_text_bounds(bounds: Bounds<Pixels>, gutter_width: Pixels) -> Bounds<Pixels> {

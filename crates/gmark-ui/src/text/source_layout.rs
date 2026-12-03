@@ -17,6 +17,23 @@ const SOURCE_LINE_NUMBER_MIN_DIGITS: usize = 2;
 const SOURCE_LINE_NUMBER_GAP: f32 = 12.0;
 const SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO: f32 = 0.62;
 
+/// 用预留数字宽度的一半作为正文留白，使间距随代码字号自然放大。
+#[must_use]
+pub fn source_line_separator_text_gap(font_size: Pixels) -> Pixels {
+    font_size * (SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO / 2.0)
+}
+
+/// 槽位被极窄窗口压缩时不画分隔线，避免线条侵入正文或行号。
+#[must_use]
+pub fn source_line_separator_x(
+    gutter_left: Pixels,
+    text_left: Pixels,
+    font_size: Pixels,
+) -> Option<Pixels> {
+    let separator = text_left - source_line_separator_text_gap(font_size) - px(1.0);
+    (text_left - gutter_left >= source_line_number_gap(font_size)).then_some(separator)
+}
+
 /// Cancellation owner tied to a source view's lifetime; dropping stops in-flight syntax parses.
 pub struct HighlightCancellation(pub Arc<AtomicUsize>);
 
@@ -233,13 +250,13 @@ pub fn source_line_number_digits_width(line_count: usize, font_size: Pixels) -> 
 /// Computes the full line-number gutter width including the gap between digits and source text.
 #[must_use]
 pub fn source_line_number_gutter_width(line_count: usize, font_size: Pixels) -> Pixels {
-    source_line_number_digits_width(line_count, font_size) + px(SOURCE_LINE_NUMBER_GAP)
+    source_line_number_digits_width(line_count, font_size) + source_line_number_gap(font_size)
 }
 
-/// Returns the fixed pixel gap separating line numbers from the source text column.
+/// 保留原有最小行号间距，大字号时再扩展以容纳正文留白及分隔线。
 #[must_use]
-pub fn source_line_number_gap() -> Pixels {
-    px(SOURCE_LINE_NUMBER_GAP)
+pub fn source_line_number_gap(font_size: Pixels) -> Pixels {
+    px(SOURCE_LINE_NUMBER_GAP).max(source_line_separator_text_gap(font_size) + px(5.0))
 }
 
 /// Returns the platform-appropriate monospace font family shared by source views and monospace inputs.

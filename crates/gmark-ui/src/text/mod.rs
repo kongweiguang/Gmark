@@ -36,6 +36,7 @@ pub use source_layout::{
     HighlightCancellation, SourceDecorationCacheKey, SourceLayoutCacheKey, SourceLayoutIdentity,
     SourceLayoutMeasurement, SourceLineDecorationCache, decorate_source_line,
     source_line_decorations, source_line_number_digits_width, source_line_number_gap,
-    source_line_number_gutter_width, source_monospace_font_family,
+    source_line_number_gutter_width, source_line_separator_text_gap, source_line_separator_x,
+    source_monospace_font_family,
 };
 pub use source_line::{SourceLine, SourceLineEvent, SourceLineHostAction, SourceLinePointerDrag};

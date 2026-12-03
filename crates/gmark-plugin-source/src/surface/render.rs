@@ -42,13 +42,29 @@ struct GutterStyle {
     gutter_width: f32,
     number_width: f32,
     fold_lane_width: f32,
+    separator_gap: f32,
     number_text_size: f32,
     text_color: Hsla,
     separator_color: Hsla,
     hover_color: Hsla,
 }
 
+/// 仅在原有数字或折叠槽的留白不足时增加宽度，保持行号列和滚动锚点一致。
+fn source_gutter_extra_gap(separator_gap: f32, fold_lane_width: f32, number_width: f32) -> f32 {
+    if number_width + fold_lane_width <= 0.0 {
+        return 0.0;
+    }
+    // 16px 热区内的 11px 箭头左对齐，剩余空间不占用数字列。
+    let available_gap = if fold_lane_width > 0.0 {
+        (fold_lane_width - 16.0) / 2.0 + (16.0 - 11.0)
+    } else {
+        SOURCE_GUTTER_NUMBER_GAP
+    };
+    (separator_gap + 2.0 - available_gap).max(0.0)
+}
+
 impl Render for SourceSurfaceView {
+    /// 行号槽和滚动计算共享同一字号与宽度，避免字号变化后正文坐标错位。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_pane_events(window, cx);
         self.maybe_schedule_fold_refresh(cx);
@@ -93,7 +109,12 @@ impl Render for SourceSurfaceView {
         } else {
             0.0
         };
-        let gutter_width = number_width + fold_lane_width;
+        let separator_gap = f32::from(gmark_ui::text::source_line_separator_text_gap(px(theme
+            .typography
+            .text_size)));
+        let base_gutter_width = number_width + fold_lane_width;
+        let extra_gap = source_gutter_extra_gap(separator_gap, fold_lane_width, number_width);
+        let gutter_width = base_gutter_width + extra_gap;
         self.scrollbars.last_gutter_width_px = gutter_width;
         let metrics = SourceListMetrics {
             list_len,
@@ -268,6 +289,9 @@ impl SourceSurfaceView {
             gutter_width: metrics.gutter_width,
             number_width: metrics.number_width,
             fold_lane_width: metrics.fold_lane_width,
+            separator_gap: f32::from(gmark_ui::text::source_line_separator_text_gap(px(
+                text_size,
+            ))),
             number_text_size: metrics.number_text_size,
             text_color: line_number_color,
             separator_color,
@@ -436,6 +460,7 @@ impl SourceSurfaceView {
     }
 }
 
+/// 同一字号下行号和折叠槽总宽稳定，分隔线与正文使用统一的槽位坐标。
 fn render_gutter(
     line: usize,
     has_fold: bool,
@@ -449,7 +474,7 @@ fn render_gutter(
             .size(px(16.0))
             .flex()
             .items_center()
-            .justify_center()
+            .justify_start()
             .rounded(px(3.0))
             .cursor_pointer()
             .hover(move |s| s.bg(style.hover_color))
@@ -471,13 +496,12 @@ fn render_gutter(
 
     div()
         .id(("gmark-source-gutter", line))
+        .relative()
         .w(px(style.gutter_width))
         .flex_shrink_0()
         .h_full()
         .flex()
         .items_center()
-        .border_r(px(1.0))
-        .border_color(style.separator_color)
         .text_color(style.text_color)
         .on_mouse_down(
             MouseButton::Left,
@@ -510,5 +534,31 @@ fn render_gutter(
                     .children(toggle),
             )
         })
+        .children((style.gutter_width >= style.separator_gap + 2.0).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(px(style.separator_gap))
+                .w(px(1.0))
+                .bg(style.separator_color)
+        }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod gutter_tests {
+    use super::*;
+
+    /// 无行号时不产生空槽，折叠箭头与大字号分隔线始终各自保有空间。
+    #[test]
+    fn source_gutter_expands_only_when_content_requires_it() {
+        assert_eq!(source_gutter_extra_gap(20.0, 0.0, 0.0), 0.0);
+        assert_eq!(source_gutter_extra_gap(4.0, 0.0, 25.0), 0.0);
+        assert_eq!(source_gutter_extra_gap(10.0, 0.0, 25.0), 4.0);
+        assert_eq!(
+            source_gutter_extra_gap(10.0, SOURCE_FOLD_LANE_WIDTH, 25.0),
+            6.0
+        );
+    }
 }

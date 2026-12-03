@@ -4,6 +4,7 @@
 
 use super::text::{BlockTextRequestLayoutState, PrepaintState};
 use super::*;
+/// 槽位与文本绘制使用同一几何边界，避免分隔线挤占正文或影响命中坐标。
 pub(super) fn prepaint_block_text(
     element: &mut BlockTextElement,
     _id: Option<&GlobalElementId>,
@@ -84,15 +85,17 @@ pub(super) fn prepaint_block_text(
     } else {
         Vec::new()
     };
-    let source_gutter_separator = show_source_line_numbers.then(|| {
-        fill(
-            Bounds::new(
-                point(text_bounds.left() - px(1.0), bounds.top()),
-                size(px(1.0), bounds.size.height),
-            ),
-            wb.border_subtle.opacity(0.7),
-        )
-    });
+    let source_gutter_separator = show_source_line_numbers
+        .then(|| {
+            gmark_ui::text::source_line_separator_x(bounds.left(), text_bounds.left(), font_size)
+        })
+        .flatten()
+        .map(|x| {
+            fill(
+                Bounds::new(point(x, bounds.top()), size(px(1.0), bounds.size.height)),
+                wb.border_subtle.opacity(0.7),
+            )
+        });
 
     let cursor_opacity = input.cursor_opacity();
     let cursor_color = {

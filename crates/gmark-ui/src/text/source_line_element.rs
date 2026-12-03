@@ -349,7 +349,7 @@ impl Element for SourceLineElement {
         }
     }
 
-    /// Registers IME input on the effective focus handle and paints recolored lines without re-shaping.
+    /// 使用与排版相同的字号定位行号，避免滚动、光标和正文各自偏移。
     fn paint(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -389,7 +389,8 @@ impl Element for SourceLineElement {
 
         let line_height = prepaint.line_height;
         let text_bounds = prepaint.text_bounds;
-        let gap = source_line_number_gap();
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let gap = source_line_number_gap(font_size);
         for (top, line_number) in &prepaint.quads.line_numbers {
             let width = line_number.x_for_index(line_number.len());
             let _ = line_number.paint(
