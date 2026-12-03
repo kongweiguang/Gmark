@@ -54,6 +54,7 @@ impl Render for WorkspaceSidebarView {
                 self.render_files_body(&theme, content_material.background, cx)
             }
             WorkspaceSidebarTab::Search => {
+                self.sync_localized_search_placeholders(cx);
                 render_search_body(self, &theme, content_material.background, cx)
             }
         };
@@ -158,6 +159,8 @@ impl WorkspaceSidebarView {
             self.cancel_operation_dialog(window, cx);
         } else if self.context_menu.is_some() {
             self.dismiss_context_menu(cx);
+        } else if self.search_panel.pending_replace.is_some() {
+            self.cancel_pending_replace(cx);
         } else {
             cx.propagate();
         }

@@ -23,6 +23,7 @@ gmark-i18n = { path = "../gmark-i18n" }
 gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gmark-ui = { path = "../gmark-ui", default-features = false }
 gpui = { workspace = true }
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

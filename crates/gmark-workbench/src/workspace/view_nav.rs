@@ -3,17 +3,13 @@
 //! `WorkspaceSidebarView` 的树导航、全文检索任务调度与 `WorkspaceSidebarSlot` 适配器。
 
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
 
 use super::file_ops::has_dirty_affected_pane_tabs;
 use super::paths::{file_node_id, paths_match};
 use super::routing::WorkspaceAction;
-use super::search::{WorkspaceSearchMatch, WorkspaceSearchOptions, search_workspace};
 use super::tree::{VisibleTreeRow, WorkspaceTreeKind, flatten_visible_rows};
 use super::view::{WorkspaceOpenFolderHandler, WorkspaceSidebarView, WorkspaceSlotMirror};
 use super::{WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
@@ -144,107 +140,6 @@ impl WorkspaceSidebarView {
             window,
             cx,
         );
-    }
-
-    /// 启动后台全文搜索；自动取消旧检索任务。
-    pub fn start_search(&mut self, query: String, cx: &mut Context<Self>) {
-        if let Some(prev) = self.search_cancel.take() {
-            prev.store(true, Ordering::Release);
-        }
-        let generation = self.search_generation.wrapping_add(1);
-        self.search_generation = generation;
-        if query.is_empty() {
-            self.search_results.clear();
-            self.search_error = None;
-            self.search_running = false;
-            self.search_task = None;
-            cx.notify();
-            return;
-        }
-        let Some(root) = self.root.clone() else {
-            self.search_results.clear();
-            self.search_running = false;
-            cx.notify();
-            return;
-        };
-        let options = self.search_options;
-        let show_hidden = self.show_hidden_files;
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.search_cancel = Some(Arc::clone(&cancel));
-        self.search_running = true;
-        self.search_error = None;
-        self.search_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_spawn(async move {
-                    search_workspace(&root, &query, options, show_hidden, &cancel)
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.search_generation != generation {
-                    return;
-                }
-                view.search_task = None;
-                view.search_running = false;
-                match outcome {
-                    Ok(matches) => {
-                        view.search_results = matches;
-                        view.search_error = None;
-                    }
-                    Err(error) => {
-                        view.search_results.clear();
-                        view.search_error = Some(error);
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    /// 取消进行中的全文搜索。
-    pub fn cancel_search(&mut self, cx: &mut Context<Self>) {
-        if let Some(cancel) = self.search_cancel.take() {
-            cancel.store(true, Ordering::Release);
-        }
-        self.search_generation = self.search_generation.wrapping_add(1);
-        self.search_running = false;
-        self.search_task = None;
-        cx.notify();
-    }
-
-    /// 切换搜索选项并自动重跑当前查询。
-    pub fn toggle_search_option(
-        &mut self,
-        mutate: impl FnOnce(&mut WorkspaceSearchOptions),
-        cx: &mut Context<Self>,
-    ) {
-        mutate(&mut self.search_options);
-        let query = self.search_input.read(cx).text().to_owned();
-        if !query.is_empty() {
-            self.start_search(query, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    /// 点击全文搜索结果项，统一发出 `WorkspaceAction::OpenSearchHit`。
-    pub fn open_search_match(
-        &mut self,
-        matched: &WorkspaceSearchMatch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.selected_path = Some(matched.path.clone());
-        self.emit_action(
-            WorkspaceAction::OpenSearchHit {
-                path: matched.path.clone(),
-                line: matched.line,
-                target_pane: None,
-            },
-            window,
-            cx,
-        );
-        cx.notify();
     }
 
     pub(super) fn sync_slot_mirror(&self) {

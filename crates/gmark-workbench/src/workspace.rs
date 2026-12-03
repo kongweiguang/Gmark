@@ -12,6 +12,7 @@
 
 mod context_menu;
 pub mod file_ops;
+pub mod gitignore;
 pub mod outline;
 mod outline_render;
 mod pane_sync;
@@ -19,13 +20,19 @@ mod paths;
 pub mod render;
 mod render_dialogs;
 mod render_search;
+mod render_search_banners;
+mod render_search_results;
+pub mod replace;
 pub mod routing;
 mod routing_helpers;
 pub mod search;
+mod search_matcher;
 pub mod tree;
 pub mod view;
 mod view_nav;
 mod view_ops;
+mod view_replace;
+mod view_search;
 
 use std::path::PathBuf;
 
@@ -40,6 +47,7 @@ pub use file_ops::{
     plan_workspace_delete, plan_workspace_move, plan_workspace_rename, sync_pane_tree_path_deleted,
     sync_pane_tree_path_renamed,
 };
+pub use gitignore::{GitIgnoreStack, PathFilterSet};
 pub use outline::{
     DocumentSidebarHeader, OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpHandler, OutlineJumpTarget,
     OutlineSidebarState, OutlineToggleHandler, OutlineTreeNode, VisibleOutlineRow,
@@ -47,14 +55,22 @@ pub use outline::{
     document_sidebar_header, fallback_document_info_entries, flatten_outline_rows,
     parse_outline_jump_command, render_document_sidebar_panel, render_outline_sidebar_panel,
 };
+pub use pane_sync::{
+    WorkspaceFilesReloadReport, collect_open_tab_replace_states, sync_pane_tree_files_replaced,
+};
+pub use replace::{
+    FileDiskFingerprint, OpenFileTabState, OpenTabReplaceState, WorkspaceReplaceFileError,
+    WorkspaceReplaceFilePlan, WorkspaceReplacePlan, WorkspaceReplaceReport,
+    execute_workspace_replace, plan_workspace_replace,
+};
 pub use routing::{
     WORKSPACE_JUMP_LINE_COMMAND_PREFIX, WorkspaceAction, WorkspaceActionOutcome,
     WorkspaceActionSink, WorkspaceLoadingPolicyProvider, WorkspaceOpenResult, WorkspaceOpenRouter,
     WorkspacePathOpen, build_jump_line_command, parse_jump_line_command,
 };
 pub use search::{
-    SEARCH_MAX_FILE_BYTES, SEARCH_MAX_RESULTS, WorkspaceSearchMatch, WorkspaceSearchOptions,
-    search_workspace,
+    SEARCH_MAX_FILE_BYTES, SEARCH_MAX_RESULTS, WorkspaceSearchFileGroup, WorkspaceSearchMatch,
+    WorkspaceSearchOptions, WorkspaceSearchOutcome, search_workspace, search_workspace_grouped,
 };
 pub use tree::{
     VisibleTreeRow, WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions,

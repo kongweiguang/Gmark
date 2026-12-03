@@ -12,13 +12,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gmark_ui::text::{TextInput, TextInputEvent, TextInputOptions};
+use gmark_ui::text::TextInput;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, ScrollHandle,
     Subscription, Task, WeakEntity, Window, prelude::*,
 };
 
-use crate::i18n::current_i18n;
 use crate::workbench::Workbench;
 
 use super::file_ops::{
@@ -26,8 +25,8 @@ use super::file_ops::{
 };
 use super::paths::normalize_workspace_path;
 use super::routing::{WorkspaceAction, WorkspaceActionSink};
-use super::search::{WorkspaceSearchMatch, WorkspaceSearchOptions};
 use super::tree::{WorkspaceScanOptions, WorkspaceScanState, WorkspaceTreeNode, scan_workspace};
+use super::view_search::WorkspaceSearchPanelState;
 
 pub(super) const SIDEBAR_DEFAULT_WIDTH: f32 = 256.0;
 pub(super) const SIDEBAR_MIN_WIDTH: f32 = 200.0;
@@ -154,14 +153,7 @@ pub struct WorkspaceSidebarView {
     pub(super) pinned_empty_directories: HashSet<PathBuf>,
     pub(super) selected_path: Option<PathBuf>,
     pub(super) focused_file_path: Option<PathBuf>,
-    pub(super) search_input: Entity<TextInput>,
-    pub(super) search_options: WorkspaceSearchOptions,
-    pub(super) search_results: Vec<WorkspaceSearchMatch>,
-    pub(super) search_error: Option<String>,
-    pub(super) search_running: bool,
-    pub(super) search_generation: u64,
-    pub(super) search_cancel: Option<Arc<AtomicBool>>,
-    pub(super) search_task: Option<Task<()>>,
+    pub(super) search_panel: WorkspaceSearchPanelState,
     pub(super) context_menu: Option<WorkspaceContextMenuState>,
     pub(super) operation_dialog: Option<WorkspaceOperationDialogState>,
     pub(super) operation_generation: u64,
@@ -183,35 +175,9 @@ impl Focusable for WorkspaceSidebarView {
 }
 
 impl WorkspaceSidebarView {
-    /// 创建默认工作区侧栏视图，全文搜索框由 `gmark-ui::text::TextInput` 承载。
+    /// 创建默认工作区侧栏视图，全文搜索与替换输入框均由 `gmark-ui::text::TextInput` 承载。
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let strings = current_i18n(cx);
-        let search_placeholder: gpui::SharedString = strings.workspace_search_prompt.clone().into();
-        let search_input = cx.new(|cx| {
-            let mut input = TextInput::new(
-                cx,
-                TextInputOptions {
-                    placeholder: search_placeholder,
-                    ..TextInputOptions::default()
-                },
-            );
-            input.set_prefix_slot(super::render_dialogs::search_input_prefix_slot(), cx);
-            input
-        });
-
-        let search_sub =
-            cx.subscribe(
-                &search_input,
-                |this, _, event: &TextInputEvent, cx| match event {
-                    TextInputEvent::Changed(query) | TextInputEvent::Submitted(query) => {
-                        this.start_search(query.to_string(), cx);
-                    }
-                    TextInputEvent::Cancelled => {
-                        this.cancel_search(cx);
-                    }
-                    _ => {}
-                },
-            );
+        let (search_panel, search_subs) = WorkspaceSearchPanelState::new(cx);
 
         Self {
             focus_handle: cx.focus_handle(),
@@ -233,14 +199,7 @@ impl WorkspaceSidebarView {
             pinned_empty_directories: HashSet::new(),
             selected_path: None,
             focused_file_path: None,
-            search_input,
-            search_options: WorkspaceSearchOptions::default(),
-            search_results: Vec::new(),
-            search_error: None,
-            search_running: false,
-            search_generation: 0,
-            search_cancel: None,
-            search_task: None,
+            search_panel,
             context_menu: None,
             operation_dialog: None,
             operation_generation: 0,
@@ -250,7 +209,7 @@ impl WorkspaceSidebarView {
             on_open_folder: None,
             trash_port: Arc::new(UnconfiguredTrashPort),
             workbench: None,
-            _subscriptions: vec![search_sub],
+            _subscriptions: search_subs,
         }
     }
 
@@ -292,6 +251,7 @@ impl WorkspaceSidebarView {
         self.context_menu = None;
         self.operation_dialog = None;
         self.operation_error = None;
+        self.search_panel.reset_on_root_change();
         self.start_scan(normalized, cx);
     }
 
@@ -452,25 +412,5 @@ impl WorkspaceSidebarView {
     #[must_use]
     pub fn operation_error(&self) -> Option<&str> {
         self.operation_error.as_deref()
-    }
-
-    #[must_use]
-    pub fn search_input(&self) -> &Entity<TextInput> {
-        &self.search_input
-    }
-
-    #[must_use]
-    pub fn search_results(&self) -> &[WorkspaceSearchMatch] {
-        &self.search_results
-    }
-
-    #[must_use]
-    pub fn search_error(&self) -> Option<&str> {
-        self.search_error.as_deref()
-    }
-
-    #[must_use]
-    pub fn is_search_running(&self) -> bool {
-        self.search_running
     }
 }

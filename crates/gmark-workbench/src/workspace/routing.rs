@@ -28,6 +28,7 @@ use super::file_ops::{
     WorkspacePathSyncReport, sync_pane_tree_path_deleted, sync_pane_tree_path_renamed,
 };
 use super::outline::dispatch_outline_jump;
+use super::pane_sync::{WorkspaceFilesReloadReport, sync_pane_tree_files_replaced};
 use super::routing_helpers::{
     FailureFallbackArgs, build_open_failure_request, failed_open_target_for_action,
     find_existing_tab_normalized, unsupported_failure_payload,
@@ -95,6 +96,8 @@ pub enum WorkspaceAction {
     PathRenamed { from: PathBuf, to: PathBuf },
     /// 删除文件/目录完成后同步整棵 `PaneTree`。
     PathDeleted { path: PathBuf },
+    /// 跨文件替换落盘完成后重载所有匹配的干净打开标签。
+    FilesReplaced { paths: Vec<PathBuf> },
 }
 
 /// 通过 `OpenRouter` 打开单个磁盘路径的结构化请求参数。
@@ -168,6 +171,7 @@ pub enum WorkspaceActionOutcome {
     OpenedBatch(Vec<WorkspaceOpenResult>),
     OutlineDispatched(crate::contracts::CommandDispatchResult),
     PathSynced(WorkspacePathSyncReport),
+    FilesReloaded(WorkspaceFilesReloadReport),
 }
 
 impl Workbench {
@@ -289,6 +293,10 @@ impl Workbench {
             WorkspaceAction::PathDeleted { path } => {
                 let report = sync_pane_tree_path_deleted(self, &path, window, cx);
                 Ok(WorkspaceActionOutcome::PathSynced(report))
+            }
+            WorkspaceAction::FilesReplaced { paths } => {
+                let report = sync_pane_tree_files_replaced(self, &paths, cx);
+                Ok(WorkspaceActionOutcome::FilesReloaded(report))
             }
         }
     }

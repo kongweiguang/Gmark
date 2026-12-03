@@ -14,11 +14,20 @@ use crate::pane_tree::{PaneId, PaneTree, TabId};
 use crate::workbench::{CloseRequestOutcome, Workbench};
 
 use super::paths::{normalize_workspace_path, path_is_within, paths_match};
+use super::replace::OpenTabReplaceState;
 
 pub use gmark_plugin_sdk::{
     PATH_DELETED_COMMAND_PREFIX, PATH_RENAMED_COMMAND_PREFIX, build_path_deleted_command,
     build_path_renamed_command, parse_path_deleted_command, parse_path_renamed_command,
 };
+
+/// 跨文件替换落盘后对全 `PaneTree` 已打开标签的重载报告。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceFilesReloadReport {
+    pub reloaded_tabs: Vec<(PaneId, TabId)>,
+    pub skipped_dirty_tabs: Vec<(PaneId, TabId)>,
+    pub failed_tabs: Vec<(PaneId, TabId, String)>,
+}
 
 /// 全 `PaneTree` 受路径变更影响的标签记录。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,6 +172,65 @@ pub fn sync_pane_tree_path_deleted(
                 report.blocked_tabs.push((tab.pane_id, tab.tab_id));
             }
             CloseRequestOutcome::NotFound => {}
+        }
+    }
+    cx.notify();
+    report
+}
+
+/// 采集整棵 `PaneTree` 中全部绑定了磁盘路径的打开标签及其脏状态，供跨文件替换规划器隔离脏标签。
+#[must_use]
+pub fn collect_open_tab_replace_states(pane_tree: &PaneTree, cx: &App) -> Vec<OpenTabReplaceState> {
+    pane_tree
+        .all_tabs()
+        .into_iter()
+        .filter_map(|(_, entry)| {
+            let path = entry.item.file_path(cx)?;
+            Some(OpenTabReplaceState {
+                path: normalize_workspace_path(&path),
+                dirty: entry.item.is_dirty(cx),
+            })
+        })
+        .collect()
+}
+
+/// 跨文件替换落盘完成后，刷新 `PaneTree` 中所有命中 `paths` 且处于干净状态的打开标签。
+///
+/// 脏标签绝不调用 `reload_from_disk`，防止覆盖用户未保存编辑。
+pub fn sync_pane_tree_files_replaced(
+    workbench: &mut Workbench,
+    paths: &[PathBuf],
+    cx: &mut Context<Workbench>,
+) -> WorkspaceFilesReloadReport {
+    let mut report = WorkspaceFilesReloadReport::default();
+    if paths.is_empty() {
+        return report;
+    }
+    let normalized_paths: Vec<PathBuf> = paths
+        .iter()
+        .map(|path| normalize_workspace_path(path))
+        .collect();
+    let targets: Vec<_> = workbench
+        .pane_tree()
+        .all_tabs()
+        .into_iter()
+        .filter_map(|(pane_id, entry)| {
+            let open_path = entry.item.file_path(cx)?;
+            normalized_paths
+                .iter()
+                .any(|replaced| paths_match(&open_path, replaced))
+                .then(|| (pane_id, entry.tab_id, entry.item.clone()))
+        })
+        .collect();
+
+    for (pane_id, tab_id, item) in targets {
+        if item.is_dirty(cx) {
+            report.skipped_dirty_tabs.push((pane_id, tab_id));
+            continue;
+        }
+        match item.reload_from_disk(cx) {
+            Ok(()) => report.reloaded_tabs.push((pane_id, tab_id)),
+            Err(err) => report.failed_tabs.push((pane_id, tab_id, err.to_string())),
         }
     }
     cx.notify();
