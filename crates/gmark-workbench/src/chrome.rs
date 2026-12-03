@@ -175,6 +175,11 @@ pub trait WorkbenchChromeSlot {
     fn dismiss_update_panel(&self, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
+
+    /// 返回当前窗口可用的最近打开文件列表快照（供空态欢迎页复用，默认空）。
+    fn recent_files(&self, _cx: &App) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
 }
 
 /// 默认无 Chrome 空实现，供无头单测与最小工作台壳启动使用。

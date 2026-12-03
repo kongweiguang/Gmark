@@ -85,7 +85,7 @@ impl Workbench {
             .iter()
             .any(|candidate| candidate.owned_leases >= candidate.total_leases);
         if !needs_prompt {
-            self.finish_close_single_tab(pane_id, tab_id, cx);
+            self.finish_close_single_tab(pane_id, tab_id, window, cx);
             return CloseRequestOutcome::ClosedImmediately;
         }
 
@@ -131,7 +131,7 @@ impl Workbench {
             })
             .collect();
         if filtered.is_empty() {
-            self.finish_close_pane_tabs(pane_id, cx);
+            self.finish_close_pane_tabs(pane_id, window, cx);
             return CloseRequestOutcome::ClosedImmediately;
         }
         let workflow = CloseWorkflowState::begin(scope, filtered);

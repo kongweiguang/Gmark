@@ -16,7 +16,7 @@ use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window};
 
-use crate::chrome::{ChromeSnapshot, ShellActionCallback, ShellChromeAction};
+use crate::chrome::{ChromeSnapshot, RecentFilesProvider, ShellActionCallback, ShellChromeAction};
 use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel};
 use crate::pane_tree::{
     PaneId, PaneTabEntry, SessionChromeMetadata, serialize_pane_tree_session,
@@ -69,6 +69,7 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) on_external_folder_drop: Option<ExternalFolderDropHandler>,
     pub(super) on_shell_action: Option<ShellActionCallback>,
     pub(super) on_view_mode_fallback: Option<ViewModeFallbackHandler>,
+    pub(super) recent_files_provider: Option<RecentFilesProvider>,
 }
 
 /// 窗口级唯一模态弹窗的运行期辅助状态（资源标题输入框、Mermaid 大图缩放/临时 SVG、导出取消令牌）。
@@ -152,34 +153,17 @@ pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str)
 
 impl super::Workbench {
     /// 注册桌面宿主另存为对话框回调（覆盖 `SaveAs`、未命名 `Save` 及关闭流程 `PromptSaveAs`）。
-    pub fn set_on_save_as_request(&mut self, handler: SaveAsPromptHandler) {
-        self.host_hooks.on_save_as_request = Some(handler);
-    }
-
+    pub fn set_on_save_as_request(&mut self, handler: SaveAsPromptHandler) { self.host_hooks.on_save_as_request = Some(handler); }
     /// 注册桌面宿主导出命令回调（`ExportHtml`/`ExportPdf`/`ExportImage`/`ExportSelection`）。
-    pub fn set_on_export_request(&mut self, handler: ExportCommandHandler) {
-        self.host_hooks.on_export_request = Some(handler);
-    }
-
+    pub fn set_on_export_request(&mut self, handler: ExportCommandHandler) { self.host_hooks.on_export_request = Some(handler); }
     /// 注册桌面宿主外部拖放打开回调。
-    pub fn set_on_external_drop(&mut self, handler: ExternalDropHandler) {
-        self.host_hooks.on_external_drop = Some(handler);
-    }
-
+    pub fn set_on_external_drop(&mut self, handler: ExternalDropHandler) { self.host_hooks.on_external_drop = Some(handler); }
     /// 注册桌面宿主外部文件夹拖放打开回调。
-    pub fn set_on_external_folder_drop(&mut self, handler: ExternalFolderDropHandler) {
-        self.host_hooks.on_external_folder_drop = Some(handler);
-    }
-
+    pub fn set_on_external_folder_drop(&mut self, handler: ExternalFolderDropHandler) { self.host_hooks.on_external_folder_drop = Some(handler); }
     /// 注册窗口级壳层动作回调（供 `ShowDocumentOutline` 与自定义状态栏按钮统一派发壳层动作）。
-    pub fn set_on_shell_action(&mut self, handler: ShellActionCallback) {
-        self.host_hooks.on_shell_action = Some(handler);
-    }
-
+    pub fn set_on_shell_action(&mut self, handler: ShellActionCallback) { self.host_hooks.on_shell_action = Some(handler); }
     /// 注册视图模式切换回退回调（例如 SVG 预览态直切 `split` 分屏模式）。
-    pub fn set_on_view_mode_fallback(&mut self, handler: ViewModeFallbackHandler) {
-        self.host_hooks.on_view_mode_fallback = Some(handler);
-    }
+    pub fn set_on_view_mode_fallback(&mut self, handler: ViewModeFallbackHandler) { self.host_hooks.on_view_mode_fallback = Some(handler); }
 
     /// 触发壳层动作回调（若未注册则返回 `false`）。
     pub(super) fn trigger_shell_action(
@@ -352,10 +336,17 @@ impl super::Workbench {
         if !entry.item.persistence_policy().persists_in_session() {
             return;
         }
+        let Some(path) = entry.item.file_path(cx) else {
+            return;
+        };
+        if self.closed_tabs.len() >= super::MAX_CLOSED_TABS_HISTORY {
+            let overflow = self.closed_tabs.len() + 1 - super::MAX_CLOSED_TABS_HISTORY;
+            self.closed_tabs.drain(0..overflow);
+        }
         self.closed_tabs.push(ClosedTabRecord {
             format_id: entry.item.format_id(),
-            path: entry.item.file_path(cx),
-            recovery_id: entry.recovery_id,
+            path: Some(path),
+            recovery_id: None,
             view_state: entry.item.serialize_view_state(cx),
             pinned: entry.pinned,
             original_pane: pane_id,

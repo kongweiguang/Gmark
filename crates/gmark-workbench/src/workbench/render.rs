@@ -16,8 +16,8 @@ use gmark_ui::{
         BalancePanes, CancelFormatting, CloseTab, CloseWindow, CollapseAllFolds, CollapseFold,
         DismissTransientUi, ExpandAllFolds, ExpandFold, FindInDocument, FindNext, FindPrevious,
         FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, FormatDocument, FormatSelection,
-        GoToLine, Redo, ReplaceInDocument, SaveDocument, SaveDocumentAs, SplitDown, SplitRight,
-        ToggleViewMode, Undo,
+        GoToLine, NewTab, Redo, ReplaceInDocument, SaveDocument, SaveDocumentAs, SplitDown,
+        SplitRight, ToggleViewMode, Undo,
     },
     theme::{SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
@@ -183,6 +183,9 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
                 let _ = this.split_focused(PaneSplitDirection::Down, true, None, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
+                this.open_new_markdown_tab(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let pane_id = this.focused_pane_id();
@@ -436,11 +439,14 @@ impl Workbench {
         };
 
         let active_view = leaf.active_tab().map(|entry| entry.item.view());
+        let is_single_empty_root = self.pane_tree.pane_count() == 1 && leaf.is_empty();
+        let empty_view = (is_single_empty_root && active_view.is_none())
+            .then(|| self.render_empty_workbench_view(theme, cx));
         let weak_focus = cx.entity().downgrade();
         let leaf_selector = format!("wb-pane-leaf-{}", pane_id.as_uuid());
 
         // 严格遵守 AGENTS.md：
-        // 1. Tab 栏下方直接衔接正文表面，绝不插入任何常驻状态/提示条；
+        // 1. Tab 栏下方直接衔接正文表面，绝不插入任何常驻状态/提示条；单根空叶子隐藏空 Tab 栏；
         // 2. 聚焦态不通过改变盒尺寸的整窗格描边表达；
         // 3. 正文背景与活动 Tab 表面一致（workbench.editor_surface），无缝连接且不下探。
         div()
@@ -462,9 +468,11 @@ impl Workbench {
                     });
                 }
             })
-            .child(render_pane_tab_strip(
-                pane_id, leaf, is_focused, callbacks, cx,
-            ))
+            .when(!is_single_empty_root, |this| {
+                this.child(render_pane_tab_strip(
+                    pane_id, leaf, is_focused, callbacks, cx,
+                ))
+            })
             .child(
                 div()
                     .flex_1()
@@ -475,7 +483,8 @@ impl Workbench {
                     .flex_col()
                     .overflow_hidden()
                     .bg(wb.editor_surface)
-                    .when_some(active_view, |this, view| this.child(view)),
+                    .when_some(active_view, |this, view| this.child(view))
+                    .when_some(empty_view, |this, empty| this.child(empty)),
             )
             .into_any_element()
     }

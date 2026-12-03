@@ -34,6 +34,9 @@ pub fn partition_status_bar_overflow(
     config: &StatusBarConfig,
     cx: &App,
 ) -> StatusBarOverflowPartition {
+    if !crate::chrome::status_bar::has_focused_document(snapshot) {
+        return StatusBarOverflowPartition::default();
+    }
     let width = config.viewport_width;
     let fold_secondary = width.is_some_and(|w| w < STATUS_BAR_OVERFLOW_WIDE_BREAKPOINT);
     let fold_metrics = width.is_some_and(|w| w < STATUS_BAR_OVERFLOW_COMPACT_BREAKPOINT);
