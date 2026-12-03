@@ -254,7 +254,7 @@ pub(super) const DEFINITIONS: &[ShortcutDefinition] = &[
         command: ShortcutCommand::OpenPreferences,
         id: "open_preferences",
         category: ShortcutCategory::File,
-        default_keys: ShortcutDefaults::platform(&["ctrl-alt-s", "ctrl-,"], &["cmd-,"]),
+        default_keys: ShortcutDefaults::platform(&["ctrl-,", "ctrl-alt-s"], &["cmd-,"]),
         context: None,
     },
     ShortcutDefinition {

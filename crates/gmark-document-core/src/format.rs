@@ -117,7 +117,14 @@ pub struct DocumentCapabilities {
     pub replaceable: bool,
     pub go_to_line: bool,
     pub outline: bool,
+    /// 支持整文档导出（HTML / PDF / PNG，仅 Markdown 为 `true`）。
     pub exportable: bool,
+    /// 支持导出当前选区（Markdown 全模式、JSON/JSONL/CSV/TSV、纯文本/源码、SVG Source/Split 为 `true`）。
+    pub exportable_selection: bool,
+    /// 支持右侧文档导航/检查器/文档信息侧栏（真实文档均为 `true`，设置页与空态/失败页为 `false`）。
+    pub has_document_sidebar: bool,
+    /// 支持正文复制与全选（文本/Markdown/结构化/SVG 源码为 `true`，图片/打开失败页/设置页为 `false`）。
+    pub selectable_text: bool,
     pub can_split_same_document: bool,
     pub supports_view_modes: bool,
     pub supports_spellcheck: bool,
@@ -137,6 +144,9 @@ impl DocumentCapabilities {
             go_to_line: false,
             outline: false,
             exportable: false,
+            exportable_selection: false,
+            has_document_sidebar: false,
+            selectable_text: false,
             can_split_same_document: false,
             supports_view_modes: false,
             supports_spellcheck: false,
@@ -146,7 +156,7 @@ impl DocumentCapabilities {
         }
     }
 
-    /// 纯文本源码预设：提供完整源码编辑、查找替换、行跳转与同文档分屏。
+    /// 纯文本源码预设：提供完整源码编辑、查找替换、行跳转、选区导出与同文档分屏。
     pub const fn source_text() -> Self {
         Self {
             editable: true,
@@ -156,6 +166,9 @@ impl DocumentCapabilities {
             go_to_line: true,
             outline: false,
             exportable: false,
+            exportable_selection: true,
+            has_document_sidebar: true,
+            selectable_text: true,
             can_split_same_document: true,
             supports_view_modes: false,
             supports_spellcheck: false,
@@ -165,7 +178,9 @@ impl DocumentCapabilities {
         }
     }
 
-    /// Markdown 预设：在源码能力基础上开启大纲、导出、多视图模式、拼写检查、排版与折叠。
+    /// Markdown 预设：在源码能力基础上开启大纲、整文档与选区导出、多视图模式、拼写检查与折叠。
+    ///
+    /// 当前尚未实现 Markdown 文档自动格式化，`supports_formatting` 保持 `false` 避免出现死按钮。
     pub const fn markdown() -> Self {
         Self {
             editable: true,
@@ -175,16 +190,19 @@ impl DocumentCapabilities {
             go_to_line: true,
             outline: true,
             exportable: true,
+            exportable_selection: true,
+            has_document_sidebar: true,
+            selectable_text: true,
             can_split_same_document: true,
             supports_view_modes: true,
             supports_spellcheck: true,
-            supports_formatting: true,
+            supports_formatting: false,
             supports_folding: true,
             read_only_forced: false,
         }
     }
 
-    /// 结构化文本预设：保留源码编辑、跳转与选区导出，并开放四模式视图切换。
+    /// 结构化文本预设：保留源码编辑、跳转、文档侧栏与选区导出，并开放四模式视图切换。
     pub const fn structured() -> Self {
         Self {
             editable: true,
@@ -194,6 +212,9 @@ impl DocumentCapabilities {
             go_to_line: true,
             outline: false,
             exportable: false,
+            exportable_selection: true,
+            has_document_sidebar: true,
+            selectable_text: true,
             can_split_same_document: true,
             supports_view_modes: true,
             supports_spellcheck: false,
@@ -423,7 +444,10 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
             supports_paged_fallback: false,
             default_view: DocumentViewId::image_preview(),
             allowed_views: vec![ViewDescriptor::image_preview()],
-            default_capabilities: DocumentCapabilities::read_only_media(),
+            default_capabilities: DocumentCapabilities {
+                has_document_sidebar: true,
+                ..DocumentCapabilities::read_only_media()
+            },
             legacy_document_format: None,
         },
         FormatDescriptor {

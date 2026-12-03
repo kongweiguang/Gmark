@@ -463,6 +463,21 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
                 let _ = DesktopComposition::open_quick_open_for_window(window_id, window, cx);
             });
         }
+    } else if action.as_any().is::<SplitRight>() {
+        let _ = with_active_workbench(cx, |wb, window, cx| {
+            let _ = wb.split_focused(gmark_workbench::PaneSplitDirection::Right, true, None, window, cx);
+        });
+    } else if action.as_any().is::<SplitDown>() {
+        let _ = with_active_workbench(cx, |wb, window, cx| {
+            let _ = wb.split_focused(gmark_workbench::PaneSplitDirection::Down, true, None, window, cx);
+        });
+    } else if action.as_any().is::<ClosePane>() {
+        let _ = with_active_workbench(cx, |wb, window, cx| {
+            let pane_id = wb.focused_pane_id();
+            let _ = wb.request_close_pane(pane_id, window, cx);
+        });
+    } else if action.as_any().is::<BalancePanes>() {
+        let _ = with_active_workbench(cx, |wb, _window, cx| wb.balance_panes(cx));
     } else if action.as_any().is::<CloseTab>() {
         let _ = with_active_workbench(cx, |wb, window, cx| {
             let pane_id = wb.focused_pane_id();

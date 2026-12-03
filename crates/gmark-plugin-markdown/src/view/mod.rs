@@ -21,6 +21,7 @@ mod focus_modes;
 mod footnote_sync;
 mod io;
 mod link_ops;
+mod menu;
 mod mode;
 mod overlays;
 mod projection_sync;

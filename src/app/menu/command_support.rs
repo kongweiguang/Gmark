@@ -223,6 +223,8 @@ pub(super) fn action_to_document_command(action: &dyn Action) -> Option<Document
         Some(DocumentCommand::FormatSelection)
     } else if any.is::<CancelFormatting>() {
         Some(DocumentCommand::CancelFormatting)
+    } else if any.is::<GoToLine>() {
+        Some(DocumentCommand::GoToLine)
     } else if any.is::<CollapseFold>() {
         Some(DocumentCommand::CollapseFold)
     } else if any.is::<ExpandFold>() {

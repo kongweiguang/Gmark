@@ -15,8 +15,11 @@ use crate::chrome::command_palette_catalog::{
 use crate::contracts::DocumentCommand;
 use crate::i18n::is_chinese_strings;
 
-fn shortcut_label(command: ShortcutCommand) -> Option<String> {
-    resolved_shortcut_keys(&BTreeMap::new(), command)
+fn shortcut_label(
+    overrides: &BTreeMap<String, Vec<String>>,
+    command: ShortcutCommand,
+) -> Option<String> {
+    resolved_shortcut_keys(overrides, command)
         .first()
         .map(|raw| format_shortcut_for_display(raw))
 }
@@ -33,9 +36,19 @@ pub fn default_command_palette_catalog() -> Vec<PaletteCommandDescriptor> {
 pub fn default_command_palette_catalog_localized(
     strings: &I18nStrings,
 ) -> Vec<PaletteCommandDescriptor> {
+    default_command_palette_catalog_with_shortcuts(strings, &BTreeMap::new())
+}
+
+/// 按当前 `I18nStrings` 与实时用户快捷键覆盖构造本地化内置命令目录。
+#[must_use]
+pub fn default_command_palette_catalog_with_shortcuts(
+    strings: &I18nStrings,
+    overrides: &BTreeMap<String, Vec<String>>,
+) -> Vec<PaletteCommandDescriptor> {
     let zh = is_chinese_strings(strings);
     let pick =
         |zh_text: &str, en_text: &str| -> String { if zh { zh_text } else { en_text }.to_owned() };
+    let key = |cmd: ShortcutCommand| shortcut_label(overrides, cmd);
 
     vec![
         build_cmd(
@@ -47,7 +60,7 @@ pub fn default_command_palette_catalog_localized(
                     "Search text in the focused pane",
                 ),
                 keywords: "search find 查找 搜索",
-                shortcut: shortcut_label(ShortcutCommand::FindInDocument),
+                shortcut: key(ShortcutCommand::FindInDocument),
                 icon: "icon/ui/search.svg",
             },
             CommandCapabilityRequirement::Searchable,
@@ -62,7 +75,7 @@ pub fn default_command_palette_catalog_localized(
                     "Find and replace text in the focused pane",
                 ),
                 keywords: "replace search edit 替换 查找",
-                shortcut: shortcut_label(ShortcutCommand::ReplaceInDocument),
+                shortcut: key(ShortcutCommand::ReplaceInDocument),
                 icon: "icon/ui/search.svg",
             },
             CommandCapabilityRequirement::Replaceable,
@@ -74,7 +87,7 @@ pub fn default_command_palette_catalog_localized(
                 label: strings.preferences_shortcut_go_to_line.clone(),
                 description: pick("将光标跳转到指定行号", "Jump cursor to a line number"),
                 keywords: "jump line goto 跳转 行",
-                shortcut: shortcut_label(ShortcutCommand::GoToLine),
+                shortcut: key(ShortcutCommand::GoToLine),
                 icon: "icon/ui/type.svg",
             },
             CommandCapabilityRequirement::GoToLine,
@@ -89,7 +102,7 @@ pub fn default_command_palette_catalog_localized(
                     "Save changes in the focused document",
                 ),
                 keywords: "save write disk 保存 文档",
-                shortcut: shortcut_label(ShortcutCommand::SaveDocument),
+                shortcut: key(ShortcutCommand::SaveDocument),
                 icon: "icon/ui/save.svg",
             },
             CommandCapabilityRequirement::Saveable,
@@ -104,7 +117,7 @@ pub fn default_command_palette_catalog_localized(
                     "Save the focused document to a new path",
                 ),
                 keywords: "save as copy 另存为",
-                shortcut: shortcut_label(ShortcutCommand::SaveDocumentAs),
+                shortcut: key(ShortcutCommand::SaveDocumentAs),
                 icon: "icon/ui/save.svg",
             },
             CommandCapabilityRequirement::Saveable,
@@ -119,7 +132,7 @@ pub fn default_command_palette_catalog_localized(
                     "Undo last edit in the focused pane",
                 ),
                 keywords: "undo revert 撤销",
-                shortcut: shortcut_label(ShortcutCommand::Undo),
+                shortcut: key(ShortcutCommand::Undo),
                 icon: "icon/ui/undo.svg",
             },
             CommandCapabilityRequirement::Editable,
@@ -134,7 +147,7 @@ pub fn default_command_palette_catalog_localized(
                     "Redo undone edit in the focused pane",
                 ),
                 keywords: "redo repeat 重做",
-                shortcut: shortcut_label(ShortcutCommand::Redo),
+                shortcut: key(ShortcutCommand::Redo),
                 icon: "icon/ui/redo.svg",
             },
             CommandCapabilityRequirement::Editable,
@@ -153,7 +166,7 @@ pub fn default_command_palette_catalog_localized(
                     "Format the focused document content",
                 ),
                 keywords: "format document prettify lint 格式化 文档",
-                shortcut: shortcut_label(ShortcutCommand::FormatDocument),
+                shortcut: key(ShortcutCommand::FormatDocument),
                 icon: "icon/ui/code.svg",
             },
             CommandCapabilityRequirement::SupportsFormatting,
@@ -168,7 +181,7 @@ pub fn default_command_palette_catalog_localized(
                     "Switch between live, source, and preview modes",
                 ),
                 keywords: "mode view live source preview 视图 模式 切换",
-                shortcut: shortcut_label(ShortcutCommand::ToggleViewMode),
+                shortcut: key(ShortcutCommand::ToggleViewMode),
                 icon: "icon/ui/live.svg",
             },
             CommandCapabilityRequirement::SupportsViewModes,
@@ -365,11 +378,26 @@ pub fn default_command_palette_catalog_localized(
                     "Filter and open a file from the workspace",
                 ),
                 keywords: "quick open file search 快速 打开 文件",
-                shortcut: shortcut_label(ShortcutCommand::QuickOpen),
+                shortcut: key(ShortcutCommand::QuickOpen),
                 icon: "icon/ui/files.svg",
             },
             CommandCapabilityRequirement::Always,
             PaletteAction::Shell(ShellChromeAction::OpenQuickOpen),
+        ),
+        build_cmd(
+            CommandMeta {
+                id: "shell.open_safe_source",
+                label: format!("{}…", strings.menu_open_safe_source),
+                description: pick(
+                    "以轻量分页安全源码模式打开大文件或疑难文件",
+                    "Open a file directly in lightweight paged safe source mode",
+                ),
+                keywords: "open safe source large paged 安全 源码 打开 大文件",
+                shortcut: None,
+                icon: "icon/ui/files.svg",
+            },
+            CommandCapabilityRequirement::Always,
+            PaletteAction::Shell(ShellChromeAction::Custom("shell:open_safe_source".into())),
         ),
         build_cmd(
             CommandMeta {

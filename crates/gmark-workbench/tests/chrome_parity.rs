@@ -364,14 +364,27 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(
     assert_eq!(doc_header.size.height, px(WORKBENCH_TAB_STRIP_HEIGHT));
     assert!(vcx.debug_bounds("wb-outline-row-info:name").is_some());
 
-    // 校验文件菜单的中文文案无中英混排且关于菜单统一为 GMark。
+    // 校验文件菜单的中文文案无中英混排、已去除冗余项，且关于菜单统一为 GMark。
     let file_items = menu_bar.read_with(vcx, |bar, _| bar.menus()[0].items.clone());
     assert!(file_items.iter().any(|item| matches!(
         item,
         MenuBarItem::Action { id, label, .. }
-            if id.as_ref() == "menu.file.open_safe_source" && label.contains("以安全源码模式打开")
+            if id.as_ref() == "menu.file.new_tab" && label.as_ref() == "新建标签页"
     )));
-    let help_items = menu_bar.read_with(vcx, |bar, _| bar.menus()[4].items.clone());
+    assert!(file_items.iter().all(|item| !matches!(
+        item,
+        MenuBarItem::Action { id, .. }
+            if id.as_ref() == "menu.file.new_file"
+                || id.as_ref() == "menu.file.open_safe_source"
+                || id.as_ref().starts_with("menu.file.export_")
+    )));
+    let help_items = menu_bar.read_with(vcx, |bar, _| {
+        bar.menus()
+            .last()
+            .expect("help menu must be last")
+            .items
+            .clone()
+    });
     assert!(help_items.iter().any(|item| matches!(
         item,
         MenuBarItem::Action { id, label, .. }

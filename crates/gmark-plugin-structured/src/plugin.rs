@@ -313,6 +313,17 @@ impl PaneItemHandle for StructuredPaneItemHandle {
     fn view(&self) -> AnyView {
         self.surface.clone().into()
     }
+
+    fn document_menu_contribution(
+        &self,
+        cx: &App,
+    ) -> Option<gmark_plugin_sdk::DocumentMenuContribution> {
+        Some(crate::menu::build_structured_menu_contribution(
+            &self.format_id,
+            self.capabilities(cx),
+            cx,
+        ))
+    }
 }
 
 /// Plugin factory covering `FormatId::JSON`, `FormatId::JSON_LINES`, `FormatId::CSV`, and `FormatId::TSV`.

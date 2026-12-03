@@ -285,22 +285,51 @@ fn format_id_serializes_transparently_as_string_and_capabilities_presets_match()
     assert_eq!(deserialized, FormatId::MARKDOWN);
 
     let media = DocumentCapabilities::read_only_media();
-    assert!(media.read_only_forced && !media.editable && !media.saveable);
+    assert!(
+        media.read_only_forced
+            && !media.editable
+            && !media.saveable
+            && !media.exportable
+            && !media.exportable_selection
+            && !media.has_document_sidebar
+            && !media.selectable_text
+            && !media.supports_view_modes
+    );
 
     let text = DocumentCapabilities::source_text();
-    assert!(text.editable && text.saveable && text.searchable && text.go_to_line);
+    assert!(
+        text.editable
+            && text.saveable
+            && text.searchable
+            && text.go_to_line
+            && !text.exportable
+            && text.exportable_selection
+            && text.has_document_sidebar
+            && text.selectable_text
+    );
     assert!(!text.supports_view_modes && !text.read_only_forced);
 
     let structured = DocumentCapabilities::structured();
-    assert!(structured.editable && structured.supports_view_modes && !structured.outline);
+    assert!(
+        structured.editable
+            && structured.supports_view_modes
+            && !structured.outline
+            && !structured.exportable
+            && structured.exportable_selection
+            && structured.has_document_sidebar
+            && structured.selectable_text
+    );
 
     let md = DocumentCapabilities::markdown();
     assert!(
         md.editable
             && md.outline
             && md.exportable
+            && md.exportable_selection
+            && md.has_document_sidebar
+            && md.selectable_text
             && md.supports_spellcheck
-            && md.supports_formatting
+            && !md.supports_formatting
             && md.supports_folding
             && !md.read_only_forced
     );

@@ -284,9 +284,7 @@ fn supports_canonical_mode_picker(snapshot: &ChromeSnapshot) -> bool {
         snapshot.format_id.as_ref().map(FormatId::as_str),
         Some("settings" | "open_failure")
     );
-    !is_tool_tab
-        && snapshot.capabilities.supports_view_modes
-        && !snapshot.available_modes.is_empty()
+    !is_tool_tab && !snapshot.available_modes.is_empty()
 }
 
 /// 返回统一四模式选择器在当前语言下的规范显示名称（与文档格式无关，保证右下角菜单一致）。

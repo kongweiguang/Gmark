@@ -102,6 +102,30 @@ fn three_platform_defaults_are_valid_and_conflict_free() {
         ),
         vec!["alt-1"]
     );
+    assert_eq!(
+        resolved_shortcut_keys_for_platform(
+            &empty,
+            ShortcutCommand::OpenPreferences,
+            ShortcutPlatform::Windows
+        ),
+        vec!["ctrl-,", "ctrl-alt-s"]
+    );
+    assert_eq!(
+        resolved_shortcut_keys_for_platform(
+            &empty,
+            ShortcutCommand::OpenPreferences,
+            ShortcutPlatform::Linux
+        ),
+        vec!["ctrl-,", "ctrl-alt-s"]
+    );
+    assert_eq!(
+        resolved_shortcut_keys_for_platform(
+            &empty,
+            ShortcutCommand::OpenPreferences,
+            ShortcutPlatform::Mac
+        ),
+        vec!["cmd-,"]
+    );
 }
 
 #[test]

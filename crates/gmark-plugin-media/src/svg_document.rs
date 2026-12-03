@@ -392,21 +392,25 @@ impl SvgDocumentView {
     /// 返回当前文档能力，随 `Preview` 与 `Source`/`Split` 态动态反映编辑与导出能力。
     #[must_use]
     pub fn capabilities(&self, cx: &App) -> DocumentCapabilities {
+        let multi_mode = self.can_preview(cx);
         match self.mode {
             SvgViewMode::Preview => {
                 let is_shared = self.source.read(cx).shared_document_id().is_some();
                 DocumentCapabilities {
                     editable: false,
                     saveable: is_shared,
+                    has_document_sidebar: true,
+                    exportable_selection: false,
+                    selectable_text: false,
                     can_split_same_document: true,
-                    supports_view_modes: true,
+                    supports_view_modes: multi_mode,
                     read_only_forced: !is_shared,
                     ..DocumentCapabilities::read_only_media()
                 }
             }
             SvgViewMode::Source | SvgViewMode::Split => {
                 let mut caps = self.source.read(cx).capabilities();
-                caps.supports_view_modes = true;
+                caps.supports_view_modes = multi_mode;
                 caps.can_split_same_document = true;
                 caps
             }

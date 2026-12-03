@@ -60,7 +60,6 @@ pub(super) fn render_top_level_triggers(
     let t = &theme.typography;
     let transparent = style.bar_material.background.opacity(0.0);
     let trigger_bounds_store = view.trigger_bounds_store();
-    let focus_handle = view.focus_handle_clone();
 
     view.menus()
         .iter()
@@ -78,7 +77,6 @@ pub(super) fn render_top_level_triggers(
             )
             .absolute()
             .inset_0();
-            let click_focus = focus_handle.clone();
             div()
                 .id(("wb-menubar-trigger", index))
                 .debug_selector(move || format!("wb-menubar-trigger-{index}"))
@@ -109,10 +107,7 @@ pub(super) fn render_top_level_triggers(
                     }
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.toggle_menu(index, cx);
-                    if this.open_menu_index().is_some() {
-                        window.focus(&click_focus, cx);
-                    }
+                    this.toggle_menu_with_focus(index, window, cx);
                 }))
                 .into_any_element()
         })
@@ -259,15 +254,15 @@ pub(super) fn render_open_menu_dropdown(
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.close_menu(cx);
+                    cx.listener(|this, _, window, cx| {
+                        this.close_menu_with_focus_restore(window, cx);
                         cx.stop_propagation();
                     }),
                 )
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(|this, _, _, cx| {
-                        this.close_menu(cx);
+                    cx.listener(|this, _, window, cx| {
+                        this.close_menu_with_focus_restore(window, cx);
                         cx.stop_propagation();
                     }),
                 ),

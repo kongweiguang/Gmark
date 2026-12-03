@@ -175,12 +175,17 @@ fn svg_initial_view_honors_default_mode_and_image_exposes_preview_mode_capabilit
         let restored_item = factory.create_item(session_req, window, cx).expect("svg restored");
         assert_eq!(restored_item.active_mode(cx), Some(DocumentMode::Source));
 
-        // 3. Image 声明 supports_view_modes=true、available_modes=[Preview]、active_mode=Preview，
+        // 3. Image 为单模式预览视图，声明 supports_view_modes=false、has_document_sidebar=true、
+        //    selectable_text=false、exportable_selection=false、available_modes=[Preview]、active_mode=Preview，
         //    且 ToggleViewMode 安全无操作返回 Handled。
         let img_req =
             DocumentOpenRequest::for_path(FormatId::IMAGE, img_path.clone(), OpenEntryPoint::WorkspaceTree);
         let img_item = factory.create_item(img_req, window, cx).expect("image item");
-        assert!(img_item.capabilities(cx).supports_view_modes);
+        let img_caps = img_item.capabilities(cx);
+        assert!(!img_caps.supports_view_modes);
+        assert!(img_caps.has_document_sidebar);
+        assert!(!img_caps.selectable_text);
+        assert!(!img_caps.exportable_selection);
         assert_eq!(img_item.active_mode(cx), Some(DocumentMode::Preview));
         let img_modes: Vec<DocumentMode> =
             img_item.available_modes(cx).into_iter().map(|m| m.mode).collect();

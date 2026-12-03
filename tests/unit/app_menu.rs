@@ -211,8 +211,11 @@ fn navigation_keeps_only_global_non_editor_capabilities() {
         |item| !matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<CopyAsMarkdown>())
     ));
     let view_menu = &menus[VIEW_IDX];
-    assert!(view_menu.items.iter().all(
-        |item| !matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<QuickOpen>() || action.as_any().is::<CommandPalette>())
+    assert!(view_menu.items.iter().any(
+        |item| matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<CommandPalette>())
+    ));
+    assert!(view_menu.items.iter().any(
+        |item| matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<ToggleViewMode>())
     ));
     assert!(view_menu.items.iter().all(
         |item| !matches!(item, MenuItem::Submenu(submenu) if submenu.name.as_ref() == "Language")
@@ -346,24 +349,18 @@ fn help_menu_first_item_is_check_for_updates() {
 
 #[test]
 #[cfg(not(target_os = "macos"))]
-fn help_menu_keeps_diagnostics_and_privacy_after_app_actions_move_to_launcher() {
+fn help_menu_keeps_diagnostics_and_omits_broken_privacy_link() {
     let theme_manager = ThemeManager::default();
     let i18n_manager = I18nManager::default();
     let menus = build_menus(&theme_manager, &i18n_manager, &[]);
     let help_items = &menus[HELP_IDX].items;
 
-    assert_eq!(help_items.len(), 2);
+    assert_eq!(help_items.len(), 1);
     match &help_items[0] {
         MenuItem::Action { action, .. } => {
             assert!(action.as_any().is::<OpenCrashReports>());
         }
         _ => panic!("expected crash reports action item"),
-    }
-    match &help_items[1] {
-        MenuItem::Action { action, .. } => {
-            assert!(action.as_any().is::<OpenPrivacyPolicy>());
-        }
-        _ => panic!("expected privacy action item"),
     }
 }
 
@@ -375,23 +372,17 @@ fn help_menu_contains_cli_and_about_on_macos() {
     let menus = build_menus(&theme_manager, &i18n_manager, &[]);
     let help_items = &menus[HELP_IDX].items;
 
-    // Update, CLI, diagnostics/privacy and About are separated into stable groups.
-    assert_eq!(help_items.len(), 8);
+    // Update, CLI, diagnostics and About are separated into stable groups (no broken PRIVACY.md link).
+    assert_eq!(help_items.len(), 7);
     assert!(matches!(help_items[3], MenuItem::Separator));
-    assert!(matches!(help_items[6], MenuItem::Separator));
+    assert!(matches!(help_items[5], MenuItem::Separator));
     match &help_items[4] {
         MenuItem::Action { action, .. } => {
             assert!(action.as_any().is::<OpenCrashReports>());
         }
         _ => panic!("expected crash reports action item"),
     }
-    match &help_items[5] {
-        MenuItem::Action { action, .. } => {
-            assert!(action.as_any().is::<OpenPrivacyPolicy>());
-        }
-        _ => panic!("expected privacy action item"),
-    }
-    match &help_items[7] {
+    match &help_items[6] {
         MenuItem::Action { action, .. } => {
             assert!(action.as_any().is::<ShowAbout>());
         }

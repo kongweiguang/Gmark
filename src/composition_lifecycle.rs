@@ -425,12 +425,7 @@ pub(super) fn dispatch_custom_shell_action(
         SelectAll, ShowAbout,
     };
     if let Some(path) = command.strip_prefix("shell:open_recent:") {
-        crate::app_menu::dispatch_menu_action(
-            &OpenRecentFile {
-                path: path.to_owned(),
-            },
-            cx,
-        );
+        crate::app_menu::dispatch_menu_action(&OpenRecentFile { path: path.to_owned() }, cx);
         return;
     }
     match command {
@@ -438,32 +433,41 @@ pub(super) fn dispatch_custom_shell_action(
         "shell:new_window" => crate::app_menu::dispatch_menu_action(&NewWindow, cx),
         "shell:open_file" => crate::app_menu::dispatch_menu_action(&OpenFile, cx),
         "shell:open_safe_source" => crate::app_menu::dispatch_menu_action(&OpenSafeSource, cx),
-        "shell:open_folder" => {
-            crate::app_menu::prompt_open_folder_in_window(window.window_handle().window_id(), cx);
-        }
+        "shell:open_folder" => crate::app_menu::prompt_open_folder_in_window(window.window_handle().window_id(), cx),
         "shell:close_tab" => crate::app_menu::dispatch_menu_action(&CloseTab, cx),
         "shell:close_window" => crate::app_menu::dispatch_menu_action(&CloseWindow, cx),
         "shell:reopen_closed_tab" => crate::app_menu::dispatch_menu_action(&ReopenClosedTab, cx),
         "shell:quit" => crate::app_menu::dispatch_menu_action(&QuitApplication, cx),
-        "shell:cut" => window.dispatch_action(Box::new(Cut), cx),
-        "shell:copy" => window.dispatch_action(Box::new(Copy), cx),
-        "shell:paste" => window.dispatch_action(Box::new(Paste), cx),
-        "shell:select_all" => window.dispatch_action(Box::new(SelectAll), cx),
+        "shell:cut" => dispatch_focused_edit(weak_wb, Box::new(Cut), window, cx),
+        "shell:copy" => dispatch_focused_edit(weak_wb, Box::new(Copy), window, cx),
+        "shell:paste" => dispatch_focused_edit(weak_wb, Box::new(Paste), window, cx),
+        "shell:select_all" => dispatch_focused_edit(weak_wb, Box::new(SelectAll), window, cx),
+        "shell:command_palette" => {
+            let _ = super::DesktopComposition::open_command_palette_for_window(window.window_handle().window_id(), window, cx);
+        }
         "shell:close_pane" => {
             let _ = weak_wb.update(cx, |wb, cx| {
                 let pane_id = wb.focused_pane_id();
                 let _ = wb.request_close_pane(pane_id, window, cx);
             });
         }
+        "shell:theme_system" => apply_theme_appearance(ThemeAppearance::System, window, cx),
         "shell:theme_light" => apply_theme_appearance(ThemeAppearance::Light, window, cx),
         "shell:theme_dark" => apply_theme_appearance(ThemeAppearance::Dark, window, cx),
         "shell:open_crash_reports" => crate::app_menu::dispatch_menu_action(&OpenCrashReports, cx),
-        "shell:open_privacy_policy" => {
-            crate::app_menu::dispatch_menu_action(&OpenPrivacyPolicy, cx)
-        }
+        "shell:open_privacy_policy" => crate::app_menu::dispatch_menu_action(&OpenPrivacyPolicy, cx),
         "shell:about" => crate::app_menu::dispatch_menu_action(&ShowAbout, cx),
         _ => {}
     }
+}
+
+fn dispatch_focused_edit(weak_wb: &WeakEntity<Workbench>, action: Box<dyn gpui::Action>, window: &mut Window, cx: &mut App) {
+    if window.focused(cx).is_none()
+        && let Some(handle) = weak_wb.upgrade().and_then(|wb| wb.read(cx).focused_item().map(|item| item.focus_handle(cx)))
+    {
+        window.focus(&handle, cx);
+    }
+    window.dispatch_action(action, cx);
 }
 
 /// 菜单切浅色/深色时同步更新运行态 `ThemeManager` 并持久化至 `AppPreferences`，避免与设置页失步。

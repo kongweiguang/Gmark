@@ -5,27 +5,41 @@
 //! 严格保持五层架构纯净：本模块只消费 `FormatId`、`DocumentCapabilities` 与插件声明式
 //! `DocumentMenuContribution` DTO，不依赖任何 `gmark-plugin-*`。
 
+use std::collections::BTreeMap;
+
 use gmark_document_core::FormatId;
-use gmark_ui::i18n::I18nStrings;
+use gmark_ui::{
+    actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
+    i18n::I18nStrings,
+};
 use gpui::SharedString;
 
-use crate::chrome::command_palette_catalog::{
-    CommandCapabilityRequirement, PaletteAction, ShellChromeAction,
-};
+use crate::chrome::command_palette_catalog::{CommandCapabilityRequirement, PaletteAction};
 use crate::contracts::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
 use crate::i18n::is_chinese_strings;
 
 use super::menu_bar_model::{MenuBarItem, TopLevelMenu};
 
-/// 按焦点文档格式与可选插件菜单贡献构造紧贴在「帮助」之前的专属顶级菜单。
+/// 按焦点文档格式与可选插件菜单贡献构造紧贴在「帮助」之前的专属顶级菜单（默认快捷键表）。
 ///
-/// 当聚焦项为 `FormatId::SETTINGS`（非文档类工具标签）且无插件自定义菜单时返回 `None`，
-/// 使顶栏保持「文件 / 编辑 / 视图 / 帮助」清洁结构，避免为设置页伪造「文本」菜单。
+/// 无焦点文档（`None`）或聚焦于非文档工具页（`FormatId::SETTINGS` / `FormatId::OPEN_FAILURE`）
+/// 时返回 `None`，绝不伪造空洞的「文本」菜单。
 #[must_use]
 pub fn build_format_top_level_menu(
     format_id: Option<FormatId>,
     custom: Option<&DocumentMenuContribution>,
     strings: &I18nStrings,
+) -> Option<TopLevelMenu> {
+    build_format_top_level_menu_with_shortcuts(format_id, custom, strings, &BTreeMap::new())
+}
+
+/// 按焦点文档格式、插件贡献与用户快捷键覆盖构造第 4 顶级格式菜单。
+#[must_use]
+pub fn build_format_top_level_menu_with_shortcuts(
+    format_id: Option<FormatId>,
+    custom: Option<&DocumentMenuContribution>,
+    strings: &I18nStrings,
+    shortcut_overrides: &BTreeMap<String, Vec<String>>,
 ) -> Option<TopLevelMenu> {
     if let Some(contribution) = custom {
         return Some(TopLevelMenu {
@@ -39,17 +53,18 @@ pub fn build_format_top_level_menu(
         });
     }
 
+    let format = format_id?;
     let chinese = is_chinese_strings(strings);
-    match format_id.as_ref().map(FormatId::as_str) {
-        Some("settings") => None,
-        Some("markdown") => Some(build_markdown_menu(strings, chinese)),
-        Some("json") => Some(build_json_menu(strings, chinese)),
-        Some("json_lines" | "jsonl") => Some(build_jsonl_menu(strings, chinese)),
-        Some("csv") => Some(build_delimited_menu("menu.format.csv", "CSV", strings, chinese)),
-        Some("tsv") => Some(build_delimited_menu("menu.format.tsv", "TSV", strings, chinese)),
-        Some("svg") => Some(build_svg_menu(strings, chinese)),
-        Some("image") => Some(build_image_menu(strings, chinese)),
-        _ => Some(build_text_menu(strings, chinese)),
+    match format.as_str() {
+        "settings" | "open_failure" => None,
+        "markdown" => Some(build_markdown_menu(strings, chinese, shortcut_overrides)),
+        "json" => Some(build_json_menu(strings, chinese)),
+        "json_lines" | "jsonl" => Some(build_jsonl_menu(strings, chinese)),
+        "csv" => Some(build_delimited_menu("menu.format.csv", "CSV", strings, chinese)),
+        "tsv" => Some(build_delimited_menu("menu.format.tsv", "TSV", strings, chinese)),
+        "svg" => Some(build_svg_menu(strings, chinese)),
+        "image" => Some(build_image_menu(strings, chinese)),
+        _ => Some(build_text_menu(strings)),
     }
 }
 
@@ -65,13 +80,14 @@ fn convert_plugin_menu_entry(entry: &DocumentMenuEntry) -> MenuBarItem {
             id,
             label,
             shortcut,
+            checked,
             command,
             disabled,
         } => MenuBarItem::Action {
             id: id.clone(),
             label: label.clone(),
             shortcut: shortcut.clone(),
-            checked: false,
+            checked: *checked,
             requirement: if *disabled {
                 CommandCapabilityRequirement::Never
             } else {
@@ -82,7 +98,20 @@ fn convert_plugin_menu_entry(entry: &DocumentMenuEntry) -> MenuBarItem {
     }
 }
 
-fn build_markdown_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
+fn shortcut_for(
+    overrides: &BTreeMap<String, Vec<String>>,
+    command: ShortcutCommand,
+) -> Option<SharedString> {
+    resolved_shortcut_keys(overrides, command)
+        .first()
+        .map(|raw| format_shortcut_for_display(raw).into())
+}
+
+fn build_markdown_menu(
+    strings: &I18nStrings,
+    chinese: bool,
+    shortcut_overrides: &BTreeMap<String, Vec<String>>,
+) -> TopLevelMenu {
     TopLevelMenu {
         id: "menu.format.markdown".into(),
         label: "Markdown".into(),
@@ -94,23 +123,24 @@ fn build_markdown_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
                 } else {
                     "Insert Resource…"
                 },
+                None,
                 CommandCapabilityRequirement::Editable,
                 DocumentCommand::InsertResource,
             ),
             MenuBarItem::Separator,
-            MenuBarItem::Action {
-                id: "menu.format.outline".into(),
-                label: SharedString::from(if chinese { "显示大纲" } else { "Show Outline" }),
-                shortcut: None,
-                checked: false,
-                requirement: CommandCapabilityRequirement::Outline,
-                action: PaletteAction::Shell(ShellChromeAction::ToggleDocumentSidebar),
-            },
             doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
+                "menu.format.focus_mode",
+                strings.menu_toggle_focus_mode.as_str(),
+                shortcut_for(shortcut_overrides, ShortcutCommand::ToggleFocusMode),
                 CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
+                DocumentCommand::Custom("markdown:toggle_focus_mode".to_owned()),
+            ),
+            doc_item(
+                "menu.format.typewriter_mode",
+                strings.menu_toggle_typewriter_mode.as_str(),
+                shortcut_for(shortcut_overrides, ShortcutCommand::ToggleTypewriterMode),
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::Custom("markdown:toggle_typewriter_mode".to_owned()),
             ),
             MenuBarItem::Separator,
             MenuBarItem::Submenu {
@@ -119,29 +149,41 @@ fn build_markdown_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
                 items: vec![
                     doc_item(
                         "menu.format.export.html",
-                        strings.menu_export_html.as_str(),
+                        &format!("{} {}", strings.menu_export, strings.menu_export_html),
+                        None,
                         CommandCapabilityRequirement::Exportable,
                         DocumentCommand::ExportHtml,
                     ),
                     doc_item(
-                        "menu.format.export.image",
-                        strings.menu_export_image.as_str(),
-                        CommandCapabilityRequirement::Exportable,
-                        DocumentCommand::ExportImage,
-                    ),
-                    doc_item(
                         "menu.format.export.pdf",
-                        strings.menu_export_pdf.as_str(),
+                        &format!("{} {}", strings.menu_export, strings.menu_export_pdf),
+                        None,
                         CommandCapabilityRequirement::Exportable,
                         DocumentCommand::ExportPdf,
+                    ),
+                    doc_item(
+                        "menu.format.export.image",
+                        &format!("{} {}", strings.menu_export, strings.menu_export_image),
+                        None,
+                        CommandCapabilityRequirement::Exportable,
+                        DocumentCommand::ExportImage,
                     ),
                 ],
             },
             doc_item(
                 "menu.format.export_selection",
                 strings.shell.menu_export_selection.as_str(),
-                CommandCapabilityRequirement::Exportable,
+                None,
+                CommandCapabilityRequirement::ExportableSelection,
                 DocumentCommand::ExportSelection,
+            ),
+            MenuBarItem::Separator,
+            doc_item(
+                "menu.format.document_info",
+                strings.document_sidebar_info.as_str(),
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::ShowDocumentInfo,
             ),
         ],
     }
@@ -155,27 +197,32 @@ fn build_json_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
             doc_item(
                 "menu.format.structure",
                 if chinese { "实时编辑" } else { "Live" },
+                None,
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::ShowStructureView,
             ),
             doc_item(
                 "menu.format.inspector",
                 if chinese { "检查器" } else { "Inspector" },
+                None,
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::ShowStructuredInspector,
-            ),
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
             ),
             MenuBarItem::Separator,
             doc_item(
                 "menu.format.export_selection",
                 strings.shell.menu_export_selection.as_str(),
-                CommandCapabilityRequirement::Exportable,
+                None,
+                CommandCapabilityRequirement::ExportableSelection,
                 DocumentCommand::ExportSelection,
+            ),
+            MenuBarItem::Separator,
+            doc_item(
+                "menu.format.document_info",
+                strings.document_sidebar_info.as_str(),
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::ShowDocumentInfo,
             ),
         ],
     }
@@ -189,27 +236,32 @@ fn build_jsonl_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
             doc_item(
                 "menu.format.records",
                 if chinese { "实时编辑" } else { "Live" },
+                None,
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::ShowStructureView,
             ),
             doc_item(
                 "menu.format.filter",
                 if chinese { "筛选" } else { "Filter" },
+                None,
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::FocusStructuredFilter,
-            ),
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
             ),
             MenuBarItem::Separator,
             doc_item(
                 "menu.format.export_selection",
                 strings.shell.menu_export_selection.as_str(),
-                CommandCapabilityRequirement::Exportable,
+                None,
+                CommandCapabilityRequirement::ExportableSelection,
                 DocumentCommand::ExportSelection,
+            ),
+            MenuBarItem::Separator,
+            doc_item(
+                "menu.format.document_info",
+                strings.document_sidebar_info.as_str(),
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::ShowDocumentInfo,
             ),
         ],
     }
@@ -228,33 +280,39 @@ fn build_delimited_menu(
             doc_item(
                 "menu.format.table",
                 if chinese { "实时编辑" } else { "Live" },
+                None,
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::ShowStructureView,
             ),
             doc_item(
                 "menu.format.filter",
                 if chinese { "筛选" } else { "Filter" },
+                None,
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::FocusStructuredFilter,
             ),
             doc_item(
                 "menu.format.columns",
                 if chinese { "列导航" } else { "Columns" },
+                None,
                 CommandCapabilityRequirement::SupportsViewModes,
                 DocumentCommand::FocusStructuredColumns,
-            ),
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
             ),
             MenuBarItem::Separator,
             doc_item(
                 "menu.format.export_selection",
                 strings.shell.menu_export_selection.as_str(),
-                CommandCapabilityRequirement::Exportable,
+                None,
+                CommandCapabilityRequirement::ExportableSelection,
                 DocumentCommand::ExportSelection,
+            ),
+            MenuBarItem::Separator,
+            doc_item(
+                "menu.format.document_info",
+                strings.document_sidebar_info.as_str(),
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::ShowDocumentInfo,
             ),
         ],
     }
@@ -266,38 +324,50 @@ fn build_svg_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
         label: "SVG".into(),
         items: vec![
             doc_item(
-                "menu.format.svg_toggle_mode",
+                "menu.format.svg_zoom_in",
+                if chinese { "放大" } else { "Zoom In" },
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::Custom("media.zoom_in".to_owned()),
+            ),
+            doc_item(
+                "menu.format.svg_zoom_out",
+                if chinese { "缩小" } else { "Zoom Out" },
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::Custom("media.zoom_out".to_owned()),
+            ),
+            doc_item(
+                "menu.format.svg_zoom_reset",
                 if chinese {
-                    "切换源码 / 预览"
+                    "实际大小 (100%)"
                 } else {
-                    "Toggle Source / Preview"
+                    "Actual Size (100%)"
                 },
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::ToggleViewMode,
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::Custom("media.zoom_reset".to_owned()),
             ),
             doc_item(
                 "menu.format.svg_fit",
                 if chinese { "适配视图" } else { "Fit View" },
+                None,
                 CommandCapabilityRequirement::Always,
                 DocumentCommand::Custom("media.fit_width".to_owned()),
             ),
             MenuBarItem::Separator,
             doc_item(
-                "menu.format.save",
-                strings.menu_save.as_str(),
-                CommandCapabilityRequirement::Saveable,
-                DocumentCommand::Save,
-            ),
-            doc_item(
-                "menu.format.save_as",
-                &format!("{}…", strings.menu_save_as),
-                CommandCapabilityRequirement::Saveable,
-                DocumentCommand::SaveAs,
+                "menu.format.export_selection",
+                strings.shell.menu_export_selection.as_str(),
+                None,
+                CommandCapabilityRequirement::ExportableSelection,
+                DocumentCommand::ExportSelection,
             ),
             MenuBarItem::Separator,
             doc_item(
                 "menu.format.document_info",
                 strings.document_sidebar_info.as_str(),
+                None,
                 CommandCapabilityRequirement::Always,
                 DocumentCommand::ShowDocumentInfo,
             ),
@@ -311,14 +381,42 @@ fn build_image_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
         label: SharedString::from(if chinese { "图片" } else { "Image" }),
         items: vec![
             doc_item(
+                "menu.format.image_zoom_in",
+                if chinese { "放大" } else { "Zoom In" },
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::Custom("media.zoom_in".to_owned()),
+            ),
+            doc_item(
+                "menu.format.image_zoom_out",
+                if chinese { "缩小" } else { "Zoom Out" },
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::Custom("media.zoom_out".to_owned()),
+            ),
+            doc_item(
+                "menu.format.image_zoom_reset",
+                if chinese {
+                    "实际大小 (100%)"
+                } else {
+                    "Actual Size (100%)"
+                },
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::Custom("media.zoom_reset".to_owned()),
+            ),
+            doc_item(
                 "menu.format.image_fit",
                 if chinese { "适配视图" } else { "Fit View" },
+                None,
                 CommandCapabilityRequirement::Always,
                 DocumentCommand::Custom("media.fit_width".to_owned()),
             ),
+            MenuBarItem::Separator,
             doc_item(
                 "menu.format.document_info",
                 strings.document_sidebar_info.as_str(),
+                None,
                 CommandCapabilityRequirement::Always,
                 DocumentCommand::ShowDocumentInfo,
             ),
@@ -326,23 +424,25 @@ fn build_image_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
     }
 }
 
-fn build_text_menu(strings: &I18nStrings, _chinese: bool) -> TopLevelMenu {
+fn build_text_menu(strings: &I18nStrings) -> TopLevelMenu {
     TopLevelMenu {
         id: "menu.format.text".into(),
         label: strings.document_sidebar_text.clone().into(),
         items: vec![
             doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
+                "menu.format.export_selection",
+                strings.shell.menu_export_selection.as_str(),
+                None,
+                CommandCapabilityRequirement::ExportableSelection,
+                DocumentCommand::ExportSelection,
             ),
             MenuBarItem::Separator,
             doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                CommandCapabilityRequirement::Exportable,
-                DocumentCommand::ExportSelection,
+                "menu.format.document_info",
+                strings.document_sidebar_info.as_str(),
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::ShowDocumentInfo,
             ),
         ],
     }
@@ -351,13 +451,14 @@ fn build_text_menu(strings: &I18nStrings, _chinese: bool) -> TopLevelMenu {
 fn doc_item(
     id: &'static str,
     label: &str,
+    shortcut: Option<SharedString>,
     requirement: CommandCapabilityRequirement,
     command: DocumentCommand,
 ) -> MenuBarItem {
     MenuBarItem::Action {
         id: id.into(),
         label: SharedString::from(label.to_owned()),
-        shortcut: None,
+        shortcut,
         checked: false,
         requirement,
         action: PaletteAction::Document(command),

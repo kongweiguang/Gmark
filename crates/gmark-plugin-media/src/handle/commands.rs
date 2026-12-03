@@ -182,9 +182,9 @@ pub(super) fn dispatch_media_command(
 fn parse_zoom_command(name: &str) -> Option<MediaZoomAction> {
     match name {
         "media.zoom_out" => Some(MediaZoomAction::ZoomOut),
-        "media.actual_size" => Some(MediaZoomAction::ActualSize),
+        "media.actual_size" | "media.zoom_reset" => Some(MediaZoomAction::ActualSize),
         "media.zoom_in" => Some(MediaZoomAction::ZoomIn),
-        "media.fit_width" | "media.zoom_reset" => Some(MediaZoomAction::FitWidth),
+        "media.fit_width" => Some(MediaZoomAction::FitWidth),
         _ => None,
     }
 }

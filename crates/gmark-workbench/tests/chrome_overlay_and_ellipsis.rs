@@ -462,11 +462,11 @@ fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_prefere
     );
 
     // 2. 真实点击“偏好设置”菜单项，验证命中顶层而非穿透到正文且触发 OpenPreferences。
-    assert_eq!(
-        menu_bar.read_with(vcx, |b, _| b.find_item_index(0, "menu.file.preferences")),
-        Some(22)
-    );
-    let pref_item = vcx.debug_bounds("wb-menubar-item-0-22").expect("pref item");
+    let pref_idx = menu_bar
+        .read_with(vcx, |b, _| b.find_item_index(0, "menu.file.preferences"))
+        .expect("menu.file.preferences must exist");
+    assert_eq!(pref_idx, 15);
+    let pref_item = vcx.debug_bounds("wb-menubar-item-0-15").expect("pref item");
     assert!(panel.contains(&pref_item.center()));
     vcx.simulate_click(pref_item.center(), gpui::Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));

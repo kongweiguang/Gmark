@@ -219,21 +219,20 @@ impl CommandPaletteView {
         cx.notify();
     }
 
-    /// 按当前语言包刷新内置命令目录与搜索占位符，确保切换语言后不残留旧语种文案。
+    /// 按当前语言包刷新内置命令目录与搜索占位符，确保切换语言或快捷键后不残留旧状态。
     fn sync_localized_copy(&mut self, cx: &mut Context<Self>) {
         let strings = current_i18n(cx);
         if self.uses_default_catalog {
-            self.catalog = default_command_palette_catalog_localized(&strings);
+            let overrides = gmark_ui::actions::active_shortcut_overrides(cx);
+            self.catalog = crate::chrome::command_palette_defaults::default_command_palette_catalog_with_shortcuts(&strings, &overrides);
         }
         let prompt: SharedString = strings.command_palette_prompt.clone().into();
-        self.input
-            .update(cx, |input, cx| input.set_placeholder(prompt, cx));
+        self.input.update(cx, |input, cx| input.set_placeholder(prompt, cx));
     }
 
     /// 编程式更新过滤词并立即重新过滤命令列表。
     pub fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.input
-            .update(cx, |input, cx| input.set_text_silent(query, cx));
+        self.input.update(cx, |input, cx| input.set_text_silent(query, cx));
         self.apply_filter(query, cx);
     }
 

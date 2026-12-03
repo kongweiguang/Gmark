@@ -16,6 +16,7 @@ pub mod folding;
 pub mod highlight;
 pub mod i18n;
 mod info;
+mod menu;
 pub mod plugin;
 pub mod recovery;
 pub mod shared_doc;
