@@ -4126,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "gmark"
-version = "0.2.13"
+version = "0.2.14"
 dependencies = [
  "accesskit",
  "accesskit_macos",

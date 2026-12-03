@@ -28,7 +28,7 @@
   </picture>
 </div>
 
-Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 转换成专有格式。当前版本为 **v0.2.13**。
+Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 转换成专有格式。当前版本为 **v0.2.14**。
 
 ## 一份文件，四种视图
 
@@ -95,7 +95,7 @@ JSONL/NDJSON 提供源码与逐条记录结构。JSON Graph 单次投影最多�
 | **结构化数据** | JSON Graph、JSON/JSONL 结构导航、CSV/TSV 虚拟化表格（列宽调整、首列冻结、连续横滚、筛选排序、原子增删行列与源码定位）。 |
 | **工作区** | 文件树、大纲、跨文件正则搜索与原子替换（遵循 `.gitignore` 与路径过滤）、快速打开、命令面板、多标签、多窗口和会话恢复。 |
 | **大文件** | 默认超过 16 MiB 自动进入 Paged Source，按可见区域读取并继续搜索、编辑和保存。 |
-| **资源与预览** | PNG/JPEG/GIF/WebP/BMP 图片缩放预览；SVG Source / Preview / Split；拖放和资源插入。 |
+| **资源与预览** | PNG/JPEG/GIF/WebP/BMP 图片缩放预览；SVG Source / Preview / Split；原生 PDF 分块渲染、书签大纲、文本选择与全文搜索；拖放和资源插入。 |
 | **导出** | Markdown 导出完整 HTML、PNG 或 PDF，并处理数学、Mermaid 与可用的本地资源。 |
 | **保存与恢复** | 可选延时自动保存、外部修改检查、原子写回、异常退出恢复和冲突保护。 |
 | **个性化** | 浅色/深色/跟随系统，Paper（默认）/Xcode/Fleet/Obsidian/Claude 配色，可配置快捷键和无障碍选项。 |
@@ -112,6 +112,7 @@ PDF 和 PNG 导出需要本机安装 Chrome、Chromium 或 Edge；Windows 下首
 | CSV / TSV / TAB | 可编辑表格、筛选、列导航、Source 与结构视图 |
 | SVG | 可编辑源码、实时预览与 Split |
 | PNG / JPEG / GIF / WebP / BMP | 图片预览、缩放与适应宽度 |
+| PDF | 原生分页阅读、书签大纲、文本选区复制与全文查找 |
 | 纯文本与代码 | Source、行号、语法高亮、折叠与查找替换 |
 | 超过 Resident 阈值的文本 | Paged Source，按可见区域读取 |
 
