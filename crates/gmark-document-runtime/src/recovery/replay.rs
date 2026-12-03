@@ -9,6 +9,7 @@ use crc32fast::Hasher;
 use gmark_recovery_codec::{DecodedRecord, RecordKind, decode_record};
 
 use super::format::{apply_format_patch, default_source_format, validate_source_format};
+use super::housekeeping::{cap_live_recovery_journals, sweep_resident_recovery_dir};
 use super::types::{StoredBaseRecord, StoredEditRecord, StoredSelection};
 use super::{
     RecoveredResidentDocument, RecoveredResidentJournal, ResidentFileFingerprint,
@@ -23,21 +24,23 @@ pub fn load_resident_recovery_journals(
     recovery_dir: impl AsRef<Path>,
 ) -> Result<Vec<RecoveredResidentJournal>, ResidentRecoveryError> {
     let recovery_dir = recovery_dir.as_ref();
+    sweep_resident_recovery_dir(recovery_dir);
     let entries = match fs::read_dir(recovery_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => return Err(ResidentRecoveryError::io("read", recovery_dir, source)),
     };
-    let mut paths = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "journal")
-                && !recovery_journal_is_suppressed(path)
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
+    let paths = cap_live_recovery_journals(
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "journal")
+                    && !recovery_journal_is_suppressed(path)
+            })
+            .collect::<Vec<_>>(),
+    );
     let mut journals = Vec::new();
     for path in paths {
         match replay_resident_recovery_journal_with_metadata(&path) {

@@ -251,13 +251,19 @@ fn preferences_default_and_invalid_values_follow_compatibility_rules() -> Result
     );
 
     fs::create_dir_all(dirs.config_root())?;
-    fs::write(dirs.app_config_file(), "this is not valid = [")?;
+    let broken_toml = "this is not valid = [";
+    fs::write(dirs.app_config_file(), broken_toml)?;
     assert_eq!(
         read_app_preferences_with_dirs(&dirs)?,
         AppPreferences::default()
     );
     let created = load_or_create_app_preferences_with_dirs(&dirs, "zh-CN")?;
     assert_eq!(created.default_language_id, "zh-CN");
+    assert_eq!(
+        fs::read_to_string(dirs.app_config_file())?,
+        broken_toml,
+        "corrupted config.toml must stay untouched when falling back to defaults"
+    );
 
     fs::write(
         dirs.app_config_file(),

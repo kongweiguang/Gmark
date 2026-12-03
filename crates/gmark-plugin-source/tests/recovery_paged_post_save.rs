@@ -83,42 +83,37 @@ fn paged_save_recreates_replacement_journal_for_subsequent_edits(cx: &mut TestAp
     });
     let first_journal = wait_for_recovery_path_with_edits(&surface, visual, 1);
 
-    // 2. 首次保存：旧 .large-journal 应被清理，同时应重建一个新的替换 .large-journal。
+    // 2. 首次保存：旧 .large-journal 应被清理，且不立即落 0-edit 空日志（由后续首次脏编辑惰性创建）。
     visual.update(|_window, cx| {
         surface.update(cx, |view, cx| {
             view.execute_save(&path, false, cx)
                 .expect("save paged document");
         });
     });
-    let second_journal = surface.read_with(visual, |view, _| {
+    surface.read_with(visual, |view, _| {
         let recovery = view.document().recovery_state();
         assert_eq!(recovery.last_error(), None);
-        recovery
-            .journal_path()
-            .expect("replacement journal path after save")
+        assert!(
+            recovery.journal_path().is_none(),
+            "saving a Paged document must not eagerly create an empty 0-edit .large-journal"
+        );
     });
-    assert_ne!(
-        first_journal, second_journal,
-        "saving a Paged document must install a fresh replacement journal"
-    );
     assert!(
         !first_journal.exists(),
         "old journal must be removed on checkpoint"
     );
-    assert!(
-        second_journal.exists(),
-        "fresh replacement journal must exist on disk for post-save edits"
-    );
-    let base_len = std::fs::metadata(&second_journal).expect("base len").len();
 
-    // 3. 保存后继续编辑：新编辑必须写入替换日志且可完整崩溃重放。
+    // 3. 保存后继续编辑：首次脏编辑惰性创建新 .large-journal 且可完整崩溃重放。
     visual.update(|_window, cx| {
         surface.update(cx, |view, cx| {
             assert!(view.replace_document_range(7..15, "POSTSAVE", cx));
         });
     });
-    let active_journal = wait_for_recovery_path_with_edits(&surface, visual, base_len + 1);
-    assert_eq!(active_journal, second_journal);
+    let second_journal = wait_for_recovery_path_with_edits(&surface, visual, 1);
+    assert_ne!(
+        first_journal, second_journal,
+        "post-save edit must allocate a fresh .large-journal"
+    );
 
     let recovered = replay_paged_recovery(&second_journal).expect("replay post-save journal");
     assert_eq!(recovered.read_status, PagedRecoveryReadStatus::Complete);

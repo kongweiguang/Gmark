@@ -1,0 +1,309 @@
+// @author kongweiguang
+
+//! Edge-case regression tests for Source & Paged recovery worker integrity:
+//! 1. Paged `edit -> undo-to-clean -> redo -> edit -> crash replay` preserves exact text and offsets.
+//! 2. Paged `Save As` (`A` -> `B`) updates worker `source_path` so post-save undo + edit binds to `B`.
+//! 3. Resident checkpoint failure retiring/suppressing the old journal resets `journal = None` so
+//!    subsequent edits allocate a fresh UUID `.journal` and are recovered on startup.
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gmark_application::OpenEntryPoint;
+use gmark_document_core::FormatId;
+use gmark_document_runtime::load_resident_recovery_documents;
+use gmark_paged_document::{
+    PagedRecoveryReadStatus, list_paged_recovery_journals, replay_paged_recovery,
+};
+use gmark_plugin_sdk::DocumentOpenRequest;
+use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory, SourceSurfaceView};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use tempfile::TempDir;
+
+fn wait_for_journal_with_min_len(
+    surface: &Entity<SourceSurfaceView>,
+    visual: &VisualTestContext,
+    min_len: u64,
+) -> PathBuf {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let state = surface.read_with(visual, |view, _| {
+            let recovery = view.document().recovery_state();
+            (recovery.journal_path(), recovery.last_error())
+        });
+        assert!(
+            state.1.is_none(),
+            "recovery worker error unexpected: {:?}",
+            state.1
+        );
+        if let Some(path) = state.0
+            && fs::metadata(&path).is_ok_and(|meta| meta.len() >= min_len)
+        {
+            return path;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for journal write");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn paged_edit_undo_to_clean_redo_edit_replays_exact_content(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("undo-redo-paged.txt");
+    let recovery_dir = dir.path().join("recovery");
+    fs::write(&path, "alpha beta\ngamma delta\n").expect("write base");
+
+    let factory = SourcePluginFactory::new(SourceOpenOptions {
+        recovery_dir: Some(recovery_dir.clone()),
+        ..SourceOpenOptions::default()
+    });
+    let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
+
+    let handle = visual.update(|_window, cx| {
+        factory
+            .create_paged_fallback_item(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open paged")
+    });
+    let surface = handle.surface().clone();
+
+    // 1. Two edits -> undo both back to clean (`.large-journal` deleted).
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..5, "ONE_1", cx));
+            assert!(view.replace_document_range(6..10, "TWO2", cx));
+        });
+    });
+    let first_journal = wait_for_journal_with_min_len(&surface, visual, 1);
+    assert!(first_journal.exists());
+
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.perform_undo(cx));
+            assert!(view.is_dirty());
+            assert!(view.perform_undo(cx));
+            assert!(!view.is_dirty());
+        });
+    });
+    assert!(
+        !first_journal.exists(),
+        "clean undo must delete original .large-journal"
+    );
+    assert!(
+        list_paged_recovery_journals(&recovery_dir)
+            .expect("list")
+            .is_empty()
+    );
+
+    // 2. Redo first edit, redo second edit, then apply a third edit -> simulate crash!
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.perform_redo(cx));
+            assert!(view.is_dirty());
+            assert!(view.perform_redo(cx));
+            assert!(view.replace_document_range(11..16, "THREE", cx));
+        });
+    });
+    let rebuilt_journal = wait_for_journal_with_min_len(&surface, visual, 1);
+    let expected_text = surface.read_with(visual, |view, _| {
+        let len = view.document().len();
+        String::from_utf8(view.document().read_range(0..len).expect("read")).expect("utf8")
+    });
+    assert_eq!(expected_text, "ONE_1 TWO2\nTHREE delta\n");
+
+    // Wait briefly for the third edit frame to flush on worker thread.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut replayed_text = String::new();
+    while Instant::now() < deadline {
+        if let Ok(recovered) = replay_paged_recovery(&rebuilt_journal) {
+            assert_eq!(recovered.read_status, PagedRecoveryReadStatus::Complete);
+            let len = recovered.document.len();
+            replayed_text =
+                String::from_utf8(recovered.document.read_range(0..len).expect("read"))
+                    .expect("utf8");
+            if replayed_text == expected_text {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        replayed_text, expected_text,
+        "edit -> undo-to-clean -> redo -> edit must replay bit-identically after crash"
+    );
+}
+
+#[gpui::test]
+fn paged_save_as_updates_worker_source_path_for_subsequent_lazy_recovery(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path_a = dir.path().join("original-a.txt");
+    let path_b = dir.path().join("saved-as-b.txt");
+    let recovery_dir = dir.path().join("recovery");
+    fs::write(&path_a, "content from A\n").expect("write A");
+
+    let factory = SourcePluginFactory::new(SourceOpenOptions {
+        recovery_dir: Some(recovery_dir.clone()),
+        ..SourceOpenOptions::default()
+    });
+    let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
+
+    let handle = visual.update(|_window, cx| {
+        factory
+            .create_paged_fallback_item(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path_a.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open A")
+    });
+    let surface = handle.surface().clone();
+
+    // Edit A and Save As to B -> deletes A's journal and updates worker `source_path` to B.
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..7, "SAVED_B", cx));
+        });
+    });
+    let _ = wait_for_journal_with_min_len(&surface, visual, 1);
+
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            view.execute_save(&path_b, false, cx).expect("save as B");
+        });
+    });
+    assert!(path_b.exists());
+    assert!(
+        list_paged_recovery_journals(&recovery_dir)
+            .expect("list")
+            .is_empty()
+    );
+
+    // Edit B, undo to clean, then edit B again -> lazy journal must bind to B (not A!).
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..7, "TEMP_B1", cx));
+        });
+    });
+    let _ = wait_for_journal_with_min_len(&surface, visual, 1);
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.perform_undo(cx));
+            assert!(!view.is_dirty());
+            assert!(view.replace_document_range(0..7, "FINAL_B", cx));
+        });
+    });
+    let journal_b = wait_for_journal_with_min_len(&surface, visual, 1);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Ok(recovered) = replay_paged_recovery(&journal_b) {
+            let len = recovered.document.len();
+            let text = String::from_utf8(recovered.document.read_range(0..len).expect("read"))
+                .expect("utf8");
+            if text == "FINAL_B from A\n" {
+                assert_eq!(
+                    fs::canonicalize(&recovered.base.path).expect("canon recovered"),
+                    fs::canonicalize(&path_b).expect("canon B")
+                );
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "timed out replaying Save As B journal");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("resident-retire.txt");
+    let recovery_dir = dir.path().join("recovery");
+    fs::write(&path, "clean v1\n").expect("write");
+
+    let factory = SourcePluginFactory::new(SourceOpenOptions {
+        recovery_dir: Some(recovery_dir.clone()),
+        ..SourceOpenOptions::default()
+    });
+    let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
+
+    let handle = visual.update(|_window, cx| {
+        factory
+            .create_source_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open resident")
+    });
+    let surface = handle.surface().clone();
+
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..5, "EDIT1", cx));
+        });
+    });
+    let old_journal = wait_for_journal_with_min_len(&surface, visual, 1);
+
+    // Block direct removal of `old_journal` so save checkpoint must retire/suppress it.
+    fs::remove_file(&old_journal).expect("remove file");
+    fs::create_dir(&old_journal).expect("replace with dir");
+    fs::write(old_journal.join("busy"), b"lock").expect("child");
+
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            view.execute_save(&path, false, cx).expect("save despite locked journal");
+        });
+    });
+    // Worker must have cleared `journal_path` instead of reusing the retired/suppressed path.
+    assert!(
+        surface
+            .read_with(visual, |view, _| view.document().recovery_state().journal_path())
+            .is_none(),
+        "retired resident journal slot must be cleared to None"
+    );
+
+    // Next edit must allocate a brand-new UUID `.journal` and be recovered on startup scan!
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..5, "AFTER", cx));
+        });
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let new_journal = loop {
+        let candidate = surface.read_with(visual, |view, _| {
+            view.document().recovery_state().journal_path()
+        });
+        if let Some(p) = candidate
+            && p.exists()
+        {
+            break p;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for fresh resident journal");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_ne!(new_journal, old_journal);
+
+    let recovered = load_resident_recovery_documents(&recovery_dir).expect("scan");
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].source, "AFTER v1\n");
+}

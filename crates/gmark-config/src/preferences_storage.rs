@@ -57,6 +57,9 @@ pub fn load_or_create_app_preferences() -> Result<AppPreferences> {
 }
 
 /// 读取或创建显式目录中的偏好，并由宿主提供语言检测后的回退 ID。
+///
+/// 遵守 `user-data-storage.md` 契约：当已有 `config.toml` 解析损坏时，仅回退内存默认值，
+/// 绝不回写覆盖用户的损坏原文件，避免丢失用户手工配置。
 pub fn load_or_create_app_preferences_with_dirs(
     dirs: &AppDirs,
     fallback_language_id: &str,
@@ -64,19 +67,28 @@ pub fn load_or_create_app_preferences_with_dirs(
     dirs.validate_config_root()?;
     let path = dirs.app_config_file();
     let fallback_language_id = fallback_language_id_or_default(fallback_language_id);
-    let preferences = match std::fs::read_to_string(&path) {
-        Ok(text) => toml::from_str::<toml::Value>(&text)
-            .map(|value| preferences_from_toml(&value, fallback_language_id))
-            .unwrap_or_else(|_| preferences_with_fallback_language(fallback_language_id)),
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match toml::from_str::<toml::Value>(&text) {
+            Ok(value) => {
+                let preferences = preferences_from_toml(&value, fallback_language_id);
+                save_app_preferences_with_dirs(&preferences, dirs)?;
+                Ok(preferences)
+            }
+            Err(error) => {
+                eprintln!(
+                    "failed to parse '{}', keeping original file untouched and falling back to defaults: {error}",
+                    path.display()
+                );
+                Ok(preferences_with_fallback_language(fallback_language_id))
+            }
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            preferences_with_fallback_language(fallback_language_id)
+            let preferences = preferences_with_fallback_language(fallback_language_id);
+            save_app_preferences_with_dirs(&preferences, dirs)?;
+            Ok(preferences)
         }
-        Err(error) => {
-            return Err(error).with_context(|| format!("failed to read '{}'", path.display()));
-        }
-    };
-    save_app_preferences_with_dirs(&preferences, dirs)?;
-    Ok(preferences)
+        Err(error) => Err(error).with_context(|| format!("failed to read '{}'", path.display())),
+    }
 }
 
 /// 将偏好写入系统配置目录。

@@ -34,9 +34,25 @@ pub enum MarkdownSaveMode {
 }
 
 impl MarkdownView {
-    /// 内容变脏后启动防抖后台写入，将最新快照真实落盘至 `recovery_dir`。
+    /// 内容变脏后启动防抖后台写入；撤销/删空回干净态时立即清理残留 `.journal`。
     pub(super) fn schedule_recovery_persist(&mut self, cx: &mut Context<Self>) {
-        if self.recovery_dir.is_none() || !self.document.is_dirty() {
+        if self.recovery_dir.is_none() || self.document.recovery_state().is_discarded() {
+            self.recovery_debounce_task = None;
+            return;
+        }
+        if !self.document.is_dirty() {
+            self.recovery_debounce_task = None;
+            if self.document.recovery_state().has_active_journal()
+                && let Err(error) = self.checkpoint_clean_recovery()
+            {
+                eprintln!("markdown clean recovery checkpoint cleanup failed: {error}");
+                let ui = markdown_strings(cx);
+                self.queue_notice(
+                    NoticeLevel::Warning,
+                    format!("{}{error}", ui.recovery_write_failed_prefix),
+                    cx,
+                );
+            }
             return;
         }
         let task = cx.spawn(async move |weak, cx| {
@@ -63,7 +79,13 @@ impl MarkdownView {
         let Some(recovery_dir) = self.recovery_dir.clone() else {
             return Ok(false);
         };
+        if self.document.recovery_state().is_discarded() {
+            return Ok(false);
+        }
         if !self.document.is_dirty() {
+            if self.document.recovery_state().has_active_journal() {
+                self.checkpoint_clean_recovery()?;
+            }
             return Ok(false);
         }
         let current_source = self.document.text();
@@ -79,6 +101,17 @@ impl MarkdownView {
         )?;
         let _ = cx;
         Ok(written)
+    }
+
+    fn checkpoint_clean_recovery(&mut self) -> Result<()> {
+        let revision = self.document.revision();
+        let clean_source = self.document.text();
+        self.recovery_base_source = clean_source.clone();
+        self.document.recovery_state().checkpoint_and_clear(
+            revision,
+            self.file_path.as_deref(),
+            clean_source,
+        )
     }
 
     /// 显式将非 UTF-8 文档转为 UTF-8 并解除只读保护门禁，同时刷新所有已挂载块与统一源码表面。
@@ -311,52 +344,27 @@ impl MarkdownView {
                     );
                 }
             }
-            Ok(PreparedSave::NeedsEncodingConfirmation {
-                target_path,
-                encoding,
-            }) => {
-                self.emit_notice_deferred(
-                    NoticeLevel::Warning,
-                    ui.save_confirm_encoding,
-                    window,
-                    cx,
-                );
+            Ok(PreparedSave::NeedsEncodingConfirmation { target_path, encoding }) => {
+                self.emit_notice_deferred(NoticeLevel::Warning, ui.save_confirm_encoding, window, cx);
                 let label = markdown_encoding_label(&encoding);
-                let request =
-                    build_encoding_conversion_overlay_request(Some(&target_path), &label, cx);
+                let request = build_encoding_conversion_overlay_request(Some(&target_path), &label, cx);
                 self.emit_pane_event(
-                    PaneItemEvent::RequestOverlay {
-                        item_id: self.item_id,
-                        request,
-                    },
+                    PaneItemEvent::RequestOverlay { item_id: self.item_id, request },
                     window,
                     cx,
                 );
             }
             Ok(PreparedSave::NeedsExternalConflictResolution { target_path }) => {
-                self.emit_notice_deferred(
-                    NoticeLevel::Warning,
-                    ui.save_external_conflict,
-                    window,
-                    cx,
-                );
+                self.emit_notice_deferred(NoticeLevel::Warning, ui.save_external_conflict, window, cx);
                 let request = build_external_conflict_overlay_request(Some(&target_path), cx);
                 self.emit_pane_event(
-                    PaneItemEvent::RequestOverlay {
-                        item_id: self.item_id,
-                        request,
-                    },
+                    PaneItemEvent::RequestOverlay { item_id: self.item_id, request },
                     window,
                     cx,
                 );
             }
             Ok(PreparedSave::NeedsSaveAs) => {
-                self.emit_notice_deferred(
-                    NoticeLevel::Info,
-                    ui.save_untitled_needs_path,
-                    window,
-                    cx,
-                );
+                self.emit_notice_deferred(NoticeLevel::Info, ui.save_untitled_needs_path, window, cx);
             }
             Ok(PreparedSave::NotDirty) => {}
             Ok(PreparedSave::Unsupported(reason)) => {
@@ -392,13 +400,14 @@ impl MarkdownView {
         }
     }
 
-    /// 在共享文档被丢弃修改后同步检查点并清理其磁盘恢复日志。
+    /// 封锁后续恢复写入进入 `Discarded` 终态，取消防抖任务并同步删除磁盘恢复日志。
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
+        self.document.recovery_state().mark_discarded();
+        self.recovery_debounce_task = None;
         let revision = self.document.revision();
         let clean_source = self.document.text();
         self.recovery_base_source = clean_source.clone();
-        self.recovery_debounce_task = None;
-        self.document.recovery_state().checkpoint_and_clear(
+        self.document.recovery_state().discard_and_clear(
             revision,
             self.file_path.as_deref(),
             clean_source,

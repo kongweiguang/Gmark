@@ -75,11 +75,7 @@ pub(crate) fn open_editor_window(
                     cx,
                 ) {
                     eprintln!("failed to open initial untitled Markdown tab: {error:#}");
-                    let title = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .open_failed_title
-                        .clone();
+                    let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
                     wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
                 }
                 return;
@@ -106,11 +102,7 @@ pub(crate) fn open_editor_window(
                 let handle = MarkdownPaneItemHandle::new(item_id, view, open_options).into_any();
                 if let Err(error) = wb.open_item_in_focused_pane(handle, cx) {
                     eprintln!("failed to mount initial Markdown item: {error:#}");
-                    let title = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .open_failed_title
-                        .clone();
+                    let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
                     wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
                 }
             }
@@ -195,6 +187,14 @@ fn build_recovered_markdown_item(
     let lease = shared.lease;
     let handle = lease.handle();
     let doc = SharedMarkdownDocument::from_handle(handle, lease, DocumentViewInstanceId::new())?;
+    let resumed_journal = crate::recovery::RecoveryJournal::resume(&recovered);
+    doc.recovery_state().attach_resumed_journal(resumed_journal)?;
+    if let Some(doc_id) = doc.document_id() {
+        gmark_plugin_source::recovery::register_recovered_session_guard(
+            doc_id,
+            doc.recovery_state().recovered_flag(),
+        );
+    }
     let probe = OpenProbe {
         len: recovered.source.len() as u64,
         identity: gmark_paged_document::FileIdentity {
@@ -213,10 +213,14 @@ fn build_recovered_markdown_item(
     };
     let options = composition.markdown_open_options_for(workbench, policy);
     let item_id = PaneItemId::new();
+    let initial_mode = gmark_plugin_markdown::MarkdownViewMode::from_mode_str(&recovered.view_mode)
+        .unwrap_or(gmark_plugin_markdown::MarkdownViewMode::Live);
     let config = MarkdownViewConfig {
         item_id,
+        initial_mode,
         recovery_dir: options.recovery_dir.clone(),
         event_sink: options.event_sink.clone(),
+        workspace_markdown_provider: options.workspace_markdown_provider.clone(),
         ..MarkdownViewConfig::default()
     };
     let file_path = recovered.file_path;
@@ -269,11 +273,7 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
                 let pane_id = wb.focused_pane_id();
                 if let Err(error) = wb.open_item_in_pane(pane_id, item, index == 0, cx) {
                     eprintln!("failed to mount recovered Markdown tab: {error:#}");
-                    let title = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .open_failed_title
-                        .clone();
+                    let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
                     wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
                 }
             }
@@ -289,7 +289,7 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
 pub(crate) struct PreparedPagedRecovery {
     pub(crate) path: PathBuf,
     probe: OpenProbe,
-    source: gmark_paged_document::FileSource,
+    _source: gmark_paged_document::FileSource,
     journal_path: PathBuf,
 }
 
@@ -300,25 +300,13 @@ pub(crate) fn prepare_paged_recovery(
     let base = gmark_paged_document::inspect_paged_recovery_base(&journal_path)
         .map_err(|error| anyhow::anyhow!("failed to inspect large recovery: {error}"))?;
     let path = base.path;
-    let probe =
-        gmark_paged_document::probe_file(&path, ProbeOptions::default()).map_err(|error| {
-            anyhow::Error::new(error).context(format!(
-                "failed to probe recovered large file '{}'",
-                path.display()
-            ))
-        })?;
-    let source = gmark_paged_document::FileSource::open(&path).map_err(|error| {
-        anyhow::Error::new(error).context(format!(
-            "failed to open recovered large file '{}'",
-            path.display()
-        ))
+    let probe = gmark_paged_document::probe_file(&path, ProbeOptions::default()).map_err(|e| {
+        anyhow::Error::new(e).context(format!("failed to probe recovered large file '{}'", path.display()))
     })?;
-    Ok(PreparedPagedRecovery {
-        path,
-        probe,
-        source,
-        journal_path,
-    })
+    let _source = gmark_paged_document::FileSource::open(&path).map_err(|e| {
+        anyhow::Error::new(e).context(format!("failed to open recovered large file '{}'", path.display()))
+    })?;
+    Ok(PreparedPagedRecovery { path, probe, _source, journal_path })
 }
 
 /// 仅在 UI 线程消费后台准备结果并在 `Workbench` 中以 `SourceSurfaceView` 挂载大文件恢复视图。
@@ -326,31 +314,23 @@ pub(crate) fn open_prepared_paged_recovery_window(
     cx: &mut App,
     prepared: PreparedPagedRecovery,
 ) -> anyhow::Result<(WindowHandle<Workbench>, PathBuf)> {
-    let PreparedPagedRecovery {
-        path,
-        probe,
-        source,
-        journal_path,
-    } = prepared;
+    let PreparedPagedRecovery { path, probe, _source, journal_path } = prepared;
     let restored_path = path.clone();
-    let _ = source;
     let recovered = gmark_paged_document::replay_paged_recovery(&journal_path)
         .map_err(|error| anyhow::anyhow!("failed to replay paged recovery journal: {error}"))?;
     let paged_doc = PagedDocument::new(recovered.document);
     let profile = probe.profile();
-    let policy = LoadingPolicy {
-        force_safe_source: true,
-        ..default_loading_policy()
-    };
+    let policy = LoadingPolicy { force_safe_source: true, ..default_loading_policy() };
     let plan = gmark_document_core::OpenPolicyResolver.resolve(policy, &profile);
     let runtime_identity = FileIdentity::from(&probe.identity);
-    let session = DocumentSession::new(
+    let mut session = DocumentSession::new(
         profile,
         DocumentStore::Paged(Box::new(paged_doc)),
         plan,
         runtime_identity,
     )
     .map_err(|error| anyhow::anyhow!("failed to build paged recovery session: {error}"))?;
+    session.dirty = true;
     let doc_handle = DocumentHandle::new(DocumentController::new(DocumentId::new(), session));
     let lease = doc_handle.lease();
     let shared_doc = SharedSourceDocument::from_handle(
@@ -361,6 +341,20 @@ pub(crate) fn open_prepared_paged_recovery_window(
     )?;
 
     let composition = DesktopComposition::ensure(cx);
+    shared_doc
+        .recovery_state()
+        .attach_resumed_journal(
+            composition.recovery_dir(),
+            Some(path.clone()),
+            gmark_plugin_source::SourceRecoveryJournal::Paged(recovered.journal),
+        )
+        .map_err(|error| anyhow::anyhow!("failed to attach paged recovery journal: {error}"))?;
+    if let Some(doc_id) = shared_doc.document_id() {
+        gmark_plugin_source::recovery::register_recovered_session_guard(
+            doc_id,
+            shared_doc.recovery_state().recovered_flag(),
+        );
+    }
     let wire_composition = composition.clone();
     let title = window_title(Some(&path));
     let options = window_options_for(cx, title, None);
@@ -377,24 +371,13 @@ pub(crate) fn open_prepared_paged_recovery_window(
             };
             let surface = cx.new(|cx| {
                 SourceSurfaceView::new_from_shared(
-                    shared_doc,
-                    probe,
-                    FormatId::PLAIN_TEXT,
-                    Some(path),
-                    config,
-                    cx,
+                    shared_doc, probe, FormatId::PLAIN_TEXT, Some(path), config, cx,
                 )
             });
-            let item =
-                SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface, source_options)
-                    .into_any();
+            let item = SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface, source_options).into_any();
             if let Err(error) = wb.open_item_in_focused_pane(item, cx) {
                 eprintln!("failed to mount paged recovery tab: {error:#}");
-                let title = cx
-                    .global::<I18nManager>()
-                    .strings()
-                    .open_failed_title
-                    .clone();
+                let title = cx.global::<I18nManager>().strings().open_failed_title.clone();
                 wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
             }
             window.set_window_edited(true);

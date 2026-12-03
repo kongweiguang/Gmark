@@ -10,6 +10,7 @@ use gmark_document_core::{SourceSelection, TextEncoding, TypingGroupId};
 use crate::{PieceDocument, PreparedUtf8Source};
 
 mod frame;
+mod housekeeping;
 mod journal;
 mod records;
 mod replay;

@@ -332,6 +332,12 @@ impl MarkdownView {
         Ok(forked)
     }
 
+    /// 返回当前视图是否由崩溃恢复打开且尚未显式保存。
+    #[must_use]
+    pub fn is_recovered_from_crash(&self) -> bool {
+        self.document.recovery_state().is_recovered_from_crash()
+    }
+
     /// 供兄弟视图编辑后手动或由后台轮询触发同步，将共享文档最新修订投影到当前视图。
     pub fn sync_from_shared_document(&mut self, cx: &mut Context<Self>) -> bool {
         let current_rev = self.document.revision();
@@ -344,6 +350,7 @@ impl MarkdownView {
         self.sync_source_surface_from_shared(cx);
         self.rebuild_projection_from_document(cx);
         self.recompute_find_highlights(cx);
+        self.schedule_recovery_persist(cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::ContentChanged {
             revision: current_rev,
@@ -469,5 +476,23 @@ impl MarkdownView {
 
     pub(super) fn bump_accessibility_revision(&mut self) {
         self.accessibility_revision = self.accessibility_revision.wrapping_add(1);
+    }
+}
+
+impl Drop for MarkdownView {
+    fn drop(&mut self) {
+        self.recovery_debounce_task = None;
+        if !self.document.is_dirty()
+            && self.document.lease_count() <= 1
+            && !self.document.recovery_state().is_discarded()
+            && self.document.recovery_state().has_active_journal()
+            && let Err(error) = self.document.recovery_state().checkpoint_and_clear(
+                self.document.revision(),
+                self.file_path.as_deref(),
+                self.document.text(),
+            )
+        {
+            eprintln!("markdown view drop recovery cleanup failed: {error}");
+        }
     }
 }
