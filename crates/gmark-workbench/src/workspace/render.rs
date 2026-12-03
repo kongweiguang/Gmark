@@ -25,6 +25,7 @@ use super::render_dialogs::{
     render_status_message,
 };
 use super::render_search::render_search_body;
+use super::render_search_banners::render_replace_confirm_dialog_layer;
 use super::tree::{VisibleTreeRow, WorkspaceScanState, WorkspaceTreeKind};
 use super::view::{WorkspaceOperationKind, WorkspaceSidebarTab, WorkspaceSidebarView};
 
@@ -58,8 +59,14 @@ impl Render for WorkspaceSidebarView {
                 render_search_body(self, &theme, content_material.background, cx)
             }
         };
+        if self.search_panel.pending_replace_needs_focus {
+            self.search_panel.pending_replace_needs_focus = false;
+            window.focus(&self.focus_handle, cx);
+        }
+
         let context_menu = render_context_menu_layer(self, &theme, window, cx);
         let dialog_layer = render_operation_dialog_layer(self, &theme, window, cx);
+        let replace_dialog_layer = render_replace_confirm_dialog_layer(self, &theme, window, cx);
         let resize_backdrop = self.resize_drag.map(|_| {
             let viewport = window.viewport_size();
             deferred(
@@ -146,6 +153,7 @@ impl Render for WorkspaceSidebarView {
             .when_some(resize_backdrop, |this, layer| this.child(layer))
             .when_some(context_menu, |this, layer| this.child(layer))
             .when_some(dialog_layer, |this, layer| this.child(layer))
+            .when_some(replace_dialog_layer, |this, layer| this.child(layer))
     }
 }
 
@@ -166,7 +174,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 处理侧栏键盘导航与操作弹窗快捷键：弹窗激活时拦截 `Escape` 取消，删除确认弹窗额外响应 `Enter`。
+    /// 处理侧栏键盘导航与操作弹窗快捷键：弹窗激活时拦截 `Escape` 取消，确认弹窗额外响应 `Enter`。
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -181,6 +189,25 @@ impl WorkspaceSidebarView {
                 }
                 "enter" if kind == WorkspaceOperationKind::Delete => {
                     self.confirm_delete_operation(window, cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let Some(can_confirm) = self
+            .search_panel
+            .pending_replace
+            .as_ref()
+            .map(|plan| !plan.targets.is_empty() && plan.total_matches > 0)
+        {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.cancel_pending_replace(cx);
+                    cx.stop_propagation();
+                }
+                "enter" if can_confirm => {
+                    self.confirm_pending_replace(window, cx);
                     cx.stop_propagation();
                 }
                 _ => {}

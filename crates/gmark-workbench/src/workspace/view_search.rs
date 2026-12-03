@@ -44,6 +44,7 @@ pub(super) struct WorkspaceSearchPanelState {
     pub(super) cancel: Option<Arc<AtomicBool>>,
     pub(super) search_task: Option<Task<()>>,
     pub(super) pending_replace: Option<WorkspaceReplacePlan>,
+    pub(super) pending_replace_needs_focus: bool,
     pub(super) replace_running: bool,
     pub(super) replace_generation: u64,
     pub(super) replace_task: Option<Task<()>>,
@@ -58,15 +59,15 @@ impl WorkspaceSearchPanelState {
         let search_placeholder: gpui::SharedString = strings.workspace_search_prompt.clone().into();
         let replace_placeholder: gpui::SharedString = if zh { "替换" } else { "Replace" }.into();
         let include_placeholder: gpui::SharedString = if zh {
-            "包含文件，如 *.md, docs/**"
+            "包含：*.md, docs/**"
         } else {
-            "Include, e.g. *.md, docs/**"
+            "Include: *.md, docs/**"
         }
         .into();
         let exclude_placeholder: gpui::SharedString = if zh {
-            "排除文件，如 dist/**, *.min.js"
+            "排除：dist/**"
         } else {
-            "Exclude, e.g. dist/**, *.min.js"
+            "Exclude: dist/**"
         }
         .into();
 
@@ -132,7 +133,9 @@ impl WorkspaceSearchPanelState {
                         }
                     }
                     TextInputEvent::Submitted(_) => {
-                        this.request_replace_all(cx);
+                        if this.search_panel.pending_replace.is_none() {
+                            this.request_replace_all(cx);
+                        }
                     }
                     TextInputEvent::Cancelled => {
                         this.cancel_pending_replace(cx);
@@ -179,6 +182,7 @@ impl WorkspaceSearchPanelState {
             cancel: None,
             search_task: None,
             pending_replace: None,
+            pending_replace_needs_focus: false,
             replace_running: false,
             replace_generation: 0,
             replace_task: None,
@@ -204,6 +208,7 @@ impl WorkspaceSearchPanelState {
         self.collapsed_groups.clear();
         self.error = None;
         self.pending_replace = None;
+        self.pending_replace_needs_focus = false;
         self.last_replace_report = None;
     }
 }
@@ -334,15 +339,15 @@ impl WorkspaceSidebarView {
         let search_ph: gpui::SharedString = strings.workspace_search_prompt.clone().into();
         let replace_ph: gpui::SharedString = if zh { "替换" } else { "Replace" }.into();
         let include_ph: gpui::SharedString = if zh {
-            "包含文件，如 *.md, docs/**"
+            "包含：*.md, docs/**"
         } else {
-            "Include, e.g. *.md, docs/**"
+            "Include: *.md, docs/**"
         }
         .into();
         let exclude_ph: gpui::SharedString = if zh {
-            "排除文件，如 dist/**, *.min.js"
+            "排除：dist/**"
         } else {
-            "Exclude, e.g. dist/**, *.min.js"
+            "Exclude: dist/**"
         }
         .into();
 

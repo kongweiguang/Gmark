@@ -14,7 +14,7 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::i18n::{current_i18n, is_chinese_strings};
 
-use super::render_search_banners::{render_replace_confirm_bar, render_replace_report_banner};
+use super::render_search_banners::render_replace_report_banner;
 use super::render_search_results::render_search_results_body;
 use super::search::WorkspaceSearchOptions;
 use super::view::WorkspaceSidebarView;
@@ -25,7 +25,7 @@ const CASE_ICON: &str = "icon/ui/case-sensitive.svg";
 const WORD_ICON: &str = "icon/ui/whole-word.svg";
 const REGEX_ICON: &str = "icon/ui/regex.svg";
 const SLIDERS_ICON: &str = "icon/ui/sliders.svg";
-const CHECK_ICON: &str = "icon/ui/check.svg";
+const REPLACE_ALL_ICON: &str = "icon/ui/list-checks.svg";
 
 /// 渲染工作区侧栏全文搜索与跨文件替换面板。
 pub(super) fn render_search_body(
@@ -109,11 +109,10 @@ pub(super) fn render_search_body(
         && !panel.search_input.read(cx).text().is_empty();
 
     let replace_row = panel.replace_expanded.then(|| {
-        let replace_all_label = if zh { "全部替换" } else { "Replace" };
         let replace_all_tip: SharedString = if zh {
-            "替换全部命中文件（先预览确认）"
+            "全部替换（Enter）"
         } else {
-            "Replace in all matched files (confirm first)"
+            "Replace All (Enter)"
         }
         .into();
         div()
@@ -138,30 +137,14 @@ pub(super) fn render_search_body(
                 div()
                     .id("wb-search-replace-all")
                     .debug_selector(|| "wb-search-replace-all".to_owned())
+                    .w(px(26.0))
                     .h(px(26.0))
-                    .px(px(8.0))
                     .flex_shrink_0()
                     .rounded(px(5.0))
-                    .border(px(1.0))
-                    .border_color(if can_replace {
-                        wb.border_subtle
-                    } else {
-                        transparent
-                    })
-                    .bg(if can_replace {
-                        wb.control_surface
-                    } else {
-                        transparent
-                    })
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .text_size(px(small_text_size))
-                    .text_color(if can_replace {
-                        wb.text_primary
-                    } else {
-                        wb.text_tertiary
-                    })
+                    .justify_center()
+                    .bg(transparent)
                     .tooltip(move |_window, cx| ui_tooltip(replace_all_tip.clone(), cx))
                     .when(can_replace, |btn| {
                         btn.cursor_pointer()
@@ -170,17 +153,13 @@ pub(super) fn render_search_body(
                                 this.request_replace_all(cx);
                             }))
                     })
-                    .child(
-                        svg()
-                            .path(CHECK_ICON)
-                            .size(px(12.0))
-                            .text_color(if can_replace {
-                                wb.text_primary
-                            } else {
-                                wb.text_tertiary
-                            }),
-                    )
-                    .child(replace_all_label),
+                    .child(svg().path(REPLACE_ALL_ICON).size(px(14.0)).text_color(
+                        if can_replace {
+                            wb.text_primary
+                        } else {
+                            wb.text_tertiary
+                        },
+                    )),
             )
     });
 
@@ -280,11 +259,6 @@ pub(super) fn render_search_body(
         .filters_expanded
         .then(|| render_filters_section(view, theme, small_text_size, zh, cx));
 
-    let confirm_bar = panel
-        .pending_replace
-        .as_ref()
-        .map(|plan| render_replace_confirm_bar(plan, theme, small_text_size, zh, cx));
-
     let report_banner = panel
         .last_replace_report
         .as_ref()
@@ -325,7 +299,6 @@ pub(super) fn render_search_body(
         .when_some(replace_row, |this, row| this.child(row))
         .child(options_row)
         .when_some(filters_row, |this, row| this.child(row))
-        .when_some(confirm_bar, |this, bar| this.child(bar))
         .when_some(report_banner, |this, banner| this.child(banner))
         .when_some(summary_bar, |this, bar| this.child(bar))
         .child(
@@ -383,13 +356,21 @@ fn render_filters_section(
     cx: &Context<WorkspaceSidebarView>,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
+    let transparent = wb.control_surface.opacity(0.0);
     let panel = &view.search_panel;
     let gitignore_on = panel.options.respect_gitignore;
-    let gitignore_label = if zh {
-        "遵循 .gitignore"
+    let gitignore_tip: SharedString = if gitignore_on {
+        if zh {
+            "已遵循 .gitignore（点击关闭）"
+        } else {
+            "Respecting .gitignore (click to disable)"
+        }
+    } else if zh {
+        "未遵循 .gitignore（点击开启）"
     } else {
-        "Use .gitignore"
-    };
+        "Ignoring .gitignore (click to enable)"
+    }
+    .into();
 
     div()
         .id("wb-search-filters-row")
@@ -410,54 +391,53 @@ fn render_filters_section(
         )
         .child(
             div()
-                .id("wb-search-exclude-input")
-                .debug_selector(|| "wb-search-exclude-input".to_owned())
                 .w_full()
                 .flex()
                 .items_center()
-                .child(text_input_host(&panel.exclude_input)),
-        )
-        .child(
-            div().w_full().flex().items_center().child(
-                div()
-                    .id("wb-search-gitignore-toggle")
-                    .debug_selector(|| "wb-search-gitignore-toggle".to_owned())
-                    .h(px(22.0))
-                    .px(px(8.0))
-                    .rounded(px(999.0))
-                    .border(px(1.0))
-                    .border_color(if gitignore_on {
-                        wb.accent
-                    } else {
-                        wb.border_subtle
-                    })
-                    .bg(if gitignore_on {
-                        wb.accent_soft
-                    } else {
-                        wb.control_surface
-                    })
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(wb.control_hover))
-                    .text_size(px(small_text_size))
-                    .text_color(if gitignore_on {
-                        wb.text_primary
-                    } else {
-                        wb.text_secondary
-                    })
-                    .when(gitignore_on, |pill| {
-                        pill.child(svg().path(CHECK_ICON).size(px(11.0)).text_color(wb.accent))
-                    })
-                    .child(gitignore_label)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_search_option(
-                            |o| o.respect_gitignore = !o.respect_gitignore,
-                            cx,
-                        );
-                    })),
-            ),
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .id("wb-search-exclude-input")
+                        .debug_selector(|| "wb-search-exclude-input".to_owned())
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .child(text_input_host(&panel.exclude_input)),
+                )
+                .child(
+                    div()
+                        .id("wb-search-gitignore-toggle")
+                        .debug_selector(|| "wb-search-gitignore-toggle".to_owned())
+                        .h(px(26.0))
+                        .px(px(6.0))
+                        .flex_shrink_0()
+                        .rounded(px(5.0))
+                        .bg(if gitignore_on {
+                            wb.selection
+                        } else {
+                            transparent
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(wb.control_hover))
+                        .tooltip(move |_window, cx| ui_tooltip(gitignore_tip.clone(), cx))
+                        .text_size(px((small_text_size - 0.5).clamp(10.5, 11.5)))
+                        .text_color(if gitignore_on {
+                            wb.text_primary
+                        } else {
+                            wb.text_tertiary
+                        })
+                        .child(".gitignore")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_search_option(
+                                |o| o.respect_gitignore = !o.respect_gitignore,
+                                cx,
+                            );
+                        })),
+                ),
         )
         .into_any_element()
 }

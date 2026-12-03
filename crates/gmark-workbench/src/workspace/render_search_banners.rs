@@ -1,154 +1,188 @@
 // @author kongweiguang
 
-//! 工作区侧栏跨文件替换的内联确认条与结果反馈横幅渲染器。
+//! 工作区侧栏跨文件替换的居中确认弹窗与极简内联结果提示渲染器。
+//!
+//! 视觉与交互约束（对齐 VS Code / Zed 与 GMark 原生删除确认弹窗）：
+//! - 替换前确认统一复用 `gmark-ui` 标准居中 `Dialog`（`deferred` 脱离 256px 侧栏裁剪层），
+//!   避免在窄侧栏内塞入厚重卡片挤压搜索结果；支持 `Enter` 确认、`Esc` 与点击遮罩取消；
+//! - 替换完成后常规成功仅以单行无框轻提示呈现，仅在存在跳过脏文件或错误时展开细左导引线。
 
-use gmark_ui::theme::Theme;
+use gmark_ui::{
+    controls::{
+        Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, modal_overlay, ui_tooltip,
+    },
+    theme::Theme,
+};
 use gpui::{prelude::FluentBuilder, *};
+
+use crate::i18n::current_i18n;
 
 use super::paths::relative_display;
 use super::replace::{WorkspaceReplaceFileError, WorkspaceReplacePlan, WorkspaceReplaceReport};
 use super::view::WorkspaceSidebarView;
 
+const CHECK_ICON: &str = "icon/ui/check.svg";
+const SEARCH_ICON: &str = "icon/ui/search.svg";
 const WARNING_ICON: &str = "icon/ui/triangle-alert.svg";
 const CLOSE_ICON: &str = "icon/ui/close.svg";
 
-/// 渲染跨文件替换前的内联确认条（精确展示匹配数、文件数与跳过的脏文件提示）。
-pub(super) fn render_replace_confirm_bar(
-    plan: &WorkspaceReplacePlan,
+const DIALOG_SNIPPET_MAX_CHARS: usize = 26;
+
+/// 渲染跨文件替换前的全窗口居中确认 `Dialog`（复用 GMark 标准弹窗体系，零侧栏布局抖动）。
+pub(super) fn render_replace_confirm_dialog_layer(
+    view: &WorkspaceSidebarView,
     theme: &Theme,
-    small_text_size: f32,
-    zh: bool,
+    window: &Window,
     cx: &Context<WorkspaceSidebarView>,
-) -> AnyElement {
+) -> Option<AnyElement> {
+    let plan = view.search_panel.pending_replace.as_ref()?;
+    let viewport = window.viewport_size();
+    let strings = current_i18n(cx);
+    let zh = crate::i18n::is_chinese_strings(&strings);
     let wb = &theme.colors.workbench;
+    let t = &theme.typography;
+    let body_size = t.dialog_body_size.clamp(12.5, 14.0);
+    let note_size = (body_size - 1.0).clamp(11.5, 13.0);
+
     let file_count = plan.targets.len();
     let match_count = plan.total_matches;
     let dirty_count = plan.skipped_dirty.len();
     let can_confirm = file_count > 0 && match_count > 0;
 
-    let headline = if !can_confirm && dirty_count > 0 {
+    let title: SharedString = if !can_confirm && dirty_count > 0 {
         if zh {
-            "所有匹配文件均有未保存更改，无法直接替换".to_owned()
+            "无法直接替换"
         } else {
-            "All matched files have unsaved edits".to_owned()
+            "Cannot Replace Directly"
         }
     } else if zh {
-        format!("将替换 {file_count} 个文件中的 {match_count} 处匹配？")
+        "确认替换"
     } else {
-        let m_word = if match_count == 1 { "match" } else { "matches" };
-        let f_word = if file_count == 1 { "file" } else { "files" };
-        format!("Replace {match_count} {m_word} in {file_count} {f_word}?")
-    };
+        "Replace in Files"
+    }
+    .into();
 
-    let dirty_note = (dirty_count > 0).then(|| {
+    let message = build_confirm_message(plan, zh);
+
+    let dirty_note = (can_confirm && dirty_count > 0).then(|| {
         if zh {
-            format!("将跳过 {dirty_count} 个未保存的打开文件")
+            format!("将自动跳过 {dirty_count} 个未保存的打开文件，不会覆盖未保存修改。")
         } else {
             let f_word = if dirty_count == 1 { "file" } else { "files" };
-            format!("Skipping {dirty_count} unsaved open {f_word}")
+            format!("Skipping {dirty_count} unsaved open {f_word}; unsaved edits stay intact.")
         }
     });
 
-    let confirm_label = if zh { "确认替换" } else { "Replace" };
-    let cancel_label = if zh { "取消" } else { "Cancel" };
+    let cancel_label: SharedString = strings.preferences_cancel.clone().into();
+    let confirm_label: SharedString = if zh { "确认替换" } else { "Replace" }.into();
+    let weak_cancel = cx.entity().downgrade();
+    let weak_confirm = cx.entity().downgrade();
 
-    div()
-        .id("wb-search-replace-confirm-bar")
-        .debug_selector(|| "wb-search-replace-confirm-bar".to_owned())
+    let body = div()
         .w_full()
-        .p(px(8.0))
-        .rounded(px(6.0))
-        .border(px(1.0))
-        .border_color(wb.border_subtle)
-        .bg(wb.control_surface)
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(
             div()
-                .text_size(px(small_text_size))
-                .text_color(wb.text_primary)
-                .child(headline),
+                .text_size(px(body_size))
+                .text_color(wb.text_secondary)
+                .child(message),
         )
         .when_some(dirty_note, |box_el, note| {
             box_el.child(
                 div()
+                    .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .text_size(px(small_text_size))
+                    .gap(px(6.0))
+                    .text_size(px(note_size))
                     .text_color(wb.warning)
                     .child(
                         svg()
                             .path(WARNING_ICON)
-                            .size(px(12.0))
+                            .size(px(13.0))
                             .flex_shrink_0()
                             .text_color(wb.warning),
                     )
-                    .child(div().flex_1().min_w(px(0.0)).truncate().child(note)),
+                    .child(div().flex_1().min_w(px(0.0)).child(note)),
             )
-        })
+        });
+
+    let footer = DialogFooter::new()
+        .child(
+            Button::new("wb-search-replace-cancel")
+                .debug_selector("wb-search-replace-cancel")
+                .label(cancel_label)
+                .variant(ButtonVariant::Secondary)
+                .on_click(move |_, _window, cx| {
+                    let _ = weak_cancel.update(cx, |this, cx| {
+                        this.cancel_pending_replace(cx);
+                    });
+                }),
+        )
+        .child(
+            Button::new("wb-search-replace-confirm")
+                .debug_selector("wb-search-replace-confirm")
+                .label(confirm_label)
+                .variant(ButtonVariant::Primary)
+                .disabled(!can_confirm)
+                .on_click(move |_, window, cx| {
+                    let _ = weak_confirm.update(cx, |this, cx| {
+                        this.confirm_pending_replace(window, cx);
+                    });
+                }),
+        );
+
+    let header_icon = if dirty_count > 0 {
+        WARNING_ICON
+    } else {
+        SEARCH_ICON
+    };
+
+    let overlay = anchored()
+        .position(point(px(0.0), px(0.0)))
+        .snap_to_window()
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(6.0))
+                .id("wb-search-replace-dialog-viewport")
+                .debug_selector(|| "wb-search-replace-dialog-viewport".to_owned())
+                .relative()
+                .w(viewport.width)
+                .h(viewport.height)
                 .child(
-                    div()
-                        .id("wb-search-replace-cancel")
-                        .debug_selector(|| "wb-search-replace-cancel".to_owned())
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .rounded(px(4.0))
-                        .border(px(1.0))
-                        .border_color(wb.border_subtle)
-                        .bg(wb.solid_surface)
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(wb.control_hover))
-                        .text_size(px(small_text_size))
-                        .text_color(wb.text_secondary)
-                        .child(cancel_label)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.cancel_pending_replace(cx);
-                        })),
-                )
-                .child(
-                    div()
-                        .id("wb-search-replace-confirm")
-                        .debug_selector(|| "wb-search-replace-confirm".to_owned())
-                        .h(px(24.0))
-                        .px(px(10.0))
-                        .rounded(px(4.0))
-                        .bg(if can_confirm {
-                            wb.accent
-                        } else {
-                            wb.control_hover
-                        })
-                        .flex()
-                        .items_center()
-                        .text_size(px(small_text_size))
-                        .text_color(if can_confirm {
-                            wb.text_inverse
-                        } else {
-                            wb.text_tertiary
-                        })
-                        .when(can_confirm, |btn| {
-                            btn.cursor_pointer()
-                                .hover(|s| s.bg(wb.accent_hover))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_pending_replace(window, cx);
-                                }))
-                        })
-                        .child(confirm_label),
+                    modal_overlay("wb-search-replace-dialog-overlay", theme)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.cancel_pending_replace(cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(
+                                    Dialog::new("wb-search-replace-confirm-dialog")
+                                        .without_backdrop()
+                                        .width(400.0)
+                                        .child(
+                                            DialogHeader::new(title)
+                                                .icon(header_icon)
+                                                .warning(dirty_count > 0),
+                                        )
+                                        .child(body)
+                                        .child(footer),
+                                ),
+                        ),
                 ),
-        )
-        .into_any_element()
+        );
+
+    Some(deferred(overlay).with_priority(60).into_any_element())
 }
 
-/// 渲染替换结果横幅：支持关闭按钮、并发冲突提示及可点击跳转的跳过脏文件列表。
+/// 渲染替换完成后的极简反馈条：无多余外框，仅在存在跳过脏文件或冲突/错误时展示细左导引线。
 pub(super) fn render_replace_report_banner(
     view: &WorkspaceSidebarView,
     report: &WorkspaceReplaceReport,
@@ -174,24 +208,25 @@ pub(super) fn render_replace_report_banner(
 
     let summary = if count > 0 {
         if zh {
-            format!("已替换 {file_count} 个文件中的 {count} 处匹配")
+            format!("已替换 {file_count} 个文件 · {count} 处")
         } else {
             let m_word = if count == 1 { "match" } else { "matches" };
             let f_word = if file_count == 1 { "file" } else { "files" };
             format!("Replaced {count} {m_word} in {file_count} {f_word}")
         }
     } else if zh {
-        "未写入任何文件".to_owned()
+        "未修改任何文件".to_owned()
     } else {
         "No files modified".to_owned()
     };
 
+    let has_warnings = conflict_count > 0 || io_error_count > 0 || !report.skipped_dirty.is_empty();
+
     let conflict_msg = (conflict_count > 0).then(|| {
         if zh {
-            format!("{conflict_count} 个文件在磁盘上已变动，已跳过")
+            format!("{conflict_count} 个文件磁盘已变更，已跳过")
         } else {
-            let f_word = if conflict_count == 1 { "file" } else { "files" };
-            format!("Skipped {conflict_count} {f_word} changed on disk")
+            format!("Skipped {conflict_count} changed on disk")
         }
     });
 
@@ -199,7 +234,7 @@ pub(super) fn render_replace_report_banner(
         if zh {
             format!("{io_error_count} 个文件写入失败")
         } else {
-            format!("Failed to update {io_error_count} file(s)")
+            format!("Failed to write {io_error_count} file(s)")
         }
     });
 
@@ -207,68 +242,95 @@ pub(super) fn render_replace_report_banner(
     let dirty_header = (!report.skipped_dirty.is_empty()).then(|| {
         let n = report.skipped_dirty.len();
         if zh {
-            format!("已跳过 {n} 个未保存文件（点击打开）：")
+            format!("跳过 {n} 个未保存文件（点击打开）")
         } else {
-            let f_word = if n == 1 { "file" } else { "files" };
-            format!("Skipped {n} unsaved {f_word} (click to open):")
+            format!("Skipped {n} unsaved (click to open)")
         }
     });
+    let dismiss_tip: SharedString = if zh { "关闭提示" } else { "Dismiss" }.into();
 
-    div()
-        .id("wb-search-replace-report")
-        .debug_selector(|| "wb-search-replace-report".to_owned())
+    let status_icon = if count > 0 && !has_warnings {
+        CHECK_ICON
+    } else {
+        WARNING_ICON
+    };
+    let status_color = if io_error_count > 0 {
+        wb.danger
+    } else if has_warnings {
+        wb.warning
+    } else if count > 0 {
+        wb.success
+    } else {
+        wb.text_secondary
+    };
+
+    let header_row = div()
         .w_full()
-        .p(px(8.0))
-        .rounded(px(6.0))
-        .border(px(1.0))
-        .border_color(wb.border_subtle)
-        .bg(wb.control_surface)
         .flex()
-        .flex_col()
+        .items_center()
+        .justify_between()
         .gap(px(4.0))
         .child(
             div()
-                .w_full()
+                .flex_1()
+                .min_w(px(0.0))
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(px(6.0))
+                .gap(px(5.0))
+                .child(
+                    svg()
+                        .path(status_icon)
+                        .size(px(12.0))
+                        .flex_shrink_0()
+                        .text_color(status_color),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
                         .text_size(px(small_text_size))
-                        .text_color(if count > 0 {
-                            wb.success
-                        } else {
-                            wb.text_secondary
-                        })
+                        .text_color(status_color)
                         .child(summary),
-                )
-                .child(
-                    div()
-                        .id("wb-search-replace-report-dismiss")
-                        .debug_selector(|| "wb-search-replace-report-dismiss".to_owned())
-                        .w(px(18.0))
-                        .h(px(18.0))
-                        .rounded(px(4.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(wb.control_hover))
-                        .child(
-                            svg()
-                                .path(CLOSE_ICON)
-                                .size(px(11.0))
-                                .text_color(wb.text_tertiary),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.dismiss_replace_report(cx);
-                        })),
                 ),
         )
+        .child(
+            div()
+                .id("wb-search-replace-report-dismiss")
+                .debug_selector(|| "wb-search-replace-report-dismiss".to_owned())
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(wb.control_hover))
+                .tooltip(move |_window, cx| ui_tooltip(dismiss_tip.clone(), cx))
+                .child(
+                    svg()
+                        .path(CLOSE_ICON)
+                        .size(px(11.0))
+                        .text_color(wb.text_tertiary),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.dismiss_replace_report(cx);
+                })),
+        );
+
+    div()
+        .id("wb-search-replace-report")
+        .debug_selector(|| "wb-search-replace-report".to_owned())
+        .w_full()
+        .px(px(4.0))
+        .py(px(2.0))
+        .when(has_warnings, |el| {
+            el.pl(px(8.0)).border_l_2().border_color(wb.warning)
+        })
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(header_row)
         .when_some(conflict_msg, |el, msg| {
             el.child(
                 div()
@@ -289,7 +351,7 @@ pub(super) fn render_replace_report_banner(
             el = el.child(
                 div()
                     .text_size(px(small_text_size))
-                    .text_color(wb.warning)
+                    .text_color(wb.text_secondary)
                     .child(header),
             );
             for (idx, dirty_path) in report.skipped_dirty.iter().enumerate() {
@@ -318,4 +380,64 @@ pub(super) fn render_replace_report_banner(
             el
         })
         .into_any_element()
+}
+
+fn truncate_preview(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn build_confirm_message(plan: &WorkspaceReplacePlan, zh: bool) -> String {
+    let file_count = plan.targets.len();
+    let match_count = plan.total_matches;
+    let dirty_count = plan.skipped_dirty.len();
+    let can_confirm = file_count > 0 && match_count > 0;
+    let query_preview = truncate_preview(&plan.query, DIALOG_SNIPPET_MAX_CHARS);
+    let replace_preview = truncate_preview(&plan.replacement, DIALOG_SNIPPET_MAX_CHARS);
+
+    if !can_confirm && dirty_count > 0 {
+        return if zh {
+            format!("匹配的 {dirty_count} 个打开文件均有未保存更改，请先保存后再替换。")
+        } else {
+            let f_word = if dirty_count == 1 {
+                "file has"
+            } else {
+                "files have"
+            };
+            format!("All {dirty_count} matched open {f_word} unsaved edits. Save before replacing.")
+        };
+    }
+    if plan.replacement.is_empty() {
+        return if zh {
+            format!("将删除 {file_count} 个文件中的 {match_count} 处 “{query_preview}”？")
+        } else {
+            let m_word = if match_count == 1 {
+                "occurrence"
+            } else {
+                "occurrences"
+            };
+            let f_word = if file_count == 1 { "file" } else { "files" };
+            format!("Delete {match_count} {m_word} of “{query_preview}” in {file_count} {f_word}?")
+        };
+    }
+    if zh {
+        format!(
+            "将 {file_count} 个文件中的 {match_count} 处 “{query_preview}” 替换为 “{replace_preview}”？"
+        )
+    } else {
+        let m_word = if match_count == 1 {
+            "occurrence"
+        } else {
+            "occurrences"
+        };
+        let f_word = if file_count == 1 { "file" } else { "files" };
+        format!(
+            "Replace {match_count} {m_word} of “{query_preview}” with “{replace_preview}” across {file_count} {f_word}?"
+        )
+    }
 }

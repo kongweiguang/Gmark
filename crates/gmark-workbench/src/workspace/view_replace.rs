@@ -50,6 +50,7 @@ impl WorkspaceSidebarView {
 
     /// 取消当前待确认替换计划。
     pub fn cancel_pending_replace(&mut self, cx: &mut Context<Self>) {
+        self.search_panel.pending_replace_needs_focus = false;
         if self.search_panel.pending_replace.take().is_some() {
             cx.notify();
         }
@@ -157,6 +158,7 @@ impl WorkspaceSidebarView {
                 match planned {
                     Ok(plan) => {
                         view.search_panel.pending_replace = Some(plan);
+                        view.search_panel.pending_replace_needs_focus = true;
                         view.search_panel.error = None;
                     }
                     Err(error) => {

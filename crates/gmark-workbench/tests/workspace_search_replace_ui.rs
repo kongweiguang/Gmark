@@ -347,7 +347,7 @@ fn workspace_replace_reloads_open_clean_tabs_skips_dirty_tabs_and_renders_contro
 
     assert!(
         visual_cx
-            .debug_bounds("wb-search-replace-confirm-bar")
+            .debug_bounds("wb-search-replace-confirm-dialog")
             .is_some()
     );
     assert_eq!(
