@@ -8,6 +8,8 @@
 //! - 收起抽屉只修改工作台瞬态标志，绝不篡改用户持久化的侧栏停靠偏好；
 //! - 视口拉宽回 `>= 900px` 时自动恢复停靠态（`SidebarPresentation::Docked`）。
 
+use crate::chrome::WorkbenchChromeSlot;
+
 /// 工作台进入紧凑抽屉降级模式的视口宽度断点（px）。
 pub const WORKBENCH_COMPACT_BREAKPOINT_PX: f32 = 900.0;
 

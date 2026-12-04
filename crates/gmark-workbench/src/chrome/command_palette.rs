@@ -202,16 +202,29 @@ impl CommandPaletteView {
         true
     }
 
-    /// 当焦点窗格或当前项能力发生变化时刷新命令可用性，不残留旧窗格能力（BUG-06）。
+    /// 仅在能力变化时同步命令；保留仍可用的选中项，避免通知形成无限刷新。
     pub fn refresh_from_focused_pane(&mut self, cx: &mut Context<Self>) {
         let Some((capabilities, restore_focus)) = self.read_focused_pane_context(cx) else {
             return;
         };
+        let previous = self
+            .filtered
+            .get(self.selected)
+            .and_then(|index| self.resolved.get(*index))
+            .map(|entry| entry.descriptor.id.clone());
         self.sync_localized_copy(cx);
         let query = self.input.read(cx).text().to_owned();
         self.resolved = resolve_palette_commands(&self.catalog, capabilities);
         self.filtered = filter_resolved_commands(&self.resolved, &query);
-        self.selected = first_enabled_index(&self.resolved, &self.filtered);
+        self.selected = previous
+            .and_then(|id| {
+                self.filtered.iter().position(|index| {
+                    self.resolved
+                        .get(*index)
+                        .is_some_and(|entry| entry.enabled && entry.descriptor.id == id)
+                })
+            })
+            .unwrap_or_else(|| first_enabled_index(&self.resolved, &self.filtered));
         if self.open {
             self.restore_focus = restore_focus;
             self.sync_overlay_snapshot(cx);
@@ -304,6 +317,7 @@ impl CommandPaletteView {
         })
     }
 
+    /// 监听工作台变化时仅在能力结果改变后回写浮层，避免重入和通知回环。
     fn sync_open_state_from_workbench(&mut self, wb: Entity<Workbench>, cx: &mut Context<Self>) {
         if !self.open {
             return;
@@ -318,6 +332,12 @@ impl CommandPaletteView {
             self.open = false;
             self.restore_focus = None;
             cx.notify();
+        } else if let Some((capabilities, restore_focus)) = self.read_focused_pane_context(cx) {
+            if resolve_palette_commands(&self.catalog, capabilities) != self.resolved {
+                self.refresh_from_focused_pane(cx);
+            } else {
+                self.restore_focus = restore_focus;
+            }
         }
     }
 

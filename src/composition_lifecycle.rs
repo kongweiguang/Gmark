@@ -18,7 +18,7 @@ use gmark_config::{
 };
 use gmark_plugin_markdown::WorkspaceMarkdownProvider;
 use gmark_workbench::chrome::UpdatePanelView;
-use gmark_workbench::workspace::{WorkspacePathOpen, WorkspaceSidebarView};
+use gmark_workbench::workspace::{WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarView};
 use gmark_workbench::{
     DetachGuard, ExternalDropHandler, NoticeLevel, PreparedSave, SaveMode, Workbench,
     WorkbenchEvent,
@@ -67,7 +67,7 @@ pub(super) fn sync_workspace_markdown_snapshot(
     }
 }
 
-/// 构造外部文件拖放打开回调，动态读取最新 `LoadingPolicy` 并统一走 `OpenRouter`。
+/// 打开前复核原窗格和替换标签，避免排队期间焦点变化导致误关其他文档。
 pub(super) fn build_external_drop_handler(
     workbench: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
@@ -76,22 +76,45 @@ pub(super) fn build_external_drop_handler(
         move |paths: Vec<PathBuf>,
               replace_current: bool,
               pane_id,
+              target_tab,
               window: &mut Window,
               cx: &mut App| {
             let wb = workbench.clone();
             let router = Arc::clone(&open_router);
             window.defer(cx, move |window, cx| {
                 let loading_policy = super::DesktopComposition::live_loading_policy(cx);
+                let chinese = cx
+                    .try_global::<I18nManager>()
+                    .is_some_and(|i18n| i18n.current_language_id().starts_with("zh"));
                 let mut opened_paths = Vec::new();
                 let mut dropped_dirs = Vec::new();
                 let _ = wb.update(cx, |this, cx| {
-                    let previous_active = if replace_current {
-                        this.pane_tree()
-                            .pane(pane_id)
-                            .and_then(|leaf| leaf.active_tab_id())
-                    } else {
-                        None
+                    let Some(pane) = this.pane_tree().pane(pane_id) else {
+                        this.show_notice(
+                            NoticeLevel::Warning,
+                            if chinese {
+                                "拖放目标已不存在。"
+                            } else {
+                                "The drop target is no longer available."
+                            },
+                            cx,
+                        );
+                        return;
                     };
+                    if replace_current
+                        && (target_tab.is_none() || pane.active_tab_id() != target_tab)
+                    {
+                        this.show_notice(
+                            NoticeLevel::Warning,
+                            if chinese {
+                                "拖放目标已发生变化。"
+                            } else {
+                                "The drop target has changed."
+                            },
+                            cx,
+                        );
+                        return;
+                    }
                     let mut opened_any = false;
                     for path in paths {
                         if path.is_dir() {
@@ -109,10 +132,21 @@ pub(super) fn build_external_drop_handler(
                             window,
                             cx,
                         ) {
-                            Ok(_) => {
+                            Ok(WorkspaceOpenResult::OpenedNew { .. }) => {
                                 opened_any = true;
                                 opened_paths.push(path);
                             }
+                            Ok(WorkspaceOpenResult::ReusedExisting {
+                                pane_id: existing_pane,
+                                tab_id,
+                                ..
+                            }) => {
+                                if Some(tab_id) != target_tab || existing_pane != pane_id {
+                                    opened_any = true;
+                                }
+                                opened_paths.push(path);
+                            }
+                            Ok(_) => {}
                             Err(error) => {
                                 eprintln!(
                                     "failed to open dropped file '{}': {error:#}",
@@ -131,7 +165,10 @@ pub(super) fn build_external_drop_handler(
                             }
                         }
                     }
-                    if opened_any && let Some(prev_tab) = previous_active {
+                    if opened_any
+                        && replace_current
+                        && let Some(prev_tab) = target_tab
+                    {
                         let _ = this.request_close_tab(pane_id, prev_tab, window, cx);
                     }
                 });

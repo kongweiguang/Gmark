@@ -18,8 +18,9 @@ const WHEEL_ZOOM_STEP: f32 = 1.12;
 
 impl PdfViewerView {
     /// Opens the inline page-jump input in the floating toolbar and selects the current 1-based page number.
+    /// 页表可能来自上一次加载，只有当前文档就绪后才能聚焦实际挂载的输入框。
     pub fn open_page_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.layout.page_count() == 0 {
+        if !self.can_find() {
             return;
         }
         self.page_jump_open = true;

@@ -289,6 +289,7 @@ fn pdf_plugin_descriptor_registers_cleanly_in_factory_registry() {
         .expect("validate PDF factory coverage");
 }
 
+/// 确保 PDF 把不负责的文档信息命令交回宿主，让宿主显示通用信息弹窗。
 #[gpui::test]
 fn factory_and_handle_contracts_cover_commands_chrome_and_fork(cx: &mut TestAppContext) {
     let recorder = Arc::new(RecordingSystemActions::default());
@@ -339,7 +340,13 @@ fn factory_and_handle_contracts_cover_commands_chrome_and_fork(cx: &mut TestAppC
         assert_eq!(item.file_path(cx), Some(sample_path.clone()));
         assert_eq!(item.title(cx).as_ref(), "sample-contract.pdf");
         assert!(!item.is_dirty(cx));
-        assert_eq!(item.capabilities(cx), DocumentCapabilities::read_only_pdf());
+        assert_eq!(
+            item.capabilities(cx),
+            DocumentCapabilities {
+                searchable: false,
+                ..DocumentCapabilities::read_only_pdf()
+            }
+        );
         assert_eq!(item.active_mode(cx), Some(DocumentMode::Preview));
         assert_eq!(item.can_detach(cx), DetachGuard::Allowed);
         assert_eq!(
@@ -376,9 +383,14 @@ fn factory_and_handle_contracts_cover_commands_chrome_and_fork(cx: &mut TestAppC
         assert_eq!(menu.id.as_ref(), "menu.format.pdf");
         assert_eq!(menu.label.as_ref(), "PDF");
 
+        assert!(matches!(
+            item.dispatch_command(DocumentCommand::ShowDocumentInfo, window, cx),
+            CommandDispatchResult::Unsupported(_)
+        ));
+
         assert_eq!(
             item.dispatch_command(DocumentCommand::Find, window, cx),
-            CommandDispatchResult::Handled
+            CommandDispatchResult::Ignored
         );
         assert_eq!(
             item.dispatch_command(
@@ -430,7 +442,7 @@ fn factory_and_handle_contracts_cover_commands_chrome_and_fork(cx: &mut TestAppC
 
         assert_eq!(
             item.dispatch_command(DocumentCommand::GoToLine, window, cx),
-            CommandDispatchResult::Handled
+            CommandDispatchResult::Ignored
         );
     });
 }

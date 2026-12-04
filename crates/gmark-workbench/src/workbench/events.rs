@@ -5,6 +5,7 @@
 use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityAction};
 use gpui::{App, Context, WeakEntity, Window};
 
+use crate::chrome::WorkbenchChromeSlot;
 use crate::contracts::{AnyPaneItem, OverlayRequest, PaneItemEvent};
 use crate::overlay::{
     ContextMenuOverlay, ExportProgressModal, InfoModal, ModalDialogState, OverlayDismissOutcome,

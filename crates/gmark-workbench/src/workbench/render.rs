@@ -24,6 +24,7 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
+use crate::chrome::WorkbenchChromeSlot;
 use crate::contracts::{DocumentCommand, DocumentOpenRequest, NoticeLevel};
 use crate::overlay::render_overlay_stack;
 use crate::pane_tree::{FocusDirection, PaneId, PaneNode, PaneSplitDirection, SplitAxis};
@@ -35,6 +36,9 @@ impl Render for Workbench {
     /// Linux 客户端装饰复用框架边框以保持贴靠、缩放命中区及平台 inset 一致。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_tab_scroll_handles();
+        if self.pane_tree.pane_count() == 1 && self.pane_tree.focused_item().is_none() {
+            self.refresh_recent_files_after_render(window, cx);
+        }
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let wb = &theme.colors.workbench;

@@ -333,7 +333,7 @@ impl Workbench {
         }
     }
 
-    /// 拖放替换确认弹窗：「替换当前标签」或「在新标签打开」。
+    /// 关闭确认弹窗后再异步交付原始目标，允许宿主安全回写工作台。
     pub fn handle_drop_replace_choice(
         &mut self,
         replace_current: bool,
@@ -341,16 +341,30 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let payload = match self.overlays.modal() {
-            Some(ModalDialogState::DropReplace(data)) => {
-                Some((data.target_pane, data.incoming_paths.clone()))
-            }
+            Some(ModalDialogState::DropReplace(data)) => Some((
+                data.target_pane,
+                data.target_tab,
+                data.incoming_paths.clone(),
+            )),
             _ => None,
         };
         self.close_modal_and_cleanup(window, cx);
-        if let Some((pane_id, paths)) = payload
+        if let Some((pane_id, tab_id, paths)) = payload
             && let Some(handler) = self.host_hooks.on_external_drop.clone()
         {
-            handler(paths, replace_current, pane_id, window, cx);
+            if replace_current
+                && self
+                    .pane_tree
+                    .pane(pane_id)
+                    .and_then(|pane| pane.active_tab_id())
+                    != Some(tab_id)
+            {
+                self.show_notice(NoticeLevel::Warning, "拖放目标已变化，请重新操作", cx);
+                return;
+            }
+            window.defer(cx, move |window, cx| {
+                handler(paths, replace_current, pane_id, Some(tab_id), window, cx)
+            });
         }
     }
 

@@ -310,6 +310,7 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
     )));
 }
 
+/// 宿主请求延迟交付后再推进关闭流程，确保会话快照反映最终保存路径。
 #[gpui::test]
 fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -340,9 +341,11 @@ fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestA
             wb.set_on_save_as_request(Arc::new(move |req, _window, _cx| {
                 save_log.lock().expect("save_log").push(req);
             }));
-            wb.set_on_external_drop(Arc::new(move |paths, replace, _pane, _window, _cx| {
-                drop_log.lock().expect("drop_log").push((paths, replace));
-            }));
+            wb.set_on_external_drop(Arc::new(
+                move |paths, replace, _pane, _tab, _window, _cx| {
+                    drop_log.lock().expect("drop_log").push((paths, replace));
+                },
+            ));
             let pane = wb.focused_pane_id();
             wb.open_item_in_pane(pane, item.clone().into_any(), true, cx)
                 .expect("open untitled");
@@ -364,17 +367,6 @@ fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestA
             wb.handle_drop_replace_choice(false, window, cx);
             assert!(!wb.overlays().has_modal());
         });
-
-        // 3. Close workflow on dirty untitled doc triggers host SaveAs with is_close_workflow = true,
-        //    and providing path completes close cleanly.
-        let req = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
-        assert_eq!(req, CloseRequestOutcome::PromptingUser { dirty_count: 1 });
-        let step = workbench.update(cx, |wb, cx| wb.confirm_close_save(window, cx));
-        assert_eq!(step, CloseStepOutcome::AwaitingUserInput);
-        let done = workbench.update(cx, |wb, cx| {
-            wb.provide_close_save_as_path(saved_path.clone(), window, cx)
-        });
-        assert_eq!(done, CloseStepOutcome::Completed);
 
         // 4. Empty workspace sidebar open folder callback works cleanly.
         let open_folder_called = Arc::new(AtomicBool::new(false));
@@ -398,11 +390,24 @@ fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestA
             assert!(bar.activate_submenu_item(1, fold_idx, 0, window, cx));
         });
 
-        // 6. Session serialization produces non-empty tabs snapshot.
-        let session = workbench.read(cx).serialize_session(cx);
-        assert!(session.has_tabs());
-
         item
+    });
+
+    // 关闭流程先交付对话框请求，再模拟用户选择路径。
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        let req = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
+        assert_eq!(req, CloseRequestOutcome::PromptingUser { dirty_count: 1 });
+        let step = workbench.update(cx, |wb, cx| wb.confirm_close_save(window, cx));
+        assert_eq!(step, CloseStepOutcome::AwaitingUserInput);
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        let done = workbench.update(cx, |wb, cx| {
+            wb.provide_close_save_as_path(saved_path.clone(), window, cx)
+        });
+        assert_eq!(done, CloseStepOutcome::Completed);
+        assert!(workbench.read(cx).serialize_session(cx).has_tabs());
     });
 
     let save_reqs = save_as_requests.lock().expect("save_reqs");

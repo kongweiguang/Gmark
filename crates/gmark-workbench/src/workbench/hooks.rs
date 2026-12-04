@@ -2,7 +2,7 @@
 
 //! `Workbench` 与桌面宿主组合根之间的可插拔回调钩子与交互模态辅助状态。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{
@@ -16,9 +16,14 @@ use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window};
 
-use crate::chrome::{ChromeSnapshot, RecentFilesProvider, ShellActionCallback, ShellChromeAction};
-use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel};
-use crate::pane_tree::{PaneId, PaneTabEntry, SessionChromeMetadata, serialize_pane_tree_session};
+use crate::chrome::{
+    ChromeSnapshot, RecentFilesProvider, ShellActionCallback, ShellChromeAction,
+    WorkbenchChromeSlot,
+};
+use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel, PaneItemId};
+use crate::pane_tree::{
+    PaneId, PaneTabEntry, SessionChromeMetadata, TabId, serialize_pane_tree_session,
+};
 use crate::workspace::WorkspaceSlotSnapshot;
 
 use super::{ClosedTabRecord, WorkbenchEvent};
@@ -26,6 +31,14 @@ use super::{ClosedTabRecord, WorkbenchEvent};
 /// 桌面宿主另存为路径选择器的结构化请求。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveAsPromptRequest {
+    /// 唯一请求标识，防止旧对话框重复或跨流程响应。
+    pub request_id: uuid::Uuid,
+    /// 固定发起保存的窗格与标签，避免异步返回时误用当前焦点。
+    pub target_pane: PaneId,
+    pub target_tab: TabId,
+    pub target_item: PaneItemId,
+    /// 关闭流程身份；普通另存为不关联关闭流程。
+    pub close_workflow_id: Option<uuid::Uuid>,
     /// 是否由关闭脏未命名文档工作流（`CloseWorkflowStep::PromptSaveAs`）触发。
     pub is_close_workflow: bool,
     /// 关闭流程关联的共享文档标识（普通 SaveAs 为 `None`）。
@@ -46,14 +59,15 @@ pub type SaveAsPromptHandler =
 pub type ExportCommandHandler =
     Arc<dyn Fn(DocumentCommand, AnyPaneItem, &mut Window, &mut App) + Send + Sync>;
 
-/// 宿主外部文件拖放打开回调（`replace_current == true` 表示替换当前标签，否则在新标签打开）。
+/// 替换请求携带确认时固定的标签 ID；宿主执行前必须重新检查目标仍有效。
 pub type ExternalDropHandler =
-    Arc<dyn Fn(Vec<PathBuf>, bool, PaneId, &mut Window, &mut App) + Send + Sync>;
+    Arc<dyn Fn(Vec<PathBuf>, bool, PaneId, Option<TabId>, &mut Window, &mut App) + Send + Sync>;
 
 /// 宿主外部文件夹拖放打开回调（作为工作区文件夹挂载或新窗打开，绝不进入普通文件替换弹窗）。
 pub type ExternalFolderDropHandler = Arc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App) + Send + Sync>;
 
-/// 宿主视图模式回退切换回调（当插件视图本身不支持目标模式如 SVG `preview -> split` 时由组合根接管）。
+/// 宿主视图模式回退回调：注册后命令 `Handled` 表示异步受理，拒绝时显示原始 Unsupported 警告。
+/// 当前桌面组合根没有注册此回调。
 pub type ViewModeFallbackHandler =
     Arc<dyn Fn(AnyPaneItem, &str, &mut Window, &mut App) -> bool + Send + Sync>;
 
@@ -67,6 +81,9 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) on_shell_action: Option<ShellActionCallback>,
     pub(super) on_view_mode_fallback: Option<ViewModeFallbackHandler>,
     pub(super) recent_files_provider: Option<RecentFilesProvider>,
+    pub(super) recent_files_snapshot: Vec<PathBuf>,
+    pub(super) recent_files_generation: u64,
+    pub(super) pending_save_as: HashSet<uuid::Uuid>,
 }
 
 /// 窗口级唯一模态弹窗的运行期辅助状态（资源标题输入框、Mermaid 大图缩放/临时 SVG、导出取消令牌）。
@@ -153,6 +170,47 @@ pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str)
 }
 
 impl super::Workbench {
+    /// 原目标和关闭流程都必须仍然匹配，异步文件对话框才可影响文档。
+    #[must_use]
+    pub fn save_as_request_is_current(&self, request: &SaveAsPromptRequest) -> bool {
+        self.host_hooks
+            .pending_save_as
+            .contains(&request.request_id)
+            && self
+                .pane_tree
+                .tab(request.target_pane, request.target_tab)
+                .is_some_and(|entry| entry.item.item_id() == request.target_item)
+            && (!request.is_close_workflow
+                || request.close_workflow_id.is_some_and(|id| {
+                    self.active_close
+                        .as_ref()
+                        .is_some_and(|workflow| workflow.id == id)
+                }))
+    }
+
+    /// 消费一次回执；失效请求只能提示，不能修改新的关闭流程或其他文档。
+    pub fn take_save_as_request(
+        &mut self,
+        request: &SaveAsPromptRequest,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyPaneItem> {
+        let valid = self.save_as_request_is_current(request);
+        self.host_hooks.pending_save_as.remove(&request.request_id);
+        if !valid {
+            let strings = crate::i18n::current_i18n(cx);
+            let message = if crate::i18n::is_chinese_strings(&strings) {
+                "另存为目标已失效，请重新操作"
+            } else {
+                "The Save As target is no longer available. Please try again."
+            };
+            self.show_notice(NoticeLevel::Warning, message, cx);
+            return None;
+        }
+        self.pane_tree
+            .tab(request.target_pane, request.target_tab)
+            .map(|entry| entry.item.clone())
+    }
+
     /// 注册桌面宿主另存为对话框回调（覆盖 `SaveAs`、未命名 `Save` 及关闭流程 `PromptSaveAs`）。
     pub fn set_on_save_as_request(&mut self, handler: SaveAsPromptHandler) {
         self.host_hooks.on_save_as_request = Some(handler);
@@ -178,7 +236,7 @@ impl super::Workbench {
         self.host_hooks.on_view_mode_fallback = Some(handler);
     }
 
-    /// 触发壳层动作回调（若未注册则返回 `false`）。
+    /// 宿主可能回写工作台，必须等当前实体租约结束后再调用；返回值仅表示请求已受理。
     pub(super) fn trigger_shell_action(
         &self,
         action: ShellChromeAction,
@@ -188,11 +246,11 @@ impl super::Workbench {
         let Some(handler) = self.host_hooks.on_shell_action.clone() else {
             return false;
         };
-        handler(action, window, cx);
+        window.defer(cx, move |window, cx| handler(action, window, cx));
         true
     }
 
-    /// 消费状态栏自定义按钮或标签右键菜单的内部扩展命令。
+    /// GPUI 动作自行延迟派发并立即捕获焦点；宿主回调则在实体租约结束后执行。
     pub(super) fn dispatch_custom_shell_command(
         &mut self,
         raw: &str,
@@ -221,18 +279,27 @@ impl super::Workbench {
         Some(crate::contracts::CommandDispatchResult::Ignored)
     }
 
-    /// 当焦点项不支持目标视图模式时尝试由宿主组合根接管切换（如 SVG `preview -> split`）。
+    /// 回退只能在租约结束后执行；宿主拒绝时保留原始错误并显式通知用户。
     pub(super) fn try_view_mode_fallback(
         &self,
         item: AnyPaneItem,
-        mode: &str,
+        mode: String,
+        unsupported: String,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> bool {
-        self.host_hooks
-            .on_view_mode_fallback
-            .clone()
-            .is_some_and(|handler| handler(item, mode, window, cx))
+        let Some(handler) = self.host_hooks.on_view_mode_fallback.clone() else {
+            return false;
+        };
+        let workbench = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            if !handler(item, &mode, window, cx) {
+                let _ = workbench.update(cx, |wb, cx| {
+                    wb.show_notice(NoticeLevel::Warning, unsupported, cx);
+                });
+            }
+        });
+        true
     }
 
     /// 汇聚供 `WorkbenchChromeSlot` 渲染的实时快照（严格只反映焦点项，共享状态只进状态栏）。

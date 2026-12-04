@@ -406,7 +406,7 @@ fn folder_drop_routes_to_workspace_without_drop_replace_modal(cx: &mut TestAppCo
             this.set_on_external_folder_drop(Arc::new(move |dirs, _w, _cx| {
                 dirs_ref.lock().expect("lock").extend(dirs);
             }));
-            this.set_on_external_drop(Arc::new(move |files, _, _, _w, _cx| {
+            this.set_on_external_drop(Arc::new(move |files, _, _, _, _w, _cx| {
                 files_ref.lock().expect("lock").extend(files);
             }));
             this.handle_external_drop(vec![dir.path().to_path_buf()], window, cx);

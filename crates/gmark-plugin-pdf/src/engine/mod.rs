@@ -274,12 +274,13 @@ pub enum PdfEvent {
 /// 所有操作仅更新共享状态并唤醒条件变量，绝不在调用线程阻塞等待 PDFium。
 pub struct PdfEngine {
     shared: Arc<(Mutex<SharedState>, Condvar)>,
+    startup_error: Option<String>,
 }
 
 impl PdfEngine {
     /// 启动独占的后台渲染线程，并通过 `emit` 回调向外推送异步事件。
     ///
-    /// 若系统拒绝创建新线程，则立即返回已标记关闭的降级句柄而不触发 panic。
+    /// 若系统拒绝创建新线程，保留原因供视图显示失败及重试。
     #[must_use]
     pub fn spawn(emit: impl Fn(PdfEvent) + Send + 'static) -> Self {
         let shared = Arc::new((Mutex::new(SharedState::default()), Condvar::new()));
@@ -290,7 +291,8 @@ impl PdfEngine {
                 worker::run_worker(worker_shared, emit);
             });
 
-        if spawned.is_err() {
+        let startup_error = spawned.err().map(|error| error.to_string());
+        if startup_error.is_some() {
             let mut guard = shared
                 .0
                 .lock()
@@ -298,7 +300,38 @@ impl PdfEngine {
             guard.shutdown = true;
         }
 
-        Self { shared }
+        Self {
+            shared,
+            startup_error,
+        }
+    }
+
+    /// 启动失败必须显式暴露，否则打开请求会永远停在加载中。
+    #[must_use]
+    pub fn startup_error(&self) -> Option<&str> {
+        self.startup_error.as_deref()
+    }
+
+    /// 注入确定的线程创建失败，验证视图的可见错误与重试路径。
+    #[cfg(test)]
+    pub(crate) fn failed_for_test() -> Self {
+        let state = SharedState {
+            shutdown: true,
+            ..SharedState::default()
+        };
+        Self {
+            shared: Arc::new((Mutex::new(state), Condvar::new())),
+            startup_error: Some("test worker startup failure".to_owned()),
+        }
+    }
+
+    /// GPUI 的确定性调度器不允许后台线程唤醒，视图单测通过受控事件驱动此句柄。
+    #[cfg(test)]
+    pub(crate) fn idle_for_test() -> Self {
+        Self {
+            shared: Arc::new((Mutex::new(SharedState::default()), Condvar::new())),
+            startup_error: None,
+        }
     }
 
     /// 请求后台线程打开指定路径的 PDF 文档，返回单调递增的文档会话 ID。

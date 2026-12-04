@@ -32,5 +32,6 @@ smallvec.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+gmark-workbench = { path = "../gmark-workbench" }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

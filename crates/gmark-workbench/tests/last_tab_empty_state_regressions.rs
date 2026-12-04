@@ -226,6 +226,7 @@ fn closing_last_tab_stays_open_focuses_workbench_and_handles_empty_actions(
     assert!(wb.read_with(vcx, |wb, _| wb.window_close_completed()));
 }
 
+/// 欢迎页的品牌与操作使用同一模型，窄窗口和大字号也应保持可用。
 #[gpui::test]
 fn empty_workbench_view_renders_actions_recent_files_and_fits_narrow_or_large_font(
     cx: &mut TestAppContext,
@@ -253,10 +254,14 @@ fn empty_workbench_view_renders_actions_recent_files_and_fits_narrow_or_large_fo
         });
     });
 
+    // 快照提供器在工作台租约外读取，等待渲染提交首个快照。
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+
     // 模型：无 closed_tabs 时只有 3 个主操作；最近文件严格截断为最多 5 条。
     vcx.read(|cx| {
         let model = wb.read(cx).empty_workbench_model(cx);
-        assert_eq!(model.title.as_ref(), "GMark");
+        assert_eq!(model.title.as_ref(), "Gmark");
         assert_eq!(model.actions.len(), 3);
         assert_eq!(model.actions[0].kind, EmptyWorkbenchActionKind::NewMarkdown);
         assert_eq!(

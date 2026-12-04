@@ -7,7 +7,7 @@
 
 use gpui::*;
 
-use crate::chrome::WORKBENCH_TITLEBAR_HEIGHT;
+use crate::chrome::{WORKBENCH_TITLEBAR_HEIGHT, WorkbenchChromeSlot};
 use crate::pane_tree::{MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneNode, SplitAxis};
 
 use super::Workbench;

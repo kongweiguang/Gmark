@@ -21,7 +21,9 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use crate::chrome::{RecentFilesProvider, ShellActionCallback, ShellChromeAction};
+use crate::chrome::{
+    RecentFilesProvider, ShellActionCallback, ShellChromeAction, WorkbenchChromeSlot,
+};
 use crate::contracts::{DocumentOpenRequest, NoticeLevel};
 use crate::i18n::{current_i18n, is_chinese_strings};
 
@@ -86,7 +88,7 @@ pub struct EmptyWorkbenchModel {
 pub struct EmptyWorkbenchView;
 
 impl EmptyWorkbenchView {
-    /// 根据当前语言、快捷键覆盖、关闭标签历史与最近文件快照构造空态欢迎页数据模型。
+    /// 依据当前语言和快照构造欢迎页模型，显示品牌与窗口标题保持一致。
     #[must_use]
     pub fn build_model(
         has_closed_tabs: bool,
@@ -171,7 +173,7 @@ impl EmptyWorkbenchView {
             .collect();
 
         EmptyWorkbenchModel {
-            title: "GMark".into(),
+            title: "Gmark".into(),
             subtitle,
             recent_heading,
             actions,
@@ -485,12 +487,14 @@ fn format_recent_parent(path: &Path) -> Option<SharedString> {
 }
 
 impl Workbench {
-    /// 注册最近打开文件快照提供器，供空态欢迎页实时展示最近文件列表。
+    /// 替换提供器时递增代次，防止此前排队的结果覆盖新提供器的快照。
     pub fn set_recent_files_provider(&mut self, provider: RecentFilesProvider) {
+        self.host_hooks.recent_files_generation =
+            self.host_hooks.recent_files_generation.wrapping_add(1);
         self.host_hooks.recent_files_provider = Some(provider);
     }
 
-    /// 若工作台尚未显式注册最近文件提供器，则从已挂载的 `MenuBarView` 桥接同一快照源。
+    /// 显式提供器优先；桥接时也更新代次，避免旧快照覆盖新注册的来源。
     pub(crate) fn set_recent_files_provider_if_unset(
         &mut self,
         provider: RecentFilesProvider,
@@ -498,18 +502,37 @@ impl Workbench {
         if self.host_hooks.recent_files_provider.is_some() {
             return false;
         }
-        self.host_hooks.recent_files_provider = Some(provider);
+        self.set_recent_files_provider(provider);
         true
     }
 
-    /// 读取当前最近打开文件快照（优先工作台提供器，其次 Chrome 插槽）。
+    /// 只读已提交的快照，避免同步提供器读取正在租用的工作台。
     #[must_use]
-    pub fn recent_files(&self, cx: &App) -> Vec<PathBuf> {
-        if let Some(provider) = self.host_hooks.recent_files_provider.as_ref() {
-            provider(cx)
-        } else {
-            self.chrome_slot.recent_files(cx)
-        }
+    pub fn recent_files(&self, _cx: &App) -> Vec<PathBuf> {
+        self.host_hooks.recent_files_snapshot.clone()
+    }
+
+    /// 租约释放后读取显式提供器或原插槽兜底，仅在快照变化时重绘。
+    pub(super) fn refresh_recent_files_after_render(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let provider = self.host_hooks.recent_files_provider.clone();
+        let slot = self.chrome_slot.clone();
+        let generation = self.host_hooks.recent_files_generation;
+        let workbench = cx.entity().downgrade();
+        window.defer(cx, move |_window, cx| {
+            let recent = provider.map_or_else(|| slot.recent_files(cx), |provider| provider(cx));
+            let _ = workbench.update(cx, |wb, cx| {
+                if wb.host_hooks.recent_files_generation == generation
+                    && wb.host_hooks.recent_files_snapshot != recent
+                {
+                    wb.host_hooks.recent_files_snapshot = recent;
+                    cx.notify();
+                }
+            });
+        });
     }
 
     /// 构建当前工作台的空态欢迎页展示模型。

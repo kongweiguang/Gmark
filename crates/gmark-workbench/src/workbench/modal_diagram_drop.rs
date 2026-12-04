@@ -164,7 +164,7 @@ impl Workbench {
         );
     }
 
-    /// 响应窗口级外部拖放：文件夹直接按工作区打开，Markdown 窗格拖入图片优先转交插件插入，其余走 OpenRouter 或 `DropReplaceModal`。
+    /// 先固定拖放目标与决策，再于实体租约结束后通知宿主，确保宿主可以安全打开文档。
     pub fn handle_external_drop(
         &mut self,
         paths: Vec<PathBuf>,
@@ -208,17 +208,22 @@ impl Workbench {
         if !dropped_dirs.is_empty()
             && let Some(folder_handler) = self.host_hooks.on_external_folder_drop.clone()
         {
-            folder_handler(dropped_dirs, window, cx);
+            window.defer(cx, move |window, cx| {
+                folder_handler(dropped_dirs, window, cx)
+            });
         }
         if remaining_files.is_empty() {
             return;
         }
 
         let focused_dirty = self.focused_item().is_some_and(|item| item.is_dirty(cx));
-        if focused_dirty {
+        if focused_dirty
+            && let Some(target_tab) = self.pane_tree.focused_tab().map(|tab| tab.tab_id)
+        {
             self.open_modal(
                 ModalDialogState::DropReplace(DropReplaceModal {
                     target_pane: focused_pane,
+                    target_tab,
                     incoming_paths: remaining_files,
                 }),
                 cx,
@@ -227,13 +232,15 @@ impl Workbench {
         }
 
         if let Some(handler) = self.host_hooks.on_external_drop.clone() {
-            handler(remaining_files, false, focused_pane, window, cx);
+            window.defer(cx, move |window, cx| {
+                handler(remaining_files, false, focused_pane, None, window, cx)
+            });
         }
     }
 
-    /// 构造并派发另存为请求给桌面宿主（若未挂载宿主回调返回 `false`）。
+    /// 在当前关闭流程中捕获原始文档身份，再延迟通知宿主以避免回写时重入。
     pub(super) fn trigger_host_save_as(
-        &self,
+        &mut self,
         is_close_workflow: bool,
         document_id: Option<DocumentId>,
         window: &mut Window,
@@ -245,32 +252,59 @@ impl Workbench {
         let item = if let Some(doc_id) = document_id {
             let single_target = self.active_close.as_ref().and_then(|wf| wf.single_target);
             self.find_representative_item(doc_id, single_target, cx)
-                .or_else(|| self.focused_item())
         } else {
             self.focused_item()
         };
-        let format_id = item.as_ref().map(|it| it.format_id());
-        let title = item
-            .as_ref()
-            .map(|it| it.title(cx).to_string())
-            .unwrap_or_default();
+        let Some(item) = item else {
+            return false;
+        };
+        let Some((target_pane, entry)) = self
+            .pane_tree
+            .all_tabs()
+            .into_iter()
+            .find(|(_, entry)| entry.item.item_id() == item.item_id())
+        else {
+            return false;
+        };
+        let target_tab = entry.tab_id;
+        let target_item = item.item_id();
+        let format_id = Some(item.format_id());
+        let title = item.title(cx).to_string();
         let suggested_dir = item
-            .as_ref()
-            .and_then(|it| it.file_path(cx))
+            .file_path(cx)
             .and_then(|path| path.parent().map(Path::to_path_buf))
             .or_else(|| self.workspace_slot.workspace_root());
         let suggested_name = default_filename_for_format(format_id.clone(), &title);
-        handler(
-            SaveAsPromptRequest {
-                is_close_workflow,
-                document_id,
-                suggested_name,
-                suggested_dir,
-                format_id,
-            },
-            window,
-            cx,
-        );
+        let request = SaveAsPromptRequest {
+            request_id: uuid::Uuid::new_v4(),
+            target_pane,
+            target_tab,
+            target_item,
+            close_workflow_id: self
+                .active_close
+                .as_ref()
+                .filter(|_| is_close_workflow)
+                .map(|wf| wf.id),
+            is_close_workflow,
+            document_id,
+            suggested_name,
+            suggested_dir,
+            format_id,
+        };
+        self.host_hooks.pending_save_as.insert(request.request_id);
+        let weak = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let valid = weak
+                .read_with(cx, |wb, _| wb.save_as_request_is_current(&request))
+                .unwrap_or(false);
+            if valid {
+                handler(request, window, cx);
+            } else {
+                let _ = weak.update(cx, |wb, cx| {
+                    let _ = wb.take_save_as_request(&request, cx);
+                });
+            }
+        });
         true
     }
 

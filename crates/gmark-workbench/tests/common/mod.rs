@@ -76,6 +76,8 @@ pub struct MockViewState {
     pub scroll_y: f32,
     pub detach_guard: DetachGuard,
     pub received_commands: Vec<DocumentCommand>,
+    pub unsupported_commands: Vec<DocumentCommand>,
+    pub capabilities_override: Option<DocumentCapabilities>,
     pub find_open: bool,
     pub replace_open: bool,
     pub go_to_line_open: bool,
@@ -92,6 +94,8 @@ impl Default for MockViewState {
             scroll_y: 0.0,
             detach_guard: DetachGuard::Allowed,
             received_commands: Vec::new(),
+            unsupported_commands: Vec::new(),
+            capabilities_override: None,
             find_open: false,
             replace_open: false,
             go_to_line_open: false,
@@ -224,8 +228,13 @@ impl PaneItemHandle for MockPaneItem {
         self.doc.lock().map(|d| d.dirty).unwrap_or(false)
     }
 
+    /// 可模拟异步文档就绪导致的能力变化，同时保持默认夹具行为。
     fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
-        self.capabilities
+        self.state
+            .lock()
+            .ok()
+            .and_then(|state| state.capabilities_override)
+            .unwrap_or(self.capabilities)
     }
 
     fn available_modes(&self, cx: &App) -> Vec<gmark_document_core::DocumentModeOption> {
@@ -318,6 +327,7 @@ impl PaneItemHandle for MockPaneItem {
             .and_then(|s| gmark_document_core::DocumentMode::from_str_compat(&s.view_mode))
     }
 
+    /// 可配置的不支持结果用于验证宿主回退路径，同时保留原有命令记录。
     fn dispatch_command(
         &self,
         cmd: DocumentCommand,
@@ -325,6 +335,10 @@ impl PaneItemHandle for MockPaneItem {
         _cx: &mut App,
     ) -> CommandDispatchResult {
         if let Ok(mut state) = self.state.lock() {
+            if state.unsupported_commands.contains(&cmd) {
+                state.received_commands.push(cmd);
+                return CommandDispatchResult::Unsupported("mock unsupported".to_owned());
+            }
             match &cmd {
                 DocumentCommand::Find => state.find_open = true,
                 DocumentCommand::Replace => state.replace_open = true,

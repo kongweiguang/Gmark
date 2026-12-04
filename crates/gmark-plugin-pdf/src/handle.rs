@@ -81,8 +81,12 @@ impl PaneItemHandle for PdfPaneItemHandle {
     fn is_dirty(&self, _cx: &App) -> bool {
         false
     }
-    fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
-        DocumentCapabilities::read_only_pdf()
+    /// 搜索框不可见时同步撤销搜索能力，令命令面板与菜单保持一致。
+    fn capabilities(&self, cx: &App) -> DocumentCapabilities {
+        DocumentCapabilities {
+            searchable: self.view.read(cx).can_find(),
+            ..DocumentCapabilities::read_only_pdf()
+        }
     }
 
     fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
@@ -112,6 +116,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         PanePersistencePolicy::SessionDocument
     }
 
+    /// 把不由 PDF 自身展示的文档信息交回宿主，避免吞掉通用弹窗的回退路径。
     fn dispatch_command(
         &self,
         cmd: DocumentCommand,
@@ -129,6 +134,9 @@ impl PaneItemHandle for PdfPaneItemHandle {
             return CommandDispatchResult::Handled;
         }
         if let Some(target) = parse_outline_jump_command(&cmd) {
+            if target.entry_id.starts_with("pdf:section:") || target.entry_id.starts_with("info:") {
+                return CommandDispatchResult::Handled;
+            }
             let page = parse_pdf_outline_page(&target.entry_id, target.source_line);
             self.view.update(cx, |v, cx| v.go_to_page(page, cx));
             return CommandDispatchResult::Handled;
@@ -140,10 +148,11 @@ impl PaneItemHandle for PdfPaneItemHandle {
         }
 
         match cmd {
-            DocumentCommand::Find => {
+            DocumentCommand::Find if self.view.read(cx).can_find() => {
                 self.view.update(cx, |v, cx| v.open_find(window, cx));
                 CommandDispatchResult::Handled
             }
+            DocumentCommand::Find => CommandDispatchResult::Ignored,
             DocumentCommand::FindNext => {
                 self.view.update(cx, |v, cx| v.find_next(cx));
                 CommandDispatchResult::Handled
@@ -152,13 +161,14 @@ impl PaneItemHandle for PdfPaneItemHandle {
                 self.view.update(cx, |v, cx| v.find_previous(cx));
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::GoToLine => {
+            DocumentCommand::GoToLine if self.view.read(cx).can_find() => {
                 self.view.update(cx, |v, cx| v.open_page_jump(window, cx));
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::ShowDocumentOutline
-            | DocumentCommand::ShowDocumentInfo
-            | DocumentCommand::ToggleViewMode => CommandDispatchResult::Handled,
+            DocumentCommand::GoToLine => CommandDispatchResult::Ignored,
+            DocumentCommand::ShowDocumentOutline | DocumentCommand::ToggleViewMode => {
+                CommandDispatchResult::Handled
+            }
             DocumentCommand::SetViewMode(mode) => {
                 if mode.eq_ignore_ascii_case("preview") || mode.eq_ignore_ascii_case("pdf-preview")
                 {
@@ -289,6 +299,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         }
     }
 
+    /// 无目标书签保留层级但不伪造页码，避免点击时意外跳回首页。
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {
         let strings = PdfStrings::for_app(cx);
         let v = self.view.read(cx);
@@ -299,8 +310,10 @@ impl PaneItemHandle for PdfPaneItemHandle {
             let mut entries = Vec::with_capacity(info.outline.len());
             let mut active_entry_id: Option<SharedString> = None;
             for (idx, item) in info.outline.iter().enumerate() {
-                let page = item.page.unwrap_or(0);
-                let id: SharedString = format!("pdf:page:{page}:{idx}").into();
+                let id: SharedString = match item.page {
+                    Some(page) => format!("pdf:page:{page}:{idx}").into(),
+                    None => format!("pdf:section:{idx}").into(),
+                };
                 if item.page.is_some_and(|p| p <= current_page) {
                     active_entry_id = Some(id.clone());
                 }
@@ -308,7 +321,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
                     id,
                     title: item.title.clone().into(),
                     level: item.depth.saturating_add(1).clamp(1, 6),
-                    source_line: page as usize + 1,
+                    source_line: item.page.map_or(0, |page| page as usize + 1),
                 });
             }
             return OutlineContribution {
@@ -368,6 +381,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         .bounded()
     }
 
+    /// 不让辅助功能把焦点转到加载中或错误态未挂载的搜索输入框。
     fn dispatch_accessibility_action(
         &self,
         action: PaneAccessibilityAction,
@@ -375,7 +389,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         cx: &mut App,
     ) -> bool {
         match action {
-            PaneAccessibilityAction::ActivateFind => {
+            PaneAccessibilityAction::ActivateFind if self.view.read(cx).can_find() => {
                 self.view.update(cx, |v, cx| v.open_find(window, cx));
                 true
             }
@@ -404,6 +418,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         Some("icon/ui/file.svg".into())
     }
 
+    /// 搜索栏仅在有页面时渲染，菜单应提前禁用不可见的输入目标。
     fn document_menu_contribution(&self, cx: &App) -> Option<DocumentMenuContribution> {
         let strings = PdfStrings::for_app(cx);
         let base = strings.base();
@@ -416,15 +431,16 @@ impl PaneItemHandle for PdfPaneItemHandle {
                 command: DocumentCommand::Custom(cmd.to_owned()),
                 disabled: false,
             };
-        let doc =
-            |id: &'static str, label: String, command: DocumentCommand| DocumentMenuEntry::Action {
+        let doc = |id: &'static str, label: String, command: DocumentCommand, disabled: bool| {
+            DocumentMenuEntry::Action {
                 id: id.into(),
                 label: label.into(),
                 shortcut: None,
                 checked: false,
                 command,
-                disabled: false,
-            };
+                disabled,
+            }
+        };
         Some(DocumentMenuContribution {
             id: "menu.format.pdf".into(),
             label: "PDF".into(),
@@ -470,16 +486,19 @@ impl PaneItemHandle for PdfPaneItemHandle {
                     "menu.format.pdf_find",
                     base.preferences_shortcut_find_in_document.clone(),
                     DocumentCommand::Find,
+                    !self.view.read(cx).can_find(),
                 ),
                 doc(
                     "menu.format.pdf_outline",
                     base.workspace_tab_outline.clone(),
                     DocumentCommand::ShowDocumentOutline,
+                    false,
                 ),
                 doc(
                     "menu.format.document_info",
                     base.document_sidebar_info.clone(),
                     DocumentCommand::ShowDocumentInfo,
+                    false,
                 ),
             ],
         })

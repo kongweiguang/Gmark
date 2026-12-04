@@ -21,6 +21,7 @@ mod modal_actions;
 mod modal_diagram_drop;
 mod render;
 mod resize_drag;
+mod shared_chrome_slot;
 mod tab_actions;
 
 use std::sync::Arc;
@@ -41,6 +42,7 @@ use crate::pane_tree::{
     PaneTree, TabId, restore_pane_tree_session,
 };
 use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
+use shared_chrome_slot::SharedChromeSlot;
 
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
 pub use empty_state::{
@@ -81,7 +83,7 @@ pub struct Workbench {
     pub(super) overlays: OverlayStack,
     active_close: Option<close::ActiveCloseWorkflow>,
     factories: Arc<PluginFactoryRegistry>,
-    chrome_slot: Box<dyn WorkbenchChromeSlot>,
+    chrome_slot: SharedChromeSlot,
     workspace_slot: Box<dyn WorkbenchWorkspaceSlot>,
     focus_handle: FocusHandle,
     closed_tabs: Vec<ClosedTabRecord>,
@@ -105,7 +107,7 @@ impl Workbench {
             overlays: OverlayStack::new(),
             active_close: None,
             factories,
-            chrome_slot: Box::new(NoopChromeSlot),
+            chrome_slot: SharedChromeSlot::new(Box::new(NoopChromeSlot)),
             workspace_slot: Box::new(NoopWorkspaceSlot),
             focus_handle: cx.focus_handle(),
             closed_tabs: Vec::new(),
@@ -131,7 +133,7 @@ impl Workbench {
             overlays: OverlayStack::new(),
             active_close: None,
             factories,
-            chrome_slot: Box::new(NoopChromeSlot),
+            chrome_slot: SharedChromeSlot::new(Box::new(NoopChromeSlot)),
             workspace_slot: Box::new(NoopWorkspaceSlot),
             focus_handle: cx.focus_handle(),
             closed_tabs: Vec::new(),
@@ -142,9 +144,11 @@ impl Workbench {
         })
     }
 
-    /// 注入 Chrome 插槽（标题栏/状态栏/文档大纲侧栏）。
+    /// 替换插槽时使旧的延迟快照失效，避免其覆盖新来源。
     pub fn set_chrome_slot(&mut self, slot: Box<dyn WorkbenchChromeSlot>, cx: &mut Context<Self>) {
-        self.chrome_slot = slot;
+        self.chrome_slot = SharedChromeSlot::new(slot);
+        self.host_hooks.recent_files_generation =
+            self.host_hooks.recent_files_generation.wrapping_add(1);
         cx.notify();
     }
 
@@ -427,7 +431,8 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 将任意 `DocumentCommand` 统一路由到当前焦点窗格的活动 `PaneItemHandle`（根治 BUG-05）。
+    /// 命令固定绑定当前焦点项，宿主回调在租约结束后执行，避免回写实体时重入。
+    /// 已注册模式回退时 `Handled` 表示异步受理；宿主拒绝会显示原 Unsupported 警告。
     pub fn dispatch_document_command(
         &mut self,
         command: DocumentCommand,
@@ -472,7 +477,7 @@ impl Workbench {
             | DocumentCommand::ExportImage
             | DocumentCommand::ExportSelection => {
                 if let Some(handler) = self.host_hooks.on_export_request.clone() {
-                    handler(command, item, window, cx);
+                    window.defer(cx, move |window, cx| handler(command, item, window, cx));
                     cx.notify();
                     return CommandDispatchResult::Handled;
                 }
@@ -490,8 +495,8 @@ impl Workbench {
             return CommandDispatchResult::Handled;
         }
         if let Some(mode) = fallback_mode
-            && matches!(result, CommandDispatchResult::Unsupported(_))
-            && self.try_view_mode_fallback(item, &mode, window, cx)
+            && let CommandDispatchResult::Unsupported(reason) = &result
+            && self.try_view_mode_fallback(item, mode, reason.clone(), window, cx)
         {
             cx.notify();
             return CommandDispatchResult::Handled;

@@ -82,7 +82,11 @@ fn close_prompt_save_as_uses_target_document_metadata_and_closes_unsaved_modal(
         assert_eq!(step, CloseStepOutcome::AwaitingUserInput);
         // 唤起原生 SaveAs 后必须立即收起底层 UnsavedChanges 弹窗，防止重复点击。
         assert!(!workbench.read(cx).overlays().has_modal());
+    });
 
+    // 对话框请求须先实际交给宿主，然后才能模拟用户选定路径。
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
         let done = workbench.update(cx, |wb, cx| {
             wb.provide_close_save_as_path(target_json_path.clone(), window, cx)
         });

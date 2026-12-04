@@ -4467,6 +4467,7 @@ dependencies = [
  "gmark-document-runtime",
  "gmark-plugin-sdk",
  "gmark-ui",
+ "gmark-workbench",
  "gpui-pre",
  "image",
  "lru",

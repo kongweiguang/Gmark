@@ -55,6 +55,7 @@ pub struct EncodingConversionModal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DropReplaceModal {
     pub target_pane: PaneId,
+    pub target_tab: TabId,
     pub incoming_paths: Vec<PathBuf>,
 }
 

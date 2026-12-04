@@ -487,9 +487,12 @@ pub fn pdf_file_title(path: &Path) -> SharedString {
         .into()
 }
 
-/// Applies restored zoom, fit mode, and scroll/page position onto `layout`.
+/// 先适配记录的目标页，再恢复绝对滚动偏移，避免混合尺寸文档沿用首页比例。
 pub fn apply_restored_layout(layout: &mut PdfLayout, restored: &PdfViewState) {
     layout.apply_initial_zoom(restored.fit_mode, restored.zoom);
+    if restored.fit_mode == FitMode::Page {
+        layout.scroll_to_page(restored.page);
+    }
     if restored.scroll_y > 1.0 || restored.scroll_x > 1.0 {
         layout.set_scroll(restored.scroll_x, f64::from(restored.scroll_y));
     } else if restored.page > 0 {

@@ -6,15 +6,23 @@
 
 pub mod cache;
 pub mod canvas;
+mod engine_events;
 pub mod find_bar;
 mod interactions;
 pub mod layout;
 pub mod state_codec;
 pub mod toolbar;
 
+#[cfg(test)]
+#[path = "../../tests/unit/viewer_review_regressions.rs"]
+mod review_regressions;
+#[cfg(test)]
+#[path = "../../tests/unit/viewer_tests.rs"]
+mod tests;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use futures::StreamExt as _;
 use gmark_config::WorkspaceSessionPaneViewState;
@@ -41,8 +49,6 @@ use crate::engine::text::{PageRect, SearchMatch};
 use crate::engine::{PdfDocInfo, PdfEngine, PdfEvent, PdfLoadError};
 use crate::i18n::PdfStrings;
 
-const FIND_DEBOUNCE_MS: u64 = 140;
-
 /// Returns the active global `Theme` snapshot, falling back to `gmark_light` in headless tests.
 #[must_use]
 pub fn current_theme(cx: &App) -> Arc<Theme> {
@@ -57,6 +63,7 @@ pub struct PdfViewerView {
     path: PathBuf,
     hooks: PdfHostHooks,
     engine: PdfEngine,
+    engine_events: futures::channel::mpsc::UnboundedSender<PdfEvent>,
     doc_id: u64,
     load_state: PdfLoadState,
     file_meta: Option<(Option<SystemTime>, u64)>,
@@ -72,6 +79,7 @@ pub struct PdfViewerView {
     page_jump_open: bool,
     page_jump_input: Entity<TextInput>,
     pending_focus_canvas: bool,
+    pending_focus_from: Vec<FocusHandle>,
     focus_handle: FocusHandle,
     toolbar_focus_handles: [FocusHandle; 8],
     failure_focus_handles: [FocusHandle; 3],
@@ -109,10 +117,8 @@ impl PdfViewerView {
         layout.apply_initial_zoom(restored.fit_mode, restored.zoom);
 
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<PdfEvent>();
-        let engine = PdfEngine::spawn(move |event| {
-            let _ = tx.unbounded_send(event);
-        });
-        let doc_id = engine.open(path.clone());
+        let engine = Self::create_engine(tx.clone());
+        let (doc_id, load_state) = Self::open_engine(&engine, &path);
         let file_meta = read_file_meta(&path);
 
         let event_task = cx.spawn(async move |weak, cx| {
@@ -181,8 +187,9 @@ impl PdfViewerView {
             path,
             hooks,
             engine,
+            engine_events: tx,
             doc_id,
-            load_state: PdfLoadState::Loading,
+            load_state,
             file_meta,
             deleted_from_disk: false,
             layout,
@@ -196,6 +203,7 @@ impl PdfViewerView {
             page_jump_open: false,
             page_jump_input,
             pending_focus_canvas: false,
+            pending_focus_from: Vec::new(),
             focus_handle: cx.focus_handle(),
             toolbar_focus_handles: std::array::from_fn(|_| cx.focus_handle()),
             failure_focus_handles: std::array::from_fn(|_| cx.focus_handle()),
@@ -203,6 +211,19 @@ impl PdfViewerView {
             _subscriptions: vec![find_sub, jump_sub],
             _event_task: event_task,
         }
+    }
+
+    /// 启动失败直接进入错误状态，不能向已关闭的 worker 排队打开请求。
+    fn open_engine(engine: &PdfEngine, path: &Path) -> (u64, PdfLoadState) {
+        if let Some(detail) = engine.startup_error() {
+            return (
+                0,
+                PdfLoadState::Failed(PdfLoadError::Io {
+                    detail: detail.to_owned(),
+                }),
+            );
+        }
+        (engine.open(path.to_path_buf()), PdfLoadState::Loading)
     }
 
     #[must_use]
@@ -244,6 +265,11 @@ impl PdfViewerView {
     pub const fn is_find_open(&self) -> bool {
         self.find.open
     }
+    /// 搜索框只在非空文档的阅读画布中挂载，其他状态不能接收焦点。
+    #[must_use]
+    pub fn can_find(&self) -> bool {
+        self.doc_info().is_some_and(|info| !info.pages.is_empty())
+    }
     #[must_use]
     pub const fn is_page_jump_open(&self) -> bool {
         self.page_jump_open
@@ -282,8 +308,12 @@ impl PdfViewerView {
             .or_else(|| self.file_meta.map(|(_, len)| len))
     }
 
+    /// 尚未应用的会话快照是位置的真实来源，分屏与保存不得退回空布局。
     #[must_use]
     pub fn serialize_view_state(&self) -> WorkspaceSessionPaneViewState {
+        if let Some(state) = &self.pending_restore {
+            return encode_view_state(state);
+        }
         encode_view_state(&PdfViewState::new(
             self.layout.current_page(),
             self.layout.zoom(),
@@ -323,7 +353,11 @@ impl PdfViewerView {
         }
     }
 
+    /// 键盘入口也可能出现在加载或失败画面，不能聚焦尚未挂载的搜索输入。
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_find() {
+            return;
+        }
         self.find.open = true;
         let input_focus = self.find.input.read(cx).focus_handle(cx);
         window.focus(&input_focus, cx);
@@ -349,39 +383,81 @@ impl PdfViewerView {
             cx.notify();
         }
     }
+    /// 尚未完成恢复时保留用户请求，避免页面数据到达后旧会话位置覆盖新操作。
     pub fn go_to_page(&mut self, page: u32, cx: &mut Context<Self>) {
+        if let Some(restored) = &mut self.pending_restore {
+            restored.page = page;
+            restored.scroll_x = 0.0;
+            restored.scroll_y = 0.0;
+        }
         self.layout.scroll_to_page(page);
         self.request_wanted();
         cx.notify();
     }
+    /// 加载期间以待恢复页为基准，使连续翻页不会因页表尚未到达而丢失。
     pub fn prev_page(&mut self, cx: &mut Context<Self>) {
-        self.go_to_page(self.layout.current_page().saturating_sub(1), cx);
+        let page = self
+            .pending_restore
+            .as_ref()
+            .map_or_else(|| self.layout.current_page(), |restored| restored.page);
+        self.go_to_page(page.saturating_sub(1), cx);
     }
+    /// 页数未知时保留目标页，恢复时再由布局按实际页数限制。
     pub fn next_page(&mut self, cx: &mut Context<Self>) {
+        let page = self
+            .pending_restore
+            .as_ref()
+            .map_or_else(|| self.layout.current_page(), |restored| restored.page);
+        let next = page.saturating_add(1);
+        let count = if self.load_state.is_ready() {
+            self.layout.page_count()
+        } else {
+            0
+        };
         self.go_to_page(
-            (self.layout.current_page() + 1).min(self.layout.page_count().saturating_sub(1)),
+            if count == 0 {
+                next
+            } else {
+                next.min(count - 1)
+            },
             cx,
         );
     }
+    /// 菜单与工具栏共用缩放状态，并同步尚待应用的会话恢复值。
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
         self.layout.step_zoom_in();
+        self.remember_pending_zoom();
         self.request_wanted();
         cx.notify();
     }
+    /// 同步待恢复值，避免加载完成时撤销用户的缩小操作。
     pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
         self.layout.step_zoom_out();
+        self.remember_pending_zoom();
         self.request_wanted();
         cx.notify();
     }
+    /// 原始大小是显式用户选择，应优先于旧会话中的缩放值。
     pub fn zoom_reset(&mut self, cx: &mut Context<Self>) {
         self.layout.set_manual_zoom(1.0);
+        self.remember_pending_zoom();
         self.request_wanted();
         cx.notify();
     }
+    /// 记录用户选定的适应模式，即使页面尺寸或视口稍后才准备好。
     pub fn set_fit_mode(&mut self, mode: FitMode, cx: &mut Context<Self>) {
         self.layout.set_fit_mode(mode);
+        self.remember_pending_zoom();
         self.request_wanted();
         cx.notify();
+    }
+
+    /// 仅更新待恢复缩放字段，保留旧会话的页面和滚动位置。
+    fn remember_pending_zoom(&mut self) {
+        if let Some(restored) = &mut self.pending_restore {
+            restored.fit_mode = self.layout.fit_mode();
+            restored.zoom = self.layout.zoom();
+        }
     }
     pub fn focus_failure_primary(&self, window: &mut Window, cx: &mut App) {
         self.failure_focus_handles[0].focus(window, cx);
@@ -414,22 +490,61 @@ impl PdfViewerView {
             self.emit_notice(NoticeLevel::Error, err.to_string(), window, cx);
         }
     }
+    /// 重试未加载成功的文档时保留用户已排队的视图选择。
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) {
-        self.pending_restore = Some(PdfViewState::new(
-            self.layout.current_page(),
-            self.layout.zoom(),
-            self.layout.fit_mode(),
-            self.layout.scroll_x(),
-            self.layout.scroll_y() as f32,
-        ));
+        if self.pending_restore.is_none() {
+            self.pending_restore = Some(PdfViewState::new(
+                self.layout.current_page(),
+                self.layout.zoom(),
+                self.layout.fit_mode(),
+                self.layout.scroll_x(),
+                self.layout.scroll_y() as f32,
+            ));
+        }
         self.deleted_from_disk = false;
         self.pointer.selection = None;
-        self.find.clear_results(&self.engine);
+        self.close_loading_inputs(cx);
         self.cache.clear();
         self.file_meta = read_file_meta(&self.path);
-        self.load_state = PdfLoadState::Loading;
-        self.doc_id = self.engine.open(self.path.clone());
+        if self.engine.startup_error().is_some() {
+            self.engine = Self::create_engine(self.engine_events.clone());
+        }
+        (self.doc_id, self.load_state) = Self::open_engine(&self.engine, &self.path);
+        self.last_notified_status = None;
         cx.notify();
+    }
+
+    /// 单测由受控事件驱动视图，生产环境保留独立 PDFium 工作线程。
+    fn create_engine(tx: futures::channel::mpsc::UnboundedSender<PdfEvent>) -> PdfEngine {
+        #[cfg(test)]
+        {
+            let _ = tx;
+            PdfEngine::idle_for_test()
+        }
+        #[cfg(not(test))]
+        {
+            PdfEngine::spawn(move |event| {
+                let _ = tx.unbounded_send(event);
+            })
+        }
+    }
+
+    /// 等下一帧确认焦点仍属于将消失的控件，避免后台重载抢走其他窗格焦点。
+    fn close_loading_inputs(&mut self, cx: &mut Context<Self>) {
+        if self.find.open {
+            self.pending_focus_from
+                .push(self.find.input.read(cx).focus_handle(cx));
+            self.pending_focus_from
+                .extend(self.find.button_focus_handles.iter().cloned());
+            self.find.close(&self.engine);
+        } else {
+            self.find.clear_results(&self.engine);
+        }
+        if self.page_jump_open {
+            self.pending_focus_from
+                .push(self.page_jump_input.read(cx).focus_handle(cx));
+            self.page_jump_open = false;
+        }
     }
     pub fn handle_path_renamed(
         &mut self,
@@ -461,155 +576,6 @@ impl PdfViewerView {
         let msg = PdfStrings::for_app(cx).file_deleted_notice(deleted_path);
         self.emit_notice(NoticeLevel::Warning, msg, window, cx);
         cx.notify();
-    }
-
-    fn apply_engine_events(&mut self, events: Vec<PdfEvent>, cx: &mut Context<Self>) {
-        let mut changed = false;
-        for event in events {
-            match event {
-                PdfEvent::Opened(info) if info.id == self.doc_id => {
-                    self.layout.set_pages(info.pages.clone());
-                    self.load_state = PdfLoadState::Ready(info);
-                    self.try_apply_pending_restore();
-                    self.cache.reset_wanted();
-                    self.request_wanted();
-                    if self.find.open && !self.find.query.trim().is_empty() {
-                        self.find.start_search(
-                            &self.engine,
-                            self.doc_id,
-                            self.layout.current_page(),
-                            true,
-                        );
-                    }
-                    changed = true;
-                }
-                PdfEvent::OpenFailed { doc, error, .. } if doc == self.doc_id => {
-                    self.load_state = PdfLoadState::Failed(error);
-                    changed = true;
-                }
-                PdfEvent::Tile { doc, key, bitmap } if doc == self.doc_id => {
-                    if self.cache.insert_tile(key, bitmap) {
-                        self.request_wanted();
-                        changed = true;
-                    }
-                }
-                PdfEvent::Thumbnail { doc, page, bitmap } if doc == self.doc_id => {
-                    changed |= self.cache.insert_thumbnail(page, bitmap);
-                }
-                PdfEvent::Text { doc, page, text } if doc == self.doc_id => {
-                    self.cache.insert_text(page, text);
-                    changed = true;
-                }
-                PdfEvent::SearchMatches {
-                    doc,
-                    search_id,
-                    matches,
-                } if doc == self.doc_id => {
-                    if self.find.push_matches(search_id, matches, &mut self.layout) {
-                        self.request_wanted();
-                        changed = true;
-                    }
-                }
-                PdfEvent::SearchFinished {
-                    doc,
-                    search_id,
-                    truncated,
-                } if doc == self.doc_id => {
-                    changed |= self.find.mark_finished(search_id, truncated);
-                }
-                _ => {}
-            }
-        }
-        if changed {
-            cx.notify();
-        }
-    }
-
-    fn request_wanted(&mut self) {
-        if !matches!(self.load_state, PdfLoadState::Ready(_)) {
-            return;
-        }
-        let scale = self.layout.render_scale(self.device_scale);
-        if let Some(wanted) =
-            self.cache
-                .build_wanted(&self.layout, scale, self.device_scale, self.scroll_dir_down)
-        {
-            self.engine.set_wanted(self.doc_id, wanted);
-        }
-    }
-
-    fn schedule_search(&mut self, query: String, cx: &mut Context<Self>) {
-        self.find.query = query.clone();
-        if query.trim().is_empty() {
-            self.find.clear_results(&self.engine);
-            cx.notify();
-            return;
-        }
-        self.find.in_progress = true;
-        cx.notify();
-        self.find.debounce_task = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(FIND_DEBOUNCE_MS))
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.find.query == query {
-                    let ready = matches!(this.load_state, PdfLoadState::Ready(_));
-                    this.find.start_search(
-                        &this.engine,
-                        this.doc_id,
-                        this.layout.current_page(),
-                        ready,
-                    );
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
-    fn notify_status_if_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = (
-            self.layout.current_page(),
-            self.layout.page_count(),
-            (self.layout.zoom() * 100.0).round() as i32,
-            self.deleted_from_disk,
-        );
-        if self.last_notified_status != Some(key) {
-            self.last_notified_status = Some(key);
-            self.emit_pane_event(
-                PaneItemEvent::AccessibilityChanged {
-                    item_id: self.item_id,
-                },
-                window,
-                cx,
-            );
-        }
-    }
-    pub(super) fn emit_pane_event(
-        &self,
-        event: PaneItemEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(sink) = self.hooks.event_sink.clone() {
-            window.defer(cx, move |w, cx| sink(event, w, cx));
-        }
-    }
-    pub(super) fn emit_notice(
-        &self,
-        level: NoticeLevel,
-        msg: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.emit_pane_event(
-            PaneItemEvent::Notice {
-                item_id: self.item_id,
-                level,
-                message: msg.into(),
-            },
-            window,
-            cx,
-        );
     }
 
     fn render_ready_canvas(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -655,6 +621,13 @@ impl Focusable for PdfViewerView {
 
 impl Render for PdfViewerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self
+            .pending_focus_from
+            .drain(..)
+            .any(|focus| focus.is_focused(window))
+        {
+            window.focus(&self.focus_handle, cx);
+        }
         if self.pending_focus_canvas {
             self.pending_focus_canvas = false;
             window.focus(&self.focus_handle, cx);

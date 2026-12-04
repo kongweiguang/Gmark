@@ -35,20 +35,14 @@ pub(super) fn build_save_as_prompt_handler(
             let prompt = cx.prompt_for_new_path(&default_dir, Some(&request.suggested_name));
             let wb = workbench.clone();
             let window_handle = window.window_handle();
-            let is_close = request.is_close_workflow;
-
             cx.spawn(async move |cx| {
                 let response = prompt.await;
                 let _ = window_handle.update(cx, |_, window, cx| match response {
                     Ok(Ok(Some(path))) => {
-                        apply_selected_save_as_path(&wb, is_close, path, window, cx);
+                        apply_selected_save_as_path(&wb, &request, path, window, cx);
                     }
                     Ok(Ok(None)) => {
-                        if is_close {
-                            let _ = wb.update(cx, |this, cx| {
-                                this.cancel_close_workflow(window, cx);
-                            });
-                        }
+                        finish_save_as_without_path(&wb, &request, None, window, cx);
                     }
                     Ok(Err(error)) => {
                         eprintln!("save-as file dialog failed: {error:#}");
@@ -58,19 +52,10 @@ pub(super) fn build_save_as_prompt_handler(
                             .shell
                             .save_as_failed_template
                             .replace("{error}", &error.to_string());
-                        let _ = wb.update(cx, |this, cx| {
-                            if is_close {
-                                this.cancel_close_workflow(window, cx);
-                            }
-                            this.show_notice(NoticeLevel::Error, msg, cx);
-                        });
+                        finish_save_as_without_path(&wb, &request, Some(msg), window, cx);
                     }
                     Err(_) => {
-                        if is_close {
-                            let _ = wb.update(cx, |this, cx| {
-                                this.cancel_close_workflow(window, cx);
-                            });
-                        }
+                        finish_save_as_without_path(&wb, &request, None, window, cx);
                     }
                 });
             })
@@ -79,9 +64,31 @@ pub(super) fn build_save_as_prompt_handler(
     )
 }
 
+/// 取消和失败只影响仍属于当前请求的关闭流程。
+fn finish_save_as_without_path(
+    wb: &WeakEntity<Workbench>,
+    request: &SaveAsPromptRequest,
+    error: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let _ = wb.update(cx, |this, cx| {
+        if this.take_save_as_request(request, cx).is_none() {
+            return;
+        }
+        if request.is_close_workflow {
+            this.cancel_close_workflow(window, cx);
+        }
+        if let Some(message) = error {
+            this.show_notice(NoticeLevel::Error, message, cx);
+        }
+    });
+}
+
+/// 固定原始标签和工作流，防止焦点或关闭流程变化后保存到错误的文档。
 fn apply_selected_save_as_path(
     wb: &WeakEntity<Workbench>,
-    is_close_workflow: bool,
+    request: &SaveAsPromptRequest,
     path: PathBuf,
     window: &mut Window,
     cx: &mut App,
@@ -89,13 +96,13 @@ fn apply_selected_save_as_path(
     let strings = cx.global::<I18nManager>().strings().clone();
     let saved_ok = wb
         .update(cx, |this, cx| {
-            if is_close_workflow {
+            let Some(item) = this.take_save_as_request(request, cx) else {
+                return false;
+            };
+            if request.is_close_workflow {
                 let outcome = this.provide_close_save_as_path(path.clone(), window, cx);
                 return !matches!(outcome, CloseStepOutcome::Aborted(_));
             }
-            let Some(item) = this.focused_item() else {
-                return false;
-            };
             // 统一经 `execute_save` 获取真实落盘 Result，由宿主单点弹窗并记录最近文件，杜绝失败误报与成功双弹窗。
             match item.execute_save(&path, false, window, cx) {
                 Ok(()) => {
@@ -162,7 +169,7 @@ impl ExportKind {
     }
 }
 
-/// 构造桌面宿主导出命令处理器，复用 `src/adapters/export/*` 与 `ExportProgressModal`。
+/// 导出回调在工作台租约结束后执行，因而可直接回写通知并保留原始文档目标。
 pub(super) fn build_export_command_handler(
     workbench: WeakEntity<Workbench>,
 ) -> ExportCommandHandler {
@@ -196,13 +203,8 @@ pub(super) fn build_export_command_handler(
                             .shell
                             .export_selection_empty
                             .clone();
-                        let wb = workbench.clone();
-                        // `on_export_request` 由 `Workbench::dispatch_document_command` 同步触发，
-                        // 必须经 `window.defer` 回写通知，避免 GPUI 实体重入更新 panic。
-                        window.defer(cx, move |_window, cx| {
-                            let _ = wb.update(cx, |wb, cx| {
-                                wb.show_notice(NoticeLevel::Warning, msg, cx);
-                            });
+                        let _ = workbench.update(cx, |wb, cx| {
+                            wb.show_notice(NoticeLevel::Warning, msg, cx);
                         });
                         return;
                     }
@@ -212,11 +214,8 @@ pub(super) fn build_export_command_handler(
                             .shell
                             .command_unsupported_template
                             .replace("{detail}", &kind.progress_label(&strings));
-                        let wb = workbench.clone();
-                        window.defer(cx, move |_window, cx| {
-                            let _ = wb.update(cx, |wb, cx| {
-                                wb.show_notice(NoticeLevel::Warning, msg, cx);
-                            });
+                        let _ = workbench.update(cx, |wb, cx| {
+                            wb.show_notice(NoticeLevel::Warning, msg, cx);
                         });
                         return;
                     }

@@ -51,6 +51,7 @@ pub enum CloseStepOutcome {
 /// 工作台当前正在进行的唯一关闭工作流上下文。
 #[derive(Clone, Debug)]
 pub(super) struct ActiveCloseWorkflow {
+    pub(super) id: uuid::Uuid,
     pub(super) state: CloseWorkflowState,
     pub(super) single_target: Option<(PaneId, TabId)>,
     pub(super) pane_target: Option<PaneId>,
@@ -302,6 +303,7 @@ impl Workbench {
                     summary,
                 });
                 self.active_close = Some(ActiveCloseWorkflow {
+                    id: uuid::Uuid::new_v4(),
                     state: workflow,
                     single_target,
                     pane_target,

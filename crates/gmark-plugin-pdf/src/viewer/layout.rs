@@ -338,8 +338,9 @@ impl PdfLayout {
         self.clamp_scroll();
     }
 
-    /// Scrolls by delta `(dx, dy)` in logical pixels and clamps to bounds.
+    /// 跨页滚动时重新适应新当前页，同时保持阅读锚点。
     pub fn scroll_by(&mut self, dx: f32, dy: f64) {
+        let previous_page = self.current_page();
         if dx.is_finite() {
             self.scroll_x += dx;
         }
@@ -347,6 +348,9 @@ impl PdfLayout {
             self.scroll_y += dy;
         }
         self.clamp_scroll();
+        if self.fit_mode == FitMode::Page && self.current_page() != previous_page {
+            self.set_fit_mode(FitMode::Page);
+        }
     }
 
     /// Sets scroll offsets directly and clamps to document bounds.
@@ -411,14 +415,34 @@ impl PdfLayout {
     }
 
     /// Scrolls smoothly to the top of `page` (0-based).
+    /// 适应页面时先以目标页尺寸计算缩放，再定位，避免沿用上一页比例。
     pub fn scroll_to_page(&mut self, page: u32) {
         if self.pages.is_empty() {
             return;
         }
         let clamped = page.min(self.page_count().saturating_sub(1));
+        if self.fit_mode == FitMode::Page {
+            self.recompute_page_fit_zoom(clamped);
+            self.rebuild_offsets();
+        }
         if let Some(rect) = self.page_rect(clamped) {
             self.scroll_y = (rect.y - f64::from(PAGE_MARGIN)).max(0.0);
             self.clamp_scroll();
+        }
+    }
+
+    /// 指定页面避免布局变更前仍按旧的当前页计算适应比例。
+    fn recompute_page_fit_zoom(&mut self, page: u32) {
+        if self.viewport_w <= 2.0 * PAGE_MARGIN || self.viewport_h <= 2.0 * PAGE_MARGIN {
+            return;
+        }
+        if let Some(page) = self.pages.get(page as usize) {
+            let width = (self.viewport_w - 2.0 * PAGE_MARGIN).max(32.0);
+            let height = (self.viewport_h - 2.0 * PAGE_MARGIN).max(32.0);
+            self.zoom = clamp_zoom(
+                (width / (page.width.max(1.0) * PT_TO_LPX))
+                    .min(height / (page.height.max(1.0) * PT_TO_LPX)),
+            );
         }
     }
 
