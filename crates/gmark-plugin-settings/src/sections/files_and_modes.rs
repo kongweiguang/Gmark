@@ -5,7 +5,7 @@ use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
 use crate::ui::{settings_block, settings_readonly_badge, settings_row};
-use crate::ui_select::{SelectOption, dropdown_select};
+use crate::ui_select::{SelectAppearance, SelectOption, dropdown_select};
 use gmark_ui::theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences};
 use gpui::*;
 use std::rc::Rc;
@@ -111,8 +111,10 @@ pub(crate) fn render(
             options,
             current.to_owned(),
             Rc::new(move |next: String, this, cx| this.set_format_default_mode(format, &next, cx)),
-            theme,
-            visual_prefs,
+            SelectAppearance {
+                theme,
+                visual_prefs,
+            },
             cx,
         );
         rows.push(mode_row(

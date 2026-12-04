@@ -22,7 +22,7 @@ use crate::state::SettingsView;
 use crate::ui::{
     SegmentedOption, segmented_selector, settings_block, settings_row, settings_switch_row,
 };
-use crate::ui_select::{SelectOption, dropdown_select};
+use crate::ui_select::{SelectAppearance, SelectOption, dropdown_select};
 
 /// 渲染「Markdown」页头右侧页级操作按钮（导入/导出/打开样式目录）。
 pub(crate) fn render_page_actions(
@@ -170,6 +170,7 @@ pub(crate) fn render(
     blocks
 }
 
+/// 将资源插入策略与媒体设置放在一起，便于用同一搜索词查找。
 fn render_media_and_insert_rows(
     view: &SettingsView,
     query: &str,
@@ -337,8 +338,10 @@ fn render_media_and_insert_rows(
                 Rc::new(move |next, this, cx| {
                     this.mutate_preferences(|prefs| prefs.image_paste_behavior = next, cx);
                 }),
-                theme,
-                visual_prefs,
+                SelectAppearance {
+                    theme,
+                    visual_prefs,
+                },
                 cx,
             ),
             theme,

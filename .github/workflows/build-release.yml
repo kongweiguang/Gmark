@@ -410,17 +410,17 @@ jobs:
           ## Installers
 
           - Windows x64: run the Setup EXE.
-          - macOS: open the DMG and drag gmark to Applications. These builds are unsigned,
+          - macOS: open the DMG and drag Gmark to Applications. These builds are unsigned,
             so macOS requires manual approval in Privacy & Security.
           - Linux x64: use the AppImage or install the DEB.
 
-          gmark verifies signed update manifests and installer hashes before starting an update.
+          Gmark verifies signed update manifests and installer hashes before starting an update.
           Windows installers are currently unsigned and may trigger SmartScreen.
           Clients older than the updater-v2 repair cannot be fixed retroactively: after choosing
-          update, close gmark normally when prompted, or run the downloaded system installer once.
+          update, close Gmark normally when prompted, or run the downloaded system installer once.
           Versions using the Velopack layout install and restart through its maintained lifecycle;
           Gmark still verifies the signed release pointer, size, and SHA-256 before handoff.
-          gmark is open source under GPL-3.0-or-later.
+          Gmark is open source under GPL-3.0-or-later.
           EOF
           if [[ -n "$USER_NOTES" ]]; then printf '\n%s\n' "$USER_NOTES" >> "$notes"; fi
           title="$RELEASE_TITLE"

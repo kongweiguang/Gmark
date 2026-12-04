@@ -8,7 +8,7 @@ use gpui::*;
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
-use crate::ui::{settings_block, settings_child_switch_row, settings_switch_row};
+use crate::ui::{ChildSwitchState, settings_block, settings_child_switch_row, settings_switch_row};
 
 /// 渲染「工作区与状态栏」设置分区。
 pub(crate) fn render(
@@ -113,8 +113,10 @@ pub(crate) fn render(
             Some("icon/ui/panel-left.svg"),
             label_sidebar,
             desc_sidebar,
-            sb.show_sidebar_toggle,
-            !sb.enabled,
+            ChildSwitchState {
+                checked: sb.show_sidebar_toggle,
+                disabled: !sb.enabled,
+            },
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_sidebar_toggle = !p.status_bar.show_sidebar_toggle,
@@ -140,8 +142,10 @@ pub(crate) fn render(
             Some("icon/ui/split.svg"),
             label_mode,
             desc_mode,
-            sb.show_mode_switch,
-            !sb.enabled,
+            ChildSwitchState {
+                checked: sb.show_mode_switch,
+                disabled: !sb.enabled,
+            },
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_mode_switch = !p.status_bar.show_mode_switch,
@@ -163,8 +167,10 @@ pub(crate) fn render(
             Some("icon/ui/type.svg"),
             label_words,
             desc_words,
-            sb.show_word_count,
-            !sb.enabled,
+            ChildSwitchState {
+                checked: sb.show_word_count,
+                disabled: !sb.enabled,
+            },
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_word_count = !p.status_bar.show_word_count,
@@ -186,8 +192,10 @@ pub(crate) fn render(
             Some("icon/ui/code.svg"),
             label_cursor,
             desc_cursor,
-            sb.show_cursor_position,
-            !sb.enabled,
+            ChildSwitchState {
+                checked: sb.show_cursor_position,
+                disabled: !sb.enabled,
+            },
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_cursor_position = !p.status_bar.show_cursor_position,

@@ -39,6 +39,9 @@ use crate::pack_ops::{ThemeCatalogSignature, capture_theme_catalog_signature};
 /// 默认防抖自动落盘延迟（250ms），兼顾快速连点合并与及时持久化。
 pub const DEFAULT_AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
+/// 每个触发器在布局时记录自身边界和最宽选项，供浮层定位。
+type SelectMeasurements = BTreeMap<String, (Bounds<Pixels>, Pixels)>;
+
 /// 工作台标签页内设置主视图实体。
 pub struct SettingsView {
     item_id: PaneItemId,
@@ -47,7 +50,7 @@ pub struct SettingsView {
     pub(crate) hooks: SettingsHostHooks,
     pub(crate) active_section: SettingsSection,
     pub(crate) open_select_id: Option<SharedString>,
-    pub(crate) select_bounds: Rc<RefCell<BTreeMap<String, (Bounds<Pixels>, Pixels)>>>,
+    pub(crate) select_bounds: Rc<RefCell<SelectMeasurements>>,
     pub(crate) select_focus: RefCell<BTreeMap<String, FocusHandle>>,
     pub(crate) select_cursor: usize,
     pub(crate) select_scroll: ScrollHandle,

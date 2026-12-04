@@ -18,7 +18,7 @@ use crate::state::SettingsView;
 use crate::ui::{
     SegmentedOption, segmented_selector, settings_block, settings_row, settings_switch_row,
 };
-use crate::ui_select::{SelectOption, dropdown_select};
+use crate::ui_select::{SelectAppearance, SelectOption, dropdown_select};
 
 /// 渲染「通用」设置分区。
 pub(crate) fn render(
@@ -61,8 +61,10 @@ pub(crate) fn render(
             Rc::new(move |next, this, cx| {
                 this.mutate_preferences(|prefs| prefs.default_language_id = next, cx);
             }),
-            theme,
-            visual_prefs,
+            SelectAppearance {
+                theme,
+                visual_prefs,
+            },
             cx,
         );
         let mut lang_controls = div()

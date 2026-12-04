@@ -15,17 +15,28 @@ pub(crate) struct SelectOption<T> {
     pub slug: String,
 }
 
+type OnSelect<T> = Rc<dyn Fn(T, &mut SettingsView, &mut Context<SettingsView>)>;
+
+/// 触发器与浮层共用同一帧的主题与材质偏好。
+pub(crate) struct SelectAppearance<'a> {
+    pub theme: &'a Theme,
+    pub visual_prefs: ResolvedVisualPreferences,
+}
+
 /// 将触发器测量与浮层分开，避免滚动容器裁剪菜单或点击穿透。
 pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
     view: &SettingsView,
     id: &'static str,
     options: Vec<SelectOption<T>>,
     selected: T,
-    on_select: Rc<dyn Fn(T, &mut SettingsView, &mut Context<SettingsView>)>,
-    theme: &Theme,
-    visual_prefs: ResolvedVisualPreferences,
+    on_select: OnSelect<T>,
+    appearance: SelectAppearance<'_>,
     cx: &Context<SettingsView>,
 ) -> AnyElement {
+    let SelectAppearance {
+        theme,
+        visual_prefs,
+    } = appearance;
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let elevated = wb.material(SurfaceKind::Elevated, visual_prefs);

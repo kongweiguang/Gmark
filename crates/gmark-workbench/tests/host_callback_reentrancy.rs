@@ -527,7 +527,7 @@ fn save_as_request_keeps_original_tab_and_rejects_stale_item(cx: &mut TestAppCon
                 .expect("original item remains valid");
             item.execute_save(&target, false, window, cx)
                 .expect("save mock");
-            assert_eq!(wb.take_save_as_request(&request, cx).is_none(), true);
+            assert!(wb.take_save_as_request(&request, cx).is_none());
             let replacement = MockPaneItem::create(
                 FormatId::MARKDOWN,
                 DocumentCapabilities::markdown(),

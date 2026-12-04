@@ -255,21 +255,25 @@ pub(crate) fn settings_switch_row(
     )
 }
 
+pub(crate) struct ChildSwitchState {
+    pub checked: bool,
+    pub disabled: bool,
+}
+
 /// 禁用子开关保留原值，父项恢复后用户仍能找回原来的配置。
 pub(crate) fn settings_child_switch_row(
     id: &'static str,
     icon: Option<&'static str>,
     label: impl Into<SharedString>,
     description: impl Into<SharedString>,
-    checked: bool,
-    disabled: bool,
+    state: ChildSwitchState,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
 ) -> AnyElement {
     let toggle = Switch::new(id)
         .debug_selector(id)
-        .checked(checked)
-        .disabled(disabled)
+        .checked(state.checked)
+        .disabled(state.disabled)
         .on_click(on_toggle)
         .into_any_element();
     let row = settings_row(
@@ -281,7 +285,7 @@ pub(crate) fn settings_child_switch_row(
         theme,
     );
     div()
-        .when(disabled, |s| s.opacity(0.55))
+        .when(state.disabled, |s| s.opacity(0.55))
         .child(row)
         .into_any_element()
 }
