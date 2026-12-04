@@ -49,9 +49,38 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
     let keyboard_options = options.clone();
     let keyboard_select = Rc::clone(&on_select);
     let bounds_store = Rc::clone(&view.select_bounds);
+    let measure_labels: Vec<SharedString> = options.iter().map(|opt| opt.label.clone()).collect();
     let probe = canvas(
-        move |bounds, _, _| {
-            bounds_store.borrow_mut().insert(id.to_owned(), bounds);
+        move |bounds, window, _| {
+            // 使用与菜单文本一致的字体和字号，避免按字符数误判中英文或宽字形。
+            let font = window.text_style().font();
+            let font_size = rems(0.75).to_pixels(window.rem_size());
+            let max_label_width = measure_labels
+                .iter()
+                .flat_map(|label| label.split('\n'))
+                .filter(|line| !line.is_empty())
+                .map(|line| {
+                    window
+                        .text_system()
+                        .shape_line(
+                            line.to_owned().into(),
+                            font_size,
+                            &[TextRun {
+                                len: line.len(),
+                                font: font.clone(),
+                                color: Hsla::default(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            }],
+                            None,
+                        )
+                        .width
+                })
+                .fold(px(0.0), Pixels::max);
+            bounds_store
+                .borrow_mut()
+                .insert(id.to_owned(), (bounds, max_label_width));
         },
         |_, _, _, _| {},
     )
@@ -159,33 +188,45 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
         let panel_selector = format!("{id}-panel");
         let debug_panel = panel_selector.clone();
         // 在上下空间中选择更宽裕的一侧，始终让触发器处于遮罩之上而非菜单下方。
-        let bounds = view.select_bounds.borrow().get(id).copied();
-        let (origin, panel_height) = if let Some(bounds) = bounds {
+        let geometry = view.select_bounds.borrow().get(id).copied();
+        let viewport_width = (view.select_viewport.width - px(16.0)).max(px(0.0));
+        let (origin, panel_width, panel_height) = if let Some((bounds, max_label_width)) = geometry
+        {
+            // 包含边框、内边距、勾选图标和间距；较长菜单仅向左扩展。
+            let panel_width = (max_label_width + px(48.0))
+                .max(bounds.size.width.max(px(148.0)))
+                .min(px(220.0))
+                .min(viewport_width)
+                .min((bounds.right() - px(8.0)).max(px(0.0)));
+            let left = (bounds.right() - panel_width).max(px(8.0));
             let above = (bounds.top() - px(10.0)).max(px(0.0));
             let below = (view.select_viewport.height - bounds.bottom() - px(10.0)).max(px(0.0));
             let desired = px(options.len() as f32 * 30.0 + 8.0);
             if below >= desired || below >= above {
                 (
-                    point(bounds.left(), bounds.bottom() + px(2.0)),
+                    point(left, bounds.bottom() + px(2.0)),
+                    panel_width,
                     desired.min(below),
                 )
             } else {
                 let height = desired.min(above);
                 (
-                    point(bounds.left(), bounds.top() - height - px(2.0)),
+                    point(left, bounds.top() - height - px(2.0)),
+                    panel_width,
                     height,
                 )
             }
         } else {
             (
                 point(px(8.0), px(8.0)),
+                px(148.0).min(viewport_width),
                 (view.select_viewport.height - px(16.0)).max(px(0.0)),
             )
         };
         let mut panel = div()
             .id(SharedString::from(panel_selector))
             .debug_selector(move || debug_panel.clone())
-            .w(px(220.0).min((view.select_viewport.width - px(16.0)).max(px(0.0))))
+            .w(panel_width)
             .h(panel_height)
             .overflow_y_scroll()
             .track_scroll(&view.select_scroll)
@@ -225,8 +266,13 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                     } else {
                         elevated.background
                     })
-                    .hover(move |s| s.bg(wb.control_hover))
                     .cursor_pointer()
+                    .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                        if *hovered && this.select_cursor != index {
+                            this.select_cursor = index;
+                            cx.notify();
+                        }
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _window, cx| {

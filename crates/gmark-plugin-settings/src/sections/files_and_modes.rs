@@ -30,6 +30,7 @@ pub(crate) fn render(
             "desc_default_mode_markdown",
             "markdown md 默认模式",
             modes.markdown.as_str(),
+            "icon/workspace/markdown.svg",
         ),
         (
             "json",
@@ -38,6 +39,7 @@ pub(crate) fn render(
             "desc_default_mode_json",
             "json structured data 结构化数据 默认模式",
             modes.json.as_str(),
+            "icon/ui/code.svg",
         ),
         (
             "jsonl",
@@ -46,6 +48,7 @@ pub(crate) fn render(
             "desc_default_mode_jsonl",
             "jsonl ndjson json lines structured data 行分隔 结构化数据 默认模式",
             modes.jsonl.as_str(),
+            "icon/ui/list.svg",
         ),
         (
             "csv_tsv",
@@ -54,6 +57,7 @@ pub(crate) fn render(
             "desc_default_mode_csv_tsv",
             "csv tsv table tabular structured data 表格 结构化数据 默认模式",
             modes.csv_tsv.as_str(),
+            "icon/ui/table.svg",
         ),
         (
             "svg",
@@ -62,6 +66,7 @@ pub(crate) fn render(
             "desc_default_mode_svg",
             "svg vector graphics image media 矢量图 图片 媒体 默认模式",
             modes.svg.as_str(),
+            "icon/ui/image.svg",
         ),
     ];
     let all_modes = matches_query(
@@ -71,7 +76,7 @@ pub(crate) fn render(
             "default mode open 默认模式 默认打开方式",
         ],
     );
-    for (format, id, label_key, desc_key, keywords, current) in entries {
+    for (format, id, label_key, desc_key, keywords, current, icon) in entries {
         let label = i18n.text(label_key);
         let desc = i18n.text(desc_key);
         if !all_modes
@@ -115,6 +120,7 @@ pub(crate) fn render(
             label,
             desc,
             control,
+            icon,
             theme,
         ));
     }
@@ -128,13 +134,14 @@ pub(crate) fn render(
         ));
     }
     let mut rows = Vec::new();
-    for (id, label_key, desc_key, badge_key, keywords) in [
+    for (id, label_key, desc_key, badge_key, keywords, icon) in [
         (
             "image",
             "label_fixed_mode_image",
             "desc_fixed_mode_image",
             "badge_fixed_preview",
             "image raster png jpg jpeg webp gif bmp ico preview canvas readonly media 图片 位图 预览 画布 媒体",
+            "icon/ui/preview.svg",
         ),
         (
             "pdf",
@@ -142,6 +149,7 @@ pub(crate) fn render(
             "desc_fixed_mode_pdf",
             "badge_fixed_preview",
             "pdf fixed preview 只读预览 默认模式 文档",
+            "icon/ui/file.svg",
         ),
         (
             "plain-text",
@@ -149,6 +157,7 @@ pub(crate) fn render(
             "desc_fixed_mode_plain_text",
             "badge_fixed_source",
             "plain text txt log code source editor fixed 纯文本 文本 代码 源码 固定",
+            "icon/ui/align-left.svg",
         ),
     ] {
         let label = i18n.text(label_key);
@@ -159,7 +168,7 @@ pub(crate) fn render(
         ) {
             rows.push(settings_row(
                 format!("settings-row-fixed-mode-{id}"),
-                Some("icon/ui/file.svg"),
+                Some(icon),
                 label,
                 Some(desc.into()),
                 settings_readonly_badge(i18n.text(badge_key), theme),
@@ -299,6 +308,7 @@ fn mode_row(
     label: String,
     description: String,
     control: AnyElement,
+    icon: &'static str,
     theme: &Theme,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
@@ -315,7 +325,7 @@ fn mode_row(
         .gap(px(10.0))
         .child(
             svg()
-                .path("icon/ui/file.svg")
+                .path(icon)
                 .size(px(15.0))
                 .flex_shrink_0()
                 .text_color(wb.icon),

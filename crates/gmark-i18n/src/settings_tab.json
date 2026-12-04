@@ -227,8 +227,8 @@
         "nav_files_and_modes": "Files & Opening Modes",
         "page_desc_files_and_modes": "Default opening modes and large-file loading.",
         "group_fixed_modes": "Fixed Opening Modes",
-        "label_fixed_mode_pdf": "PDF documents",
-        "desc_fixed_mode_pdf": ".pdf",
+        "label_fixed_mode_pdf": "PDF Documents (.pdf)",
+        "desc_fixed_mode_pdf": "PDF files always open in the read-only preview reader with bookmarks outline and search.",
         "plugin_name_pdf": "PDF Reader",
         "plugin_desc_pdf": "Built-in read-only PDF reader with tiled rendering, bookmarks, search, and text copy."
       }
@@ -459,10 +459,10 @@
         "nav_files_and_modes": "文件与打开方式",
         "page_desc_files_and_modes": "设置文件默认打开方式与大文件加载。",
         "group_fixed_modes": "固定模式格式说明",
-        "label_fixed_mode_pdf": "PDF 文档",
-        "desc_fixed_mode_pdf": ".pdf",
+        "label_fixed_mode_pdf": "PDF 文档 (.pdf)",
+        "desc_fixed_mode_pdf": "PDF 文档固定以只读预览打开，支持分页阅读、书签大纲与全文搜索。",
         "plugin_name_pdf": "PDF 阅读器",
-        "plugin_desc_pdf": "内置只读 PDF 阅读插件，支持瓦片渲染、书签大纲、全文搜索与文本复制"
+        "plugin_desc_pdf": "内置只读 PDF 阅读插件，支持瓦片渲染、书签大纲、全文搜索与文本复制。"
       }
     }
   }

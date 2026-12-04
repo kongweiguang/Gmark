@@ -5,6 +5,7 @@
 use gmark_config::{AppPreferences, FormatDefaultModes, ThemeAppearance, ThemePalette};
 use gmark_plugin_settings::{SettingsHostHooks, SettingsSection, SettingsView};
 use gmark_ui::{
+    actions::DismissTransientUi,
     i18n::I18nManager,
     theme::{ThemeManager, init_gpui_kit},
     visual_preferences::VisualPreferencesManager,
@@ -22,6 +23,202 @@ fn init_globals(cx: &mut TestAppContext, language_id: &str) {
         init_gpui_kit(cx);
         gmark_ui::actions::init(cx);
     });
+}
+
+/// 桌面快捷键先转换为动作，必须与无键位表时的按键回退一样关闭下拉框。
+#[gpui::test]
+async fn dismiss_action_closes_the_open_dropdown(cx: &mut TestAppContext) {
+    init_globals(cx, "zh-CN");
+    let handle = cx.add_window(|window, cx| {
+        let mut view = SettingsView::new(
+            AppPreferences::default(),
+            SettingsHostHooks::default(),
+            window,
+            cx,
+        );
+        view.select_section(SettingsSection::FilesAndModes, cx);
+        view
+    });
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(900.0), px(900.0)));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let trigger = visual
+        .debug_bounds("settings-format-mode-markdown")
+        .expect("markdown trigger");
+    visual.simulate_click(trigger.center(), gpui::Modifiers::none());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    handle
+        .update(&mut visual, |view, _, _| {
+            assert_eq!(view.open_select_id(), Some("settings-format-mode-markdown"));
+        })
+        .expect("open dropdown");
+
+    visual.dispatch_action(DismissTransientUi);
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    handle
+        .update(&mut visual, |view, _, _| {
+            assert_eq!(view.open_select_id(), None);
+        })
+        .expect("dismissed dropdown");
+    assert!(
+        visual
+            .debug_bounds("settings-format-mode-markdown-panel")
+            .is_none()
+    );
+}
+
+/// 短选项应与触发器齐边，且菜单不会穿过设置行所在分组的右边界。
+#[gpui::test]
+async fn short_dropdown_stays_inside_the_settings_group(cx: &mut TestAppContext) {
+    init_globals(cx, "zh-CN");
+    let handle = cx.add_window(|window, cx| {
+        let mut view = SettingsView::new(
+            AppPreferences::default(),
+            SettingsHostHooks::default(),
+            window,
+            cx,
+        );
+        view.select_section(SettingsSection::FilesAndModes, cx);
+        view
+    });
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(600.0), px(1100.0)));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let row = visual
+        .debug_bounds("settings-row-default-mode-markdown")
+        .expect("mode row");
+    let trigger = visual
+        .debug_bounds("settings-format-mode-markdown")
+        .expect("mode trigger");
+    visual.simulate_click(trigger.center(), gpui::Modifiers::none());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let panel = visual
+        .debug_bounds("settings-format-mode-markdown-panel")
+        .expect("mode panel");
+    assert!(panel.left() >= trigger.left() - px(1.0));
+    assert!(panel.right() <= trigger.right() + px(1.0));
+    assert!(panel.right() <= row.right() + px(1.0));
+    assert!((panel.size.width - trigger.size.width).abs() <= px(1.0));
+}
+
+/// 长选项可以向左扩展，但仍需与触发器右缘对齐并受视口宽度约束。
+#[gpui::test]
+async fn long_dropdown_expands_left_from_the_trigger(cx: &mut TestAppContext) {
+    init_globals(cx, "en-US");
+    let directory = tempfile::tempdir().expect("isolated language directory");
+    let dirs = gmark_config::AppDirs::from_root(directory.path().join("config"));
+    cx.update(|cx| {
+        let mut manager = I18nManager::new_with_language_id("en-US");
+        let path = directory.path().join("long-language.json");
+        std::fs::write(
+            &path,
+            r#"{"id":"long-language","name":"A deliberately very long language name","strings":{}}"#,
+        )
+        .expect("write language pack");
+        manager
+            .import_language_config_with_dirs(&path, &dirs)
+            .expect("import isolated language pack");
+        cx.set_global(manager);
+    });
+    let handle = cx.add_window(|window, cx| {
+        SettingsView::new(
+            AppPreferences::default(),
+            SettingsHostHooks::default(),
+            window,
+            cx,
+        )
+    });
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(600.0), px(900.0)));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let row = visual.debug_bounds("settings-row-language").expect("row");
+    let trigger = visual
+        .debug_bounds("settings-language-select")
+        .expect("language trigger");
+    visual.simulate_click(trigger.center(), gpui::Modifiers::none());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let panel = visual
+        .debug_bounds("settings-language-select-panel")
+        .expect("language panel");
+    assert!(panel.size.width > trigger.size.width);
+    assert!(panel.size.width <= px(220.0));
+    assert!((panel.right() - trigger.right()).abs() <= px(1.0));
+    assert!(panel.right() <= row.right() + px(1.0));
+    assert!(panel.left() >= px(8.0));
+}
+
+/// 指针和键盘使用同一个候选游标，悬停后回车应选择指针所在的行。
+#[gpui::test]
+async fn hovering_an_option_moves_the_keyboard_selection(cx: &mut TestAppContext) {
+    init_globals(cx, "zh-CN");
+    let handle = cx.add_window(|window, cx| {
+        let mut view = SettingsView::new(
+            AppPreferences::default(),
+            SettingsHostHooks::default(),
+            window,
+            cx,
+        );
+        view.select_section(SettingsSection::FilesAndModes, cx);
+        view
+    });
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(900.0), px(900.0)));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let trigger = visual
+        .debug_bounds("settings-format-mode-markdown")
+        .expect("markdown trigger");
+    visual.simulate_click(trigger.center(), gpui::Modifiers::none());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let option = visual
+        .debug_bounds("settings-format-mode-markdown-opt-source")
+        .expect("source option");
+    visual.simulate_mouse_move(option.center(), None, gpui::Modifiers::none());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.simulate_keystrokes("enter");
+    handle
+        .update(&mut visual, |view, _, _| {
+            assert_eq!(view.preferences().default_view_modes.markdown, "source");
+            assert_eq!(view.open_select_id(), None);
+        })
+        .expect("hovered option selected");
+}
+
+/// 视口尺寸变化后旧锚点立即失效，关闭菜单以免留下悬空遮罩。
+#[gpui::test]
+async fn resizing_the_viewport_dismisses_the_open_dropdown(cx: &mut TestAppContext) {
+    init_globals(cx, "zh-CN");
+    let handle = cx.add_window(|window, cx| {
+        let mut view = SettingsView::new(
+            AppPreferences::default(),
+            SettingsHostHooks::default(),
+            window,
+            cx,
+        );
+        view.select_section(SettingsSection::FilesAndModes, cx);
+        view
+    });
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(900.0), px(900.0)));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let trigger = visual
+        .debug_bounds("settings-format-mode-markdown")
+        .expect("markdown trigger");
+    visual.simulate_click(trigger.center(), gpui::Modifiers::none());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual
+            .debug_bounds("settings-format-mode-markdown-panel")
+            .is_some()
+    );
+
+    visual.simulate_resize(size(px(700.0), px(800.0)));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    handle
+        .update(&mut visual, |view, _, _| {
+            assert_eq!(view.open_select_id(), None);
+        })
+        .expect("dropdown closed after resize");
+    assert!(visual.debug_bounds("settings-select-backdrop").is_none());
 }
 
 /// 验证浮层真实鼠标命中与关闭流程，避免只测试设置状态而漏掉遮罩穿透。

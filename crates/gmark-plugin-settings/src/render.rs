@@ -30,8 +30,16 @@ use crate::ui::{
 };
 
 impl Render for SettingsView {
+    /// 视口改变会使上一帧的触发器坐标失效，先撤销浮层再布局新尺寸。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.select_viewport = window.viewport_size();
+        let next_viewport = window.viewport_size();
+        if self.select_viewport != Size::default()
+            && self.select_viewport != next_viewport
+            && self.open_select_id.is_some()
+        {
+            self.open_select_id = None;
+        }
+        self.select_viewport = next_viewport;
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let i18n = SettingsI18n::current(cx);
@@ -47,6 +55,16 @@ impl Render for SettingsView {
             .id("gmark-settings-root")
             .debug_selector(|| "gmark-settings-root".to_owned())
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(
+                |this, _: &gmark_ui::actions::DismissTransientUi, _window, cx| {
+                    if this.open_select_id.is_some() {
+                        this.close_select(cx);
+                        cx.stop_propagation();
+                    } else {
+                        cx.propagate();
+                    }
+                },
+            ))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.open_select_id.is_some() {
                     this.close_select(cx);

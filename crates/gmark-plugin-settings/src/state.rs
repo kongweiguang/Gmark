@@ -47,7 +47,7 @@ pub struct SettingsView {
     pub(crate) hooks: SettingsHostHooks,
     pub(crate) active_section: SettingsSection,
     pub(crate) open_select_id: Option<SharedString>,
-    pub(crate) select_bounds: Rc<RefCell<BTreeMap<String, Bounds<Pixels>>>>,
+    pub(crate) select_bounds: Rc<RefCell<BTreeMap<String, (Bounds<Pixels>, Pixels)>>>,
     pub(crate) select_focus: RefCell<BTreeMap<String, FocusHandle>>,
     pub(crate) select_cursor: usize,
     pub(crate) select_scroll: ScrollHandle,
