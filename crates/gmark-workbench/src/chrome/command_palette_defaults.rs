@@ -39,7 +39,7 @@ pub fn default_command_palette_catalog_localized(
     default_command_palette_catalog_with_shortcuts(strings, &BTreeMap::new())
 }
 
-/// 按当前 `I18nStrings` 与实时用户快捷键覆盖构造本地化内置命令目录。
+/// 按当前语言与实时快捷键构造命令目录，中英文说明均保持一致的品牌拼写。
 #[must_use]
 pub fn default_command_palette_catalog_with_shortcuts(
     strings: &I18nStrings,
@@ -404,8 +404,8 @@ pub fn default_command_palette_catalog_with_shortcuts(
                 id: "shell.check_updates",
                 label: strings.menu_check_updates.clone(),
                 description: pick(
-                    "检查是否有可用的 GMark 新版本",
-                    "Check whether a newer GMark release is available",
+                    "检查是否有可用的 Gmark 新版本",
+                    "Check whether a newer Gmark release is available",
                 ),
                 keywords: "update release upgrade 检查 更新",
                 shortcut: None,

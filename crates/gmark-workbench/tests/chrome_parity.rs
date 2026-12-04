@@ -17,7 +17,8 @@ use gmark_workbench::{
     chrome::{
         MenuBarItem, MenuBarView, StandardChromeSlot, TITLEBAR_BUTTON_WIDTH, TitleBarConfig,
         TitlebarControlStrategy, TitlebarDoubleClickStrategy, TitlebarDragStrategy,
-        WORKBENCH_TITLEBAR_HEIGHT, build_view_mode_picker_overlay_localized, open_view_mode_picker,
+        WORKBENCH_TITLEBAR_HEIGHT, build_view_mode_picker_overlay_localized,
+        default_command_palette_catalog_localized, open_view_mode_picker,
         titlebar_control_strategy_for_target_os, titlebar_double_click_strategy_for_target_os,
         titlebar_drag_strategy_for_target_os, titlebar_maximize_icon,
     },
@@ -30,8 +31,11 @@ use gpui::{AppContext as _, Decorations, Focusable as _, Modifiers, TestAppConte
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
+/// 应用词标和默认标题必须一致，同时保留各平台原有窗口控制策略。
 #[test]
 fn titlebar_platform_strategies_and_maximize_icons_match_original_main() {
+    assert_eq!(gmark_workbench::chrome::titlebar::APP_BRAND_NAME, "Gmark");
+    assert_eq!(TitleBarConfig::default().app_name.as_ref(), "Gmark");
     assert_eq!(
         titlebar_drag_strategy_for_target_os("windows", Decorations::Server),
         TitlebarDragStrategy::PlatformHitTest
@@ -83,11 +87,24 @@ fn titlebar_platform_strategies_and_maximize_icons_match_original_main() {
     );
 }
 
+/// 本地化标题与格式导航一起校验，防止界面语言切换时重新引入旧品牌拼写。
 #[test]
 fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     let zh = I18nStrings::zh_cn();
     assert_eq!(zh.menu_open_safe_source, "以安全源码模式打开");
-    assert_eq!(zh.help_about_title, "关于 GMark");
+    assert_eq!(zh.help_about_title, "关于 Gmark");
+    let en = I18nStrings::en_us();
+    for (strings, expected) in [
+        (&zh, "检查是否有可用的 Gmark 新版本"),
+        (&en, "Check whether a newer Gmark release is available"),
+    ] {
+        let commands = default_command_palette_catalog_localized(strings);
+        let update = commands
+            .iter()
+            .find(|command| command.id.as_ref() == "shell.check_updates")
+            .expect("update command");
+        assert_eq!(update.description.as_ref(), expected);
+    }
 
     let header_for = |format: Option<FormatId>, mode_label: Option<&str>| {
         let snap = ChromeSnapshot {
@@ -219,6 +236,7 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     assert!(picker_entries(FormatId::OPEN_FAILURE, &all_four).is_empty());
 }
 
+/// 验证词标、动态菜单和工作区共用标题栏时仍保留原交互与布局。
 #[gpui::test]
 fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -237,7 +255,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
             .with_document_sidebar(true, 240.0);
         chrome.titlebar_config = TitleBarConfig {
             enabled: true,
-            app_name: "GMark".into(),
+            app_name: "Gmark".into(),
             show_window_controls: true,
         };
         wb.set_workspace_slot(Box::new(ws_slot), cx);
@@ -442,7 +460,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
     assert!(help_items.iter().any(|item| matches!(
         item,
         MenuBarItem::Action { id, label, .. }
-            if id.as_ref() == "menu.help.about" && label.as_ref() == "关于 GMark"
+            if id.as_ref() == "menu.help.about" && label.as_ref() == "关于 Gmark"
     )));
 }
 

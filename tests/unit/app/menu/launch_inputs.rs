@@ -7,6 +7,7 @@ use super::super::{
     folder_window_title, resolve_folder_initial_files,
 };
 
+/// 窗口标题与输入路径路由一起校验，确保展示名更新不改变实际路径。
 #[test]
 fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
     assert_eq!(
@@ -52,7 +53,7 @@ fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
 
     assert_eq!(
         folder_window_title(std::path::Path::new(r"C:\repo\gmark-docs")).as_ref(),
-        "gmark-docs — GMark"
+        "gmark-docs — Gmark"
     );
 
     // 真实临时目录测试：含 README.md 自动打开；不含 README.md 返回空列表（打开干净未命名页）。

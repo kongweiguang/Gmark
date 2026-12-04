@@ -7,13 +7,13 @@
 use super::*;
 
 impl Theme {
-    /// 返回 GMark 第一方专属深色调色板——星夜石板（GMark Dark）。
+    /// 返回 Gmark 第一方专属深色调色板——星夜石板（Gmark Dark）。
     ///
     /// 编辑画布采用沉静午夜蓝灰石板 `#161A23` 配月霜正文 `#E2E8F2`（>13.5:1），
     /// 亮蔚蓝 `#5C9DFF` 用于链接与聚焦环，主按钮填充 `#3574F0` 配纯白文字。
     pub fn gmark_dark() -> Self {
         let mut theme = Self::paper_dark();
-        theme.name = "GMark Dark".into();
+        theme.name = "Gmark Dark".into();
         let colors = &mut theme.colors;
         colors.workbench = WorkbenchThemeTokens::gmark_dark();
         colors.editor_background = Hsla::from(rgba(0x161a23ff));
@@ -108,13 +108,13 @@ impl Theme {
         theme
     }
 
-    /// 返回 GMark 第一方专属浅色调色板——晴雾宣纸（GMark Light）。
+    /// 返回 Gmark 第一方专属浅色调色板——晴雾宣纸（Gmark Light）。
     ///
     /// 编辑画布采用清爽微冷宣白 `#FCFCFD` 配深墨正文 `#18202C`（>15:1），
     /// 钴蓝 `#2B6CE6` 品牌主色贯穿控件与链接，行内代码采用浅蓝胶囊 `#EEF2FA` 配深靛蓝 `#3749B8`。
     pub fn gmark_light() -> Self {
         let mut theme = Self::paper_light();
-        theme.name = "GMark Light".into();
+        theme.name = "Gmark Light".into();
         let colors = &mut theme.colors;
         colors.workbench = WorkbenchThemeTokens::gmark_light();
         colors.editor_background = Hsla::from(rgba(0xfcfcfdff));

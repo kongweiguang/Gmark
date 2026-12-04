@@ -8,6 +8,7 @@ use gmark_ui::theme::{
 };
 use gpui::WindowAppearance;
 
+/// 家族顺序按稳定 ID 决定，展示名应与浅深两种内置主题一致。
 #[test]
 fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family() -> Result<()> {
     let mut registry = ThemePackRegistry::with_builtins();
@@ -26,6 +27,16 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
             "nord"
         ],
         "builtin families must keep fixed order: GMark first -> 5 native -> solarized -> nord"
+    );
+    let gmark = registry.family("gmark").expect("gmark family");
+    assert_eq!(gmark.name, "Gmark");
+    assert_eq!(
+        gmark.light.as_ref().map(|item| item.name.as_str()),
+        Some("Gmark Light")
+    );
+    assert_eq!(
+        gmark.dark.as_ref().map(|item| item.name.as_str()),
+        Some("Gmark Dark")
     );
 
     // 双极性家族包含 light & dark；单极性 Nord 仅有 dark
@@ -92,13 +103,14 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
     Ok(())
 }
 
+/// 显示名称与持久化 ID 分别校验，确保改名不影响旧配置解析。
 #[test]
 fn theme_manager_resolves_families_single_polarity_and_legacy_ids() -> Result<()> {
     let mut manager = ThemeManager::default();
     assert_eq!(manager.current_theme_id(), "gmark-dark");
     assert_eq!(manager.available_theme_families().len(), 8);
     assert_eq!(manager.available_theme_families()[0].id, "gmark");
-    assert_eq!(manager.available_theme_families()[0].name, "GMark");
+    assert_eq!(manager.available_theme_families()[0].name, "Gmark");
 
     // 单极性家族 nord 在 Light 与 System(Light) 下均安全停留在 nord-dark，不回退为 Paper Light
     assert!(manager.set_theme_by_id("nord", ThemeAppearance::Light)?);

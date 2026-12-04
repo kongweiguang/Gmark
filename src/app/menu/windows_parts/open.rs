@@ -25,18 +25,18 @@ use super::open_parts::{
 };
 use crate::composition::DesktopComposition;
 
-/// 所有窗口统一生成标题，保证不同打开入口对同一路径使用一致的用户可见名称。
+/// 所有窗口统一生成标题，保证打开入口和空窗口使用一致的品牌拼写。
 pub(super) fn window_title(file_path: Option<&Path>) -> SharedString {
     if let Some(path) = file_path {
         format!(
-            "GMark - {}",
+            "Gmark - {}",
             path.file_name()
                 .map(|name| name.to_string_lossy())
                 .unwrap_or_else(|| path.to_string_lossy())
         )
         .into()
     } else {
-        SharedString::new("GMark")
+        SharedString::new("Gmark")
     }
 }
 

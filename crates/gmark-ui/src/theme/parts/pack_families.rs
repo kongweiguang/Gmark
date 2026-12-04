@@ -104,9 +104,10 @@ fn derive_family_id(id: &str, explicit_family: Option<&str>) -> String {
         .to_owned()
 }
 
+/// 家族显示名可随品牌调整，持久化的 family_id 仍保持稳定。
 fn derive_family_name(family_id: &str, summary_name: &str) -> String {
     match family_id {
-        "gmark" => return "GMark".to_owned(),
+        "gmark" => return "Gmark".to_owned(),
         "paper" => return "Paper".to_owned(),
         "xcode" => return "Xcode".to_owned(),
         "fleet" => return "Fleet".to_owned(),

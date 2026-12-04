@@ -14,7 +14,7 @@ use super::menu_bar_model::MenuBarItem;
 const CHECK_ICON: &str = "icon/ui/check.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 
-/// 渲染标题栏最左侧的 `GMark` 品牌词标按钮，点击展开或收起右侧菜单项。
+/// 词标与标题栏默认名称共享显示文案，避免菜单展开状态影响品牌拼写。
 pub(super) fn render_brand_button(
     theme: &Theme,
     style: MenuBarSurfaceStyle,
@@ -40,7 +40,7 @@ pub(super) fn render_brand_button(
         .font_weight(t.dialog_title_weight.to_font_weight())
         .text_color(style.text_primary)
         .whitespace_nowrap()
-        .child("GMark")
+        .child(super::titlebar::APP_BRAND_NAME)
         .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
             if event.standard_click() {
                 this.toggle_expanded_with_focus(window, cx);

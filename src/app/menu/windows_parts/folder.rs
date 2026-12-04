@@ -75,14 +75,14 @@ pub(crate) fn classify_launch_input_paths_with(
     }
 }
 
-/// 生成工作区文件夹窗口标题（例如 `gmark-docs — GMark`），根盘符等无末级名称时回退完整路径。
+/// 工作区标题保留路径的真实大小写；根盘符等无末级名称时回退完整路径。
 pub(crate) fn folder_window_title(folder: &Path) -> SharedString {
     let name = folder
         .file_name()
         .map(|segment| segment.to_string_lossy().into_owned())
         .filter(|segment| !segment.is_empty())
         .unwrap_or_else(|| folder.to_string_lossy().into_owned());
-    format!("{name} — GMark").into()
+    format!("{name} — Gmark").into()
 }
 
 /// 决定新工作区窗口初始要打开的文件列表：显式文件优先；仅传目录时通过 `read_dir` 精确保留磁盘真实文件名大小写探测根目录 README。

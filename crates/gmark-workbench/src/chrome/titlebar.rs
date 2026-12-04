@@ -25,6 +25,8 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::chrome::ChromeSnapshot;
 use crate::i18n::{current_i18n, is_chinese_strings};
 
+/// 标题栏显示品牌，独立于更新包及用户配置的持久化标识。
+pub const APP_BRAND_NAME: &str = "Gmark";
 /// 窗口标题栏固定紧凑高度（对齐原版 `TITLEBAR_MIN_HEIGHT`）。
 pub const WORKBENCH_TITLEBAR_HEIGHT: f32 = 34.0;
 /// 右侧窗口控制按钮宽度（对齐原版 `TITLEBAR_BUTTON_WIDTH`）。
@@ -74,10 +76,11 @@ pub struct TitleBarConfig {
 }
 
 impl Default for TitleBarConfig {
+    /// 默认配置复用标题栏词标，避免不同入口显示不一致的品牌拼写。
     fn default() -> Self {
         Self {
             enabled: true,
-            app_name: "GMark".into(),
+            app_name: APP_BRAND_NAME.into(),
             show_window_controls: false,
         }
     }

@@ -224,17 +224,18 @@ impl ThemePackRegistry {
         registry
     }
 
+    /// 显示名称可统一品牌拼写，条目 ID 必须保留以兼容已有主题设置。
     fn insert_builtin_entries(&mut self) {
         let natives: [BuiltinNativeSpec; 12] = [
             (
                 "gmark-dark",
-                "GMark Dark",
+                "Gmark Dark",
                 ThemePackAppearance::Dark,
                 Theme::gmark_dark,
             ),
             (
                 "gmark-light",
-                "GMark Light",
+                "Gmark Light",
                 ThemePackAppearance::Light,
                 Theme::gmark_light,
             ),

@@ -410,7 +410,7 @@ pub(super) struct ChromeSlotInputs {
     pub(super) quick_open: Entity<QuickOpenView>,
 }
 
-/// 构造桌面 Chrome 插槽，完整绑定标题栏、状态栏按钮、交互式大纲与全窗浮层实体。
+/// 构造桌面 Chrome 插槽，显示名称与工作台词标保持一致，并绑定各窗口实体。
 pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     let ChromeSlotInputs {
         workbench: weak_wb,
@@ -427,7 +427,7 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         .with_quick_open(quick_open);
     standard.titlebar_config = TitleBarConfig {
         enabled: true,
-        app_name: "GMark".into(),
+        app_name: "Gmark".into(),
         show_window_controls: cfg!(not(target_os = "macos")),
     };
 

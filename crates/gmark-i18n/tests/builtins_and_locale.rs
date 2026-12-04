@@ -58,6 +58,16 @@ fn builtins_preserve_the_complete_ui_key_set() {
 
     assert_eq!(english.get("menu_file"), Some("File"));
     assert_eq!(chinese.get("menu_file"), Some("文件"));
+    assert_eq!(english.get("help_about_title"), Some("About Gmark"));
+    assert_eq!(chinese.get("help_about_title"), Some("关于 Gmark"));
+    assert_eq!(
+        english.get("external_change_disk_modified_template"),
+        Some("'{path}' changed on disk outside Gmark.")
+    );
+    assert_eq!(
+        chinese.get("external_change_disk_modified_template"),
+        Some("“{path}”已在 Gmark 外部被修改。")
+    );
     assert_eq!(english.get("export_saving"), Some("Saving…"));
     assert_eq!(chinese.get("export_saving"), Some("正在保存…"));
     assert_eq!(english.get("export_cancelled"), Some("Export cancelled"));

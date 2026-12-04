@@ -7,6 +7,7 @@ use gmark_ui::theme::{
 };
 use gpui::{WindowAppearance, rgba};
 
+/// 显示名称可调整，但浅深主题仍必须保持各自的画布对比度。
 #[test]
 fn built_in_themes_have_stable_names_and_distinct_surfaces() {
     let gmark_dark = Theme::gmark_dark();
@@ -20,8 +21,8 @@ fn built_in_themes_have_stable_names_and_distinct_surfaces() {
     let claude_dark = Theme::claude_dark();
     let claude_light = Theme::claude_light();
 
-    assert_eq!(gmark_dark.name, "GMark Dark");
-    assert_eq!(gmark_light.name, "GMark Light");
+    assert_eq!(gmark_dark.name, "Gmark Dark");
+    assert_eq!(gmark_light.name, "Gmark Light");
     assert_ne!(
         gmark_dark.colors.editor_background,
         gmark_light.colors.editor_background

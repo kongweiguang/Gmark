@@ -107,6 +107,7 @@ const VIEW_IDX: usize = 3;
 
 const HELP_IDX: usize = 4;
 
+/// 系统语言未确定时，英文菜单仍需沿用统一的应用显示名称。
 #[test]
 fn build_menus_uses_english_fallback_by_default() {
     let theme_manager = ThemeManager::default();
@@ -119,9 +120,9 @@ fn build_menus_uses_english_fallback_by_default() {
         .collect::<Vec<_>>();
 
     #[cfg(target_os = "macos")]
-    assert_eq!(menu_names, vec!["GMark", "File", "Edit", "View", "Help"]);
+    assert_eq!(menu_names, vec!["Gmark", "File", "Edit", "View", "Help"]);
     #[cfg(not(target_os = "macos"))]
-    assert_eq!(menu_names, vec!["GMark", "File", "Edit", "View", "Help"]);
+    assert_eq!(menu_names, vec!["Gmark", "File", "Edit", "View", "Help"]);
 
     // New Tab is the primary document action; New Window remains adjacent.
     #[cfg(target_os = "macos")]
@@ -205,7 +206,7 @@ fn navigation_keeps_only_global_non_editor_capabilities() {
         .map(|menu| menu.name.as_ref())
         .collect::<Vec<_>>();
 
-    assert_eq!(menu_names, vec!["GMark", "File", "Edit", "View", "Help"]);
+    assert_eq!(menu_names, vec!["Gmark", "File", "Edit", "View", "Help"]);
     let edit_menu = &menus[EDIT_IDX];
     assert!(edit_menu.items.iter().all(
         |item| !matches!(item, MenuItem::Action { action, .. } if action.as_any().is::<CopyAsMarkdown>())
@@ -222,6 +223,7 @@ fn navigation_keeps_only_global_non_editor_capabilities() {
     ));
 }
 
+/// 语言切换只改变本地化菜单项，不改变应用品牌拼写。
 #[test]
 fn build_menus_uses_chinese_language_when_selected() {
     let theme_manager = ThemeManager::default();
@@ -244,9 +246,9 @@ fn build_menus_uses_chinese_language_when_selected() {
         .collect::<Vec<_>>();
 
     #[cfg(target_os = "macos")]
-    assert_eq!(menu_names, vec!["GMark", "文件", "编辑", "视图", "帮助"]);
+    assert_eq!(menu_names, vec!["Gmark", "文件", "编辑", "视图", "帮助"]);
     #[cfg(not(target_os = "macos"))]
-    assert_eq!(menu_names, vec!["GMark", "文件", "编辑", "视图", "帮助"]);
+    assert_eq!(menu_names, vec!["Gmark", "文件", "编辑", "视图", "帮助"]);
 
     #[cfg(target_os = "macos")]
     assert_eq!(action_name(&menus[1].items[0]), "新建标签页");

@@ -84,12 +84,12 @@ pub(crate) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
     .detach();
 }
 
-/// 在已持有的 `Workbench` 上直接打开「关于 GMark」信息弹窗，避免帧内重入 `window.update`。
+/// 在已持有的 `Workbench` 上直接打开「关于 Gmark」弹窗，避免帧内重入 `window.update`。
 pub(crate) fn show_about_dialog_on_workbench(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let strings = cx.global::<I18nManager>().strings().clone();
     let title = strings.help_about_title.clone();
     let body = format!(
-        "GMark {}\n{}\n\n{}",
+        "Gmark {}\n{}\n\n{}",
         env!("CARGO_PKG_VERSION"),
         strings.shell.about_tagline,
         strings.help_about_message,

@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// 构建平台原生菜单，与自绘顶栏保持一致的精简分组与命令语义。
+/// 原生菜单与自绘顶栏使用相同的品牌拼写，并保持各平台的命令语义。
 pub(super) fn build_menus(
     _theme_manager: &ThemeManager,
     i18n_manager: &I18nManager,
@@ -51,7 +51,7 @@ pub(super) fn build_menus(
 
     #[cfg(target_os = "macos")]
     let app_menu = Menu {
-        name: "GMark".into(),
+        name: "Gmark".into(),
         disabled: false,
         items: vec![
             MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
@@ -62,7 +62,7 @@ pub(super) fn build_menus(
 
     #[cfg(not(target_os = "macos"))]
     let app_menu = Menu {
-        name: "GMark".into(),
+        name: "Gmark".into(),
         disabled: false,
         items: vec![
             MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
