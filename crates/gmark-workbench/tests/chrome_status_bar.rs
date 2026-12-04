@@ -146,6 +146,131 @@ impl PaneItemHandle for StatusOverridePaneItem {
     }
 }
 
+/// 信息弹窗只保留互不重复的文档事实，并排除状态栏中的临时操作状态。
+#[gpui::test]
+fn document_info_filters_duplicate_and_transient_status_segments(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let (workbench, visual) = cx.add_window_view(|_, cx| Workbench::new(cx));
+    visual.update(|window, cx| {
+        let inner = MockPaneItem::create(
+            FormatId::PDF,
+            DocumentCapabilities::read_only_pdf(),
+            MockDocData::new("report.pdf", "", None, false),
+            "preview",
+            None,
+            cx,
+        );
+        inner
+            .state
+            .lock()
+            .expect("state")
+            .unsupported_commands
+            .push(DocumentCommand::ShowDocumentInfo);
+        let segment = |id: &str, label: &str, tooltip: Option<&str>| StatusBarSegment {
+            id: id.to_owned().into(),
+            label: label.to_owned().into(),
+            tooltip: tooltip.map(|text| text.to_owned().into()),
+        };
+        let item = StatusOverridePaneItem {
+            inner,
+            contribution: StatusBarContribution {
+                mode_label: Some("  pDf  ".into()),
+                custom_segments: vec![
+                    segment("pdf-page", "Page 1 / 3", Some("Current page")),
+                    segment("pdf-file-size", "4.4 KB", Some("File size")),
+                    segment("other-size", "4.4 kb", Some("Duplicate")),
+                    segment("author", "Ada", Some("Author")),
+                    segment("empty", "  ", Some("Empty")),
+                    segment("duplicate-format", "pdf", None),
+                    segment("pdf-zoom", "125%", Some("Zoom")),
+                    segment("pdf-deleted", "Deleted", Some("File removed")),
+                    segment("open-failure-kind", "Not Found", Some("Failure details")),
+                ],
+                ..StatusBarContribution::default()
+            },
+        };
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_pane(wb.focused_pane_id(), AnyPaneItem::new(item), true, cx)
+                .expect("open");
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::ShowDocumentInfo, window, cx),
+                CommandDispatchResult::Handled
+            );
+            let Some(ModalDialogState::Info(info)) = wb.overlays().modal() else {
+                panic!("missing info modal")
+            };
+            assert_eq!(
+                info.body.lines().collect::<Vec<_>>(),
+                [
+                    "Format: PDF",
+                    "Page 1 / 3",
+                    "File size: 4.4 KB",
+                    "Author: Ada"
+                ]
+            );
+        });
+    });
+}
+
+/// 非 PDF 文档继续使用本地化视图模式和插件提供的尺寸信息，编码值不重复展示。
+#[gpui::test]
+fn document_info_preserves_localized_mode_and_media_metadata(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    cx.update(|cx| gmark_ui::i18n::I18nManager::init_with_language_id(cx, "zh-CN"));
+    let (workbench, visual) = cx.add_window_view(|_, cx| Workbench::new(cx));
+    visual.update(|window, cx| {
+        let inner = MockPaneItem::create(
+            FormatId::SVG,
+            DocumentCapabilities::read_only_media(),
+            MockDocData::new("diagram.svg", "", None, false),
+            "preview",
+            None,
+            cx,
+        );
+        inner
+            .state
+            .lock()
+            .expect("state")
+            .unsupported_commands
+            .push(DocumentCommand::ShowDocumentInfo);
+        let item = StatusOverridePaneItem {
+            inner,
+            contribution: StatusBarContribution {
+                mode_label: Some("SVG Preview".into()),
+                encoding_label: Some("UTF-8".into()),
+                custom_segments: vec![
+                    StatusBarSegment {
+                        id: "media-dimensions".into(),
+                        label: "640×480".into(),
+                        tooltip: Some("SVG 预览尺寸".into()),
+                    },
+                    StatusBarSegment {
+                        id: "duplicate-encoding".into(),
+                        label: "utf-8".into(),
+                        tooltip: None,
+                    },
+                ],
+                ..StatusBarContribution::default()
+            },
+        };
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_pane(wb.focused_pane_id(), AnyPaneItem::new(item), true, cx)
+                .expect("open");
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::ShowDocumentInfo, window, cx),
+                CommandDispatchResult::Handled
+            );
+            let Some(ModalDialogState::Info(info)) = wb.overlays().modal() else {
+                panic!("missing info modal")
+            };
+            assert_eq!(
+                info.body.lines().collect::<Vec<_>>(),
+                ["格式: SVG", "编码: UTF-8", "预览", "SVG 预览尺寸: 640×480"]
+            );
+        });
+    });
+}
+
 #[gpui::test]
 fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
     cx: &mut TestAppContext,

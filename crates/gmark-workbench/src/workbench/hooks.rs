@@ -525,7 +525,7 @@ impl super::Workbench {
         }
     }
 
-    /// 当插件未原生实现 `ShowDocumentInfo` 时，由当前 `ChromeSnapshot` 生成基础文档信息弹窗。
+    /// 插件未实现信息弹窗时复用其状态快照；仅展示文档事实，避免把视图操作状态误当元数据。
     pub(super) fn open_fallback_document_info_modal(
         &mut self,
         item: &AnyPaneItem,
@@ -539,25 +539,59 @@ impl super::Workbench {
             snapshot.title.clone()
         };
         let mut lines = Vec::new();
-        if let Some(format) = snapshot.format_id {
-            let label = if format == FormatId::JSON_LINES {
+        let mut emitted_values = HashSet::new();
+        let format_label = snapshot.format_id.map(|format| {
+            if format == FormatId::JSON_LINES {
                 "JSONL".to_owned()
             } else {
                 format.as_str().to_ascii_uppercase()
-            };
+            }
+        });
+        if let Some(label) = &format_label {
+            emitted_values.insert(label.to_ascii_lowercase());
             lines.push(format!("{}: {label}", strings.document_sidebar_format));
         }
         if let Some(path) = item.file_path(cx) {
-            lines.push(path.display().to_string());
+            let path = path.display().to_string();
+            emitted_values.insert(path.to_ascii_lowercase());
+            lines.push(path);
         }
         if let Some(enc) = snapshot.status_bar.encoding_label.as_ref() {
+            emitted_values.insert(enc.trim().to_ascii_lowercase());
             lines.push(format!("{}: {enc}", strings.document_sidebar_encoding));
         }
         if let Some(eol) = snapshot.status_bar.line_ending_label.as_ref() {
+            emitted_values.insert(eol.trim().to_ascii_lowercase());
             lines.push(format!("{}: {eol}", strings.document_sidebar_line_endings));
         }
         if let Some(mode) = snapshot.status_bar.mode_label.as_ref() {
-            lines.push(crate::i18n::localize_mode_label(mode.as_ref(), &strings).to_string());
+            let mode = crate::i18n::localize_mode_label(mode.as_ref(), &strings);
+            if !mode.is_empty()
+                && !format_label
+                    .as_deref()
+                    .is_some_and(|format| mode.eq_ignore_ascii_case(format))
+            {
+                emitted_values.insert(mode.to_ascii_lowercase());
+                lines.push(mode.to_string());
+            }
+        }
+        for segment in &snapshot.status_bar.custom_segments {
+            let id = segment.id.as_ref();
+            let label = segment.label.trim();
+            if id.contains("zoom")
+                || id.ends_with("-deleted")
+                || id == "open-failure-kind"
+                || label.is_empty()
+                || !emitted_values.insert(label.to_ascii_lowercase())
+            {
+                continue;
+            }
+            let tooltip = segment.tooltip.as_deref().map(str::trim).filter(|tooltip| {
+                !id.ends_with("-page")
+                    && !tooltip.is_empty()
+                    && !tooltip.eq_ignore_ascii_case(label)
+            });
+            lines.push(tooltip.map_or_else(|| label.to_owned(), |text| format!("{text}: {label}")));
         }
         self.open_modal(
             crate::overlay::ModalDialogState::Info(crate::overlay::InfoModal {
