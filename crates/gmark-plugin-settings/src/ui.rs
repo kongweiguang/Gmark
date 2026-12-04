@@ -17,8 +17,8 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 pub(crate) use crate::ui_controls::{
-    PresetPill, SegmentedOption, StepperSpec, four_mode_selector, notice_banner,
-    segmented_selector, stepper_with_presets, svg_mode_selector,
+    PresetPill, SegmentedOption, StepperSpec, notice_banner, segmented_selector,
+    stepper_with_presets,
 };
 
 /// 左侧全高导航栏宽度（兼顾中文多文件类型分组标题与紧凑搜索框不裁切）。
@@ -253,6 +253,37 @@ pub(crate) fn settings_switch_row(
         toggle,
         theme,
     )
+}
+
+/// 禁用子开关保留原值，父项恢复后用户仍能找回原来的配置。
+pub(crate) fn settings_child_switch_row(
+    id: &'static str,
+    icon: Option<&'static str>,
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+) -> AnyElement {
+    let toggle = Switch::new(id)
+        .debug_selector(id)
+        .checked(checked)
+        .disabled(disabled)
+        .on_click(on_toggle)
+        .into_any_element();
+    let row = settings_row(
+        format!("row-{id}"),
+        icon,
+        label,
+        Some(description.into()),
+        toggle,
+        theme,
+    );
+    div()
+        .when(disabled, |s| s.opacity(0.55))
+        .child(row)
+        .into_any_element()
 }
 
 /// 渲染克制的无描边浅底纯文字只读信息胶囊（用于固定模式与只读策略说明，避免误以为可点击按钮）。

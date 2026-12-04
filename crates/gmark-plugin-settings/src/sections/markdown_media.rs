@@ -1,7 +1,6 @@
 // @author kongweiguang
 
 //! 5. Markdown 分区：
-//!    - Markdown 默认打开模式（`live`/`source`/`split`/`preview`，双向同步 `default_view_modes.markdown`）；
 //!    - 表格表头突出与拼写检查；
 //!    - 扁平 3 列 Markdown 样式预设卡片（零卡片套卡片）+ 页头导入/导出/打开目录 + 排版参数摘要；
 //!    - 媒体展示模式（`MediaDisplayPreferences`）与粘贴/拖入资源策略（`ImagePasteBehavior`）。
@@ -21,9 +20,9 @@ use crate::model::matches_query;
 use crate::sections::style_cards::render_markdown_style_block;
 use crate::state::SettingsView;
 use crate::ui::{
-    SegmentedOption, four_mode_selector, segmented_selector, settings_block, settings_row,
-    settings_switch_row,
+    SegmentedOption, segmented_selector, settings_block, settings_row, settings_switch_row,
 };
+use crate::ui_select::{SelectOption, dropdown_select};
 
 /// 渲染「Markdown」页头右侧页级操作按钮（导入/导出/打开样式目录）。
 pub(crate) fn render_page_actions(
@@ -95,39 +94,6 @@ pub(crate) fn render(
 
     // 1. 默认打开模式与写作行为
     let mut md_behavior_rows = Vec::new();
-    let mode_label = i18n.text("label_default_mode_markdown");
-    let mode_desc = i18n.text("desc_default_mode_markdown");
-    if matches_query(
-        query,
-        &[
-            &mode_label,
-            &mode_desc,
-            "markdown default mode live source split preview 默认打开模式 实时编辑 源码 分屏 预览",
-        ],
-    ) {
-        let weak = cx.entity().downgrade();
-        let control = four_mode_selector(
-            "settings-format-mode-markdown",
-            &prefs.default_view_modes.markdown,
-            Rc::new(move |next, _window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.set_format_default_mode("markdown", next, cx);
-                });
-            }),
-            theme,
-            visual_prefs,
-            i18n,
-        );
-        md_behavior_rows.push(settings_row(
-            "settings-row-default-mode-markdown",
-            Some("icon/workspace/markdown.svg"),
-            mode_label,
-            Some(mode_desc.into()),
-            control,
-            theme,
-        ));
-    }
-
     let label_th = i18n.text("label_show_table_headers");
     let desc_th = i18n.text("desc_show_table_headers");
     if matches_query(query, &[&label_th, &desc_th, "table header 表格 表头"]) {
@@ -218,6 +184,12 @@ fn render_media_and_insert_rows(
         query,
         &[
             &i18n.text("group_media_display"),
+            &i18n.text("label_media_image"),
+            &i18n.text("desc_media_image"),
+            &i18n.text("label_media_video_audio"),
+            &i18n.text("desc_media_video_audio"),
+            &i18n.text("label_media_file"),
+            &i18n.text("desc_media_file"),
             "media image video audio file attachment inline card link 媒体 图片 视频 音频 附件 卡片 链接",
         ],
     );
@@ -331,44 +303,43 @@ fn render_media_and_insert_rows(
             "paste drop image resource assets 粘贴 拖入 图片 资源",
         ],
     ) {
-        let weak_paste = cx.entity().downgrade();
         rows.push(settings_row(
             "settings-row-resource-insert",
             Some("icon/ui/clipboard.svg"),
             insert_label,
             Some(insert_desc.into()),
-            segmented_selector(
+            dropdown_select(
+                view,
                 "settings-resource-insert",
                 vec![
-                    SegmentedOption {
+                    SelectOption {
                         value: ImagePasteBehavior::None,
                         label: i18n.text("opt_insert_none").into(),
-                        slug: "none",
+                        slug: "none".to_owned(),
                     },
-                    SegmentedOption {
+                    SelectOption {
                         value: ImagePasteBehavior::CopyToDocumentFolder,
                         label: i18n.text("opt_insert_doc_folder").into(),
-                        slug: "doc",
+                        slug: "doc".to_owned(),
                     },
-                    SegmentedOption {
+                    SelectOption {
                         value: ImagePasteBehavior::CopyToAssetsFolder,
                         label: i18n.text("opt_insert_assets").into(),
-                        slug: "assets",
+                        slug: "assets".to_owned(),
                     },
-                    SegmentedOption {
+                    SelectOption {
                         value: ImagePasteBehavior::CopyToNamedAssetsFolder,
                         label: i18n.text("opt_insert_named").into(),
-                        slug: "named",
+                        slug: "named".to_owned(),
                     },
                 ],
                 view.preferences.image_paste_behavior,
-                Rc::new(move |next, _window, cx| {
-                    let _ = weak_paste.update(cx, |this, cx| {
-                        this.mutate_preferences(|prefs| prefs.image_paste_behavior = next, cx);
-                    });
+                Rc::new(move |next, this, cx| {
+                    this.mutate_preferences(|prefs| prefs.image_paste_behavior = next, cx);
                 }),
                 theme,
                 visual_prefs,
+                cx,
             ),
             theme,
         ));

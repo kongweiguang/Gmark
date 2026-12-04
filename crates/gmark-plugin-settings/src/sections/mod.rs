@@ -1,17 +1,15 @@
 // @author kongweiguang
 
-//! 设置页 11 个内容分区的路由分发与页级操作栏挂载。
+//! 设置页 9 个内容分区的路由分发与页级操作栏挂载。
 
 mod about;
 mod appearance;
 mod editor;
+mod files_and_modes;
 mod general;
-mod images_svg;
-mod large_files_text;
 mod markdown_media;
 mod plugins;
 mod shortcuts;
-mod structured_data;
 mod style_cards;
 mod theme_card;
 mod workbench;
@@ -62,14 +60,8 @@ pub(crate) fn render_section(
         SettingsSection::MarkdownMedia => {
             markdown_media::render(view, query, theme, visual_prefs, i18n, cx)
         }
-        SettingsSection::StructuredData => {
-            structured_data::render(view, query, theme, visual_prefs, i18n, cx)
-        }
-        SettingsSection::ImagesAndSvg => {
-            images_svg::render(view, query, theme, visual_prefs, i18n, cx)
-        }
-        SettingsSection::LargeFilesAndText => {
-            large_files_text::render(view, query, theme, visual_prefs, i18n)
+        SettingsSection::FilesAndModes => {
+            files_and_modes::render(view, query, theme, visual_prefs, i18n, cx)
         }
         SettingsSection::Shortcuts => shortcuts::render(view, query, theme, visual_prefs, i18n),
         SettingsSection::Plugins => plugins::render(view, query, theme, visual_prefs, i18n),

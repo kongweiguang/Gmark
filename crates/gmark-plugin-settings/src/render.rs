@@ -21,7 +21,8 @@ use gpui::{prelude::FluentBuilder, *};
 use gpui_kit::component::scroll::ScrollableElement as _;
 
 use crate::i18n::SettingsI18n;
-use crate::model::{SettingsNavGroup, SettingsSection};
+use crate::model::{SettingsNavGroup, SettingsSection, matches_query};
+use crate::render_nav_helpers::{nav_rail_background, render_nav_group_heading};
 use crate::sections;
 use crate::state::SettingsView;
 use crate::ui::{
@@ -29,7 +30,8 @@ use crate::ui::{
 };
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.select_viewport = window.viewport_size();
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let i18n = SettingsI18n::current(cx);
@@ -45,6 +47,12 @@ impl Render for SettingsView {
             .id("gmark-settings-root")
             .debug_selector(|| "gmark-settings-root".to_owned())
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.open_select_id.is_some() {
+                    this.close_select(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .flex()
             .flex_row()
@@ -377,6 +385,7 @@ impl SettingsView {
 
         let mut inner = div()
             .w_full()
+            .min_w(px(0.0))
             .max_w(px(SETTINGS_CONTENT_MAX_WIDTH))
             .mx_auto()
             .px(px(28.0))
@@ -438,10 +447,18 @@ impl SettingsView {
                     .child(i18n.text("search_no_results")),
             );
         } else {
+            // 索引将标题和设置内容合并匹配；正文只过滤尚未被标题解释的词。
+            let nav = i18n.text(self.active_section.nav_label_key());
+            let group = i18n.text(self.active_section.nav_group().label_key());
+            let row_query = query
+                .split_whitespace()
+                .filter(|token| !matches_query(token, &[&nav, &group]))
+                .collect::<Vec<_>>()
+                .join(" ");
             let section_elements = sections::render_section(
                 self,
                 self.active_section,
-                query,
+                &row_query,
                 theme,
                 visual_prefs,
                 i18n,
@@ -457,44 +474,10 @@ impl SettingsView {
             .debug_selector(|| "settings-content-scroll".to_owned())
             .flex_1()
             .min_h(px(0.0))
+            .min_w(px(0.0))
             .w_full()
             .overflow_y_scrollbar()
             .child(inner)
             .into_any_element()
     }
-}
-
-/// 浅色模式下左侧导航栏沿用编辑画布底色，使活动「设置」标签底边无缝衔接内容区。
-fn nav_rail_background(theme: &Theme) -> Hsla {
-    let wb = &theme.colors.workbench;
-    if wb.editor_surface.l > 0.5 {
-        wb.editor_surface
-    } else {
-        wb.navigation_surface
-    }
-}
-
-/// 渲染 `11px` 弱化导航分组标题（参考 Kerminal 侧栏分组视觉规范）。
-fn render_nav_group_heading(
-    group: SettingsNavGroup,
-    is_first: bool,
-    theme: &Theme,
-    i18n: &SettingsI18n,
-) -> AnyElement {
-    let wb = &theme.colors.workbench;
-    let group_id = format!("settings-nav-group-{}", group.id_slug());
-    let selector = group_id.clone();
-
-    div()
-        .id(SharedString::from(group_id))
-        .debug_selector(move || selector.clone())
-        .w_full()
-        .px(px(10.0))
-        .pt(if is_first { px(2.0) } else { px(12.0) })
-        .pb(px(3.0))
-        .text_size(px(11.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(wb.text_tertiary)
-        .child(i18n.text(group.label_key()))
-        .into_any_element()
 }

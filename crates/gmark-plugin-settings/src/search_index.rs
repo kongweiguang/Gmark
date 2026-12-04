@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页 10 分区静态搜索索引表（独立拆分以保持 `model.rs` 精简在 500 行内）。
+//! 设置页 9 分区静态搜索索引表（独立拆分以保持 `model.rs` 精简在 500 行内）。
 //!
 //! 覆盖基础与外观、文档与格式（含默认打开模式、Markdown、JSON/JSONL/CSV·TSV、SVG/图片/文本/大文件）
 //! 与系统与扩展全部条目的中英文关键词。
@@ -85,14 +85,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         desc_key: "desc_show_hidden_files",
         keywords: "hidden files workspace tab bar actions 隐藏文件 工作区 标签栏",
     },
-    // 4. Editor & Default Modes
-    SearchIndexSpec {
-        section: SettingsSection::Editor,
-        item_id: "editor.default_modes_overview",
-        label_key: "group_default_modes_overview",
-        desc_key: "page_desc_editor",
-        keywords: "default view mode open live source split preview markdown json jsonl csv tsv svg 默认打开模式 视图模式 实时编辑 源码 分屏 预览",
-    },
+    // 4. Editor
     SearchIndexSpec {
         section: SettingsSection::Editor,
         item_id: "editor.font_family",
@@ -144,8 +137,8 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
     },
     // 5. Markdown
     SearchIndexSpec {
-        section: SettingsSection::MarkdownMedia,
-        item_id: "markdown.default_mode",
+        section: SettingsSection::FilesAndModes,
+        item_id: "files.markdown_mode",
         label_key: "label_default_mode_markdown",
         desc_key: "desc_default_mode_markdown",
         keywords: "markdown md default mode live source split preview 默认打开模式 实时编辑 源码 分屏 预览",
@@ -185,73 +178,171 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         desc_key: "desc_spell_check",
         keywords: "markdown spell check spelling 拼写检查",
     },
-    // 6. Structured Data (JSON / CSV)
+    // 文件与打开方式
     SearchIndexSpec {
-        section: SettingsSection::StructuredData,
+        section: SettingsSection::FilesAndModes,
         item_id: "structured.json_mode",
         label_key: "label_default_mode_json",
         desc_key: "desc_default_mode_json",
         keywords: "json structured data default mode live source split preview 结构化数据 默认打开模式",
     },
     SearchIndexSpec {
-        section: SettingsSection::StructuredData,
+        section: SettingsSection::FilesAndModes,
         item_id: "structured.jsonl_mode",
         label_key: "label_default_mode_jsonl",
         desc_key: "desc_default_mode_jsonl",
-        keywords: "jsonl ndjson json lines structured data default mode 行分隔 结构化数据",
+        keywords: "jsonl ndjson json lines structured data default mode live source split preview 行分隔 结构化数据",
     },
     SearchIndexSpec {
-        section: SettingsSection::StructuredData,
+        section: SettingsSection::FilesAndModes,
         item_id: "structured.csv_tsv_mode",
         label_key: "label_default_mode_csv_tsv",
         desc_key: "desc_default_mode_csv_tsv",
-        keywords: "csv tsv table tabular structured data default mode 表格 结构化数据",
+        keywords: "csv tsv table tabular structured data default mode live source split preview 表格 结构化数据",
     },
+    // 图片与 SVG 打开方式
     SearchIndexSpec {
-        section: SettingsSection::StructuredData,
-        item_id: "structured.rendering_format",
-        label_key: "label_structured_preview_note",
-        desc_key: "desc_structured_preview_note",
-        keywords: "json csv preview readonly format save 预览 只读 格式化",
-    },
-    // 7. Images & SVG
-    SearchIndexSpec {
-        section: SettingsSection::ImagesAndSvg,
+        section: SettingsSection::FilesAndModes,
         item_id: "images_svg.svg_mode",
         label_key: "label_default_mode_svg",
         desc_key: "desc_default_mode_svg",
         keywords: "svg vector graphics image media default mode preview source split 矢量图 图片 媒体 默认打开模式",
     },
     SearchIndexSpec {
-        section: SettingsSection::ImagesAndSvg,
+        section: SettingsSection::FilesAndModes,
         item_id: "images_svg.raster_images",
         label_key: "label_fixed_mode_image",
         desc_key: "desc_fixed_mode_image",
         keywords: "image raster png jpg jpeg webp gif bmp ico preview canvas readonly media 图片 位图 预览 画布 媒体",
     },
-    // 8. Large Files & Plain Text
+    // 大文件与纯文本
     SearchIndexSpec {
-        section: SettingsSection::LargeFilesAndText,
+        section: SettingsSection::FilesAndModes,
         item_id: "large_files.threshold",
         label_key: "label_max_resident_mib",
         desc_key: "desc_max_resident_mib",
         keywords: "large file paged safe source mib threshold memory tiered loading 大文件 分级加载 分页 阈值 内存",
     },
     SearchIndexSpec {
-        section: SettingsSection::LargeFilesAndText,
+        section: SettingsSection::FilesAndModes,
         item_id: "large_files.strategy",
         label_key: "label_large_file_strategy",
         desc_key: "desc_large_file_strategy",
         keywords: "large file tiered paged safe source fallback 大文件 分级 分页 安全源码 策略",
     },
     SearchIndexSpec {
-        section: SettingsSection::LargeFilesAndText,
+        section: SettingsSection::FilesAndModes,
         item_id: "large_files.plain_text",
         label_key: "label_fixed_mode_plain_text",
         desc_key: "desc_fixed_mode_plain_text",
         keywords: "plain text txt log code source editor fixed 纯文本 文本 代码 源码 固定",
     },
-    // 10. About & Updates
+    SearchIndexSpec {
+        section: SettingsSection::FilesAndModes,
+        item_id: "files.pdf",
+        label_key: "label_fixed_mode_pdf",
+        desc_key: "desc_fixed_mode_pdf",
+        keywords: "pdf fixed preview 只读预览 默认模式",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Appearance,
+        item_id: "appearance.reduced_motion",
+        label_key: "label_reduced_motion",
+        desc_key: "desc_reduced_motion",
+        keywords: "reduced motion 动态效果",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Appearance,
+        item_id: "appearance.reduced_transparency",
+        label_key: "label_reduced_transparency",
+        desc_key: "desc_reduced_transparency",
+        keywords: "reduced transparency 透明度 减少透明度",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Appearance,
+        item_id: "appearance.high_contrast",
+        label_key: "label_high_contrast",
+        desc_key: "desc_high_contrast",
+        keywords: "high contrast 对比度",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.hidden",
+        label_key: "label_show_hidden_files",
+        desc_key: "desc_show_hidden_files",
+        keywords: "hidden files 隐藏文件",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.tab_actions",
+        label_key: "label_show_tab_bar_actions",
+        desc_key: "desc_show_tab_bar_actions",
+        keywords: "tab actions 标签栏",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.status_enabled",
+        label_key: "label_status_bar_enabled",
+        desc_key: "desc_status_bar_enabled",
+        keywords: "status bar 状态栏",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.status_sidebar",
+        label_key: "label_status_sidebar_toggle",
+        desc_key: "desc_status_sidebar_toggle",
+        keywords: "sidebar 侧栏",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.status_mode",
+        label_key: "label_status_mode_switch",
+        desc_key: "desc_status_mode_switch",
+        keywords: "mode 模式",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.status_words",
+        label_key: "label_status_word_count",
+        desc_key: "desc_status_word_count",
+        keywords: "word count 字数",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.status_cursor",
+        label_key: "label_status_cursor",
+        desc_key: "desc_status_cursor",
+        keywords: "cursor 光标",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
+        item_id: "editor.auto_pair_markdown",
+        label_key: "label_auto_pair_markdown",
+        desc_key: "desc_auto_pair_markdown",
+        keywords: "markdown pair 标记",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.media_image",
+        label_key: "label_media_image",
+        desc_key: "desc_media_image",
+        keywords: "image 图片",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.media_video",
+        label_key: "label_media_video_audio",
+        desc_key: "desc_media_video_audio",
+        keywords: "video audio 视频 音频",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.media_file",
+        label_key: "label_media_file",
+        desc_key: "desc_media_file",
+        keywords: "file attachment 附件",
+    },
+    // About & Updates
     SearchIndexSpec {
         section: SettingsSection::About,
         item_id: "about.info",

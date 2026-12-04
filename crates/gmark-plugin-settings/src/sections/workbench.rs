@@ -8,7 +8,7 @@ use gpui::*;
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
 use crate::state::SettingsView;
-use crate::ui::{settings_block, settings_switch_row};
+use crate::ui::{settings_block, settings_child_switch_row, settings_switch_row};
 
 /// 渲染「工作区与状态栏」设置分区。
 pub(crate) fn render(
@@ -108,12 +108,13 @@ pub(crate) fn render(
             "status bar sidebar outline 侧栏 大纲",
         ],
     ) {
-        sb_rows.push(settings_switch_row(
+        sb_rows.push(settings_child_switch_row(
             "settings-status-sidebar-toggle",
             Some("icon/ui/panel-left.svg"),
             label_sidebar,
             desc_sidebar,
             sb.show_sidebar_toggle,
+            !sb.enabled,
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_sidebar_toggle = !p.status_bar.show_sidebar_toggle,
@@ -134,12 +135,13 @@ pub(crate) fn render(
             "status bar mode live source split preview 模式",
         ],
     ) {
-        sb_rows.push(settings_switch_row(
+        sb_rows.push(settings_child_switch_row(
             "settings-status-mode-switch",
             Some("icon/ui/split.svg"),
             label_mode,
             desc_mode,
             sb.show_mode_switch,
+            !sb.enabled,
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_mode_switch = !p.status_bar.show_mode_switch,
@@ -156,12 +158,13 @@ pub(crate) fn render(
         query,
         &[&label_words, &desc_words, "status bar word count 字数"],
     ) {
-        sb_rows.push(settings_switch_row(
+        sb_rows.push(settings_child_switch_row(
             "settings-status-word-count",
             Some("icon/ui/type.svg"),
             label_words,
             desc_words,
             sb.show_word_count,
+            !sb.enabled,
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_word_count = !p.status_bar.show_word_count,
@@ -178,12 +181,13 @@ pub(crate) fn render(
         query,
         &[&label_cursor, &desc_cursor, "status bar cursor 光标"],
     ) {
-        sb_rows.push(settings_switch_row(
+        sb_rows.push(settings_child_switch_row(
             "settings-status-cursor",
             Some("icon/ui/code.svg"),
             label_cursor,
             desc_cursor,
             sb.show_cursor_position,
+            !sb.enabled,
             cx.listener(|this, _, _window, cx| {
                 this.mutate_preferences(
                     |p| p.status_bar.show_cursor_position = !p.status_bar.show_cursor_position,

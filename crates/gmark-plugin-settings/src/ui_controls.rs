@@ -7,15 +7,12 @@
 
 use std::rc::Rc;
 
-use gmark_config::FormatDefaultModes;
 use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
     controls::{Button, ButtonSize, ButtonVariant},
     theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences},
 };
 use gpui::{prelude::FluentBuilder, *};
-
-use crate::i18n::SettingsI18n;
 
 /// 分段单选按钮条目。
 pub(crate) struct SegmentedOption<T: Copy + PartialEq + 'static> {
@@ -91,83 +88,6 @@ pub(crate) fn segmented_selector<T: Copy + PartialEq + 'static>(
     }
 
     group.into_any_element()
-}
-
-/// 常规四模式文档（Markdown / JSON / JSONL / CSV·TSV）的默认打开模式分段选择器。
-pub(crate) fn four_mode_selector(
-    id_prefix: &'static str,
-    current_mode: &str,
-    on_select: SegmentedSelectHandler<&'static str>,
-    theme: &Theme,
-    visual_prefs: ResolvedVisualPreferences,
-    i18n: &SettingsI18n,
-) -> AnyElement {
-    let selected = FormatDefaultModes::normalize_four_mode(current_mode);
-    segmented_selector(
-        id_prefix,
-        vec![
-            SegmentedOption {
-                value: "live",
-                label: i18n.text("opt_view_mode_live").into(),
-                slug: "live",
-            },
-            SegmentedOption {
-                value: "source",
-                label: i18n.text("opt_view_mode_source").into(),
-                slug: "source",
-            },
-            SegmentedOption {
-                value: "split",
-                label: i18n.text("opt_view_mode_split").into(),
-                slug: "split",
-            },
-            SegmentedOption {
-                value: "preview",
-                label: i18n.text("opt_view_mode_preview").into(),
-                slug: "preview",
-            },
-        ],
-        selected,
-        on_select,
-        theme,
-        visual_prefs,
-    )
-}
-
-/// SVG 专用三模式默认打开选择器（仅 `preview` / `source` / `split`，明确不含 `live`）。
-pub(crate) fn svg_mode_selector(
-    id_prefix: &'static str,
-    current_mode: &str,
-    on_select: SegmentedSelectHandler<&'static str>,
-    theme: &Theme,
-    visual_prefs: ResolvedVisualPreferences,
-    i18n: &SettingsI18n,
-) -> AnyElement {
-    let selected = FormatDefaultModes::normalize_svg_mode(current_mode);
-    segmented_selector(
-        id_prefix,
-        vec![
-            SegmentedOption {
-                value: "preview",
-                label: i18n.text("opt_view_mode_preview").into(),
-                slug: "preview",
-            },
-            SegmentedOption {
-                value: "source",
-                label: i18n.text("opt_view_mode_source").into(),
-                slug: "source",
-            },
-            SegmentedOption {
-                value: "split",
-                label: i18n.text("opt_view_mode_split").into(),
-                slug: "split",
-            },
-        ],
-        selected,
-        on_select,
-        theme,
-        visual_prefs,
-    )
 }
 
 /// 步进器值与边界配置。

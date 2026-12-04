@@ -188,7 +188,7 @@ pub(crate) fn render_theme_swatch_card(
         .into_any_element()
 }
 
-/// `GMark` 第一方默认族展示克制的 `默认`/`Default` 轻徽标；其余双极性内置族不显示冗余标签；
+/// `Gmark` 第一方默认族展示克制的 `默认`/`Default` 轻徽标；其余双极性内置族不显示冗余标签；
 /// 单极性族显示 `仅深色`/`仅浅色` 轻徽标，用户族显示 `自定义`。
 fn family_badge_label(family: &ThemeFamily, i18n: &SettingsI18n) -> Option<String> {
     if family.is_builtin {

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GMark 工作台内单实例标签页设置插件（`crates/gmark-plugin-settings`）。
+//! Gmark 工作台内单实例标签页设置插件（`crates/gmark-plugin-settings`）。
 //!
 //! 架构约束：
 //! - 严格零依赖 `gmark-workbench`，仅通过 `gmark-plugin-sdk` 契约挂载为单实例工具标签页；
@@ -18,11 +18,15 @@ mod i18n;
 mod model;
 mod pack_ops;
 mod render;
+mod render_nav_helpers;
+mod resident;
 mod search_index;
 mod sections;
 mod state;
+mod state_notices;
 mod ui;
 mod ui_controls;
+mod ui_select;
 
 pub use handle::{SETTINGS_SINGLETON_KEY, SettingsPaneItemHandle, create_settings_pane_item};
 pub use hooks::{

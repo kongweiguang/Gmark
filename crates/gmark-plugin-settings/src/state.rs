@@ -8,7 +8,9 @@
 //! - 单飞写盘闭环保证同时最多存在一个后台磁盘写任务，返回后比对 `edit_generation`，
 //!   若落盘期间又产生新编辑则自动追写最新快照，杜绝乱序覆盖。
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,12 +22,12 @@ use gmark_config::AppPreferences;
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gmark_ui::{
     actions::ShortcutPlatform,
-    text::{TextInput, TextInputEvent, TextInputOptions},
+    text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions},
     theme::{ThemeFamily, ThemeManager, ThemePackRegistry, ThemeSummary},
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, SharedString, Subscription,
-    Task, Window,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle,
+    SharedString, Size, Subscription, Task, Window,
 };
 
 use crate::autosave::AutosaveCoordinator;
@@ -44,6 +46,12 @@ pub struct SettingsView {
     pub(crate) preferences: AppPreferences,
     pub(crate) hooks: SettingsHostHooks,
     pub(crate) active_section: SettingsSection,
+    pub(crate) open_select_id: Option<SharedString>,
+    pub(crate) select_bounds: Rc<RefCell<BTreeMap<String, Bounds<Pixels>>>>,
+    pub(crate) select_focus: RefCell<BTreeMap<String, FocusHandle>>,
+    pub(crate) select_cursor: usize,
+    pub(crate) select_scroll: ScrollHandle,
+    pub(crate) select_viewport: Size<Pixels>,
     pub(crate) shortcut_platform: ShortcutPlatform,
     pub(crate) search_input: Entity<TextInput>,
     pub(crate) search_query: String,
@@ -67,7 +75,7 @@ impl SettingsView {
     pub fn new(
         initial_preferences: AppPreferences,
         hooks: SettingsHostHooks,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let i18n = SettingsI18n::current(cx);
@@ -107,7 +115,7 @@ impl SettingsView {
                 TextInputOptions {
                     placeholder: SharedString::from("4"),
                     monospace: true,
-                    max_len: Some(4),
+                    max_len: None,
                     ..TextInputOptions::default()
                 },
             );
@@ -119,15 +127,18 @@ impl SettingsView {
         swatch_registry.reload_from_dir(hooks.themes_dir.as_deref());
 
         let mut subscriptions = Vec::new();
-        subscriptions.push(cx.subscribe(
+        subscriptions.push(cx.subscribe_in(
             &search_input,
-            |this: &mut Self, _input, event: &TextInputEvent, cx| match event {
+            window,
+            |this: &mut Self, _input, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Changed(next) => {
                     this.apply_search_query(next.as_ref(), cx);
                 }
                 TextInputEvent::Cancelled => {
                     this.clear_search(cx);
                 }
+                TextInputEvent::HostAction(TextInputHostAction::Tab) => window.focus_next(cx),
+                TextInputEvent::HostAction(TextInputHostAction::BackTab) => window.focus_prev(cx),
                 _ => {}
             },
         ));
@@ -149,19 +160,20 @@ impl SettingsView {
         ));
         subscriptions.push(cx.subscribe(
             &max_resident_input,
-            |this: &mut Self, _input, event: &TextInputEvent, cx| {
-                if let TextInputEvent::Changed(next) = event
-                    && let Ok(parsed) = next.trim().parse::<u64>()
-                    && (1..=1_024).contains(&parsed)
-                    && this.preferences.document_loading.max_resident_mib != Some(parsed)
-                {
-                    this.mutate_preferences(
-                        |prefs| {
-                            prefs.document_loading.max_resident_mib = Some(parsed);
-                        },
-                        cx,
-                    );
+            |this: &mut Self, input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Changed(next) => {
+                    if let Ok(value) = next.trim().parse::<u64>()
+                        && (1..=1024).contains(&value)
+                    {
+                        this.apply_resident_value(value, cx);
+                    }
                 }
+                TextInputEvent::Submitted(next) => this.commit_resident_input(next.as_ref(), cx),
+                TextInputEvent::FocusLost | TextInputEvent::Cancelled => {
+                    let text = input.read(cx).text().to_owned();
+                    this.commit_resident_input(&text, cx);
+                }
+                _ => {}
             },
         ));
 
@@ -191,6 +203,12 @@ impl SettingsView {
             preferences: initial_preferences,
             hooks,
             active_section: SettingsSection::General,
+            open_select_id: None,
+            select_bounds: Rc::new(RefCell::new(BTreeMap::new())),
+            select_focus: RefCell::new(BTreeMap::new()),
+            select_cursor: 0,
+            select_scroll: ScrollHandle::new(),
+            select_viewport: gpui::size(gpui::px(0.0), gpui::px(0.0)),
             shortcut_platform: ShortcutPlatform::current(),
             search_input,
             search_query: String::new(),
@@ -250,6 +268,7 @@ impl SettingsView {
 
     /// 切换左侧激活分区并取消未确认的重置提示。
     pub fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.open_select_id = None;
         self.active_section = section;
         self.confirm_reset_pending = false;
         cx.notify();
@@ -290,6 +309,7 @@ impl SettingsView {
         if self.search_query.is_empty() {
             return;
         }
+        self.open_select_id = None;
         self.search_query.clear();
         self.search_input.update(cx, |input, cx| {
             input.set_text("", cx);
@@ -298,6 +318,7 @@ impl SettingsView {
     }
 
     fn apply_search_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.open_select_id = None;
         self.search_query = query.to_owned();
         let counts = self.matching_sections(cx);
         if !self.search_query.trim().is_empty()
@@ -309,7 +330,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 计算当前搜索词在全部 10 个分区中的命中数量映射。
+    /// 计算当前搜索词在全部 9 个分区中的命中数量映射。
     #[must_use]
     pub fn matching_sections(&self, cx: &App) -> BTreeMap<SettingsSection, usize> {
         let themes = self.available_themes(cx);
@@ -458,42 +479,6 @@ impl SettingsView {
                 }
             }
         }));
-    }
-
-    /// 恢复全部出厂默认偏好，同步刷新文本输入控件并立即落盘。
-    pub fn reset_to_defaults(&mut self, cx: &mut Context<Self>) {
-        let defaults = AppPreferences::default();
-        self.font_family_input.update(cx, |input, cx| {
-            input.set_text(defaults.editor_font_family.clone(), cx);
-        });
-        self.max_resident_input.update(cx, |input, cx| {
-            input.set_text(
-                defaults
-                    .document_loading
-                    .effective_max_resident_mib()
-                    .to_string(),
-                cx,
-            );
-        });
-        let msg = SettingsI18n::current(cx).text("status_reset_done");
-        self.status_notice = Some((NoticeLevel::Info, SharedString::from(msg)));
-        self.mutate_preferences(
-            |prefs| {
-                *prefs = defaults;
-            },
-            cx,
-        );
-    }
-
-    /// 设置顶部轻提示状态（如导入/导出成功或目录打开失败）。
-    pub fn set_status_notice(
-        &mut self,
-        level: NoticeLevel,
-        message: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        self.status_notice = Some((level, message.into()));
-        cx.notify();
     }
 }
 

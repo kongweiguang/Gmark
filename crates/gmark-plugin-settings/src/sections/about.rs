@@ -16,7 +16,7 @@ use crate::model::matches_query;
 use crate::state::SettingsView;
 use crate::ui::{settings_block, settings_row};
 
-/// 进程级缓存高清 GMark PNG 应用图标，避免 GPUI 单色 `svg().text_color(...)` 将多色 Logo 渲染为纯色方块。
+/// 进程级缓存高清 Gmark PNG 应用图标，避免 GPUI 单色 `svg().text_color(...)` 将多色 Logo 渲染为纯色方块。
 fn app_logo_image() -> Arc<Image> {
     static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
     Arc::clone(LOGO.get_or_init(|| {
@@ -129,7 +129,7 @@ pub(crate) fn render(
                                             .text_base()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(wb.text_primary)
-                                            .child("GMark"),
+                                            .child("Gmark"),
                                     )
                                     .child(div().text_xs().text_color(wb.text_tertiary).child(
                                         format!(

@@ -345,7 +345,10 @@ pub(crate) fn render(
             &label_motion,
             &label_trans,
             &label_contrast,
-            "accessibility motion transparency contrast 无障碍 动效 透明 高对比度",
+            &i18n.text("desc_reduced_motion"),
+            &i18n.text("desc_reduced_transparency"),
+            &i18n.text("desc_high_contrast"),
+            "accessibility motion transparency contrast 无障碍 动效 透明 减少透明度 高对比度",
         ],
     ) {
         let a11y = view.preferences.visual_accessibility;

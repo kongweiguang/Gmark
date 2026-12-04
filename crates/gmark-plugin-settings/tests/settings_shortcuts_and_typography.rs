@@ -124,7 +124,6 @@ async fn editor_typography_presets_and_unlimited_width_propagate_to_layout(
         "settings-line-height-preset-200",
         "settings-content-width-preset-720",
         "settings-content-width-preset-full",
-        "settings-content-width-unlimited",
     ] {
         assert!(
             vcx.debug_bounds(selector).is_some(),

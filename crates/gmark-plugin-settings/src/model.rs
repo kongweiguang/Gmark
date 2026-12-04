@@ -83,10 +83,8 @@ impl SettingsNavGroup {
             ],
             Self::DocumentsAndFormats => &[
                 SettingsSection::Editor,
+                SettingsSection::FilesAndModes,
                 SettingsSection::MarkdownMedia,
-                SettingsSection::StructuredData,
-                SettingsSection::ImagesAndSvg,
-                SettingsSection::LargeFilesAndText,
             ],
             Self::SystemAndExtensions => &[
                 SettingsSection::Shortcuts,
@@ -97,7 +95,7 @@ impl SettingsNavGroup {
     }
 }
 
-/// 设置页左侧导航的 11 个核心分区（归属于 3 大分组）。
+/// 设置页左侧导航的 9 个核心分区（归属于 3 大分组）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsSection {
     #[default]
@@ -105,28 +103,24 @@ pub enum SettingsSection {
     Appearance,
     Workbench,
     Editor,
+    FilesAndModes,
     MarkdownMedia,
-    StructuredData,
-    ImagesAndSvg,
-    LargeFilesAndText,
     Shortcuts,
     Plugins,
     About,
 }
 
 impl SettingsSection {
-    /// 返回按界面展示顺序排列的全部 11 个分区。
+    /// 返回按界面展示顺序排列的全部 9 个分区。
     #[must_use]
-    pub const fn all() -> [Self; 11] {
+    pub const fn all() -> [Self; 9] {
         [
             Self::General,
             Self::Appearance,
             Self::Workbench,
             Self::Editor,
+            Self::FilesAndModes,
             Self::MarkdownMedia,
-            Self::StructuredData,
-            Self::ImagesAndSvg,
-            Self::LargeFilesAndText,
             Self::Shortcuts,
             Self::Plugins,
             Self::About,
@@ -140,11 +134,9 @@ impl SettingsSection {
             Self::General | Self::Appearance | Self::Workbench => {
                 SettingsNavGroup::BasicsAndAppearance
             }
-            Self::Editor
-            | Self::MarkdownMedia
-            | Self::StructuredData
-            | Self::ImagesAndSvg
-            | Self::LargeFilesAndText => SettingsNavGroup::DocumentsAndFormats,
+            Self::Editor | Self::MarkdownMedia | Self::FilesAndModes => {
+                SettingsNavGroup::DocumentsAndFormats
+            }
             Self::Shortcuts | Self::Plugins | Self::About => SettingsNavGroup::SystemAndExtensions,
         }
     }
@@ -158,9 +150,7 @@ impl SettingsSection {
             Self::Workbench => "workbench",
             Self::Editor => "editor",
             Self::MarkdownMedia => "markdown-media",
-            Self::StructuredData => "structured-data",
-            Self::ImagesAndSvg => "images-svg",
-            Self::LargeFilesAndText => "large-files-text",
+            Self::FilesAndModes => "files-and-modes",
             Self::Shortcuts => "shortcuts",
             Self::Plugins => "plugins",
             Self::About => "about",
@@ -176,9 +166,7 @@ impl SettingsSection {
             Self::Workbench => "nav_workbench",
             Self::Editor => "nav_editor",
             Self::MarkdownMedia => "nav_markdown_media",
-            Self::StructuredData => "nav_structured_data",
-            Self::ImagesAndSvg => "nav_images_svg",
-            Self::LargeFilesAndText => "nav_large_files_text",
+            Self::FilesAndModes => "nav_files_and_modes",
             Self::Shortcuts => "nav_shortcuts",
             Self::Plugins => "nav_plugins",
             Self::About => "nav_about",
@@ -194,9 +182,7 @@ impl SettingsSection {
             Self::Workbench => "page_desc_workbench",
             Self::Editor => "page_desc_editor",
             Self::MarkdownMedia => "page_desc_markdown_media",
-            Self::StructuredData => "page_desc_structured_data",
-            Self::ImagesAndSvg => "page_desc_images_svg",
-            Self::LargeFilesAndText => "page_desc_large_files_text",
+            Self::FilesAndModes => "page_desc_files_and_modes",
             Self::Shortcuts => "page_desc_shortcuts",
             Self::Plugins => "page_desc_plugins",
             Self::About => "page_desc_about",
@@ -212,9 +198,7 @@ impl SettingsSection {
             Self::Workbench => "icon/ui/panel-bottom.svg",
             Self::Editor => "icon/ui/code.svg",
             Self::MarkdownMedia => "icon/ui/type.svg",
-            Self::StructuredData => "icon/ui/table.svg",
-            Self::ImagesAndSvg => "icon/ui/image.svg",
-            Self::LargeFilesAndText => "icon/ui/file.svg",
+            Self::FilesAndModes => "icon/ui/file.svg",
             Self::Shortcuts => "icon/ui/keyboard.svg",
             Self::Plugins => "icon/ui/files.svg",
             Self::About => "icon/ui/info.svg",
@@ -246,7 +230,7 @@ pub fn matches_query(query: &str, haystacks: &[&str]) -> bool {
         .all(|token| lowered_haystack.contains(&token.to_ascii_lowercase()))
 }
 
-/// 统计当前搜索词在全部 10 个分区中命中的条目数（包括动态主题名、快捷键与插件列表）。
+/// 统计当前搜索词在全部 9 个分区中命中的条目数（包括动态主题名、快捷键与插件列表）。
 #[must_use]
 pub(crate) fn collect_matching_sections(
     query: &str,
@@ -337,7 +321,7 @@ pub struct ThemePreviewSwatch {
     pub accent: Hsla,
 }
 
-/// 从 `ThemePackRegistry` 解析指定主题的色板预览色，缺失时按极性安全回退至 GMark 内置色板。
+/// 从 `ThemePackRegistry` 解析指定主题的色板预览色，缺失时按极性安全回退至 Gmark 内置色板。
 #[must_use]
 pub fn resolve_theme_swatch(
     registry: &ThemePackRegistry,
