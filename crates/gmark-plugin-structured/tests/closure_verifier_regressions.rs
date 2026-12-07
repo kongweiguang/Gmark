@@ -496,3 +496,61 @@ async fn untitled_jsonl_append_record_and_save_dirty_sync_closure(cx: &mut TestA
         "editing after execute_save must emit DirtyChanged(true) again"
     );
 }
+
+#[gpui::test]
+async fn empty_csv_and_jsonl_show_center_add_cta_in_live_and_hide_in_preview(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+
+    let (csv_doc, csv_probe) =
+        SharedSourceDocument::new_untitled(FormatId::CSV, "").expect("empty csv");
+    let (csv_view, csv_visual) = cx.add_window_view(|_window, cx| {
+        StructuredSurfaceView::new_from_shared(
+            csv_doc,
+            csv_probe,
+            FormatId::CSV,
+            None,
+            StructuredSurfaceConfig::default(),
+            cx,
+        )
+    });
+    csv_visual.simulate_resize(size(px(800.0), px(500.0)));
+    csv_visual.update(|window, cx| window.draw(cx).clear(cx));
+    csv_visual.run_until_parked();
+    assert!(
+        csv_visual.debug_bounds("structured-tabular-empty-add").is_some(),
+        "empty CSV in Live mode must render center + Add Row button"
+    );
+
+    // 切到 Preview 只读模式后，中央引导按钮必须隐藏。
+    csv_visual.update(|window, cx| {
+        csv_view.update(cx, |v, cx| v.set_view_mode(StructuredViewMode::Preview, cx));
+        window.draw(cx).clear(cx);
+    });
+    csv_visual.run_until_parked();
+    assert!(
+        csv_visual.debug_bounds("structured-tabular-empty-add").is_none(),
+        "empty CSV in read-only Preview mode must not render add button"
+    );
+
+    // 切回 Live 并插入首行，验证生成表头与数据行且自动选中第 0 行第 0 列。
+    csv_visual.update(|window, cx| {
+        csv_view.update(cx, |v, cx| {
+            v.set_view_mode(StructuredViewMode::Live, cx);
+            assert!(v.tabular_insert_row(None, false, cx));
+            let tabular = v.tabular_state().expect("tabular state");
+            assert_eq!(tabular.model.column_count(), 1);
+            assert_eq!(tabular.model.visible_row_count(), 1);
+            assert_eq!(
+                tabular.selected_cell,
+                Some(TabularCellCoord {
+                    record: Some(0),
+                    column: 0
+                })
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    csv_visual.run_until_parked();
+}

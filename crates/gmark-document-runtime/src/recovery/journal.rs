@@ -27,6 +27,7 @@ pub struct ResidentRecoveryJournal {
     document_id: String,
     journal_path: PathBuf,
     file_path: Option<PathBuf>,
+    format_id: Option<String>,
     base_fingerprint: Option<super::ResidentFileFingerprint>,
     base_source: Arc<str>,
     last_source: Arc<str>,
@@ -75,6 +76,7 @@ impl ResidentRecoveryJournal {
             journal_path: recovery_dir.join(format!("{document_id}.journal")),
             document_id,
             file_path,
+            format_id: None,
             base_fingerprint,
             base_source: Arc::clone(&source),
             last_source: source,
@@ -92,6 +94,7 @@ impl ResidentRecoveryJournal {
             document_id: document.document_id.clone(),
             journal_path: document.journal_path.clone(),
             file_path: document.file_path.clone(),
+            format_id: document.format_id.clone(),
             base_fingerprint: document.base_fingerprint.clone(),
             base_source: Arc::clone(&source),
             last_source: source,
@@ -100,6 +103,22 @@ impl ResidentRecoveryJournal {
             initialized: true,
             edit_count: 0,
         }
+    }
+
+    /// 绑定规范文档格式标识（如 `"json_lines"`），使未命名及已保存多格式文档崩溃重启后恢复为原插件视图。
+    #[must_use]
+    pub fn with_format_id(mut self, format_id: impl Into<String>) -> Self {
+        let trimmed = format_id.into();
+        if !trimmed.trim().is_empty() {
+            self.format_id = Some(trimmed);
+        }
+        self
+    }
+
+    /// 返回当前恢复日志记录的规范文档格式标识（旧日志为 `None`）。
+    #[must_use]
+    pub fn format_id(&self) -> Option<&str> {
+        self.format_id.as_deref()
     }
 
     /// Returns the durable journal path assigned to this recovery session.
@@ -243,6 +262,7 @@ impl ResidentRecoveryJournal {
                 .file_path
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned()),
+            format_id: self.format_id.clone(),
             fingerprint: self.base_fingerprint.clone(),
             source: self.base_source.to_string(),
             source_format: Some(stored_format(&self.base_format)),
@@ -286,6 +306,7 @@ impl ResidentRecoveryJournal {
                 .file_path
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned()),
+            format_id: self.format_id.clone(),
             fingerprint: self.base_fingerprint.clone(),
             source: source.to_owned(),
             source_format: Some(stored_format(source_format)),

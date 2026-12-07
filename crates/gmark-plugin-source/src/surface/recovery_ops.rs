@@ -38,10 +38,11 @@ impl SourceSurfaceView {
         let Ok(snapshot) = self.document.save_snapshot() else {
             return;
         };
-        if let Err(error) = self.document.recovery_state().ensure_started(
+        if let Err(error) = self.document.recovery_state().ensure_started_with_format(
             recovery_dir,
             self.file_path.as_deref(),
             &snapshot,
+            Some(self.format_id.as_str()),
         ) {
             eprintln!("gmark-plugin-source: failed to start recovery worker: {error}");
         }

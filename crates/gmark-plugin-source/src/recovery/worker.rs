@@ -141,6 +141,17 @@ impl SharedRecoveryState {
         source_path: Option<&Path>,
         initial_snapshot: &DocumentSaveSnapshot,
     ) -> Result<(), PagedDocumentError> {
+        self.ensure_started_with_format(recovery_dir, source_path, initial_snapshot, None)
+    }
+
+    /// Starts the dedicated background recovery thread with an explicit canonical `format_id`.
+    pub fn ensure_started_with_format(
+        self: &Arc<Self>,
+        recovery_dir: &Path,
+        source_path: Option<&Path>,
+        initial_snapshot: &DocumentSaveSnapshot,
+        format_id: Option<&str>,
+    ) -> Result<(), PagedDocumentError> {
         if self.is_discarded() {
             return Ok(());
         }
@@ -151,10 +162,11 @@ impl SharedRecoveryState {
         if self.is_discarded() || inner.sender.is_some() {
             return Ok(());
         }
-        let journal = SourceRecoveryJournal::create_from_snapshot(
+        let journal = SourceRecoveryJournal::create_from_snapshot_with_format(
             recovery_dir,
             source_path,
             initial_snapshot,
+            format_id,
         )?;
         self.spawn_worker_locked(
             &mut inner,

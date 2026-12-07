@@ -13,7 +13,7 @@ use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
     Context, Div, ScrollEvent, SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px,
-    uniform_list,
+    svg, uniform_list,
 };
 
 use crate::i18n;
@@ -82,18 +82,54 @@ pub fn render_tabular_panel(
     let list_colors = colors.clone();
     let list_font_family = font_family;
     let body_el = if visible_rows == 0 {
-        div()
+        let mut empty = div()
             .id("structured-tabular-empty")
             .debug_selector(|| "structured-tabular-empty".to_owned())
             .size_full()
             .flex()
+            .flex_col()
             .items_center()
             .justify_center()
+            .gap(px(12.0))
             .p(px(24.0))
-            .text_size(px(12.5))
-            .text_color(wb.text_tertiary)
-            .child(i18n::tabular_empty_state(cx, has_filter))
-            .into_any_element()
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(wb.text_tertiary)
+                    .child(i18n::tabular_empty_state(cx, has_filter)),
+            );
+        if !has_filter && !read_only {
+            let btn_fg = wb.text_primary;
+            empty = empty.child(
+                div()
+                    .id("structured-tabular-empty-add")
+                    .debug_selector(|| "structured-tabular-empty-add".to_owned())
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(content_mat.border)
+                    .bg(wb.control_surface)
+                    .hover(|s| s.bg(wb.control_hover))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(12.0))
+                    .text_color(btn_fg)
+                    .child(
+                        svg()
+                            .path("icon/ui/plus.svg")
+                            .size(px(12.0))
+                            .text_color(btn_fg),
+                    )
+                    .child(i18n::tabular_add_row(cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tabular_insert_row(None, false, cx);
+                    })),
+            );
+        }
+        empty.into_any_element()
     } else {
         uniform_list(
             "structured-tabular-rows",

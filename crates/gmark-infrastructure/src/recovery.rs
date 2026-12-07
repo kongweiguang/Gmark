@@ -109,6 +109,8 @@ pub struct RecoveredDocument {
     pub document_id: String,
     pub journal_path: PathBuf,
     pub file_path: Option<PathBuf>,
+    /// 写入恢复日志时的规范文档格式标识；旧日志缺失时为 `None`。
+    pub format_id: Option<String>,
     pub source: String,
     pub source_format: SourceFormatSnapshot,
     pub selection: RecoverySelection,
@@ -169,6 +171,12 @@ impl RecoveryJournal {
         Self {
             inner: ResidentRecoveryJournal::resume(&recovered),
         }
+    }
+
+    /// 拆出底层 `ResidentRecoveryJournal`，供源码/结构化插件回绑崩溃恢复会话而不重复建文件。
+    #[must_use]
+    pub fn into_resident_journal(self) -> ResidentRecoveryJournal {
+        self.inner
     }
 
     /// Returns the filesystem path of the underlying journal file.
@@ -247,6 +255,7 @@ impl RecoveredDocument {
             document_id: document.document_id,
             journal_path: document.journal_path,
             file_path: document.file_path,
+            format_id: document.format_id,
             source: document.source,
             source_format: document.source_format,
             selection,
@@ -265,6 +274,7 @@ impl RecoveredDocument {
             document_id: self.document_id.clone(),
             journal_path: self.journal_path.clone(),
             file_path: self.file_path.clone(),
+            format_id: self.format_id.clone(),
             source: self.source.clone(),
             source_format: self.source_format.clone(),
             selection: self.selection.source_selection(),

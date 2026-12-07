@@ -475,4 +475,38 @@ fn recovery_backend_accepts_shared_source_transactions() {
     assert_eq!(recovered.source, "edited");
     assert_eq!(recovered.selection, source_selection);
     assert_eq!(recovered.view_mode, "source");
+    assert_eq!(recovered.format_id, None);
+}
+
+#[test]
+fn recovery_journal_persists_format_id_across_compaction_and_resume() {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut journal = ResidentRecoveryJournal::create(temporary.path(), None, "")
+        .unwrap()
+        .with_format_id("json_lines");
+    assert_eq!(journal.format_id(), Some("json_lines"));
+
+    // 触发超过 256 次编辑以覆盖 write_compacted_base 路径，确认压缩后仍保留 format_id。
+    let mut source = String::new();
+    for i in 0..260 {
+        source.push_str(&format!("{{\"i\":{i}}}\n"));
+        journal
+            .record(&source, selection(source.len() as u64), "source")
+            .unwrap();
+    }
+
+    let recovered = replay_resident_recovery_journal(journal.path()).unwrap();
+    assert_eq!(recovered.format_id.as_deref(), Some("json_lines"));
+    assert_eq!(recovered.source, source);
+
+    // resume 后继续写入新编辑，重放依然保留原 format_id。
+    let mut resumed = ResidentRecoveryJournal::resume(&recovered);
+    assert_eq!(resumed.format_id(), Some("json_lines"));
+    source.push_str("{\"resumed\":true}\n");
+    resumed
+        .record(&source, selection(source.len() as u64), "source")
+        .unwrap();
+    let recovered_again = replay_resident_recovery_journal(resumed.path()).unwrap();
+    assert_eq!(recovered_again.format_id.as_deref(), Some("json_lines"));
+    assert_eq!(recovered_again.source, source);
 }

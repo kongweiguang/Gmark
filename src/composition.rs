@@ -34,6 +34,7 @@ use gmark_plugin_markdown::{
 };
 use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
+use gmark_plugin_structured::StructuredOpenOptions;
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
 use gmark_workbench::workspace::{WorkspaceSidebarSlot, WorkspaceSidebarView, WorkspaceTrashPort};
 use gmark_workbench::{PaneItemEventSink, PluginFactoryRegistry, Workbench};
@@ -251,6 +252,19 @@ impl DesktopComposition {
         loading_policy: LoadingPolicy,
     ) -> SourceOpenOptions {
         SourceOpenOptions {
+            service: Some(self.document_service.inner().clone()),
+            loading_policy,
+            recovery_dir: self.recovery_dir.clone(),
+            event_sink: Some(self.event_sink_for(workbench)),
+        }
+    }
+
+    pub(crate) fn structured_open_options_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> StructuredOpenOptions {
+        StructuredOpenOptions {
             service: Some(self.document_service.inner().clone()),
             loading_policy,
             recovery_dir: self.recovery_dir.clone(),

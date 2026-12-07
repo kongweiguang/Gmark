@@ -34,6 +34,9 @@ pub struct RecoveredResidentDocument {
     pub document_id: String,
     pub journal_path: PathBuf,
     pub file_path: Option<PathBuf>,
+    /// 写入恢复日志时的规范文档格式标识（如 `"markdown"` / `"json"` / `"json_lines"` / `"csv"` / `"tsv"` / `"plain_text"`）；
+    /// 老版本日志缺失该字段时为 `None`，由宿主按路径扩展名推导或安全回退至 Markdown。
+    pub format_id: Option<String>,
     pub source: String,
     pub source_format: SourceFormatSnapshot,
     pub selection: ResidentRecoverySelection,
@@ -181,6 +184,8 @@ impl From<StoredSelectionAffinity> for SourceAffinity {
 pub(super) struct StoredBaseRecord {
     pub(super) document_id: String,
     pub(super) file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) format_id: Option<String>,
     pub(super) fingerprint: Option<ResidentFileFingerprint>,
     pub(super) source: String,
     #[serde(default)]

@@ -65,6 +65,17 @@ impl SourceRecoveryJournal {
         source_path: Option<&Path>,
         snapshot: &DocumentSaveSnapshot,
     ) -> Result<Self, PagedDocumentError> {
+        Self::create_from_snapshot_with_format(recovery_dir, source_path, snapshot, None)
+    }
+
+    /// Creates a new recovery journal from an immutable controller snapshot, optionally recording
+    /// the canonical `format_id` so multi-format untitled/saved documents reopen in their original plugin.
+    pub fn create_from_snapshot_with_format(
+        recovery_dir: &Path,
+        source_path: Option<&Path>,
+        snapshot: &DocumentSaveSnapshot,
+        format_id: Option<&str>,
+    ) -> Result<Self, PagedDocumentError> {
         fs::create_dir_all(recovery_dir).map_err(|source| PagedDocumentError::Io {
             path: recovery_dir.to_path_buf(),
             source,
@@ -80,7 +91,13 @@ impl SourceRecoveryJournal {
                 .map(Path::to_path_buf)
                 .filter(|p| !p.as_os_str().is_empty());
             return ResidentRecoveryJournal::create_formatted(recovery_dir, path, text, format)
-                .map(|journal| Self::Resident(Box::new(journal)))
+                .map(|journal| {
+                    let journal = match format_id {
+                        Some(id) => journal.with_format_id(id),
+                        None => journal,
+                    };
+                    Self::Resident(Box::new(journal))
+                })
                 .map_err(|error| PagedDocumentError::Recovery(error.to_string()));
         }
         let path = source_path.ok_or_else(|| {
@@ -89,6 +106,15 @@ impl SourceRecoveryJournal {
         let source = FileSource::open(path)?;
         PagedRecoveryJournal::create(recovery_dir, &source, snapshot.encoding.clone())
             .map(Self::Paged)
+    }
+
+    /// 返回常驻恢复日志记录的规范文档格式标识（分页日志或旧日志返回 `None`）。
+    #[must_use]
+    pub fn format_id(&self) -> Option<&str> {
+        match self {
+            Self::Resident(journal) => journal.format_id(),
+            Self::Paged(_) => None,
+        }
     }
 
     /// Returns `true` when backed by a Paged command journal.

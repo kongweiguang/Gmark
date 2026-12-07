@@ -17,6 +17,10 @@ use gmark_plugin_markdown::{
 use gmark_plugin_media::OpenFailureKind;
 use gmark_plugin_source::{
     SharedSourceDocument, SourcePaneItemHandle, SourceSurfaceConfig, SourceSurfaceView,
+    recovery::SourceRecoveryJournal,
+};
+use gmark_plugin_structured::{
+    StructuredPaneItemHandle, StructuredSurfaceConfig, StructuredSurfaceView, StructuredViewMode,
 };
 use gmark_workbench::{NoticeLevel, PaneItemId};
 
@@ -179,26 +183,37 @@ pub(super) fn recovery_document_id(raw: &str) -> anyhow::Result<DocumentId> {
     Ok(DocumentId::from_uuid(uuid))
 }
 
-fn build_recovered_markdown_item(
+/// 解析崩溃恢复记录对应的规范格式标识：优先日志记录的 `format_id`，次之按原路径扩展名推导，
+/// 老版本无路径日志安全回退至 `FormatId::MARKDOWN`。
+fn resolve_recovered_format_id(
+    recovered: &crate::recovery::RecoveredDocument,
+    composition: &DesktopComposition,
+) -> FormatId {
+    if let Some(raw) = recovered.format_id.as_deref().map(str::trim)
+        && !raw.is_empty()
+    {
+        return FormatId::from(raw.to_owned());
+    }
+    if let Some(path) = recovered.file_path.as_deref()
+        && let Some(desc) = composition.formats().resolve_by_path(path)
+    {
+        return desc.id.clone();
+    }
+    FormatId::MARKDOWN
+}
+
+fn build_recovered_item(
     prepared: PreparedRecoveredDocument,
     composition: &DesktopComposition,
     workbench: WeakEntity<Workbench>,
     policy: LoadingPolicy,
     cx: &mut App,
 ) -> anyhow::Result<gmark_workbench::AnyPaneItem> {
+    let format_id = resolve_recovered_format_id(&prepared.recovered, composition);
     let PreparedRecoveredDocument { recovered, shared } = prepared;
     let lease = shared.lease;
     let handle = lease.handle();
-    let doc = SharedMarkdownDocument::from_handle(handle, lease, DocumentViewInstanceId::new())?;
     let resumed_journal = crate::recovery::RecoveryJournal::resume(&recovered);
-    doc.recovery_state()
-        .attach_resumed_journal(resumed_journal)?;
-    if let Some(doc_id) = doc.document_id() {
-        gmark_plugin_source::recovery::register_recovered_session_guard(
-            doc_id,
-            doc.recovery_state().recovered_flag(),
-        );
-    }
     let probe = OpenProbe {
         len: recovered.source.len() as u64,
         identity: gmark_paged_document::FileIdentity {
@@ -208,28 +223,109 @@ fn build_recovered_markdown_item(
             os_file_id: None,
         },
         options: ProbeOptions::default(),
-        format: DocumentFormat::Markdown,
+        format: format_id
+            .to_legacy_document_format()
+            .unwrap_or(DocumentFormat::PlainText),
         encoding: TextEncoding::Utf8 { bom: false },
         strategy: OpenStrategy::Resident,
         force_safe_source: false,
         estimated_lines: recovered.source.bytes().filter(|b| *b == b'\n').count() as u64 + 1,
         estimated_structural_units: 0,
     };
-    let options = composition.markdown_open_options_for(workbench, policy);
+
+    if format_id == FormatId::MARKDOWN {
+        let doc =
+            SharedMarkdownDocument::from_handle(handle, lease, DocumentViewInstanceId::new())?;
+        doc.recovery_state()
+            .attach_resumed_journal(resumed_journal)?;
+        if let Some(doc_id) = doc.document_id() {
+            gmark_plugin_source::recovery::register_recovered_session_guard(
+                doc_id,
+                doc.recovery_state().recovered_flag(),
+            );
+        }
+        let options = composition.markdown_open_options_for(workbench, policy);
+        let item_id = PaneItemId::new();
+        let initial_mode =
+            gmark_plugin_markdown::MarkdownViewMode::from_mode_str(&recovered.view_mode)
+                .unwrap_or(gmark_plugin_markdown::MarkdownViewMode::Live);
+        let config = MarkdownViewConfig {
+            item_id,
+            initial_mode,
+            recovery_dir: options.recovery_dir.clone(),
+            event_sink: options.event_sink.clone(),
+            workspace_markdown_provider: options.workspace_markdown_provider.clone(),
+            ..MarkdownViewConfig::default()
+        };
+        let file_path = recovered.file_path;
+        let view = cx.new(|cx| MarkdownView::new_from_shared(doc, probe, file_path, config, cx));
+        return Ok(MarkdownPaneItemHandle::new(item_id, view, options).into_any());
+    }
+
+    let doc = SharedSourceDocument::from_handle(
+        handle,
+        lease,
+        DocumentViewInstanceId::new(),
+        format_id.clone(),
+    )?;
+    doc.recovery_state()
+        .attach_resumed_journal(
+            composition.recovery_dir(),
+            recovered.file_path.clone(),
+            SourceRecoveryJournal::Resident(Box::new(resumed_journal.into_resident_journal())),
+        )
+        .map_err(|error| anyhow::anyhow!("failed to attach recovered source journal: {error}"))?;
+    if let Some(doc_id) = doc.document_id() {
+        gmark_plugin_source::recovery::register_recovered_session_guard(
+            doc_id,
+            doc.recovery_state().recovered_flag(),
+        );
+    }
     let item_id = PaneItemId::new();
-    let initial_mode = gmark_plugin_markdown::MarkdownViewMode::from_mode_str(&recovered.view_mode)
-        .unwrap_or(gmark_plugin_markdown::MarkdownViewMode::Live);
-    let config = MarkdownViewConfig {
+    let file_path = recovered.file_path;
+
+    if matches!(
+        format_id.as_str(),
+        "json" | "json_lines" | "jsonl" | "csv" | "tsv"
+    ) {
+        let options = composition.structured_open_options_for(workbench, policy);
+        let default_mode_str = crate::preferences::EditorSettings::default_view_modes(cx)
+            .default_mode_for_format(format_id.as_str());
+        let initial_mode = StructuredViewMode::from_mode_str(default_mode_str)
+            .unwrap_or(StructuredViewMode::Live);
+        let config = StructuredSurfaceConfig {
+            item_id,
+            initial_mode,
+            recovery_dir: options.recovery_dir.clone(),
+            event_sink: options.event_sink.clone(),
+            ..StructuredSurfaceConfig::default()
+        };
+        let view_format_id = format_id.clone();
+        let surface = cx.new(|cx| {
+            StructuredSurfaceView::new_from_shared(
+                doc,
+                probe,
+                view_format_id,
+                file_path,
+                config,
+                cx,
+            )
+        });
+        return Ok(StructuredPaneItemHandle::new(item_id, format_id, surface, options).into_any());
+    }
+
+    let options = composition.source_open_options_for(workbench, policy);
+    let config = SourceSurfaceConfig {
         item_id,
-        initial_mode,
         recovery_dir: options.recovery_dir.clone(),
         event_sink: options.event_sink.clone(),
-        workspace_markdown_provider: options.workspace_markdown_provider.clone(),
-        ..MarkdownViewConfig::default()
+        ..SourceSurfaceConfig::default()
     };
-    let file_path = recovered.file_path;
-    let view = cx.new(|cx| MarkdownView::new_from_shared(doc, probe, file_path, config, cx));
-    Ok(MarkdownPaneItemHandle::new(item_id, view, options).into_any())
+    let view_format_id = format_id.clone();
+    let surface = cx.new(|cx| {
+        SourceSurfaceView::new_from_shared(doc, probe, view_format_id, file_path, config, cx)
+    });
+    Ok(SourcePaneItemHandle::new(item_id, format_id, surface, options).into_any())
 }
 
 /// 消费后台准备的恢复文档并在一扇 `Workbench` 窗口内按标签页全部安装。
@@ -255,7 +351,7 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
                     .file_path
                     .clone()
                     .unwrap_or_default();
-                let item = match build_recovered_markdown_item(
+                let item = match build_recovered_item(
                     item_prepared,
                     &wire_composition,
                     weak_wb.clone(),

@@ -267,6 +267,7 @@ pub fn replay_resident_recovery_journal_with_metadata(
             document_id: base.document_id,
             journal_path: journal_path.to_path_buf(),
             file_path,
+            format_id: base.format_id,
             source,
             source_format,
             selection: selection.source_selection(),

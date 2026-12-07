@@ -18,6 +18,7 @@ struct WorkerContext {
     journal: Option<SourceRecoveryJournal>,
     recovery_dir: Option<PathBuf>,
     source_path: Option<PathBuf>,
+    format_id: Option<String>,
     last_record_revision: Option<DocumentRevision>,
     retired_queue: Vec<RetiredRecoveryJournal>,
     last_checkpoint_error: Option<String>,
@@ -33,10 +34,15 @@ impl WorkerContext {
         recovery_dir: Option<PathBuf>,
         source_path: Option<PathBuf>,
     ) -> Self {
+        let format_id = journal
+            .as_ref()
+            .and_then(SourceRecoveryJournal::format_id)
+            .map(str::to_owned);
         Self {
             journal,
             recovery_dir,
             source_path,
+            format_id,
             last_record_revision: None,
             retired_queue: Vec::new(),
             last_checkpoint_error: None,
@@ -109,7 +115,13 @@ impl WorkerContext {
             (empty.text(), empty.source_format())
         });
         ResidentRecoveryJournal::create_formatted(recovery_dir, path, base_text, base_format)
-            .map(|journal| SourceRecoveryJournal::Resident(Box::new(journal)))
+            .map(|journal| {
+                let journal = match self.format_id.as_deref() {
+                    Some(id) => journal.with_format_id(id),
+                    None => journal,
+                };
+                SourceRecoveryJournal::Resident(Box::new(journal))
+            })
             .map_err(|error| PagedDocumentError::Recovery(error.to_string()))
     }
 

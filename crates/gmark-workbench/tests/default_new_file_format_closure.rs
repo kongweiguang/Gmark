@@ -279,3 +279,33 @@ async fn missing_factory_for_preferred_format_safely_falls_back_to_markdown(
         })
         .expect("verify fallback");
 }
+
+#[gpui::test]
+async fn empty_workbench_primary_action_label_and_icon_reflect_default_new_file_format(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let cases = [
+        (NewFileFormatPreference::Markdown, "New Markdown"),
+        (NewFileFormatPreference::PlainText, "New Plain Text"),
+        (NewFileFormatPreference::Json, "New JSON"),
+        (NewFileFormatPreference::JsonLines, "New JSONL"),
+        (NewFileFormatPreference::Csv, "New CSV"),
+        (NewFileFormatPreference::Tsv, "New TSV"),
+    ];
+    for (pref, expected_label) in cases {
+        cx.update(|cx| {
+            GlobalEditorSettings::set(
+                EditorSettingsState {
+                    default_new_file_format: pref,
+                    ..EditorSettingsState::default()
+                },
+                cx,
+            );
+            let model = gmark_workbench::EmptyWorkbenchView::build_model(false, &[], cx);
+            let primary = model.actions.first().expect("primary empty action");
+            assert_eq!(primary.label.as_ref(), expected_label);
+            assert_eq!(primary.icon, "icon/ui/plus.svg");
+        });
+    }
+}

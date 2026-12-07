@@ -107,15 +107,26 @@ impl EmptyWorkbenchView {
             "Recent".into()
         };
 
+        let default_format = crate::settings::GlobalEditorSettings::default_new_file_format(cx);
+        let new_label = match (default_format.as_str(), zh) {
+            ("plain_text", true) => "新建纯文本",
+            ("plain_text", false) => "New Plain Text",
+            ("json", true) => "新建 JSON",
+            ("json", false) => "New JSON",
+            ("json_lines" | "jsonl", true) => "新建 JSONL",
+            ("json_lines" | "jsonl", false) => "New JSONL",
+            ("csv", true) => "新建 CSV",
+            ("csv", false) => "New CSV",
+            ("tsv", true) => "新建 TSV",
+            ("tsv", false) => "New TSV",
+            (_, true) => "新建 Markdown",
+            (_, false) => "New Markdown",
+        };
+
         let mut actions = vec![
             EmptyWorkbenchActionItem {
                 id: "wb-empty-new-markdown",
-                label: if zh {
-                    "新建 Markdown"
-                } else {
-                    "New Markdown"
-                }
-                .into(),
+                label: new_label.into(),
                 shortcut: shortcut_badge(cx, ShortcutCommand::NewTab),
                 icon: ICON_NEW_MARKDOWN,
                 kind: EmptyWorkbenchActionKind::NewMarkdown,
