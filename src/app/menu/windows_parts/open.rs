@@ -291,8 +291,8 @@ fn build_recovered_item(
         let options = composition.structured_open_options_for(workbench, policy);
         let default_mode_str = crate::preferences::EditorSettings::default_view_modes(cx)
             .default_mode_for_format(format_id.as_str());
-        let initial_mode = StructuredViewMode::from_mode_str(default_mode_str)
-            .unwrap_or(StructuredViewMode::Live);
+        let initial_mode =
+            StructuredViewMode::from_mode_str(default_mode_str).unwrap_or(StructuredViewMode::Live);
         let config = StructuredSurfaceConfig {
             item_id,
             initial_mode,

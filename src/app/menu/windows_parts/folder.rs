@@ -145,9 +145,7 @@ pub(crate) fn open_folder_in_new_window_with_files(
 
     let handle =
         composition.open_workbench_window(cx, options, loading, move |wb, window, cx| {
-            if !has_initial_files
-                && let Err(error) = wb.open_new_untitled_tab(None, window, cx)
-            {
+            if !has_initial_files && let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
                 eprintln!("failed to open initial untitled tab for workspace window: {error:#}");
                 let open_failed = cx
                     .global::<I18nManager>()

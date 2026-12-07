@@ -28,7 +28,7 @@
   </picture>
 </div>
 
-Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 转换成专有格式。以下介绍 **v0.2.15**；最新正式版和下载地址请查看 [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest)。
+Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 转换成专有格式。以下介绍 **v0.2.16**；最新正式版和下载地址请查看 [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest)。
 
 ## 一份 Markdown，四种视图
 
@@ -111,7 +111,7 @@ PDF 以只读方式按页渲染，可缩放、适应宽度或页面、全文搜�
   <img
     src="assets/screenshots/gmark-settings.png"
     width="1040"
-    alt="Gmark v0.2.15 设置页左侧为三组九个分区，右侧的「文件与打开方式」按文件格式列出默认视图"
+    alt="Gmark v0.2.16 设置页左侧为三组九个分区，右侧的「文件与打开方式」按文件格式列出默认视图"
   />
 </p>
 

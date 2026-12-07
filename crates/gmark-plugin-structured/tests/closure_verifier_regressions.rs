@@ -412,7 +412,8 @@ async fn untitled_jsonl_append_record_and_save_dirty_sync_closure(cx: &mut TestA
             cx,
         )
     });
-    let handle = StructuredPaneItemHandle::new(item_id, FormatId::JSON_LINES, surface.clone(), options);
+    let handle =
+        StructuredPaneItemHandle::new(item_id, FormatId::JSON_LINES, surface.clone(), options);
 
     visual.update(|window, cx| {
         // 只读 Preview 模式必须拒绝追加记录。
@@ -519,7 +520,9 @@ async fn empty_csv_and_jsonl_show_center_add_cta_in_live_and_hide_in_preview(
     csv_visual.update(|window, cx| window.draw(cx).clear(cx));
     csv_visual.run_until_parked();
     assert!(
-        csv_visual.debug_bounds("structured-tabular-empty-add").is_some(),
+        csv_visual
+            .debug_bounds("structured-tabular-empty-add")
+            .is_some(),
         "empty CSV in Live mode must render center + Add Row button"
     );
 
@@ -530,7 +533,9 @@ async fn empty_csv_and_jsonl_show_center_add_cta_in_live_and_hide_in_preview(
     });
     csv_visual.run_until_parked();
     assert!(
-        csv_visual.debug_bounds("structured-tabular-empty-add").is_none(),
+        csv_visual
+            .debug_bounds("structured-tabular-empty-add")
+            .is_none(),
         "empty CSV in read-only Preview mode must not render add button"
     );
 

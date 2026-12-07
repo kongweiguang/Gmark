@@ -11,15 +11,13 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use gmark_application::{
-    DocumentPluginDescriptor, DocumentPluginRegistry, EditorSettingsState,
-};
+use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, EditorSettingsState};
 use gmark_config::{FormatDefaultModes, NewFileFormatPreference};
 use gmark_document_core::{DocumentCapabilities, DocumentViewId, FormatId};
 use gmark_ui::actions::NewTab;
 use gmark_workbench::{
-    AnyPaneItem, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,
-    GlobalEditorSettings, PluginFactoryRegistry, SaveAsPromptRequest, Workbench,
+    AnyPaneItem, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, GlobalEditorSettings,
+    PluginFactoryRegistry, SaveAsPromptRequest, Workbench,
 };
 use gpui::{App, Modifiers, TestAppContext, VisualTestContext, Window, px, size};
 
@@ -109,10 +107,7 @@ async fn new_tab_button_action_and_api_follow_default_format_hot_update_and_save
     let handle = cx.add_window(|_window, cx| {
         let mut wb = Workbench::with_factories(Arc::clone(&factories), cx);
         wb.set_on_save_as_request(Arc::new(move |req, _window, _cx| {
-            save_as_capture
-                .lock()
-                .expect("lock save_as")
-                .push(req);
+            save_as_capture.lock().expect("lock save_as").push(req);
         }));
         wb
     });
@@ -135,12 +130,28 @@ async fn new_tab_button_action_and_api_follow_default_format_hot_update_and_save
 
     // 2. 切换全部 6 种偏好并验证热生效 + 默认视图模式联动 + SaveAs 推荐扩展名。
     let cases = [
-        (NewFileFormatPreference::PlainText, FormatId::PLAIN_TEXT, "Untitled.txt"),
-        (NewFileFormatPreference::Json, FormatId::JSON, "Untitled.json"),
-        (NewFileFormatPreference::JsonLines, FormatId::JSON_LINES, "Untitled.jsonl"),
+        (
+            NewFileFormatPreference::PlainText,
+            FormatId::PLAIN_TEXT,
+            "Untitled.txt",
+        ),
+        (
+            NewFileFormatPreference::Json,
+            FormatId::JSON,
+            "Untitled.json",
+        ),
+        (
+            NewFileFormatPreference::JsonLines,
+            FormatId::JSON_LINES,
+            "Untitled.jsonl",
+        ),
         (NewFileFormatPreference::Csv, FormatId::CSV, "Untitled.csv"),
         (NewFileFormatPreference::Tsv, FormatId::TSV, "Untitled.tsv"),
-        (NewFileFormatPreference::Markdown, FormatId::MARKDOWN, "Untitled.md"),
+        (
+            NewFileFormatPreference::Markdown,
+            FormatId::MARKDOWN,
+            "Untitled.md",
+        ),
     ];
     for (pref, expected_format, expected_filename) in cases {
         visual.update(|_window, cx| {
@@ -274,7 +285,10 @@ async fn missing_factory_for_preferred_format_safely_falls_back_to_markdown(
         .update(cx, |wb, window, cx| {
             wb.open_new_untitled_tab(None, window, cx)
                 .expect("must fall back to markdown instead of failing");
-            let focused = wb.pane_tree().focused_item().expect("focused fallback item");
+            let focused = wb
+                .pane_tree()
+                .focused_item()
+                .expect("focused fallback item");
             assert_eq!(focused.format_id(), FormatId::MARKDOWN);
         })
         .expect("verify fallback");

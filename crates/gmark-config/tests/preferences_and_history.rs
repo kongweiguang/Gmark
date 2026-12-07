@@ -453,7 +453,8 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
     );
 
     // 2. 老配置文件缺失 [documents].default_new_format 时安全回退为 Markdown。
-    let legacy_toml = "[startup]\nopen = \"new_file\"\n[documents.loading]\nmax_resident_mib = 32\n";
+    let legacy_toml =
+        "[startup]\nopen = \"new_file\"\n[documents.loading]\nmax_resident_mib = 32\n";
     fs::write(dirs.app_config_file(), legacy_toml)?;
     let loaded_legacy = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(
