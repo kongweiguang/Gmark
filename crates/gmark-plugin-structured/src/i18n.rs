@@ -307,6 +307,12 @@ pub fn jsonl_edit_placeholder(cx: &App) -> SharedString {
     )
 }
 
+/// Localized toolbar button label for appending a new JSONL record line.
+#[must_use]
+pub fn jsonl_add_record(cx: &App) -> SharedString {
+    pick(cx, "添加记录", "Add Record")
+}
+
 /// Localized toolbar validation statistics for JSONL.
 #[must_use]
 pub fn jsonl_validation_summary(cx: &App, total: u64, valid: u64, invalid: u64) -> SharedString {

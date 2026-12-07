@@ -52,24 +52,37 @@ impl SourceSurfaceView {
         self.format_id.clone()
     }
 
-    /// Returns the display title derived from the file name or `"Untitled"`.
+    /// Returns the display title derived from the file name or `"Untitled.<ext>"` matching Markdown parity.
     #[must_use]
     pub fn title(&self) -> SharedString {
         self.file_path
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| SharedString::from(name.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| SharedString::from("Untitled"))
+            .unwrap_or_else(|| {
+                SharedString::from(format!(
+                    "Untitled.{}",
+                    default_extension_for_format(&self.format_id)
+                ))
+            })
     }
 
-    /// Returns the localized display title derived from the file name or locale-aware untitled label.
+    /// Returns the localized display title derived from the file name or locale-aware `"未命名.<ext>"` / `"Untitled.<ext>"`.
+    ///
+    /// 与 `MarkdownView::localized_title` 保持一致附带规范扩展名，使同屏打开多个不同格式的未命名标签（如 CSV 与 TSV）时可直接辨识。
     #[must_use]
     pub fn localized_title(&self, cx: &App) -> SharedString {
         self.file_path
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| SharedString::from(name.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| i18n::untitled_title(cx))
+            .unwrap_or_else(|| {
+                SharedString::from(format!(
+                    "{}.{}",
+                    i18n::untitled_title(cx),
+                    default_extension_for_format(&self.format_id)
+                ))
+            })
     }
 
     /// Returns `true` when the shared document has unsaved edits.
@@ -476,5 +489,18 @@ impl SourceSurfaceView {
             }
             _ => false,
         }
+    }
+}
+
+/// 返回未命名文档对应的规范文件扩展名，与 `Workbench::default_filename_for_format` 保持一致。
+fn default_extension_for_format(format_id: &FormatId) -> &'static str {
+    match format_id.as_str() {
+        "markdown" => "md",
+        "json" => "json",
+        "json_lines" | "jsonl" => "jsonl",
+        "csv" => "csv",
+        "tsv" => "tsv",
+        "svg" => "svg",
+        _ => "txt",
     }
 }

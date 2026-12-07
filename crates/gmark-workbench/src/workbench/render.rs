@@ -10,7 +10,6 @@
 
 use std::rc::Rc;
 
-use gmark_document_core::FormatId;
 use gmark_ui::{
     actions::{
         BalancePanes, CancelFormatting, CloseTab, CloseWindow, CollapseAllFolds, CollapseFold,
@@ -25,7 +24,7 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::WorkbenchChromeSlot;
-use crate::contracts::{DocumentCommand, DocumentOpenRequest, NoticeLevel};
+use crate::contracts::DocumentCommand;
 use crate::overlay::render_overlay_stack;
 use crate::pane_tree::{FocusDirection, PaneId, PaneNode, PaneSplitDirection, SplitAxis};
 use crate::tabs::{PaneTabStripCallbacks, render_pane_tab_strip};
@@ -190,7 +189,7 @@ impl Render for Workbench {
                 let _ = this.split_focused(PaneSplitDirection::Down, true, None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                this.open_new_markdown_tab(window, cx);
+                this.open_new_untitled_tab_with_notice(None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let pane_id = this.focused_pane_id();
@@ -415,18 +414,7 @@ impl Workbench {
             })),
             on_new_tab: Some(Rc::new(move |pid, window, cx| {
                 let _ = weak_new_tab.update(cx, |this, cx| {
-                    if let Err(error) = this.open_document(
-                        DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
-                        Some(pid),
-                        window,
-                        cx,
-                    ) {
-                        this.push_notice(
-                            NoticeLevel::Error,
-                            SharedString::from(error.to_string()),
-                            cx,
-                        );
-                    }
+                    this.open_new_untitled_tab_with_notice(Some(pid), window, cx);
                 });
             })),
             on_split_right: Some(Rc::new(move |pid, window, cx| {

@@ -104,6 +104,7 @@ struct WorkspacePreferencesFile {
 
 #[derive(Serialize)]
 struct DocumentsPreferencesFile {
+    default_new_format: String,
     loading: DocumentLoadingPreferencesFile,
 }
 
@@ -179,6 +180,7 @@ impl From<&AppPreferences> for PreferencesFile {
                 show_hidden_files: value.show_hidden_files,
             },
             documents: DocumentsPreferencesFile {
+                default_new_format: value.default_new_file_format.as_str().into(),
                 loading: DocumentLoadingPreferencesFile {
                     max_resident_mib: value.document_loading.max_resident_mib,
                 },

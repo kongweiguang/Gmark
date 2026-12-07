@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gmark_application::DocumentPluginRegistry;
-use gmark_config::{AppPreferences, FormatDefaultModes, ThemeAppearance, ThemePalette};
+use gmark_config::{
+    AppPreferences, FormatDefaultModes, NewFileFormatPreference, ThemeAppearance, ThemePalette,
+};
 use gmark_plugin_settings::{
     SettingsHostHooks, SettingsNavGroup, SettingsPluginMetadata, SettingsSection, SettingsView,
 };
@@ -293,5 +295,108 @@ async fn changing_format_default_modes_applies_immediately_and_persists_with_svg
             csv_tsv: "split".to_owned(),
             svg: "split".to_owned(),
         }
+    );
+}
+
+#[gpui::test]
+async fn default_new_file_format_dropdown_renders_searches_applies_and_persists(
+    cx: &mut TestAppContext,
+) {
+    init_globals(cx, "zh-CN");
+    let applied = Arc::new(Mutex::new(Vec::<NewFileFormatPreference>::new()));
+    let persisted = Arc::new(Mutex::new(Vec::<NewFileFormatPreference>::new()));
+    let applied_clone = Arc::clone(&applied);
+    let persisted_clone = Arc::clone(&persisted);
+
+    let hooks = SettingsHostHooks {
+        autosave_debounce: Duration::from_millis(20),
+        apply_preferences: Arc::new(move |prefs, _cx| {
+            applied_clone
+                .lock()
+                .expect("lock applied")
+                .push(prefs.default_new_file_format);
+        }),
+        persist_preferences: Arc::new(move |prefs| {
+            persisted_clone
+                .lock()
+                .expect("lock persisted")
+                .push(prefs.default_new_file_format);
+            Ok(())
+        }),
+        plugins: SettingsPluginMetadata::from_registry(&DocumentPluginRegistry::builtin_default()),
+        ..SettingsHostHooks::default()
+    };
+
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
+    cx.run_until_parked();
+
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(1080.0), px(720.0)));
+
+    // 1. General 首屏即展示下拉选择器，展开后包含全部 6 种格式选项。
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.select_section(SettingsSection::General, cx);
+            view.toggle_select("settings-default-new-file-format", cx);
+        })
+        .expect("open default new file format dropdown");
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.run_until_parked();
+
+    assert!(
+        visual
+            .debug_bounds("settings-row-default-new-file-format")
+            .is_some(),
+        "default new file format row must render in General section"
+    );
+    for selector in [
+        "settings-default-new-file-format-opt-markdown",
+        "settings-default-new-file-format-opt-plain-text",
+        "settings-default-new-file-format-opt-json",
+        "settings-default-new-file-format-opt-json-lines",
+        "settings-default-new-file-format-opt-csv",
+        "settings-default-new-file-format-opt-tsv",
+    ] {
+        assert!(
+            visual.debug_bounds(selector).is_some(),
+            "dropdown option '{selector}' must render"
+        );
+    }
+
+    // 2. 搜索可精准命中 General。
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.set_search_query("默认新建", cx);
+            let hits = view.matching_sections(cx);
+            assert!(
+                hits.get(&SettingsSection::General).copied().unwrap_or(0) > 0,
+                "searching '默认新建' must hit General section"
+            );
+            view.set_search_query("", cx);
+
+            // 3. 切换偏好立即触发 apply_preferences 并在防抖后合并落盘。
+            view.set_default_new_file_format(NewFileFormatPreference::Csv, cx);
+            view.set_default_new_file_format(NewFileFormatPreference::Json, cx);
+            assert_eq!(
+                view.preferences().default_new_file_format,
+                NewFileFormatPreference::Json
+            );
+        })
+        .expect("update default new file format");
+
+    assert_eq!(
+        *applied.lock().expect("lock applied"),
+        vec![NewFileFormatPreference::Csv, NewFileFormatPreference::Json]
+    );
+
+    visual
+        .background_executor
+        .advance_clock(Duration::from_millis(40));
+    visual.run_until_parked();
+
+    assert_eq!(
+        *persisted.lock().expect("lock persisted"),
+        vec![NewFileFormatPreference::Json]
     );
 }

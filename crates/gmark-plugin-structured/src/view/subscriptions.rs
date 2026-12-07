@@ -36,6 +36,9 @@ pub(super) fn wire_subscriptions(
                 | SourceSurfaceEvent::EncodingChanged(_) => {
                     this.document_epoch = this.document_epoch.wrapping_add(1);
                     this.rebuild_projection(cx);
+                    // 同步 `last_reported_dirty` 与底层文档真实脏状态，避免宿主 `execute_save` 清脏后
+                    // 结构化视图缓存仍停留在 `true` 而吞掉后续编辑的 `DirtyChanged` 通知。
+                    this.notify_dirty_if_changed(cx);
                     cx.notify();
                 }
                 SourceSurfaceEvent::SelectionChanged(_) => cx.notify(),

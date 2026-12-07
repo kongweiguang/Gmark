@@ -58,6 +58,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
     let preferences = AppPreferences {
         startup_open: StartupOpenPreference::LastOpenedFile,
+        default_new_file_format: gmark_config::NewFileFormatPreference::Json,
         auto_check_updates: false,
         default_language_id: "zh-CN".into(),
         theme_appearance: ThemeAppearance::Dark,
@@ -118,6 +119,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     assert!(toml.contains("[keybindings]"));
     assert!(toml.contains("[workspace]"));
     assert!(toml.contains("show_hidden_files = true"));
+    assert!(toml.contains("default_new_format = \"json\""));
     assert!(toml.contains("[documents.loading]"));
     assert!(toml.contains("[accessibility]"));
     assert!(toml.contains("reduced_motion = \"enabled\""));
@@ -429,5 +431,89 @@ svg = "live"
     assert_eq!(raw_struct.default_mode_for_format("csv"), "source");
     assert_eq!(raw_struct.default_mode_for_format("tsv"), "source");
     assert_eq!(raw_struct.default_mode_for_format("svg"), "preview");
+    Ok(())
+}
+
+#[test]
+fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<()> {
+    use gmark_config::NewFileFormatPreference;
+    use gmark_document_core::FormatId;
+
+    let (_temporary, dirs) = temporary_dirs()?;
+
+    // 1. 默认值必须为 Markdown。
+    let defaults = AppPreferences::default();
+    assert_eq!(
+        defaults.default_new_file_format,
+        NewFileFormatPreference::Markdown
+    );
+    assert_eq!(
+        defaults.default_new_file_format.to_format_id(),
+        FormatId::MARKDOWN
+    );
+
+    // 2. 老配置文件缺失 [documents].default_new_format 时安全回退为 Markdown。
+    let legacy_toml = "[startup]\nopen = \"new_file\"\n[documents.loading]\nmax_resident_mib = 32\n";
+    fs::write(dirs.app_config_file(), legacy_toml)?;
+    let loaded_legacy = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(
+        loaded_legacy.default_new_file_format,
+        NewFileFormatPreference::Markdown
+    );
+    assert_eq!(loaded_legacy.document_loading.max_resident_mib, Some(32));
+
+    // 3. 全部 6 种内置格式持久化往返与 FormatId 映射严格一致。
+    let expected = [
+        (NewFileFormatPreference::Markdown, FormatId::MARKDOWN),
+        (NewFileFormatPreference::PlainText, FormatId::PLAIN_TEXT),
+        (NewFileFormatPreference::Json, FormatId::JSON),
+        (NewFileFormatPreference::JsonLines, FormatId::JSON_LINES),
+        (NewFileFormatPreference::Csv, FormatId::CSV),
+        (NewFileFormatPreference::Tsv, FormatId::TSV),
+    ];
+    for (pref, format_id) in expected {
+        assert_eq!(pref.to_format_id(), format_id);
+        let custom = AppPreferences {
+            default_new_file_format: pref,
+            ..AppPreferences::default()
+        };
+        save_app_preferences_with_dirs(&custom, &dirs)?;
+        let loaded = read_app_preferences_with_dirs(&dirs)?;
+        assert_eq!(loaded.default_new_file_format, pref);
+    }
+
+    // 4. 宽容别名解析与非法值安全回退 Markdown。
+    assert_eq!(
+        NewFileFormatPreference::parse("MD"),
+        NewFileFormatPreference::Markdown
+    );
+    assert_eq!(
+        NewFileFormatPreference::parse("txt"),
+        NewFileFormatPreference::PlainText
+    );
+    assert_eq!(
+        NewFileFormatPreference::parse("jsonl"),
+        NewFileFormatPreference::JsonLines
+    );
+    assert_eq!(
+        NewFileFormatPreference::parse("ndjson"),
+        NewFileFormatPreference::JsonLines
+    );
+    assert_eq!(
+        NewFileFormatPreference::parse("pdf"),
+        NewFileFormatPreference::Markdown
+    );
+    assert_eq!(
+        NewFileFormatPreference::parse("unknown-format"),
+        NewFileFormatPreference::Markdown
+    );
+
+    let invalid_toml = "[documents]\ndefault_new_format = \"binary_unsupported\"\n";
+    fs::write(dirs.app_config_file(), invalid_toml)?;
+    let loaded_invalid = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(
+        loaded_invalid.default_new_file_format,
+        NewFileFormatPreference::Markdown
+    );
     Ok(())
 }

@@ -264,6 +264,10 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
         self.view.clone().into()
     }
 
+    fn icon_path(&self, _cx: &App) -> Option<SharedString> {
+        Some("icon/workspace/markdown.svg".into())
+    }
+
     fn document_menu_contribution(
         &self,
         cx: &App,

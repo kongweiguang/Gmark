@@ -5,8 +5,7 @@
 //! 所有在 `App::update_window_erased` 帧内触发的当前窗口命令均直接操作 `&mut Window` + `WeakEntity<Workbench>`，
 //! 跨窗口、系统文件对话框或可能调用 `cx.active_window()` 的分支统一走 `cx.defer` 避免窗口借用冲突静默吞错。
 
-use gmark_document_core::FormatId;
-use gmark_workbench::{DocumentOpenRequest, NoticeLevel, Workbench};
+use gmark_workbench::{NoticeLevel, Workbench};
 use gpui::{App, BorrowAppContext as _, WeakEntity, Window, WindowAppearance};
 
 use crate::i18n::I18nManager;
@@ -34,12 +33,7 @@ pub(super) fn dispatch_custom_shell_action(
     match command {
         "shell:new_file" | "shell:new_tab" => {
             let _ = weak_wb.update(cx, |wb, cx| {
-                if let Err(error) = wb.open_document(
-                    DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
-                    None,
-                    window,
-                    cx,
-                ) {
+                if let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
                     eprintln!("failed to open new untitled tab: {error:#}");
                     let title = cx
                         .global::<I18nManager>()

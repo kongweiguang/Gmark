@@ -406,6 +406,33 @@ impl JsonLinesState {
         self.edit_session = None;
     }
 
+    /// 构造在文档末尾追加一条空 JSON 对象记录（`{}`）的字节替换事务。
+    ///
+    /// 自动处理空文档与末行缺少换行符的边界：末字节非 `\n` 时先补 `\n`，
+    /// 避免新记录与前一行粘连成非法 JSON，保障新建空 JSONL 在 Live 模式下立即可编辑。
+    #[must_use]
+    pub fn prepare_append_record(document: &SharedSourceDocument) -> PreparedJsonLinesEdit {
+        let len = document.len();
+        let needs_leading_newline = if len == 0 {
+            false
+        } else {
+            document
+                .read_range(len - 1..len)
+                .ok()
+                .map(|tail| tail.as_slice() != b"\n")
+                .unwrap_or(false)
+        };
+        let replacement = if needs_leading_newline {
+            "\n{}\n".to_owned()
+        } else {
+            "{}\n".to_owned()
+        };
+        PreparedJsonLinesEdit {
+            range: len..len,
+            replacement,
+        }
+    }
+
     /// Returns whether `record_idx` matches the active filter query (`Some(is_active)`).
     #[must_use]
     pub fn record_match_highlight(&self, record_idx: usize) -> Option<bool> {

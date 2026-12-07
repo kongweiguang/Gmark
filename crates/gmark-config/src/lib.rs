@@ -28,9 +28,9 @@ pub use media_and_theme::{
 };
 pub use preferences::{
     AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
-    DocumentLoadingPreferences, ImagePasteBehavior, Preferences, ResolvedVisualPreferences,
-    ResourceInsertBehavior, ShortcutConfig, StartupOpenPreference, StatusBarButton,
-    StatusBarPreferences, SystemVisualPreferences, ThemeAppearance, ThemePalette,
+    DocumentLoadingPreferences, ImagePasteBehavior, NewFileFormatPreference, Preferences,
+    ResolvedVisualPreferences, ResourceInsertBehavior, ShortcutConfig, StartupOpenPreference,
+    StatusBarButton, StatusBarPreferences, SystemVisualPreferences, ThemeAppearance, ThemePalette,
     VisualAccessibilityPreferences,
 };
 pub use preferences_storage::{

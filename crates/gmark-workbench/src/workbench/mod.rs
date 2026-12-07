@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_config::{WorkspaceSession, WorkspaceSessionTab};
+use gmark_document_core::FormatId;
 use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window};
 use uuid::Uuid;
 
@@ -257,6 +258,30 @@ impl Workbench {
         let tab_id = self.open_item_in_pane(pane_id, item, true, cx)?;
         window.focus(&focus, cx);
         Ok((pane_id, tab_id))
+    }
+
+    /// 按用户「默认新建文件类型」偏好创建并激活未命名标签页。
+    ///
+    /// 所有新建入口（标签栏 `+`、`Ctrl+N`、菜单、命令面板、空态页与空白窗口）统一收口于此；
+    /// 若精简测试夹具或运行态未注册目标格式工厂，自动安全回退至 `FormatId::MARKDOWN`，保证绝不因配置导致新建失败。
+    pub fn open_new_untitled_tab(
+        &mut self,
+        target_pane: Option<PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(PaneId, TabId)> {
+        let preferred = crate::settings::GlobalEditorSettings::default_new_file_format(cx);
+        let format_id = if self.factories.factory_for(&preferred).is_some() {
+            preferred
+        } else {
+            FormatId::MARKDOWN
+        };
+        self.open_document(
+            DocumentOpenRequest::new_untitled(format_id),
+            target_pane,
+            window,
+            cx,
+        )
     }
 
     /// 打开或聚焦由 `PanePersistencePolicy::SingletonTool { key }` 标识的单实例工具标签。

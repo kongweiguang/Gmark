@@ -18,7 +18,7 @@ use gmark_application::settings::{
     MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE, normalize_editor_content_width,
     normalize_editor_font_family, normalize_editor_line_height_percent,
 };
-use gmark_config::AppPreferences;
+use gmark_config::{AppPreferences, NewFileFormatPreference};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gmark_ui::{
     actions::ShortcutPlatform,
@@ -388,6 +388,15 @@ impl SettingsView {
         self.autosave.record_edit(self.preferences.clone());
         self.schedule_autosave(self.hooks.autosave_debounce, cx);
         cx.notify();
+    }
+
+    /// 更新新建未命名标签页的默认文档格式（即时生效并触发防抖落盘）。
+    pub fn set_default_new_file_format(
+        &mut self,
+        format: NewFileFormatPreference,
+        cx: &mut Context<Self>,
+    ) {
+        self.mutate_preferences(|prefs| prefs.default_new_file_format = format, cx);
     }
 
     /// 按开放格式标识更新该格式的默认打开视图模式（自动归一化、即时生效并触发防抖落盘）。

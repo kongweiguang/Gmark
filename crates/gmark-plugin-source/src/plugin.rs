@@ -321,6 +321,18 @@ impl PaneItemHandle for SourcePaneItemHandle {
         self.surface.clone().into()
     }
 
+    fn icon_path(&self, _cx: &App) -> Option<SharedString> {
+        let path = match self.format_id.as_str() {
+            "markdown" => "icon/workspace/markdown.svg",
+            "json" => "icon/ui/code.svg",
+            "json_lines" | "jsonl" => "icon/ui/list.svg",
+            "csv" | "tsv" => "icon/ui/table.svg",
+            "svg" => "icon/ui/image.svg",
+            _ => "icon/ui/align-left.svg",
+        };
+        Some(path.into())
+    }
+
     fn document_menu_contribution(
         &self,
         cx: &App,

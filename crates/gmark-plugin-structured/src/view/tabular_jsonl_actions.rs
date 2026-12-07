@@ -258,6 +258,50 @@ impl StructuredSurfaceView {
 
     // ---- JSON Lines interactive helpers ----
 
+    /// 在 JSONL 文档末尾追加一条空对象记录（`{}`），并自动选中进入内联编辑态。
+    ///
+    /// 使新建空白 JSONL 文档在默认 Live 模式下无需切源码即可直接开始录入；只读或 Preview 模式下拒绝写入。
+    pub fn jsonl_append_record(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_read_only_effective(cx) {
+            return false;
+        }
+        if matches!(
+            &self.domain,
+            StructuredDomain::JsonLines(j) if j.editing_record.is_some()
+        ) {
+            self.commit_or_cancel_jsonl_edit_on_blur(cx);
+        }
+        let doc = self.source_surface.read(cx).document().clone();
+        let edit = crate::json_lines::JsonLinesState::prepare_append_record(&doc);
+        let applied = self.source_surface.update(cx, |source, cx| {
+            source.replace_document_range(edit.range, &edit.replacement, cx)
+        });
+        if !applied {
+            return false;
+        }
+        self.rebuild_projection(cx);
+        let (doc, read_only) = {
+            let src = self.source_surface.read(cx);
+            (src.document().clone(), self.is_read_only_effective(cx))
+        };
+        let epoch = self.document_epoch;
+        if let StructuredDomain::JsonLines(jsonl) = &mut self.domain
+            && let Some(last_idx) = jsonl.records().len().checked_sub(1)
+        {
+            jsonl.selected_record = Some(last_idx);
+            if let Some(display_row) = jsonl.display_row_for_record(last_idx) {
+                jsonl
+                    .scroll_handle
+                    .scroll_to_item(display_row, ScrollStrategy::Nearest);
+            }
+            if jsonl.begin_record_edit(last_idx, &doc, epoch, read_only, None, cx) {
+                self.pending_focus = Some(PendingFocusTarget::JsonLinesEditInput);
+            }
+        }
+        cx.notify();
+        true
+    }
+
     /// Selects a JSONL record, or starts inline editing if already selected (disabled in `Preview`).
     pub fn jsonl_select_or_edit_record(
         &mut self,

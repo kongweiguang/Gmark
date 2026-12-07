@@ -319,6 +319,7 @@ fn saves_and_reads_preferences() {
     let dirs = AppDirs::from_root(&root);
     let preferences = AppPreferences {
         startup_open: StartupOpenPreference::LastOpenedFile,
+        default_new_file_format: gmark_config::NewFileFormatPreference::Csv,
         auto_check_updates: false,
         default_language_id: "zh-CN".into(),
         theme_appearance: ThemeAppearance::Light,
@@ -358,6 +359,7 @@ fn saves_and_reads_preferences() {
 
     let text = std::fs::read_to_string(dirs.app_config_file()).expect("config.toml should exist");
     assert!(text.contains("open = \"last_opened_file\""));
+    assert!(text.contains("default_new_format = \"csv\""));
     assert!(text.contains("auto_check = false"));
     assert!(text.contains("default_language_id = \"zh-CN\""));
     assert!(text.contains("appearance = \"light\""));

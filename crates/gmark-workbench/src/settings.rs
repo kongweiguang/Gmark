@@ -6,7 +6,7 @@
 //! 无反向依赖地读取最新编辑器偏好（如 `editor_font_family`、`code_folding`、`format_on_save`）。
 
 use gmark_application::EditorSettingsState;
-use gmark_document_core::{LoadingPolicy, OpenPolicyResolver};
+use gmark_document_core::{FormatId, LoadingPolicy, OpenPolicyResolver};
 use gmark_plugin_sdk::DocumentOpenRequest;
 use gpui::{App, Global};
 
@@ -59,6 +59,18 @@ impl GlobalEditorSettings {
         cx.try_global::<Self>()
             .map(|settings| settings.0.clone())
             .unwrap_or_default()
+    }
+
+    /// 读取当前默认新建标签页使用的文档格式；未初始化时回退至 `FormatId::MARKDOWN`。
+    #[must_use]
+    pub fn default_new_file_format(cx: &App) -> FormatId {
+        Self::current(cx).default_new_file_format.to_format_id()
+    }
+
+    /// 构造遵循用户「默认新建文件类型」偏好的未命名文档打开请求。
+    #[must_use]
+    pub fn new_untitled_request(cx: &App) -> DocumentOpenRequest {
+        DocumentOpenRequest::new_untitled(Self::default_new_file_format(cx))
     }
 
     /// 当打开请求未携带会话恢复 `view_mode` 或显式 `initial_view` 时，按用户默认模式偏好补全 `initial_view`。

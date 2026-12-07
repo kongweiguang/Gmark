@@ -36,6 +36,13 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
     },
     SearchIndexSpec {
         section: SettingsSection::General,
+        item_id: "general.default_new_file_format",
+        label_key: "label_default_new_file_format",
+        desc_key: "desc_default_new_file_format",
+        keywords: "new tab file type format untitled ctrl+n markdown md json jsonl csv tsv txt 新建 标签页 文件类型 格式 默认",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::General,
         item_id: "general.auto_save",
         label_key: "label_auto_save",
         desc_key: "desc_auto_save",

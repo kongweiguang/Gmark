@@ -14,9 +14,9 @@ use crate::{
     persistence::atomic_write,
     preferences::{
         AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
-        DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior,
-        StartupOpenPreference, StatusBarButton, StatusBarPreferences, ThemeAppearance,
-        ThemePalette, VisualAccessibilityPreferences,
+        DocumentLoadingPreferences, ImagePasteBehavior, NewFileFormatPreference,
+        ResourceInsertBehavior, StartupOpenPreference, StatusBarButton, StatusBarPreferences,
+        ThemeAppearance, ThemePalette, VisualAccessibilityPreferences,
     },
     preferences_toml::PreferencesFile,
     typography::{
@@ -127,6 +127,9 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         .and_then(toml::Value::as_str)
         .map(StartupOpenPreference::parse)
         .unwrap_or_default();
+    let default_new_file_format = string_value(value, "documents", "default_new_format")
+        .map(NewFileFormatPreference::parse)
+        .unwrap_or_default();
     let default_language_id = value
         .get("language")
         .and_then(|language| language.get("default_language_id"))
@@ -179,6 +182,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
 
     AppPreferences {
         startup_open,
+        default_new_file_format,
         auto_check_updates: bool_value(value, "updates", "auto_check").unwrap_or(true),
         default_language_id,
         theme_appearance,

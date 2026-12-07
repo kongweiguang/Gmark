@@ -18,7 +18,7 @@ use gmark_plugin_media::OpenFailureKind;
 use gmark_plugin_source::{
     SharedSourceDocument, SourcePaneItemHandle, SourceSurfaceConfig, SourceSurfaceView,
 };
-use gmark_workbench::{DocumentOpenRequest, NoticeLevel, PaneItemId};
+use gmark_workbench::{NoticeLevel, PaneItemId};
 
 use super::open_parts::{
     FILE_OPEN_DEADLINE, OpenCancellation, install_prepared_file_open, prepare_file_open,
@@ -68,13 +68,8 @@ pub(crate) fn open_editor_window(
     let handle =
         composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
             if markdown.is_empty() && file_path.is_none() {
-                if let Err(error) = wb.open_document(
-                    DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
-                    None,
-                    window,
-                    cx,
-                ) {
-                    eprintln!("failed to open initial untitled Markdown tab: {error:#}");
+                if let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
+                    eprintln!("failed to open initial untitled tab: {error:#}");
                     let title = cx
                         .global::<I18nManager>()
                         .strings()

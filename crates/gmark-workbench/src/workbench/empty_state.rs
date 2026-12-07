@@ -10,7 +10,6 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use gmark_document_core::FormatId;
 use gmark_ui::{
     actions::{
         NewTab, OpenFile, OpenFolder, ReopenClosedTab, ShortcutCommand,
@@ -24,7 +23,7 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::chrome::{
     RecentFilesProvider, ShellActionCallback, ShellChromeAction, WorkbenchChromeSlot,
 };
-use crate::contracts::{DocumentOpenRequest, NoticeLevel};
+use crate::contracts::NoticeLevel;
 use crate::i18n::{current_i18n, is_chinese_strings};
 
 use super::Workbench;
@@ -542,13 +541,14 @@ impl Workbench {
         EmptyWorkbenchView::build_model(!self.closed_tabs.is_empty(), &recent, cx)
     }
 
-    pub(super) fn open_new_markdown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.open_document(
-            DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
-            None,
-            window,
-            cx,
-        ) {
+    /// 按当前默认新建文件类型打开未命名标签，失败时向用户展示错误提示。
+    pub(super) fn open_new_untitled_tab_with_notice(
+        &mut self,
+        target_pane: Option<crate::pane_tree::PaneId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.open_new_untitled_tab(target_pane, window, cx) {
             self.push_notice(
                 NoticeLevel::Error,
                 SharedString::from(error.to_string()),

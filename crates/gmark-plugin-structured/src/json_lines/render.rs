@@ -12,7 +12,7 @@ use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
     Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Styled, div, prelude::*, px,
-    uniform_list,
+    svg, uniform_list,
 };
 
 use crate::i18n;
@@ -22,6 +22,16 @@ use crate::view::StructuredSurfaceView;
 use super::model::JsonLinesState;
 
 const INLINE_INPUT_MIN_ROW_HEIGHT: f32 = 34.0;
+const ICON_PLUS: &str = "icon/ui/plus.svg";
+
+/// Theme, typography, read-only, and visual preference bundle passed into [`render_json_lines_panel`].
+pub struct JsonLinesRenderStyle<'a> {
+    pub read_only: bool,
+    pub colors: &'a ThemeColors,
+    pub typography: &'a ThemeTypography,
+    pub font_family: SharedString,
+    pub prefs: ResolvedVisualPreferences,
+}
 
 /// Computes JSONL virtual-list row height from active theme typography (`10–40px` / `100–300%`).
 #[must_use]
@@ -39,15 +49,19 @@ pub fn jsonl_row_height_px(text_size: f32, line_height_ratio: f32) -> f32 {
     (source_row_height_px(safe_size, safe_ratio) + 6.0).max(INLINE_INPUT_MIN_ROW_HEIGHT)
 }
 
-/// Renders the virtualized JSONL record list with streaming validation summary and filter bar.
+/// Renders the virtualized JSONL record list with streaming validation summary, add-record action, and filter bar.
 pub fn render_json_lines_panel(
     state: &JsonLinesState,
-    colors: &ThemeColors,
-    typography: &ThemeTypography,
-    font_family: SharedString,
-    prefs: ResolvedVisualPreferences,
+    style: JsonLinesRenderStyle<'_>,
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Stateful<Div> {
+    let JsonLinesRenderStyle {
+        read_only,
+        colors,
+        typography,
+        font_family,
+        prefs,
+    } = style;
     let text_size = typography.text_size.clamp(10.0, 40.0);
     let row_height = jsonl_row_height_px(text_size, typography.text_line_height);
     let row_font_size = (text_size * 0.82).clamp(10.0, 40.0);
@@ -63,6 +77,41 @@ pub fn render_json_lines_panel(
     let has_filter = !state.filter_query.trim().is_empty();
     let summary = i18n::jsonl_validation_summary(cx, total, valid, invalid);
     let error = state.error.clone();
+
+    let add_enabled = !read_only;
+    let add_color = if add_enabled {
+        wb.text_secondary
+    } else {
+        wb.text_tertiary.opacity(0.55)
+    };
+    let mut add_record_btn = div()
+        .id("jsonl-add-record")
+        .debug_selector(|| "jsonl-add-record".to_owned())
+        .flex_shrink_0()
+        .px(px(7.0))
+        .py(px(3.0))
+        .rounded(px(5.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .whitespace_nowrap()
+        .text_size(px(11.0))
+        .bg(if add_enabled {
+            wb.control_surface
+        } else {
+            wb.control_surface.opacity(0.45)
+        })
+        .text_color(add_color)
+        .child(svg().path(ICON_PLUS).size(px(11.0)).text_color(add_color))
+        .child(i18n::jsonl_add_record(cx));
+    if add_enabled {
+        add_record_btn = add_record_btn
+            .cursor_pointer()
+            .hover(|s| s.bg(wb.control_hover))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.jsonl_append_record(cx);
+            }));
+    }
 
     let toolbar = div()
         .id("structured-jsonl-toolbar")
@@ -84,6 +133,7 @@ pub fn render_json_lines_panel(
                 .items_center()
                 .child(text_input_host(&state.filter_input)),
         )
+        .child(add_record_btn)
         .child(
             div()
                 .ml_auto()

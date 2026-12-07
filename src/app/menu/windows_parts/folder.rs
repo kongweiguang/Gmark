@@ -19,9 +19,9 @@ use std::sync::Arc;
 
 use futures::future::{Either, select};
 use gmark_application::OpenRouteOutcome;
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document_core::LoadingPolicy;
 use gmark_plugin_media::OpenFailureKind;
-use gmark_workbench::{DocumentOpenRequest, NoticeLevel};
+use gmark_workbench::NoticeLevel;
 
 use crate::composition::DesktopComposition;
 
@@ -146,12 +146,7 @@ pub(crate) fn open_folder_in_new_window_with_files(
     let handle =
         composition.open_workbench_window(cx, options, loading, move |wb, window, cx| {
             if !has_initial_files
-                && let Err(error) = wb.open_document(
-                    DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
-                    None,
-                    window,
-                    cx,
-                )
+                && let Err(error) = wb.open_new_untitled_tab(None, window, cx)
             {
                 eprintln!("failed to open initial untitled tab for workspace window: {error:#}");
                 let open_failed = cx
@@ -273,12 +268,7 @@ fn spawn_folder_initial_files(
                 {
                     let _ = wb.set_active_tab(pane_id, first_tab, window, cx);
                 } else {
-                    let _ = wb.open_document(
-                        DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
-                        Some(pane_id),
-                        window,
-                        cx,
-                    );
+                    let _ = wb.open_new_untitled_tab(Some(pane_id), window, cx);
                 }
                 window.activate_window();
                 cx.notify();

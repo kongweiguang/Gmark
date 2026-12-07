@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gmark_config::{AutoSavePreference, StartupOpenPreference};
+use gmark_config::{AutoSavePreference, NewFileFormatPreference, StartupOpenPreference};
 use gmark_ui::{
     controls::{Button, ButtonSize, ButtonVariant},
     i18n::I18nManager,
@@ -133,6 +133,51 @@ pub(crate) fn render(
             Some("icon/ui/power.svg"),
             label_startup,
             Some(desc_startup.into()),
+            control,
+            theme,
+        ));
+    }
+
+    let label_new_file_format = i18n.text("label_default_new_file_format");
+    let desc_new_file_format = i18n.text("desc_default_new_file_format");
+    if matches_query(
+        query,
+        &[
+            &label_new_file_format,
+            &desc_new_file_format,
+            "new tab file format untitled markdown md json jsonl csv tsv txt 新建 标签页 文件类型 格式 默认",
+        ],
+    ) {
+        let options = NewFileFormatPreference::all()
+            .into_iter()
+            .map(|format| {
+                let key = format!("opt_new_file_{}", format.as_str());
+                SelectOption {
+                    value: format,
+                    label: i18n.text(&key).into(),
+                    slug: format.as_str().replace('_', "-"),
+                }
+            })
+            .collect();
+        let control = dropdown_select(
+            view,
+            "settings-default-new-file-format",
+            options,
+            view.preferences.default_new_file_format,
+            Rc::new(move |next, this, cx| {
+                this.set_default_new_file_format(next, cx);
+            }),
+            SelectAppearance {
+                theme,
+                visual_prefs,
+            },
+            cx,
+        );
+        lang_rows.push(settings_row(
+            "settings-row-default-new-file-format",
+            Some("icon/ui/file.svg"),
+            label_new_file_format,
+            Some(desc_new_file_format.into()),
             control,
             theme,
         ));

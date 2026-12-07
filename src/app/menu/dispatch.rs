@@ -5,7 +5,6 @@
 use super::*;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
 use gmark_document_runtime::DocumentId;
 use gmark_workbench::{
     CloseRequestOutcome, CommandDispatchResult, DocumentOpenRequest, ModalDialogState, NoticeLevel,
@@ -357,12 +356,7 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
         }
     } else if action.as_any().is::<NewTab>() {
         let _ = with_active_workbench(cx, |wb, window, cx| {
-            if let Err(error) = wb.open_document(
-                DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
-                None,
-                window,
-                cx,
-            ) {
+            if let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
                 eprintln!("failed to open new untitled tab: {error:#}");
                 let title = cx
                     .global::<I18nManager>()

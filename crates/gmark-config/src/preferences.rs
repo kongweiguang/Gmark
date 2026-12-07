@@ -42,6 +42,83 @@ impl StartupOpenPreference {
     }
 }
 
+/// 新建未命名标签页（`+`、`Ctrl+N` 及空白启动窗口）默认创建的文档格式偏好。
+///
+/// 使用封闭的强类型枚举而非自由字符串，确保仅允许内置可编辑文本与结构化格式，
+/// 并在读取老配置或非法值时安全回退至 `Markdown`，杜绝运行时无效格式报错。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewFileFormatPreference {
+    /// Markdown 文档（`.md`，默认）。
+    #[default]
+    Markdown,
+    /// 纯文本源码文档（`.txt`）。
+    PlainText,
+    /// JSON 结构化文档（`.json`）。
+    Json,
+    /// JSON Lines / NDJSON 流式文档（`.jsonl`）。
+    JsonLines,
+    /// 逗号分隔表格文档（`.csv`）。
+    Csv,
+    /// 制表符分隔表格文档（`.tsv`）。
+    Tsv,
+}
+
+impl NewFileFormatPreference {
+    /// 返回按界面展示顺序排列的全部支持格式。
+    #[must_use]
+    pub const fn all() -> [Self; 6] {
+        [
+            Self::Markdown,
+            Self::PlainText,
+            Self::Json,
+            Self::JsonLines,
+            Self::Csv,
+            Self::Tsv,
+        ]
+    }
+
+    /// 返回与 `FormatId::as_str()` 一致的稳定 TOML / UI 选项值。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Markdown => "markdown",
+            Self::PlainText => "plain_text",
+            Self::Json => "json",
+            Self::JsonLines => "json_lines",
+            Self::Csv => "csv",
+            Self::Tsv => "tsv",
+        }
+    }
+
+    /// 宽容解析配置值与常见扩展名别名；未知或非法值安全回退为 `Markdown`。
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "markdown" | "md" => Self::Markdown,
+            "plain_text" | "plaintext" | "text" | "txt" => Self::PlainText,
+            "json" => Self::Json,
+            "json_lines" | "jsonl" | "ndjson" => Self::JsonLines,
+            "csv" => Self::Csv,
+            "tsv" => Self::Tsv,
+            _ => Self::Markdown,
+        }
+    }
+
+    /// 转换为核心文档路由使用的规范 `FormatId`。
+    #[must_use]
+    pub const fn to_format_id(self) -> gmark_document_core::FormatId {
+        match self {
+            Self::Markdown => gmark_document_core::FormatId::MARKDOWN,
+            Self::PlainText => gmark_document_core::FormatId::PLAIN_TEXT,
+            Self::Json => gmark_document_core::FormatId::JSON,
+            Self::JsonLines => gmark_document_core::FormatId::JSON_LINES,
+            Self::Csv => gmark_document_core::FormatId::CSV,
+            Self::Tsv => gmark_document_core::FormatId::TSV,
+        }
+    }
+}
+
 /// 自动保存策略；崩溃恢复与其独立。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutoSavePreference {
@@ -366,6 +443,8 @@ pub type ShortcutConfig = BTreeMap<String, Vec<String>>;
 pub struct AppPreferences {
     /// 启动打开行为。
     pub startup_open: StartupOpenPreference,
+    /// 新建未命名标签页时的默认文档格式。
+    pub default_new_file_format: NewFileFormatPreference,
     /// 是否自动检查更新。
     pub auto_check_updates: bool,
     /// 默认界面语言 ID。
@@ -431,6 +510,7 @@ impl Default for AppPreferences {
     fn default() -> Self {
         Self {
             startup_open: StartupOpenPreference::NewFile,
+            default_new_file_format: NewFileFormatPreference::Markdown,
             auto_check_updates: true,
             default_language_id: DEFAULT_LANGUAGE_ID.into(),
             theme_appearance: ThemeAppearance::System,

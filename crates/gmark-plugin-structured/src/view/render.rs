@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::json_graph::render::{JsonGraphRenderStyle, render_json_graph_panel};
-use crate::json_lines::render::render_json_lines_panel;
+use crate::json_lines::render::{JsonLinesRenderStyle, render_json_lines_panel};
 use crate::tabular::render::{TabularRenderStyle, render_tabular_panel};
 
 use super::{PendingFocusTarget, StructuredDomain, StructuredSurfaceView, StructuredViewMode};
@@ -171,10 +171,18 @@ impl StructuredSurfaceView {
                 cx,
             )
             .into_any_element(),
-            StructuredDomain::JsonLines(jsonl) => {
-                render_json_lines_panel(jsonl, colors, typography, font_family, prefs, cx)
-                    .into_any_element()
-            }
+            StructuredDomain::JsonLines(jsonl) => render_json_lines_panel(
+                jsonl,
+                JsonLinesRenderStyle {
+                    read_only,
+                    colors,
+                    typography,
+                    font_family,
+                    prefs,
+                },
+                cx,
+            )
+            .into_any_element(),
         }
     }
 

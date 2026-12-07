@@ -7,7 +7,8 @@
 
 use gmark_config::{
     AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, FormatDefaultModes,
-    ImagePasteBehavior, MediaDisplayPreferences, StatusBarButton, StatusBarPreferences,
+    ImagePasteBehavior, MediaDisplayPreferences, NewFileFormatPreference, StatusBarButton,
+    StatusBarPreferences,
 };
 
 pub use gmark_config::{
@@ -98,6 +99,7 @@ pub struct EditorSettingsState {
     pub markdown_style_id: String,
     pub status_bar: StatusBarSettingsState,
     pub default_view_modes: FormatDefaultModes,
+    pub default_new_file_format: NewFileFormatPreference,
 }
 
 impl Default for EditorSettingsState {
@@ -125,6 +127,7 @@ impl EditorSettingsState {
             markdown_style_id: normalize_markdown_style_id(&preferences.markdown_style_id),
             status_bar: StatusBarSettingsState::from(&preferences.status_bar),
             default_view_modes: preferences.default_view_modes.normalized(),
+            default_new_file_format: preferences.default_new_file_format,
         }
     }
 
