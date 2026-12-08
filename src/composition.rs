@@ -26,8 +26,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginRegistry, OpenRouter};
-use gmark_document_core::{FormatRegistry, LoadingPolicy};
+use gmark_application::{
+    DocumentPluginRegistry, OpenEntryPoint, OpenRouteOutcome, OpenRouter,
+    is_known_unsupported_binary_extension,
+};
+use gmark_document_core::{FormatRegistry, LoadingPolicy, StorageClass};
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
     WorkspaceMarkdownProvider,
@@ -37,8 +40,11 @@ use gmark_plugin_source::SourceOpenOptions;
 use gmark_plugin_structured::StructuredOpenOptions;
 use gmark_plugin_typst::TypstHostHooks;
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
-use gmark_workbench::workspace::{WorkspaceSidebarSlot, WorkspaceSidebarView, WorkspaceTrashPort};
-use gmark_workbench::{PaneItemEventSink, PluginFactoryRegistry, Workbench};
+use gmark_workbench::workspace::{
+    WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarSlot, WorkspaceSidebarView,
+    WorkspaceTrashPort,
+};
+use gmark_workbench::{NoticeLevel, PaneId, PaneItemEventSink, PluginFactoryRegistry, Workbench};
 use gpui::{
     App, AppContext as _, Entity, Global, WeakEntity, Window, WindowHandle, WindowId, WindowOptions,
 };
@@ -467,9 +473,10 @@ impl DesktopComposition {
                 self.open_router(),
             ));
             wb.set_on_external_folder_drop(build_external_folder_drop_handler(
-                weak_wb,
+                weak_wb.clone(),
                 workspace_sidebar.downgrade(),
             ));
+            wb.set_on_open_local_link(self.build_open_local_link_handler(weak_wb));
         });
 
         cx.global_mut::<WindowSlotsRegistry>().windows.insert(
@@ -505,6 +512,98 @@ impl DesktopComposition {
             window,
             cx,
         );
+    }
+
+    /// 构造桌面宿主本地相对链接回调：支持格式在发起窗格内打开/复用并跳转锚点，其余回退系统默认应用。
+    fn build_open_local_link_handler(
+        &self,
+        workbench: WeakEntity<Workbench>,
+    ) -> Arc<dyn Fn(PaneId, PathBuf, Option<String>, &mut Window, &mut App) + Send + Sync> {
+        let formats = self.formats.clone();
+        let router = self.open_router();
+        Arc::new(
+            move |pane_id: PaneId,
+                  path: PathBuf,
+                  anchor: Option<String>,
+                  window: &mut Window,
+                  cx: &mut App| {
+                let loading_policy = Self::live_loading_policy(cx);
+                let (supported_in_app, pre_route_guard) =
+                    classify_local_link_support(&path, &formats, router.as_ref(), loading_policy);
+
+                if !supported_in_app {
+                    open_local_resource_with_notice(&workbench, &path, cx);
+                    return;
+                }
+
+                let mut opened_path: Option<PathBuf> = None;
+                let mut fallback_to_system = false;
+                let _ = workbench.update(cx, |wb, cx| {
+                    match wb.open_path_via_router(
+                        WorkspacePathOpen::new(
+                            path.clone(),
+                            Some(pane_id),
+                            OpenEntryPoint::WorkspaceTree,
+                            loading_policy,
+                        ),
+                        router.as_ref(),
+                        window,
+                        cx,
+                    ) {
+                        Ok(
+                            WorkspaceOpenResult::OpenedNew {
+                                pane_id: opened_pane,
+                                tab_id,
+                                path: resolved_path,
+                                ..
+                            }
+                            | WorkspaceOpenResult::ReusedExisting {
+                                pane_id: opened_pane,
+                                tab_id,
+                                path: resolved_path,
+                            },
+                        ) => {
+                            opened_path = Some(resolved_path);
+                            if let Some(target_anchor) =
+                                anchor.as_deref().map(str::trim).filter(|a| !a.is_empty())
+                                && let Some(tab) = wb.pane_tree().tab(opened_pane, tab_id)
+                            {
+                                let item = tab.item.clone();
+                                let _ = item.dispatch_command(
+                                    Workbench::build_jump_heading_anchor_command(target_anchor),
+                                    window,
+                                    cx,
+                                );
+                                cx.notify();
+                            }
+                        }
+                        Ok(WorkspaceOpenResult::Unsupported { .. }) => {
+                            fallback_to_system = true;
+                        }
+                        Ok(WorkspaceOpenResult::Failed { message, .. }) => {
+                            wb.show_notice(NoticeLevel::Error, message, cx);
+                        }
+                        Ok(WorkspaceOpenResult::OpenedFailureTab { .. }) => {}
+                        Err(error) => {
+                            let title = cx
+                                .try_global::<crate::i18n::I18nManager>()
+                                .map(|i18n| i18n.strings().open_failed_title.clone())
+                                .unwrap_or_else(|| "Failed to open file".to_owned());
+                            wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                        }
+                    }
+                });
+                drop(pre_route_guard);
+
+                if fallback_to_system {
+                    open_local_resource_with_notice(&workbench, &path, cx);
+                    return;
+                }
+                if let Some(resolved_path) = opened_path {
+                    crate::app_menu::record_recent_file_and_refresh(&resolved_path, cx);
+                }
+            },
+        )
     }
 
     /// 查找指定窗口对应的侧栏与浮层控制柄。
@@ -561,5 +660,246 @@ impl DesktopComposition {
                 .update(cx, |v, cx| v.open_with_candidates(items, w, cx));
         });
         true
+    }
+}
+
+/// 判断本地路径是否适合在 GMark 应用内标签打开；对未知扩展名预先经 `OpenRouter` 探测以拦截二进制文件。
+fn classify_local_link_support(
+    path: &std::path::Path,
+    formats: &FormatRegistry,
+    router: &OpenRouter,
+    loading_policy: LoadingPolicy,
+) -> (bool, Option<OpenRouteOutcome>) {
+    if path.is_dir() {
+        return (false, None);
+    }
+    if let Some(descriptor) = formats.resolve_by_path(path) {
+        return (
+            descriptor.storage_class != StorageClass::StructuredBundle,
+            None,
+        );
+    }
+    if is_known_unsupported_binary_extension(path) {
+        return (false, None);
+    }
+    let outcome = router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy);
+    if matches!(outcome, OpenRouteOutcome::Unsupported { .. }) {
+        (false, None)
+    } else {
+        (true, Some(outcome))
+    }
+}
+
+/// 回退交由系统默认应用打开本地资源；失败时经工作台状态栏展示本地化错误提示。
+fn open_local_resource_with_notice(
+    workbench: &WeakEntity<Workbench>,
+    path: &std::path::Path,
+    cx: &mut App,
+) {
+    if let Err(error) = gmark_infrastructure::resource_io::open_local_resource(path) {
+        let _ = workbench.update(cx, |wb, cx| {
+            let chinese = cx
+                .try_global::<crate::i18n::I18nManager>()
+                .is_some_and(|i18n| i18n.current_language_id().starts_with("zh"));
+            let prefix = if chinese {
+                "无法打开链接："
+            } else {
+                "Failed to open link: "
+            };
+            wb.show_notice(NoticeLevel::Error, format!("{prefix}{error}"), cx);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gmark_document_core::{FormatId, LoadingPolicy};
+    use gmark_plugin_markdown::{BlockEvent, BlockKind, MarkdownView};
+    use gmark_workbench::DocumentOpenRequest;
+    use gpui::{TestAppContext, WindowOptions};
+    use tempfile::TempDir;
+
+    use super::{DesktopComposition, classify_local_link_support};
+
+    fn init_desktop_test_globals(cx: &mut gpui::App) {
+        cx.set_global(crate::theme::ThemeManager::default());
+        cx.set_global(crate::i18n::I18nManager::default());
+        gmark_ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
+        crate::preferences::EditorSettings::init_from_preferences(
+            cx,
+            &crate::preferences::AppPreferences::default(),
+        );
+        DesktopComposition::init(cx);
+    }
+
+    #[gpui::test]
+    fn local_link_support_classifier_distinguishes_supported_docs_from_external_binaries(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TempDir::new().expect("tempdir");
+        let md = dir.path().join("doc.md");
+        let json = dir.path().join("data.json");
+        let rs = dir.path().join("lib.rs");
+        let zip = dir.path().join("archive.zip");
+        let mp4 = dir.path().join("clip.mp4");
+        let docx = dir.path().join("report.docx");
+        let bin = dir.path().join("opaque.bin");
+        let sub = dir.path().join("folder");
+
+        std::fs::write(&md, "# Hello\n").expect("write md");
+        std::fs::write(&json, "{}\n").expect("write json");
+        std::fs::write(&rs, "fn main() {}\n").expect("write rs");
+        std::fs::write(&zip, b"PK\x03\x04").expect("write zip");
+        std::fs::write(&mp4, b"\x00\x00\x00\x18ftyp").expect("write mp4");
+        std::fs::write(&docx, b"PK\x03\x04").expect("write docx");
+        std::fs::write(&bin, b"\x00\x01\x02\x03binary\x00").expect("write bin");
+        std::fs::create_dir_all(&sub).expect("create dir");
+
+        cx.update(|cx| {
+            init_desktop_test_globals(cx);
+            let comp = DesktopComposition::ensure(cx);
+            let policy = LoadingPolicy::default();
+            assert!(classify_local_link_support(&md, comp.formats(), comp.open_router().as_ref(), policy).0);
+            assert!(classify_local_link_support(&json, comp.formats(), comp.open_router().as_ref(), policy).0);
+            assert!(classify_local_link_support(&rs, comp.formats(), comp.open_router().as_ref(), policy).0);
+            assert!(!classify_local_link_support(&zip, comp.formats(), comp.open_router().as_ref(), policy).0);
+            assert!(!classify_local_link_support(&mp4, comp.formats(), comp.open_router().as_ref(), policy).0);
+            assert!(!classify_local_link_support(&docx, comp.formats(), comp.open_router().as_ref(), policy).0);
+            assert!(!classify_local_link_support(&bin, comp.formats(), comp.open_router().as_ref(), policy).0);
+            assert!(!classify_local_link_support(&sub, comp.formats(), comp.open_router().as_ref(), policy).0);
+        });
+    }
+
+    #[gpui::test]
+    fn desktop_composition_opens_and_reuses_cross_doc_markdown_link_with_anchor(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TempDir::new().expect("tempdir");
+        let index_md = dir.path().join("index.md");
+        let guide_md = dir.path().join("guide.md");
+        std::fs::write(&index_md, "# Index\n\nSee [Guide](./guide.md#详细-说明)\n")
+            .expect("write index");
+        std::fs::write(
+            &guide_md,
+            "# 指南\n\n## 第一章\n\n内容\n\n## 详细 说明\n\n目标节\n\n## 第二章\n\n结尾\n",
+        )
+        .expect("write guide");
+
+        let window = cx.update(|cx| {
+            init_desktop_test_globals(cx);
+            let comp = DesktopComposition::ensure(cx);
+            comp.open_workbench_window(
+                cx,
+                WindowOptions::default(),
+                LoadingPolicy::default(),
+                move |wb, window, cx| {
+                    wb.open_document(
+                        DocumentOpenRequest::for_path(
+                            FormatId::MARKDOWN,
+                            index_md.clone(),
+                            gmark_application::OpenEntryPoint::WorkspaceTree,
+                        ),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .expect("open index.md");
+                },
+            )
+            .expect("open workbench window")
+        });
+
+        let origin_pane = cx
+            .update(|cx| window.read(cx).expect("read wb").focused_pane_id());
+
+        // 从 index.md 发起跨文档相对链接 + 中文锚点跳转。
+        let _ = window.update(cx, |wb, _window, cx| {
+            let md_view = wb
+                .focused_item()
+                .expect("index item")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("downcast index view");
+            let first_block = md_view.read(cx).tree().visible_blocks()[0].entity.clone();
+            first_block.update(cx, |_blk, cx| {
+                cx.emit(BlockEvent::RequestOpenLink {
+                    prompt_target: "./guide.md#详细-说明".to_owned(),
+                    open_target: "./guide.md#详细-说明".to_owned(),
+                });
+            });
+        });
+        cx.run_until_parked();
+
+        // 验证在发起窗格内打开了 guide.md 并精准定位到 `## 详细 说明`。
+        let (tab_count_after_open, guide_active_heading) = cx.update(|cx| {
+            let wb = window.read(cx).expect("read wb");
+            let tabs = wb.pane_tree().pane(origin_pane).expect("origin pane").tabs().len();
+            let guide_view = wb
+                .focused_item()
+                .expect("guide item")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("downcast guide view");
+            let active_id = guide_view.read(cx).active_block_id().expect("active block");
+            let title = guide_view
+                .read(cx)
+                .tree()
+                .block_entity_by_id(active_id)
+                .map(|blk| {
+                    assert!(matches!(blk.read(cx).kind(), BlockKind::Heading { .. }));
+                    blk.read(cx).record.title.visible_text()
+                })
+                .expect("heading title");
+            (tabs, title)
+        });
+        assert_eq!(tab_count_after_open, 2);
+        assert_eq!(guide_active_heading, "详细 说明");
+
+        // 切回 index.md 并再次点击指向 guide.md#第二章 的链接：必须复用既有标签且跳至 `## 第二章`。
+        let _ = window.update(cx, |wb, window, cx| {
+            let first_tab = wb
+                .pane_tree()
+                .pane(origin_pane)
+                .expect("origin pane")
+                .tabs()[0]
+                .tab_id;
+            wb.set_active_tab(origin_pane, first_tab, window, cx)
+                .expect("switch back to index.md");
+            let md_view = wb
+                .focused_item()
+                .expect("index item")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("downcast index view");
+            let first_block = md_view.read(cx).tree().visible_blocks()[0].entity.clone();
+            first_block.update(cx, |_blk, cx| {
+                cx.emit(BlockEvent::RequestOpenLink {
+                    prompt_target: "./guide.md#第二章".to_owned(),
+                    open_target: "./guide.md#第二章".to_owned(),
+                });
+            });
+        });
+        cx.run_until_parked();
+
+        let (tab_count_after_reuse, reused_heading) = cx.update(|cx| {
+            let wb = window.read(cx).expect("read wb");
+            let tabs = wb.pane_tree().pane(origin_pane).expect("origin pane").tabs().len();
+            let guide_view = wb
+                .focused_item()
+                .expect("guide item")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("downcast guide view");
+            let active_id = guide_view.read(cx).active_block_id().expect("active block");
+            let title = guide_view
+                .read(cx)
+                .tree()
+                .block_entity_by_id(active_id)
+                .map(|blk| blk.read(cx).record.title.visible_text())
+                .expect("heading title");
+            (tabs, title)
+        });
+        assert_eq!(tab_count_after_reuse, 2, "existing tab must be reused");
+        assert_eq!(reused_heading, "第二章");
     }
 }

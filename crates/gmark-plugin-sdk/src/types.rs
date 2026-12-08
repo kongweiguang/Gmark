@@ -399,6 +399,12 @@ pub enum PaneItemEvent {
     RequestClose {
         item_id: PaneItemId,
     },
+    /// 请求工作台在发起窗格打开或复用本地文件路径，并可选在打开后跳转至指定 `#heading` 锚点。
+    RequestOpenLocalLink {
+        item_id: PaneItemId,
+        path: PathBuf,
+        anchor: Option<String>,
+    },
     AccessibilityChanged {
         item_id: PaneItemId,
     },

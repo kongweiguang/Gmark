@@ -272,7 +272,7 @@ impl MarkdownView {
                 self.handle_export_mermaid_svg(request, cx);
             }
             BlockEvent::RequestJumpToTocHeading { target } => {
-                self.focus_block_on_next_frame(*target, cx);
+                let _ = self.jump_to_heading_block(*target, cx);
             }
             BlockEvent::RequestJumpToFootnoteDefinition { id } => {
                 self.jump_to_footnote_definition(id, cx);

@@ -71,6 +71,10 @@ pub type ExternalFolderDropHandler = Arc<dyn Fn(Vec<PathBuf>, &mut Window, &mut 
 pub type ViewModeFallbackHandler =
     Arc<dyn Fn(AnyPaneItem, &str, &mut Window, &mut App) -> bool + Send + Sync>;
 
+/// 宿主本地相对链接路由回调：在发起窗格内打开或复用 GMark 支持的文件，或回退系统默认应用。
+pub type OpenLocalLinkHandler =
+    Arc<dyn Fn(PaneId, PathBuf, Option<String>, &mut Window, &mut App) + Send + Sync>;
+
 /// `Workbench` 上挂载的可选宿主回调集合（无头单测下默认全部为空，零破坏兼容）。
 #[derive(Clone, Default)]
 pub(super) struct WorkbenchHostHooks {
@@ -80,6 +84,7 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) on_external_folder_drop: Option<ExternalFolderDropHandler>,
     pub(super) on_shell_action: Option<ShellActionCallback>,
     pub(super) on_view_mode_fallback: Option<ViewModeFallbackHandler>,
+    pub(super) on_open_local_link: Option<OpenLocalLinkHandler>,
     pub(super) recent_files_provider: Option<RecentFilesProvider>,
     pub(super) recent_files_snapshot: Vec<PathBuf>,
     pub(super) recent_files_generation: u64,
@@ -234,6 +239,15 @@ impl super::Workbench {
     /// 注册视图模式切换回退回调（例如 SVG 预览态直切 `split` 分屏模式）。
     pub fn set_on_view_mode_fallback(&mut self, handler: ViewModeFallbackHandler) {
         self.host_hooks.on_view_mode_fallback = Some(handler);
+    }
+    /// 注册桌面宿主本地相对链接打开回调（应用内打开/复用支持格式，或系统回退打开非支持资源）。
+    pub fn set_on_open_local_link(&mut self, handler: OpenLocalLinkHandler) {
+        self.host_hooks.on_open_local_link = Some(handler);
+    }
+    /// 构造跨文档标题锚点跳转命令（透传 `gmark-plugin-sdk` 单一命令协议，供桌面组合根派发）。
+    #[must_use]
+    pub fn build_jump_heading_anchor_command(anchor: &str) -> DocumentCommand {
+        gmark_plugin_sdk::workspace_commands::build_jump_heading_anchor_command(anchor)
     }
 
     /// 宿主可能回写工作台，必须等当前实体租约结束后再调用；返回值仅表示请求已受理。

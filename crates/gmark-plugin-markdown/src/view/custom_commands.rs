@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 
 use gmark_plugin_sdk::workspace_commands::{
-    parse_jump_line_command, parse_outline_jump_command, parse_path_deleted_command,
-    parse_path_renamed_command,
+    parse_jump_heading_anchor_command, parse_jump_line_command, parse_outline_jump_command,
+    parse_path_deleted_command, parse_path_renamed_command,
 };
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gmark_plugin_source::{
@@ -95,6 +95,19 @@ impl MarkdownView {
         }
         if let Some(line_one_based) = parse_jump_line_command(&wrapped) {
             self.jump_to_source_line(line_one_based.saturating_sub(1), None, cx);
+            return CommandDispatchResult::Handled;
+        }
+        if let Some(anchor) = parse_jump_heading_anchor_command(&wrapped) {
+            if !self.jump_to_heading_anchor(anchor, cx) {
+                let ui = markdown_strings(cx);
+                let decoded = gmark_markdown::percent_decode_link_component(anchor);
+                self.emit_notice_deferred(
+                    NoticeLevel::Warning,
+                    format!("{}#{decoded}", ui.link_target_missing_prefix),
+                    window,
+                    cx,
+                );
+            }
             return CommandDispatchResult::Handled;
         }
         if let Some((_old_path, new_path)) = parse_path_renamed_command(&wrapped) {

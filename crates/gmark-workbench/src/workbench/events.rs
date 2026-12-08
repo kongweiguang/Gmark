@@ -220,6 +220,22 @@ impl Workbench {
                     let _ = self.request_close_tab(pane_id, tab_id, window, cx);
                 }
             }
+            PaneItemEvent::RequestOpenLocalLink {
+                item_id,
+                path,
+                anchor,
+            } => {
+                let pane_id = self
+                    .pane_tree
+                    .find_item(item_id)
+                    .map(|(pane_id, _)| pane_id)
+                    .unwrap_or_else(|| self.pane_tree.focused_pane());
+                if let Some(handler) = self.host_hooks.on_open_local_link.clone() {
+                    window.defer(cx, move |window, cx| {
+                        handler(pane_id, path, anchor, window, cx);
+                    });
+                }
+            }
             PaneItemEvent::Notice { level, message, .. } => {
                 self.push_notice(level, message, cx);
             }

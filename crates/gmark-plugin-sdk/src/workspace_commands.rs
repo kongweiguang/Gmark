@@ -17,6 +17,8 @@ pub const PATH_RENAMED_COMMAND_PREFIX: &str = "workspace:path_renamed:";
 pub const PATH_DELETED_COMMAND_PREFIX: &str = "workspace:path_deleted:";
 /// 搜索命中跳转目标行的命令前缀（1-based 行号）。
 pub const WORKSPACE_JUMP_LINE_COMMAND_PREFIX: &str = "workspace:jump_line:";
+/// 跨文档或文档内跳转标题锚点的命令前缀（承载于 `DocumentCommand::Custom`）。
+pub const WORKSPACE_JUMP_HEADING_ANCHOR_COMMAND_PREFIX: &str = "workspace:jump_heading_anchor:";
 /// 派发给焦点窗格的大纲跳转命令前缀（承载于 `DocumentCommand::Custom`）。
 pub const OUTLINE_JUMP_COMMAND_PREFIX: &str = "outline:jump:";
 
@@ -86,6 +88,27 @@ pub fn parse_jump_line_command(command: &DocumentCommand) -> Option<usize> {
         .ok()
 }
 
+/// 构造跳转到指定标题锚点的文档命令（统一使用 `workspace:jump_heading_anchor:<anchor>` 协议）。
+#[must_use]
+pub fn build_jump_heading_anchor_command(anchor: &str) -> DocumentCommand {
+    let normalized = anchor.trim().trim_start_matches('#');
+    DocumentCommand::Custom(format!(
+        "{WORKSPACE_JUMP_HEADING_ANCHOR_COMMAND_PREFIX}{normalized}"
+    ))
+}
+
+/// 解析跳转到指定标题锚点的文档命令，返回非空锚点片段。
+#[must_use]
+pub fn parse_jump_heading_anchor_command(command: &DocumentCommand) -> Option<&str> {
+    let DocumentCommand::Custom(raw) = command else {
+        return None;
+    };
+    let anchor = raw
+        .strip_prefix(WORKSPACE_JUMP_HEADING_ANCHOR_COMMAND_PREFIX)?
+        .trim();
+    (!anchor.is_empty()).then_some(anchor)
+}
+
 /// 为指定大纲条目构造跳转命令（精准派发给当前焦点 `PaneItemHandle`）。
 #[must_use]
 pub fn build_outline_jump_command(entry: &OutlineEntryContribution) -> DocumentCommand {
@@ -108,4 +131,50 @@ pub fn parse_outline_jump_command(command: &DocumentCommand) -> Option<OutlineJu
         entry_id: SharedString::from(id_str.to_owned()),
         source_line,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        WORKSPACE_JUMP_HEADING_ANCHOR_COMMAND_PREFIX, build_jump_heading_anchor_command,
+        parse_jump_heading_anchor_command,
+    };
+    use crate::types::DocumentCommand;
+
+    #[test]
+    fn jump_heading_anchor_command_roundtrips_unicode_and_percent_encoded_anchors() {
+        let ascii = build_jump_heading_anchor_command("getting-started-1");
+        assert_eq!(
+            ascii,
+            DocumentCommand::Custom(format!(
+                "{WORKSPACE_JUMP_HEADING_ANCHOR_COMMAND_PREFIX}getting-started-1"
+            ))
+        );
+        assert_eq!(
+            parse_jump_heading_anchor_command(&ascii),
+            Some("getting-started-1")
+        );
+
+        let unicode = build_jump_heading_anchor_command("#中文-标题");
+        assert_eq!(parse_jump_heading_anchor_command(&unicode), Some("中文-标题"));
+
+        let encoded = build_jump_heading_anchor_command("%E4%B8%AD%E6%96%87");
+        assert_eq!(
+            parse_jump_heading_anchor_command(&encoded),
+            Some("%E4%B8%AD%E6%96%87")
+        );
+    }
+
+    #[test]
+    fn jump_heading_anchor_command_rejects_empty_and_unrelated_commands() {
+        let empty = build_jump_heading_anchor_command("  #  ");
+        assert_eq!(parse_jump_heading_anchor_command(&empty), None);
+        assert_eq!(
+            parse_jump_heading_anchor_command(&DocumentCommand::Custom(
+                "workspace:jump_line:42".to_owned()
+            )),
+            None
+        );
+        assert_eq!(parse_jump_heading_anchor_command(&DocumentCommand::Find), None);
+    }
 }

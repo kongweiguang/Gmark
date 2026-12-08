@@ -2,25 +2,28 @@
 
 //! `MarkdownView` 链接打开、多行/图片粘贴与 Mermaid SVG 导出/大图载荷辅助。
 
+use std::collections::HashMap;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use gmark_config::ResourceInsertBehavior;
 use gmark_infrastructure::resource_io::{
     markdown_target, open_local_resource, resource_candidate_path, resource_markdown_for_path,
 };
-use gmark_plugin_sdk::NoticeLevel;
+use gmark_markdown::{percent_decode_link_component, slugify};
+use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gpui::{AppContext as _, Context, Entity, EntityId};
 
 use crate::blocks::{Block, BlockKind, BlockRecord, MermaidSvgExportRequest, PastedImageSource};
 use crate::markdown::inline::InlineTextTree;
 use crate::render::mermaid::MermaidSvgRender;
+use crate::view_state::SharedMarkdownViewState;
 
 use super::MarkdownView;
 use super::overlays::build_mermaid_svg_overlay_request;
 
 impl MarkdownView {
-    /// 打开行内链接或资源链接：外链交系统浏览器、文档内 `#锚点` 跳标题、相对路径经系统打开。
+    /// 打开行内链接或资源链接：外链交系统浏览器、当前文档 `#锚点` 本地跳标题、其他本地文件经工作台事件应用内路由打开。
     pub(super) fn open_rendered_link_target(
         &mut self,
         prompt_target: &str,
@@ -58,10 +61,11 @@ impl MarkdownView {
             return;
         }
 
-        let (raw_path, _anchor) = target
+        let (raw_path, anchor) = target
             .split_once('#')
             .map(|(p, a)| (p, Some(a)))
             .unwrap_or((target, None));
+        let anchor = anchor.map(str::trim).filter(|a| !a.is_empty());
         let resolved = self.resolve_relative_link_path(raw_path);
         if !resolved.exists() {
             let ui = crate::i18n::markdown_strings(cx);
@@ -72,7 +76,42 @@ impl MarkdownView {
             );
             return;
         }
-        if let Err(error) = open_local_resource(&resolved) {
+        if self
+            .file_path
+            .as_deref()
+            .is_some_and(|current| paths_refer_to_same_file(current, &resolved))
+        {
+            if let Some(anchor) = anchor
+                && !self.jump_to_heading_anchor(anchor, cx)
+            {
+                let ui = crate::i18n::markdown_strings(cx);
+                self.queue_notice(
+                    NoticeLevel::Warning,
+                    format!("{}{display_target}", ui.link_target_missing_prefix),
+                    cx,
+                );
+            }
+            return;
+        }
+
+        let target_path = dunce::canonicalize(&resolved).unwrap_or(resolved);
+        if let Some(sink) = self.event_sink.clone() {
+            let event = PaneItemEvent::RequestOpenLocalLink {
+                item_id: self.item_id,
+                path: target_path,
+                anchor: anchor.map(ToOwned::to_owned),
+            };
+            cx.defer(move |cx| {
+                if let Some(window) = cx.active_window().or_else(|| cx.windows().last().copied()) {
+                    let _ = window.update(cx, |_, window, cx| {
+                        sink(event, window, cx);
+                    });
+                }
+            });
+            return;
+        }
+
+        if let Err(error) = open_local_resource(&target_path) {
             let ui = crate::i18n::markdown_strings(cx);
             self.queue_notice(
                 NoticeLevel::Error,
@@ -288,36 +327,157 @@ impl MarkdownView {
         Ok(format!("![image]({link_target})"))
     }
 
+    /// 解析文档内相对或绝对链接路径：优先尝试 UTF-8 安全的百分号解码路径，存在则采用，否则回退原路径以兼容字面 `%`。
     fn resolve_relative_link_path(&self, raw_path: &str) -> PathBuf {
-        let candidate = PathBuf::from(raw_path);
-        if candidate.is_absolute() {
-            return candidate;
+        let trimmed = raw_path.trim();
+        let resolve = |candidate_str: &str| -> PathBuf {
+            let candidate = PathBuf::from(candidate_str);
+            if candidate.is_absolute() {
+                return candidate;
+            }
+            if let Some(parent) = self.file_path.as_deref().and_then(Path::parent) {
+                return parent.join(candidate);
+            }
+            candidate
+        };
+        let raw_resolved = resolve(trimmed);
+        let decoded = percent_decode_link_component(trimmed);
+        if decoded.as_ref() != trimmed {
+            let decoded_resolved = resolve(decoded.as_ref());
+            if decoded_resolved.exists() || !raw_resolved.exists() {
+                return decoded_resolved;
+            }
         }
-        if let Some(parent) = self.file_path.as_deref().and_then(Path::parent) {
-            return parent.join(candidate);
-        }
-        candidate
+        raw_resolved
     }
 
-    fn jump_to_heading_anchor(&mut self, anchor: &str, cx: &mut Context<Self>) -> bool {
-        let target_slug = normalize_heading_slug(anchor);
-        if target_slug.is_empty() {
+    /// 按 `gmark_markdown::slugify` + `percent_decode_link_component` + 同名标题计数消歧（`base` / `base-1` / `base-2`）
+    /// 精准定位目标标题块并委托 `jump_to_heading_block` 执行统一跳转。
+    pub(super) fn jump_to_heading_anchor(&mut self, anchor: &str, cx: &mut Context<Self>) -> bool {
+        let raw_anchor = anchor.trim().trim_start_matches('#');
+        if raw_anchor.is_empty() {
             return false;
         }
+        let decoded = percent_decode_link_component(raw_anchor);
+        let trimmed = decoded.trim();
+        if trimmed.is_empty()
+            || !trimmed
+                .chars()
+                .any(|ch| ch.is_alphanumeric() || ch == '_')
+        {
+            return false;
+        }
+        let target_slug = slugify(trimmed);
+        let mut used_slugs: HashMap<String, usize> = HashMap::new();
         let target = self.tree.visible_blocks().iter().find_map(|visible| {
             let blk = visible.entity.read(cx);
             matches!(blk.kind(), BlockKind::Heading { .. })
                 .then(|| {
-                    let slug = normalize_heading_slug(blk.display_text());
-                    (slug == target_slug).then_some(visible.entity.entity_id())
+                    let base = slugify(&blk.record.title.visible_text());
+                    let count = used_slugs.entry(base.clone()).or_insert(0);
+                    let candidate = if *count == 0 {
+                        base
+                    } else {
+                        format!("{base}-{count}")
+                    };
+                    *count += 1;
+                    (candidate == target_slug).then_some(visible.entity.entity_id())
                 })
                 .flatten()
         });
         let Some(target_id) = target else {
             return false;
         };
-        self.focus_block_on_next_frame(target_id, cx);
+        self.jump_to_heading_block(target_id, cx)
+    }
+
+    /// 统一标题块跳转入口（供 `#anchor`、`[TOC]` 与跨文档锚点命令共用）：
+    /// 自动展开目标标题上方的已折叠祖先标题链并同步 `SharedMarkdownViewState`，再复用
+    /// `jump_to_source_line` / `pending_rendered_scroll_target` 链路完成历史记录、四视图滚动与 Live 聚焦。
+    pub(super) fn jump_to_heading_block(
+        &mut self,
+        target_id: EntityId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(target_entity) = self.tree.block_entity_by_id(target_id) else {
+            return false;
+        };
+        self.expand_collapsed_heading_ancestors(target_id, cx);
+        let heading_key = target_entity
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .map(gpui::SharedString::to_string);
+        let zero_based_line = heading_key
+            .as_deref()
+            .and_then(|key| {
+                self.outline_contribution(cx)
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.id.as_ref() == key)
+                    .map(|entry| entry.source_line.saturating_sub(1))
+            })
+            .unwrap_or_else(|| self.block_start_line_zero_based(target_id, cx));
+        self.jump_to_source_line(zero_based_line, heading_key, cx);
+        if self.active_block_id != Some(target_id) {
+            self.active_block_id = Some(target_id);
+            self.sync_live_cursor_and_selection(cx);
+        }
+        self.pending_rendered_scroll_target = Some(target_id);
+        if self.view_mode == super::MarkdownViewMode::Live {
+            self.pending_focus_block = Some(target_id);
+        }
+        self.bump_accessibility_revision();
+        cx.notify();
         true
+    }
+
+    /// 逆向扫描目标块之前的标题层级链，仅展开会隐藏目标块的已折叠祖先标题并同步至 `SharedMarkdownViewState`。
+    fn expand_collapsed_heading_ancestors(
+        &mut self,
+        target_id: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_pos) = self.tree.visible_index_for_entity_id(target_id) else {
+            return;
+        };
+        let all_blocks = self.tree.visible_blocks();
+        let target_level = all_blocks
+            .get(target_pos)
+            .map(|visible| match visible.entity.read(cx).kind() {
+                BlockKind::Heading { level } => level,
+                _ => u8::MAX,
+            })
+            .unwrap_or(u8::MAX);
+        let mut min_level = target_level;
+        let mut keys_to_expand = Vec::new();
+        for visible in all_blocks[..target_pos].iter().rev() {
+            let block = visible.entity.read(cx);
+            let BlockKind::Heading { level } = block.kind() else {
+                continue;
+            };
+            if level < min_level {
+                min_level = level;
+                if block.presentation_collapsed
+                    && let Some(key) = block.presentation_fold_key.as_ref()
+                {
+                    keys_to_expand.push(key.to_string());
+                }
+                if min_level <= 1 {
+                    break;
+                }
+            }
+        }
+        if keys_to_expand.is_empty() {
+            return;
+        }
+        for key in keys_to_expand {
+            self.view_state.collapsed_headings.insert(key.clone(), false);
+            if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+                shared.set_heading_collapsed(self.tab_state_id, key, false);
+            }
+        }
+        self.apply_presentation_state_to_blocks(cx);
     }
 }
 
@@ -435,17 +595,35 @@ fn parse_single_pasted_line(line: &str) -> BlockRecord {
     }
 }
 
-fn normalize_heading_slug(raw: &str) -> String {
-    let mut slug = String::new();
-    let mut last_dash = false;
-    for ch in raw.trim().to_lowercase().chars() {
-        if ch.is_alphanumeric() {
-            slug.push(ch);
-            last_dash = false;
-        } else if (ch.is_whitespace() || ch == '-' || ch == '_') && !last_dash && !slug.is_empty() {
-            slug.push('-');
-            last_dash = true;
+/// 规范化比较两个本地路径是否指向同一文件（兼容 `./`、`../`、符号链接与 Windows 大小写/前缀差异）。
+fn paths_refer_to_same_file(lhs: &Path, rhs: &Path) -> bool {
+    let norm_lhs = dunce::canonicalize(lhs).unwrap_or_else(|_| normalize_lexical_path(lhs));
+    let norm_rhs = dunce::canonicalize(rhs).unwrap_or_else(|_| normalize_lexical_path(rhs));
+    #[cfg(target_os = "windows")]
+    {
+        norm_lhs
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&norm_rhs.to_string_lossy())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        norm_lhs == norm_rhs
+    }
+}
+
+/// 在无法访问磁盘或路径尚不存在时，对 `.` 与 `..` 做纯词法归一化以便稳定比对路径。
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            other => normalized.push(other.as_os_str()),
         }
     }
-    slug.trim_end_matches('-').to_owned()
+    normalized
 }
