@@ -75,6 +75,9 @@ jobs:
     if: ${{ !inputs.test_release }}
     runs-on: windows-2025
     timeout-minutes: 90
+    env:
+      # Avoid MSVC PDB stream/size limits (LNK1318) across 100+ test binaries on Windows runners.
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v6
       - run: rustup show
@@ -103,6 +106,8 @@ jobs:
     needs: validate
     if: ${{ inputs.test_release }}
     runs-on: windows-2025
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
     # A cold Windows runner spends about 45 minutes compiling and linking the
     # GPUI binaries before the focused tests finish. Keep enough budget for
     # workflow lint and cache finalization so a green gate is not reported as

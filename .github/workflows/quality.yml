@@ -22,6 +22,9 @@ jobs:
     name: Windows workspace and feature gates
     runs-on: windows-2025
     timeout-minutes: 90
+    env:
+      # Avoid MSVC PDB stream/size limits (LNK1318) across 100+ test binaries on Windows runners.
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v6
       - run: rustup show

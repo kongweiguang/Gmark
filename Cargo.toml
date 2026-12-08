@@ -421,12 +421,21 @@ opt-level = "s"
 panic = "abort"
 strip = true
 
+# Keep panic backtrace filenames/line numbers for workspace crates while
+# stripping massive CodeView/DWARF type graphs from third-party dependencies
+# (Typst, GPUI, wasmi, krilla). Without this, MSVC emits ~380 MiB PDBs per
+# integration test binary and hits `LNK1318: Unexpected PDB error; LIMIT (12)`
+# during Windows CI workspace test runs.
+[profile.dev]
+debug = "line-tables-only"
+
 # Keep our own code in dev (fast incremental compile, debuggable), but
 # build the heavy framework/IO crates at release-level optimization so debug
 # runs aren't dominated by their per-call overhead. The hot path on every
 # render goes through gpui/taffy/text-shaping; without these overrides each
 # block in a long document costs hundreds of µs/frame purely from O0 code.
 [profile.dev.package]
+"*" = { debug = false }
 gpui-pre = { opt-level = 3 }
 gpui-pre-macros = { opt-level = 3 }
 gpui-pre-platform = { opt-level = 3 }
