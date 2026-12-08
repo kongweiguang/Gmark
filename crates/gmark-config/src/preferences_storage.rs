@@ -14,9 +14,9 @@ use crate::{
     persistence::atomic_write,
     preferences::{
         AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
-        DocumentLoadingPreferences, ImagePasteBehavior, NewFileFormatPreference,
-        ResourceInsertBehavior, StartupOpenPreference, StatusBarButton, StatusBarPreferences,
-        ThemeAppearance, ThemePalette, VisualAccessibilityPreferences,
+        DocumentLoadingPreferences, ExportEnginePreference, ExportPreferences, ImagePasteBehavior,
+        NewFileFormatPreference, ResourceInsertBehavior, StartupOpenPreference, StatusBarButton,
+        StatusBarPreferences, ThemeAppearance, ThemePalette, VisualAccessibilityPreferences,
     },
     preferences_toml::PreferencesFile,
     typography::{
@@ -138,13 +138,12 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         .filter(|id| !id.is_empty())
         .unwrap_or(fallback_language_id)
         .to_owned();
-    let (theme_appearance, theme_palette) = match (
-        string_value(value, "theme", "appearance").and_then(ThemeAppearance::parse),
-        string_value(value, "theme", "palette").and_then(ThemePalette::parse),
-    ) {
-        (Some(appearance), Some(palette)) => (appearance, palette),
-        _ => (ThemeAppearance::System, ThemePalette::default()),
-    };
+    let theme_appearance = string_value(value, "theme", "appearance")
+        .and_then(ThemeAppearance::parse)
+        .unwrap_or_default();
+    let theme_palette = string_value(value, "theme", "palette")
+        .and_then(ThemePalette::parse)
+        .unwrap_or_default();
     let custom_theme_id =
         string_value(value, "theme", "custom_theme_id").and_then(normalize_optional_pack_id);
     let markdown_style_id = string_value(value, "theme", "markdown_style_id")
@@ -246,6 +245,19 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
                 .and_then(|number| u64::try_from(number).ok()),
         },
         default_view_modes: default_view_modes_from_toml(value),
+        export: export_from_toml(value),
+    }
+}
+
+/// 读取 `[export]` 节，缺失或非法字段各自独立回退默认值以兼容老版本 `config.toml`。
+fn export_from_toml(value: &toml::Value) -> ExportPreferences {
+    let defaults = ExportPreferences::default();
+    ExportPreferences {
+        follow_editor_theme: bool_value(value, "export", "follow_editor_theme")
+            .unwrap_or(defaults.follow_editor_theme),
+        engine: string_value(value, "export", "engine")
+            .and_then(ExportEnginePreference::parse)
+            .unwrap_or(defaults.engine),
     }
 }
 
@@ -268,6 +280,9 @@ fn default_view_modes_from_toml(value: &toml::Value) -> FormatDefaultModes {
         svg: string_value(value, "default_view_modes", "svg")
             .map(|raw| FormatDefaultModes::normalize_svg_mode(raw).to_owned())
             .unwrap_or(defaults.svg),
+        typst: string_value(value, "default_view_modes", "typst")
+            .map(|raw| FormatDefaultModes::normalize_typst_mode(raw).to_owned())
+            .unwrap_or(defaults.typst),
     }
 }
 

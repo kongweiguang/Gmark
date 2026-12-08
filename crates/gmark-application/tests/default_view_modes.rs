@@ -78,6 +78,7 @@ fn open_router_resolves_initial_view_from_format_default_modes() -> TestResult {
         jsonl: "preview".into(),
         csv_tsv: "split".into(),
         svg: "split".into(),
+        ..FormatDefaultModes::default()
     });
     let policy = LoadingPolicy::default();
 
@@ -131,6 +132,7 @@ fn open_router_resolves_initial_view_from_format_default_modes() -> TestResult {
         jsonl: "live".into(),
         csv_tsv: "live".into(),
         svg: "live".into(),
+        ..FormatDefaultModes::default()
     });
     let OpenRouteOutcome::Svg(svg_live_fallback) = router.prepare_open(&svg, policy) else {
         return Err("expected SVG route after live update".into());
@@ -156,6 +158,7 @@ fn force_safe_source_and_paged_limit_override_default_view_modes() -> TestResult
         jsonl: "split".into(),
         csv_tsv: "split".into(),
         svg: "split".into(),
+        ..FormatDefaultModes::default()
     });
 
     let safe_policy = LoadingPolicy {

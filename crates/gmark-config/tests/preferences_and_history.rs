@@ -9,13 +9,13 @@ use std::{
 use anyhow::Result;
 use gmark_config::{
     AccessibilityOverride, AppDirs, AppPreferences, AttachmentDisplayMode, AutoSavePreference,
-    DEFAULT_MARKDOWN_STYLE_ID, DocumentLoadingPreferences, ImageDisplayMode,
-    MediaDisplayPreferences, ResourceInsertBehavior, StartupOpenPreference, StatusBarButton,
-    StatusBarPreferences, SystemVisualPreferences, ThemeAppearance, ThemePalette, ThemePreferences,
-    VisualAccessibilityPreferences, load_or_create_app_preferences_with_dirs,
-    load_or_create_installation_id_with_dirs, read_app_preferences_with_dirs,
-    read_recent_files_with_dirs, record_recent_file_with_dirs, remove_recent_file_with_dirs,
-    save_app_preferences_with_dirs,
+    DEFAULT_MARKDOWN_STYLE_ID, DocumentLoadingPreferences, ExportEnginePreference,
+    ExportPreferences, ImageDisplayMode, MediaDisplayPreferences, ResourceInsertBehavior,
+    StartupOpenPreference, StatusBarButton, StatusBarPreferences, SystemVisualPreferences,
+    ThemeAppearance, ThemePalette, ThemePreferences, VisualAccessibilityPreferences,
+    load_or_create_app_preferences_with_dirs, load_or_create_installation_id_with_dirs,
+    read_app_preferences_with_dirs, read_recent_files_with_dirs, record_recent_file_with_dirs,
+    remove_recent_file_with_dirs, save_app_preferences_with_dirs,
 };
 use tempfile::TempDir;
 
@@ -108,6 +108,10 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
             max_resident_mib: Some(64),
         },
         default_view_modes: gmark_config::FormatDefaultModes::default(),
+        export: ExportPreferences {
+            follow_editor_theme: true,
+            engine: ExportEnginePreference::Browser,
+        },
     };
 
     save_app_preferences_with_dirs(&preferences, &dirs)?;
@@ -129,6 +133,9 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     assert!(toml.contains("image_mode = \"card\""));
     assert!(toml.contains("video_audio_mode = \"link\""));
     assert!(toml.contains("file_mode = \"card\""));
+    assert!(toml.contains("[export]"));
+    assert!(toml.contains("follow_editor_theme = true"));
+    assert!(toml.contains("engine = \"browser\""));
     Ok(())
 }
 
@@ -291,7 +298,7 @@ max_resident_mib = 0
     )?;
     let preferences = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(preferences.default_language_id, "en-US");
-    assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
+    assert_eq!(preferences.theme_appearance, ThemeAppearance::Dark);
     assert_eq!(preferences.theme_palette, ThemePalette::GMark);
     assert_eq!(AppPreferences::default().theme_palette, ThemePalette::GMark);
     assert_eq!(ThemePalette::default().as_str(), "gmark");
@@ -358,7 +365,7 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
 
     let (_temporary, dirs) = temporary_dirs()?;
 
-    // 1. 默认值符合规范：Markdown/JSON/JSONL/CSV·TSV 为 live，SVG 为 preview。
+    // 1. 默认值符合规范：Markdown/JSON/JSONL/CSV·TSV 为 live，SVG 为 preview，Typst 为 split。
     let defaults = FormatDefaultModes::default();
     assert_eq!(defaults.default_mode_for_format("markdown"), "live");
     assert_eq!(defaults.default_mode_for_format("json"), "live");
@@ -366,6 +373,8 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
     assert_eq!(defaults.default_mode_for_format("csv"), "live");
     assert_eq!(defaults.default_mode_for_format("tsv"), "live");
     assert_eq!(defaults.default_mode_for_format("svg"), "preview");
+    assert_eq!(defaults.default_mode_for_format("typst"), "split");
+    assert_eq!(defaults.default_mode_for_format("typ"), "split");
     assert_eq!(defaults.default_mode_for_format("image"), "preview");
     assert_eq!(defaults.default_mode_for_format("plain_text"), "source");
 
@@ -387,6 +396,7 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
             jsonl: "preview".into(),
             csv_tsv: "split".into(),
             svg: "split".into(),
+            typst: "preview".into(),
         },
         ..AppPreferences::default()
     };
@@ -394,7 +404,7 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
     let loaded_custom = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(loaded_custom.default_view_modes, custom.default_view_modes);
 
-    // 4. 非法字段独立安全回退，尤其是 SVG 严禁 live 必须回退 preview。
+    // 4. 非法字段独立安全回退，尤其是 SVG/Typst 严禁 live 必须分别回退 preview / split。
     let invalid_toml = r#"
 [default_view_modes]
 markdown = "SOURCE"
@@ -402,6 +412,7 @@ json = "invalid-mode"
 jsonl = "split"
 csv_tsv = "preview"
 svg = "live"
+typst = "live"
 "#;
     fs::write(dirs.app_config_file(), invalid_toml)?;
     let loaded_invalid = read_app_preferences_with_dirs(&dirs)?;
@@ -410,11 +421,18 @@ svg = "live"
     assert_eq!(loaded_invalid.default_view_modes.jsonl, "split");
     assert_eq!(loaded_invalid.default_view_modes.csv_tsv, "preview");
     assert_eq!(loaded_invalid.default_view_modes.svg, "preview");
+    assert_eq!(loaded_invalid.default_view_modes.typst, "split");
     assert_eq!(
         loaded_invalid
             .default_view_modes
             .default_mode_for_format("svg"),
         "preview"
+    );
+    assert_eq!(
+        loaded_invalid
+            .default_view_modes
+            .default_mode_for_format("typst"),
+        "split"
     );
 
     // 直接构造含非法字段的内存结构时查询方法同样安全回退。
@@ -424,6 +442,7 @@ svg = "live"
         jsonl: "".into(),
         csv_tsv: "source".into(),
         svg: "live".into(),
+        typst: "live".into(),
     };
     assert_eq!(raw_struct.default_mode_for_format("markdown"), "live");
     assert_eq!(raw_struct.default_mode_for_format("json"), "split");
@@ -431,6 +450,7 @@ svg = "live"
     assert_eq!(raw_struct.default_mode_for_format("csv"), "source");
     assert_eq!(raw_struct.default_mode_for_format("tsv"), "source");
     assert_eq!(raw_struct.default_mode_for_format("svg"), "preview");
+    assert_eq!(raw_struct.default_mode_for_format("typst"), "split");
     Ok(())
 }
 
@@ -463,7 +483,8 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
     );
     assert_eq!(loaded_legacy.document_loading.max_resident_mib, Some(32));
 
-    // 3. 全部 6 种内置格式持久化往返与 FormatId 映射严格一致。
+    // 3. 全部 7 种内置格式持久化往返与 FormatId 映射严格一致。
+    assert_eq!(NewFileFormatPreference::all().len(), 7);
     let expected = [
         (NewFileFormatPreference::Markdown, FormatId::MARKDOWN),
         (NewFileFormatPreference::PlainText, FormatId::PLAIN_TEXT),
@@ -471,6 +492,7 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
         (NewFileFormatPreference::JsonLines, FormatId::JSON_LINES),
         (NewFileFormatPreference::Csv, FormatId::CSV),
         (NewFileFormatPreference::Tsv, FormatId::TSV),
+        (NewFileFormatPreference::Typst, FormatId::new("typst")),
     ];
     for (pref, format_id) in expected {
         assert_eq!(pref.to_format_id(), format_id);
@@ -501,6 +523,14 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
         NewFileFormatPreference::JsonLines
     );
     assert_eq!(
+        NewFileFormatPreference::parse("typ"),
+        NewFileFormatPreference::Typst
+    );
+    assert_eq!(
+        NewFileFormatPreference::parse("TYPST"),
+        NewFileFormatPreference::Typst
+    );
+    assert_eq!(
         NewFileFormatPreference::parse("pdf"),
         NewFileFormatPreference::Markdown
     );
@@ -516,5 +546,62 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
         loaded_invalid.default_new_file_format,
         NewFileFormatPreference::Markdown
     );
+    Ok(())
+}
+
+#[test]
+fn theme_appearance_and_palette_fall_back_independently() -> Result<()> {
+    let (_temporary, dirs) = temporary_dirs()?;
+    fs::create_dir_all(dirs.config_root())?;
+
+    fs::write(
+        dirs.app_config_file(),
+        "[theme]\nappearance = \"dark\"\npalette = \"nonexistent\"\n",
+    )?;
+    let invalid_palette = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(invalid_palette.theme_appearance, ThemeAppearance::Dark);
+    assert_eq!(invalid_palette.theme_palette, ThemePalette::GMark);
+
+    fs::write(
+        dirs.app_config_file(),
+        "[theme]\nappearance = \"nonexistent\"\npalette = \"claude\"\n",
+    )?;
+    let invalid_appearance = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(invalid_appearance.theme_appearance, ThemeAppearance::System);
+    assert_eq!(invalid_appearance.theme_palette, ThemePalette::Claude);
+    Ok(())
+}
+
+#[test]
+fn export_preferences_defaults_legacy_compat_and_independent_fallback() -> Result<()> {
+    let (_temporary, dirs) = temporary_dirs()?;
+    fs::create_dir_all(dirs.config_root())?;
+
+    // 1. 默认关闭跟随主题配色，引擎默认为 Typst。
+    let defaults = AppPreferences::default();
+    assert!(!defaults.export.follow_editor_theme);
+    assert_eq!(defaults.export.engine, ExportEnginePreference::Typst);
+
+    // 2. 老配置文件无 [export] 节时安全回退默认。
+    fs::write(dirs.app_config_file(), "[startup]\nopen = \"new_file\"\n")?;
+    let legacy = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(legacy.export, ExportPreferences::default());
+
+    // 3. [export] 内部字段各自独立回退，互不连带破坏。
+    fs::write(
+        dirs.app_config_file(),
+        "[export]\nfollow_editor_theme = true\nengine = \"unknown_engine\"\n",
+    )?;
+    let bad_engine = read_app_preferences_with_dirs(&dirs)?;
+    assert!(bad_engine.export.follow_editor_theme);
+    assert_eq!(bad_engine.export.engine, ExportEnginePreference::Typst);
+
+    fs::write(
+        dirs.app_config_file(),
+        "[export]\nfollow_editor_theme = \"not-a-bool\"\nengine = \"BROWSER\"\n",
+    )?;
+    let bad_bool = read_app_preferences_with_dirs(&dirs)?;
+    assert!(!bad_bool.export.follow_editor_theme);
+    assert_eq!(bad_bool.export.engine, ExportEnginePreference::Browser);
     Ok(())
 }

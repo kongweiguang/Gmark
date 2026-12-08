@@ -401,8 +401,8 @@ impl SettingsView {
 
     /// 按开放格式标识更新该格式的默认打开视图模式（自动归一化、即时生效并触发防抖落盘）。
     ///
-    /// SVG 仅支持 `preview` / `source` / `split`，传入非法值（含 `live`）将经
-    /// `FormatDefaultModes::normalized()` 自动安全回退至 `preview`。
+    /// SVG 与 Typst 仅支持 `preview` / `source` / `split`，传入非法值（含 `live`）将经
+    /// `FormatDefaultModes::normalized()` 自动安全回退至对应格式默认值（SVG 为 `preview`，Typst 为 `split`）。
     pub fn set_format_default_mode(&mut self, format_id: &str, mode: &str, cx: &mut Context<Self>) {
         let mode_owned = mode.to_owned();
         let format_key = format_id.trim().to_ascii_lowercase();
@@ -413,6 +413,7 @@ impl SettingsView {
                 "json_lines" | "jsonl" => prefs.default_view_modes.jsonl = mode_owned,
                 "csv" | "tsv" | "csv_tsv" => prefs.default_view_modes.csv_tsv = mode_owned,
                 "svg" => prefs.default_view_modes.svg = mode_owned,
+                "typst" | "typ" => prefs.default_view_modes.typst = mode_owned,
                 _ => {}
             },
             cx,

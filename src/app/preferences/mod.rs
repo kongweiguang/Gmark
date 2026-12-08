@@ -167,6 +167,22 @@ impl EditorSettings {
             .map(|settings| settings.state.default_view_modes.clone())
             .unwrap_or_default()
     }
+
+    /// 返回运行态导出偏好快照（主题配色跟随与 PDF/图片导出引擎）。
+    #[must_use]
+    pub(crate) fn export(cx: &App) -> gmark_config::ExportPreferences {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.export)
+            .unwrap_or_default()
+    }
+
+    /// 返回运行态规范化后的编辑器字体族（留空表示跟随系统或当前主题默认字体）。
+    #[must_use]
+    pub(crate) fn editor_font_family(cx: &App) -> String {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.editor_font_family.clone())
+            .unwrap_or_default()
+    }
 }
 
 /// 立即将最新偏好应用到全部运行态全局服务（语言、视觉无障碍、主题/样式、编辑器设置、隐藏文件与快捷键）并刷新全部窗口。

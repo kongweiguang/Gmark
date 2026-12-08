@@ -17,8 +17,9 @@ use gmark_application::settings::{
     normalize_markdown_style_id,
 };
 use gmark_config::{
-    AppPreferences, AttachmentDisplayMode, DEFAULT_MARKDOWN_STYLE_ID, ImageDisplayMode,
-    MediaDisplayPreferences, ResourceInsertBehavior, StatusBarPreferences,
+    AppPreferences, AttachmentDisplayMode, DEFAULT_MARKDOWN_STYLE_ID, ExportEnginePreference,
+    ExportPreferences, FormatDefaultModes, ImageDisplayMode, MediaDisplayPreferences,
+    ResourceInsertBehavior, StatusBarPreferences,
 };
 use gmark_document::Revision;
 
@@ -135,6 +136,26 @@ fn editor_settings_propagate_media_display_style_id_and_resource_insert_behavior
         fallback_state.media_display,
         MediaDisplayPreferences::default()
     );
+    assert_eq!(fallback_state.export, ExportPreferences::default());
+}
+
+#[test]
+fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() {
+    let prefs = AppPreferences {
+        export: ExportPreferences {
+            follow_editor_theme: true,
+            engine: ExportEnginePreference::Browser,
+        },
+        default_view_modes: FormatDefaultModes {
+            typst: "live".to_owned(),
+            ..FormatDefaultModes::default()
+        },
+        ..AppPreferences::default()
+    };
+    let state = EditorSettingsState::from_preferences(&prefs);
+    assert!(state.export.follow_editor_theme);
+    assert_eq!(state.export.engine, ExportEnginePreference::Browser);
+    assert_eq!(state.default_view_modes.typst, "split");
 }
 
 #[test]

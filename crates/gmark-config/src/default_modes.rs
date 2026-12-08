@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_FOUR_MODE_OPEN: &str = "live";
 /// SVG 文档的默认打开模式（严禁 `"live"`，非法值安全回退 `"preview"`）。
 pub const DEFAULT_SVG_OPEN: &str = "preview";
+/// Typst 文档的默认打开模式（严禁 `"live"`，非法值安全回退 `"split"`）。
+pub const DEFAULT_TYPST_OPEN: &str = "split";
 
 /// 各类文档首次打开时的默认视图模式配置；缺失或非法字段各自独立回退安全默认值。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +25,8 @@ pub struct FormatDefaultModes {
     pub csv_tsv: String,
     /// SVG 默认打开模式（`"preview" | "source" | "split"`，默认 `"preview"`，严禁 `"live"`）。
     pub svg: String,
+    /// Typst 默认打开模式（`"split" | "source" | "preview"`，默认 `"split"`，严禁 `"live"`）。
+    pub typst: String,
 }
 
 impl Default for FormatDefaultModes {
@@ -33,6 +37,7 @@ impl Default for FormatDefaultModes {
             jsonl: DEFAULT_FOUR_MODE_OPEN.to_owned(),
             csv_tsv: DEFAULT_FOUR_MODE_OPEN.to_owned(),
             svg: DEFAULT_SVG_OPEN.to_owned(),
+            typst: DEFAULT_TYPST_OPEN.to_owned(),
         }
     }
 }
@@ -61,6 +66,17 @@ impl FormatDefaultModes {
         }
     }
 
+    /// 归一化 Typst 格式配置值：仅允许 `"split" | "source" | "preview"`，拒绝 `"live"` 并安全回退 `"split"`。
+    #[must_use]
+    pub fn normalize_typst_mode(raw: &str) -> &'static str {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "source" => "source",
+            "split" => "split",
+            "preview" => "preview",
+            _ => DEFAULT_TYPST_OPEN,
+        }
+    }
+
     /// 返回全部字段经独立安全归一化后的新实例（用于序列化落盘与运行态快照）。
     #[must_use]
     pub fn normalized(&self) -> Self {
@@ -70,6 +86,7 @@ impl FormatDefaultModes {
             jsonl: Self::normalize_four_mode(&self.jsonl).to_owned(),
             csv_tsv: Self::normalize_four_mode(&self.csv_tsv).to_owned(),
             svg: Self::normalize_svg_mode(&self.svg).to_owned(),
+            typst: Self::normalize_typst_mode(&self.typst).to_owned(),
         }
     }
 
@@ -82,6 +99,7 @@ impl FormatDefaultModes {
             "json_lines" | "jsonl" => Self::normalize_four_mode(&self.jsonl),
             "csv" | "tsv" | "csv_tsv" => Self::normalize_four_mode(&self.csv_tsv),
             "svg" => Self::normalize_svg_mode(&self.svg),
+            "typst" | "typ" => Self::normalize_typst_mode(&self.typst),
             "image" => "preview",
             "plain_text" => "source",
             _ => "source",

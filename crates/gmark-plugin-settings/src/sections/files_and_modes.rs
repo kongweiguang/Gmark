@@ -68,6 +68,15 @@ pub(crate) fn render(
             modes.svg.as_str(),
             "icon/ui/image.svg",
         ),
+        (
+            "typst",
+            "settings-format-mode-typst",
+            "label_default_mode_typst",
+            "desc_default_mode_typst",
+            "typst typ document typesetting 排版 默认模式",
+            modes.typst.as_str(),
+            "icon/ui/type.svg",
+        ),
     ];
     let all_modes = matches_query(
         query,
@@ -92,10 +101,10 @@ pub(crate) fn render(
         {
             continue;
         }
-        let choices: &[&str] = if format == "svg" {
-            &["preview", "source", "split"]
-        } else {
-            &["live", "source", "split", "preview"]
+        let choices: &[&str] = match format {
+            "svg" => &["preview", "source", "split"],
+            "typst" => &["split", "source", "preview"],
+            _ => &["live", "source", "split", "preview"],
         };
         let options = choices
             .iter()
@@ -110,7 +119,9 @@ pub(crate) fn render(
             id,
             options,
             current.to_owned(),
-            Rc::new(move |next: String, this, cx| this.set_format_default_mode(format, &next, cx)),
+            Rc::new(move |next: String, this, cx| {
+                this.set_format_default_mode(format, &next, cx);
+            }),
             SelectAppearance {
                 theme,
                 visual_prefs,

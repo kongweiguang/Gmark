@@ -6,9 +6,9 @@
 //! 无需反向依赖根包即可消费一致的排版边界、字体规整规则与运行态偏好快照。
 
 use gmark_config::{
-    AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, FormatDefaultModes,
-    ImagePasteBehavior, MediaDisplayPreferences, NewFileFormatPreference, StatusBarButton,
-    StatusBarPreferences,
+    AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, ExportPreferences,
+    FormatDefaultModes, ImagePasteBehavior, MediaDisplayPreferences, NewFileFormatPreference,
+    StatusBarButton, StatusBarPreferences,
 };
 
 pub use gmark_config::{
@@ -100,6 +100,7 @@ pub struct EditorSettingsState {
     pub status_bar: StatusBarSettingsState,
     pub default_view_modes: FormatDefaultModes,
     pub default_new_file_format: NewFileFormatPreference,
+    pub export: ExportPreferences,
 }
 
 impl Default for EditorSettingsState {
@@ -128,6 +129,7 @@ impl EditorSettingsState {
             status_bar: StatusBarSettingsState::from(&preferences.status_bar),
             default_view_modes: preferences.default_view_modes.normalized(),
             default_new_file_format: preferences.default_new_file_format,
+            export: preferences.export,
         }
     }
 

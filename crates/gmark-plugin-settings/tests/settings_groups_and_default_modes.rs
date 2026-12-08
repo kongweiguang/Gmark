@@ -294,6 +294,7 @@ async fn changing_format_default_modes_applies_immediately_and_persists_with_svg
             jsonl: "preview".to_owned(),
             csv_tsv: "split".to_owned(),
             svg: "split".to_owned(),
+            typst: "split".to_owned(),
         }
     );
 }
@@ -357,6 +358,7 @@ async fn default_new_file_format_dropdown_renders_searches_applies_and_persists(
         "settings-default-new-file-format-opt-json-lines",
         "settings-default-new-file-format-opt-csv",
         "settings-default-new-file-format-opt-tsv",
+        "settings-default-new-file-format-opt-typst",
     ] {
         assert!(
             visual.debug_bounds(selector).is_some(),

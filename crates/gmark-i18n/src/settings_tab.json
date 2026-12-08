@@ -238,7 +238,19 @@
         "label_fixed_mode_pdf": "PDF Documents (.pdf)",
         "desc_fixed_mode_pdf": "PDF files always open in the read-only preview reader with bookmarks outline and search.",
         "plugin_name_pdf": "PDF Reader",
-        "plugin_desc_pdf": "Built-in read-only PDF reader with tiled rendering, bookmarks, search, and text copy."
+        "plugin_desc_pdf": "Built-in read-only PDF reader with tiled rendering, bookmarks, search, and text copy.",
+        "opt_new_file_typst": "Typst (.typ)",
+        "group_export": "Export",
+        "label_export_follow_theme": "Use current theme colors on export",
+        "desc_export_follow_theme": "Off by default: uses a crisp paper-light palette so PDF, PNG, and HTML exports stay bright and printable even in dark mode.",
+        "label_export_engine": "PDF & image export engine",
+        "desc_export_engine": "Typst (recommended) renders fast, vector-sharp output natively; switch to Browser for documents with complex native HTML.",
+        "opt_export_engine_typst": "Typst (Recommended)",
+        "opt_export_engine_browser": "Browser",
+        "label_default_mode_typst": "Typst (.typ)",
+        "desc_default_mode_typst": "Initial view mode when opening Typst documents (Split, Source, or Preview; Typst has no Live edit mode).",
+        "plugin_name_typst": "Typst",
+        "plugin_desc_typst": "Built-in Typst editor and live vector preview supporting Split, Source, and Preview modes."
       }
     },
     "zh-CN": {
@@ -478,7 +490,19 @@
         "label_fixed_mode_pdf": "PDF 文档 (.pdf)",
         "desc_fixed_mode_pdf": "PDF 文档固定以只读预览打开，支持分页阅读、书签大纲与全文搜索。",
         "plugin_name_pdf": "PDF 阅读器",
-        "plugin_desc_pdf": "内置只读 PDF 阅读插件，支持瓦片渲染、书签大纲、全文搜索与文本复制。"
+        "plugin_desc_pdf": "内置只读 PDF 阅读插件，支持瓦片渲染、书签大纲、全文搜索与文本复制。",
+        "opt_new_file_typst": "Typst (.typ)",
+        "group_export": "导出",
+        "label_export_follow_theme": "导出跟随当前主题配色",
+        "desc_export_follow_theme": "默认关闭：使用清晰白底纸张浅色配色，避免深色模式下导出黑底 PDF、PNG 或 HTML。",
+        "label_export_engine": "PDF 与图片导出引擎",
+        "desc_export_engine": "Typst（推荐）纯本地高速排版且矢量锐利；若文档含复杂原生 HTML，可切换为浏览器引擎。",
+        "opt_export_engine_typst": "Typst（推荐）",
+        "opt_export_engine_browser": "浏览器",
+        "label_default_mode_typst": "Typst (.typ)",
+        "desc_default_mode_typst": "打开 Typst 文档时的默认视图模式（分屏 / 源码 / 预览；Typst 无实时编辑模式）。",
+        "plugin_name_typst": "Typst 排版",
+        "plugin_desc_typst": "内置 Typst 源码编辑与实时矢量预览插件，支持分屏、源码与预览 3 种视图模式。"
       }
     }
   }

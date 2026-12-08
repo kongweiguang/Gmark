@@ -17,7 +17,9 @@ mod typography;
 mod workspace_codec;
 mod workspace_session;
 
-pub use default_modes::{DEFAULT_FOUR_MODE_OPEN, DEFAULT_SVG_OPEN, FormatDefaultModes};
+pub use default_modes::{
+    DEFAULT_FOUR_MODE_OPEN, DEFAULT_SVG_OPEN, DEFAULT_TYPST_OPEN, FormatDefaultModes,
+};
 pub use dirs::AppDirs;
 pub use installation_id::{
     load_or_create_installation_id, load_or_create_installation_id_with_dirs,
@@ -28,10 +30,10 @@ pub use media_and_theme::{
 };
 pub use preferences::{
     AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
-    DocumentLoadingPreferences, ImagePasteBehavior, NewFileFormatPreference, Preferences,
-    ResolvedVisualPreferences, ResourceInsertBehavior, ShortcutConfig, StartupOpenPreference,
-    StatusBarButton, StatusBarPreferences, SystemVisualPreferences, ThemeAppearance, ThemePalette,
-    VisualAccessibilityPreferences,
+    DocumentLoadingPreferences, ExportEnginePreference, ExportPreferences, ImagePasteBehavior,
+    NewFileFormatPreference, Preferences, ResolvedVisualPreferences, ResourceInsertBehavior,
+    ShortcutConfig, StartupOpenPreference, StatusBarButton, StatusBarPreferences,
+    SystemVisualPreferences, ThemeAppearance, ThemePalette, VisualAccessibilityPreferences,
 };
 pub use preferences_storage::{
     load_or_create_app_preferences, load_or_create_app_preferences_with_dirs, read_app_preferences,

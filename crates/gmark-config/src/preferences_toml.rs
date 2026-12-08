@@ -23,6 +23,7 @@ pub(crate) struct PreferencesFile {
     workspace: WorkspacePreferencesFile,
     documents: DocumentsPreferencesFile,
     default_view_modes: FormatDefaultModes,
+    export: ExportPreferencesFile,
     keybindings: ShortcutConfig,
 }
 
@@ -114,6 +115,12 @@ struct DocumentLoadingPreferencesFile {
     max_resident_mib: Option<u64>,
 }
 
+#[derive(Serialize)]
+struct ExportPreferencesFile {
+    follow_editor_theme: bool,
+    engine: String,
+}
+
 impl From<&AppPreferences> for PreferencesFile {
     fn from(value: &AppPreferences) -> Self {
         Self {
@@ -186,6 +193,10 @@ impl From<&AppPreferences> for PreferencesFile {
                 },
             },
             default_view_modes: value.default_view_modes.normalized(),
+            export: ExportPreferencesFile {
+                follow_editor_theme: value.export.follow_editor_theme,
+                engine: value.export.engine.as_str().into(),
+            },
             keybindings: value.keybindings.clone(),
         }
     }

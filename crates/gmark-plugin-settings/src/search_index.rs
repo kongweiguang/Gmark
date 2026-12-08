@@ -39,7 +39,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         item_id: "general.default_new_file_format",
         label_key: "label_default_new_file_format",
         desc_key: "desc_default_new_file_format",
-        keywords: "new tab file type format untitled ctrl+n markdown md json jsonl csv tsv txt 新建 标签页 文件类型 格式 默认",
+        keywords: "new tab file type format untitled ctrl+n markdown md json jsonl csv tsv txt typst typ 新建 标签页 文件类型 格式 默认",
     },
     SearchIndexSpec {
         section: SettingsSection::General,
@@ -185,6 +185,20 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         desc_key: "desc_spell_check",
         keywords: "markdown spell check spelling 拼写检查",
     },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.export_follow_theme",
+        label_key: "label_export_follow_theme",
+        desc_key: "desc_export_follow_theme",
+        keywords: "export theme color paper light dark pdf png html 导出 导出配色 主题 配色 白底 深色 浅色",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.export_engine",
+        label_key: "label_export_engine",
+        desc_key: "desc_export_engine",
+        keywords: "export engine pdf png image typst browser chromium 导出 引擎 图片 浏览器",
+    },
     // 文件与打开方式
     SearchIndexSpec {
         section: SettingsSection::FilesAndModes,
@@ -214,6 +228,13 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         label_key: "label_default_mode_svg",
         desc_key: "desc_default_mode_svg",
         keywords: "svg vector graphics image media default mode preview source split 矢量图 图片 媒体 默认打开模式",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::FilesAndModes,
+        item_id: "files.typst_mode",
+        label_key: "label_default_mode_typst",
+        desc_key: "desc_default_mode_typst",
+        keywords: "typst typ document typesetting default mode split source preview 排版 默认打开模式 分屏 源码 预览",
     },
     SearchIndexSpec {
         section: SettingsSection::FilesAndModes,

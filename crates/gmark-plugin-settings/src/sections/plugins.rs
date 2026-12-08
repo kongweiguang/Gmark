@@ -33,6 +33,10 @@ pub(crate) fn localized_plugin_display(
             i18n.text("plugin_desc_media"),
         ),
         "gmark.pdf" => (i18n.text("plugin_name_pdf"), i18n.text("plugin_desc_pdf")),
+        "gmark.typst" => (
+            i18n.text("plugin_name_typst"),
+            i18n.text("plugin_desc_typst"),
+        ),
         "gmark.source" => (
             i18n.text("plugin_name_source"),
             i18n.text("plugin_desc_source"),

@@ -62,12 +62,14 @@ pub enum NewFileFormatPreference {
     Csv,
     /// 制表符分隔表格文档（`.tsv`）。
     Tsv,
+    /// Typst 排版文档（`.typ`）。
+    Typst,
 }
 
 impl NewFileFormatPreference {
     /// 返回按界面展示顺序排列的全部支持格式。
     #[must_use]
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 7] {
         [
             Self::Markdown,
             Self::PlainText,
@@ -75,6 +77,7 @@ impl NewFileFormatPreference {
             Self::JsonLines,
             Self::Csv,
             Self::Tsv,
+            Self::Typst,
         ]
     }
 
@@ -88,6 +91,7 @@ impl NewFileFormatPreference {
             Self::JsonLines => "json_lines",
             Self::Csv => "csv",
             Self::Tsv => "tsv",
+            Self::Typst => "typst",
         }
     }
 
@@ -101,6 +105,7 @@ impl NewFileFormatPreference {
             "json_lines" | "jsonl" | "ndjson" => Self::JsonLines,
             "csv" => Self::Csv,
             "tsv" => Self::Tsv,
+            "typst" | "typ" => Self::Typst,
             _ => Self::Markdown,
         }
     }
@@ -115,8 +120,51 @@ impl NewFileFormatPreference {
             Self::JsonLines => gmark_document_core::FormatId::JSON_LINES,
             Self::Csv => gmark_document_core::FormatId::CSV,
             Self::Tsv => gmark_document_core::FormatId::TSV,
+            Self::Typst => gmark_document_core::FormatId::new("typst"),
         }
     }
+}
+
+/// PDF 与图片导出使用的排版渲染引擎偏好。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportEnginePreference {
+    /// 纯 Rust 内置 Typst 排版引擎（默认推荐，极速且矢量锐利）。
+    #[default]
+    Typst,
+    /// 无头浏览器渲染引擎（适用于含复杂原生 HTML 的文档）。
+    Browser,
+}
+
+impl ExportEnginePreference {
+    /// 返回稳定的 TOML 表示。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Typst => "typst",
+            Self::Browser => "browser",
+        }
+    }
+
+    /// 解析稳定的 TOML 表示；非法值由调用方独立回退。
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "typst" => Some(Self::Typst),
+            "browser" => Some(Self::Browser),
+            _ => None,
+        }
+    }
+}
+
+/// 文档导出主题配色与渲染引擎偏好。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportPreferences {
+    /// 导出时是否跟随编辑器当前主题配色；默认 `false`（始终使用白底纸张浅色配色）。
+    pub follow_editor_theme: bool,
+    /// PDF 与图片导出使用的引擎偏好（默认 `Typst`）。
+    pub engine: ExportEnginePreference,
 }
 
 /// 自动保存策略；崩溃恢复与其独立。
@@ -501,6 +549,8 @@ pub struct AppPreferences {
     pub document_loading: DocumentLoadingPreferences,
     /// 各文档格式首次打开时的默认视图模式偏好。
     pub default_view_modes: FormatDefaultModes,
+    /// 文档导出偏好（主题配色与导出引擎）。
+    pub export: ExportPreferences,
 }
 
 /// Wave 2 adapter 可使用的简短领域别名。
@@ -539,6 +589,7 @@ impl Default for AppPreferences {
             status_bar: StatusBarPreferences::default(),
             document_loading: DocumentLoadingPreferences::default(),
             default_view_modes: FormatDefaultModes::default(),
+            export: ExportPreferences::default(),
         }
     }
 }

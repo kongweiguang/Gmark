@@ -10,7 +10,6 @@ use super::{FontWeightDef, Theme};
 #[must_use]
 pub fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
     let colors = &theme.colors;
-    let typography = &theme.typography;
     gmark_export::ExportTheme {
         color_scheme: if colors.editor_background.l < 0.5 {
             gmark_export::ExportColorScheme::Dark
@@ -49,24 +48,106 @@ pub fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
                 color(colors.text_h6),
             ],
         },
-        typography: gmark_export::ExportThemeTypography {
-            text_size: typography.text_size,
-            text_line_height: typography.text_line_height,
-            heading_sizes: [
-                typography.h1_size,
-                typography.h2_size,
-                typography.h3_size,
-                typography.h4_size,
-                typography.h5_size,
-                typography.h6_size,
+        typography: export_typography(theme),
+        dimensions: export_dimensions(theme),
+    }
+}
+
+/// Builds a publication-grade paper-light [`gmark_export::ExportTheme`] while preserving
+/// the active theme's typography and corner dimensions.
+///
+/// Used as the default export palette so documents exported while editing in dark mode
+/// still produce crisp, high-contrast white-page PDF/PNG/HTML output.
+#[must_use]
+pub fn paper_light_export_theme(theme: &Theme) -> gmark_export::ExportTheme {
+    use gmark_export::ExportColor;
+
+    let white = ExportColor::opaque(0xFF, 0xFF, 0xFF);
+    let charcoal = ExportColor::opaque(0x1D, 0x1F, 0x23);
+    let deep_ink = ExportColor::opaque(0x11, 0x13, 0x17);
+
+    gmark_export::ExportTheme {
+        color_scheme: gmark_export::ExportColorScheme::Light,
+        colors: gmark_export::ExportThemeColors {
+            background: white,
+            text: charcoal,
+            muted: ExportColor::opaque(0x5C, 0x64, 0x70),
+            link: ExportColor::opaque(0x1D, 0x5F, 0xC8),
+            border: ExportColor::opaque(0xD8, 0xDE, 0xE6),
+            code_background: ExportColor::opaque(0xF5, 0xF7, 0xFA),
+            code_text: ExportColor::opaque(0x1F, 0x23, 0x28),
+            comment_background: ExportColor {
+                red: 0x64,
+                green: 0x74,
+                blue: 0x8B,
+                alpha: 0.12,
+            },
+            table_header_background: ExportColor::opaque(0xF3, 0xF5, 0xF8),
+            table_cell_background: white,
+            quote_border: ExportColor::opaque(0xB8, 0xC2, 0xCF),
+            quote_text: ExportColor::opaque(0x4A, 0x52, 0x5E),
+            callout_note_background: ExportColor::opaque(0xF0, 0xF6, 0xFF),
+            callout_note_border: ExportColor::opaque(0x25, 0x63, 0xEB),
+            callout_tip_background: ExportColor::opaque(0xEF, 0xFA, 0xF3),
+            callout_tip_border: ExportColor::opaque(0x15, 0x80, 0x3D),
+            callout_important_background: ExportColor::opaque(0xF6, 0xF2, 0xFF),
+            callout_important_border: ExportColor::opaque(0x7C, 0x3A, 0xED),
+            callout_warning_background: ExportColor::opaque(0xFF, 0xF8, 0xEB),
+            callout_warning_border: ExportColor::opaque(0xC2, 0x6D, 0x0E),
+            callout_caution_background: ExportColor::opaque(0xFF, 0xF2, 0xF2),
+            callout_caution_border: ExportColor::opaque(0xDC, 0x26, 0x26),
+            heading: [
+                deep_ink,
+                deep_ink,
+                charcoal,
+                charcoal,
+                ExportColor::opaque(0x3B, 0x41, 0x4B),
+                ExportColor::opaque(0x52, 0x5A, 0x66),
             ],
-            heading_weight: font_weight(&typography.h1_weight),
-            code_size: typography.code_size,
         },
-        dimensions: gmark_export::ExportThemeDimensions {
-            callout_radius: theme.dimensions.callout_radius,
-            code_background_radius: theme.dimensions.code_bg_radius,
-        },
+        typography: export_typography(theme),
+        dimensions: export_dimensions(theme),
+    }
+}
+
+/// Resolves the [`gmark_export::ExportTheme`] according to the user's export theme preference.
+///
+/// When `follow_editor_theme` is `true`, returns the active editor theme's colors;
+/// otherwise returns the publication-grade [`paper_light_export_theme`].
+#[must_use]
+pub fn resolve_export_theme(
+    theme: &Theme,
+    follow_editor_theme: bool,
+) -> gmark_export::ExportTheme {
+    if follow_editor_theme {
+        export_theme(theme)
+    } else {
+        paper_light_export_theme(theme)
+    }
+}
+
+fn export_typography(theme: &Theme) -> gmark_export::ExportThemeTypography {
+    let typography = &theme.typography;
+    gmark_export::ExportThemeTypography {
+        text_size: typography.text_size,
+        text_line_height: typography.text_line_height,
+        heading_sizes: [
+            typography.h1_size,
+            typography.h2_size,
+            typography.h3_size,
+            typography.h4_size,
+            typography.h5_size,
+            typography.h6_size,
+        ],
+        heading_weight: font_weight(&typography.h1_weight),
+        code_size: typography.code_size,
+    }
+}
+
+fn export_dimensions(theme: &Theme) -> gmark_export::ExportThemeDimensions {
+    gmark_export::ExportThemeDimensions {
+        callout_radius: theme.dimensions.callout_radius,
+        code_background_radius: theme.dimensions.code_bg_radius,
     }
 }
 
