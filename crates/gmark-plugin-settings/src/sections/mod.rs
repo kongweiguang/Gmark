@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页 9 个内容分区的路由分发与页级操作栏挂载。
+//! 设置页 10 个内容分区的路由分发与页级操作栏挂载。
 
 mod about;
 mod appearance;
@@ -12,6 +12,7 @@ mod plugins;
 mod shortcuts;
 mod style_cards;
 mod theme_card;
+mod typst;
 mod workbench;
 
 use gmark_ui::theme::{Theme, workbench::ResolvedVisualPreferences};
@@ -63,6 +64,7 @@ pub(crate) fn render_section(
         SettingsSection::FilesAndModes => {
             files_and_modes::render(view, query, theme, visual_prefs, i18n, cx)
         }
+        SettingsSection::Typst => typst::render(view, query, theme, visual_prefs, i18n, cx),
         SettingsSection::Shortcuts => shortcuts::render(view, query, theme, visual_prefs, i18n),
         SettingsSection::Plugins => plugins::render(view, query, theme, visual_prefs, i18n),
         SettingsSection::About => about::render(view, query, theme, visual_prefs, i18n, cx),

@@ -33,7 +33,8 @@ pub use preferences::{
     DocumentLoadingPreferences, ExportEnginePreference, ExportPreferences, ImagePasteBehavior,
     NewFileFormatPreference, Preferences, ResolvedVisualPreferences, ResourceInsertBehavior,
     ShortcutConfig, StartupOpenPreference, StatusBarButton, StatusBarPreferences,
-    SystemVisualPreferences, ThemeAppearance, ThemePalette, VisualAccessibilityPreferences,
+    SystemVisualPreferences, ThemeAppearance, ThemePalette, TypstCompileMode, TypstPaperSize,
+    TypstPreferences, TypstPreviewFitPreference, TypstSandboxMode, VisualAccessibilityPreferences,
 };
 pub use preferences_storage::{
     load_or_create_app_preferences, load_or_create_app_preferences_with_dirs, read_app_preferences,

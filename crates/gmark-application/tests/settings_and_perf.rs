@@ -19,7 +19,8 @@ use gmark_application::settings::{
 use gmark_config::{
     AppPreferences, AttachmentDisplayMode, DEFAULT_MARKDOWN_STYLE_ID, ExportEnginePreference,
     ExportPreferences, FormatDefaultModes, ImageDisplayMode, MediaDisplayPreferences,
-    ResourceInsertBehavior, StatusBarPreferences,
+    ResourceInsertBehavior, StatusBarPreferences, TypstCompileMode, TypstPaperSize,
+    TypstPreferences, TypstPreviewFitPreference, TypstSandboxMode,
 };
 use gmark_document::Revision;
 
@@ -137,6 +138,7 @@ fn editor_settings_propagate_media_display_style_id_and_resource_insert_behavior
         MediaDisplayPreferences::default()
     );
     assert_eq!(fallback_state.export, ExportPreferences::default());
+    assert_eq!(fallback_state.typst, TypstPreferences::default());
 }
 
 #[test]
@@ -145,6 +147,12 @@ fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() 
         export: ExportPreferences {
             follow_editor_theme: true,
             engine: ExportEnginePreference::Browser,
+        },
+        typst: TypstPreferences {
+            paper_size: TypstPaperSize::Letter,
+            preview_fit_mode: TypstPreviewFitPreference::ActualSize,
+            compile_mode: TypstCompileMode::OnSave,
+            sandbox_mode: TypstSandboxMode::CurrentFileOnly,
         },
         default_view_modes: FormatDefaultModes {
             typst: "live".to_owned(),
@@ -155,6 +163,7 @@ fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() 
     let state = EditorSettingsState::from_preferences(&prefs);
     assert!(state.export.follow_editor_theme);
     assert_eq!(state.export.engine, ExportEnginePreference::Browser);
+    assert_eq!(state.typst, prefs.typst);
     assert_eq!(state.default_view_modes.typst, "split");
 }
 

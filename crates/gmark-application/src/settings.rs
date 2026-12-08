@@ -8,7 +8,7 @@
 use gmark_config::{
     AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, ExportPreferences,
     FormatDefaultModes, ImagePasteBehavior, MediaDisplayPreferences, NewFileFormatPreference,
-    StatusBarButton, StatusBarPreferences,
+    StatusBarButton, StatusBarPreferences, TypstPreferences,
 };
 
 pub use gmark_config::{
@@ -101,6 +101,7 @@ pub struct EditorSettingsState {
     pub default_view_modes: FormatDefaultModes,
     pub default_new_file_format: NewFileFormatPreference,
     pub export: ExportPreferences,
+    pub typst: TypstPreferences,
 }
 
 impl Default for EditorSettingsState {
@@ -130,6 +131,7 @@ impl EditorSettingsState {
             default_view_modes: preferences.default_view_modes.normalized(),
             default_new_file_format: preferences.default_new_file_format,
             export: preferences.export,
+            typst: preferences.typst,
         }
     }
 

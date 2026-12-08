@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页 3 大分组 × 11 分区导航模型、实时搜索过滤索引与主题色板预览解析。
+//! 设置页 3 大分组 × 10 分区导航模型、实时搜索过滤索引与主题色板预览解析。
 //!
 //! 所有分组归属、过滤和命中统计均为无副作用纯函数，便于测试直接验证
 //! 左上主体 + 左下系统分组架构、双语关键词匹配与主题色板解析。
@@ -29,7 +29,7 @@ use crate::search_index::SEARCH_SPECS;
 pub enum SettingsNavGroup {
     /// 分组 1：基础与外观（通用、外观与主题、工作区与状态栏）
     BasicsAndAppearance,
-    /// 分组 2：文档与格式（编辑器与默认模式、Markdown、结构化数据、图片与 SVG、大文件与纯文本）
+    /// 分组 2：文档与格式（编辑器、文件与打开方式、Markdown、Typst）
     DocumentsAndFormats,
     /// 分组 3（左下方系统分组）：系统与扩展（快捷键、插件、关于与更新）
     SystemAndExtensions,
@@ -85,6 +85,7 @@ impl SettingsNavGroup {
                 SettingsSection::Editor,
                 SettingsSection::FilesAndModes,
                 SettingsSection::MarkdownMedia,
+                SettingsSection::Typst,
             ],
             Self::SystemAndExtensions => &[
                 SettingsSection::Shortcuts,
@@ -95,7 +96,7 @@ impl SettingsNavGroup {
     }
 }
 
-/// 设置页左侧导航的 9 个核心分区（归属于 3 大分组）。
+/// 设置页左侧导航的 10 个核心分区（归属于 3 大分组）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsSection {
     #[default]
@@ -105,15 +106,16 @@ pub enum SettingsSection {
     Editor,
     FilesAndModes,
     MarkdownMedia,
+    Typst,
     Shortcuts,
     Plugins,
     About,
 }
 
 impl SettingsSection {
-    /// 返回按界面展示顺序排列的全部 9 个分区。
+    /// 返回按界面展示顺序排列的全部 10 个分区。
     #[must_use]
-    pub const fn all() -> [Self; 9] {
+    pub const fn all() -> [Self; 10] {
         [
             Self::General,
             Self::Appearance,
@@ -121,6 +123,7 @@ impl SettingsSection {
             Self::Editor,
             Self::FilesAndModes,
             Self::MarkdownMedia,
+            Self::Typst,
             Self::Shortcuts,
             Self::Plugins,
             Self::About,
@@ -134,7 +137,7 @@ impl SettingsSection {
             Self::General | Self::Appearance | Self::Workbench => {
                 SettingsNavGroup::BasicsAndAppearance
             }
-            Self::Editor | Self::MarkdownMedia | Self::FilesAndModes => {
+            Self::Editor | Self::FilesAndModes | Self::MarkdownMedia | Self::Typst => {
                 SettingsNavGroup::DocumentsAndFormats
             }
             Self::Shortcuts | Self::Plugins | Self::About => SettingsNavGroup::SystemAndExtensions,
@@ -151,6 +154,7 @@ impl SettingsSection {
             Self::Editor => "editor",
             Self::MarkdownMedia => "markdown-media",
             Self::FilesAndModes => "files-and-modes",
+            Self::Typst => "typst",
             Self::Shortcuts => "shortcuts",
             Self::Plugins => "plugins",
             Self::About => "about",
@@ -167,6 +171,7 @@ impl SettingsSection {
             Self::Editor => "nav_editor",
             Self::MarkdownMedia => "nav_markdown_media",
             Self::FilesAndModes => "nav_files_and_modes",
+            Self::Typst => "nav_typst",
             Self::Shortcuts => "nav_shortcuts",
             Self::Plugins => "nav_plugins",
             Self::About => "nav_about",
@@ -183,6 +188,7 @@ impl SettingsSection {
             Self::Editor => "page_desc_editor",
             Self::MarkdownMedia => "page_desc_markdown_media",
             Self::FilesAndModes => "page_desc_files_and_modes",
+            Self::Typst => "page_desc_typst",
             Self::Shortcuts => "page_desc_shortcuts",
             Self::Plugins => "page_desc_plugins",
             Self::About => "page_desc_about",
@@ -199,6 +205,7 @@ impl SettingsSection {
             Self::Editor => "icon/ui/code.svg",
             Self::MarkdownMedia => "icon/ui/type.svg",
             Self::FilesAndModes => "icon/ui/file.svg",
+            Self::Typst => "icon/ui/type.svg",
             Self::Shortcuts => "icon/ui/keyboard.svg",
             Self::Plugins => "icon/ui/files.svg",
             Self::About => "icon/ui/info.svg",
@@ -230,7 +237,7 @@ pub fn matches_query(query: &str, haystacks: &[&str]) -> bool {
         .all(|token| lowered_haystack.contains(&token.to_ascii_lowercase()))
 }
 
-/// 统计当前搜索词在全部 9 个分区中命中的条目数（包括动态主题名、快捷键与插件列表）。
+/// 统计当前搜索词在全部 10 个分区中命中的条目数（包括动态主题名、快捷键与插件列表）。
 #[must_use]
 pub(crate) fn collect_matching_sections(
     query: &str,

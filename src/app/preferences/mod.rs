@@ -176,6 +176,15 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
+    /// 返回运行态 Typst 排版、预览、编译与安全沙箱偏好快照。
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn typst(cx: &App) -> gmark_config::TypstPreferences {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.typst)
+            .unwrap_or_default()
+    }
+
     /// 返回运行态规范化后的编辑器字体族（留空表示跟随系统或当前主题默认字体）。
     #[must_use]
     pub(crate) fn editor_font_family(cx: &App) -> String {

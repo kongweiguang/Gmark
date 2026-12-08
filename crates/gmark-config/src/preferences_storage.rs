@@ -16,7 +16,9 @@ use crate::{
         AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
         DocumentLoadingPreferences, ExportEnginePreference, ExportPreferences, ImagePasteBehavior,
         NewFileFormatPreference, ResourceInsertBehavior, StartupOpenPreference, StatusBarButton,
-        StatusBarPreferences, ThemeAppearance, ThemePalette, VisualAccessibilityPreferences,
+        StatusBarPreferences, ThemeAppearance, ThemePalette, TypstCompileMode, TypstPaperSize,
+        TypstPreferences, TypstPreviewFitPreference, TypstSandboxMode,
+        VisualAccessibilityPreferences,
     },
     preferences_toml::PreferencesFile,
     typography::{
@@ -246,6 +248,26 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         },
         default_view_modes: default_view_modes_from_toml(value),
         export: export_from_toml(value),
+        typst: typst_from_toml(value),
+    }
+}
+
+/// 读取 `[typst]` 节，缺失或非法字段各自独立回退默认值以兼容老版本 `config.toml`。
+fn typst_from_toml(value: &toml::Value) -> TypstPreferences {
+    let defaults = TypstPreferences::default();
+    TypstPreferences {
+        paper_size: string_value(value, "typst", "paper_size")
+            .and_then(TypstPaperSize::parse)
+            .unwrap_or(defaults.paper_size),
+        preview_fit_mode: string_value(value, "typst", "preview_fit_mode")
+            .and_then(TypstPreviewFitPreference::parse)
+            .unwrap_or(defaults.preview_fit_mode),
+        compile_mode: string_value(value, "typst", "compile_mode")
+            .and_then(TypstCompileMode::parse)
+            .unwrap_or(defaults.compile_mode),
+        sandbox_mode: string_value(value, "typst", "sandbox_mode")
+            .and_then(TypstSandboxMode::parse)
+            .unwrap_or(defaults.sandbox_mode),
     }
 }
 

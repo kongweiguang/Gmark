@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! Kerminal 风格设置页 3 大分组 × 9 分区与多格式默认打开模式回归测试：
-//! 1. 验证 3 大左侧分组（基础与外观 / 文档与格式 / 左下系统与扩展）与全部 9 分区渲染及窄高窗口无重叠；
+//! Kerminal 风格设置页 3 大分组 × 10 分区与多格式默认打开模式回归测试：
+//! 1. 验证 3 大左侧分组（基础与外观 / 文档与格式 / 左下系统与扩展）与全部 10 分区渲染及窄高窗口无重叠；
 //! 2. 验证实时搜索可精准命中 JSON / CSV / SVG / 大文件 / 媒体等新增分区；
 //! 3. 验证修改 Markdown / JSON / JSONL / CSV·TSV / SVG 默认打开模式即时生效、防抖落盘且 SVG 严禁 `live`。
 
@@ -38,7 +38,16 @@ async fn nav_groups_and_all_nine_sections_render_cleanly_including_compact_heigh
 ) {
     init_globals(cx, "zh-CN");
     assert_eq!(SettingsNavGroup::all().len(), 3);
-    assert_eq!(SettingsSection::all().len(), 9);
+    assert_eq!(SettingsSection::all().len(), 10);
+    assert_eq!(
+        SettingsNavGroup::DocumentsAndFormats.sections(),
+        &[
+            SettingsSection::Editor,
+            SettingsSection::FilesAndModes,
+            SettingsSection::MarkdownMedia,
+            SettingsSection::Typst,
+        ]
+    );
     assert!(SettingsNavGroup::SystemAndExtensions.is_bottom_system_group());
     assert!(!SettingsNavGroup::BasicsAndAppearance.is_bottom_system_group());
     assert!(!SettingsNavGroup::DocumentsAndFormats.is_bottom_system_group());

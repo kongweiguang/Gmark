@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页 9 分区静态搜索索引表（独立拆分以保持 `model.rs` 精简在 500 行内）。
+//! 设置页 10 分区静态搜索索引表（独立拆分以保持 `model.rs` 精简在 500 行内）。
 //!
 //! 覆盖基础与外观、文档与格式（含默认打开模式、Markdown、JSON/JSONL/CSV·TSV、SVG/图片/文本/大文件）
 //! 与系统与扩展全部条目的中英文关键词。
@@ -198,6 +198,42 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         label_key: "label_export_engine",
         desc_key: "desc_export_engine",
         keywords: "export engine pdf png image typst browser chromium 导出 引擎 图片 浏览器",
+    },
+    // 6. Typst
+    SearchIndexSpec {
+        section: SettingsSection::Typst,
+        item_id: "typst.default_mode",
+        label_key: "label_typst_default_mode",
+        desc_key: "desc_typst_default_mode",
+        keywords: "typst typ open default mode split source preview 排版 默认打开方式 默认打开模式 分屏 源码 预览",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Typst,
+        item_id: "typst.paper_size",
+        label_key: "label_typst_paper_size",
+        desc_key: "desc_typst_paper_size",
+        keywords: "typst paper size page a4 letter a5 pdf export setup 纸张 尺寸 规格 页面 导出",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Typst,
+        item_id: "typst.preview_fit",
+        label_key: "label_typst_preview_fit",
+        desc_key: "desc_typst_preview_fit",
+        keywords: "typst preview fit width page actual size 100% zoom scale 预览 缩放 适应宽度 适应整页 实际大小",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Typst,
+        item_id: "typst.compile_mode",
+        label_key: "label_typst_compile_mode",
+        desc_key: "desc_typst_compile_mode",
+        keywords: "typst compile live realtime balanced on save cadence debounce 120ms 350ms 编译 实时 均衡 仅保存时 频率 防抖",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Typst,
+        item_id: "typst.sandbox_mode",
+        label_key: "label_typst_sandbox_mode",
+        desc_key: "desc_typst_sandbox_mode",
+        keywords: "typst sandbox security external file reference workspace folder offline safe current file only 沙箱 安全 外部文件 引用 工作区 离线 仅当前文件",
     },
     // 文件与打开方式
     SearchIndexSpec {

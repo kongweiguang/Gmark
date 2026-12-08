@@ -4,11 +4,15 @@
     "en-US": {
       "typst_export": {
         "menu_export_typst": "Typst (.typ)",
+        "menu_export_markdown": "Export Markdown (.md)",
         "menu_export_svg": "SVG",
+        "action_recompile_typst": "Recompile Typst",
         "palette_export_image_desc": "Export focused document as PNG image",
         "palette_export_selection_desc": "Export selected content in the focused document",
         "palette_export_typst_desc": "Export focused document to Typst (.typ) source",
+        "palette_export_markdown_desc": "Export focused Typst document to Markdown (.md)",
         "palette_export_svg_desc": "Export focused document to SVG vector graphics",
+        "palette_recompile_typst_desc": "Recompile focused Typst document immediately",
         "format_menu_typst_label": "Typst",
         "format_menu_mode_split": "Split",
         "format_menu_mode_source": "Source",
@@ -21,11 +25,15 @@
     "zh-CN": {
       "typst_export": {
         "menu_export_typst": "Typst (.typ)",
+        "menu_export_markdown": "导出 Markdown (.md)",
         "menu_export_svg": "SVG",
+        "action_recompile_typst": "重新编译 Typst",
         "palette_export_image_desc": "将当前焦点文档导出为 PNG 图片",
         "palette_export_selection_desc": "导出当前焦点文档中选中的内容",
         "palette_export_typst_desc": "将当前焦点文档导出为 Typst (.typ) 源码",
+        "palette_export_markdown_desc": "将当前焦点 Typst 文档导出为 Markdown (.md)",
         "palette_export_svg_desc": "将当前焦点文档导出为 SVG 矢量图",
+        "palette_recompile_typst_desc": "立即重新编译当前焦点 Typst 文档",
         "format_menu_typst_label": "Typst",
         "format_menu_mode_split": "分屏",
         "format_menu_mode_source": "源码",

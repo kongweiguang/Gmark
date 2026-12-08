@@ -7,9 +7,12 @@ use std::time::Duration;
 
 use gmark_config::{
     AppPreferences, ExportEnginePreference, ExportPreferences, ThemeAppearance, ThemePalette,
+    TypstCompileMode, TypstPaperSize, TypstPreferences, TypstPreviewFitPreference,
+    TypstSandboxMode,
 };
+use gmark_i18n::{BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, I18nCatalog};
 use gmark_plugin_settings::{
-    SettingsHostHooks, SettingsPluginMetadata, SettingsSection, SettingsView,
+    SettingsHostHooks, SettingsNavGroup, SettingsPluginMetadata, SettingsSection, SettingsView,
 };
 use gmark_ui::{
     i18n::I18nManager,
@@ -54,10 +57,11 @@ async fn export_settings_render_search_apply_and_persist(cx: &mut TestAppContext
         ..SettingsHostHooks::default()
     };
 
-    let mut initial_prefs = AppPreferences::default();
-    initial_prefs.default_language_id = "zh-CN".to_owned();
-    let handle =
-        cx.add_window(|window, cx| SettingsView::new(initial_prefs, hooks, window, cx));
+    let initial_prefs = AppPreferences {
+        default_language_id: "zh-CN".to_owned(),
+        ..AppPreferences::default()
+    };
+    let handle = cx.add_window(|window, cx| SettingsView::new(initial_prefs, hooks, window, cx));
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -169,10 +173,11 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
         ..SettingsHostHooks::default()
     };
 
-    let mut initial_prefs = AppPreferences::default();
-    initial_prefs.default_language_id = "zh-CN".to_owned();
-    let handle =
-        cx.add_window(|window, cx| SettingsView::new(initial_prefs, hooks, window, cx));
+    let initial_prefs = AppPreferences {
+        default_language_id: "zh-CN".to_owned(),
+        ..AppPreferences::default()
+    };
+    let handle = cx.add_window(|window, cx| SettingsView::new(initial_prefs, hooks, window, cx));
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -260,4 +265,171 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
             );
         })
         .expect("verify English typst plugin description");
+}
+
+#[gpui::test]
+async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut TestAppContext) {
+    init_globals(cx, "zh-CN");
+    assert_eq!(
+        SettingsSection::Typst.nav_group(),
+        SettingsNavGroup::DocumentsAndFormats
+    );
+    assert_eq!(SettingsSection::Typst.icon_path(), "icon/ui/type.svg");
+
+    let applied = Arc::new(Mutex::new(Vec::<(TypstPreferences, String)>::new()));
+    let persisted = Arc::new(Mutex::new(Vec::<(TypstPreferences, String)>::new()));
+    let applied_clone = Arc::clone(&applied);
+    let persisted_clone = Arc::clone(&persisted);
+
+    let hooks = SettingsHostHooks {
+        autosave_debounce: Duration::from_millis(20),
+        apply_preferences: Arc::new(move |prefs, _cx| {
+            applied_clone
+                .lock()
+                .expect("lock applied")
+                .push((prefs.typst, prefs.default_view_modes.typst.clone()));
+        }),
+        persist_preferences: Arc::new(move |prefs| {
+            persisted_clone
+                .lock()
+                .expect("lock persisted")
+                .push((prefs.typst, prefs.default_view_modes.typst.clone()));
+            Ok(())
+        }),
+        ..SettingsHostHooks::default()
+    };
+
+    let initial_prefs = AppPreferences {
+        default_language_id: "zh-CN".to_owned(),
+        ..AppPreferences::default()
+    };
+    let handle = cx.add_window(|window, cx| SettingsView::new(initial_prefs, hooks, window, cx));
+    cx.run_until_parked();
+
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(1100.0), px(1000.0)));
+
+    // 1. 切换到 Typst 独立设置分区，验证全部 5 项设置行和选项控件完整渲染。
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.select_section(SettingsSection::Typst, cx);
+        })
+        .expect("select Typst section");
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.run_until_parked();
+
+    for selector in [
+        "settings-nav-typst",
+        "settings-row-typst-default-mode",
+        "settings-typst-default-mode-split",
+        "settings-typst-default-mode-source",
+        "settings-typst-default-mode-preview",
+        "settings-row-typst-paper-size",
+        "settings-typst-paper-size-a4",
+        "settings-typst-paper-size-letter",
+        "settings-typst-paper-size-a5",
+        "settings-row-typst-preview-fit",
+        "settings-typst-preview-fit-fit-width",
+        "settings-typst-preview-fit-fit-page",
+        "settings-typst-preview-fit-actual-size",
+        "settings-row-typst-compile-mode",
+        "settings-typst-compile-mode-realtime",
+        "settings-typst-compile-mode-balanced",
+        "settings-typst-compile-mode-on-save",
+        "settings-row-typst-sandbox-mode",
+        "settings-typst-sandbox-mode-workspace",
+        "settings-typst-sandbox-mode-current-file-only",
+    ] {
+        assert!(
+            visual.debug_bounds(selector).is_some(),
+            "Typst control '{selector}' must render in Typst section"
+        );
+    }
+
+    // 2. 验证中英文关键词搜索命中 Typst 分区并渲染对应设置行。
+    for (query, expected_selector) in [
+        ("纸张", "settings-row-typst-paper-size"),
+        ("A5", "settings-typst-paper-size-a5"),
+        ("适应整页", "settings-row-typst-preview-fit"),
+        ("120ms", "settings-row-typst-compile-mode"),
+        ("沙箱", "settings-row-typst-sandbox-mode"),
+        ("sandbox", "settings-typst-sandbox-mode-workspace"),
+    ] {
+        handle
+            .update(&mut visual, |view, _, cx| {
+                view.set_search_query(query, cx);
+                let hits = view.matching_sections(cx);
+                assert!(
+                    hits.get(&SettingsSection::Typst).copied().unwrap_or(0) > 0,
+                    "searching '{query}' must hit Typst section"
+                );
+                view.select_section(SettingsSection::Typst, cx);
+            })
+            .expect("apply typst search query");
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            visual.debug_bounds(expected_selector).is_some(),
+            "searching '{query}' must render '{expected_selector}'"
+        );
+    }
+
+    // 3. 验证修改默认打开方式与 TypstPreferences 即时应用、与 FilesAndModes 同步并防抖落盘。
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.clear_search(cx);
+            view.set_format_default_mode("typst", "source", cx);
+            assert_eq!(view.preferences().default_view_modes.typst, "source");
+            view.mutate_preferences(
+                |prefs| {
+                    prefs.typst.paper_size = TypstPaperSize::Letter;
+                    prefs.typst.preview_fit_mode = TypstPreviewFitPreference::FitPage;
+                    prefs.typst.compile_mode = TypstCompileMode::OnSave;
+                    prefs.typst.sandbox_mode = TypstSandboxMode::CurrentFileOnly;
+                },
+                cx,
+            );
+        })
+        .expect("mutate typst preferences");
+
+    let expected_typst = TypstPreferences {
+        paper_size: TypstPaperSize::Letter,
+        preview_fit_mode: TypstPreviewFitPreference::FitPage,
+        compile_mode: TypstCompileMode::OnSave,
+        sandbox_mode: TypstSandboxMode::CurrentFileOnly,
+    };
+    assert_eq!(applied.lock().expect("lock applied").len(), 2);
+    assert_eq!(
+        applied.lock().expect("lock applied").last(),
+        Some(&(expected_typst, "source".to_owned()))
+    );
+
+    visual
+        .background_executor
+        .advance_clock(Duration::from_millis(40));
+    visual.run_until_parked();
+
+    assert_eq!(
+        *persisted.lock().expect("lock persisted"),
+        vec![(expected_typst, "source".to_owned())]
+    );
+
+    // 4. 验证 Wave 2 typst_export i18n 文案在中英文下对称存在。
+    let en = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_clone();
+    let zh = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_clone();
+    assert_eq!(
+        en.get("typst_export.menu_export_markdown"),
+        Some("Export Markdown (.md)")
+    );
+    assert_eq!(
+        zh.get("typst_export.menu_export_markdown"),
+        Some("导出 Markdown (.md)")
+    );
+    assert_eq!(
+        en.get("typst_export.action_recompile_typst"),
+        Some("Recompile Typst")
+    );
+    assert_eq!(
+        zh.get("typst_export.action_recompile_typst"),
+        Some("重新编译 Typst")
+    );
 }

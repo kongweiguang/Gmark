@@ -12,7 +12,8 @@ use gmark_config::{
     DEFAULT_MARKDOWN_STYLE_ID, DocumentLoadingPreferences, ExportEnginePreference,
     ExportPreferences, ImageDisplayMode, MediaDisplayPreferences, ResourceInsertBehavior,
     StartupOpenPreference, StatusBarButton, StatusBarPreferences, SystemVisualPreferences,
-    ThemeAppearance, ThemePalette, ThemePreferences, VisualAccessibilityPreferences,
+    ThemeAppearance, ThemePalette, ThemePreferences, TypstCompileMode, TypstPaperSize,
+    TypstPreferences, TypstPreviewFitPreference, TypstSandboxMode, VisualAccessibilityPreferences,
     load_or_create_app_preferences_with_dirs, load_or_create_installation_id_with_dirs,
     read_app_preferences_with_dirs, read_recent_files_with_dirs, record_recent_file_with_dirs,
     remove_recent_file_with_dirs, save_app_preferences_with_dirs,
@@ -112,6 +113,12 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
             follow_editor_theme: true,
             engine: ExportEnginePreference::Browser,
         },
+        typst: TypstPreferences {
+            paper_size: TypstPaperSize::Letter,
+            preview_fit_mode: TypstPreviewFitPreference::FitPage,
+            compile_mode: TypstCompileMode::Balanced,
+            sandbox_mode: TypstSandboxMode::CurrentFileOnly,
+        },
     };
 
     save_app_preferences_with_dirs(&preferences, &dirs)?;
@@ -136,6 +143,11 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     assert!(toml.contains("[export]"));
     assert!(toml.contains("follow_editor_theme = true"));
     assert!(toml.contains("engine = \"browser\""));
+    assert!(toml.contains("[typst]"));
+    assert!(toml.contains("paper_size = \"letter\""));
+    assert!(toml.contains("preview_fit_mode = \"fit_page\""));
+    assert!(toml.contains("compile_mode = \"balanced\""));
+    assert!(toml.contains("sandbox_mode = \"current_file_only\""));
     Ok(())
 }
 
@@ -603,5 +615,67 @@ fn export_preferences_defaults_legacy_compat_and_independent_fallback() -> Resul
     let bad_bool = read_app_preferences_with_dirs(&dirs)?;
     assert!(!bad_bool.export.follow_editor_theme);
     assert_eq!(bad_bool.export.engine, ExportEnginePreference::Browser);
+    Ok(())
+}
+
+#[test]
+fn typst_preferences_defaults_legacy_compat_and_independent_fallback() -> Result<()> {
+    let (_temporary, dirs) = temporary_dirs()?;
+    fs::create_dir_all(dirs.config_root())?;
+
+    // 1. 默认值与枚举元信息符合契约。
+    let defaults = AppPreferences::default().typst;
+    assert_eq!(defaults.paper_size, TypstPaperSize::A4);
+    assert_eq!(
+        defaults.preview_fit_mode,
+        TypstPreviewFitPreference::FitWidth
+    );
+    assert_eq!(defaults.compile_mode, TypstCompileMode::Realtime);
+    assert_eq!(defaults.sandbox_mode, TypstSandboxMode::Workspace);
+    assert_eq!(TypstPaperSize::A4.typst_paper_name(), "a4");
+    assert_eq!(TypstPaperSize::Letter.typst_paper_name(), "us-letter");
+    assert_eq!(TypstPaperSize::A5.typst_paper_name(), "a5");
+    assert_eq!(TypstCompileMode::Realtime.debounce_ms(), Some(120));
+    assert_eq!(TypstCompileMode::Balanced.debounce_ms(), Some(350));
+    assert_eq!(TypstCompileMode::OnSave.debounce_ms(), None);
+
+    // 2. 老配置文件缺少 [typst] 节时完全向后兼容并回退默认。
+    fs::write(dirs.app_config_file(), "[startup]\nopen = \"new_file\"\n")?;
+    let legacy = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(legacy.typst, TypstPreferences::default());
+
+    // 3. [typst] 内部字段各自独立回退，非法字段不连带破坏其他合法字段。
+    fs::write(
+        dirs.app_config_file(),
+        r#"
+[typst]
+paper_size = "A5"
+preview_fit_mode = "unknown_fit"
+compile_mode = "on_save"
+sandbox_mode = "invalid_sandbox"
+"#,
+    )?;
+    let partial = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(partial.typst.paper_size, TypstPaperSize::A5);
+    assert_eq!(
+        partial.typst.preview_fit_mode,
+        TypstPreviewFitPreference::FitWidth
+    );
+    assert_eq!(partial.typst.compile_mode, TypstCompileMode::OnSave);
+    assert_eq!(partial.typst.sandbox_mode, TypstSandboxMode::Workspace);
+
+    // 4. 全枚举往返序列化一致。
+    let custom = AppPreferences {
+        typst: TypstPreferences {
+            paper_size: TypstPaperSize::A5,
+            preview_fit_mode: TypstPreviewFitPreference::ActualSize,
+            compile_mode: TypstCompileMode::OnSave,
+            sandbox_mode: TypstSandboxMode::CurrentFileOnly,
+        },
+        ..AppPreferences::default()
+    };
+    save_app_preferences_with_dirs(&custom, &dirs)?;
+    let reloaded = read_app_preferences_with_dirs(&dirs)?;
+    assert_eq!(reloaded.typst, custom.typst);
     Ok(())
 }

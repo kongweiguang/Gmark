@@ -167,6 +167,204 @@ pub struct ExportPreferences {
     pub engine: ExportEnginePreference,
 }
 
+/// Typst 默认纸张规格（用于 Markdown -> Typst PDF 导出与默认页面设置）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypstPaperSize {
+    /// A4 纸张（210 × 297 mm，默认）。
+    #[default]
+    A4,
+    /// US Letter 纸张（8.5 × 11 in）。
+    Letter,
+    /// A5 纸张（148 × 210 mm）。
+    A5,
+}
+
+impl TypstPaperSize {
+    /// 返回按界面展示顺序排列的全部纸张规格。
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::A4, Self::Letter, Self::A5]
+    }
+
+    /// 返回稳定的 TOML 表示。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::A4 => "a4",
+            Self::Letter => "letter",
+            Self::A5 => "a5",
+        }
+    }
+
+    /// 返回 Typst `#set page(paper: ...)` 所需的规范纸张名。
+    #[must_use]
+    pub const fn typst_paper_name(self) -> &'static str {
+        match self {
+            Self::A4 => "a4",
+            Self::Letter => "us-letter",
+            Self::A5 => "a5",
+        }
+    }
+
+    /// 解析稳定的 TOML 表示；非法值由调用方独立回退。
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "a4" => Some(Self::A4),
+            "letter" | "us_letter" | "us-letter" => Some(Self::Letter),
+            "a5" => Some(Self::A5),
+            _ => None,
+        }
+    }
+}
+
+/// Typst 矢量预览默认缩放适应模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypstPreviewFitPreference {
+    /// 适应预览容器宽度（默认）。
+    #[default]
+    FitWidth,
+    /// 适应完整页面高度与宽度。
+    FitPage,
+    /// 100% 原始尺寸。
+    ActualSize,
+}
+
+impl TypstPreviewFitPreference {
+    /// 返回按界面展示顺序排列的全部预览缩放偏好。
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::FitWidth, Self::FitPage, Self::ActualSize]
+    }
+
+    /// 返回稳定的 TOML 表示。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FitWidth => "fit_width",
+            Self::FitPage => "fit_page",
+            Self::ActualSize => "actual_size",
+        }
+    }
+
+    /// 解析稳定的 TOML 表示；非法值由调用方独立回退。
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "fit_width" | "fit-width" => Some(Self::FitWidth),
+            "fit_page" | "fit-page" => Some(Self::FitPage),
+            "actual_size" | "actual-size" | "100%" | "100" => Some(Self::ActualSize),
+            _ => None,
+        }
+    }
+}
+
+/// Typst 实时编译防抖频率策略。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypstCompileMode {
+    /// 实时编译（120ms 防抖，默认）。
+    #[default]
+    Realtime,
+    /// 均衡模式（350ms 防抖，降低长文档输入期间的 CPU 占用）。
+    Balanced,
+    /// 仅在保存文档或手动触发重编译时编译。
+    OnSave,
+}
+
+impl TypstCompileMode {
+    /// 返回按界面展示顺序排列的全部编译频率模式。
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::Realtime, Self::Balanced, Self::OnSave]
+    }
+
+    /// 返回稳定的 TOML 表示。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Realtime => "realtime",
+            Self::Balanced => "balanced",
+            Self::OnSave => "on_save",
+        }
+    }
+
+    /// 返回自动编译防抖延迟毫秒数；`OnSave` 模式返回 `None`。
+    #[must_use]
+    pub const fn debounce_ms(self) -> Option<u64> {
+        match self {
+            Self::Realtime => Some(120),
+            Self::Balanced => Some(350),
+            Self::OnSave => None,
+        }
+    }
+
+    /// 解析稳定的 TOML 表示；非法值由调用方独立回退。
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "realtime" | "real_time" | "real-time" => Some(Self::Realtime),
+            "balanced" => Some(Self::Balanced),
+            "on_save" | "on-save" => Some(Self::OnSave),
+            _ => None,
+        }
+    }
+}
+
+/// Typst 外部文件引用沙箱边界策略。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypstSandboxMode {
+    /// 仅允许访问当前工作区目录内的本地文件（离线安全，默认）。
+    #[default]
+    Workspace,
+    /// 仅允许访问当前 Typst 文档自身（禁止读取外部本地文件）。
+    CurrentFileOnly,
+}
+
+impl TypstSandboxMode {
+    /// 返回按界面展示顺序排列的全部沙箱模式。
+    #[must_use]
+    pub const fn all() -> [Self; 2] {
+        [Self::Workspace, Self::CurrentFileOnly]
+    }
+
+    /// 返回稳定的 TOML 表示。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Workspace => "workspace",
+            Self::CurrentFileOnly => "current_file_only",
+        }
+    }
+
+    /// 解析稳定的 TOML 表示；非法值由调用方独立回退。
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "workspace" => Some(Self::Workspace),
+            "current_file_only" | "current-file-only" | "file_only" => Some(Self::CurrentFileOnly),
+            _ => None,
+        }
+    }
+}
+
+/// Typst 排版、预览、编译频率与安全沙箱偏好。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypstPreferences {
+    /// 默认纸张尺寸（默认 `A4`）。
+    pub paper_size: TypstPaperSize,
+    /// 预览默认适应缩放方式（默认 `FitWidth`）。
+    pub preview_fit_mode: TypstPreviewFitPreference,
+    /// 实时编译频率（默认 `Realtime` 120ms）。
+    pub compile_mode: TypstCompileMode,
+    /// 外部文件引用沙箱边界（默认 `Workspace`）。
+    pub sandbox_mode: TypstSandboxMode,
+}
+
 /// 自动保存策略；崩溃恢复与其独立。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutoSavePreference {
@@ -551,6 +749,8 @@ pub struct AppPreferences {
     pub default_view_modes: FormatDefaultModes,
     /// 文档导出偏好（主题配色与导出引擎）。
     pub export: ExportPreferences,
+    /// Typst 排版、预览、编译与安全沙箱偏好。
+    pub typst: TypstPreferences,
 }
 
 /// Wave 2 adapter 可使用的简短领域别名。
@@ -590,6 +790,7 @@ impl Default for AppPreferences {
             document_loading: DocumentLoadingPreferences::default(),
             default_view_modes: FormatDefaultModes::default(),
             export: ExportPreferences::default(),
+            typst: TypstPreferences::default(),
         }
     }
 }

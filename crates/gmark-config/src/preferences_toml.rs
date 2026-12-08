@@ -24,6 +24,7 @@ pub(crate) struct PreferencesFile {
     documents: DocumentsPreferencesFile,
     default_view_modes: FormatDefaultModes,
     export: ExportPreferencesFile,
+    typst: TypstPreferencesFile,
     keybindings: ShortcutConfig,
 }
 
@@ -121,6 +122,14 @@ struct ExportPreferencesFile {
     engine: String,
 }
 
+#[derive(Serialize)]
+struct TypstPreferencesFile {
+    paper_size: String,
+    preview_fit_mode: String,
+    compile_mode: String,
+    sandbox_mode: String,
+}
+
 impl From<&AppPreferences> for PreferencesFile {
     fn from(value: &AppPreferences) -> Self {
         Self {
@@ -196,6 +205,12 @@ impl From<&AppPreferences> for PreferencesFile {
             export: ExportPreferencesFile {
                 follow_editor_theme: value.export.follow_editor_theme,
                 engine: value.export.engine.as_str().into(),
+            },
+            typst: TypstPreferencesFile {
+                paper_size: value.typst.paper_size.as_str().into(),
+                preview_fit_mode: value.typst.preview_fit_mode.as_str().into(),
+                compile_mode: value.typst.compile_mode.as_str().into(),
+                sandbox_mode: value.typst.sandbox_mode.as_str().into(),
             },
             keybindings: value.keybindings.clone(),
         }
