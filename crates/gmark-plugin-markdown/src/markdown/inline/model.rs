@@ -414,6 +414,20 @@ pub(super) fn parse_until(
                 continue;
             }
 
+            if matches!(tokens[index].ch, 'h' | 'H' | 'w' | 'W')
+                && let Some(next_index) = parse_bare_autolink(
+                    tokens,
+                    index,
+                    end_delimiter,
+                    extra_style,
+                    extra_html_style,
+                    builder,
+                )
+            {
+                index = next_index;
+                continue;
+            }
+
             if let Some(delimiter) = match_open_delimiter(tokens, index) {
                 if has_closing_delimiter(tokens, index, delimiter) {
                     for token in &tokens[index..index + delimiter.token_len()] {

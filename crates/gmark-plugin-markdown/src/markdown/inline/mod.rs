@@ -7,6 +7,7 @@
 //! which keeps editing operations focused on text ranges instead of raw
 //! delimiter strings.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use super::footnote::{
@@ -153,8 +154,8 @@ pub enum InlineLink {
     },
     /// Reference-style link resolved from `[label][ref]`-style syntax.
     Reference { label: String, destination: String },
-    /// Autolink target from `<scheme:target>` or email-like syntax.
-    Autolink { target: String },
+    /// Autolink target from `<scheme:target>` or GFM bare URL syntax (`bracketed == false`).
+    Autolink { target: String, bracketed: bool },
 }
 
 /// Link target pair used by hit-testing and open-link prompts.
@@ -165,10 +166,23 @@ pub struct InlineLinkHit {
 }
 
 impl InlineLink {
-    pub fn open_target(&self) -> &str {
+    /// 返回点击链接时实际打开的目标地址；GFM 裸 `www.` 自动链接按规范补齐 `https://`。
+    pub fn open_target(&self) -> Cow<'_, str> {
         match self {
-            Self::Inline { destination, .. } | Self::Reference { destination, .. } => destination,
-            Self::Autolink { target } => target,
+            Self::Inline { destination, .. } | Self::Reference { destination, .. } => {
+                Cow::Borrowed(destination)
+            }
+            Self::Autolink { target, bracketed } => {
+                if !bracketed
+                    && target
+                        .get(..4)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
+                {
+                    Cow::Owned(format!("https://{target}"))
+                } else {
+                    Cow::Borrowed(target)
+                }
+            }
         }
     }
 
@@ -176,14 +190,14 @@ impl InlineLink {
         match self {
             Self::Inline { destination, .. } => destination,
             Self::Reference { label, .. } => label,
-            Self::Autolink { target } => target,
+            Self::Autolink { target, .. } => target,
         }
     }
 
     pub fn hit(&self) -> InlineLinkHit {
         InlineLinkHit {
             prompt_target: self.raw_target().to_string(),
-            open_target: self.open_target().to_string(),
+            open_target: self.open_target().into_owned(),
         }
     }
 
@@ -191,9 +205,15 @@ impl InlineLink {
         matches!(self, Self::Reference { .. } | Self::Autolink { .. })
     }
 
+    /// 返回链接前置定界符；裸 URL 自动链接无包裹符号，返回空串以保持原文无损往返。
     pub fn open_marker(&self) -> &'static str {
         match self {
-            Self::Autolink { .. } => "<",
+            Self::Autolink {
+                bracketed: true, ..
+            } => "<",
+            Self::Autolink {
+                bracketed: false, ..
+            } => "",
             Self::Inline { .. } | Self::Reference { .. } => "[",
         }
     }
@@ -216,11 +236,17 @@ impl InlineLink {
         }
     }
 
+    /// 返回链接后置定界符；裸 URL 自动链接无包裹符号，返回空串以保持原文无损往返。
     pub fn close_marker(&self) -> &'static str {
         match self {
             Self::Inline { .. } => ")",
             Self::Reference { .. } => "]",
-            Self::Autolink { .. } => ">",
+            Self::Autolink {
+                bracketed: true, ..
+            } => ">",
+            Self::Autolink {
+                bracketed: false, ..
+            } => "",
         }
     }
 }
@@ -404,6 +430,7 @@ impl InlineRenderCache {
 ///
 /// The serialization uses a Viterbi-like DP optimization to choose between
 /// Markdown and HTML delimiter variants, avoiding ambiguous `****` runs.
+mod bare_autolink;
 mod delimiter_rules;
 mod editing;
 mod html_delimiters;
@@ -419,6 +446,7 @@ pub use model::StyleFlag;
 pub use serialization::InlineEditResult;
 pub use tree::InlineTextTree;
 
+use bare_autolink::*;
 use delimiter_rules::*;
 use html_delimiters::*;
 use math_and_link::*;

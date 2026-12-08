@@ -181,7 +181,16 @@ impl ExpandedInlineProjection {
                 continue;
             }
 
-            if let Some(link) = fragment.link.as_ref() {
+            // 裸 URL 自动链接没有隐藏包裹定界符，跳过空定界符注入以保持自然的光标定位与原地编辑。
+            if let Some(link) = fragment.link.as_ref().filter(|link| {
+                !matches!(
+                    link,
+                    crate::markdown::inline::InlineLink::Autolink {
+                        bracketed: false,
+                        ..
+                    }
+                )
+            }) {
                 let run_start = fragment_index;
                 let run_clean_start = clean_cursor;
                 let mut run_end = fragment_index;

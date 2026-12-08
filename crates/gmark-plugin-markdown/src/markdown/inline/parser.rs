@@ -19,6 +19,7 @@ pub(super) fn parse_autolink(
         html_style: extra_html_style,
         link: Some(InlineLink::Autolink {
             target: target.clone(),
+            bracketed: true,
         }),
         footnote: None,
         math: None,

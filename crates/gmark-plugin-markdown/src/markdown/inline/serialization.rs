@@ -67,6 +67,8 @@ pub(super) fn serialize_fragment_run_markdown_with_offset_map(
 
         let escaped = if let Some(math) = fragment.math.as_ref() {
             identity_text_with_offset_map(&math.source)
+        } else if matches!(fragment.link, Some(InlineLink::Autolink { .. })) {
+            identity_text_with_offset_map(&fragment.text)
         } else if fragment.style.code {
             escape_code_span_text_with_offset_map(&fragment.text)
         } else {
@@ -243,11 +245,12 @@ impl InlineTextTree {
                 };
             }
 
-            // Typing at a delimited-fragment boundary should produce plain
-            // text, not extend the span past its visible closing/opening
-            // marker when the caret is outside.
+            // Typing at a delimited-fragment or autolink boundary should produce
+            // plain text, not extend the span past its visible closing/opening
+            // boundary (e.g. typing ` 你好` after `https://a.com` must stay plain).
+            let is_autolink = matches!(fragment.link, Some(InlineLink::Autolink { .. }));
             if clamped == fragment_end && index + 1 == self.fragments.len() {
-                return if fragment.style.code || fragment.style.strikethrough {
+                return if fragment.style.code || fragment.style.strikethrough || is_autolink {
                     InlineInsertionAttributes::default()
                 } else {
                     InlineInsertionAttributes {
@@ -261,7 +264,7 @@ impl InlineTextTree {
             }
 
             if clamped == fragment_start && index == 0 {
-                return if fragment.style.code || fragment.style.strikethrough {
+                return if fragment.style.code || fragment.style.strikethrough || is_autolink {
                     InlineInsertionAttributes::default()
                 } else {
                     InlineInsertionAttributes {
