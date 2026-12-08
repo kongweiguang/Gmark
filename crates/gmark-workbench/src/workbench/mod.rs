@@ -54,8 +54,8 @@ pub use empty_state::{
 };
 pub use gmark_plugin_sdk::ClosedTabRecord;
 pub use hooks::{
-    ExportCommandHandler, ExternalDropHandler, ExternalFolderDropHandler, SaveAsPromptHandler,
-    SaveAsPromptRequest, ViewModeFallbackHandler,
+    ExportCommandHandler, ExternalDropHandler, ExternalFolderDropHandler, OpenLocalLinkHandler,
+    SaveAsPromptHandler, SaveAsPromptRequest, ViewModeFallbackHandler,
 };
 pub use layout::{
     ResponsiveWorkbenchLayout, SidebarPresentation, WORKBENCH_COMPACT_BREAKPOINT_PX,

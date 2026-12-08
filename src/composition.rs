@@ -44,7 +44,9 @@ use gmark_workbench::workspace::{
     WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarSlot, WorkspaceSidebarView,
     WorkspaceTrashPort,
 };
-use gmark_workbench::{NoticeLevel, PaneId, PaneItemEventSink, PluginFactoryRegistry, Workbench};
+use gmark_workbench::{
+    NoticeLevel, OpenLocalLinkHandler, PaneId, PaneItemEventSink, PluginFactoryRegistry, Workbench,
+};
 use gpui::{
     App, AppContext as _, Entity, Global, WeakEntity, Window, WindowHandle, WindowId, WindowOptions,
 };
@@ -518,7 +520,7 @@ impl DesktopComposition {
     fn build_open_local_link_handler(
         &self,
         workbench: WeakEntity<Workbench>,
-    ) -> Arc<dyn Fn(PaneId, PathBuf, Option<String>, &mut Window, &mut App) + Send + Sync> {
+    ) -> OpenLocalLinkHandler {
         let formats = self.formats.clone();
         let router = self.open_router();
         Arc::new(

@@ -56,8 +56,9 @@ pub use workbench::{
     EMPTY_SECTION_FONT_SIZE, EMPTY_SHORTCUT_FONT_SIZE, EMPTY_SUBTITLE_FONT_SIZE,
     EMPTY_TITLE_FONT_SIZE, EmptyWorkbenchActionItem, EmptyWorkbenchActionKind, EmptyWorkbenchModel,
     EmptyWorkbenchRecentItem, EmptyWorkbenchView, ExportCommandHandler, ExternalDropHandler,
-    ExternalFolderDropHandler, MAX_CLOSED_TABS_HISTORY, ResponsiveWorkbenchLayout,
-    SaveAsPromptHandler, SaveAsPromptRequest, SidebarPresentation, ViewModeFallbackHandler,
-    WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench, WorkbenchEvent, resolve_workbench_layout,
+    ExternalFolderDropHandler, MAX_CLOSED_TABS_HISTORY, OpenLocalLinkHandler,
+    ResponsiveWorkbenchLayout, SaveAsPromptHandler, SaveAsPromptRequest, SidebarPresentation,
+    ViewModeFallbackHandler, WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench, WorkbenchEvent,
+    resolve_workbench_layout,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
