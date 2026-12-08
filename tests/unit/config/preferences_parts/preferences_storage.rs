@@ -127,7 +127,8 @@ fn invalid_theme_pair_falls_back_to_system_xcode() {
 
     let preferences =
         read_app_preferences_with_dirs(&dirs).expect("invalid theme preferences should load");
-    assert_eq!(preferences.theme_appearance, ThemeAppearance::System);
+    // theme.appearance 与 theme.palette 独立回退：合法的 appearance="dark" 必须保留，仅非法 palette 回退默认。
+    assert_eq!(preferences.theme_appearance, ThemeAppearance::Dark);
     assert_eq!(preferences.theme_palette, ThemePalette::GMark);
     let _ = std::fs::remove_dir_all(root);
 }

@@ -4369,6 +4369,7 @@ dependencies = [
  "gmark-plugin-settings",
  "gmark-plugin-source",
  "gmark-plugin-structured",
+ "gmark-plugin-typst",
  "gmark-source-tools",
  "gmark-ui",
  "gmark-update-core",
@@ -4774,6 +4775,29 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "uuid",
+]
+
+[[package]]
+name = "gmark-plugin-typst"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "gmark-application",
+ "gmark-config",
+ "gmark-document-core",
+ "gmark-document-runtime",
+ "gmark-plugin-sdk",
+ "gmark-plugin-source",
+ "gmark-typst",
+ "gmark-ui",
+ "gpui-pre",
+ "image",
+ "lru",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tempfile",
 ]
 
 [[package]]

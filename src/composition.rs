@@ -35,6 +35,7 @@ use gmark_plugin_markdown::{
 use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_plugin_structured::StructuredOpenOptions;
+use gmark_plugin_typst::TypstHostHooks;
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
 use gmark_workbench::workspace::{WorkspaceSidebarSlot, WorkspaceSidebarView, WorkspaceTrashPort};
 use gmark_workbench::{PaneItemEventSink, PluginFactoryRegistry, Workbench};
@@ -59,8 +60,8 @@ use ports::{
 };
 use update_wiring::{
     build_external_folder_drop_handler, build_open_failure_retry_hook,
-    build_svg_lease_acquire_hook, build_update_panel, current_live_loading_policy,
-    update_live_loading_policy,
+    build_svg_lease_acquire_hook, build_typst_lease_acquire_hook, build_update_panel,
+    current_live_loading_policy, update_live_loading_policy,
 };
 
 /// 每个桌面窗口在组合根侧保留的轻量插槽控制柄，供菜单命令与端到端测试访问侧栏与浮层视图。
@@ -285,7 +286,25 @@ impl DesktopComposition {
         MediaPluginFactory::with_hooks(self.media_hooks_for(workbench, loading_policy))
     }
 
-    /// 为指定窗口构造并校验绑定防重入事件通道与 `[[` 工作区链接补全的四大内置插件工厂注册表。
+    /// 构造完整的 `TypstHostHooks`（含共享 `DocumentService`、租约回调、恢复目录与防重入事件通道）。
+    pub(crate) fn typst_hooks_for(
+        &self,
+        workbench: WeakEntity<Workbench>,
+        loading_policy: LoadingPolicy,
+    ) -> TypstHostHooks {
+        TypstHostHooks {
+            document_service: Some(self.document_service.inner().clone()),
+            loading_policy,
+            recovery_dir: self.recovery_dir.clone(),
+            workspace_root: None,
+            event_sink: Some(self.event_sink_for(workbench)),
+            on_acquire_lease: Some(build_typst_lease_acquire_hook(Arc::clone(
+                &self.open_router,
+            ))),
+        }
+    }
+
+    /// 为指定窗口构造并校验绑定防重入事件通道与 `[[` 工作区链接补全的六大内置插件工厂注册表。
     pub(crate) fn build_window_factories(
         &self,
         workbench: WeakEntity<Workbench>,
@@ -293,7 +312,8 @@ impl DesktopComposition {
         workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
     ) -> Result<Arc<PluginFactoryRegistry>> {
         let event_sink = self.event_sink_for(workbench.clone());
-        let media_hooks = self.media_hooks_for(workbench, loading_policy);
+        let media_hooks = self.media_hooks_for(workbench.clone(), loading_policy);
+        let typst_hooks = self.typst_hooks_for(workbench, loading_policy);
         let provider = workspace_markdown_provider.unwrap_or_else(|| {
             build_workspace_markdown_provider(Arc::clone(&self.latest_workspace_markdown))
         });
@@ -304,6 +324,7 @@ impl DesktopComposition {
             event_sink: Some(event_sink),
             workspace_markdown_provider: Some(provider),
             media_hooks,
+            typst_hooks,
         };
         let registry = build_builtin_factory_registry(&self.plugins, options)?;
         Ok(Arc::new(registry))

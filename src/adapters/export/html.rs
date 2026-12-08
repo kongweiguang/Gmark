@@ -2,11 +2,13 @@
 
 //! Theme-to-infrastructure adapter for HTML export.
 
+#[cfg(test)]
 use std::path::Path;
 
 use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences};
 pub(crate) use gmark_infrastructure::export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
 
+#[cfg(test)]
 use crate::theme::{Theme, export_theme};
 
 /// 将配置域的 `MediaDisplayPreferences` 映射为导出域的 `ExportOptions`，使 HTML 导出遵循用户媒体展示偏好。

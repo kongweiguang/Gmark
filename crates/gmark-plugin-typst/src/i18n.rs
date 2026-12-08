@@ -1,0 +1,292 @@
+// @author kongweiguang
+
+//! Locale-aware UI strings (`zh-CN` / `en-US`) for `gmark-plugin-typst`.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gmark_ui::i18n::{I18nManager, I18nStrings};
+use gpui::{App, SharedString};
+
+/// Returns the active global `I18nStrings`, falling back to `en-US` in headless tests.
+#[must_use]
+pub fn current_i18n(cx: &App) -> Arc<I18nStrings> {
+    cx.try_global::<I18nManager>()
+        .map(I18nManager::strings_arc)
+        .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
+}
+
+/// Compact bilingual string table for Typst preview controls, diagnostics, status bar, and menus.
+#[derive(Clone)]
+pub struct TypstStrings {
+    base: Arc<I18nStrings>,
+    zh: bool,
+}
+
+impl TypstStrings {
+    /// Resolves localized Typst strings from the current GPUI `App` locale.
+    #[must_use]
+    pub fn for_app(cx: &App) -> Self {
+        let base = current_i18n(cx);
+        let zh = base.menu_file == "文件";
+        Self { base, zh }
+    }
+
+    /// Returns the underlying shared `I18nStrings`.
+    #[must_use]
+    pub fn base(&self) -> &I18nStrings {
+        &self.base
+    }
+
+    /// Returns `true` when the active locale is Simplified Chinese.
+    #[must_use]
+    pub const fn is_zh(&self) -> bool {
+        self.zh
+    }
+
+    #[must_use]
+    pub fn mode_source_label(&self) -> SharedString {
+        self.base.status_bar_mode_source.clone().into()
+    }
+
+    #[must_use]
+    pub fn mode_split_label(&self) -> SharedString {
+        if self.zh { "分屏" } else { "Split" }.into()
+    }
+
+    #[must_use]
+    pub fn mode_preview_label(&self) -> SharedString {
+        self.base.status_bar_mode_preview.clone().into()
+    }
+
+    #[must_use]
+    pub fn prev_page_label(&self) -> SharedString {
+        if self.zh { "上一页" } else { "Previous Page" }.into()
+    }
+
+    #[must_use]
+    pub fn next_page_label(&self) -> SharedString {
+        if self.zh { "下一页" } else { "Next Page" }.into()
+    }
+
+    #[must_use]
+    pub fn page_of_label(&self, current_1_based: usize, total: usize) -> SharedString {
+        if self.zh {
+            format!("第 {current_1_based} / {total} 页")
+        } else {
+            format!("Page {current_1_based} of {total}")
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn page_compact_label(&self, current_1_based: usize, total: usize) -> SharedString {
+        format!("{current_1_based} / {total}").into()
+    }
+
+    #[must_use]
+    pub fn page_count_status(&self, current_1_based: usize, total: usize) -> SharedString {
+        if self.zh {
+            format!("{current_1_based}/{total} 页")
+        } else if total == 1 {
+            "1 page".to_owned()
+        } else {
+            format!("{current_1_based}/{total} pages")
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn page_status_tooltip(&self) -> SharedString {
+        if self.zh {
+            "Typst 当前页 / 总页数"
+        } else {
+            "Current Typst page / total pages"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn zoom_out_label(&self) -> SharedString {
+        if self.zh { "缩小" } else { "Zoom Out" }.into()
+    }
+
+    #[must_use]
+    pub fn zoom_in_label(&self) -> SharedString {
+        if self.zh { "放大" } else { "Zoom In" }.into()
+    }
+
+    #[must_use]
+    pub fn actual_size_label(&self) -> SharedString {
+        if self.zh {
+            "实际大小 (100%)"
+        } else {
+            "Actual Size (100%)"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn fit_width_label(&self) -> SharedString {
+        if self.zh { "适应宽度" } else { "Fit Width" }.into()
+    }
+
+    #[must_use]
+    pub fn fit_page_label(&self) -> SharedString {
+        if self.zh { "适应页面" } else { "Fit Page" }.into()
+    }
+
+    #[must_use]
+    pub fn fit_width_short(&self) -> SharedString {
+        if self.zh { "适宽" } else { "Width" }.into()
+    }
+
+    #[must_use]
+    pub fn fit_page_short(&self) -> SharedString {
+        if self.zh { "整页" } else { "Page" }.into()
+    }
+
+    #[must_use]
+    pub fn compiling_label(&self) -> SharedString {
+        if self.zh { "编译中…" } else { "Compiling…" }.into()
+    }
+
+    #[must_use]
+    pub fn compiled_label(&self) -> SharedString {
+        if self.zh { "已编译" } else { "Compiled" }.into()
+    }
+
+    #[must_use]
+    pub fn empty_preview_label(&self) -> SharedString {
+        if self.zh {
+            "开始输入 Typst 源码以实时预览"
+        } else {
+            "Start typing Typst source to preview"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn compile_error_empty_label(&self) -> SharedString {
+        if self.zh {
+            "存在编译错误，请查看下方诊断信息"
+        } else {
+            "Compilation failed — check diagnostics below"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn error_count_badge(&self, errors: usize, warnings: usize) -> SharedString {
+        if self.zh {
+            match (errors, warnings) {
+                (e, 0) => format!("{e} 个错误"),
+                (0, w) => format!("{w} 个警告"),
+                (e, w) => format!("{e} 错误 · {w} 警告"),
+            }
+        } else {
+            match (errors, warnings) {
+                (1, 0) => "1 error".to_owned(),
+                (e, 0) => format!("{e} errors"),
+                (0, 1) => "1 warning".to_owned(),
+                (0, w) => format!("{w} warnings"),
+                (e, w) => format!("{e} err · {w} warn"),
+            }
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn diagnostics_tooltip(&self) -> SharedString {
+        if self.zh {
+            "点击展开或收起 Typst 编译诊断"
+        } else {
+            "Click to expand or collapse Typst diagnostics"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn diagnostics_jump_tooltip(&self) -> SharedString {
+        if self.zh {
+            "点击跳转到对应源码位置"
+        } else {
+            "Click to jump to source location"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn switch_to_split_tooltip(&self) -> SharedString {
+        if self.zh {
+            "切换到分屏预览"
+        } else {
+            "Switch to Split Preview"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn menu_view_mode_section(&self) -> SharedString {
+        if self.zh { "视图模式" } else { "View Mode" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_export_pdf(&self) -> SharedString {
+        if self.zh { "导出为 PDF…" } else { "Export PDF…" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_export_png(&self) -> SharedString {
+        if self.zh { "导出为 PNG…" } else { "Export PNG…" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_export_svg(&self) -> SharedString {
+        if self.zh { "导出为 SVG…" } else { "Export SVG…" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_export_selection(&self) -> SharedString {
+        self.base.shell.menu_export_selection.clone().into()
+    }
+
+    #[must_use]
+    pub fn saved_as_notice(&self, path: &Path) -> SharedString {
+        if self.zh {
+            format!("已保存至 {}", path.display())
+        } else {
+            format!("Saved as {}", path.display())
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn save_failed_notice(&self, err: &str) -> SharedString {
+        if self.zh {
+            format!("保存失败：{err}")
+        } else {
+            format!("Save failed: {err}")
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn file_deleted_notice(&self, path: &Path) -> SharedString {
+        if self.zh {
+            format!("磁盘上的文件已被删除：{}", path.display())
+        } else {
+            format!("File was deleted from disk: {}", path.display())
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn info_pages_label(&self, count: usize) -> String {
+        if self.zh {
+            format!("页数: {count}")
+        } else {
+            format!("Pages: {count}")
+        }
+    }
+}

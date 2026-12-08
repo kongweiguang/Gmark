@@ -360,3 +360,18 @@ pub(super) fn build_svg_lease_acquire_hook(
         }
     })
 }
+
+/// 为 Typst 插件构造经由 `OpenRouter` 获取共享 `DocumentLease` 的回调。
+pub(super) fn build_typst_lease_acquire_hook(
+    open_router: Arc<OpenRouter>,
+) -> gmark_plugin_typst::TypstLeaseAcquireCallback {
+    Arc::new(move |path: &Path| {
+        let loading_policy = cached_live_loading_policy_or_default();
+        match open_router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy) {
+            OpenRouteOutcome::StructuredOrSource(route) => {
+                Some((route.open.lease, route.open.document_id))
+            }
+            _ => None,
+        }
+    })
+}

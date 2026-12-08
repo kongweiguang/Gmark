@@ -32,6 +32,7 @@ members = [
     "crates/gmark-plugin-settings",
     "crates/gmark-plugin-source",
     "crates/gmark-plugin-structured",
+    "crates/gmark-plugin-typst",
     "crates/gmark-recovery-codec",
     "crates/gmark-source-tools",
     "crates/gmark-typst",
@@ -242,6 +243,7 @@ gmark-plugin-pdf = { path = "crates/gmark-plugin-pdf" }
 gmark-plugin-settings = { path = "crates/gmark-plugin-settings" }
 gmark-plugin-source = { path = "crates/gmark-plugin-source", default-features = false }
 gmark-plugin-structured = { path = "crates/gmark-plugin-structured", default-features = false }
+gmark-plugin-typst = { path = "crates/gmark-plugin-typst" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
 gmark-ui = { path = "crates/gmark-ui", default-features = false }
 gmark-update-core = { path = "crates/gmark-update-core" }

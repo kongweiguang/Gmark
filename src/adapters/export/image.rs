@@ -2,8 +2,10 @@
 
 //! Theme-to-infrastructure adapter for Chromium PNG export.
 
+#[cfg(test)]
 use std::path::Path;
 
+#[cfg(test)]
 use crate::theme::{Theme, export_theme};
 
 #[cfg(test)]

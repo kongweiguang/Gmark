@@ -51,6 +51,7 @@ const FORBIDDEN_ROOT_PLUGIN_VIEW_DOWNCASTS: &[&str] = &[
     "SvgPreviewView",
     "ImagePreviewView",
     "PdfViewerView",
+    "TypstDocumentView",
     "OpenFailureView",
     "SettingsView",
 ];
@@ -178,10 +179,11 @@ fn check_layered_crate_dependencies(
                     ("gmark-plugin-markdown", "gmark-plugin-source")
                         | ("gmark-plugin-structured", "gmark-plugin-source")
                         | ("gmark-plugin-media", "gmark-plugin-source")
+                        | ("gmark-plugin-typst", "gmark-plugin-source")
                 )
             {
                 violations.push(format!(
-                    "{manifest}: plugin crate '{}' must not depend on sibling plugin '{dependency}' (only gmark-plugin-markdown / gmark-plugin-structured / gmark-plugin-media -> gmark-plugin-source are allowed)",
+                    "{manifest}: plugin crate '{}' must not depend on sibling plugin '{dependency}' (only gmark-plugin-markdown / gmark-plugin-structured / gmark-plugin-media / gmark-plugin-typst -> gmark-plugin-source are allowed)",
                     package.name
                 ));
             }

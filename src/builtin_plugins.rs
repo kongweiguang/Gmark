@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_application::{DocumentPluginRegistry, DocumentService};
+use gmark_document_core::LoadingPolicy;
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, MarkdownPluginFactory, WorkspaceMarkdownProvider,
 };
@@ -21,11 +21,10 @@ use gmark_plugin_pdf::{PdfHostHooks, PdfPluginFactory};
 use gmark_plugin_settings::SettingsPluginMetadata;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
 use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory};
+use gmark_plugin_typst::{TypstHostHooks, TypstPluginFactory};
 use gmark_workbench::{
-    AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemEventSink,
-    PluginFactoryRegistry, PluginFactoryRegistryError,
+    DocumentPluginFactory, PaneItemEventSink, PluginFactoryRegistry, PluginFactoryRegistryError,
 };
-use gpui::{App, Window};
 
 /// 内置六大文档插件的规范标识清单，与 `DocumentPluginRegistry::builtin_default()` 一一对应。
 #[cfg(test)]
@@ -38,50 +37,7 @@ pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 6] = [
     "gmark.pdf",
 ];
 
-/// Wave 1 过渡期的源码宿主 Typst 工厂：在 Wave 2 `gmark-plugin-typst` 落地前复用 `SourcePluginFactory`
-/// 承接 `FormatId::TYPST`，保证声明式目录校验严格不降级且 `.typ` 文件可正常以源码打开编辑。
-struct PendingTypstSourceFactory {
-    descriptor: DocumentPluginDescriptor,
-    format_ids: Vec<FormatId>,
-    delegate: SourcePluginFactory,
-}
-
-impl PendingTypstSourceFactory {
-    fn new(descriptors: &DocumentPluginRegistry, options: SourceOpenOptions) -> Option<Self> {
-        let descriptor = descriptors.get("gmark.typst")?.clone();
-        let format_ids = descriptor
-            .formats
-            .iter()
-            .map(|fmt| fmt.id.clone())
-            .collect();
-        Some(Self {
-            descriptor,
-            format_ids,
-            delegate: SourcePluginFactory::new(options),
-        })
-    }
-}
-
-impl DocumentPluginFactory for PendingTypstSourceFactory {
-    fn descriptor(&self) -> &DocumentPluginDescriptor {
-        &self.descriptor
-    }
-
-    fn format_ids(&self) -> &[FormatId] {
-        &self.format_ids
-    }
-
-    fn create_item(
-        &self,
-        open: DocumentOpenRequest,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Result<AnyPaneItem> {
-        Ok(self.delegate.create_source_handle(open, cx)?.into_any())
-    }
-}
-
-/// 装配四大内置文档插件工厂所需的共享运行时选项。
+/// 装配内置文档插件工厂所需的共享运行时选项。
 #[derive(Clone, Default)]
 pub(crate) struct BuiltinPluginOptions {
     pub(crate) service: Option<DocumentService>,
@@ -90,6 +46,7 @@ pub(crate) struct BuiltinPluginOptions {
     pub(crate) event_sink: Option<PaneItemEventSink>,
     pub(crate) workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
     pub(crate) media_hooks: MediaHostHooks,
+    pub(crate) typst_hooks: TypstHostHooks,
 }
 
 /// 返回包含 Markdown / Structured / Media / Source 四大内置插件族的声明式元数据注册表。
@@ -163,17 +120,28 @@ pub(crate) fn build_builtin_factory_registry(
         })
         .into_arc();
 
-    let source_options = SourceOpenOptions {
-        service: options.service.clone(),
-        loading_policy: options.loading_policy,
-        recovery_dir: options.recovery_dir.clone(),
-        event_sink: options.event_sink.clone(),
-    };
     let source_factory: Arc<dyn DocumentPluginFactory> =
-        SourcePluginFactory::new(source_options.clone()).into_arc();
-    let typst_factory: Option<Arc<dyn DocumentPluginFactory>> =
-        PendingTypstSourceFactory::new(descriptors, source_options)
-            .map(|factory| Arc::new(factory) as Arc<dyn DocumentPluginFactory>);
+        SourcePluginFactory::new(SourceOpenOptions {
+            service: options.service.clone(),
+            loading_policy: options.loading_policy,
+            recovery_dir: options.recovery_dir.clone(),
+            event_sink: options.event_sink.clone(),
+        })
+        .into_arc();
+
+    let mut typst_hooks = options.typst_hooks;
+    if typst_hooks.event_sink.is_none() {
+        typst_hooks.event_sink = options.event_sink.clone();
+    }
+    if typst_hooks.document_service.is_none() {
+        typst_hooks.document_service = options.service.clone();
+    }
+    if typst_hooks.recovery_dir.is_none() {
+        typst_hooks.recovery_dir = options.recovery_dir.clone();
+    }
+    typst_hooks.loading_policy = options.loading_policy;
+    let typst_factory: Arc<dyn DocumentPluginFactory> =
+        TypstPluginFactory::with_hooks(typst_hooks).into_arc();
 
     let structured_factory: Arc<dyn DocumentPluginFactory> =
         StructuredPluginFactory::new(StructuredOpenOptions {
@@ -208,14 +176,12 @@ pub(crate) fn build_builtin_factory_registry(
     let mut registry = PluginFactoryRegistry::new();
     for factory in [
         markdown_factory,
+        typst_factory,
         source_factory,
         structured_factory,
         media_factory,
         pdf_factory,
-    ]
-    .into_iter()
-    .chain(typst_factory)
-    {
+    ] {
         registry.register(factory)?;
     }
 
