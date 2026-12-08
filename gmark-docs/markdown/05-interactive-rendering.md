@@ -34,3 +34,10 @@ $$
 
 The source delimiters and surrounding whitespace are never rewritten by a
 render-only action.
+
+## Links, inline badges, and zoom gestures
+
+- Local relative links and heading anchors route directly inside GMark without leaving the app: [Code samples](./02-code.md#行内代码) and [Typst showcase](../typst/showcase.typ).
+- Bare URLs such as https://github.com/kongweiguang/gmark and http://localhost:8080/preview stay editable at their boundaries without absorbing adjacent punctuation.
+- Inline images ![GMark icon](../../assets/icon/gmark-icon-32.png) and linked badges [![GMark](../../assets/icon/gmark-icon.svg)](https://github.com/kongweiguang/gmark) align cleanly with surrounding text.
+- Trackpad pinch-to-zoom and `Ctrl`/`Cmd` + mouse wheel zoom work consistently across JSON Graph, image/SVG preview, PDF reader, Typst preview, and the Mermaid full-diagram overlay.

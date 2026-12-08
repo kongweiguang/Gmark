@@ -22,7 +22,7 @@ Gmark 支持从一级到六级标题，并保留原始 Markdown 源码。普通�
 这一段演示硬换行：行尾的反斜杠会让下一句从新行开始。\
 这是硬换行后的文本；单纯的换行则会按普通段落规则处理。
 
-转义字符不会被当成 Markdown 标记：\*字面星号\*、\_字面下划线\_、\`字面反引号\`。
+转义字符不会被当成 Markdown 标记：\*字面星号\*、\_字面下划线\_、\`字面反引号\`、\!\[字面图片](./not-an-image.svg)。
 
 ### 三级标题
 
@@ -52,7 +52,7 @@ Gmark 支持从一级到六级标题，并保留原始 Markdown 源码。普通�
 - 链接包图徽章 [![Gmark SVG 徽章](../data/svg/sample.svg)](https://github.com/kongweiguang/gmark) 保持行内高度并支持点击跳转。
 
 除了尖括号自动链接 <https://github.com/kongweiguang/gmark> 和 <mailto:hello@example.com>，也支持 GFM 裸 URL 自动链接：
-直接访问 https://github.com/kongweiguang/gmark。无协议短域名支持 www.example.com/gmark-demo，带成对括号的地址（例如 https://en.wikipedia.org/wiki/Rust_(programming_language)）也不会把末尾中文括号或句号并入链接。
+直接访问 https://github.com/kongweiguang/gmark 或本地调试地址 http://localhost:3000/docs。无协议短域名支持 www.example.com/gmark-demo，带成对括号的地址（例如 https://en.wikipedia.org/wiki/Rust_(programming_language) 与 https://example.com/api/{v1}/items）也不会把末尾中文括号或句号并入链接。
 
 跨文档相对链接可直接打开目标页面或定位中文标题锚点：[代码示例](./02-code.md)、[行内代码](./02-code.md#行内代码)、[链式法则推导](./03-math.md#链式法则推导) 和 [Mermaid 时序图](./04-mermaid.md#时序图)。
 
@@ -80,8 +80,8 @@ Gmark 支持从一级到六级标题，并保留原始 Markdown 源码。普通�
 
 - [x] 标题和段落
 - [x] 表格与任务列表
-- [ ] 深色主题下检查公式
-- [ ] 窄窗口下检查 Mermaid 与 SVG 图片
+- [ ] 深色主题下检查公式与 Mermaid 统一配色
+- [ ] 窄窗口下检查 Mermaid 大图缩放弹窗、SVG 图片与离线 Typst PDF 导出
 
 ## 4. 引用与 Callout
 

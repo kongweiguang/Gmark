@@ -154,7 +154,7 @@
     column-gutter: 14pt,
     text(size: 8.6pt, fill: muted)[*引擎：*内置纯 Rust Typst 0.15.1],
     text(size: 8.6pt, fill: muted)[*模式：*Source / Split / Preview],
-    text(size: 8.6pt, fill: muted)[*导出：*PDF · PNG · SVG],
+    text(size: 8.6pt, fill: muted)[*导出：*PDF · PNG · SVG · Markdown],
   )
 ]
 
@@ -235,8 +235,8 @@ $ bold(A) = mat(2, 0, 1; 0, 3, -1; 1, -1, 4), quad det(bold(A)) = 19, quad sum_(
     [PDF/PNG 默认使用内置 Typst 引擎，可按需切换浏览器后端],
     [Typst (`.typ`)],
     [Source / Split (默认) / Preview],
-    [PDF · PNG · SVG],
-    [多页 SVG 按 `<stem>-1.svg` 序列落盘；不支持 HTML 导出],
+    [PDF · PNG · SVG · Markdown (`.md`)],
+    [多页 SVG 按 `<stem>-1.svg` 序列落盘；支持 CST 无正则转回可编辑 GFM Markdown],
     [选区导出],
     [各文本/排版视图通用],
     [`.html` / `.md` / `.txt`],
@@ -273,14 +273,14 @@ pub fn build_pdf(source: &str) -> Result<Vec<u8>, String> {
 
 本样板刻意划分为两页，便于在同一份文档中验证以下桌面交互与导出链路：
 
-- *增量预览与错误容错*：在 `Split` 模式下修改任意段落，未变化页面可按内容哈希复用；故意输入未闭合括号或未知标识符时，右侧保留上一帧有效预览，并在诊断栏提供可点击的行列跳转。
-- *大纲与反向定位*：点击文档侧栏中的任意一级至三级标题可快速定位；在预览页面点击文字可触发反向跳转，将源码光标定位至对应行。
-- *多页导出验证*：导出 PDF 检查书签层级；导出 PNG 检查连续长图拼接与自动缩放保护；导出 SVG 检查多页文件序列输出（`showcase-1.svg`、`showcase-2.svg`）。
+- *增量预览与跨标签影子同步*：在 `Split` 模式下修改任意段落，未变化页面可按内容哈希复用；同工作区内修改被 `#include` / `#import` 引用的未保存子 `.typ` 标签页无需先落盘即可实时刷新预览与导出，并自动加载 `<workspace>/fonts` 项目本地字体；语法错误时右侧保留上一帧有效预览，状态栏与诊断抽屉支持点击直达错误行列。
+- *双向精准定位（源码 ↔ 预览）*：点击文档侧栏大纲或预览页面文字可反向跳回源码行列；执行「定位到预览位置」可从源码光标正向滚动到目标页并展示柔和强调高亮带，自动区分正文标题与前置 `#outline()` 目录副本。
+- *主题跟随护眼与多格式离线导出*：默认开启「跟随应用主题」预览外观，深色主题下自动切换护眼暗炭纸面且零重编译，也可在设置中固定为纯净白纸校对印刷色；导出的 PDF（含 `/Outlines` 书签）、PNG（连续长图 + OOM 自动降采样）、SVG（多页序列 `showcase-1.svg`、`showcase-2.svg`）与 Markdown（`.md`）始终忠实保留文档原始语义与配色。
 
 #callout(
   title: "提示 / Quick Verification Tip",
   accent-color: rgb("#15803d"),
   bg-color: rgb("#effaf3"),
 )[
-  若编辑区处于深色主题，Markdown 导出仍默认采用白底纸张浅色配色以保证打印可读性；原生 `.typ` 文档则完全遵循文档自身的 `#set page(fill: ...)` 与配色定义。
+  若编辑区处于深色主题，Markdown 导出仍默认采用白底纸张浅色配色以保证打印可读性（可在设置中开启跟随编辑器主题）；原生 `.typ` 文档的实时预览默认跟随深浅主题护眼显示，导出结果则始终忠实遵循文档自身的 `#set page(fill: ...)` 与配色定义。
 ]

@@ -3,8 +3,8 @@
 <div align="center">
   <img src="assets/icon/gmark-icon-256.png" width="80" alt="Gmark 图标" />
   <h1>Gmark</h1>
-  <p><strong>把 Markdown 写作、源码控制与结构化数据浏览放进同一个本地工作台。</strong></p>
-  <p>Live 负责直接编辑，Source 保留精确控制；JSON Graph、CSV/TSV 表格和 PDF 阅读覆盖常见本地文件。</p>
+  <p><strong>把 Markdown 写作、原生 Typst 排版、源码控制与结构化数据浏览放进同一个本地工作台。</strong></p>
+  <p>Live 负责直接编辑，Source 保留精确控制，Typst 提供离线增量预览与矢量导出；JSON Graph、CSV/TSV 表格和 PDF 阅读覆盖常见本地文件。</p>
   <p>
     <a href="README.md">English</a>
     ·
@@ -33,7 +33,7 @@
   </picture>
 </div>
 
-Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 转换成专有格式。以下介绍 **v0.2.16**；最新正式版和下载地址请查看 [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest)。
+Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：不需要账号，不会为了编辑而上传内容，也不会把 Markdown 或 Typst 转换成专有格式。最新正式版和下载地址请查看 [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest)。
 
 ## 一份 Markdown，四种视图
 
@@ -56,11 +56,21 @@ Gmark 使用 Rust 与 GPUI 构建。文档始终是磁盘上的普通文件：�
 
 Markdown 当前支持：
 
-- 标题、段落、粗体、斜体、删除线、下划线、上标、下标、行内代码、链接和图片。
-- 有序/无序/任务列表、引用、GFM Callout、脚注、定义列表、分隔线和注释。
-- 原生表格、代码块与语法高亮、行内/块数学公式、Mermaid、安全 HTML 子集和本地资源卡片。
-- 选区格式工具栏、块操作区、右键菜单、斜杠菜单、命令面板以及复制为 Markdown。
-- 查找替换、跳转到行、拼写检查、标记与括号自动配对、标题/Callout 折叠、专注和打字机模式。
+- 标题、段落、粗体、斜体、删除线、下划线、高亮（`==...==`）、上标、下标、行内代码、链接、GFM 裸 URL 自动链接（`https://`、`www.`、`localhost`）、行内图片与链接包图徽章。
+- 有序/无序/任务列表、引用、GFM Callout、脚注、定义列表、分隔线、YAML Frontmatter（导出自动剥离）和注释。
+- 原生表格、代码块与语法高亮、行内/块数学公式、深浅主题统一配色的 Mermaid 图表（含可缩放的大图检视弹窗）、安全 HTML 子集和本地资源卡片。
+- 应用内相对链接路由与跨文档标题锚点跳转（`./doc.md#章节`）、选区格式工具栏、块操作区、右键菜单、斜杠菜单、命令面板以及复制为 Markdown。
+- 查找替换、跳转到行、语法感知拼写检查、标记与括号自动配对、转义触发符无损往返、标题/Callout 折叠、专注和打字机模式。
+
+## 原生 Typst 排版与离线导出
+
+Gmark 内置纯 Rust **Typst 0.15.1** 排版引擎，无需安装外部 CLI 或拉取网络包即可在本地完成写作、实时预览与导出：
+
+- **三种视图（默认 `Split`、`Source`、`Preview`）**：左侧编辑 `.typ` 源码，右侧实时增量编译预览；输入中途出现语法错误时保留上一帧有效画面，绝不白屏闪烁。
+- **主题跟随护眼预览**：预览默认「跟随应用主题」，浅色显示纯净白纸、深色自动切换色相保持的暗炭护眼纸面且零重编译；也可在设置中固定为「始终保持白纸」校对印刷外观（导出的 PDF/PNG/SVG 始终忠实保留文档原始配色）。
+- **双向同步与跨标签实时影子编译**：点击预览页面或文档大纲可精准反向跳回源码行列；从源码光标执行「定位到预览位置」可正向滚动到目标页并展示柔和强调带（自动区分正文标题与 `#outline()` 目录副本）。在工作区沙箱下修改被 `#include` / `#import` 引用的未保存子 `.typ` 标签页无需先落盘即可实时生效，并自动加载 `<workspace>/fonts` 项目本地字体。
+- **专属顶栏菜单、诊断抽屉与双向格式转换**：顶栏 **Typst** 菜单内置 10 项常用语法片段插入与缩放/翻页工具，底部状态栏与可折叠诊断抽屉支持点击直达错误行列；支持离线导出带 `/Outlines` 书签的 **PDF**、自动降采样防 OOM 的连续长图 **PNG**、多页序列 **SVG**，以及基于语法树无正则转回可编辑 **Markdown（`.md`）**。
+- **Markdown 默认离线 Typst PDF 引擎**：Markdown 导出 PDF/PNG 默认直接使用内置 Typst 引擎（默认出版级白底纸张配色，可选跟随编辑器主题，并支持直接导出 `.typ` 源码），同时保留 Chromium / Edge 浏览器后端以兼容复杂原生 HTML 文档。
 
 ## 结构化数据，直接看清
 
@@ -104,13 +114,13 @@ PDF 以只读方式按页渲染，可缩放、适应宽度或页面、全文搜�
 
 ## 设置与默认打开方式
 
-设置页按三组列出九个分区，可在顶部搜索设置项。
+设置页按三组列出十个分区，可在顶部搜索设置项。
 
 - **基础与外观**　通用、外观与主题、工作区与状态栏
-- **文档与格式**　编辑器、文件与打开方式、Markdown
+- **文档与格式**　编辑器、文件与打开方式、Markdown、Typst
 - **系统与扩展**　快捷键、插件、关于与更新
 
-在「文件与打开方式」中，Markdown、JSON、JSONL 和 CSV / TSV 可分别选择 Live、Source、Split 或 Preview。SVG 默认预览，也可选源码或分屏。图片和 PDF 固定以只读预览打开，纯文本固定以源码打开。同页可调整大文件门槛，支持分页的文本超过门槛时优先以分页源码打开。
+在「文件与打开方式」中，Markdown、Typst（`Split` / `Source` / `Preview`）、JSON、JSONL 和 CSV / TSV 可分别选择默认打开视图。SVG 默认预览，也可选源码或分屏。图片和 PDF 固定以只读预览打开，纯文本固定以源码打开。在「Typst」分区中，可独立配置默认视图模式、纸张规格（`A4` / `Letter` / `A5`）、默认预览适配、预览纸面外观（跟随应用主题 / 始终保持白纸）、编译触发节奏（实时 / 均衡 / 保存时）与本地文件沙箱策略（工作区 / 仅当前文件）。同页可调整大文件门槛，支持分页的文本超过门槛时优先以分页源码打开。
 
 <p align="center">
   <img
@@ -124,24 +134,26 @@ PDF 以只读方式按页渲染，可缩放、适应宽度或页面、全文搜�
 
 | 领域 | 已实现能力 |
 | --- | --- |
-| **Markdown 编辑** | Live / Source / Split / Preview、扩展 Markdown、表格、Callout、任务、脚注、安全 HTML、资源卡片。 |
+| **Markdown 编辑** | Live / Source / Split / Preview、扩展 Markdown、GFM 裸 URL 自动链接、一等行内图片与链接包图徽章、相对链接与标题锚点导航、表格、Callout、任务、脚注、安全 HTML、资源卡片。 |
+| **Typst 排版** | 内置离线 Typst 0.15.1、Source / Split / Preview、主题跟随护眼预览、源码↔预览双向同步、跨标签 `#include` 影子同步、`<workspace>/fonts` 本地字体、诊断栏、片段插入与 `.typ` ↔ `.md` 互转。 |
 | **代码与源码** | 行号、语言感知高亮、结构折叠、查找替换、行尾切换；严格 JSON/JSONL 内置格式化。 |
-| **数学与图表** | LaTeX 源码输入、二维公式编辑、符号/结构面板；Mermaid Source / Preview / Split。 |
-| **结构化数据** | JSON Graph、JSON/JSONL 结构导航、CSV/TSV 虚拟化表格（列宽调整、首列冻结、连续横滚、筛选排序、原子增删行列与源码定位）。 |
+| **数学与图表** | LaTeX 源码输入、二维公式编辑、符号/结构面板；深浅主题统一配色的 Mermaid Source / Preview / Split 与可缩放检视大图弹窗（原子导出 SVG）。 |
+| **结构化数据** | JSON Graph（支持触摸板捏合缩放）、JSON/JSONL 结构导航、CSV/TSV 虚拟化表格（列宽调整、首列冻结、连续横滚、筛选排序、原子增删行列与源码定位）。 |
 | **工作区** | 文件树、大纲、跨文件正则搜索与替换（遵循 `.gitignore` 与路径过滤，逐文件原子写回）、快速打开、命令面板、多标签、多窗格、多窗口和会话恢复。 |
-| **大文件** | 支持分页的文本默认超过 16 MiB 时进入 Paged Source，按可见区域读取，支持搜索、编辑和保存。 |
-| **资源与预览** | 位图缩放、SVG 源码与预览、原生 PDF 阅读、拖放和资源插入。 |
-| **导出** | Markdown 导出完整 HTML、PNG 或 PDF，并处理数学、Mermaid 与可用的本地资源。 |
+| **大文件** | 支持分页的文本（含 Markdown 与 Typst）默认超过 16 MiB 时进入 Paged Source，按可见区域读取，支持搜索、编辑和保存。 |
+| **资源与预览** | 位图缩放、SVG 源码与预览、原生 PDF 阅读、跨视图触摸板双指捏合与 `Ctrl`/`Cmd`+滚轮缩放、拖放和资源插入。 |
+| **导出** | Markdown 支持导出 HTML、内置离线 Typst PDF/PNG（默认纸张浅色主题，可选跟随编辑器主题或切换浏览器后端）与 `.typ` 源码；Typst 支持离线导出 PDF、PNG、SVG 与 Markdown（`.md`）。 |
 | **保存与恢复** | 可选延时自动保存、外部修改检查、原子写回、异常退出恢复和冲突保护。 |
 | **个性化** | 内置 Gmark（默认）、Paper、Xcode、Fleet、Obsidian、Claude 六个主题家族，可选浅色、深色或跟随系统。可导入主题包、Markdown 样式包和语言包，也可调整视觉无障碍选项。 |
 
-PDF 和 PNG 导出需要本机安装 Chrome、Chromium 或 Edge；Windows 下首选浏览器启动失败时会自动尝试其他已安装的浏览器。
+PDF 和 PNG 导出默认通过内置 Typst 引擎完全离线完成，无需外部浏览器；在设置中为复杂原生 HTML 文档切换为浏览器后端时，将调用本机 Chrome、Chromium 或 Edge（Windows 下首选浏览器启动失败时会自动尝试其他已安装的 Chromium 系浏览器）。
 
 ## 支持的文件
 
 | 文件类型 | 可用视图与操作 |
 | --- | --- |
-| Markdown | Live / Source / Split / Preview，完整写作、渲染与导出 |
+| Markdown | Live / Source / Split / Preview，完整写作、渲染与导出（HTML / PDF / PNG / Typst） |
+| Typst (`.typ`) | Source / Split / Preview，离线增量预览、双向同步与导出（PDF / PNG / SVG / Markdown） |
 | JSON | 交互式 Graph、结构编辑、Source 与 Split |
 | JSONL / NDJSON | Source、逐条记录结构、搜索与导航 |
 | CSV / TSV / TAB | 可编辑表格、筛选、列导航、Source 与结构视图 |
@@ -151,7 +163,7 @@ PDF 和 PNG 导出需要本机安装 Chrome、Chromium 或 Edge；Windows 下首
 | 纯文本与代码 | Source、行号、语法高亮、折叠与查找替换 |
 | 超过 Resident 阈值的文本 | Paged Source，按可见区域读取 |
 
-Source 内置语言识别覆盖 Rust、JavaScript/TypeScript、JSON/JSONL、Markdown、Bash、C/C++、C#、CSS、Go、HTML、Java、PHP、Python、Ruby、YAML、TOML、SQL、Lua、Swift、PowerShell、Dockerfile/Containerfile、Mermaid 等常见文本格式。
+Source 内置语言识别覆盖 Rust、JavaScript/TypeScript、JSON/JSONL、Markdown、Typst、Bash、C/C++、C#、CSS、Go、HTML、Java、PHP、Python、Ruby、YAML、TOML、SQL、Lua、Swift、PowerShell、Dockerfile/Containerfile、Mermaid 等常见文本格式。
 
 ## 功能示例
 
@@ -165,6 +177,7 @@ Source 内置语言识别覆盖 Rust、JavaScript/TypeScript、JSON/JSONL、Mark
 - [交互渲染](gmark-docs/markdown/05-interactive-rendering.md)：搜索、折叠和宽表等操作。
 - [结构化数据](gmark-docs/data/README.md)：JSON、JSONL、CSV、TSV 与 SVG 样本。
 - [PDF 样本](gmark-docs/data/pdf/sample.pdf)：分页阅读、缩放与查找。
+- [Typst 离线排版样本](gmark-docs/typst/showcase.typ)：纯内置 Typst 0.15.1 双语多页排版、公式、表格、代码与 PDF/PNG/SVG/Markdown 导出。
 
 ## 快速开始
 

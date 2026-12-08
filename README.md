@@ -3,8 +3,8 @@
 <div align="center">
   <img src="assets/icon/gmark-icon-256.png" width="80" alt="Gmark icon" />
   <h1>Gmark</h1>
-  <p><strong>Markdown writing, raw source editing, and structured data viewing in one local-first desktop workbench.</strong></p>
-  <p>Edit directly in Live view, keep exact control in Source view, and inspect JSON Graph, CSV/TSV tables, and PDF documents locally.</p>
+  <p><strong>Markdown writing, native Typst typesetting, raw source editing, and structured data viewing in one local-first desktop workbench.</strong></p>
+  <p>Edit directly in Live view, keep exact control in Source view, typeset offline Typst documents with live preview, and inspect JSON Graph, CSV/TSV tables, and PDF documents locally.</p>
   <p>
     <strong>English</strong>
     ·
@@ -33,7 +33,7 @@
   </picture>
 </div>
 
-Gmark is built with Rust and GPUI. Documents remain plain files on disk: no account is required, nothing is uploaded for editing, and Markdown is never converted into a proprietary format. This document describes **v0.2.16**; see [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest) for the latest stable release and installers.
+Gmark is built with Rust and GPUI. Documents remain plain files on disk: no account is required, nothing is uploaded for editing, and Markdown or Typst files are never converted into a proprietary format. See [GitHub Releases](https://github.com/kongweiguang/gmark/releases/latest) for the latest stable release and installers.
 
 ## One Markdown File, Four Views
 
@@ -56,11 +56,21 @@ All four views share the same underlying Markdown file. Below is the Split view 
 
 Markdown currently supports:
 
-- Headings, paragraphs, bold, italic, strikethrough, underline, superscript, subscript, inline code, links, and images.
-- Ordered, unordered, and task lists, blockquotes, GFM callouts, footnotes, definition lists, horizontal rules, and comments.
-- Native tables, syntax-highlighted code blocks, inline and block math formulas, Mermaid diagrams, a safe HTML subset, and local asset cards.
-- Selection formatting toolbar, block actions gutter, context menu, slash menu, command palette, and copy as Markdown.
-- Find and replace, go to line, spell checking, marker and bracket auto-pairing, heading and callout folding, focus mode, and typewriter mode.
+- Headings, paragraphs, bold, italic, strikethrough, underline, highlight (`==...==`), superscript, subscript, inline code, links, GFM bare URL autolinks (`https://`, `www.`, `localhost`), inline images, and linked badges.
+- Ordered, unordered, and task lists, blockquotes, GFM callouts, footnotes, definition lists, horizontal rules, YAML frontmatter (automatically stripped on export), and comments.
+- Native tables, syntax-highlighted code blocks, inline and block math formulas, theme-unified Mermaid diagrams with a zoomable full-diagram overlay, a safe HTML subset, and local asset cards.
+- In-app local relative link routing and heading anchor navigation (`./doc.md#section`), selection formatting toolbar, block actions gutter, context menu, slash menu, command palette, and copy as Markdown.
+- Find and replace, go to line, syntax-aware spell checking, marker and bracket auto-pairing, lossless escaped inline trigger roundtrip, heading and callout folding, focus mode, and typewriter mode.
+
+## Native Typst Editing & Offline Export
+
+Gmark bundles pure-Rust **Typst 0.15.1** directly inside the desktop app with zero external CLI required:
+
+- **Three Views (`Split` default, `Source`, `Preview`)**: Edit `.typ` source alongside incremental vector preview while retaining the last valid frame on syntax errors.
+- **Theme-Following Eye-Care Preview**: Preview automatically adapts to dark themes (`Follow Theme`) with zero recompilation, or stays crisp white (`Always Paper`) for print proofing — exported PDF, PNG, and SVG always preserve the document's true colors.
+- **Bidirectional Sync & Live Multi-File Shadowing**: Click the preview or outline to jump to source; trigger **Jump to Typst Preview** from the editor cursor (accurately disambiguating body headings from `#outline()` entries). Unsaved sibling `.typ` tabs referenced via `#include` / `#import` update both live preview and exports immediately inside the workspace sandbox, with automatic `<workspace>/fonts` local font discovery.
+- **Dedicated Typst Menu, Diagnostics & Bidirectional Conversion**: Top-bar **Typst** menu with 10 insert snippets, collapsible diagnostics bar with clickable jump-to-error, and offline export to **PDF** (with `/Outlines` bookmarks), **PNG** (long-image stitching with automatic downsampling protection), **SVG** (multi-page sequence), and clean editable **Markdown (`.md`)**.
+- **Built-in Offline PDF Engine for Markdown**: Markdown export now uses the built-in Typst engine by default for fast offline PDF/PNG output (with Paper-Light default print styling and `.typ` source export), while keeping Chromium / Edge as an optional browser engine for complex raw HTML documents.
 
 ## Structured Data, Made Readable
 
@@ -104,13 +114,13 @@ PDF files render page by page in read-only mode with zoom, fit-to-width or fit-t
 
 ## Settings & Default Opening Modes
 
-Settings are organized into nine sections across three groups, with a search box at the top:
+Settings are organized into ten sections across three groups, with a search box at the top:
 
 - **Basics & Appearance**: General, Appearance & Themes, Workbench & Status Bar
-- **Documents & Formats**: Editor, Files & Opening Modes, Markdown
+- **Documents & Formats**: Editor, Files & Opening Modes, Markdown, Typst
 - **System & Extensions**: Shortcuts, Plugins, About & Updates
 
-In **Files & Opening Modes**, you can choose Live, Source, Split, or Preview independently for Markdown, JSON, JSONL, and CSV / TSV. SVG opens in Preview by default, with Source and Split also available. Images and PDFs always open in read-only Preview, and plain text always opens in Source. The same page lets you adjust the large-file threshold so pageable text files above the limit open in Paged Source automatically.
+In **Files & Opening Modes**, you can choose default views independently for Markdown, Typst (`Split` / `Source` / `Preview`), JSON, JSONL, and CSV / TSV. SVG opens in Preview by default, with Source and Split also available. Images and PDFs always open in read-only Preview, and plain text always opens in Source. In **Typst**, you can configure default opening mode, paper size (`A4` / `Letter` / `A5`), default preview fit, preview paper appearance (`Follow Theme` / `Always Paper`), compile cadence (`Realtime` / `Balanced` / `On Save`), and sandbox mode (`Workspace` / `Current File Only`). The **Files & Opening Modes** page also lets you adjust the large-file threshold so pageable text files above the limit open in Paged Source automatically.
 
 <p align="center">
   <img
@@ -124,24 +134,26 @@ In **Files & Opening Modes**, you can choose Live, Source, Split, or Preview ind
 
 | Area | Implemented Features |
 | --- | --- |
-| **Markdown Editing** | Live / Source / Split / Preview, extended Markdown, tables, callouts, tasks, footnotes, safe HTML, and local asset cards. |
+| **Markdown Editing** | Live / Source / Split / Preview, extended Markdown, bare URL autolinks, first-class inline images & linked badges, local link/anchor routing, tables, callouts, tasks, footnotes, safe HTML, and local asset cards. |
+| **Typst Typesetting** | Built-in offline Typst 0.15.1, Source / Split / Preview, dark-theme paper tone, bidirectional sync, cross-tab `#include` shadow preview, local `<workspace>/fonts`, diagnostics bar, insert snippets, and `.typ` ↔ `.md` conversion. |
 | **Code & Source** | Line numbers, language-aware syntax highlighting, structural folding, find and replace, line ending conversion, and built-in formatting for strict JSON / JSONL. |
-| **Math & Diagrams** | LaTeX source input, 2D formula editing, symbol and structure palette, and Mermaid Source / Preview / Split. |
-| **Structured Data** | JSON Graph, JSON/JSONL structure navigation, and virtualized CSV/TSV tables (column resizing, frozen first column, continuous horizontal scrolling, filtering, sorting, atomic row/column edits, and source jump). |
+| **Math & Diagrams** | LaTeX source input, 2D formula editing, symbol and structure palette, theme-unified Mermaid Source / Preview / Split, and zoomable full-diagram overlay with atomic SVG export. |
+| **Structured Data** | JSON Graph (with pinch-to-zoom), JSON/JSONL structure navigation, and virtualized CSV/TSV tables (column resizing, frozen first column, continuous horizontal scrolling, filtering, sorting, atomic row/column edits, and source jump). |
 | **Workspace** | File tree, document outline, cross-file regex search and replace (respecting `.gitignore` and path filters with per-file atomic writes), quick open, command palette, tabs, split panes, multiple windows, and session restore. |
-| **Large Files** | Pageable text files larger than 16 MiB (default threshold) open in Paged Source, reading only visible regions while supporting search, editing, and saving. |
-| **Media & Previews** | Bitmap zoom preview, SVG source and live preview, native PDF reading, drag-and-drop, and asset insertion. |
-| **Export** | Export Markdown to standalone HTML, PNG, or PDF with math, Mermaid diagrams, and available local assets. |
+| **Large Files** | Pageable text files (including Markdown and Typst) larger than 16 MiB (default threshold) open in Paged Source, reading only visible regions while supporting search, editing, and saving. |
+| **Media & Previews** | Bitmap zoom preview, SVG source and live preview, native PDF reading, trackpad pinch-to-zoom & `Ctrl`/`Cmd`+wheel zoom across views, drag-and-drop, and asset insertion. |
+| **Export** | Markdown exports to HTML, offline Typst PDF/PNG (default, Paper-Light theme with optional editor-theme follow and optional Chromium/Edge engine), or `.typ` source; Typst exports offline to PDF, PNG, SVG, or Markdown (`.md`). |
 | **Save & Recovery** | Optional delayed auto-save, external change detection, atomic writes, crash recovery, and conflict protection. |
 | **Customization** | Six built-in theme families — Gmark (default), Paper, Xcode, Fleet, Obsidian, and Claude — in Light, Dark, or System mode. Supports importing theme packs, Markdown style packs, and language packs, plus visual accessibility options. |
 
-PDF and PNG export require Chrome, Chromium, or Edge installed locally. On Windows, if the preferred browser fails to launch, Gmark automatically tries other installed Chromium-based browsers.
+PDF and PNG export work completely offline out of the box via the built-in Typst engine. When switching to the optional Browser engine in Settings for documents with complex raw HTML, Chrome, Chromium, or Edge is used locally (with automatic fallback across installed Chromium-based browsers on Windows).
 
 ## Supported Files
 
 | File Type | Available Views & Actions |
 | --- | --- |
-| Markdown | Live / Source / Split / Preview, full writing, rendering, and export |
+| Markdown | Live / Source / Split / Preview, full writing, rendering, and export (HTML / PDF / PNG / Typst) |
+| Typst (`.typ`) | Source / Split / Preview, offline incremental preview, bidirectional sync, and export (PDF / PNG / SVG / Markdown) |
 | JSON | Interactive Graph, structural editing, Source, and Split |
 | JSONL / NDJSON | Source, per-record structure, search, and navigation |
 | CSV / TSV / TAB | Editable table, filtering, column navigation, Source, and structure view |
@@ -151,7 +163,7 @@ PDF and PNG export require Chrome, Chromium, or Edge installed locally. On Windo
 | Plain Text & Code | Source, line numbers, syntax highlighting, folding, and find/replace |
 | Text Above Resident Threshold | Paged Source, reading only visible regions |
 
-Built-in Source language recognition covers Rust, JavaScript/TypeScript, JSON/JSONL, Markdown, Bash, C/C++, C#, CSS, Go, HTML, Java, PHP, Python, Ruby, YAML, TOML, SQL, Lua, Swift, PowerShell, Dockerfile/Containerfile, Mermaid, and other common text formats.
+Built-in Source language recognition covers Rust, JavaScript/TypeScript, JSON/JSONL, Markdown, Typst, Bash, C/C++, C#, CSS, Go, HTML, Java, PHP, Python, Ruby, YAML, TOML, SQL, Lua, Swift, PowerShell, Dockerfile/Containerfile, Mermaid, and other common text formats.
 
 ## Examples
 
@@ -165,6 +177,7 @@ Screenshots in this README use the sample documents in [`gmark-docs/`](gmark-doc
 - [Interactive Rendering](gmark-docs/markdown/05-interactive-rendering.md): search, folding, and wide tables.
 - [Structured Data](gmark-docs/data/README.md): JSON, JSONL, CSV, TSV, and SVG samples.
 - [PDF Sample](gmark-docs/data/pdf/sample.pdf): paginated reading, zoom, and search.
+- [Typst Showcase](gmark-docs/typst/showcase.typ): offline bilingual Typst 0.15.1 multi-page layout, math, tables, code, and PDF/PNG/SVG/Markdown export.
 
 ## Quick Start
 
