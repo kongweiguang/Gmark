@@ -13,6 +13,7 @@ mod chromium;
 mod clipboard;
 mod html;
 mod images;
+mod inline_events;
 mod markup;
 mod math;
 pub mod mermaid;

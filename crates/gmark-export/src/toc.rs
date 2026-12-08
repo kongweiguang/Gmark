@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
-use gmark_markdown::escape_html;
-use pulldown_cmark::{Event, Options, Parser};
+use gmark_markdown::{escape_html, slugify};
+use pulldown_cmark::Options;
 
+use crate::inline_events::extract_plain_inline_text;
 use crate::markup::{is_closing_fence, opening_fence};
 
 #[derive(Clone, Debug)]
@@ -139,7 +140,7 @@ fn push_toc_entry(
     if title.is_empty() {
         return;
     }
-    let base = heading_slug(&title);
+    let base = slugify(&title);
     let count = slugs.entry(base.clone()).or_insert(0);
     *count += 1;
     let slug = if *count == 1 {
@@ -180,18 +181,14 @@ fn setext_level(line: &str) -> Option<u8> {
         })
 }
 
+/// 解析单行标题的可见纯文本，前缀 `# ` 防止 `1. 标题` 或 `- 标题` 被误判为列表项而丢失编号。
 fn plain_heading_text(raw: &str, options: Options) -> String {
-    let mut visible = String::new();
-    for event in Parser::new_ext(raw, options) {
-        match event {
-            Event::Text(text) | Event::Code(text) => visible.push_str(&text),
-            Event::SoftBreak | Event::HardBreak => visible.push(' '),
-            _ => {}
-        }
-    }
+    let heading_markdown = format!("# {raw}");
+    let visible = extract_plain_inline_text(&heading_markdown, options);
     if visible.trim().is_empty() {
         raw.replace("**", "")
             .replace("__", "")
+            .replace("==", "")
             .replace(['*', '_', '`'], "")
             .trim()
             .to_owned()
@@ -200,36 +197,35 @@ fn plain_heading_text(raw: &str, options: Options) -> String {
     }
 }
 
-fn heading_slug(title: &str) -> String {
-    let mut slug = String::new();
-    let mut previous_separator = false;
-    for character in title.trim().chars() {
-        if character.is_alphanumeric()
-            || character == '_'
-            || character == '-'
-            || !character.is_ascii()
-        {
-            slug.extend(character.to_lowercase());
-            previous_separator = false;
-        } else if !previous_separator && !slug.is_empty() {
-            slug.push('-');
-            previous_separator = true;
-        }
+/// 判定文档首部是否包含合法的 YAML Frontmatter，若存在则返回闭合围栏之后的行索引。
+///
+/// 与编辑器投影扫描器保持一致：要求首行（允许前置 UTF-8 BOM）顶格为 `---`，
+/// 且闭合标记必须顶格为 `---` 或 `...`，避免缩进多行标量内的 `---` 提前闭合。
+pub(crate) fn frontmatter_end(lines: &[&str]) -> Option<usize> {
+    let opening = lines.first()?.strip_prefix('\u{feff}').unwrap_or(lines[0]);
+    if opening.trim_end() != "---" {
+        return None;
     }
-    let slug = slug.trim_matches('-');
-    if slug.is_empty() {
-        "section".to_owned()
-    } else {
-        slug.to_owned()
-    }
+    lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, line)| matches!(line.trim_end(), "---" | "...").then_some(index + 1))
 }
 
-fn frontmatter_end(lines: &[&str]) -> Option<usize> {
-    (lines.first()?.trim_start_matches('\u{feff}').trim() == "---").then(|| {
-        lines
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find_map(|(index, line)| matches!(line.trim(), "---" | "...").then_some(index + 1))
-    })?
+/// 在导出管线最前端统一剥离文档首部合法的 YAML Frontmatter，返回剩余正文切片。
+///
+/// 复用 [`frontmatter_end`] 判定，避免 HTML/PDF/PNG 导出与 TOC 提取对 Frontmatter 边界产生分歧，
+/// 并阻止后续按行执行的 HTML 清洗、公式与资源改写误伤元数据块。
+pub(crate) fn strip_yaml_frontmatter(markdown: &str) -> &str {
+    let raw_lines: Vec<&str> = markdown.split_inclusive('\n').collect();
+    let normalized: Vec<&str> = raw_lines
+        .iter()
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+        .collect();
+    let Some(end_line) = frontmatter_end(&normalized) else {
+        return markdown;
+    };
+    let byte_offset: usize = raw_lines[..end_line].iter().map(|line| line.len()).sum();
+    &markdown[byte_offset..]
 }

@@ -35,6 +35,7 @@ pub fn export_theme_with_font_family(
             code_background: color(colors.code_bg),
             code_text: color(colors.code_text),
             comment_background: color(colors.comment_bg),
+            highlight_background: color(colors.highlight_bg),
             table_header_background: color(colors.table_header_bg),
             table_cell_background: color(colors.table_cell_bg),
             quote_border: color(colors.border_quote),
@@ -95,6 +96,9 @@ pub fn paper_light_export_theme(
                 blue: 0x8B,
                 alpha: 0.12,
             },
+            highlight_background: gmark_export::ExportThemeColors::default_highlight_background(
+                gmark_export::ExportColorScheme::Light,
+            ),
             table_header_background: ExportColor::opaque(0xF3, 0xF5, 0xF8),
             table_cell_background: white,
             quote_border: ExportColor::opaque(0xB8, 0xC2, 0xCF),
@@ -196,5 +200,35 @@ fn font_weight(weight: &FontWeightDef) -> gmark_export::ExportFontWeight {
         FontWeightDef::Bold => gmark_export::ExportFontWeight::Bold,
         FontWeightDef::Extrabold => gmark_export::ExportFontWeight::Extrabold,
         FontWeightDef::Black => gmark_export::ExportFontWeight::Black,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_theme_maps_highlight_background_for_editor_and_paper_light_palettes() {
+        let dark = Theme::gmark_dark();
+        let exported_dark = export_theme(&dark);
+        assert_eq!(
+            exported_dark.colors.highlight_background,
+            color(dark.colors.highlight_bg)
+        );
+
+        let light = Theme::gmark_light();
+        let exported_light = export_theme(&light);
+        assert_eq!(
+            exported_light.colors.highlight_background,
+            color(light.colors.highlight_bg)
+        );
+
+        let paper = paper_light_export_theme(&dark, None);
+        assert_eq!(
+            paper.colors.highlight_background,
+            gmark_export::ExportThemeColors::default_highlight_background(
+                gmark_export::ExportColorScheme::Light,
+            )
+        );
     }
 }

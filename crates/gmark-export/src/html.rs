@@ -7,16 +7,20 @@ use std::path::Path;
 use anyhow::anyhow;
 use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
-use pulldown_cmark::{Options, Parser, html};
+use pulldown_cmark::{Options, html};
 
+use crate::inline_events::build_export_events;
 use crate::markup::{
-    CodeFenceState, is_root_comment_start, rewrite_local_image_event,
-    rewrite_scaled_standalone_images, rewrite_unsafe_html_blocks,
+    CodeFenceState, is_root_comment_start, rewrite_scaled_standalone_images,
+    rewrite_unsafe_html_blocks,
 };
 use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_mermaid_blocks};
 use crate::resources::rewrite_standalone_media_blocks;
 use crate::theme::{chromium_pdf_theme_css, theme_css};
-use crate::toc::{collect_toc_entries, inject_heading_ids, rewrite_table_of_contents_markers};
+use crate::toc::{
+    collect_toc_entries, inject_heading_ids, rewrite_table_of_contents_markers,
+    strip_yaml_frontmatter,
+};
 use crate::{
     ExportCancellation, ExportLocale, ExportMediaMode, ExportOptions, ExportRequest, ExportTheme,
 };
@@ -196,22 +200,23 @@ fn render_html_document_cancellable(
         return Err(anyhow!("export cancelled"));
     }
     let markdown = request.markdown;
+    let body_markdown = strip_yaml_frontmatter(markdown);
     let title = request.title;
-    let language = if contains_tibetan_text(markdown) || contains_tibetan_text(title) {
+    let language = if contains_tibetan_text(body_markdown) || contains_tibetan_text(title) {
         "bo"
-    } else if markdown
+    } else if body_markdown
         .chars()
         .chain(title.chars())
         .any(|character| ('\u{3040}'..='\u{30ff}').contains(&character))
     {
         "ja"
-    } else if markdown
+    } else if body_markdown
         .chars()
         .chain(title.chars())
         .any(|character| ('\u{ac00}'..='\u{d7af}').contains(&character))
     {
         "ko"
-    } else if markdown
+    } else if body_markdown
         .chars()
         .chain(title.chars())
         .any(|character| ('\u{4e00}'..='\u{9fff}').contains(&character))
@@ -234,6 +239,11 @@ fn render_html_document_cancellable(
     ))
 }
 
+/// 将 Markdown 源码渲染为浏览器导出正文 HTML 片段。
+///
+/// 管线约束：最前端统一剥离合法 YAML Frontmatter；随后仅执行一次用户原始 HTML 安全清洗，
+/// 再依次注入 GMark 自有受控 HTML（缩放图片、注释、媒体卡片、数学、Mermaid、目录、高亮与裸链），
+/// 既不重复清洗也不降低任何安全边界。
 fn render_browser_html_body_cancellable(
     markdown: &str,
     theme: &ExportTheme,
@@ -245,6 +255,7 @@ fn render_browser_html_body_cancellable(
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
+    let markdown = strip_yaml_frontmatter(markdown);
     let rewritten = rewrite_unsafe_html_blocks(
         markdown,
         base_dir,
@@ -282,13 +293,13 @@ fn render_browser_html_body_cancellable(
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
-    let mut events = Vec::new();
-    for event in Parser::new_ext(&rewritten, markdown_options()) {
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        events.push(rewrite_local_image_event(event, base_dir, allowed_root));
-    }
+    let events = build_export_events(
+        &rewritten,
+        markdown_options(),
+        base_dir,
+        allowed_root,
+        cancelled,
+    )?;
     let mut body = String::new();
     html::push_html(&mut body, events.into_iter());
     let body = restore_visible_comment_payloads(&body);
@@ -301,6 +312,7 @@ fn render_browser_html_body_cancellable(
     ))
 }
 
+/// 导出解析器启用的 Markdown 扩展集，与 Live 编辑器上下标、删除线、表格、脚注及 YAML 元数据块对齐。
 fn markdown_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -308,6 +320,9 @@ fn markdown_options() -> Options {
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_GFM);
+    options.insert(Options::ENABLE_SUPERSCRIPT);
+    options.insert(Options::ENABLE_SUBSCRIPT);
+    options.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     options
 }
 

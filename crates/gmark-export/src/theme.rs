@@ -103,6 +103,7 @@ pub struct ExportThemeColors {
     pub code_background: ExportColor,
     pub code_text: ExportColor,
     pub comment_background: ExportColor,
+    pub highlight_background: ExportColor,
     pub table_header_background: ExportColor,
     pub table_cell_background: ExportColor,
     pub quote_border: ExportColor,
@@ -118,6 +119,29 @@ pub struct ExportThemeColors {
     pub callout_caution_background: ExportColor,
     pub callout_caution_border: ExportColor,
     pub heading: [ExportColor; 6],
+}
+
+impl ExportThemeColors {
+    /// 返回与 Live 编辑器浅/深色主题语义对齐的默认高亮胶囊背景色。
+    ///
+    /// 浅色主题使用柔和暖黄半透明胶囊以保持深色正文高对比度；深色主题降低不透明度防止刺眼。
+    #[must_use]
+    pub const fn default_highlight_background(scheme: ExportColorScheme) -> ExportColor {
+        match scheme {
+            ExportColorScheme::Light => ExportColor {
+                red: 253,
+                green: 230,
+                blue: 138,
+                alpha: 0.6,
+            },
+            ExportColorScheme::Dark => ExportColor {
+                red: 234,
+                green: 179,
+                blue: 8,
+                alpha: 0.2,
+            },
+        }
+    }
 }
 
 impl Default for ExportThemeColors {
@@ -143,6 +167,7 @@ impl Default for ExportThemeColors {
                 blue: 152,
                 alpha: 0.19,
             },
+            highlight_background: Self::default_highlight_background(ExportColorScheme::Dark),
             table_header_background: ExportColor::opaque(33, 34, 46),
             table_cell_background: background,
             quote_border: ExportColor::opaque(125, 126, 135),
@@ -265,6 +290,7 @@ pub(crate) fn theme_css(theme: &ExportTheme) -> String {
   --vlt-code-bg: {};
   --vlt-code-text: {};
   --vlt-comment-bg: {};
+  --vlt-highlight-bg: {};
   --vlt-table-head-bg: {};
   --vlt-table-cell-bg: {};
   --vlt-quote-border: {};
@@ -309,6 +335,10 @@ blockquote.markdown-alert-important {{ background-color: var(--vlt-callout-impor
 blockquote.markdown-alert-warning {{ background-color: var(--vlt-callout-warning-bg); border-color: var(--vlt-callout-warning-border); }}
 blockquote.markdown-alert-caution {{ background-color: var(--vlt-callout-caution-bg); border-color: var(--vlt-callout-caution-border); }}
 code {{ background-color: var(--vlt-code-bg); color: var(--vlt-code-text); border-radius: 4px; padding: 0.12em 0.32em; font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: {}px; }}
+mark {{ background-color: var(--vlt-highlight-bg); color: inherit; border-radius: 3px; padding: 0.06em 0.22em; }}
+sup, sub {{ font-size: 0.75em; line-height: 0; position: relative; vertical-align: baseline; }}
+sup {{ top: -0.45em; }}
+sub {{ bottom: -0.25em; }}
 pre {{ overflow: auto; background-color: var(--vlt-code-bg); color: var(--vlt-code-text); border-radius: {}px; padding: 1rem; }}
 pre code {{ padding: 0; background-color: transparent; }}
 .vlt-comment {{ white-space: pre-wrap; padding: 0; border: 0; background-color: var(--vlt-comment-bg); color: var(--vlt-link); }}
@@ -328,7 +358,8 @@ th, td {{
 }}
 th {{ background-color: var(--vlt-table-head-bg); font-weight: 600; }}
 td {{ background-color: var(--vlt-table-cell-bg); }}
-img {{ max-width: 100%; height: auto; display: block; margin: 1rem auto; }}
+img {{ max-width: 100%; height: auto; vertical-align: middle; }}
+.gmark-image-block > img, .gmark-image-block > a > img, .gmark-scaled-image > img, .vlt-document > img {{ display: block; margin: 1rem auto; }}
 hr {{ border: 0; border-top: 1px solid var(--vlt-border); }}
 .gmark-toc {{ margin: 1rem 0 1.5rem; padding: 0.85rem 1rem; border-left: 2px solid var(--vlt-link); background-color: var(--vlt-code-bg); }}
 .gmark-toc ol {{ margin: 0; padding-left: 1.2rem; }}
@@ -349,6 +380,7 @@ hr {{ border: 0; border-top: 1px solid var(--vlt-border); }}
         colors.code_background.css(),
         colors.code_text.css(),
         colors.comment_background.css(),
+        colors.highlight_background.css(),
         colors.table_header_background.css(),
         colors.table_cell_background.css(),
         colors.quote_border.css(),

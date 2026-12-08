@@ -405,7 +405,7 @@ pub(crate) fn rewrite_scaled_standalone_images(
         } else {
             render_inert_image_html(&image.alt, title.as_deref(), 1.0, Some(image.width))
         };
-        rewritten.push(format!("{indent}{rendered}"));
+        rewritten.push(format!("{indent}<div class=\"gmark-scaled-image\">{rendered}</div>"));
     }
     Ok(rewritten.join("\n"))
 }
