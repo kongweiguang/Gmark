@@ -6,7 +6,7 @@
 
 - Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui> (recorded in `vendor/gpui-pre/Cargo.toml` `[package.metadata.gpui-pre]`).
 - Crate: `gpui-pre` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre/`.
-- Local changes are strictly limited to three GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
+- Local changes are strictly limited to four GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
   1. **Windows IME composition terminal protocol** (`src/input.rs`, `src/platform.rs`, `src/window.rs`):
      - Adds `CompositionEnd::{Committed, Cancelled}` and default lifecycle hooks `composition_started`, `composition_ended`, and `composition_finish_failed` on `EntityInputHandler`, `ElementInputHandler`, `InputHandler`, and `PlatformInputHandler`.
      - Adds `PlatformInputHandler::replace_text_in_range_delivered` (returning whether the target window was still alive) while leaving `replace_text_in_range` unchanged for non-Windows platform crates.
@@ -16,6 +16,8 @@
      - Projects glyph and background x-coordinates directly from each visual line origin (`visual_line_origin_x + (glyph.position.x - visual_line_start_x)`) so horizontally scrolled long lines do not drift from shaped caret positions.
   3. **Minimal Linux font environment fallback** (`src/text_system.rs`):
      - Adds `Liberation Sans` to `TextSystem::fallback_font_stack` and falls back to scanning `platform_text_system.all_font_names()` in `resolve_font_uncached` before panicking on minimal Linux desktops. Both paths retain the requested weight, style, features and user fallback list when changing family.
+  4. **Trackpad pinch hit-testing after keyboard modality** (`src/elements/div.rs`):
+     - Uses `hitbox.should_handle_scroll(window)` in `Interactivity::on_pinch` (matching `on_scroll`) so trackpad pinch gestures are not silently dropped while `last_input_modality == InputModality::Keyboard` (e.g. pinching immediately after opening/navigating with shortcuts without moving the cursor), while still respecting `HitboxBehavior::BlockMouse` (`.occlude()`).
 - Regression command: `cargo test --locked -p gpui-pre --test line_precision`.
 - Font fallback regression: `cargo test --locked -p gpui-pre --test font_fallback`.
 
@@ -35,4 +37,6 @@
   - Pins the `PlatformInputHandler` captured at `WM_IME_STARTCOMPOSITION` inside `WindowsImeComposition`, routing composition updates, caret queries, and terminal `CompositionEnd::{Committed, Cancelled}` notifications exclusively to the pinned owner.
   - Handles `WM_GPUI_FINISH_IME_COMPOSITION` asynchronously via `PostMessageW` + `ImmNotifyIME(..., CPS_COMPLETE, 0)` so shortcut-triggered completion never re-enters an active GPUI update, reporting IMM rejection through `composition_finish_failed`.
   - Tracks provisional `CS_INSERTCHAR` preedit with UTF-16 surrogate buffering, suppresses duplicate trailing `WM_CHAR`/`WM_IME_CHAR` units emitted after `GCS_RESULTSTR`, and keeps unmodified keydowns routed to the native IME while letting modifier shortcuts pass through.
-- Regression command: `cargo test --locked -p gpui-pre-windows --lib ime_`.
+- Local wheel modifier patch (`src/events.rs`):
+  - Merges `MK_CONTROL` and `MK_SHIFT` from `LOWORD(wParam)` in `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` into `Modifiers` so non-Precision touchpad drivers and remote desktop sessions synthesizing `Ctrl+wheel` pinch zoom without updating `GetKeyState(VK_CONTROL)` are recognized accurately.
+- Regression command: `cargo test --locked -p gpui-pre-windows --lib ime_` and `cargo test --locked -p gpui-pre-windows --lib wheel_modifier_tests`.

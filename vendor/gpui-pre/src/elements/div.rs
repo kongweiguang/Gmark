@@ -407,11 +407,15 @@ impl Interactivity {
 
     /// Bind the given callback to pinch gesture events during the bubble phase.
     ///
+    /// Uses `should_handle_scroll` (matching `on_scroll`) so trackpad pinch gestures still fire
+    /// immediately after keyboard input without requiring a cursor move, while still respecting
+    /// `HitboxBehavior::BlockMouse` (`.occlude()`).
+    ///
     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
     pub fn on_pinch(&mut self, listener: impl Fn(&PinchEvent, &mut Window, &mut App) + 'static) {
         self.pinch_listeners
             .push(Box::new(move |event, phase, hitbox, window, cx| {
-                if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     (listener)(event, window, cx);
                 }
             }));

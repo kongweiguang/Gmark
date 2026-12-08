@@ -199,13 +199,15 @@ impl Render for ImagePreviewView {
                                     }
                                 }),
                             )
-                            .on_scroll(cx.listener(Self::on_scroll_wheel))
                             .on_pinch(cx.listener(Self::on_pinch))
                             .child(
+                                // `on_scroll` 必须挂在内部视口子节点上：GPUI 冒泡阶段反向遍历监听器，
+                                // 挂在内层才能早于外层 `overflow_scroll` 拦截 `Ctrl/Cmd`+滚轮并阻止误滚动。
                                 div()
                                     .id("image-preview-viewport")
                                     .debug_selector(|| "image-preview-viewport".to_owned())
-                                    .w_full()
+                                    .min_w_full()
+                                    .w(px(layout.canvas_width + MEDIA_PREVIEW_PADDING * 2.0))
                                     .min_h(px(viewport_height.max(1.0)))
                                     .p(px(MEDIA_PREVIEW_PADDING))
                                     .flex()
@@ -216,6 +218,7 @@ impl Render for ImagePreviewView {
                                         this.items_start()
                                     })
                                     .when(layout.center_canvas, |this| this.justify_center())
+                                    .on_scroll(cx.listener(Self::on_scroll_wheel))
                                     .child(canvas),
                             ),
                     ),

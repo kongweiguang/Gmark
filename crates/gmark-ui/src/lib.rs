@@ -13,6 +13,7 @@ pub mod text_editing;
 pub mod theme;
 pub mod transparency_backdrop;
 pub mod visual_preferences;
+pub mod zoom_gesture;
 
 pub use controls::{centered_column_ratio, centered_column_width, ui_tooltip};
 pub use text::{

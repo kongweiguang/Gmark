@@ -5,6 +5,7 @@
 //! Zoom is expressed relative to "fit available width" (`1.0 == fit width`) so resizing a
 //! pane keeps images naturally legible while preserving independent per-view zoom state.
 
+use gmark_ui::zoom_gesture::{pinch_zoom_factor_from_delta, wheel_zoom_factor_from_pixels};
 use gpui::{Bounds, Pixels, Point, Size, point, px};
 
 /// Minimum zoom multiplier relative to fit-width.
@@ -48,12 +49,17 @@ pub fn media_zoom_after_wheel(current: f32, delta_y: Pixels) -> f32 {
     media_zoom_after_wheel_with_fit(current, delta_y, 1.0)
 }
 
-/// Computes the next zoom factor after a Ctrl/Cmd + wheel gesture respecting `fit_scale`'s upper bound.
+/// 计算 `Ctrl`/`Cmd` + 滚轮缩放后的倍率，并受 `fit_scale` 对应上限约束。
+///
+/// GPUI 在 Windows 与 macOS 上向上滚动滚轮产生正 `delta_y`（`> 0` 放大、`< 0` 缩小）；
+/// 采用对称指数倍率缩放以与 JSON Graph、PDF 及大图弹窗保持完全一致的方向与步幅。
 #[must_use]
 pub fn media_zoom_after_wheel_with_fit(current: f32, delta_y: Pixels, fit_scale: f32) -> f32 {
+    let Some(factor) = wheel_zoom_factor_from_pixels(delta_y) else {
+        return current;
+    };
     let max_zoom = media_max_zoom_for_fit_scale(fit_scale);
-    let step = (current * 0.12).max(1.0);
-    (current - f32::from(delta_y) / 700.0 * step).clamp(MEDIA_MIN_ZOOM, max_zoom)
+    (current * factor).clamp(MEDIA_MIN_ZOOM, max_zoom)
 }
 
 /// 计算触摸板双指捏合手势后的缩放倍率（按基准 `fit_scale == 1.0` 限制上限）。
@@ -68,11 +74,10 @@ pub fn media_zoom_after_pinch(current: f32, pinch_delta: f32) -> f32 {
 /// 连续缩放可 1:1 跟随精确触摸板与触控板手势比例，同时对单帧倍率做保护性夹紧。
 #[must_use]
 pub fn media_zoom_after_pinch_with_fit(current: f32, pinch_delta: f32, fit_scale: f32) -> f32 {
-    if !pinch_delta.is_finite() {
+    let Some(factor) = pinch_zoom_factor_from_delta(pinch_delta) else {
         return current;
-    }
+    };
     let max_zoom = media_max_zoom_for_fit_scale(fit_scale);
-    let factor = (1.0 + pinch_delta).clamp(0.25, 4.0);
     (current * factor).clamp(MEDIA_MIN_ZOOM, max_zoom)
 }
 

@@ -703,7 +703,7 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
-        let modifiers = current_modifiers();
+        let modifiers = wheel_modifiers(current_modifiers(), wparam);
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -780,7 +780,7 @@ impl WindowsWindowInner {
                 x: wheel_distance,
                 y: 0.0,
             }),
-            modifiers: current_modifiers(),
+            modifiers: wheel_modifiers(current_modifiers(), wparam),
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
         });
@@ -2189,6 +2189,21 @@ pub(crate) fn current_modifiers() -> Modifiers {
     }
 }
 
+/// 将 `WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL` 的 `wParam` 键态标志（`MK_CONTROL` / `MK_SHIFT`）合并到修饰键。
+///
+/// 非 Precision 触摸板驱动（如部分 Synaptics/ELAN 驱动）和远程桌面会把双指捏合缩放合成为带
+/// `MK_CONTROL` 标志的 `WM_MOUSEWHEEL`，但不会同步改变线程 `GetKeyState(VK_CONTROL)`；
+/// 合并 `wParam` 标志可避免缩放手势被误判为普通滚轮滚动。
+#[inline]
+fn wheel_modifiers(base: Modifiers, wparam: WPARAM) -> Modifiers {
+    let key_state = MODIFIERKEYS_FLAGS(u32::from(wparam.loword()));
+    Modifiers {
+        control: base.control || key_state.contains(MK_CONTROL),
+        shift: base.shift || key_state.contains(MK_SHIFT),
+        ..base
+    }
+}
+
 #[inline]
 pub(crate) fn current_capslock() -> Capslock {
     let on = unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 } > 0;
@@ -2332,5 +2347,35 @@ mod ime_keydown_routing_tests {
         ] {
             assert!(!ime_should_translate_keydown_to_ime(true, modifiers));
         }
+    }
+}
+
+#[cfg(test)]
+mod wheel_modifier_tests {
+    use super::{MK_CONTROL, MK_SHIFT, Modifiers, WPARAM, wheel_modifiers};
+
+    #[test]
+    fn merges_synthetic_mk_control_and_mk_shift_from_wheel_wparam() {
+        let ctrl_wheel = WPARAM((120_i16 as u16 as usize) << 16 | MK_CONTROL.0 as usize);
+        let merged = wheel_modifiers(Modifiers::default(), ctrl_wheel);
+        assert!(merged.control);
+        assert!(!merged.shift);
+
+        let shift_wheel = WPARAM((120_i16 as u16 as usize) << 16 | MK_SHIFT.0 as usize);
+        let merged_shift = wheel_modifiers(Modifiers::default(), shift_wheel);
+        assert!(!merged_shift.control);
+        assert!(merged_shift.shift);
+
+        let plain_wheel = WPARAM((120_i16 as u16 as usize) << 16);
+        let unchanged = wheel_modifiers(
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+            plain_wheel,
+        );
+        assert!(!unchanged.control);
+        assert!(!unchanged.shift);
+        assert!(unchanged.alt);
     }
 }

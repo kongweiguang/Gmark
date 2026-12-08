@@ -17,7 +17,10 @@ use gmark_plugin_media::{
     validate_image_preview_tiled_dimensions, visible_tile_row_window,
 };
 use gmark_ui::{theme::Theme, visual_preferences::VisualPreferencesManager};
-use gpui::{Bounds, TestAppContext, point, px, size};
+use gpui::{
+    Bounds, Modifiers, PinchEvent, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, point, px,
+    size,
+};
 use image::{ImageBuffer, Rgba};
 
 #[test]
@@ -92,14 +95,17 @@ fn oversized_png_tiling_and_hostile_dimension_budgets_are_enforced() {
 
 #[test]
 fn zoom_math_and_anchored_wheel_preserve_pointer_and_limits() {
-    assert!(media_zoom_after_wheel(1.0, px(-120.0)) > 1.0);
-    assert!(media_zoom_after_wheel(1.0, px(120.0)) < 1.0);
+    assert!(media_zoom_after_wheel(1.0, px(120.0)) > 1.0);
+    assert!(media_zoom_after_wheel(1.0, px(-120.0)) < 1.0);
+    let up = media_zoom_after_wheel(1.0, px(84.0));
+    let roundtrip = media_zoom_after_wheel(up, px(-84.0));
+    assert!((roundtrip - 1.0).abs() < 1e-5);
     assert_eq!(
-        media_zoom_after_wheel(MEDIA_MAX_ZOOM, px(-10_000.0)),
+        media_zoom_after_wheel(MEDIA_MAX_ZOOM, px(10_000.0)),
         MEDIA_MAX_ZOOM
     );
     assert_eq!(
-        media_zoom_after_wheel(MEDIA_MIN_ZOOM, px(10_000.0)),
+        media_zoom_after_wheel(MEDIA_MIN_ZOOM, px(-10_000.0)),
         MEDIA_MIN_ZOOM
     );
     assert!((media_zoom_after_pinch(1.0, 0.25) - 1.25).abs() < 1e-5);
@@ -298,4 +304,42 @@ async fn zoom_toolbar_focus_order_and_accessibility_degradation_work_in_window(
     visual.run_until_parked();
     let after_fit = view.read_with(visual, |v, _| v.zoom());
     assert!((after_fit - 1.0).abs() < 1e-4);
+
+    // End-to-end GPUI PinchEvent and Ctrl+ScrollEvent zoom through the rendered image viewport.
+    let viewport_bounds = visual
+        .debug_bounds("image-preview-viewport")
+        .expect("image-preview-viewport bounds");
+    let center = point(
+        viewport_bounds.left() + viewport_bounds.size.width * 0.5,
+        viewport_bounds.top() + viewport_bounds.size.height * 0.5,
+    );
+    let before_pinch = view.read_with(visual, |v, _| v.zoom());
+    visual.simulate_event(PinchEvent {
+        position: center,
+        delta: 0.25,
+        modifiers: Modifiers::default(),
+        phase: TouchPhase::Moved,
+    });
+    visual.run_until_parked();
+    let after_pinch = view.read_with(visual, |v, _| v.zoom());
+    assert!(
+        (after_pinch - before_pinch * 1.25).abs() < 1e-3,
+        "rendered image preview must handle GPUI PinchEvent end-to-end"
+    );
+
+    visual.simulate_event(ScrollEvent {
+        position: center,
+        delta: ScrollDelta::Lines(point(0.0, 3.0)),
+        modifiers: Modifiers {
+            control: true,
+            ..Modifiers::default()
+        },
+        ..ScrollEvent::default()
+    });
+    visual.run_until_parked();
+    let after_ctrl_wheel_up = view.read_with(visual, |v, _| v.zoom());
+    assert!(
+        after_ctrl_wheel_up > after_pinch,
+        "Ctrl+wheel up (positive GPUI delta.y) must zoom in consistently with other views"
+    );
 }

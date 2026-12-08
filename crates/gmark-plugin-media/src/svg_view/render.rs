@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use gmark_plugin_sdk::PaneItemEvent;
 use gmark_ui::theme::Theme;
+use gmark_ui::zoom_gesture::{pinch_zoom_factor, wheel_zoom_factor};
 use gpui::{prelude::FluentBuilder as _, *};
 
 use super::SvgPreviewView;
@@ -20,9 +21,9 @@ use crate::image_view::current_theme;
 use crate::media_controls::render_media_backdrop;
 use crate::svg_raster::svg_raster_quality_tier;
 use crate::zoom::{
-    AnchoredZoomParams, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction,
-    compute_fit_stage_layout, media_offset_after_anchored_zoom, media_zoom_after_pinch_with_fit,
-    media_zoom_after_wheel_with_fit, media_zoom_for_key_with_fit,
+    AnchoredZoomParams, MEDIA_MIN_ZOOM, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT,
+    MediaZoomAction, compute_fit_stage_layout, media_max_zoom_for_fit_scale,
+    media_offset_after_anchored_zoom, media_zoom_for_key_with_fit,
 };
 
 impl SvgPreviewView {
@@ -107,9 +108,11 @@ impl SvgPreviewView {
         if !(event.modifiers.control || event.modifiers.platform) {
             return;
         }
-        let delta = event.delta.pixel_delta(px(28.0));
-        let next_zoom = media_zoom_after_wheel_with_fit(self.zoom, delta.y, self.last_fit_scale);
-        self.apply_anchored_zoom(next_zoom, event.position, cx);
+        if let Some(factor) = wheel_zoom_factor(event, px(28.0)) {
+            let max_zoom = media_max_zoom_for_fit_scale(self.last_fit_scale);
+            let next_zoom = (self.zoom * factor).clamp(MEDIA_MIN_ZOOM, max_zoom);
+            self.apply_anchored_zoom(next_zoom, event.position, cx);
+        }
         cx.stop_propagation();
     }
 
@@ -120,12 +123,9 @@ impl SvgPreviewView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.phase == TouchPhase::Moved
-            && event.delta.is_finite()
-            && event.delta.abs() >= 1e-5
-        {
-            let next_zoom =
-                media_zoom_after_pinch_with_fit(self.zoom, event.delta, self.last_fit_scale);
+        if let Some(factor) = pinch_zoom_factor(event) {
+            let max_zoom = media_max_zoom_for_fit_scale(self.last_fit_scale);
+            let next_zoom = (self.zoom * factor).clamp(MEDIA_MIN_ZOOM, max_zoom);
             self.apply_anchored_zoom(next_zoom, event.position, cx);
         }
         cx.stop_propagation();
@@ -494,13 +494,14 @@ impl Render for SvgPreviewView {
                                         }
                                     }),
                                 )
-                                .on_scroll(cx.listener(Self::on_scroll_wheel))
                                 .on_pinch(cx.listener(Self::on_pinch))
                                 .child(
+                                    // `on_scroll` 挂在内部视口子节点上，早于外层 `overflow_scroll` 拦截 `Ctrl/Cmd`+滚轮。
                                     div()
                                         .id("svg-preview-viewport")
                                         .debug_selector(|| "svg-preview-viewport".to_owned())
-                                        .w_full()
+                                        .min_w_full()
+                                        .w(px(layout.canvas_width + MEDIA_PREVIEW_PADDING * 2.0))
                                         .min_h(px(viewport_height.max(1.0)))
                                         .p(px(MEDIA_PREVIEW_PADDING))
                                         .flex()
@@ -511,6 +512,7 @@ impl Render for SvgPreviewView {
                                             this.items_start()
                                         })
                                         .when(layout.center_canvas, |this| this.justify_center())
+                                        .on_scroll(cx.listener(Self::on_scroll_wheel))
                                         .child(stage),
                                 ),
                         ),

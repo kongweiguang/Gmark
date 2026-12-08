@@ -5,6 +5,7 @@
 
 use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gmark_ui::actions::DismissTransientUi;
+use gmark_ui::zoom_gesture::{pinch_zoom_factor, wheel_zoom_factor};
 use gpui::*;
 
 use super::PdfViewerView;
@@ -14,7 +15,6 @@ use crate::engine::text::PdfLinkTarget;
 use crate::i18n::PdfStrings;
 
 const WHEEL_LINE_HEIGHT_PX: f32 = 42.0;
-const WHEEL_ZOOM_STEP: f32 = 1.12;
 
 impl PdfViewerView {
     /// Opens the inline page-jump input in the floating toolbar and selects the current 1-based page number.
@@ -65,28 +65,16 @@ impl PdfViewerView {
 
     /// 处理滚轮平移以及 `Ctrl`/`Cmd` + 滚轮缩放。
     ///
-    /// 鼠标滚轮（`ScrollDelta::Lines`）按固定档位倍率缩放；触摸板 `Ctrl` + 双指滚动
-    /// （`ScrollDelta::Pixels`）高频发送细粒度像素增量，按像素幅度折算倍率以保持平滑。
+    /// 统一通过 `gmark_ui::zoom_gesture::wheel_zoom_factor` 计算缩放倍率，
+    /// 保证离散鼠标滚轮与高精度触摸板 `Ctrl` + 双指像素滚动均可平滑、对称地围绕锚点缩放。
     pub(super) fn on_scroll(
         &mut self,
         event: &ScrollEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let delta = event.delta.pixel_delta(px(WHEEL_LINE_HEIGHT_PX));
-        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if event.modifiers.control || event.modifiers.platform {
-            if dy.abs() > 0.01 {
-                let factor = match event.delta {
-                    ScrollDelta::Lines(_) => {
-                        if dy > 0.0 {
-                            WHEEL_ZOOM_STEP
-                        } else {
-                            1.0 / WHEEL_ZOOM_STEP
-                        }
-                    }
-                    ScrollDelta::Pixels(_) => (1.0 + dy / 240.0).clamp(0.5, 2.0),
-                };
+            if let Some(factor) = wheel_zoom_factor(event, px(WHEEL_LINE_HEIGHT_PX)) {
                 self.layout.zoom_at(
                     self.layout.zoom() * factor,
                     self.local_point(event.position),
@@ -97,6 +85,8 @@ impl PdfViewerView {
             cx.stop_propagation();
             return;
         }
+        let delta = event.delta.pixel_delta(px(WHEEL_LINE_HEIGHT_PX));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if dy != 0.0 {
             self.scroll_dir_down = dy < 0.0;
         }
@@ -108,11 +98,7 @@ impl PdfViewerView {
 
     /// 处理触摸板双指捏合手势，围绕手势锚点按比例缩放 PDF 视口。
     pub(super) fn on_pinch(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.phase == TouchPhase::Moved
-            && event.delta.is_finite()
-            && event.delta.abs() >= 1e-5
-        {
-            let factor = (1.0 + event.delta).clamp(0.25, 4.0);
+        if let Some(factor) = pinch_zoom_factor(event) {
             self.layout.zoom_at(
                 self.layout.zoom() * factor,
                 self.local_point(event.position),

@@ -4,10 +4,8 @@
 
 use gmark_json_graph::JsonGraphItemId;
 use gmark_ui::theme::ThemeManager;
-use gpui::{
-    Context, MouseButton, PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window,
-    px,
-};
+use gmark_ui::zoom_gesture::{pinch_zoom_factor, wheel_zoom_factor};
+use gpui::{Context, MouseButton, PinchEvent, Pixels, Point, ScrollEvent, Window, px};
 
 use crate::json_graph::layout::{MAX_ZOOM, MIN_ZOOM, READABLE_MIN_ZOOM};
 use crate::json_graph::{JsonGraphContextMenu, editing as json_editing};
@@ -249,8 +247,8 @@ impl StructuredSurfaceView {
 
     /// Handles scroll-wheel panning and `Ctrl`/`Cmd`+wheel cursor-anchored zoom on the JSON Graph canvas.
     ///
-    /// 鼠标滚轮（`ScrollDelta::Lines`）维持每次 ±0.1 的清晰档位；精确触摸板 `Ctrl`+双指滚动
-    /// （`ScrollDelta::Pixels`）会高频发送小像素增量，按像素幅度折算缩放量可避免瞬间撞到缩放边界。
+    /// 缩放统一复用 `gmark_ui::zoom_gesture::wheel_zoom_factor`，保证离散鼠标滚轮与高频触摸板
+    /// `Ctrl`+双指像素滚动都按对称倍率围绕光标锚点缩放，避免低倍率跳变、高倍率迟钝或往返漂移。
     pub fn json_graph_handle_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
@@ -266,9 +264,9 @@ impl StructuredSurfaceView {
             return false;
         }
         if event.modifiers.control || event.modifiers.platform {
-            if dy.abs() < 0.01 {
+            let Some(factor) = wheel_zoom_factor(event, px(28.0)) else {
                 return false;
-            }
+            };
             let (origin_x, origin_y) = graph
                 .canvas_bounds
                 .lock()
@@ -279,17 +277,10 @@ impl StructuredSurfaceView {
                 });
             let anchor_x = f32::from(event.position.x) - origin_x;
             let anchor_y = f32::from(event.position.y) - origin_y;
-            let zoom_delta = match event.delta {
-                ScrollDelta::Lines(_) => {
-                    if dy > 0.0 {
-                        0.1
-                    } else {
-                        -0.1
-                    }
-                }
-                ScrollDelta::Pixels(_) => (dy / 240.0).clamp(-0.25, 0.25),
-            };
-            graph.zoom_around_point(zoom_delta, anchor_x, anchor_y);
+            if graph.zoom_by_factor_around_point(factor, anchor_x, anchor_y) {
+                cx.notify();
+            }
+            return true;
         } else if event.modifiers.shift && dx.abs() < 0.01 {
             graph.camera_x += dy;
             graph.camera_fitted = true;
@@ -316,13 +307,9 @@ impl StructuredSurfaceView {
         let StructuredDomain::JsonGraph(graph) = &mut self.domain else {
             return false;
         };
-        if event.phase != TouchPhase::Moved
-            || !event.delta.is_finite()
-            || event.delta.abs() < 1e-5
-        {
+        let Some(factor) = pinch_zoom_factor(event) else {
             return false;
-        }
-        let factor = (1.0 + event.delta).clamp(0.25, 4.0);
+        };
         let (origin_x, origin_y) = graph
             .canvas_bounds
             .lock()

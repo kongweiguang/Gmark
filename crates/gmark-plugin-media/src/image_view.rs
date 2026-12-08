@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_plugin_sdk::PaneItemId;
 use gmark_ui::theme::{Theme, ThemeManager};
+use gmark_ui::zoom_gesture::{pinch_zoom_factor, wheel_zoom_factor};
 use gpui::*;
 
 use crate::actions::MediaHostHooks;
@@ -27,8 +28,7 @@ use crate::media_controls::{ImageRotation, MediaBackdropMode, MediaDragPanState}
 use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
 use crate::zoom::{
     AnchoredZoomParams, MEDIA_MIN_ZOOM, MediaZoomAction, compute_fit_stage_layout,
-    media_max_zoom_for_fit_scale, media_offset_after_anchored_zoom,
-    media_zoom_after_pinch_with_fit, media_zoom_after_wheel_with_fit, media_zoom_for_action,
+    media_max_zoom_for_fit_scale, media_offset_after_anchored_zoom, media_zoom_for_action,
     media_zoom_for_key_with_fit, should_fit_image_height,
 };
 
@@ -312,11 +312,13 @@ impl ImagePreviewView {
     }
 
     /// 围绕指定指针锚点应用新的缩放倍率，并同步修正滚动偏移保持锚点像素不动。
+    ///
+    /// 使用渲染阶段已缓存的 `self.last_dimensions` 而非 `window.use_asset`：GPUI 的 `use_asset`
+    /// 只能在 `prepaint`/`paint` 期间调用，在输入事件回调中调用会触发 `current_view` panic。
     fn apply_anchored_zoom(
         &mut self,
         next_zoom: f32,
         pointer: Point<Pixels>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if (next_zoom - self.zoom).abs() <= f32::EPSILON {
@@ -324,15 +326,14 @@ impl ImagePreviewView {
         }
         let viewport = self.scroll_handle.bounds();
         if viewport.size.width > px(1.0)
-            && let Some(Ok(asset)) =
-                window.use_asset::<ImagePreviewAssetLoader>(&self.asset_key, cx)
+            && let Some((width, height)) = self.last_dimensions
         {
-            let fit_height = should_fit_image_height(asset.width, asset.height);
+            let fit_height = should_fit_image_height(width, height);
             let old_layout = compute_fit_stage_layout(
                 f32::from(viewport.size.width),
                 f32::from(viewport.size.height),
-                asset.width,
-                asset.height,
+                width,
+                height,
                 0.0,
                 fit_height,
                 self.zoom,
@@ -340,8 +341,8 @@ impl ImagePreviewView {
             let new_layout = compute_fit_stage_layout(
                 f32::from(viewport.size.width),
                 f32::from(viewport.size.height),
-                asset.width,
-                asset.height,
+                width,
+                height,
                 0.0,
                 fit_height,
                 next_zoom,
@@ -350,7 +351,7 @@ impl ImagePreviewView {
                 current_offset: self.scroll_handle.offset(),
                 pointer,
                 viewport,
-                image_size: size(asset.width as f32, asset.height as f32),
+                image_size: size(width as f32, height as f32),
                 old_canvas_width: old_layout.canvas_width,
                 old_scale: old_layout.actual_scale,
                 new_canvas_width: new_layout.canvas_width,
@@ -366,15 +367,17 @@ impl ImagePreviewView {
     fn on_scroll_wheel(
         &mut self,
         event: &gpui::ScrollEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !(event.modifiers.control || event.modifiers.platform) {
             return;
         }
-        let delta = event.delta.pixel_delta(px(28.0));
-        let next_zoom = media_zoom_after_wheel_with_fit(self.zoom, delta.y, self.last_fit_scale);
-        self.apply_anchored_zoom(next_zoom, event.position, window, cx);
+        if let Some(factor) = wheel_zoom_factor(event, px(28.0)) {
+            let max_zoom = media_max_zoom_for_fit_scale(self.last_fit_scale);
+            let next_zoom = (self.zoom * factor).clamp(MEDIA_MIN_ZOOM, max_zoom);
+            self.apply_anchored_zoom(next_zoom, event.position, cx);
+        }
         cx.stop_propagation();
     }
 
@@ -382,16 +385,13 @@ impl ImagePreviewView {
     fn on_pinch(
         &mut self,
         event: &gpui::PinchEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.phase == TouchPhase::Moved
-            && event.delta.is_finite()
-            && event.delta.abs() >= 1e-5
-        {
-            let next_zoom =
-                media_zoom_after_pinch_with_fit(self.zoom, event.delta, self.last_fit_scale);
-            self.apply_anchored_zoom(next_zoom, event.position, window, cx);
+        if let Some(factor) = pinch_zoom_factor(event) {
+            let max_zoom = media_max_zoom_for_fit_scale(self.last_fit_scale);
+            let next_zoom = (self.zoom * factor).clamp(MEDIA_MIN_ZOOM, max_zoom);
+            self.apply_anchored_zoom(next_zoom, event.position, cx);
         }
         cx.stop_propagation();
     }
