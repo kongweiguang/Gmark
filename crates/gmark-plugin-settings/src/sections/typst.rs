@@ -10,8 +10,8 @@
 use std::rc::Rc;
 
 use gmark_config::{
-    FormatDefaultModes, TypstCompileMode, TypstPaperSize, TypstPreviewFitPreference,
-    TypstSandboxMode,
+    FormatDefaultModes, TypstCompileMode, TypstPaperSize, TypstPreviewAppearance,
+    TypstPreviewFitPreference, TypstSandboxMode,
 };
 use gmark_ui::theme::{Theme, workbench::ResolvedVisualPreferences};
 use gpui::*;
@@ -230,6 +230,62 @@ fn render_document_preview_rows(
                 Rc::new(move |next, _window, cx| {
                     let _ = weak_fit.update(cx, |this, cx| {
                         this.mutate_preferences(|prefs| prefs.typst.preview_fit_mode = next, cx);
+                    });
+                }),
+                theme,
+                visual_prefs,
+            ),
+            theme,
+        ));
+    }
+
+    // 4. Preview paper tone (preview-only eye comfort; never alters PDF/PNG/SVG exports)
+    let tone_label = i18n.text("label_typst_preview_appearance");
+    let tone_desc = i18n.text("desc_typst_preview_appearance");
+    let opt_paper = i18n.text("opt_typst_tone_paper");
+    let opt_soft = i18n.text("opt_typst_tone_soft");
+    let opt_dark_invert = i18n.text("opt_typst_tone_dark_invert");
+    if matches_query(
+        query,
+        &[
+            &group_title,
+            &tone_label,
+            &tone_desc,
+            &opt_paper,
+            &opt_soft,
+            &opt_dark_invert,
+            "typst preview paper tone appearance eye comfort soft warm dark invert night 预览 纸面 外观 护眼 暖纸 夜间 反色",
+        ],
+    ) {
+        let weak_tone = cx.entity().downgrade();
+        rows.push(settings_row(
+            "settings-row-typst-preview-appearance",
+            Some("icon/ui/palette.svg"),
+            tone_label,
+            Some(tone_desc.into()),
+            segmented_selector(
+                "settings-typst-preview-appearance",
+                vec![
+                    SegmentedOption {
+                        value: TypstPreviewAppearance::Paper,
+                        label: opt_paper.into(),
+                        slug: "paper",
+                    },
+                    SegmentedOption {
+                        value: TypstPreviewAppearance::SoftPaper,
+                        label: opt_soft.into(),
+                        slug: "soft-paper",
+                    },
+                    SegmentedOption {
+                        value: TypstPreviewAppearance::DarkInvert,
+                        label: opt_dark_invert.into(),
+                        slug: "dark-invert",
+                    },
+                ],
+                typst.preview_appearance,
+                Rc::new(move |next, _window, cx| {
+                    let _ = weak_tone.update(cx, |this, cx| {
+                        this.mutate_preferences(|prefs| prefs.typst.preview_appearance = next, cx);
                     });
                 }),
                 theme,

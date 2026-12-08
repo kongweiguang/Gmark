@@ -37,7 +37,9 @@ use crate::hooks::{
 };
 use crate::i18n::TypstStrings;
 use crate::preview::layout::TypstFitMode;
-use crate::preview::{RecompileCallback, SourceJumpCallback, TypstPreviewView};
+use crate::preview::{
+    RecompileCallback, SourceJumpCallback, TypstCompileOptions, TypstPreviewView,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TypstHostStatusKey {
@@ -199,8 +201,15 @@ impl TypstDocumentView {
         let on_recompile: RecompileCallback = Arc::new(move |_window, cx| {
             let _ = weak_recompile.update(cx, |this, cx| {
                 if this.can_preview(cx) {
-                    this.submit_source_to_preview(true, cx);
+                    this.submit_source_to_preview_with_options(true, true, cx);
                 }
+            });
+        });
+
+        let weak_jump_preview: WeakEntity<Self> = cx.entity().downgrade();
+        let on_jump_to_preview: RecompileCallback = Arc::new(move |window, cx| {
+            let _ = weak_jump_preview.update(cx, |this, cx| {
+                let _ = this.jump_preview_to_cursor(window, cx);
             });
         });
 
@@ -212,14 +221,16 @@ impl TypstDocumentView {
         }
         let prefs = hooks.runtime_preferences;
         let preview = cx.new(|cx| {
-            TypstPreviewView::new_with_config(
+            let mut preview = TypstPreviewView::new_with_config(
                 initial_state,
                 prefs,
                 initial_source_empty,
                 Some(on_jump),
                 Some(on_recompile),
                 cx,
-            )
+            );
+            preview.set_on_jump_to_preview(Some(on_jump_to_preview));
+            preview
         });
 
         let initial_ratio = initial_state
@@ -360,9 +371,14 @@ impl TypstDocumentView {
             });
         }
 
+        if prefs.preview_tone != prev.preview_tone {
+            self.preview
+                .update(cx, |p, cx| p.set_preview_tone(prefs.preview_tone, cx));
+        }
+
         if self.can_preview(cx) {
             if prefs.sandbox != prev.sandbox {
-                self.submit_source_to_preview(true, cx);
+                self.submit_source_to_preview_with_options(true, true, cx);
             } else if prev.compile_cadence == TypstCompileCadence::OnSave
                 && prefs.compile_cadence != TypstCompileCadence::OnSave
             {
@@ -471,6 +487,29 @@ impl TypstDocumentView {
         cx.notify();
     }
 
+    /// Scrolls the preview pane to the rendered position matching the current source cursor,
+    /// switching `Source` mode smoothly into `Split` so the target page is visible immediately.
+    pub fn jump_preview_to_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.can_preview(cx) {
+            return false;
+        }
+        if self.mode == TypstViewMode::Source {
+            self.set_mode(TypstViewMode::Split, Some(window), cx);
+        }
+        let byte_offset = self
+            .source
+            .read(cx)
+            .document()
+            .selection()
+            .range()
+            .start as usize;
+        let jumped = self
+            .preview
+            .update(cx, |prev, cx| prev.jump_to_source_offset(byte_offset, cx));
+        cx.notify();
+        jumped
+    }
+
     /// Reads the current full UTF-8 Typst source text from the single shared `DocumentHandle`.
     #[must_use]
     pub fn read_full_source(&self, cx: &App) -> Option<String> {
@@ -486,8 +525,20 @@ impl TypstDocumentView {
             .map(|snap| snap.text())
     }
 
-    /// Submits the current resident source snapshot to `TypstPreviewView`'s background worker.
+    /// Submits the current resident source snapshot (plus unsaved sibling `.typ` shadow overlays)
+    /// to `TypstPreviewView`'s background worker.
     pub(super) fn submit_source_to_preview(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.submit_source_to_preview_with_options(immediate, false, cx);
+    }
+
+    /// Submits the current source snapshot with explicit control over immediate scheduling and
+    /// auxiliary disk cache invalidation (`force_invalidate = true` on explicit Recompile/Save/Reload).
+    pub(super) fn submit_source_to_preview_with_options(
+        &mut self,
+        immediate: bool,
+        force_invalidate: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(text) = self.read_full_source(cx) else {
             return;
         };
@@ -496,12 +547,27 @@ impl TypstDocumentView {
             (src.document().revision(), src.file_path())
         };
         let root_dir = self.hooks.resolve_root_dir(main_path.as_deref());
+        let shadows = if root_dir.is_some() {
+            self.hooks.collect_typst_shadow_sources()
+        } else {
+            std::collections::HashMap::new()
+        };
         self.last_compiled_revision = Some(revision);
         self.preview.update(cx, |prev, cx| {
             if immediate {
-                prev.compile_now(revision, text, root_dir, main_path, cx);
+                prev.compile_now_with_options(
+                    revision,
+                    text,
+                    root_dir,
+                    main_path,
+                    TypstCompileOptions {
+                        shadows,
+                        force_invalidate,
+                    },
+                    cx,
+                );
             } else {
-                prev.schedule_compile(revision, text, root_dir, main_path, cx);
+                prev.schedule_compile_with_shadows(revision, text, root_dir, main_path, shadows, cx);
             }
         });
     }

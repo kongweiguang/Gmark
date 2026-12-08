@@ -17,13 +17,14 @@ mod render;
 pub mod toolbar;
 pub mod worker;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_typst::{CompiledTypstDoc, TypstDiagnostic, TypstOutlineItem};
+use gmark_typst::{CompiledTypstDoc, TypstDiagnostic, TypstOutlineItem, TypstPreviewTone};
 use gmark_ui::theme::{Theme, ThemeManager};
 use gpui::*;
 
@@ -51,6 +52,14 @@ pub fn current_theme(cx: &App) -> Arc<Theme> {
         .unwrap_or_else(|| Arc::new(Theme::gmark_light()))
 }
 
+/// Options attached to a single preview compilation request (in-memory shadow overlays and
+/// explicit auxiliary cache invalidation).
+#[derive(Clone, Debug, Default)]
+pub struct TypstCompileOptions {
+    pub shadows: HashMap<PathBuf, String>,
+    pub force_invalidate: bool,
+}
+
 /// Real-time Typst preview view owning a dedicated background worker, virtualized layout, and VRAM cache.
 pub struct TypstPreviewView {
     worker: TypstWorker,
@@ -73,10 +82,14 @@ pub struct TypstPreviewView {
     pending_restore: Option<TypstViewState>,
     pointer: TypstPointerState,
     embedded_in_split: bool,
+    preview_tone: TypstPreviewTone,
+    jump_highlight: Option<(usize, f32)>,
+    _highlight_task: Option<Task<()>>,
     on_jump_to_source: Option<SourceJumpCallback>,
+    on_jump_to_preview: Option<RecompileCallback>,
     on_recompile: Option<RecompileCallback>,
     focus_handle: FocusHandle,
-    toolbar_focus_handles: [FocusHandle; 8],
+    toolbar_focus_handles: [FocusHandle; 10],
     diag_header_focus: FocusHandle,
     diag_row_focus_handles: Vec<FocusHandle>,
     _event_task: Task<()>,
@@ -179,13 +192,86 @@ impl TypstPreviewView {
             pending_restore: Some(restored),
             pointer: TypstPointerState::default(),
             embedded_in_split: false,
+            preview_tone: prefs.preview_tone,
+            jump_highlight: None,
+            _highlight_task: None,
             on_jump_to_source,
+            on_jump_to_preview: None,
             on_recompile,
             focus_handle: cx.focus_handle(),
             toolbar_focus_handles: std::array::from_fn(|_| cx.focus_handle()),
             diag_header_focus: cx.focus_handle(),
             diag_row_focus_handles: Vec::new(),
             _event_task: event_task,
+        }
+    }
+
+    /// Registers a callback invoked when the preview toolbar's "Jump to Preview" button is clicked.
+    pub fn set_on_jump_to_preview(&mut self, callback: Option<RecompileCallback>) {
+        self.on_jump_to_preview = callback;
+    }
+
+    /// Returns the currently active preview-only paper tone (`Paper` / `SoftPaper` / `DarkInvert`).
+    #[must_use]
+    pub const fn preview_tone(&self) -> TypstPreviewTone {
+        self.preview_tone
+    }
+
+    /// Updates the preview-only paper tone without triggering recompilation, flushing old-tone
+    /// GPU textures into `pending_drops` and re-rasterizing only visible pages.
+    pub fn set_preview_tone(&mut self, tone: TypstPreviewTone, cx: &mut Context<Self>) {
+        if self.preview_tone == tone {
+            return;
+        }
+        self.preview_tone = tone;
+        self.cache.clear();
+        self.request_wanted_pages();
+        cx.notify();
+    }
+
+    /// Cycles the preview-only paper tone (`Paper` -> `SoftPaper` -> `DarkInvert` -> `Paper`).
+    pub fn cycle_preview_tone(&mut self, cx: &mut Context<Self>) -> TypstPreviewTone {
+        let next = self.preview_tone.next_cycle();
+        self.set_preview_tone(next, cx);
+        next
+    }
+
+    /// Returns the active transient forward-sync highlight target `(page_index, y_pt)` if any.
+    #[must_use]
+    pub const fn jump_highlight(&self) -> Option<(usize, f32)> {
+        self.jump_highlight
+    }
+
+    /// Scrolls the preview to the page and vertical position corresponding to a UTF-8 byte offset
+    /// in the main `.typ` source buffer and displays a subtle 1.3s accent highlight band.
+    pub fn jump_to_source_offset(&mut self, byte_offset: usize, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.compiled_doc.as_ref() else {
+            return false;
+        };
+        let Some(loc) = gmark_typst::jump_from_cursor(doc, byte_offset) else {
+            return false;
+        };
+        self.go_to_page_offset(loc.page_index, (loc.y_pt - 72.0).max(0.0), cx);
+        self.jump_highlight = Some((loc.page_index, loc.y_pt));
+        self._highlight_task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1300))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.jump_highlight = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+        true
+    }
+
+    /// Invokes the forward-sync callback (toolbar jump-to-preview button).
+    pub fn trigger_jump_to_preview(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(cb) = self.on_jump_to_preview.clone() {
+            window.defer(cx, move |window, cx| {
+                cb(window, cx);
+            });
         }
     }
 
@@ -210,6 +296,26 @@ impl TypstPreviewView {
         main_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        self.schedule_compile_with_shadows(
+            revision,
+            source,
+            root_dir,
+            main_path,
+            HashMap::new(),
+            cx,
+        );
+    }
+
+    /// Submits a debounced incremental compile job with unsaved sibling `.typ` shadow overlays.
+    pub fn schedule_compile_with_shadows(
+        &mut self,
+        revision: u64,
+        source: String,
+        root_dir: Option<PathBuf>,
+        main_path: Option<PathBuf>,
+        shadows: HashMap<PathBuf, String>,
+        cx: &mut Context<Self>,
+    ) {
         self.active_root_dir = root_dir.clone();
         self.active_main_path = main_path.clone();
         self.latest_submitted_revision = Some(revision);
@@ -219,7 +325,7 @@ impl TypstPreviewView {
         }
         self.source_empty = false;
         self.worker
-            .submit_compile_debounced(revision, source, root_dir, main_path);
+            .submit_compile_debounced_with_shadows(revision, source, root_dir, main_path, shadows);
     }
 
     /// Submits an immediate compile job (zero debounce), used on initial open, save, and reload.
@@ -231,6 +337,27 @@ impl TypstPreviewView {
         main_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        self.compile_now_with_options(
+            revision,
+            source,
+            root_dir,
+            main_path,
+            TypstCompileOptions::default(),
+            cx,
+        );
+    }
+
+    /// Submits an immediate compile job with unsaved sibling `.typ` shadow overlays and optional
+    /// auxiliary disk cache invalidation (used on explicit Recompile / Save / Reload).
+    pub fn compile_now_with_options(
+        &mut self,
+        revision: u64,
+        source: String,
+        root_dir: Option<PathBuf>,
+        main_path: Option<PathBuf>,
+        options: TypstCompileOptions,
+        cx: &mut Context<Self>,
+    ) {
         self.active_root_dir = root_dir.clone();
         self.active_main_path = main_path.clone();
         self.latest_submitted_revision = Some(revision);
@@ -240,8 +367,14 @@ impl TypstPreviewView {
         }
         self.source_empty = false;
         self.compiling = true;
-        self.worker
-            .submit_compile_immediate(revision, source, root_dir, main_path);
+        self.worker.submit_compile_immediate_with_shadows(
+            revision,
+            source,
+            root_dir,
+            main_path,
+            options.shadows,
+            options.force_invalidate,
+        );
         cx.notify();
     }
 
@@ -334,19 +467,10 @@ impl TypstPreviewView {
         self.active_main_path.as_deref()
     }
 
+    /// Returns the workspace root directory active for the current compilation session.
     #[must_use]
     pub fn active_root_dir(&self) -> Option<&Path> {
         self.active_root_dir.as_deref()
-    }
-
-    /// Returns `true` when `location_path` resolves to the active main `.typ` file (not an `#include`d sub-file).
-    #[must_use]
-    pub fn is_main_file_location(&self, location_path: Option<&str>) -> bool {
-        location_belongs_to_main_file(
-            location_path,
-            self.active_main_path.as_deref(),
-            self.active_root_dir.as_deref(),
-        )
     }
 
     /// Formats a diagnostic file path cleanly (relative to `root_dir` when inside workspace).
@@ -401,8 +525,8 @@ impl TypstPreviewView {
         for step in 0..count {
             let idx = (start + step) % count;
             let diag = &self.diagnostics[idx];
-            if let Some(line) = diag.line
-                && self.is_main_file_location(diag.path.as_deref())
+            if diag.is_main_file
+                && let Some(line) = diag.line
             {
                 let col = diag.col.unwrap_or(1);
                 self.diagnostic_cursor = (idx + 1) % count;
@@ -601,12 +725,13 @@ impl TypstPreviewView {
                     page_index,
                     content_hash,
                     scale_milli,
+                    tone,
                     bitmap,
                 } => {
-                    if self.source_empty {
+                    if self.source_empty || tone != self.preview_tone {
                         continue;
                     }
-                    let key = PageCacheKey::new(page_index, content_hash, scale_milli);
+                    let key = PageCacheKey::with_tone(page_index, content_hash, scale_milli, tone);
                     self.cache.insert_page(key, bitmap);
                     need_render_queue = true;
                 }
@@ -654,77 +779,5 @@ impl TypstPreviewView {
 impl Focusable for TypstPreviewView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
-    }
-}
-
-/// Returns `true` when a Typst diagnostic or click-sync `location_path` refers to the active
-/// main file rather than an `#include`d or `#import`ed sub-file.
-#[must_use]
-pub fn location_belongs_to_main_file(
-    location_path: Option<&str>,
-    main_path: Option<&Path>,
-    root_dir: Option<&Path>,
-) -> bool {
-    let Some(raw) = location_path.map(str::trim).filter(|s| !s.is_empty()) else {
-        return true;
-    };
-    let normalized_loc = normalize_comparable_path(raw);
-    let Some(main) = main_path else {
-        return matches!(normalized_loc.as_str(), "untitled.typ" | "main.typ");
-    };
-
-    let loc_path = Path::new(raw);
-    if paths_match(loc_path, main) {
-        return true;
-    }
-
-    if !loc_path.is_absolute() {
-        if let Some(root) = root_dir
-            && paths_match(&root.join(loc_path), main)
-        {
-            return true;
-        }
-        if !normalized_loc.contains('/')
-            && let Some(main_name) = main.file_name().and_then(|n| n.to_str())
-            && paths_equal_str(&normalized_loc, &normalize_comparable_path(main_name))
-        {
-            return true;
-        }
-    }
-
-    false
-}
-
-fn paths_match(lhs: &Path, rhs: &Path) -> bool {
-    if paths_equal_str(
-        &normalize_comparable_path(&lhs.to_string_lossy()),
-        &normalize_comparable_path(&rhs.to_string_lossy()),
-    ) {
-        return true;
-    }
-    if let (Ok(canon_l), Ok(canon_r)) = (std::fs::canonicalize(lhs), std::fs::canonicalize(rhs)) {
-        return canon_l == canon_r;
-    }
-    false
-}
-
-fn normalize_comparable_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
-    let stripped = replaced
-        .strip_prefix("//?/")
-        .unwrap_or(replaced.as_str())
-        .trim_start_matches("./");
-    if cfg!(windows) {
-        stripped.to_ascii_lowercase()
-    } else {
-        stripped.to_owned()
-    }
-}
-
-fn paths_equal_str(a: &str, b: &str) -> bool {
-    if cfg!(windows) {
-        a.eq_ignore_ascii_case(b)
-    } else {
-        a == b
     }
 }

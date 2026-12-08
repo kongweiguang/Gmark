@@ -248,7 +248,7 @@ impl TypstPreviewView {
             if moved <= CLICK_SLOP_PX
                 && let Some(doc) = self.compiled_doc.as_ref()
                 && let Some(loc) = jump_from_click(doc, page, x_pt, y_pt)
-                && self.is_main_file_location(loc.path.as_deref())
+                && loc.is_main_file
             {
                 self.jump_to_source_location(loc.line, loc.col, window, cx);
             }

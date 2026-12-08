@@ -17,7 +17,7 @@ use crate::{
         DocumentLoadingPreferences, ExportEnginePreference, ExportPreferences, ImagePasteBehavior,
         NewFileFormatPreference, ResourceInsertBehavior, StartupOpenPreference, StatusBarButton,
         StatusBarPreferences, ThemeAppearance, ThemePalette, TypstCompileMode, TypstPaperSize,
-        TypstPreferences, TypstPreviewFitPreference, TypstSandboxMode,
+        TypstPreferences, TypstPreviewAppearance, TypstPreviewFitPreference, TypstSandboxMode,
         VisualAccessibilityPreferences,
     },
     preferences_toml::PreferencesFile,
@@ -262,6 +262,9 @@ fn typst_from_toml(value: &toml::Value) -> TypstPreferences {
         preview_fit_mode: string_value(value, "typst", "preview_fit_mode")
             .and_then(TypstPreviewFitPreference::parse)
             .unwrap_or(defaults.preview_fit_mode),
+        preview_appearance: string_value(value, "typst", "preview_appearance")
+            .and_then(TypstPreviewAppearance::parse)
+            .unwrap_or(defaults.preview_appearance),
         compile_mode: string_value(value, "typst", "compile_mode")
             .and_then(TypstCompileMode::parse)
             .unwrap_or(defaults.compile_mode),

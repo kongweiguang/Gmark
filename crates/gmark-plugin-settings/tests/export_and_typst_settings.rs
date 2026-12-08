@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gmark_config::{
     AppPreferences, ExportEnginePreference, ExportPreferences, ThemeAppearance, ThemePalette,
-    TypstCompileMode, TypstPaperSize, TypstPreferences, TypstPreviewFitPreference,
-    TypstSandboxMode,
+    TypstCompileMode, TypstPaperSize, TypstPreferences, TypstPreviewAppearance,
+    TypstPreviewFitPreference, TypstSandboxMode,
 };
 use gmark_i18n::{BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, I18nCatalog};
 use gmark_plugin_settings::{
@@ -332,6 +332,10 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         "settings-typst-preview-fit-fit-width",
         "settings-typst-preview-fit-fit-page",
         "settings-typst-preview-fit-actual-size",
+        "settings-row-typst-preview-appearance",
+        "settings-typst-preview-appearance-paper",
+        "settings-typst-preview-appearance-soft-paper",
+        "settings-typst-preview-appearance-dark-invert",
         "settings-row-typst-compile-mode",
         "settings-typst-compile-mode-realtime",
         "settings-typst-compile-mode-balanced",
@@ -351,6 +355,8 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         ("纸张", "settings-row-typst-paper-size"),
         ("A5", "settings-typst-paper-size-a5"),
         ("适应整页", "settings-row-typst-preview-fit"),
+        ("护眼", "settings-row-typst-preview-appearance"),
+        ("dark invert", "settings-typst-preview-appearance-dark-invert"),
         ("120ms", "settings-row-typst-compile-mode"),
         ("沙箱", "settings-row-typst-sandbox-mode"),
         ("sandbox", "settings-typst-sandbox-mode-workspace"),
@@ -385,6 +391,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
                     prefs.typst.preview_fit_mode = TypstPreviewFitPreference::FitPage;
                     prefs.typst.compile_mode = TypstCompileMode::OnSave;
                     prefs.typst.sandbox_mode = TypstSandboxMode::CurrentFileOnly;
+                    prefs.typst.preview_appearance = TypstPreviewAppearance::DarkInvert;
                 },
                 cx,
             );
@@ -396,6 +403,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         preview_fit_mode: TypstPreviewFitPreference::FitPage,
         compile_mode: TypstCompileMode::OnSave,
         sandbox_mode: TypstSandboxMode::CurrentFileOnly,
+        preview_appearance: TypstPreviewAppearance::DarkInvert,
     };
     assert_eq!(applied.lock().expect("lock applied").len(), 2);
     assert_eq!(

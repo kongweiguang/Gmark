@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_typst::{RenderedPageBgra, TypstPageMeta};
+use gmark_typst::{RenderedPageBgra, TypstPageMeta, TypstPreviewTone};
 use gpui::RenderImage;
 use lru::LruCache;
 use smallvec::smallvec;
@@ -29,15 +29,34 @@ pub struct PageCacheKey {
     pub page_index: usize,
     pub content_hash: u64,
     pub scale_milli: u32,
+    pub tone_code: u8,
 }
 
 impl PageCacheKey {
+    /// Creates a cache key for the default `Paper` preview tone.
     #[must_use]
     pub const fn new(page_index: usize, content_hash: u64, scale_milli: u32) -> Self {
+        Self::with_tone(
+            page_index,
+            content_hash,
+            scale_milli,
+            TypstPreviewTone::Paper,
+        )
+    }
+
+    /// Creates a cache key isolating rendered textures by `(page, content_hash, scale, tone)`.
+    #[must_use]
+    pub const fn with_tone(
+        page_index: usize,
+        content_hash: u64,
+        scale_milli: u32,
+        tone: TypstPreviewTone,
+    ) -> Self {
         Self {
             page_index,
             content_hash,
             scale_milli,
+            tone_code: tone.as_u8(),
         }
     }
 }
@@ -296,11 +315,23 @@ impl TypstPageCache {
         self.entries.peek(key)
     }
 
-    /// Finds the best available stale-scale or previous-revision fallback image for `page_index`.
+    /// Finds the best available stale-scale or previous-revision fallback image for `page_index`
+    /// using the default `Paper` preview tone.
     #[must_use]
     pub fn peek_fallback(&self, page_index: usize, content_hash: u64) -> Option<&CachedPageImage> {
+        self.peek_fallback_with_tone(page_index, content_hash, TypstPreviewTone::Paper)
+    }
+
+    /// Finds the best available stale-scale or previous-revision fallback image matching `tone`.
+    #[must_use]
+    pub fn peek_fallback_with_tone(
+        &self,
+        page_index: usize,
+        content_hash: u64,
+        tone: TypstPreviewTone,
+    ) -> Option<&CachedPageImage> {
         for &stale_scale in &self.stale_scales {
-            let stale_key = PageCacheKey::new(page_index, content_hash, stale_scale);
+            let stale_key = PageCacheKey::with_tone(page_index, content_hash, stale_scale, tone);
             if let Some(entry) = self.entries.peek(&stale_key) {
                 return Some(entry);
             }

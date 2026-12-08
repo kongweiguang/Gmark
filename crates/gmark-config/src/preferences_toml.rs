@@ -126,6 +126,7 @@ struct ExportPreferencesFile {
 struct TypstPreferencesFile {
     paper_size: String,
     preview_fit_mode: String,
+    preview_appearance: String,
     compile_mode: String,
     sandbox_mode: String,
 }
@@ -209,6 +210,7 @@ impl From<&AppPreferences> for PreferencesFile {
             typst: TypstPreferencesFile {
                 paper_size: value.typst.paper_size.as_str().into(),
                 preview_fit_mode: value.typst.preview_fit_mode.as_str().into(),
+                preview_appearance: value.typst.preview_appearance.as_str().into(),
                 compile_mode: value.typst.compile_mode.as_str().into(),
                 sandbox_mode: value.typst.sandbox_mode.as_str().into(),
             },

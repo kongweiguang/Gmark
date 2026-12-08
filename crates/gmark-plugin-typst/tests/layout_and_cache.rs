@@ -13,9 +13,9 @@ use gmark_plugin_typst::{
     TypstCompileCadence, TypstDefaultFit, TypstFitMode, TypstHostHooks, TypstPageCache,
     TypstPreviewLayout, TypstRuntimePreferences, TypstSandboxPolicy, TypstSnippetKind,
     TypstToolbarTier, TypstViewMode, TypstViewState, decode_view_state, encode_view_state,
-    location_belongs_to_main_file, sanitize_zoom, toolbar_tier_for_width,
+    sanitize_zoom, toolbar_tier_for_width,
 };
-use gmark_typst::{RenderedPageBgra, TypstPageMeta};
+use gmark_typst::{RenderedPageBgra, TypstPageMeta, TypstPreviewTone};
 
 fn sample_pages(count: usize) -> Vec<TypstPageMeta> {
     (0..count)
@@ -311,6 +311,7 @@ fn host_hooks_root_dir_resolution_respects_untitled_and_workspace_root() {
             compile_cadence: TypstCompileCadence::Balanced,
             default_fit: TypstDefaultFit::FitPage,
             sandbox: TypstSandboxPolicy::CurrentFileOnly,
+            preview_tone: TypstPreviewTone::Paper,
         },
         ..TypstHostHooks::default()
     };
@@ -329,39 +330,13 @@ fn host_hooks_root_dir_resolution_respects_untitled_and_workspace_root() {
 }
 
 #[test]
-fn toolbar_tiers_main_file_location_and_snippets() {
+fn toolbar_tiers_and_snippets() {
     assert_eq!(toolbar_tier_for_width(0.0), TypstToolbarTier::Full);
     assert_eq!(toolbar_tier_for_width(600.0), TypstToolbarTier::Full);
     assert_eq!(toolbar_tier_for_width(420.0), TypstToolbarTier::Compact);
     assert_eq!(toolbar_tier_for_width(300.0), TypstToolbarTier::Narrow);
     assert_eq!(toolbar_tier_for_width(220.0), TypstToolbarTier::Minimal);
     assert_eq!(toolbar_tier_for_width(160.0), TypstToolbarTier::Minimal);
-
-    let root = Path::new("C:/proj");
-    let main = Path::new("C:/proj/chapters/ch1.typ");
-    assert!(location_belongs_to_main_file(None, Some(main), Some(root)));
-    assert!(location_belongs_to_main_file(
-        Some("C:/proj/chapters/ch1.typ"),
-        Some(main),
-        Some(root)
-    ));
-    assert!(location_belongs_to_main_file(
-        Some("chapters/ch1.typ"),
-        Some(main),
-        Some(root)
-    ));
-    assert!(!location_belongs_to_main_file(
-        Some("C:/proj/template.typ"),
-        Some(main),
-        Some(root)
-    ));
-    assert!(!location_belongs_to_main_file(
-        Some("template.typ"),
-        Some(main),
-        Some(root)
-    ));
-    assert!(location_belongs_to_main_file(Some("untitled.typ"), None, None));
-    assert!(!location_belongs_to_main_file(Some("helper.typ"), None, None));
 
     // Snippets expand both empty selections and wrapped selections cleanly.
     let (bold_empty, bold_sel) = TypstSnippetKind::Bold.expand("");
@@ -375,4 +350,23 @@ fn toolbar_tiers_main_file_location_and_snippets() {
     let (math, math_sel) = TypstSnippetKind::DisplayMath.expand("a^2 + b^2");
     assert_eq!(math, "$ a^2 + b^2 $");
     assert_eq!(&math[math_sel], "a^2 + b^2");
+}
+
+#[test]
+fn cache_keys_isolate_preview_tones_and_clear_releases_old_tone_vram() {
+    let mut cache = TypstPageCache::with_max_bytes(16 * 1024);
+    let key_paper = PageCacheKey::with_tone(0, 777, 1000, TypstPreviewTone::Paper);
+    let key_dark = PageCacheKey::with_tone(0, 777, 1000, TypstPreviewTone::DarkInvert);
+    assert_ne!(key_paper, key_dark);
+
+    assert!(cache.insert_page(key_paper, synthetic_bgra(16, 16, 255)));
+    assert!(cache.contains(&key_paper));
+    assert!(!cache.contains(&key_dark));
+
+    // Switching preview tone clears old-tone textures into pending_drops immediately.
+    cache.clear();
+    assert_eq!(cache.take_pending_drops().len(), 1);
+    assert!(cache.insert_page(key_dark, synthetic_bgra(16, 16, 32)));
+    assert!(cache.contains(&key_dark));
+    assert!(!cache.contains(&key_paper));
 }

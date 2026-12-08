@@ -314,6 +314,18 @@ pub fn default_command_palette_catalog_with_shortcuts(
             CommandCapabilityRequirement::ExportMarkdown,
             PaletteAction::Document(DocumentCommand::Custom("typst.recompile".to_owned())),
         ),
+        build_cmd(
+            CommandMeta {
+                id: "typst.jump_to_preview",
+                label: typst_export_i18n(strings, "action_jump_to_preview"),
+                description: typst_export_i18n(strings, "palette_jump_to_preview_desc"),
+                keywords: "typst jump sync preview cursor locate 定位 预览 同步 光标",
+                shortcut: None,
+                icon: "icon/ui/preview.svg",
+            },
+            CommandCapabilityRequirement::ExportMarkdown,
+            PaletteAction::Document(DocumentCommand::Custom("typst.jump_to_preview".to_owned())),
+        ),
         export_cmd(
             "doc.export_selection",
             strings.shell.menu_export_selection.clone(),

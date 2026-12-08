@@ -224,6 +224,28 @@ impl SourceLine {
         cx.notify();
     }
 
+    /// Sets the active local UTF-8 selection range (clamped to grapheme/UTF-8 boundaries)
+    /// without collapsing it, updating `preferred_visual_x` and notifying subscribers.
+    ///
+    /// Used by host surfaces (e.g. snippet insertion) so placeholder selections remain natively
+    /// replaceable via both IME/text input and Backspace/Delete key actions.
+    pub fn set_selection(
+        &mut self,
+        range: Range<usize>,
+        reversed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = clamp_ime_range(self.text.as_ref(), range);
+        self.selected_range = clamped;
+        self.selection_reversed = reversed && !self.selected_range.is_empty();
+        self.update_preferred_visual_x_from_layout();
+        cx.emit(SourceLineEvent::SelectionChanged {
+            range: self.selected_range.clone(),
+            reversed: self.selection_reversed,
+        });
+        cx.notify();
+    }
+
     /// Applies one atomic [`LineOperation`] directly on this line's text buffer and emits [`SourceLineEvent::Edited`].
     pub fn apply_line_operation(
         &mut self,

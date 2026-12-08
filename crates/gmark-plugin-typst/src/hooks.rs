@@ -4,6 +4,7 @@
 //! (`DocumentService`, lease acquisition, recovery directory, workspace root boundary,
 //! `PaneItemEventSink`, and compile/fit/sandbox preferences).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use gmark_application::DocumentService;
 use gmark_document_core::LoadingPolicy;
 use gmark_document_runtime::{DocumentId, DocumentLease};
 use gmark_plugin_sdk::PaneItemEventSink;
+pub use gmark_typst::TypstPreviewTone;
 use gpui::{App, Global};
 
 use crate::preview::layout::TypstFitMode;
@@ -84,6 +86,9 @@ pub struct TypstRuntimePreferences {
     pub compile_cadence: TypstCompileCadence,
     pub default_fit: TypstDefaultFit,
     pub sandbox: TypstSandboxPolicy,
+    /// Preview-only eye-comfort paper appearance (`Paper` / `SoftPaper` / `DarkInvert`).
+    /// Never alters PDF/PNG/SVG export output.
+    pub preview_tone: TypstPreviewTone,
 }
 
 /// Alias for [`TypstRuntimePreferences`] used by host/preview configuration call sites.
@@ -181,5 +186,25 @@ impl TypstHostHooks {
         path.parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .map(Path::to_path_buf)
+    }
+
+    /// Collects unsaved in-memory `.typ` sibling buffers from the host `DocumentService`
+    /// so `#include` / `#import` previews reflect live cross-tab edits without touching disk.
+    ///
+    /// Strictly returns an empty map under `TypstSandboxPolicy::CurrentFileOnly` so shadow
+    /// overlays never bypass the current-file sandbox.
+    #[must_use]
+    pub fn collect_typst_shadow_sources(&self) -> HashMap<PathBuf, String> {
+        if self.runtime_preferences.sandbox == TypstSandboxPolicy::CurrentFileOnly {
+            return HashMap::new();
+        }
+        self.document_service
+            .as_ref()
+            .map(|service| {
+                service
+                    .registry_arc()
+                    .dirty_resident_sources_with_extension("typ")
+            })
+            .unwrap_or_default()
     }
 }

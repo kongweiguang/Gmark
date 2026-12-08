@@ -8,12 +8,13 @@
 
 use std::sync::Arc;
 
+use gmark_typst::TypstPreviewTone;
 use gmark_ui::{theme::Theme, visual_preferences::VisualPreferencesManager};
 use gpui::*;
 
 use super::TypstPreviewView;
 use super::cache::PageCacheKey;
-use super::layout::{SCROLLBAR_ACTIVE_WIDTH, SCROLLBAR_MARGIN, SCROLLBAR_WIDTH};
+use super::layout::{PT_TO_LPX, SCROLLBAR_ACTIVE_WIDTH, SCROLLBAR_MARGIN, SCROLLBAR_WIDTH};
 
 const PAGE_CORNER_RADIUS: f32 = 2.0;
 
@@ -135,7 +136,13 @@ fn paint_pages(
     } else {
         wb.border_subtle
     };
-    let paper_bg = wb.elevated_surface;
+    let tone = view.preview_tone();
+    let paper_bg: Hsla = match tone {
+        TypstPreviewTone::Paper => wb.elevated_surface,
+        TypstPreviewTone::SoftPaper => rgb(0xf3efe6).into(),
+        TypstPreviewTone::DarkInvert => rgb(0x1e2025).into(),
+    };
+    let jump_highlight = view.jump_highlight();
 
     for page_index in visible {
         let (Some(meta), Some(page_rect)) = (
@@ -180,7 +187,7 @@ fn paint_pages(
             border_style: BorderStyle::Solid,
         });
 
-        let exact_key = PageCacheKey::new(page_index, meta.content_hash, scale_milli);
+        let exact_key = PageCacheKey::with_tone(page_index, meta.content_hash, scale_milli, tone);
         let cache = view.cache();
         if let Some(exact) = cache.peek_exact(&exact_key) {
             let _ = window.paint_image(
@@ -191,7 +198,9 @@ fn paint_pages(
                 0,
                 false,
             );
-        } else if let Some(fallback) = cache.peek_fallback(page_index, meta.content_hash) {
+        } else if let Some(fallback) =
+            cache.peek_fallback_with_tone(page_index, meta.content_hash, tone)
+        {
             let _ = window.paint_image(
                 page_bounds,
                 page_bounds,
@@ -200,6 +209,40 @@ fn paint_pages(
                 0,
                 false,
             );
+        }
+
+        // Subtle transient forward-sync highlight band when jumping from source cursor to preview.
+        if let Some((hl_page, y_pt)) = jump_highlight
+            && hl_page == page_index
+        {
+            let band_h = 24.0_f32.min((page_h_lpx - 12.0).max(8.0));
+            let target_y = (y_pt * PT_TO_LPX * layout.zoom() - band_h * 0.45)
+                .clamp(6.0, (page_h_lpx - band_h - 6.0).max(6.0));
+            let inset_x = 10.0_f32.min(page_w_lpx * 0.08);
+            let band_w = (page_w_lpx - inset_x * 2.0).max(12.0);
+            let band_bounds = Bounds::new(
+                point(px(page_x_lpx + inset_x), px(page_y_lpx + target_y)),
+                size(px(band_w), px(band_h)),
+            );
+            window.paint_quad(PaintQuad {
+                bounds: band_bounds,
+                corner_radii: Corners::all(px(4.0)),
+                background: wb.accent.opacity(0.14).into(),
+                border_widths: Edges::default(),
+                border_color: wb.accent.opacity(0.0),
+                border_style: BorderStyle::Solid,
+            });
+            window.paint_quad(PaintQuad {
+                bounds: Bounds::new(
+                    point(px(page_x_lpx + inset_x), px(page_y_lpx + target_y)),
+                    size(px(3.0), px(band_h)),
+                ),
+                corner_radii: Corners::all(px(1.5)),
+                background: wb.accent.opacity(0.88).into(),
+                border_widths: Edges::default(),
+                border_color: wb.accent.opacity(0.0),
+                border_style: BorderStyle::Solid,
+            });
         }
     }
 }

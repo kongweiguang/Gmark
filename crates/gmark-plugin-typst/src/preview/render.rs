@@ -14,7 +14,7 @@ use super::cache::PageCacheKey;
 use super::canvas::TypstCanvasElement;
 use super::diagnostics::render_diagnostic_bar;
 use super::layout::TypstPreviewLayout;
-use super::toolbar::render_typst_toolbar;
+use super::toolbar::{TypstToolbarProps, render_typst_toolbar};
 use super::worker::PageRenderRequest;
 use super::{TypstPreviewView, current_theme};
 use crate::i18n::TypstStrings;
@@ -45,9 +45,10 @@ impl TypstPreviewView {
                 .total_cmp(&page_center_dist(&self.layout, b, center_y))
         });
 
+        let tone = self.preview_tone;
         for page_index in visible_order {
             if let Some(meta) = self.layout.pages().get(page_index) {
-                let key = PageCacheKey::new(page_index, meta.content_hash, scale_milli);
+                let key = PageCacheKey::with_tone(page_index, meta.content_hash, scale_milli, tone);
                 protected.insert(key);
                 if self.cache.contains(&key) {
                     self.cache.touch(&key);
@@ -58,6 +59,7 @@ impl TypstPreviewView {
                         content_hash: meta.content_hash,
                         scale_milli,
                         pixels_per_pt,
+                        tone,
                     });
                 }
             }
@@ -72,7 +74,7 @@ impl TypstPreviewView {
                 continue;
             }
             if let Some(meta) = self.layout.pages().get(page_index) {
-                let key = PageCacheKey::new(page_index, meta.content_hash, scale_milli);
+                let key = PageCacheKey::with_tone(page_index, meta.content_hash, scale_milli, tone);
                 protected.insert(key);
                 if !self.cache.contains(&key) {
                     wanted.push(PageRenderRequest {
@@ -80,6 +82,7 @@ impl TypstPreviewView {
                         content_hash: meta.content_hash,
                         scale_milli,
                         pixels_per_pt,
+                        tone,
                     });
                 }
             }
@@ -180,11 +183,15 @@ impl Render for TypstPreviewView {
 
         let canvas_area: AnyElement = if show_pages {
             let toolbar = render_typst_toolbar(
-                &self.layout,
-                14.0,
-                self.focus_handle.clone(),
-                &self.toolbar_focus_handles,
-                weak,
+                TypstToolbarProps {
+                    layout: &self.layout,
+                    preview_tone: self.preview_tone,
+                    has_jump_to_preview: self.on_jump_to_preview.is_some(),
+                    bottom_offset_px: 14.0,
+                    preview_focus: self.focus_handle.clone(),
+                    focus_handles: &self.toolbar_focus_handles,
+                    weak,
+                },
                 &theme,
                 cx,
             );

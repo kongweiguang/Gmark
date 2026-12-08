@@ -7,6 +7,7 @@
 //! Supports 120ms debouncing on live edits, latest-revision preemption, incremental
 //! `TypstCompilerSession` reuse, and straight-BGRA page rendering.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use gmark_typst::{
     CompiledTypstDoc, RenderedPageBgra, TypstCompilerSession, TypstDiagnostic, TypstOutlineItem,
-    TypstPageMeta, TypstWorldMode, render_page_straight_bgra,
+    TypstPageMeta, TypstPreviewTone, TypstWorldMode, render_page_straight_bgra_with_tone,
 };
 
 /// Default edit debounce window before triggering background Typst compilation (120 ms).
@@ -28,6 +29,7 @@ pub struct PageRenderRequest {
     pub content_hash: u64,
     pub scale_milli: u32,
     pub pixels_per_pt: f32,
+    pub tone: TypstPreviewTone,
 }
 
 /// Asynchronous events emitted from the Typst background worker to `TypstPreviewView`.
@@ -48,6 +50,7 @@ pub enum TypstWorkerEvent {
         page_index: usize,
         content_hash: u64,
         scale_milli: u32,
+        tone: TypstPreviewTone,
         bitmap: RenderedPageBgra,
     },
 }
@@ -58,6 +61,8 @@ struct PendingCompile {
     source: String,
     root_dir: Option<PathBuf>,
     main_path: Option<PathBuf>,
+    shadows: HashMap<PathBuf, String>,
+    force_invalidate: bool,
     ready_at: Instant,
 }
 
@@ -127,8 +132,34 @@ impl TypstWorker {
         root_dir: Option<PathBuf>,
         main_path: Option<PathBuf>,
     ) {
+        self.submit_compile_debounced_with_shadows(
+            revision,
+            source,
+            root_dir,
+            main_path,
+            HashMap::new(),
+        );
+    }
+
+    /// Submits a debounced compile job with in-memory shadow overlays for unsaved sibling `.typ` files.
+    pub fn submit_compile_debounced_with_shadows(
+        &self,
+        revision: u64,
+        source: String,
+        root_dir: Option<PathBuf>,
+        main_path: Option<PathBuf>,
+        shadows: HashMap<PathBuf, String>,
+    ) {
         let delay = self.debounce();
-        self.submit_compile_at(revision, source, root_dir, main_path, Instant::now() + delay);
+        self.enqueue_compile(PendingCompile {
+            revision,
+            source,
+            root_dir,
+            main_path,
+            shadows,
+            force_invalidate: false,
+            ready_at: Instant::now() + delay,
+        });
     }
 
     /// Submits an immediate compile job (no debounce delay), used on initial open and reload.
@@ -139,7 +170,36 @@ impl TypstWorker {
         root_dir: Option<PathBuf>,
         main_path: Option<PathBuf>,
     ) {
-        self.submit_compile_at(revision, source, root_dir, main_path, Instant::now());
+        self.submit_compile_immediate_with_shadows(
+            revision,
+            source,
+            root_dir,
+            main_path,
+            HashMap::new(),
+            false,
+        );
+    }
+
+    /// Submits an immediate compile job with in-memory shadow overlays and optional full auxiliary
+    /// cache invalidation (used by explicit Recompile / Save / Reload).
+    pub fn submit_compile_immediate_with_shadows(
+        &self,
+        revision: u64,
+        source: String,
+        root_dir: Option<PathBuf>,
+        main_path: Option<PathBuf>,
+        shadows: HashMap<PathBuf, String>,
+        force_invalidate: bool,
+    ) {
+        self.enqueue_compile(PendingCompile {
+            revision,
+            source,
+            root_dir,
+            main_path,
+            shadows,
+            force_invalidate,
+            ready_at: Instant::now(),
+        });
     }
 
     /// Replaces the prioritized list of pages to rasterize from the active compiled document.
@@ -165,25 +225,12 @@ impl TypstWorker {
         self.shared.1.notify_all();
     }
 
-    fn submit_compile_at(
-        &self,
-        revision: u64,
-        source: String,
-        root_dir: Option<PathBuf>,
-        main_path: Option<PathBuf>,
-        ready_at: Instant,
-    ) {
+    fn enqueue_compile(&self, job: PendingCompile) {
         let mut guard = lock_shared(&self.shared);
         if guard.shutdown {
             return;
         }
-        guard.pending_compile = Some(PendingCompile {
-            revision,
-            source,
-            root_dir,
-            main_path,
-            ready_at,
-        });
+        guard.pending_compile = Some(job);
         self.shared.1.notify_one();
     }
 }
@@ -288,6 +335,10 @@ fn execute_compile(
     let result = if local.session_identity.as_ref() == Some(&identity)
         && let Some(session) = local.session.as_ref()
     {
+        if job.force_invalidate {
+            session.invalidate_auxiliary_caches();
+        }
+        session.set_shadow_files(&job.shadows);
         session.update_and_compile(&job.source)
     } else {
         let mode = TypstWorldMode::WorkspaceFile {
@@ -295,6 +346,7 @@ fn execute_compile(
             main_path: job.main_path,
         };
         let session = TypstCompilerSession::new(&job.source, mode);
+        session.set_shadow_files(&job.shadows);
         let compiled = session.compile();
         local.session = Some(session);
         local.session_identity = Some(identity);
@@ -342,7 +394,9 @@ fn execute_page_render(
         }
     }
 
-    if let Ok(bitmap) = render_page_straight_bgra(doc, req.page_index, req.pixels_per_pt) {
+    if let Ok(bitmap) =
+        render_page_straight_bgra_with_tone(doc, req.page_index, req.pixels_per_pt, req.tone)
+    {
         let guard = lock_shared(shared);
         let superseded = guard.shutdown || guard.wanted_version != expected_version;
         drop(guard);
@@ -351,6 +405,7 @@ fn execute_page_render(
                 page_index: req.page_index,
                 content_hash: req.content_hash,
                 scale_milli: req.scale_milli,
+                tone: req.tone,
                 bitmap,
             });
         }

@@ -9,7 +9,7 @@ use gpui::{App, SharedString};
 use crate::document::TypstViewMode;
 use crate::i18n::TypstStrings;
 
-/// Builds the top-level `"Typst"` menu with View & Compile, Insert submenu, Preview submenu,
+/// Builds the top-level `"Typst"` menu with View & Compile, Insert submenu, Zoom & Page submenu,
 /// Convert & Export (`Markdown`/`PDF`/`PNG`/`SVG`/`Selection`), Outline, and Document Info.
 #[must_use]
 pub fn build_typst_menu_contribution(
@@ -177,6 +177,13 @@ pub fn build_typst_menu_contribution(
                 "typst.next_page",
                 preview_disabled,
             ),
+            DocumentMenuEntry::Separator,
+            custom_item(
+                "menu.format.typst_cycle_preview_tone",
+                strings.cycle_preview_tone_label(),
+                "typst.cycle_preview_tone",
+                preview_disabled,
+            ),
         ],
     };
 
@@ -205,6 +212,12 @@ pub fn build_typst_menu_contribution(
                 strings.recompile_label(),
                 "typst.recompile",
                 !can_preview,
+            ),
+            custom_item(
+                "menu.format.typst_jump_to_preview",
+                strings.jump_to_preview_label(),
+                "typst.jump_to_preview",
+                !can_preview || active_mode == TypstViewMode::Preview,
             ),
             custom_item(
                 "menu.format.typst_next_error",

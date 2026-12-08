@@ -351,6 +351,48 @@ impl TypstSandboxMode {
     }
 }
 
+/// Typst 交互预览纸面护眼外观（仅影响实时预览渲染，绝不影响 PDF/PNG/SVG 导出配色）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypstPreviewAppearance {
+    /// 纯净纸面（原始文档白底色彩，默认）。
+    #[default]
+    Paper,
+    /// 护眼暖纸（柔和降低纯白眩光，保留原始彩图色相）。
+    SoftPaper,
+    /// 夜间反色（暗色主题下智能色相保持亮度反转，深炭纸面配柔和亮字）。
+    DarkInvert,
+}
+
+impl TypstPreviewAppearance {
+    /// 返回按界面展示顺序排列的全部预览纸面外观模式。
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::Paper, Self::SoftPaper, Self::DarkInvert]
+    }
+
+    /// 返回稳定的 TOML 表示。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Paper => "paper",
+            Self::SoftPaper => "soft_paper",
+            Self::DarkInvert => "dark_invert",
+        }
+    }
+
+    /// 解析稳定的 TOML 表示；非法值由调用方独立回退。
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "paper" | "default" | "light" => Some(Self::Paper),
+            "soft_paper" | "soft-paper" | "soft" | "warm" => Some(Self::SoftPaper),
+            "dark_invert" | "dark-invert" | "invert" | "dark" => Some(Self::DarkInvert),
+            _ => None,
+        }
+    }
+}
+
 /// Typst 排版、预览、编译频率与安全沙箱偏好。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -359,6 +401,8 @@ pub struct TypstPreferences {
     pub paper_size: TypstPaperSize,
     /// 预览默认适应缩放方式（默认 `FitWidth`）。
     pub preview_fit_mode: TypstPreviewFitPreference,
+    /// 实时预览纸面外观（默认 `Paper`，仅影响预览不影响导出）。
+    pub preview_appearance: TypstPreviewAppearance,
     /// 实时编译频率（默认 `Realtime` 120ms）。
     pub compile_mode: TypstCompileMode,
     /// 外部文件引用沙箱边界（默认 `Workspace`）。

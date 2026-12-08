@@ -13,7 +13,8 @@ use gmark_config::{
     ExportPreferences, ImageDisplayMode, MediaDisplayPreferences, ResourceInsertBehavior,
     StartupOpenPreference, StatusBarButton, StatusBarPreferences, SystemVisualPreferences,
     ThemeAppearance, ThemePalette, ThemePreferences, TypstCompileMode, TypstPaperSize,
-    TypstPreferences, TypstPreviewFitPreference, TypstSandboxMode, VisualAccessibilityPreferences,
+    TypstPreferences, TypstPreviewAppearance, TypstPreviewFitPreference, TypstSandboxMode,
+    VisualAccessibilityPreferences,
     load_or_create_app_preferences_with_dirs, load_or_create_installation_id_with_dirs,
     read_app_preferences_with_dirs, read_recent_files_with_dirs, record_recent_file_with_dirs,
     remove_recent_file_with_dirs, save_app_preferences_with_dirs,
@@ -118,6 +119,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
             preview_fit_mode: TypstPreviewFitPreference::FitPage,
             compile_mode: TypstCompileMode::Balanced,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
+            preview_appearance: TypstPreviewAppearance::DarkInvert,
         },
     };
 
@@ -653,6 +655,7 @@ paper_size = "A5"
 preview_fit_mode = "unknown_fit"
 compile_mode = "on_save"
 sandbox_mode = "invalid_sandbox"
+preview_appearance = "invalid_tone"
 "#,
     )?;
     let partial = read_app_preferences_with_dirs(&dirs)?;
@@ -663,6 +666,10 @@ sandbox_mode = "invalid_sandbox"
     );
     assert_eq!(partial.typst.compile_mode, TypstCompileMode::OnSave);
     assert_eq!(partial.typst.sandbox_mode, TypstSandboxMode::Workspace);
+    assert_eq!(
+        partial.typst.preview_appearance,
+        TypstPreviewAppearance::Paper
+    );
 
     // 4. 全枚举往返序列化一致。
     let custom = AppPreferences {
@@ -671,6 +678,7 @@ sandbox_mode = "invalid_sandbox"
             preview_fit_mode: TypstPreviewFitPreference::ActualSize,
             compile_mode: TypstCompileMode::OnSave,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
+            preview_appearance: TypstPreviewAppearance::SoftPaper,
         },
         ..AppPreferences::default()
     };

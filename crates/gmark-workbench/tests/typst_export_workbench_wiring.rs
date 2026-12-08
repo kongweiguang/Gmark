@@ -92,6 +92,10 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         Some(false)
     );
     assert_eq!(
+        find_palette_enabled(md, "typst.jump_to_preview", &en),
+        Some(false)
+    );
+    assert_eq!(
         find_palette_enabled(md, "doc.export_selection", &en),
         Some(true)
     );
@@ -124,6 +128,10 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
     );
     assert_eq!(
         find_palette_enabled(typst, "typst.recompile", &zh),
+        Some(true)
+    );
+    assert_eq!(
+        find_palette_enabled(typst, "typst.jump_to_preview", &zh),
         Some(true)
     );
     assert_eq!(
@@ -331,6 +339,11 @@ fn format_menus_gate_markdown_and_expose_typst_fallback_menu() {
         assert!(menu_item_enabled(
             &typst_menu.items,
             "menu.format.typst.recompile",
+            typst_caps
+        ));
+        assert!(menu_item_enabled(
+            &typst_menu.items,
+            "menu.format.typst.jump_to_preview",
             typst_caps
         ));
         assert!(menu_item_enabled(

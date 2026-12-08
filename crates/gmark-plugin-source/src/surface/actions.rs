@@ -305,6 +305,70 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
+    /// Focuses the active `SourceLine` for the current `self.document.selection()` WITHOUT
+    /// collapsing the selection range.
+    ///
+    /// Designed for programmatic insertions (such as Typst snippets with selected placeholders)
+    /// where the active `SourceLine` must receive keyboard/IME focus immediately while keeping
+    /// its single-line or cross-line selection intact so typing replaces the placeholder.
+    pub fn focus_active_selection_line_preserving_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_pointer_drag(cx);
+        self.typing_group = None;
+        self.preferred_visual_x = None;
+
+        let selection = self.document.selection();
+        let anchor = self.point_for_doc_offset(selection.anchor.byte_offset);
+        let focus = self.point_for_doc_offset(selection.head.byte_offset);
+        let text_range = SourceTextRange::new(anchor, focus);
+        let (start_pt, end_pt) = text_range.ordered();
+        let active_line = focus.line.min(self.line_count().saturating_sub(1));
+
+        self.fold_projection.ensure_line_visible(active_line);
+        if text_range.is_multi_line() {
+            self.cross_line_selection = (!text_range.is_empty()).then_some(text_range);
+        } else {
+            self.clear_cross_line_selection(Some(active_line), cx);
+        }
+
+        self.active_line = active_line;
+        self.selection_anchor_line = Some(anchor.line);
+        self.selected_lines = Some(text_range.line_span());
+
+        self.scroll_to_real_line(active_line, ScrollStrategy::Center);
+        self.ensure_horizontal_column_visible(
+            active_line,
+            self.source_window_start
+                .saturating_add(focus.byte_col as u64),
+            cx,
+        );
+
+        if let Some(entity) = self.ensure_row_line(active_line, cx) {
+            self.suppress_line_edit_sync = true;
+            entity.update(cx, |source_line, cx| {
+                if text_range.is_multi_line() {
+                    source_line.move_to_with_preferred_x(focus.byte_col, None, cx);
+                } else {
+                    source_line.set_selection(
+                        start_pt.byte_col..end_pt.byte_col,
+                        text_range.is_reversed(),
+                        cx,
+                    );
+                }
+                let handle = source_line.focus_handle(cx);
+                window.focus(&handle, cx);
+            });
+            self.suppress_line_edit_sync = false;
+        }
+
+        self.sync_projected_selections(cx);
+        cx.emit(SourceSurfaceEvent::SelectionChanged(selection));
+        cx.notify();
+    }
+
     pub(super) fn handle_line_event(
         &mut self,
         line: usize,

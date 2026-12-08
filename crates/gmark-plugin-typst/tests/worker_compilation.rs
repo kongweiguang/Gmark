@@ -4,11 +4,12 @@
 //! latest-revision preemption, zero white-screen retention on syntax errors, straight-BGRA
 //! rasterization, and sandboxed `WorkspaceFile` root enforcement.
 
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gmark_plugin_typst::{PageRenderRequest, TypstWorker, TypstWorkerEvent};
-use gmark_typst::TypstDiagnosticSeverity;
+use gmark_typst::{TypstDiagnosticSeverity, TypstPreviewTone};
 
 struct CompiledOutcome {
     revision: u64,
@@ -70,6 +71,7 @@ fn worker_compiles_renders_straight_bgra_and_keeps_doc_on_syntax_error() {
         content_hash: first.pages[0].content_hash,
         scale_milli: 1000,
         pixels_per_pt: 1.0,
+        tone: TypstPreviewTone::Paper,
     }]);
     let rendered = loop {
         match rx.recv_timeout(Duration::from_secs(10)) {
@@ -107,20 +109,29 @@ fn worker_compiles_renders_straight_bgra_and_keeps_doc_on_syntax_error() {
         content_hash: first.pages[0].content_hash,
         scale_milli: 1500,
         pixels_per_pt: 1.5,
+        tone: TypstPreviewTone::DarkInvert,
     }]);
     let rerendered = loop {
         match rx.recv_timeout(Duration::from_secs(10)) {
             Ok(TypstWorkerEvent::PageRendered {
                 scale_milli,
+                tone,
                 bitmap,
                 ..
-            }) => break (scale_milli, bitmap),
+            }) => break (scale_milli, tone, bitmap),
             Ok(_) => continue,
             Err(err) => panic!("expected render from retained doc after syntax error: {err}"),
         }
     };
     assert_eq!(rerendered.0, 1500);
-    assert!(rerendered.1.width > rendered.1.width);
+    assert_eq!(rerendered.1, TypstPreviewTone::DarkInvert);
+    assert!(rerendered.2.width > rendered.1.width);
+    // Corner background pixel in DarkInvert mode must be dark charcoal, not bright white!
+    assert!(
+        rerendered.2.bgra[0] < 60 && rerendered.2.bgra[1] < 60 && rerendered.2.bgra[2] < 60,
+        "DarkInvert page margin should be dark charcoal, got BGRA {:?}",
+        &rerendered.2.bgra[..4]
+    );
 
     worker.shutdown();
 }
@@ -171,7 +182,7 @@ fn worker_workspace_sandbox_allows_local_include_and_blocks_untitled_disk_read()
         2,
         source.to_owned(),
         Some(dir.path().to_path_buf()),
-        Some(main_path),
+        Some(main_path.clone()),
     );
     let saved = recv_compiled(&rx, Duration::from_secs(10));
     assert!(saved.document.is_some());
@@ -179,6 +190,26 @@ fn worker_workspace_sandbox_allows_local_include_and_blocks_untitled_disk_read()
     assert!(!saved.pages.is_empty());
     assert_eq!(saved.outline.len(), 1);
     assert_eq!(saved.outline[0].title, "Included Heading");
+
+    // Unsaved in-memory shadow overlay for sibling helper.typ updates preview without writing disk!
+    let mut shadows = HashMap::new();
+    shadows.insert(
+        helper_path,
+        "= Unsaved Shadow Heading\n\nLive edit from sibling tab.".to_owned(),
+    );
+    worker.submit_compile_immediate_with_shadows(
+        3,
+        source.to_owned(),
+        Some(dir.path().to_path_buf()),
+        Some(main_path),
+        shadows,
+        false,
+    );
+    let shadowed = recv_compiled(&rx, Duration::from_secs(10));
+    assert!(shadowed.document.is_some());
+    assert!(shadowed.diagnostics.is_empty());
+    assert_eq!(shadowed.outline.len(), 1);
+    assert_eq!(shadowed.outline[0].title, "Unsaved Shadow Heading");
 
     worker.shutdown();
 }
@@ -199,6 +230,7 @@ fn worker_identical_wanted_pages_does_not_discard_in_flight_render() {
         content_hash: compiled.pages[0].content_hash,
         scale_milli: 1500,
         pixels_per_pt: 1.5,
+        tone: TypstPreviewTone::Paper,
     }];
 
     // Spam identical wanted requests (simulating 60Hz repaints while render is in flight).

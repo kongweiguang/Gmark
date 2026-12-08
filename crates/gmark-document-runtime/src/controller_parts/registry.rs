@@ -384,6 +384,48 @@ impl DocumentRegistry {
     ) -> Result<bool, ControllerError> {
         self.inner.remove_if_unleased(key, handle)
     }
+
+    /// 采集当前已打开、存在未保存修改且扩展名匹配 `ext_lower`（不含 `.`）的常驻文本文档内存快照。
+    ///
+    /// 先在注册表锁内克隆句柄列表再释放注册表锁，随后对每个控制器非阻塞 `try_lock`，确保绝不与活跃编辑死锁。
+    #[must_use]
+    pub fn dirty_resident_sources_with_extension(
+        &self,
+        ext_lower: &str,
+    ) -> HashMap<PathBuf, String> {
+        let mut ready_handles = Vec::new();
+        if let Ok(documents) = self.inner.documents.lock() {
+            for (key, slot) in documents.iter() {
+                let DocumentRegistryKey::File(path) = key else {
+                    continue;
+                };
+                let ext_matches = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(ext_lower));
+                if !ext_matches {
+                    continue;
+                }
+                if let Ok(state) = slot.state.lock()
+                    && let RegistrySlotState::Ready(handle) = &*state
+                {
+                    ready_handles.push(handle.clone());
+                }
+            }
+        }
+
+        let mut snapshots = HashMap::new();
+        for handle in ready_handles {
+            if let Ok(controller) = handle.0.controller.try_lock()
+                && controller.session().dirty
+                && let Some(resident) = controller.session().resident_snapshot()
+            {
+                let path = controller.session().file_identity.canonical_path.clone();
+                snapshots.insert(path, resident.text().to_owned());
+            }
+        }
+        snapshots
+    }
 }
 
 impl SaveAsReservation {

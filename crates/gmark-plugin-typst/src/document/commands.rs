@@ -16,7 +16,7 @@ use gmark_plugin_sdk::{
     PreparedSave, SaveMode,
 };
 use gmark_plugin_source::SourceSurfaceView;
-use gpui::{App, AppContext as _, Context, Entity, Focusable as _, SharedString, Window};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Window};
 
 use super::{TypstDocumentView, TypstViewMode};
 use crate::i18n::TypstStrings;
@@ -188,9 +188,8 @@ impl TypstDocumentView {
             let _ = src
                 .document()
                 .set_selection(SourceSelection::from_range(caret_start..caret_end, false));
-            src.focus_active_selection_line(window, cx);
+            src.focus_active_selection_line_preserving_selection(window, cx);
         });
-        self.source.focus_handle(cx).focus(window, cx);
         cx.notify();
         true
     }
@@ -367,7 +366,17 @@ impl TypstDocumentView {
             "typst.next_page" => self.preview.update(cx, |p, cx| p.next_page(cx)),
             "typst.recompile" => {
                 if self.can_preview(cx) {
-                    self.submit_source_to_preview(true, cx);
+                    self.submit_source_to_preview_with_options(true, true, cx);
+                }
+            }
+            "typst.jump_to_preview" => {
+                let _ = self.jump_preview_to_cursor(window, cx);
+            }
+            "typst.cycle_preview_tone" => {
+                if self.can_preview(cx) {
+                    self.preview.update(cx, |p, cx| {
+                        let _ = p.cycle_preview_tone(cx);
+                    });
                 }
             }
             "typst.next_error" => {
@@ -418,7 +427,7 @@ impl TypstDocumentView {
         // Always trigger a fresh background compile on Save so edits to external `#include`d
         // files/images and `OnSave` compile cadence refresh immediately on Ctrl+S.
         if self.can_preview(cx) {
-            self.submit_source_to_preview(true, cx);
+            self.submit_source_to_preview_with_options(true, true, cx);
         }
         self.emit_pane_event(
             PaneItemEvent::DirtyChanged {
@@ -475,7 +484,7 @@ impl TypstDocumentView {
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
         self.source.update(cx, |src, cx| src.reload_from_disk(cx))?;
         if self.can_preview(cx) {
-            self.submit_source_to_preview(true, cx);
+            self.submit_source_to_preview_with_options(true, true, cx);
         }
         cx.notify();
         Ok(())

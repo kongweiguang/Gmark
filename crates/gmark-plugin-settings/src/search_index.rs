@@ -223,6 +223,13 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
     },
     SearchIndexSpec {
         section: SettingsSection::Typst,
+        item_id: "typst.preview_appearance",
+        label_key: "label_typst_preview_appearance",
+        desc_key: "desc_typst_preview_appearance",
+        keywords: "typst preview paper tone appearance eye comfort soft warm dark invert night 预览 纸面 外观 护眼 暖纸 夜间 反色",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Typst,
         item_id: "typst.compile_mode",
         label_key: "label_typst_compile_mode",
         desc_key: "desc_typst_compile_mode",

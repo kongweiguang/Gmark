@@ -137,7 +137,7 @@ pub fn render_diagnostic_bar(
             .enumerate()
             .map(|(idx, diag)| {
                 let row_focus = preview.diag_row_focus_handles.get(idx).cloned();
-                let is_main_file = preview.is_main_file_location(diag.path.as_deref());
+                let is_main_file = diag.is_main_file;
                 let path_label = preview.format_diagnostic_path(diag.path.as_deref());
                 render_diagnostic_row(
                     DiagnosticRowSpec {

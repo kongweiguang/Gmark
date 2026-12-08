@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use gmark_typst::TypstPreviewTone;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{App, SharedString};
 
@@ -157,6 +158,44 @@ impl TypstStrings {
     }
 
     #[must_use]
+    pub fn jump_to_preview_label(&self) -> SharedString {
+        if self.zh {
+            "定位到预览位置"
+        } else {
+            "Jump to Preview"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn cycle_preview_tone_label(&self) -> SharedString {
+        if self.zh {
+            "切换预览纸面外观"
+        } else {
+            "Cycle Preview Paper Tone"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn preview_tone_tooltip(&self, tone: TypstPreviewTone) -> SharedString {
+        if self.zh {
+            match tone {
+                TypstPreviewTone::Paper => "预览纸面：纯白纸张（点击切换护眼柔纸 / 暗色反色）",
+                TypstPreviewTone::SoftPaper => "预览纸面：护眼柔纸（仅预览生效，不影响导出）",
+                TypstPreviewTone::DarkInvert => "预览纸面：暗色反色（仅预览生效，不影响导出）",
+            }
+        } else {
+            match tone {
+                TypstPreviewTone::Paper => "Preview Paper: Pure White (click to cycle Soft / Dark Invert)",
+                TypstPreviewTone::SoftPaper => "Preview Paper: Soft Warm Paper (preview only, exports unchanged)",
+                TypstPreviewTone::DarkInvert => "Preview Paper: Dark Invert (preview only, exports unchanged)",
+            }
+        }
+        .into()
+    }
+
+    #[must_use]
     pub fn next_error_label(&self) -> SharedString {
         if self.zh { "下一个错误" } else { "Next Error" }.into()
     }
@@ -266,9 +305,13 @@ impl TypstStrings {
         if self.zh { "插入" } else { "Insert" }.into()
     }
 
+    /// Localized label for the Typst zoom, fit, and page-navigation submenu.
+    ///
+    /// Kept distinct from [`Self::mode_preview_label`] (`"Preview"` / `"预览"`) so the top-level
+    /// Typst menu never shows two identically named entries.
     #[must_use]
     pub fn menu_preview_submenu(&self) -> SharedString {
-        if self.zh { "预览" } else { "Preview" }.into()
+        if self.zh { "缩放与翻页" } else { "Zoom & Page" }.into()
     }
 
     #[must_use]

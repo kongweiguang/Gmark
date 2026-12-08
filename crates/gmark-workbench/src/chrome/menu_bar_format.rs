@@ -393,6 +393,13 @@ fn build_typst_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
                 DocumentCommand::Custom("typst.recompile".to_owned()),
             ),
             doc_item(
+                "menu.format.typst.jump_to_preview",
+                &typst_export_i18n(strings, "action_jump_to_preview"),
+                None,
+                CommandCapabilityRequirement::ExportMarkdown,
+                DocumentCommand::Custom("typst.jump_to_preview".to_owned()),
+            ),
+            doc_item(
                 "menu.format.typst.next_error",
                 pick("下一个错误", "Next Error"),
                 None,
