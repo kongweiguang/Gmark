@@ -326,8 +326,11 @@ pub fn render_page_straight_bgra_with_tone(
 
 /// Resolves a UTF-8 byte offset in the active main Typst source to a rendered preview page location.
 ///
-/// Safely clamps out-of-range or mid-codepoint offsets onto a valid UTF-8 boundary and queries
-/// `typst_ide::jump_from_cursor` against the document's immutable main-source snapshot.
+/// Safely clamps out-of-range or mid-codepoint offsets onto a valid UTF-8 boundary. When the cursor
+/// sits on a main-file `HeadingElem`, resolves its authoritative layout position via Typst's
+/// `Introspector` first so front-matter `#outline()` TOC duplicates never hijack forward sync.
+/// For all other AST nodes, queries `typst_ide::jump_from_cursor` against the document's immutable
+/// main-source snapshot.
 #[must_use]
 pub fn jump_from_cursor(doc: &CompiledTypstDoc, byte_offset: usize) -> Option<TypstPreviewLocation> {
     let source = doc.snapshot().main_source();
@@ -337,18 +340,51 @@ pub fn jump_from_cursor(doc: &CompiledTypstDoc, byte_offset: usize) -> Option<Ty
         clamped -= 1;
     }
 
-    let positions = typst_ide::jump_from_cursor(doc.paged_document(), source, clamped);
-    for pos in positions {
-        let page_index = pos.page.get().saturating_sub(1);
-        if page_index < doc.document.pages().len() {
-            return Some(TypstPreviewLocation {
+    let page_count = doc.document.pages().len();
+    let lines = source.lines();
+    let cursor_line = lines.byte_to_line(clamped);
+
+    // 1. Authoritative heading disambiguation: if the cursor is on a main-file heading's span or
+    //    source line, jump directly to that heading's introspected body position (never its `#outline()` copy).
+    let introspector = doc.document.introspector();
+    for elem in introspector.query(&HeadingElem::ELEM.select()).iter() {
+        let span = elem.span();
+        if span.id() != Some(source.id()) {
+            continue;
+        }
+        let Some(range) = doc.snapshot().range(span) else {
+            continue;
+        };
+        let on_span = clamped >= range.start && clamped <= range.end;
+        let on_line = cursor_line.is_some() && lines.byte_to_line(range.start) == cursor_line;
+        if (on_span || on_line)
+            && let Some(loc) = elem.location()
+            && let Some(pos) = introspector.position(loc)
+        {
+            let page_index = pos.page.get().saturating_sub(1);
+            if page_index < page_count {
+                return Some(TypstPreviewLocation {
+                    page_index,
+                    x_pt: (pos.point.x.to_pt() as f32).max(0.0),
+                    y_pt: (pos.point.y.to_pt() as f32).max(0.0),
+                });
+            }
+        }
+    }
+
+    // 2. General AST forward sync via `typst_ide::jump_from_cursor`. When multiple frames carry
+    //    the same span (e.g. front-matter summary + body), prefer the last valid body occurrence.
+    typst_ide::jump_from_cursor(doc.paged_document(), source, clamped)
+        .into_iter()
+        .filter_map(|pos| {
+            let page_index = pos.page.get().saturating_sub(1);
+            (page_index < page_count).then(|| TypstPreviewLocation {
                 page_index,
                 x_pt: (pos.point.x.to_pt() as f32).max(0.0),
                 y_pt: (pos.point.y.to_pt() as f32).max(0.0),
-            });
-        }
-    }
-    None
+            })
+        })
+        .next_back()
 }
 
 /// Resolves a click at `(x_pt, y_pt)` on `page_index` back to a source location.

@@ -440,4 +440,20 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         zh.get("typst_export.action_recompile_typst"),
         Some("重新编译 Typst")
     );
+    assert_eq!(
+        en.get("settings_tab.label_typst_preview_appearance"),
+        Some("Preview Paper Tone")
+    );
+    assert_eq!(
+        zh.get("settings_tab.label_typst_preview_appearance"),
+        Some("预览纸面外观")
+    );
+    assert_eq!(
+        en.get("typst_export.action_jump_to_preview"),
+        Some("Jump to Typst Preview")
+    );
+    assert_eq!(
+        zh.get("typst_export.action_jump_to_preview"),
+        Some("定位到 Typst 预览位置")
+    );
 }

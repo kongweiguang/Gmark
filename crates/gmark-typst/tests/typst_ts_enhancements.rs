@@ -154,6 +154,23 @@ fn jump_from_cursor_resolves_multipage_positions_and_handles_unicode_boundaries(
     // Mid-UTF-8 byte offset and out-of-range offset must never panic.
     let _ = jump_from_cursor(&doc, p2_offset + 1);
     let _ = jump_from_cursor(&doc, usize::MAX);
+
+    // When `#outline()` is present on page 1, jumping from a page-2 heading must land on the
+    // real heading on page 2 (index 1) rather than its TOC duplicate on page 1 (index 0).
+    let with_outline = concat!(
+        "#outline()\n\n",
+        "= First Section\n\nBody one.\n\n",
+        "#pagebreak()\n\n",
+        "= Second Section\n\nBody two.\n",
+    );
+    let outline_res = compile_document(with_outline, TypstWorldMode::offline_empty());
+    let outline_doc = outline_res.document.expect("outline doc compiles");
+    let h2_offset = with_outline.find("Second Section").expect("Second Section");
+    let h2_loc = jump_from_cursor(&outline_doc, h2_offset).expect("jump to Second Section");
+    assert_eq!(
+        h2_loc.page_index, 1,
+        "heading jump must target real page-2 heading, not front-matter #outline() entry on page 1"
+    );
 }
 
 #[test]
