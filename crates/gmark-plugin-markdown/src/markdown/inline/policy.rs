@@ -106,6 +106,8 @@ pub(super) fn escaped_sequence_token_len(tokens: &[CharToken], index: usize) -> 
         || matches_sequence(tokens, next_index, "`")
         || matches_sequence(tokens, next_index, "^")
         || matches_sequence(tokens, next_index, "=")
+        || matches_sequence(tokens, next_index, "!")
+        || matches_sequence(tokens, next_index, "$")
     {
         Some(1)
     } else {
@@ -113,7 +115,126 @@ pub(super) fn escaped_sequence_token_len(tokens: &[CharToken], index: usize) -> 
     }
 }
 
+/// 判断字节位置 `index` 是否为独立的双等号 `==`（前后均非 `=`），避免误转义单等号或 `===`。
+fn is_double_equals_at(text: &str, index: usize) -> bool {
+    let bytes = text.as_bytes();
+    bytes.get(index..index + 2) == Some(b"==")
+        && index.checked_sub(1).and_then(|i| bytes.get(i)) != Some(&b'=')
+        && bytes.get(index + 2) != Some(&b'=')
+}
+
+/// 判断字面量 `$` 是否会在二次解析时被 `parse_inline_math` 识别为行内公式。
+fn literal_dollar_needs_escape(text: &str, index: usize) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.get(index) != Some(&b'$')
+        || index.checked_sub(1).and_then(|i| bytes.get(i)) == Some(&b'$')
+        || bytes.get(index + 1) == Some(&b'$')
+    {
+        return false;
+    }
+    let Some(rest) = text.get(index + 1..) else {
+        return false;
+    };
+    let line_end = rest.find(['\n', '\r']).unwrap_or(rest.len());
+    let line = &rest[..line_end];
+    let Some(first) = line.chars().next() else {
+        return false;
+    };
+    if first.is_whitespace() {
+        return false;
+    }
+    let line_bytes = line.as_bytes();
+    let mut cursor = first.len_utf8();
+    while cursor < line_bytes.len() {
+        if line_bytes[cursor] == b'$'
+            && line_bytes.get(cursor + 1) != Some(&b'$')
+            && line[..cursor]
+                .chars()
+                .next_back()
+                .is_some_and(|prev| !prev.is_whitespace())
+        {
+            return true;
+        }
+        cursor += line[cursor..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+    }
+    false
+}
+
+/// 判断字面量 `[` 是否会触发脚注 `[^id]` 或链接 `[label](url)` / `[label][ref]`，
+/// 保留普通 `[TOC]`、`[1]` 等无害方括号不做过度转义。
+fn literal_bracket_needs_escape(text: &str, index: usize) -> bool {
+    let Some(rest) = text.get(index..) else {
+        return false;
+    };
+    if !rest.starts_with('[') {
+        return false;
+    }
+    // 若紧跟 `!` 之后，前面的 `!` 已由 `\![` 转义且 `locate_inline_link` 会跳过 `![`。
+    if index > 0 && text.as_bytes().get(index - 1) == Some(&b'!') {
+        return false;
+    }
+    if rest.starts_with("[^") && rest[2..].contains(']') {
+        return true;
+    }
+    let mut depth = 0usize;
+    let mut close_rel = None;
+    for (rel, ch) in rest[1..].char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' if depth == 0 => {
+                close_rel = Some(1 + rel);
+                break;
+            }
+            ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let Some(close_rel) = close_rel else {
+        return false;
+    };
+    let after = &rest[close_rel + 1..];
+    (after.starts_with('(') && after[1..].contains(')'))
+        || (after.starts_with('[') && after[1..].contains(']'))
+}
+
+fn push_escaped_literal(
+    escaped: &mut String,
+    markdown_to_visible: &mut Vec<usize>,
+    visible_index: usize,
+    replacement: &str,
+) {
+    let start = escaped.len();
+    escaped.push_str(replacement);
+    markdown_to_visible.resize(escaped.len() + 1, visible_index);
+    for local in 0..=escaped.len() - start {
+        markdown_to_visible[start + local] = visible_index;
+    }
+}
+
+/// 将字面量正文转义为可无损往返的 Markdown，并同步维护可见偏移与源码偏移的双向映射。
+///
+/// 与 `parse_until` / `escaped_sequence_token_len` 严格对称：仅转义会再次触发行内语法的字符或序列
+/// （包括独立 `==`、`\![...]`、`\[^...]`、`\[...](...)` 与成对 `\$...$`），不对单个 `=`、`!` 或 `[TOC]` 过度转义。
 pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownOffsetMap {
+    const LITERAL_PREFIX_ESCAPES: &[(&str, &str)] = &[
+        ("</strong>", "\\</strong>"),
+        ("<strong>", "\\<strong>"),
+        ("</em>", "\\</em>"),
+        ("<em>", "\\<em>"),
+        ("</u>", "\\</u>"),
+        ("<u>", "\\<u>"),
+        ("\\", "\\\\"),
+        ("*", "\\*"),
+        ("_", "\\_"),
+        ("~", "\\~"),
+        ("^", "\\^"),
+        ("`", "\\`"),
+    ];
+
     let mut escaped = String::new();
     let mut visible_to_markdown = vec![0; text.len() + 1];
     let mut markdown_to_visible = vec![0];
@@ -121,153 +242,51 @@ pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownO
 
     while index < text.len() {
         visible_to_markdown[index] = escaped.len();
-        if text[index..].starts_with("</strong>") {
-            let start = escaped.len();
-            escaped.push('\\');
-            escaped.push_str("</strong>");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 9;
+        let rest = &text[index..];
+
+        if let Some((prefix, replacement)) = LITERAL_PREFIX_ESCAPES
+            .iter()
+            .find(|(prefix, _)| rest.starts_with(prefix))
+        {
+            push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, replacement);
+            index += prefix.len();
             continue;
         }
 
-        if text[index..].starts_with("<strong>") {
-            let start = escaped.len();
-            escaped.push('\\');
-            escaped.push_str("<strong>");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 8;
-            continue;
-        }
-
-        if text[index..].starts_with("</em>") {
-            let start = escaped.len();
-            escaped.push('\\');
-            escaped.push_str("</em>");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 5;
-            continue;
-        }
-
-        if text[index..].starts_with("<em>") {
-            let start = escaped.len();
-            escaped.push('\\');
-            escaped.push_str("<em>");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 4;
-            continue;
-        }
-
-        if text[index..].starts_with("</u>") {
-            let start = escaped.len();
-            escaped.push('\\');
-            escaped.push_str("</u>");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 4;
-            continue;
-        }
-
-        if text[index..].starts_with("<u>") {
-            let start = escaped.len();
-            escaped.push('\\');
-            escaped.push_str("<u>");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 3;
-            continue;
-        }
-
-        if text[index..].starts_with('\\') {
-            let start = escaped.len();
-            escaped.push_str("\\\\");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
+        if is_double_equals_at(text, index) {
+            push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\=");
             index += 1;
             continue;
         }
 
-        if text[index..].starts_with('*') {
-            let start = escaped.len();
-            escaped.push_str("\\*");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
+        if rest.starts_with("![") && rest[2..].contains(']') {
+            push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\!");
             index += 1;
             continue;
         }
 
-        if text[index..].starts_with('_') {
-            let start = escaped.len();
-            escaped.push_str("\\_");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
+        if literal_bracket_needs_escape(text, index) {
+            push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\[");
             index += 1;
             continue;
         }
 
-        if text[index..].starts_with('~') {
-            let start = escaped.len();
-            escaped.push_str("\\~");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
+        if literal_dollar_needs_escape(text, index) {
+            push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\$");
             index += 1;
             continue;
         }
 
-        if text[index..].starts_with('^') {
-            let start = escaped.len();
-            escaped.push_str("\\^");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 1;
-            continue;
-        }
-
-        if text[index..].starts_with('`') {
-            let start = escaped.len();
-            escaped.push_str("\\`");
-            markdown_to_visible.resize(escaped.len() + 1, index);
-            for local in 0..=escaped.len() - start {
-                markdown_to_visible[start + local] = index;
-            }
-            index += 1;
-            continue;
-        }
-
-        let Some(ch) = text[index..].chars().next() else {
+        let Some(ch) = rest.chars().next() else {
             break;
         };
-        let start = escaped.len();
-        escaped.push(ch);
-        markdown_to_visible.resize(escaped.len() + 1, index);
-        for local in 0..=escaped.len() - start {
-            markdown_to_visible[start + local] = index;
-        }
+        let mut buf = [0u8; 4];
+        push_escaped_literal(
+            &mut escaped,
+            &mut markdown_to_visible,
+            index,
+            ch.encode_utf8(&mut buf),
+        );
         index += ch.len_utf8();
     }
     visible_to_markdown[text.len()] = escaped.len();

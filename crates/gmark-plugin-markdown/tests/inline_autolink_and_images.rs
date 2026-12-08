@@ -694,3 +694,73 @@ async fn inline_image_retry_request_survives_focus_sync_and_duplicate_missing_pa
         "duplicate missing inline images must render fallback retry pills safely"
     );
 }
+
+/// 回归验证：所有转义行内语法（`\==literal==`、`\$x\$`、`\![alt](src)`、`\[label](./doc.md)`、`\[^1]`、
+/// `x\^2\^`、`H\~2\~O`）经过多轮 `from_markdown -> serialize_markdown -> from_markdown` 保持 100% 幂等，
+/// 且不对单个 `=`、`===`、`!`、`[TOC]`、`$5` 等无害字面量过度转义。
+#[test]
+fn escaped_inline_triggers_roundtrip_idempotently_without_over_escaping() {
+    // 1) 真实复现句（00-rendering-showcase.md 第 18 行）：二次同步链接引用后不得触发高亮。
+    let showcase = "行内代码 `==not highlight==` 与转义 \\==literal== 不会误触发高亮。";
+    let t1 = InlineTextTree::from_markdown(showcase);
+    assert!(t1.fragments.iter().all(|f| !f.style.highlight));
+    assert_eq!(
+        t1.visible_text(),
+        "行内代码 ==not highlight== 与转义 ==literal== 不会误触发高亮。"
+    );
+    let md1 = t1.serialize_markdown();
+    let t2 = InlineTextTree::from_markdown(&md1);
+    assert_eq!(t2, t1, "second roundtrip must keep escaped ==literal== unhighlighted");
+    assert_eq!(t2.serialize_markdown(), md1);
+
+    // 2) 全量行内触发符多轮往返幂等性（数学、图片、链接、脚注、上下标、删除线）。
+    for (source, expected_visible) in [
+        ("公式转义 \\$x^2\\$ 保持原样", "公式转义 $x^2$ 保持原样"),
+        ("图片转义 \\![alt](./a.svg) 保持原样", "图片转义 ![alt](./a.svg) 保持原样"),
+        ("链接转义 \\[文档](./doc.md) 保持原样", "链接转义 [文档](./doc.md) 保持原样"),
+        ("脚注转义 \\[^1] 保持原样", "脚注转义 [^1] 保持原样"),
+        ("脚本转义 x\\^2\\^ 与 H\\~2\\~O", "脚本转义 x^2^ 与 H~2~O"),
+    ] {
+        let first = InlineTextTree::from_markdown(source);
+        assert_eq!(first.visible_text(), expected_visible, "source={source:?}");
+        assert!(
+            first.fragments.iter().all(|f| {
+                !f.style.highlight
+                    && !f.style.has_script()
+                    && f.math.is_none()
+                    && f.image.is_none()
+                    && f.link.is_none()
+                    && f.footnote.is_none()
+            }),
+            "escaped syntax must stay plain literal: {source:?}, got {:?}",
+            first.fragments
+        );
+        let serialized_once = first.serialize_markdown();
+        let second = InlineTextTree::from_markdown(&serialized_once);
+        assert_eq!(
+            second, first,
+            "second parse drifted for {source:?} via {serialized_once:?}"
+        );
+        assert_eq!(
+            second.serialize_markdown(),
+            serialized_once,
+            "third serialize not idempotent for {source:?}"
+        );
+    }
+
+    // 3) 不对单个 `=`、`===`、`!`、`[TOC]`、货币 `$5` 过度转义。
+    for plain in [
+        "a = b + 1",
+        "a === b",
+        "Hello! World!",
+        "[TOC]",
+        "price is $5 or $10",
+    ] {
+        let tree = InlineTextTree::from_markdown(plain);
+        assert_eq!(
+            tree.serialize_markdown(),
+            plain,
+            "harmless literal must not be over-escaped: {plain:?}"
+        );
+    }
+}
