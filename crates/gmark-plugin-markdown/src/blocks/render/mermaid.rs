@@ -414,6 +414,7 @@ impl Block {
                 .into_any_element(),
             MermaidViewMode::Split if narrow => {
                 let source = render_source(heights.source_height, cx);
+                let needs_scroll = preview_needs_scroll(available_width, heights.preview_height);
                 let preview = self.render_mermaid_content(
                     theme,
                     window,
@@ -446,18 +447,31 @@ impl Block {
                             .w_full()
                             .h(px(heights.preview_height))
                             .min_w(px(0.0))
-                            .overflow_scroll()
-                            .track_scroll(&preview_scroll_handle)
+                            .when(needs_scroll, |pane| {
+                                pane.overflow_scroll().track_scroll(&preview_scroll_handle)
+                            })
+                            .when(!needs_scroll, |pane| pane.overflow_hidden())
+                            .on_click(cx.listener(|block, event: &ClickEvent, window, cx| {
+                                if event.click_count() >= 2 {
+                                    block.set_mermaid_view_mode(
+                                        MermaidViewMode::Preview,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }))
                             .child(preview),
                     )
                     .into_any_element()
             }
             MermaidViewMode::Split => {
                 let source = render_source(heights.body_height, cx);
+                let split_preview_width = ((available_width - 1.0) / 2.0).max(1.0);
+                let needs_scroll = preview_needs_scroll(split_preview_width, heights.body_height);
                 let preview = self.render_mermaid_content(
                     theme,
                     window,
-                    ((available_width - 1.0) / 2.0).max(1.0),
+                    split_preview_width,
                     heights.body_height,
                     cx,
                 );
@@ -493,8 +507,19 @@ impl Block {
                             .w(Length::Definite(relative(0.5)))
                             .h_full()
                             .min_w(px(0.0))
-                            .overflow_scroll()
-                            .track_scroll(&preview_scroll_handle)
+                            .when(needs_scroll, |pane| {
+                                pane.overflow_scroll().track_scroll(&preview_scroll_handle)
+                            })
+                            .when(!needs_scroll, |pane| pane.overflow_hidden())
+                            .on_click(cx.listener(|block, event: &ClickEvent, window, cx| {
+                                if event.click_count() >= 2 {
+                                    block.set_mermaid_view_mode(
+                                        MermaidViewMode::Preview,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }))
                             .child(preview),
                     )
                     .into_any_element()

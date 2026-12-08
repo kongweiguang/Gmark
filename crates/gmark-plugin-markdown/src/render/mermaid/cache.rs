@@ -22,7 +22,7 @@ const MERMAID_MAX_NATURAL_UPSCALE: f32 = 1.08;
 const MERMAID_FIT_MARGIN_RATIO: f32 = 0.96;
 const MERMAID_WIDTH_QUANTIZE_STEP: f32 = 16.0;
 
-pub(super) const MERMAID_RENDER_CACHE_VERSION: u8 = 11;
+pub(super) const MERMAID_RENDER_CACHE_VERSION: u8 = 13;
 
 static PROCESS_MERMAID_CACHE: OnceLock<Result<tempfile::TempDir, String>> = OnceLock::new();
 

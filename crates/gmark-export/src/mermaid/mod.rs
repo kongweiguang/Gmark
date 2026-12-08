@@ -20,7 +20,7 @@ pub use palette::{
     MERMAID_BASE_FONT_SIZE, MERMAID_FONT_FAMILY, MermaidPalette, blend_rgb, contrast_text_rgb,
     relative_luminance, rgb_to_hex,
 };
-use polish::{polish_rendered_svg, unify_layout_theme};
+use polish::{GanttTrimBounds, polish_rendered_svg, unify_layout_theme};
 
 const SUPPORTED_MERMAID_PREFIXES: &[(&str, &str)] = &[
     ("sequencediagram", "sequence"),
@@ -88,15 +88,37 @@ pub fn build_mermaid_render_options(
     }
     options.layout.flowchart.routing.enable_grid_router = false;
 
-    // State 图：从根因消除非级联边距松弛导致的终态节点错位与连线回折，并补偿渲染器内部 0.85x 缩字。
+    // State 图：
+    // 1. 关闭非级联 `flowchart.objective`，杜绝终态 `[*]` 被推到右侧；
+    // 2. 关闭 `flowchart.auto_spacing`，防止 `policy.rs` 按小节点尺寸把 rank_spacing 压到 ~21px
+    //    且跳过 `flowchart_label_spacing_floor`，导致边标签盖满整段连线箭头并撞在一起；
+    // 3. 补偿渲染器内部 0.85x 缩字，保持跨图表字号一致。
     if diagram_label == Some("state") {
         options.layout.flowchart.objective.enabled = false;
-        options.layout.rank_spacing = 60.0;
-        options.layout.node_spacing = 60.0;
+        options.layout.flowchart.auto_spacing.enabled = false;
+        options.layout.rank_spacing = 78.0;
+        options.layout.node_spacing = 72.0;
         options.theme.font_size = (MERMAID_BASE_FONT_SIZE / 0.88).clamp(13.5, 16.0);
     }
 
-    // Pie：适度拉开图例行距，提升右侧图例可读性与呼吸感。
+    // ER 图：`policy.rs` 会把 ER 间距额外乘以 0.80 并触发 `auto_spacing` 压缩，
+    // 关闭 `auto_spacing` 并抬高基础 rank_spacing（86 * 0.80 ≈ 69px），
+    // 确保关系标签与两端鸦脚基数符号（|| / o{）之间都有清晰可见的连线与留白。
+    if diagram_label == Some("er") {
+        options.layout.flowchart.auto_spacing.enabled = false;
+        options.layout.rank_spacing = 86.0;
+        options.layout.node_spacing = 72.0;
+    }
+
+    // Class 图：同样关闭 `auto_spacing` 压缩并给出充足层距，避免关系标签贴紧类框与箭头。
+    if diagram_label == Some("class") {
+        options.layout.flowchart.auto_spacing.enabled = false;
+        options.layout.rank_spacing = 70.0;
+        options.layout.node_spacing = 60.0;
+    }
+
+    // Pie：给标题与饼图外缘留足呼吸间距，同时适度拉开右侧图例行距。
+    options.layout.pie.margin = 48.0;
     options.layout.pie.legend_rect_size = 13.0;
     options.layout.pie.legend_spacing = 6.0;
 
@@ -138,7 +160,7 @@ pub fn build_mermaid_render_options(
     options.layout.gitgraph.branch_label_bg_pad_x = 22.0;
     options.layout.gitgraph.branch_label_text_offset_x = 8.0;
     options.layout.gitgraph.commit_label_font_size = 11.0;
-    options.layout.gitgraph.commit_label_bg_opacity = 0.75;
+    options.layout.gitgraph.commit_label_bg_opacity = 0.94;
 
     // Requirement：消除默认浅紫底与纯黑字，统一融入当前主题。
     options.layout.requirement.fill = rgb_to_hex(palette.surface);
@@ -176,7 +198,16 @@ pub fn render_mermaid_svg(source: &str, palette: MermaidPalette) -> anyhow::Resu
     let gantt_trim_bounds = match &layout.diagram {
         mermaid_rs_renderer::layout::DiagramData::Gantt(g) => {
             let chart_right = g.chart_x + g.chart_width;
-            Some((chart_right + g.label_x, chart_right))
+            let left_accent_w = if g.sections.is_empty() {
+                0.0
+            } else {
+                (options.theme.font_size * 0.3).max(3.0)
+            };
+            Some(GanttTrimBounds {
+                old_full_w: chart_right + g.label_x,
+                chart_right,
+                left_accent_w,
+            })
         }
         _ => None,
     };
@@ -286,6 +317,24 @@ mod tests {
     }
 
     #[test]
+    fn edge_cases_sectionless_journey_sectionless_gantt_and_lr_er_render_safely() {
+        let cases = [
+            "journey\n  title 无分组旅程\n  第一步: 5: 用户\n  第二步: 2: 用户",
+            "gantt\n  title 无分组甘特\n  dateFormat YYYY-MM-DD\n  单任务 :active, t1, 2026-08-01, 2d",
+            "erDiagram\n  direction LR\n  USER ||--o{ ORDER : places\n  USER {\n    string id\n    string name\n  }\n  ORDER {\n    string id\n    string total\n  }",
+        ];
+        for palette in [dark_palette(), light_palette()] {
+            for src in cases {
+                let svg = render_mermaid_svg(src, palette)
+                    .unwrap_or_else(|err| panic!("edge case failed `{src}`: {err}"));
+                assert!(svg.contains("<svg"));
+                assert!(!svg.contains("NaN"), "NaN coordinate leaked in `{src}`");
+                assert!(!svg.contains("inf"), "Inf coordinate leaked in `{src}`");
+            }
+        }
+    }
+
+    #[test]
     fn journey_sections_share_single_horizontal_row_and_fit_within_baseline() {
         let source = "journey\n    title 第一次查看渲染示例\n    section 打开\n      选择 gmark-docs: 5: 读者\n      打开总览: 5: 读者\n    section 检查\n      切换 Preview: 4: 读者\n      查看代码和公式: 5: 读者\n      调整窗口宽度: 3: 读者";
         let palette = dark_palette();
@@ -367,6 +416,142 @@ mod tests {
         assert!(
             (end_cx - exported_cx).abs() < 12.0,
             "terminal [*] marker must align horizontally with final state, got exported_cx={exported_cx} vs end_cx={end_cx}"
+        );
+    }
+
+    #[test]
+    fn state_diagram_edge_labels_never_bury_arrows_or_collide_with_each_other() {
+        let source = "stateDiagram-v2\n    [*] --> 草稿\n    草稿 --> 编辑中: 开始修改\n    编辑中 --> 已保存: 保存成功\n    编辑中 --> 草稿: 放弃修改\n    已保存 --> 已导出: 导出完成\n    已导出 --> [*]";
+        let palette = light_palette();
+        let options = build_mermaid_render_options(source, palette);
+        let parsed = mermaid_rs_renderer::parse_mermaid_strict(source).expect("state parses");
+        let mut layout =
+            mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
+        unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
+
+        // 1. 主干相邻状态间必须留足垂直连线通道（>= 56px），确保边标签不会盖满整段箭头。
+        let node_by_text = |text: &str| {
+            layout
+                .nodes
+                .values()
+                .find(|n| n.label.lines.iter().any(|l| l.contains(text)))
+                .unwrap_or_else(|| panic!("missing state node `{text}`"))
+        };
+        for (upper, lower) in [("草稿", "编辑中"), ("编辑中", "已保存"), ("已保存", "已导出")]
+        {
+            let u = node_by_text(upper);
+            let l = node_by_text(lower);
+            let gap = l.y - (u.y + u.height);
+            assert!(
+                gap >= 56.0,
+                "state vertical gap {upper}->{lower} too small ({gap:.1}px < 56px), label would bury arrow"
+            );
+            // 同轴正向边必须保持笔直（无 `└─┐` 绕行自身标签的歪折）且标签严丝合缝居中在连线上。
+            let edge = layout
+                .edges
+                .iter()
+                .find(|e| e.from == u.id && e.to == l.id)
+                .unwrap_or_else(|| panic!("missing edge {upper}->{lower}"));
+            assert_eq!(
+                edge.points.len(),
+                2,
+                "coaxial state edge {upper}->{lower} must be a straight 2-point segment, got {:?}",
+                edge.points
+            );
+            assert!(
+                (edge.points[0].0 - edge.points[1].0).abs() <= 0.5,
+                "coaxial state edge {upper}->{lower} must stay vertical, got {:?}",
+                edge.points
+            );
+            let anchor = edge.label_anchor.expect("edge label anchor");
+            assert!(
+                (anchor.0 - edge.points[0].0).abs() <= 0.5,
+                "coaxial state edge label {upper}->{lower} must be centered on line x={}, got {}",
+                edge.points[0].0,
+                anchor.0
+            );
+        }
+
+        // 2. 从渲染后的 SVG 中提取全部边标签矩形，验证两两零重叠且完全位于画布内、不压节点。
+        let svg = render_mermaid_svg(source, palette).expect("state svg renders");
+        let label_rects = extract_edge_label_rects(&svg);
+        assert_eq!(label_rects.len(), 4, "expected 4 state transition labels");
+
+        for (i, r1) in label_rects.iter().enumerate() {
+            assert!(
+                r1.0 >= 1.0 && r1.0 + r1.2 <= layout.width + 2.0,
+                "edge label rect {r1:?} clipped outside canvas width {}",
+                layout.width
+            );
+            for r2 in &label_rects[i + 1..] {
+                let separated = r1.0 + r1.2 + 6.0 <= r2.0
+                    || r2.0 + r2.2 + 6.0 <= r1.0
+                    || r1.1 + r1.3 + 6.0 <= r2.1
+                    || r2.1 + r2.3 + 6.0 <= r1.1;
+                assert!(
+                    separated,
+                    "state edge label rects collided/too close: {r1:?} vs {r2:?}"
+                );
+            }
+            for node in layout.nodes.values().filter(|n| !n.hidden) {
+                let overlaps_node = r1.0 < node.x + node.width
+                    && r1.0 + r1.2 > node.x
+                    && r1.1 < node.y + node.height
+                    && r1.1 + r1.3 > node.y;
+                assert!(
+                    !overlaps_node,
+                    "state edge label rect {r1:?} overlapped node `{}` ({}, {}, {}, {})",
+                    node.id, node.x, node.y, node.width, node.height
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn er_and_class_edges_keep_visible_shaft_clearance_around_labels() {
+        let er_source = "erDiagram\n    WORKSPACE ||--o{ DOCUMENT : contains\n    DOCUMENT ||--o{ ASSET : references\n    DOCUMENT {\n        string id\n        string path\n    }\n    ASSET {\n        string id\n        string kind\n    }";
+        let palette = dark_palette();
+        let er_opts = build_mermaid_render_options(er_source, palette);
+        let er_parsed = mermaid_rs_renderer::parse_mermaid_strict(er_source).expect("er parses");
+        let mut er_layout =
+            mermaid_rs_renderer::compute_layout(&er_parsed.graph, &er_opts.theme, &er_opts.layout);
+        unify_layout_theme(&mut er_layout, palette, &er_opts.theme, &er_opts.layout);
+        let ws = er_layout.nodes.get("WORKSPACE").expect("WORKSPACE");
+        let doc = er_layout.nodes.get("DOCUMENT").expect("DOCUMENT");
+        let asset = er_layout.nodes.get("ASSET").expect("ASSET");
+        assert!(
+            doc.y - (ws.y + ws.height) >= 54.0,
+            "ER WORKSPACE->DOCUMENT gap too tight: {:.1}px",
+            doc.y - (ws.y + ws.height)
+        );
+        assert!(
+            asset.y - (doc.y + doc.height) >= 54.0,
+            "ER DOCUMENT->ASSET gap too tight: {:.1}px",
+            asset.y - (doc.y + doc.height)
+        );
+
+        let class_source = "classDiagram\n    class Document {\n        +String source\n    }\n    class Block {\n        +String kind\n    }\n    class Renderer {\n        +render()\n    }\n    Document --> Block : contains\n    Renderer --> Document : reads";
+        let cls_opts = build_mermaid_render_options(class_source, palette);
+        let cls_parsed =
+            mermaid_rs_renderer::parse_mermaid_strict(class_source).expect("class parses");
+        let mut cls_layout = mermaid_rs_renderer::compute_layout(
+            &cls_parsed.graph,
+            &cls_opts.theme,
+            &cls_opts.layout,
+        );
+        unify_layout_theme(&mut cls_layout, palette, &cls_opts.theme, &cls_opts.layout);
+        let ren = cls_layout.nodes.get("Renderer").expect("Renderer");
+        let cdoc = cls_layout.nodes.get("Document").expect("Document");
+        let blk = cls_layout.nodes.get("Block").expect("Block");
+        assert!(
+            cdoc.y - (ren.y + ren.height) >= 54.0,
+            "Class Renderer->Document gap too tight: {:.1}px",
+            cdoc.y - (ren.y + ren.height)
+        );
+        assert!(
+            blk.y - (cdoc.y + cdoc.height) >= 54.0,
+            "Class Document->Block gap too tight: {:.1}px",
+            blk.y - (cdoc.y + cdoc.height)
         );
     }
 
@@ -453,6 +638,28 @@ mod tests {
             cursor = end;
         }
         false
+    }
+
+    fn extract_edge_label_rects(svg: &str) -> Vec<(f32, f32, f32, f32)> {
+        let mut rects = Vec::new();
+        let mut cursor = 0;
+        while let Some(rel) = svg[cursor..].find("<rect data-edge-id=") {
+            let start = cursor + rel;
+            let Some(end) = svg[start..].find("/>").map(|i| start + i + 2) else {
+                break;
+            };
+            let tag = &svg[start..end];
+            if let (Some(x), Some(y), Some(w), Some(h)) = (
+                attr(tag, "x").and_then(|v| v.parse::<f32>().ok()),
+                attr(tag, "y").and_then(|v| v.parse::<f32>().ok()),
+                attr(tag, "width").and_then(|v| v.parse::<f32>().ok()),
+                attr(tag, "height").and_then(|v| v.parse::<f32>().ok()),
+            ) {
+                rects.push((x, y, w, h));
+            }
+            cursor = end;
+        }
+        rects
     }
 
     fn attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {

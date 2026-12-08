@@ -13,6 +13,14 @@ use mermaid_rs_renderer::{DiagramKind, Layout, LayoutConfig, Theme};
 
 use super::palette::{MermaidPalette, blend_rgb, rgb_to_hex};
 
+/// 甘特图网格线裁齐所需的动态几何参数，避免任何字号或无分组场景下的硬编码坐标偏移。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GanttTrimBounds {
+    pub(crate) old_full_w: f32,
+    pub(crate) chart_right: f32,
+    pub(crate) left_accent_w: f32,
+}
+
 /// 在 `compute_layout` 之后、`render_svg` 之前，把各图表的布局颜色与几何异常收口到统一规范。
 pub(crate) fn unify_layout_theme(
     layout: &mut Layout,
@@ -29,6 +37,15 @@ pub(crate) fn unify_layout_theme(
             }
         }
         normalize_er_entity_heights(layout, theme, config);
+    }
+
+    // 图论类图表（State / Class / ER / Flowchart）：确保外侧回折边（如状态回退边）的通道与标签
+    // 不因画布左边界钳制而压进主干边标签或节点边框，且画布左右留白同步扩展不裁切。
+    if matches!(
+        layout.kind,
+        DiagramKind::State | DiagramKind::Class | DiagramKind::Er | DiagramKind::Flowchart
+    ) {
+        normalize_graph_edge_labels(layout, theme, config);
     }
 
     let soft_series = palette.soft_series_8();
@@ -90,6 +107,9 @@ pub(crate) fn unify_layout_theme(
         DiagramData::Pie(pie) => {
             let new_w = normalize_pie_width(pie, layout.width, theme);
             updated_layout_size = Some((new_w, layout.height));
+        }
+        DiagramData::GitGraph(gitgraph) => {
+            normalize_gitgraph_commit_labels(gitgraph);
         }
         DiagramData::Quadrant(quad) => {
             for (idx, point) in quad.points.iter_mut().enumerate() {
@@ -221,7 +241,7 @@ fn normalize_journey_layout(
     journey: &mut mermaid_rs_renderer::layout::JourneyLayout,
     theme: &Theme,
 ) {
-    if journey.tasks.is_empty() {
+    if journey.tasks.is_empty() || journey.sections.is_empty() {
         return;
     }
     let top_y = journey
@@ -234,7 +254,7 @@ fn normalize_journey_layout(
         .first()
         .map(|s| s.height)
         .unwrap_or(theme.font_size * 1.6);
-    if !top_y.is_finite() {
+    if !top_y.is_finite() || top_y == f32::MAX {
         return;
     }
 
@@ -313,15 +333,22 @@ pub(crate) fn polish_rendered_svg(
     svg: &str,
     kind: DiagramKind,
     palette: MermaidPalette,
-    gantt_trim_bounds: Option<(f32, f32)>,
+    gantt_trim_bounds: Option<GanttTrimBounds>,
 ) -> String {
     let mut out = svg.to_string();
 
     // 1. 统一节点卡片的现代柔和圆角（3px -> 6px，Gantt 条 3px -> 4px），
+    //    并抛光边标签底框（更柔和的 4px 圆角、高不透明度防止连线透底发脏、克制描边），
     //    让流程图、时序图、类图、状态图与 ER 图具备同一套 Apple/Linear 几何质感。
     out = out.replace("rx=\"3\" ry=\"3\"", "rx=\"6\" ry=\"6\"");
     if kind == DiagramKind::Gantt {
         out = out.replace("rx=\"3\" fill=\"", "rx=\"4\" fill=\"");
+    }
+    if matches!(
+        kind,
+        DiagramKind::Flowchart | DiagramKind::State | DiagramKind::Class | DiagramKind::Er
+    ) {
+        out = polish_edge_label_rects(&out);
     }
 
     // 2. 替换 `mermaid-rs-renderer` 中硬编码且无法通过 Theme 覆盖的亮色辅助色。
@@ -335,12 +362,17 @@ pub(crate) fn polish_rendered_svg(
             // 根治深色模式下甘特图刺眼白网格线 `#E2E8F0`
             out = out.replace("stroke=\"#E2E8F0\"", &format!("stroke=\"{grid_hex}\""));
             // 裁齐水平网格线右端（消除 `full_width = chart_right + label_x` 伸出时间轴外的毛刺）
-            // 且起点略避开左侧 4px 分组竖色条，避免竖色条被横线切出断痕。
-            if let Some((old_full_w, chart_right)) = gantt_trim_bounds {
-                let old_x2 = format!("x2=\"{old_full_w:.2}\"");
-                let new_x2 = format!("x2=\"{chart_right:.2}\"");
+            // 且起点按实际分组竖条宽度避让（无分组时保持 0.00 不留缺口）。
+            if let Some(bounds) = gantt_trim_bounds {
+                let old_x2 = format!("x2=\"{:.2}\"", bounds.old_full_w);
+                let new_x2 = format!("x2=\"{:.2}\"", bounds.chart_right);
                 out = out.replace(&old_x2, &new_x2);
-                out = out.replace("<line x1=\"0.00\" ", "<line x1=\"4.05\" ");
+                if bounds.left_accent_w > 0.0 {
+                    out = out.replace(
+                        "<line x1=\"0.00\" ",
+                        &format!("<line x1=\"{:.2}\" ", bounds.left_accent_w),
+                    );
+                }
             }
             // 柔和化任务条边框，避免高对比边框与网格线缠绕
             let primary_border = rgb_to_hex(palette.border);
@@ -613,6 +645,11 @@ fn normalize_er_entity_heights(layout: &mut Layout, theme: &Theme, config: &Layo
                 } else if (pt.1 - old.y).abs() <= 3.0 {
                     pt.1 = ny;
                     continue;
+                } else if old.height > 1.0 && pt.1 > old.y && pt.1 < old.y + old.height {
+                    // 横向 ER 图（direction LR）端点附着在实体左右侧，按比例映射到新高度避免偏移。
+                    let rel = (pt.1 - old.y) / old.height;
+                    pt.1 = ny + rel * (nbottom - ny);
+                    continue;
                 }
             }
             if idx + 1 == point_count
@@ -623,6 +660,10 @@ fn normalize_er_entity_heights(layout: &mut Layout, theme: &Theme, config: &Layo
                     continue;
                 } else if (pt.1 - (old.y + old.height)).abs() <= 3.0 {
                     pt.1 = nbottom;
+                    continue;
+                } else if old.height > 1.0 && pt.1 > old.y && pt.1 < old.y + old.height {
+                    let rel = (pt.1 - old.y) / old.height;
+                    pt.1 = ny + rel * (nbottom - ny);
                     continue;
                 }
             }
@@ -647,6 +688,407 @@ fn normalize_er_entity_heights(layout: &mut Layout, theme: &Theme, config: &Layo
     }
 
     layout.height = (new_max_bottom + bottom_margin).max(1.0);
+}
+
+/// 规整图论类图表的边路径与标签锚点：
+/// 1. 消除上游路由把同轴直连边绕行自身预留标签障碍形成的 `└─┐ / ┌─┘` 歪折毛刺，恢复笔直同轴连线与居中标签；
+/// 2. 拓宽外侧回折边（如状态回退边 `编辑中 --> 草稿`）通道并将标签居中落位，避免被画布左边界钳制而撞上主干边标签。
+fn normalize_graph_edge_labels(layout: &mut Layout, theme: &Theme, config: &LayoutConfig) {
+    straighten_coaxial_label_detours(layout);
+
+    let state_font_size = (theme.font_size * 0.85).max(10.0);
+    let label_scale = if layout.kind == DiagramKind::State {
+        (state_font_size / theme.font_size).min(1.0)
+    } else {
+        1.0
+    };
+    let (pad_x, pad_y) = match layout.kind {
+        DiagramKind::Requirement => (
+            config.requirement.edge_label_padding_x,
+            config.requirement.edge_label_padding_y,
+        ),
+        DiagramKind::State => (3.0, 1.6),
+        DiagramKind::Flowchart => (4.5, 2.2),
+        _ => (4.0, 2.0),
+    };
+
+    let edge_label_box = |edge: &mermaid_rs_renderer::layout::EdgeLayout| -> Option<(f32, f32)> {
+        let label = edge.label.as_ref()?;
+        let w = label.width * label_scale + pad_x * 2.0;
+        let h = label.height * label_scale + pad_y * 2.0;
+        (w > 0.5 && h > 0.5).then_some((w, h))
+    };
+
+    // 先收集所有边的初始标签盒，便于识别冲突。
+    let initial_label_rects: Vec<Option<(f32, f32, f32, f32)>> = layout
+        .edges
+        .iter()
+        .map(|edge| {
+            let (w, h) = edge_label_box(edge)?;
+            let (cx, cy) = edge.label_anchor?;
+            Some((cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5))
+        })
+        .collect();
+
+    const CLEARANCE_X: f32 = 14.0;
+    const CANVAS_PAD_X: f32 = 16.0;
+    let mut modified = false;
+
+    for idx in 0..layout.edges.len() {
+        let Some((box_w, box_h)) = edge_label_box(&layout.edges[idx]) else {
+            continue;
+        };
+        let pts = &layout.edges[idx].points;
+        if pts.len() < 4 {
+            continue;
+        }
+        // 识别外侧竖直回折段：`points[1..len-1]` 近似同 X 且位于起止节点同一外侧。
+        let first_mid_x = pts[1].0;
+        let last_mid_idx = pts.len() - 2;
+        if !pts[1..=last_mid_idx]
+            .iter()
+            .all(|p| (p.0 - first_mid_x).abs() <= 2.5)
+        {
+            continue;
+        }
+        let seg_top_y = pts[1].1.min(pts[last_mid_idx].1);
+        let seg_bot_y = pts[1].1.max(pts[last_mid_idx].1);
+        if seg_bot_y - seg_top_y < box_h * 0.75 {
+            continue;
+        }
+
+        let (Some(from_node), Some(to_node)) = (
+            layout.nodes.get(&layout.edges[idx].from),
+            layout.nodes.get(&layout.edges[idx].to),
+        ) else {
+            continue;
+        };
+        let endpoints_min_x = from_node.x.min(to_node.x);
+        let endpoints_max_r = (from_node.x + from_node.width).max(to_node.x + to_node.width);
+        let is_left_detour = first_mid_x < endpoints_min_x - 2.0;
+        let is_right_detour = first_mid_x > endpoints_max_r + 2.0;
+        if !is_left_detour && !is_right_detour {
+            continue;
+        }
+
+        let mid_y = (seg_top_y + seg_bot_y) * 0.5;
+        let y_min = mid_y - box_h * 0.5 - 4.0;
+        let y_max = mid_y + box_h * 0.5 + 4.0;
+        let half_w = box_w * 0.5;
+
+        // 计算该回折通道在 Y 区间内需要避让的所有障碍（可见节点 + 其它边标签）。
+        if is_left_detour {
+            let mut obstacle_left = endpoints_min_x;
+            for node in layout.nodes.values() {
+                if node.hidden {
+                    continue;
+                }
+                if node.y <= y_max && node.y + node.height >= y_min {
+                    obstacle_left = obstacle_left.min(node.x);
+                }
+            }
+            for (other_idx, rect) in initial_label_rects.iter().enumerate() {
+                if other_idx == idx {
+                    continue;
+                }
+                if let Some((ox1, oy1, _, oy2)) = rect
+                    && *oy1 <= y_max
+                    && *oy2 >= y_min
+                {
+                    obstacle_left = obstacle_left.min(*ox1);
+                }
+            }
+            let safe_lane_x = obstacle_left - CLEARANCE_X - half_w;
+            let needs_widen = first_mid_x > safe_lane_x;
+            let anchor_off_lane = layout.edges[idx]
+                .label_anchor
+                .map(|(ax, _)| (ax - first_mid_x).abs() > 2.0)
+                .unwrap_or(true);
+            if needs_widen || anchor_off_lane {
+                let target_x = first_mid_x.min(safe_lane_x);
+                let edge = &mut layout.edges[idx];
+                let end_mid = edge.points.len() - 2;
+                for pt in &mut edge.points[1..=end_mid] {
+                    pt.0 = target_x;
+                }
+                edge.label_anchor = Some((target_x, mid_y));
+                modified = true;
+            }
+        } else if is_right_detour {
+            let mut obstacle_right = endpoints_max_r;
+            for node in layout.nodes.values() {
+                if node.hidden {
+                    continue;
+                }
+                if node.y <= y_max && node.y + node.height >= y_min {
+                    obstacle_right = obstacle_right.max(node.x + node.width);
+                }
+            }
+            for (other_idx, rect) in initial_label_rects.iter().enumerate() {
+                if other_idx == idx {
+                    continue;
+                }
+                if let Some((_, oy1, ox2, oy2)) = rect
+                    && *oy1 <= y_max
+                    && *oy2 >= y_min
+                {
+                    obstacle_right = obstacle_right.max(*ox2);
+                }
+            }
+            let safe_lane_x = obstacle_right + CLEARANCE_X + half_w;
+            let needs_widen = first_mid_x < safe_lane_x;
+            let anchor_off_lane = layout.edges[idx]
+                .label_anchor
+                .map(|(ax, _)| (ax - first_mid_x).abs() > 2.0)
+                .unwrap_or(true);
+            if needs_widen || anchor_off_lane {
+                let target_x = first_mid_x.max(safe_lane_x);
+                let edge = &mut layout.edges[idx];
+                let end_mid = edge.points.len() - 2;
+                for pt in &mut edge.points[1..=end_mid] {
+                    pt.0 = target_x;
+                }
+                edge.label_anchor = Some((target_x, mid_y));
+                modified = true;
+            }
+        }
+    }
+
+    if !modified {
+        return;
+    }
+
+    // 检查所有点、节点与标签盒的左右极值，若越过左/右安全边距则统一平移并扩展画布宽。
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    for node in layout.nodes.values() {
+        if node.hidden {
+            continue;
+        }
+        min_x = min_x.min(node.x);
+        max_x = max_x.max(node.x + node.width);
+    }
+    for sub in &layout.subgraphs {
+        min_x = min_x.min(sub.x);
+        max_x = max_x.max(sub.x + sub.width);
+    }
+    for edge in &layout.edges {
+        for &(px, _) in &edge.points {
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+        }
+        if let (Some((w, _)), Some((ax, _))) = (edge_label_box(edge), edge.label_anchor) {
+            min_x = min_x.min(ax - w * 0.5);
+            max_x = max_x.max(ax + w * 0.5);
+        }
+    }
+
+    if min_x < CANVAS_PAD_X {
+        let shift_x = CANVAS_PAD_X - min_x;
+        for node in layout.nodes.values_mut() {
+            node.x += shift_x;
+        }
+        for sub in &mut layout.subgraphs {
+            sub.x += shift_x;
+        }
+        for edge in &mut layout.edges {
+            for pt in &mut edge.points {
+                pt.0 += shift_x;
+            }
+            if let Some(a) = &mut edge.label_anchor {
+                a.0 += shift_x;
+            }
+            if let Some(a) = &mut edge.start_label_anchor {
+                a.0 += shift_x;
+            }
+            if let Some(a) = &mut edge.end_label_anchor {
+                a.0 += shift_x;
+            }
+        }
+        if let DiagramData::Graph { state_notes } = &mut layout.diagram {
+            for note in state_notes {
+                note.x += shift_x;
+            }
+        }
+        layout.width += shift_x;
+        max_x += shift_x;
+    }
+
+    if max_x + CANVAS_PAD_X > layout.width {
+        layout.width = max_x + CANVAS_PAD_X;
+    }
+}
+
+/// 拉直被上游“预留标签障碍（`edge-label-reserved`）”逼弯成 `└─┐ / ┌─┘` 歪折的同轴直连边：
+/// 仅当起止端口真正处于上下对向（bottom→top / top→bottom）或左右对向（right→left / left→right）、
+/// 同一有序节点对没有平行重边、且直连走廊内无任何其它可见节点阻挡时才恢复为 2 点直线并将标签严丝合缝居中，
+/// 从而绝不误伤侧边回折边（如 `left→left` 的回退边）或真实绕障边。
+fn straighten_coaxial_label_detours(layout: &mut Layout) {
+    let mut directed_pair_counts: HashMap<(String, String), usize> = HashMap::new();
+    for edge in &layout.edges {
+        *directed_pair_counts
+            .entry((edge.from.clone(), edge.to.clone()))
+            .or_insert(0) += 1;
+    }
+
+    for edge in &mut layout.edges {
+        if edge.from == edge.to || edge.points.len() < 4 {
+            continue;
+        }
+        if directed_pair_counts
+            .get(&(edge.from.clone(), edge.to.clone()))
+            .copied()
+            .unwrap_or(0)
+            > 1
+        {
+            continue;
+        }
+        let (Some(from_node), Some(to_node)) =
+            (layout.nodes.get(&edge.from), layout.nodes.get(&edge.to))
+        else {
+            continue;
+        };
+        let Some(&start) = edge.points.first() else {
+            continue;
+        };
+        let Some(&end) = edge.points.last() else {
+            continue;
+        };
+
+        // 情形 A：纵向同轴对向端口（bottom -> top 或 top -> bottom）。
+        let is_vertical_opposing = (start.0 - end.0).abs() <= 2.5
+            && (start.1 - end.1).abs() >= 24.0
+            && (((start.1 - (from_node.y + from_node.height)).abs() <= 2.5
+                && (end.1 - to_node.y).abs() <= 2.5)
+                || ((start.1 - from_node.y).abs() <= 2.5
+                    && (end.1 - (to_node.y + to_node.height)).abs() <= 2.5));
+
+        if is_vertical_opposing {
+            let line_x = (start.0 + end.0) * 0.5;
+            let min_y = start.1.min(end.1);
+            let max_y = start.1.max(end.1);
+            let blocked_by_node = layout.nodes.iter().any(|(id, n)| {
+                !n.hidden
+                    && id != &edge.from
+                    && id != &edge.to
+                    && n.x - 4.0 <= line_x
+                    && n.x + n.width + 4.0 >= line_x
+                    && n.y + n.height > min_y + 2.0
+                    && n.y < max_y - 2.0
+            });
+            if !blocked_by_node {
+                edge.points = vec![(line_x, start.1), (line_x, end.1)];
+                if edge.label.is_some() {
+                    edge.label_anchor = Some((line_x, (start.1 + end.1) * 0.5));
+                }
+                continue;
+            }
+        }
+
+        // 情形 B：横向同轴对向端口（right -> left 或 left -> right）。
+        let is_horizontal_opposing = (start.1 - end.1).abs() <= 2.5
+            && (start.0 - end.0).abs() >= 24.0
+            && (((start.0 - (from_node.x + from_node.width)).abs() <= 2.5
+                && (end.0 - to_node.x).abs() <= 2.5)
+                || ((start.0 - from_node.x).abs() <= 2.5
+                    && (end.0 - (to_node.x + to_node.width)).abs() <= 2.5));
+
+        if is_horizontal_opposing {
+            let line_y = (start.1 + end.1) * 0.5;
+            let min_x = start.0.min(end.0);
+            let max_x = start.0.max(end.0);
+            let blocked_by_node = layout.nodes.iter().any(|(id, n)| {
+                !n.hidden
+                    && id != &edge.from
+                    && id != &edge.to
+                    && n.y - 4.0 <= line_y
+                    && n.y + n.height + 4.0 >= line_y
+                    && n.x + n.width > min_x + 2.0
+                    && n.x < max_x - 2.0
+            });
+            if !blocked_by_node {
+                edge.points = vec![(start.0, line_y), (end.0, line_y)];
+                if edge.label.is_some() {
+                    edge.label_anchor = Some(((start.0 + end.0) * 0.5, line_y));
+                }
+            }
+        }
+    }
+}
+
+/// 修正横向 GitGraph 中分叉点（如 `init`）斜置提交标签直接压在向下垂直分支线上的视觉冲突：
+/// 识别从该提交点垂直向下引出子分支的箭头，仅将该提交的斜置标签向左微移让出通道。
+fn normalize_gitgraph_commit_labels(gitgraph: &mut mermaid_rs_renderer::layout::GitGraphLayout) {
+    if !matches!(
+        gitgraph.direction,
+        mermaid_rs_renderer::ir::Direction::LeftRight
+            | mermaid_rs_renderer::ir::Direction::RightLeft
+    ) {
+        return;
+    }
+
+    let arrow_starts_downward_from = |cx: f32, cy: f32| -> bool {
+        gitgraph.arrows.iter().any(|arrow| {
+            let mut nums = arrow
+                .path
+                .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                .filter(|s| !s.is_empty())
+                .filter_map(|s| s.parse::<f32>().ok());
+            let (Some(x0), Some(y0), Some(x1), Some(y1)) =
+                (nums.next(), nums.next(), nums.next(), nums.next())
+            else {
+                return false;
+            };
+            (x0 - cx).abs() <= 1.5
+                && (y0 - cy).abs() <= 1.5
+                && (x1 - cx).abs() <= 1.5
+                && y1 > cy + 8.0
+        })
+    };
+
+    for commit in &mut gitgraph.commits {
+        if !arrow_starts_downward_from(commit.x, commit.y) {
+            continue;
+        }
+        if let Some(label) = &mut commit.label
+            && let Some(tf) = &mut label.transform
+            && tf.rotate_deg < -1.0
+        {
+            tf.translate_x -= 13.0;
+            tf.translate_y += 2.0;
+        }
+    }
+}
+
+/// 抛光边标签底框 `<rect data-edge-id=...>`：统一 4px 圆角、提升可见底框不透明度避免连线透底发脏，
+/// 并保持不可见底框（`0.00`）原样透明。
+fn polish_edge_label_rects(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut cursor = 0;
+    while let Some(rel) = svg[cursor..].find("<rect data-edge-id=") {
+        let start = cursor + rel;
+        out.push_str(&svg[cursor..start]);
+        let Some(end) = svg[start..].find("/>").map(|i| start + i + 2) else {
+            out.push_str(&svg[start..]);
+            return out;
+        };
+        let tag = &svg[start..end];
+        let mut updated = tag.replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"");
+        if !updated.contains("fill-opacity=\"0.00\"") {
+            updated = updated
+                .replace("fill-opacity=\"0.70\"", "fill-opacity=\"0.96\"")
+                .replace("fill-opacity=\"0.85\"", "fill-opacity=\"0.96\"")
+                .replace("fill-opacity=\"0.90\"", "fill-opacity=\"0.96\"")
+                .replace("stroke-opacity=\"0.25\"", "stroke-opacity=\"0.22\"")
+                .replace("stroke-opacity=\"0.35\"", "stroke-opacity=\"0.22\"")
+                .replace("stroke-opacity=\"0.40\"", "stroke-opacity=\"0.22\"")
+                .replace("stroke-opacity=\"0.45\"", "stroke-opacity=\"0.22\"");
+        }
+        out.push_str(&updated);
+        cursor = end;
+    }
+    out.push_str(&svg[cursor..]);
+    out
 }
 
 /// 统计 ER 实体中的有效属性行数（与 `mermaid_rs_renderer::render::parse_er_attributes` 一致：

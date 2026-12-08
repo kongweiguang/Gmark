@@ -302,21 +302,27 @@ impl MermaidPalette {
                 }
             }
             Some(mermaid_rs_renderer::ir::GanttStatus::Active) => {
-                blend_rgb(self.accent, self.background, if self.is_dark { 0.68 } else { 0.78 })
+                // 暗色下保持醒目强调蓝配白字；浅色下收敛到清透柔和天蓝（L > 65%），
+                // 确保渲染器自动深字 `#0F172A` 具备高可读对比度且与浅色其它图表气质统一。
+                blend_rgb(
+                    self.accent,
+                    self.background,
+                    if self.is_dark { 0.68 } else { 0.36 },
+                )
             }
             Some(mermaid_rs_renderer::ir::GanttStatus::Crit) => blend_rgb(
                 self.series[4],
                 self.background,
-                if self.is_dark { 0.68 } else { 0.76 },
+                if self.is_dark { 0.68 } else { 0.36 },
             ),
             Some(mermaid_rs_renderer::ir::GanttStatus::Milestone) => blend_rgb(
                 self.series[3],
                 self.background,
-                if self.is_dark { 0.76 } else { 0.84 },
+                if self.is_dark { 0.76 } else { 0.72 },
             ),
             None => {
                 let semantic = self.series[section_index % self.series.len()];
-                blend_rgb(semantic, self.surface, if self.is_dark { 0.50 } else { 0.45 })
+                blend_rgb(semantic, self.surface, if self.is_dark { 0.50 } else { 0.34 })
             }
         }
     }
