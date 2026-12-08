@@ -212,6 +212,7 @@ impl Block {
             .map(|(_, href)| InlineLinkHit {
                 prompt_target: href.clone(),
                 open_target: href,
+                is_autolink: false,
             })
             .collect::<Vec<_>>();
         let block = cx.entity().downgrade();

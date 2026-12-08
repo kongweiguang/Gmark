@@ -53,6 +53,38 @@ pub(crate) fn build_text_runs(
     }
     let ime_marked_range = input.ime_marked_range(&BlockImeCompositionOwner::BlockText);
     let marked_range = ime_marked_range.as_ref().or(input.marked_range.as_ref());
+    let spellcheck_excluded_ranges: Vec<std::ops::Range<usize>> =
+        if input.renders_as_standalone_image() {
+            Vec::new()
+        } else {
+            input
+                .spellcheck_excluded_ranges()
+                .into_iter()
+                .map(|range| input.ime_visible_range(&BlockImeCompositionOwner::BlockText, range))
+                .filter(|range| !range.is_empty())
+                .collect()
+        };
+    let spelling_ranges: Vec<std::ops::Range<usize>> = if input.renders_as_standalone_image() {
+        Vec::new()
+    } else {
+        input
+            .spelling_diagnostics
+            .iter()
+            .map(|diagnostic| {
+                let mapped = input.ime_visible_range(
+                    &BlockImeCompositionOwner::BlockText,
+                    diagnostic.range.clone(),
+                );
+                mapped.start.min(display_text.len())..mapped.end.min(display_text.len())
+            })
+            .filter(|range| {
+                range.start < range.end
+                    && !spellcheck_excluded_ranges
+                        .iter()
+                        .any(|excluded| range.start < excluded.end && excluded.start < range.end)
+            })
+            .collect()
+    };
     let mut boundaries = vec![0, display_text.len()];
     for (range, _) in &spans {
         boundaries.push(range.start);
@@ -66,9 +98,9 @@ pub(crate) fn build_text_runs(
         boundaries.push(marked_range.start);
         boundaries.push(marked_range.end);
     }
-    for diagnostic in input.spelling_diagnostics.iter() {
-        boundaries.push(diagnostic.range.start.min(display_text.len()));
-        boundaries.push(diagnostic.range.end.min(display_text.len()));
+    for range in &spelling_ranges {
+        boundaries.push(range.start);
+        boundaries.push(range.end);
     }
     // IME composition and a sibling split view can briefly expose a stale
     // marked/style range while the shared UTF-8 text has already advanced.
@@ -116,10 +148,22 @@ pub(crate) fn build_text_runs(
         let is_marked = marked_range
             .map(|range| start < range.end && range.start < end)
             .unwrap_or(false);
-        let is_misspelled = input
-            .spelling_diagnostics
-            .iter()
-            .any(|diagnostic| start < diagnostic.range.end && diagnostic.range.start < end);
+        let suppress_spellcheck = input.renders_as_standalone_image()
+            || is_delimiter
+            || inline_style.code
+            || active_span.is_some_and(|s| {
+                s.image.is_some()
+                    || s.math.is_some()
+                    || s.footnote.is_some()
+                    || s.link.as_ref().is_some_and(|link| link.is_autolink)
+            })
+            || spellcheck_excluded_ranges
+                .iter()
+                .any(|range| start < range.end && range.start < end);
+        let is_misspelled = !suppress_spellcheck
+            && spelling_ranges
+                .iter()
+                .any(|range| start < range.end && range.start < end);
 
         let mut font = base_run.font.clone();
         if !is_delimiter && inline_style.bold && font.weight < FontWeight::BOLD {
@@ -317,5 +361,102 @@ pub(crate) fn build_code_text_runs(
         vec![base_run.clone()]
     } else {
         runs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use super::build_text_runs;
+    use crate::blocks::{Block, BlockKind, BlockRecord};
+    use crate::markdown::inline::InlineTextTree;
+    use gmark_application::SpellingDiagnostic;
+    use gmark_ui::theme::Theme;
+    use gpui::{AppContext, TestAppContext, TextRun, px};
+
+    fn run_wavy_ranges(runs: &[TextRun]) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        let mut cursor = 0usize;
+        for run in runs {
+            let next = cursor + run.len;
+            if run.underline.is_some_and(|style| style.wavy) {
+                ranges.push(cursor..next);
+            }
+            cursor = next;
+        }
+        ranges
+    }
+
+    #[gpui::test]
+    async fn build_text_runs_suppresses_spellcheck_wavy_underlines_on_syntax_spans(
+        cx: &mut TestAppContext,
+    ) {
+        let block = cx.update(|cx| {
+            cx.new(|cx| {
+                let mut block = Block::with_record(
+                    cx,
+                    BlockRecord::new(
+                        BlockKind::Paragraph,
+                        InlineTextTree::from_markdown(
+                            "Plain `codeword` ![img](./bad_path.svg) $mathword$ https://example.com/badslug [^badfn] endword",
+                        ),
+                    ),
+                );
+                let display = block.display_text().to_owned();
+                let mut diagnostics = Vec::new();
+                for needle in [
+                    "codeword",
+                    "bad_path",
+                    "mathword",
+                    "badslug",
+                    "badfn",
+                    "endword",
+                ] {
+                    let start = display.find(needle).expect("needle present in display text");
+                    diagnostics.push(SpellingDiagnostic {
+                        range: start..start + needle.len(),
+                        original: needle.to_owned(),
+                        message: "misspelled".to_owned(),
+                        replacements: vec!["fixed".to_owned()],
+                    });
+                }
+                block.spelling_diagnostics = diagnostics.into();
+                block
+            })
+        });
+
+        cx.read(|cx| {
+            let block = block.read(cx);
+            let display = block.display_text_with_ime();
+            let theme = Theme::default_theme();
+            let base_run = TextRun {
+                len: display.len(),
+                font: gpui::font("Inter"),
+                color: theme.colors.workbench.text_primary,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let runs = build_text_runs(
+                block,
+                &display,
+                &base_run,
+                px(1.0),
+                &theme.colors,
+                None,
+                true,
+            );
+            let wavy = run_wavy_ranges(&runs);
+            let end_start = display.find("endword").expect("endword present");
+            assert_eq!(
+                wavy,
+                vec![end_start..end_start + "endword".len()],
+                "only plain text word should receive wavy spellcheck underline, got: {:?}",
+                wavy.iter()
+                    .map(|r| &display[r.clone()])
+                    .collect::<Vec<_>>()
+            );
+        });
     }
 }

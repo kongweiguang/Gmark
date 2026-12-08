@@ -165,6 +165,55 @@ impl Block {
             .collect()
     }
 
+    /// 返回当前显示文本坐标下不应参与拼写检查的非自然语言/语法字节区间：
+    /// 包括行内代码、行内图片、行内公式、脚注引用、自动链接（裸 URL / `<url>`），
+    /// 以及展开态下的所有 Markdown 定界符、链接目标 `(url)` / `[ref]` 与脚注 ID。
+    /// 普通 `[文字](url)` 链接的可读标签文本保持可检查。
+    #[must_use]
+    pub(crate) fn spellcheck_excluded_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        for span in self.inline_spans() {
+            if span.range.is_empty() {
+                continue;
+            }
+            if span.style.code
+                || span.image.is_some()
+                || span.math.is_some()
+                || span.footnote.is_some()
+                || span.link.as_ref().is_some_and(|link| link.is_autolink)
+            {
+                ranges.push(span.range.clone());
+            }
+        }
+        for segment in self.projection_segments() {
+            if segment.display_range.is_empty() {
+                continue;
+            }
+            if matches!(
+                segment.kind,
+                ExpandedInlineSegmentKind::OpeningDelimiter(_)
+                    | ExpandedInlineSegmentKind::MiddleDelimiter(_)
+                    | ExpandedInlineSegmentKind::ClosingDelimiter(_)
+                    | ExpandedInlineSegmentKind::LinkTargetText
+                    | ExpandedInlineSegmentKind::FootnoteIdText
+            ) {
+                ranges.push(segment.display_range.clone());
+            }
+        }
+        // 未解析序号的脚注在非展开态不会生成 `InlineSpan.footnote`，需补充排除避免标红。
+        if self.projection.is_none() {
+            let mut offset = 0usize;
+            for fragment in &self.record.title.fragments {
+                let len = fragment.text.len();
+                if len > 0 && fragment.footnote.is_some() {
+                    ranges.push(offset..offset + len);
+                }
+                offset += len;
+            }
+        }
+        ranges
+    }
+
     pub(crate) fn projection_segments(&self) -> &[ExpandedInlineSegment] {
         self.projection
             .as_ref()

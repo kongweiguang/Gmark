@@ -4,6 +4,22 @@ use super::inline_runs::{InlineRunRenderCtx, InlineTextSegmentOpts};
 use super::*;
 use crate::render::block::LinkFollowCursor;
 
+const INLINE_IMAGE_TRANSPARENCY_BACKDROP_MIN_HEIGHT_PX: f32 = 28.0;
+
+/// 仅对表格单元格内较大尺寸（> 28px）的透明图片绘制棋盘格底纹；
+/// 正文流内的行内图标、徽章及小尺寸贴图直接透明融入背景，避免重对比度棋盘外框喧宾夺主。
+pub(super) fn should_paint_inline_transparency_backdrop(
+    is_table_cell: bool,
+    fitted_size: Option<(f32, f32)>,
+    max_height_px: f32,
+) -> bool {
+    if !is_table_cell {
+        return false;
+    }
+    let display_height = fitted_size.map_or(max_height_px, |(_, height)| height);
+    display_height > INLINE_IMAGE_TRANSPARENCY_BACKDROP_MIN_HEIGHT_PX
+}
+
 /// 计算行内图片在克制行高约束下的逻辑展示尺寸，兼顾等比缩放与窄屏不溢出。
 pub(super) fn inline_image_display_size(
     intrinsic_logical_size: Option<(u32, u32)>,
@@ -144,11 +160,13 @@ impl Block {
         let mut container = div()
             .debug_selector(|| "inline-image-run".to_owned())
             .relative()
-            .mx(px(2.0))
+            .mx(px(2.5))
             .max_w(Length::Definite(relative(1.0)))
             .flex()
             .flex_shrink_0()
             .items_center()
+            .rounded(px(3.0))
+            .overflow_hidden()
             .child(content);
 
         match find_highlight {
@@ -181,8 +199,11 @@ impl Block {
         }
 
         if let Some(link) = span.link.clone() {
+            let hover_bg = run_ctx.theme.colors.workbench.control_hover.opacity(0.45);
             let linked = container
                 .debug_selector(|| "inline-linked-image-run".to_owned())
+                .rounded(px(4.0))
+                .hover(move |this| this.opacity(0.86).bg(hover_bg))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(Self::on_rendered_link_mouse_down),
@@ -272,10 +293,18 @@ impl Block {
                         .max_h(max_height)
                         .object_fit(ObjectFit::Contain),
                 };
-                if asset.has_transparency() {
+                if asset.has_transparency()
+                    && should_paint_inline_transparency_backdrop(
+                        self.is_table_cell(),
+                        fitted,
+                        max_height_px,
+                    )
+                {
                     let c = &theme.colors;
                     let mut frame = div()
                         .relative()
+                        .rounded(px(3.0))
+                        .overflow_hidden()
                         .max_w(Length::Definite(relative(1.0)))
                         .max_h(max_height);
                     if let Some((width, height)) = fitted {
@@ -352,6 +381,8 @@ impl Block {
             .max_w(Length::Definite(relative(1.0)))
             .items_center()
             .justify_center()
+            .rounded(px(3.0))
+            .overflow_hidden()
             .child(image)
             .into_any_element()
     }
@@ -461,5 +492,42 @@ impl Block {
                 .on_action(cx.listener(Self::on_code_selection))
                 .on_action(cx.listener(Self::on_link_selection))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_paint_inline_transparency_backdrop;
+
+    #[test]
+    fn inline_transparency_backdrop_applies_only_to_larger_table_cell_images() {
+        // 正文流（段落/标题/列表/引用）内图标与徽章无论尺寸都不铺重棋盘底纹。
+        assert!(!should_paint_inline_transparency_backdrop(
+            false,
+            Some((24.0, 24.0)),
+            24.0
+        ));
+        assert!(!should_paint_inline_transparency_backdrop(
+            false,
+            Some((40.0, 40.0)),
+            40.0
+        ));
+        // 表格单元格内 <= 28px 小图标不铺重棋盘；> 28px 透明图保留棋盘底纹。
+        assert!(!should_paint_inline_transparency_backdrop(
+            true,
+            Some((24.0, 24.0)),
+            120.0
+        ));
+        assert!(!should_paint_inline_transparency_backdrop(
+            true,
+            Some((28.0, 28.0)),
+            120.0
+        ));
+        assert!(should_paint_inline_transparency_backdrop(
+            true,
+            Some((64.0, 64.0)),
+            120.0
+        ));
+        assert!(should_paint_inline_transparency_backdrop(true, None, 120.0));
     }
 }

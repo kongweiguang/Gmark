@@ -206,8 +206,13 @@ fn trim_bare_autolink_end(tokens: &[CharToken], start: usize, mut end: usize) ->
             end -= 1;
             continue;
         }
-        if matches!(last, ')' | ']') {
-            let open_ch = if last == ')' { '(' } else { '[' };
+        if matches!(last, ')' | ']' | '}') {
+            let open_ch = match last {
+                ')' => '(',
+                ']' => '[',
+                '}' => '{',
+                _ => unreachable!(),
+            };
             let mut open_count = 0usize;
             let mut close_count = 0usize;
             for token in &tokens[start..end] {
@@ -222,10 +227,12 @@ fn trim_bare_autolink_end(tokens: &[CharToken], start: usize, mut end: usize) ->
                 continue;
             }
         }
-        if last == ';'
-            && let Some(entity_start) = trailing_html_entity_start(tokens, start, end)
-        {
-            end = entity_start;
+        if last == ';' {
+            if let Some(entity_start) = trailing_html_entity_start(tokens, start, end) {
+                end = entity_start;
+            } else {
+                end -= 1;
+            }
             continue;
         }
         break;
@@ -244,7 +251,8 @@ fn trailing_html_entity_start(tokens: &[CharToken], start: usize, end: usize) ->
     (cursor < end - 1 && cursor > start && tokens[cursor - 1].ch == '&').then_some(cursor - 1)
 }
 
-/// 校验裸 URL 主机名是否构成含 `.` 的合法 GFM 域名（末尾两段不允许下划线）。
+/// 校验裸 URL 主机名是否构成含 `.` 的合法 GFM 域名（末尾两段不允许下划线），
+/// 或 `http://` / `https://` 下的 `localhost`。
 fn is_valid_bare_autolink_target(candidate: &str, is_www: bool) -> bool {
     let after_prefix = if is_www {
         candidate.get(4..).unwrap_or_default()
@@ -274,6 +282,10 @@ fn is_valid_bare_autolink_target(candidate: &str, is_www: bool) -> bool {
         Some(_) => return false,
         None => authority,
     };
+
+    if !is_www && host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
 
     let segments = host.split('.').collect::<Vec<_>>();
     if segments.len() < 2 {

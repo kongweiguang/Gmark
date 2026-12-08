@@ -21,13 +21,39 @@ const MAX_VISIBLE_SPELLCHECK_BLOCKS: usize = 64;
 
 fn convert_diagnostics(
     raw: Vec<gmark_infrastructure::spellcheck::SpellingDiagnostic>,
-) -> Arc<[AppSpellingDiagnostic]> {
+) -> Vec<AppSpellingDiagnostic> {
     raw.into_iter()
         .map(|item| AppSpellingDiagnostic {
             range: item.range,
             original: item.original,
             message: item.message,
             replacements: item.replacements,
+        })
+        .collect()
+}
+
+/// 过滤掉与行内代码、图片、公式、脚注、自动链接及展开语法定界符/链接目标重叠的诊断，
+/// 避免路径、URL、LaTeX 与代码标识符被误标红波浪线或被右键纠错破坏。
+pub(crate) fn filter_spelling_diagnostics(
+    block: &Block,
+    diagnostics: Vec<AppSpellingDiagnostic>,
+) -> Arc<[AppSpellingDiagnostic]> {
+    if !is_block_spellcheck_eligible(block) || diagnostics.is_empty() {
+        return Arc::default();
+    }
+    let display_text = block.display_text();
+    let excluded = block.spellcheck_excluded_ranges();
+    diagnostics
+        .into_iter()
+        .filter(|diagnostic| {
+            let range = &diagnostic.range;
+            range.start < range.end
+                && range.end <= display_text.len()
+                && display_text.is_char_boundary(range.start)
+                && display_text.is_char_boundary(range.end)
+                && !excluded
+                    .iter()
+                    .any(|skip| range.start < skip.end && skip.start < range.end)
         })
         .collect::<Vec<_>>()
         .into()
@@ -37,6 +63,7 @@ fn is_block_spellcheck_eligible(block: &Block) -> bool {
     !block.is_source_raw_mode()
         && !block.kind().is_atomic_structural()
         && !block.kind().is_code_block()
+        && !block.renders_as_standalone_image()
         && !block.display_text().trim().is_empty()
 }
 
@@ -118,12 +145,13 @@ impl MarkdownView {
                         }
                         return;
                     }
-                    // 新输入可能在后台检查期间到达；仅当正文仍匹配快照时写回，避免旧字节区间错位。
-                    if block.display_text() == expected_text
-                        && block.spelling_diagnostics != diagnostics
-                    {
-                        block.spelling_diagnostics = diagnostics;
-                        cx.notify();
+                    // 新输入可能在后台检查期间到达；仅当正文仍匹配快照时过滤并写回，避免旧字节区间错位。
+                    if block.display_text() == expected_text {
+                        let filtered = filter_spelling_diagnostics(block, diagnostics);
+                        if block.spelling_diagnostics != filtered {
+                            block.spelling_diagnostics = filtered;
+                            cx.notify();
+                        }
                     }
                 });
             }

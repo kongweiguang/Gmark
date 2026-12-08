@@ -177,6 +177,7 @@ pub enum InlineLink {
 pub struct InlineLinkHit {
     pub prompt_target: String,
     pub open_target: String,
+    pub is_autolink: bool,
 }
 
 impl InlineLink {
@@ -212,6 +213,7 @@ impl InlineLink {
         InlineLinkHit {
             prompt_target: self.raw_target().to_string(),
             open_target: self.open_target().into_owned(),
+            is_autolink: matches!(self, Self::Autolink { .. }),
         }
     }
 

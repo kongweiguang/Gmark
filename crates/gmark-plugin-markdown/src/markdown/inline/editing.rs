@@ -32,20 +32,18 @@ impl InlineTextTree {
         let (middle, _) = tail.split_at(end - start);
         let mut destination = None;
         for fragment in &middle.fragments {
-            let InlineLink::Inline {
-                destination: current,
-                ..
-            } = fragment.link.as_ref()?
-            else {
-                return None;
+            let current = match fragment.link.as_ref()? {
+                InlineLink::Inline { destination, .. } => destination.clone(),
+                link @ InlineLink::Autolink { .. } => link.open_target().into_owned(),
+                InlineLink::Reference { .. } => return None,
             };
             if destination
                 .as_ref()
-                .is_some_and(|destination: &String| destination != current)
+                .is_some_and(|destination: &String| destination != &current)
             {
                 return None;
             }
-            destination = Some(current.clone());
+            destination = Some(current);
         }
         destination
     }
