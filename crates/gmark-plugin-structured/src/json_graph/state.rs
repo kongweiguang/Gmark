@@ -343,8 +343,24 @@ impl JsonGraphState {
     /// Adjusts zoom around a viewport-local point `(anchor_x, anchor_y)` for mouse-wheel zoom.
     pub fn zoom_around_point(&mut self, delta: f32, anchor_x: f32, anchor_y: f32) {
         let next_zoom = (self.zoom + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.apply_anchored_zoom(next_zoom, anchor_x, anchor_y);
+    }
+
+    /// 按给定倍率围绕视口内锚点 `(anchor_x, anchor_y)` 缩放画布，用于触摸板双指捏合等连续缩放手势。
+    ///
+    /// 按倍率缩放与 DirectManipulation / macOS `PinchEvent.delta` 的比例语义 1:1 对应，
+    /// 在不同缩放层级下都能保持稳定的手势跟手度，避免固定步长加减在高倍率过慢或低倍率跳变。
+    pub fn zoom_by_factor_around_point(&mut self, factor: f32, anchor_x: f32, anchor_y: f32) -> bool {
+        if !factor.is_finite() || factor <= 0.0 {
+            return false;
+        }
+        let next_zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.apply_anchored_zoom(next_zoom, anchor_x, anchor_y)
+    }
+
+    fn apply_anchored_zoom(&mut self, next_zoom: f32, anchor_x: f32, anchor_y: f32) -> bool {
         if (next_zoom - self.zoom).abs() < f32::EPSILON {
-            return;
+            return false;
         }
         let (cx, cy, z) = zoom_camera_around_point(
             self.camera_x,
@@ -359,6 +375,7 @@ impl JsonGraphState {
         self.zoom = z;
         self.camera_fitted = true;
         self.pending_auto_fit = false;
+        true
     }
 
     /// Toggles collapsed state for a graph node ID.

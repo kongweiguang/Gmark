@@ -56,6 +56,26 @@ pub fn media_zoom_after_wheel_with_fit(current: f32, delta_y: Pixels, fit_scale:
     (current - f32::from(delta_y) / 700.0 * step).clamp(MEDIA_MIN_ZOOM, max_zoom)
 }
 
+/// 计算触摸板双指捏合手势后的缩放倍率（按基准 `fit_scale == 1.0` 限制上限）。
+#[must_use]
+pub fn media_zoom_after_pinch(current: f32, pinch_delta: f32) -> f32 {
+    media_zoom_after_pinch_with_fit(current, pinch_delta, 1.0)
+}
+
+/// 计算触摸板双指捏合手势后的缩放倍率，并受 `fit_scale` 对应的有效上限约束。
+///
+/// `PinchEvent.delta` 表示相对倍率增量（`scale_delta - 1.0`），按 `current * (1 + delta)`
+/// 连续缩放可 1:1 跟随精确触摸板与触控板手势比例，同时对单帧倍率做保护性夹紧。
+#[must_use]
+pub fn media_zoom_after_pinch_with_fit(current: f32, pinch_delta: f32, fit_scale: f32) -> f32 {
+    if !pinch_delta.is_finite() {
+        return current;
+    }
+    let max_zoom = media_max_zoom_for_fit_scale(fit_scale);
+    let factor = (1.0 + pinch_delta).clamp(0.25, 4.0);
+    (current * factor).clamp(MEDIA_MIN_ZOOM, max_zoom)
+}
+
 /// Computes the next zoom factor for a discrete toolbar action relative to `fit_scale`.
 ///
 /// `ActualSize` targets `100%` of intrinsic pixel dimensions (`1.0 / fit_scale`), while

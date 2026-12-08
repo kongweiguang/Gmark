@@ -68,7 +68,8 @@ pub use zoom::{
     AnchoredZoomParams, MEDIA_MAX_ACTUAL_SCALE, MEDIA_MAX_ZOOM, MEDIA_MIN_ZOOM,
     MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaStageLayout, MediaZoomAction,
     compute_fit_stage_layout, compute_stage_layout, compute_stage_layout_in_safe_viewport,
-    media_max_zoom_for_fit_scale, media_offset_after_anchored_zoom, media_zoom_after_wheel,
-    media_zoom_after_wheel_with_fit, media_zoom_for_action, media_zoom_for_key,
-    media_zoom_for_key_with_fit, should_fit_image_height,
+    media_max_zoom_for_fit_scale, media_offset_after_anchored_zoom, media_zoom_after_pinch,
+    media_zoom_after_pinch_with_fit, media_zoom_after_wheel, media_zoom_after_wheel_with_fit,
+    media_zoom_for_action, media_zoom_for_key, media_zoom_for_key_with_fit,
+    should_fit_image_height,
 };

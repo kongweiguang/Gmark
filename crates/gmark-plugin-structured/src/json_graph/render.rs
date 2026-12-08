@@ -9,8 +9,8 @@ use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
     AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
-    Pixels, ScrollEvent, SharedString, Stateful, Styled, WeakEntity, Window, canvas, div, point,
-    prelude::*, px,
+    PinchEvent, Pixels, ScrollEvent, SharedString, Stateful, Styled, WeakEntity, Window, canvas,
+    div, point, prelude::*, px,
 };
 
 use crate::i18n;
@@ -157,6 +157,11 @@ pub fn render_json_graph_panel(
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 if this.json_graph_handle_scroll_wheel(event, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                if this.json_graph_handle_pinch(event, cx) {
                     cx.stop_propagation();
                 }
             }))

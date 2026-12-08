@@ -598,6 +598,7 @@ impl PdfViewerView {
             .overflow_hidden()
             .cursor(self.pointer.cursor_style())
             .on_scroll(cx.listener(Self::on_scroll))
+            .on_pinch(cx.listener(Self::on_pinch))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_left_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))

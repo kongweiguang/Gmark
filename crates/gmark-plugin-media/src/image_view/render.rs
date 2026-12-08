@@ -200,6 +200,7 @@ impl Render for ImagePreviewView {
                                 }),
                             )
                             .on_scroll(cx.listener(Self::on_scroll_wheel))
+                            .on_pinch(cx.listener(Self::on_pinch))
                             .child(
                                 div()
                                     .id("image-preview-viewport")

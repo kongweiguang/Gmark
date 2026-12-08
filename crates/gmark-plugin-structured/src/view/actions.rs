@@ -4,7 +4,10 @@
 
 use gmark_json_graph::JsonGraphItemId;
 use gmark_ui::theme::ThemeManager;
-use gpui::{Context, MouseButton, Pixels, Point, ScrollEvent, Window, px};
+use gpui::{
+    Context, MouseButton, PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window,
+    px,
+};
 
 use crate::json_graph::layout::{MAX_ZOOM, MIN_ZOOM, READABLE_MIN_ZOOM};
 use crate::json_graph::{JsonGraphContextMenu, editing as json_editing};
@@ -245,6 +248,9 @@ impl StructuredSurfaceView {
     }
 
     /// Handles scroll-wheel panning and `Ctrl`/`Cmd`+wheel cursor-anchored zoom on the JSON Graph canvas.
+    ///
+    /// 鼠标滚轮（`ScrollDelta::Lines`）维持每次 ±0.1 的清晰档位；精确触摸板 `Ctrl`+双指滚动
+    /// （`ScrollDelta::Pixels`）会高频发送小像素增量，按像素幅度折算缩放量可避免瞬间撞到缩放边界。
     pub fn json_graph_handle_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
@@ -273,7 +279,16 @@ impl StructuredSurfaceView {
                 });
             let anchor_x = f32::from(event.position.x) - origin_x;
             let anchor_y = f32::from(event.position.y) - origin_y;
-            let zoom_delta = if dy > 0.0 { 0.1 } else { -0.1 };
+            let zoom_delta = match event.delta {
+                ScrollDelta::Lines(_) => {
+                    if dy > 0.0 {
+                        0.1
+                    } else {
+                        -0.1
+                    }
+                }
+                ScrollDelta::Pixels(_) => (dy / 240.0).clamp(-0.25, 0.25),
+            };
             graph.zoom_around_point(zoom_delta, anchor_x, anchor_y);
         } else if event.modifiers.shift && dx.abs() < 0.01 {
             graph.camera_x += dy;
@@ -286,6 +301,41 @@ impl StructuredSurfaceView {
             graph.pending_auto_fit = false;
         }
         cx.notify();
+        true
+    }
+
+    /// 处理 JSON Graph 画布上的触摸板双指捏合缩放手势（以手势位置为锚点）。
+    ///
+    /// Windows 精确触摸板在 GPUI DirectManipulation 接管后会直接发送 `PinchEvent`
+    /// 而非退化为 `Ctrl+WM_MOUSEWHEEL`，必须在画布上单独消费该事件才能支持触摸板缩放。
+    pub fn json_graph_handle_pinch(
+        &mut self,
+        event: &PinchEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let StructuredDomain::JsonGraph(graph) = &mut self.domain else {
+            return false;
+        };
+        if event.phase != TouchPhase::Moved
+            || !event.delta.is_finite()
+            || event.delta.abs() < 1e-5
+        {
+            return false;
+        }
+        let factor = (1.0 + event.delta).clamp(0.25, 4.0);
+        let (origin_x, origin_y) = graph
+            .canvas_bounds
+            .lock()
+            .ok()
+            .and_then(|b| *b)
+            .map_or((0.0, 0.0), |b| {
+                (f32::from(b.origin.x), f32::from(b.origin.y))
+            });
+        let anchor_x = f32::from(event.position.x) - origin_x;
+        let anchor_y = f32::from(event.position.y) - origin_y;
+        if graph.zoom_by_factor_around_point(factor, anchor_x, anchor_y) {
+            cx.notify();
+        }
         true
     }
 

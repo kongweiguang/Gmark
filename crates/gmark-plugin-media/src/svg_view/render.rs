@@ -21,8 +21,8 @@ use crate::media_controls::render_media_backdrop;
 use crate::svg_raster::svg_raster_quality_tier;
 use crate::zoom::{
     AnchoredZoomParams, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction,
-    compute_fit_stage_layout, media_offset_after_anchored_zoom, media_zoom_after_wheel_with_fit,
-    media_zoom_for_key_with_fit,
+    compute_fit_stage_layout, media_offset_after_anchored_zoom, media_zoom_after_pinch_with_fit,
+    media_zoom_after_wheel_with_fit, media_zoom_for_key_with_fit,
 };
 
 impl SvgPreviewView {
@@ -48,6 +48,55 @@ impl SvgPreviewView {
         }
     }
 
+    /// 围绕指定指针锚点应用新的缩放倍率，并修正滚动偏移以保持锚点位置稳定。
+    fn apply_anchored_zoom(
+        &mut self,
+        next_zoom: f32,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if (next_zoom - self.zoom).abs() <= f32::EPSILON {
+            return;
+        }
+        let viewport = self.scroll_handle.bounds();
+        if viewport.size.width > px(1.0)
+            && let Some((width, height)) = self.last_dimensions
+        {
+            let old_layout = compute_fit_stage_layout(
+                f32::from(viewport.size.width),
+                f32::from(viewport.size.height),
+                width,
+                height,
+                0.0,
+                true,
+                self.zoom,
+            );
+            let new_layout = compute_fit_stage_layout(
+                f32::from(viewport.size.width),
+                f32::from(viewport.size.height),
+                width,
+                height,
+                0.0,
+                true,
+                next_zoom,
+            );
+            let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
+                current_offset: self.scroll_handle.offset(),
+                pointer,
+                viewport,
+                image_size: size(width as f32, height as f32),
+                old_canvas_width: old_layout.canvas_width,
+                old_scale: old_layout.actual_scale,
+                new_canvas_width: new_layout.canvas_width,
+                new_scale: new_layout.actual_scale,
+            });
+            self.scroll_handle.set_offset(offset);
+        }
+        self.zoom = next_zoom;
+        self.last_actual_scale = self.last_fit_scale * self.zoom;
+        cx.notify();
+    }
+
     /// Handles `Ctrl`/`Cmd` + mouse-wheel anchored zoom around the pointer position.
     pub(super) fn on_scroll_wheel(
         &mut self,
@@ -60,44 +109,24 @@ impl SvgPreviewView {
         }
         let delta = event.delta.pixel_delta(px(28.0));
         let next_zoom = media_zoom_after_wheel_with_fit(self.zoom, delta.y, self.last_fit_scale);
-        if (next_zoom - self.zoom).abs() > f32::EPSILON {
-            let viewport = self.scroll_handle.bounds();
-            if viewport.size.width > px(1.0)
-                && let Some((width, height)) = self.last_dimensions
-            {
-                let old_layout = compute_fit_stage_layout(
-                    f32::from(viewport.size.width),
-                    f32::from(viewport.size.height),
-                    width,
-                    height,
-                    0.0,
-                    true,
-                    self.zoom,
-                );
-                let new_layout = compute_fit_stage_layout(
-                    f32::from(viewport.size.width),
-                    f32::from(viewport.size.height),
-                    width,
-                    height,
-                    0.0,
-                    true,
-                    next_zoom,
-                );
-                let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
-                    current_offset: self.scroll_handle.offset(),
-                    pointer: event.position,
-                    viewport,
-                    image_size: size(width as f32, height as f32),
-                    old_canvas_width: old_layout.canvas_width,
-                    old_scale: old_layout.actual_scale,
-                    new_canvas_width: new_layout.canvas_width,
-                    new_scale: new_layout.actual_scale,
-                });
-                self.scroll_handle.set_offset(offset);
-            }
-            self.zoom = next_zoom;
-            self.last_actual_scale = self.last_fit_scale * self.zoom;
-            cx.notify();
+        self.apply_anchored_zoom(next_zoom, event.position, cx);
+        cx.stop_propagation();
+    }
+
+    /// 处理触摸板双指捏合手势，围绕手势位置连续缩放 SVG 预览。
+    pub(super) fn on_pinch(
+        &mut self,
+        event: &gpui::PinchEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.phase == TouchPhase::Moved
+            && event.delta.is_finite()
+            && event.delta.abs() >= 1e-5
+        {
+            let next_zoom =
+                media_zoom_after_pinch_with_fit(self.zoom, event.delta, self.last_fit_scale);
+            self.apply_anchored_zoom(next_zoom, event.position, cx);
         }
         cx.stop_propagation();
     }
@@ -466,6 +495,7 @@ impl Render for SvgPreviewView {
                                     }),
                                 )
                                 .on_scroll(cx.listener(Self::on_scroll_wheel))
+                                .on_pinch(cx.listener(Self::on_pinch))
                                 .child(
                                     div()
                                         .id("svg-preview-viewport")

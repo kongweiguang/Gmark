@@ -35,8 +35,8 @@ use gmark_ui::i18n::I18nManager;
 use gmark_workbench::workspace::build_jump_line_command;
 use gmark_workbench::{CommandDispatchResult, DocumentCommand, PaneItemEvent, PaneItemEventSink};
 use gpui::{
-    Focusable as _, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px,
-    size,
+    Focusable as _, Modifiers, MouseButton, PinchEvent, ScrollDelta, ScrollEvent, TestAppContext,
+    TouchPhase, point, px, size,
 };
 
 struct NeverCancelled;
@@ -437,8 +437,54 @@ async fn json_graph_empty_doc_type_replacement_pan_zoom_undo_focus_and_preview_b
             };
             assert!(v.json_graph_handle_scroll_wheel(&wheel, cx));
             assert!(v.json_graph_state().unwrap().zoom > before_zoom);
+
+            // Trackpad pinch gestures scale around cursor and ignore Started/Ended zero-delta phases.
+            let zoom_before_pinch = v.json_graph_state().unwrap().zoom;
+            let started = PinchEvent {
+                position: point(px(300.0), px(250.0)),
+                delta: 0.0,
+                modifiers: Modifiers::default(),
+                phase: TouchPhase::Started,
+            };
+            assert!(!v.json_graph_handle_pinch(&started, cx));
+            assert_eq!(v.json_graph_state().unwrap().zoom, zoom_before_pinch);
+
+            let pinch_in = PinchEvent {
+                position: point(px(300.0), px(250.0)),
+                delta: 0.2,
+                modifiers: Modifiers::default(),
+                phase: TouchPhase::Moved,
+            };
+            assert!(v.json_graph_handle_pinch(&pinch_in, cx));
+            let zoom_after_in = v.json_graph_state().unwrap().zoom;
+            assert!(zoom_after_in > zoom_before_pinch);
+
+            let pinch_out = PinchEvent {
+                position: point(px(300.0), px(250.0)),
+                delta: -0.2,
+                modifiers: Modifiers::default(),
+                phase: TouchPhase::Moved,
+            };
+            assert!(v.json_graph_handle_pinch(&pinch_out, cx));
+            assert!(v.json_graph_state().unwrap().zoom < zoom_after_in);
         });
     });
+
+    // End-to-end GPUI PinchEvent dispatch through the rendered canvas hitbox.
+    visual.run_until_parked();
+    let zoom_before_dispatch = visual.update(|_window, cx| view.read(cx).json_graph_state().unwrap().zoom);
+    visual.simulate_event(PinchEvent {
+        position: point(px(300.0), px(250.0)),
+        delta: 0.15,
+        modifiers: Modifiers::default(),
+        phase: TouchPhase::Moved,
+    });
+    visual.run_until_parked();
+    let zoom_after_dispatch = visual.update(|_window, cx| view.read(cx).json_graph_state().unwrap().zoom);
+    assert!(
+        zoom_after_dispatch > zoom_before_dispatch,
+        "rendered JSON Graph canvas must handle GPUI PinchEvent end-to-end"
+    );
 
     // 4. Preview mode preserves read-only boundary on Jump to Source.
     let (csv_view, csv_visual) = create_view(

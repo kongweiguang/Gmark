@@ -18,7 +18,10 @@ use gmark_workbench::{
     Workbench,
     chrome::{MenuBarView, StandardChromeSlot},
 };
-use gpui::{AppContext as _, Bounds, Empty, Focusable as _, TestAppContext, point, px, size};
+use gpui::{
+    AppContext as _, Bounds, Empty, Focusable as _, Modifiers, PinchEvent, ScrollDelta,
+    ScrollEvent, TestAppContext, TouchPhase, point, px, size,
+};
 
 /// 用同一视图模拟加载完成，防止后台异步加载覆盖用户已经执行的菜单命令。
 #[gpui::test]
@@ -261,5 +264,84 @@ fn mounted_find_menu_refreshes_when_pdf_becomes_ready(cx: &mut TestAppContext) {
                 .capabilities(cx)
                 .searchable
         );
+    });
+}
+
+/// 验证触摸板双指捏合手势与 `Ctrl`+像素滚动均可平滑缩放 PDF 视口。
+#[gpui::test]
+fn pinch_and_pixel_wheel_zoom_scale_pdf_viewport(cx: &mut TestAppContext) {
+    let (_, visual) = cx.add_window_view(|_, _| Empty);
+    visual.update(|window, cx| {
+        let view = cx.new(|cx| PdfViewerView::new(PathBuf::from("pinch.pdf"), None, cx));
+        view.update(cx, |v, cx| {
+            v.sync_canvas_bounds(
+                Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.))),
+                1.0,
+            );
+            v.apply_engine_events(
+                vec![PdfEvent::Opened(PdfDocInfo {
+                    id: v.doc_id,
+                    path: v.path.clone(),
+                    title: None,
+                    pages: vec![PageSize::new(612., 792.); 2],
+                    outline: vec![],
+                    file_size: 128,
+                })],
+                cx,
+            );
+            let before = v.layout().zoom();
+            v.on_pinch(
+                &PinchEvent {
+                    position: point(px(400.), px(300.)),
+                    delta: 0.0,
+                    modifiers: Modifiers::default(),
+                    phase: TouchPhase::Started,
+                },
+                window,
+                cx,
+            );
+            assert_eq!(v.layout().zoom(), before);
+
+            v.on_pinch(
+                &PinchEvent {
+                    position: point(px(400.), px(300.)),
+                    delta: 0.25,
+                    modifiers: Modifiers::default(),
+                    phase: TouchPhase::Moved,
+                },
+                window,
+                cx,
+            );
+            let after_in = v.layout().zoom();
+            assert!((after_in - before * 1.25).abs() < 1e-3);
+
+            v.on_pinch(
+                &PinchEvent {
+                    position: point(px(400.), px(300.)),
+                    delta: -0.2,
+                    modifiers: Modifiers::default(),
+                    phase: TouchPhase::Moved,
+                },
+                window,
+                cx,
+            );
+            assert!(v.layout().zoom() < after_in);
+
+            let before_pixel_scroll = v.layout().zoom();
+            v.on_scroll(
+                &ScrollEvent {
+                    position: point(px(400.), px(300.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(24.))),
+                    modifiers: Modifiers {
+                        control: true,
+                        ..Modifiers::default()
+                    },
+                    ..ScrollEvent::default()
+                },
+                window,
+                cx,
+            );
+            assert!(v.layout().zoom() > before_pixel_scroll);
+        });
     });
 }

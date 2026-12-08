@@ -28,8 +28,8 @@ use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
 use crate::zoom::{
     AnchoredZoomParams, MEDIA_MIN_ZOOM, MediaZoomAction, compute_fit_stage_layout,
     media_max_zoom_for_fit_scale, media_offset_after_anchored_zoom,
-    media_zoom_after_wheel_with_fit, media_zoom_for_action, media_zoom_for_key_with_fit,
-    should_fit_image_height,
+    media_zoom_after_pinch_with_fit, media_zoom_after_wheel_with_fit, media_zoom_for_action,
+    media_zoom_for_key_with_fit, should_fit_image_height,
 };
 
 type ImageStatusKey = (Option<(u32, u32)>, Option<&'static str>, Option<u64>, i32);
@@ -311,6 +311,58 @@ impl ImagePreviewView {
         }
     }
 
+    /// 围绕指定指针锚点应用新的缩放倍率，并同步修正滚动偏移保持锚点像素不动。
+    fn apply_anchored_zoom(
+        &mut self,
+        next_zoom: f32,
+        pointer: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if (next_zoom - self.zoom).abs() <= f32::EPSILON {
+            return;
+        }
+        let viewport = self.scroll_handle.bounds();
+        if viewport.size.width > px(1.0)
+            && let Some(Ok(asset)) =
+                window.use_asset::<ImagePreviewAssetLoader>(&self.asset_key, cx)
+        {
+            let fit_height = should_fit_image_height(asset.width, asset.height);
+            let old_layout = compute_fit_stage_layout(
+                f32::from(viewport.size.width),
+                f32::from(viewport.size.height),
+                asset.width,
+                asset.height,
+                0.0,
+                fit_height,
+                self.zoom,
+            );
+            let new_layout = compute_fit_stage_layout(
+                f32::from(viewport.size.width),
+                f32::from(viewport.size.height),
+                asset.width,
+                asset.height,
+                0.0,
+                fit_height,
+                next_zoom,
+            );
+            let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
+                current_offset: self.scroll_handle.offset(),
+                pointer,
+                viewport,
+                image_size: size(asset.width as f32, asset.height as f32),
+                old_canvas_width: old_layout.canvas_width,
+                old_scale: old_layout.actual_scale,
+                new_canvas_width: new_layout.canvas_width,
+                new_scale: new_layout.actual_scale,
+            });
+            self.scroll_handle.set_offset(offset);
+        }
+        self.zoom = next_zoom;
+        self.last_actual_scale = self.last_fit_scale * self.zoom;
+        cx.notify();
+    }
+
     fn on_scroll_wheel(
         &mut self,
         event: &gpui::ScrollEvent,
@@ -322,46 +374,24 @@ impl ImagePreviewView {
         }
         let delta = event.delta.pixel_delta(px(28.0));
         let next_zoom = media_zoom_after_wheel_with_fit(self.zoom, delta.y, self.last_fit_scale);
-        if (next_zoom - self.zoom).abs() > f32::EPSILON {
-            let viewport = self.scroll_handle.bounds();
-            if viewport.size.width > px(1.0)
-                && let Some(Ok(asset)) =
-                    window.use_asset::<ImagePreviewAssetLoader>(&self.asset_key, cx)
-            {
-                let fit_height = should_fit_image_height(asset.width, asset.height);
-                let old_layout = compute_fit_stage_layout(
-                    f32::from(viewport.size.width),
-                    f32::from(viewport.size.height),
-                    asset.width,
-                    asset.height,
-                    0.0,
-                    fit_height,
-                    self.zoom,
-                );
-                let new_layout = compute_fit_stage_layout(
-                    f32::from(viewport.size.width),
-                    f32::from(viewport.size.height),
-                    asset.width,
-                    asset.height,
-                    0.0,
-                    fit_height,
-                    next_zoom,
-                );
-                let offset = media_offset_after_anchored_zoom(AnchoredZoomParams {
-                    current_offset: self.scroll_handle.offset(),
-                    pointer: event.position,
-                    viewport,
-                    image_size: size(asset.width as f32, asset.height as f32),
-                    old_canvas_width: old_layout.canvas_width,
-                    old_scale: old_layout.actual_scale,
-                    new_canvas_width: new_layout.canvas_width,
-                    new_scale: new_layout.actual_scale,
-                });
-                self.scroll_handle.set_offset(offset);
-            }
-            self.zoom = next_zoom;
-            self.last_actual_scale = self.last_fit_scale * self.zoom;
-            cx.notify();
+        self.apply_anchored_zoom(next_zoom, event.position, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// 处理触摸板双指捏合手势，围绕手势位置连续缩放图片预览。
+    fn on_pinch(
+        &mut self,
+        event: &gpui::PinchEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.phase == TouchPhase::Moved
+            && event.delta.is_finite()
+            && event.delta.abs() >= 1e-5
+        {
+            let next_zoom =
+                media_zoom_after_pinch_with_fit(self.zoom, event.delta, self.last_fit_scale);
+            self.apply_anchored_zoom(next_zoom, event.position, window, cx);
         }
         cx.stop_propagation();
     }

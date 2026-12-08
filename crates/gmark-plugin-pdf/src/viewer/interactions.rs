@@ -63,6 +63,10 @@ impl PdfViewerView {
         cx.notify();
     }
 
+    /// 处理滚轮平移以及 `Ctrl`/`Cmd` + 滚轮缩放。
+    ///
+    /// 鼠标滚轮（`ScrollDelta::Lines`）按固定档位倍率缩放；触摸板 `Ctrl` + 双指滚动
+    /// （`ScrollDelta::Pixels`）高频发送细粒度像素增量，按像素幅度折算倍率以保持平滑。
     pub(super) fn on_scroll(
         &mut self,
         event: &ScrollEvent,
@@ -73,10 +77,15 @@ impl PdfViewerView {
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if event.modifiers.control || event.modifiers.platform {
             if dy.abs() > 0.01 {
-                let factor = if dy > 0.0 {
-                    WHEEL_ZOOM_STEP
-                } else {
-                    1.0 / WHEEL_ZOOM_STEP
+                let factor = match event.delta {
+                    ScrollDelta::Lines(_) => {
+                        if dy > 0.0 {
+                            WHEEL_ZOOM_STEP
+                        } else {
+                            1.0 / WHEEL_ZOOM_STEP
+                        }
+                    }
+                    ScrollDelta::Pixels(_) => (1.0 + dy / 240.0).clamp(0.5, 2.0),
                 };
                 self.layout.zoom_at(
                     self.layout.zoom() * factor,
@@ -94,6 +103,23 @@ impl PdfViewerView {
         self.layout.scroll_by(-dx, f64::from(-dy));
         self.request_wanted();
         cx.notify();
+        cx.stop_propagation();
+    }
+
+    /// 处理触摸板双指捏合手势，围绕手势锚点按比例缩放 PDF 视口。
+    pub(super) fn on_pinch(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.phase == TouchPhase::Moved
+            && event.delta.is_finite()
+            && event.delta.abs() >= 1e-5
+        {
+            let factor = (1.0 + event.delta).clamp(0.25, 4.0);
+            self.layout.zoom_at(
+                self.layout.zoom() * factor,
+                self.local_point(event.position),
+            );
+            self.request_wanted();
+            cx.notify();
+        }
         cx.stop_propagation();
     }
 
