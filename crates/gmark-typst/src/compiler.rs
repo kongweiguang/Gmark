@@ -1,0 +1,467 @@
+// @author kongweiguang
+
+//! Incremental Typst compilation, page rasterization, outline extraction, and click-to-source jump.
+
+use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
+use std::ops::Range;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use typst::World as _;
+use typst::WorldExt as _;
+use typst::diag::{Severity, SourceDiagnostic};
+use typst::foundations::{NativeElement, StyleChain};
+use typst::introspection::{Introspector as _, PagedPosition};
+use typst::layout::{Abs, Point};
+use typst::model::HeadingElem;
+use typst::utils::Scalar;
+use typst_ide::Jump;
+use typst_layout::PagedDocument;
+use typst_render::RenderOptions;
+
+pub use crate::pixel::{
+    RenderedPageBgra, RenderedPageRgba, premultiplied_rgba_to_straight_bgra,
+    premultiplied_rgba_to_straight_rgba,
+};
+use crate::world::{GmarkTypstWorld, TypstWorldMode};
+use crate::{TypstError, TypstResult};
+
+/// Maximum single-edge dimension allowed for interactive page rasterization.
+pub const MAX_PREVIEW_RENDER_EDGE: u32 = 16_384;
+/// Maximum pixel count allowed for interactive page rasterization (64M pixels).
+pub const MAX_PREVIEW_RENDER_PIXELS: u64 = 64_000_000;
+
+/// Opaque compiled Typst paged document that never leaks internal `typst::*` types.
+pub struct CompiledTypstDoc {
+    document: PagedDocument,
+    world: Arc<GmarkTypstWorld>,
+}
+
+impl std::fmt::Debug for CompiledTypstDoc {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CompiledTypstDoc")
+            .field("page_count", &self.document.pages().len())
+            .finish()
+    }
+}
+
+impl CompiledTypstDoc {
+    /// Returns the number of laid-out pages in the compiled document.
+    #[must_use]
+    pub fn page_count(&self) -> usize {
+        self.document.pages().len()
+    }
+
+    /// Returns `(width_pt, height_pt)` for the requested 0-based page index.
+    #[must_use]
+    pub fn page_size_pt(&self, page_index: usize) -> Option<(f32, f32)> {
+        let page = self.document.pages().get(page_index)?;
+        let size = page.frame.size();
+        Some((size.x.to_pt() as f32, size.y.to_pt() as f32))
+    }
+
+    pub(crate) fn paged_document(&self) -> &PagedDocument {
+        &self.document
+    }
+
+    pub(crate) fn world(&self) -> &GmarkTypstWorld {
+        &self.world
+    }
+}
+
+/// Page geometry and content-change fingerprint for incremental preview caching.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TypstPageMeta {
+    /// Zero-based page index.
+    pub index: usize,
+    /// Page width in Typst points (`1pt = 1/72in`).
+    pub width_pt: f32,
+    /// Page height in Typst points (`1pt = 1/72in`).
+    pub height_pt: f32,
+    /// Hash of the page frame so preview caches can skip unchanged pages.
+    pub content_hash: u64,
+}
+
+/// Extracted document heading entry with page location and optional 1-based source line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TypstOutlineItem {
+    /// Heading nesting level (`1` = top-level `=`).
+    pub level: usize,
+    /// Plain heading title text.
+    pub title: String,
+    /// Zero-based target page index.
+    pub page_index: usize,
+    /// Vertical offset in points from the top of `page_index`.
+    pub y_pt: f32,
+    /// Optional 1-based line number in the originating Typst source file.
+    pub source_line: Option<usize>,
+}
+
+/// Severity of a Typst compiler diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TypstDiagnosticSeverity {
+    Error,
+    Warning,
+}
+
+/// Structured, UI-neutral Typst compiler diagnostic.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypstDiagnostic {
+    pub severity: TypstDiagnosticSeverity,
+    pub message: String,
+    pub hints: Vec<String>,
+    pub path: Option<String>,
+    /// One-based line number when a source span is available.
+    pub line: Option<usize>,
+    /// One-based character column when a source span is available.
+    pub col: Option<usize>,
+    /// UTF-8 byte range in the corresponding source file.
+    pub span_range: Option<Range<usize>>,
+}
+
+/// Complete output of compiling a Typst document.
+#[derive(Debug)]
+pub struct TypstCompileResult {
+    /// Compiled document when compilation succeeded without fatal errors.
+    pub document: Option<CompiledTypstDoc>,
+    /// Metadata for each compiled page.
+    pub pages: Vec<TypstPageMeta>,
+    /// Document outline extracted from headings.
+    pub outline: Vec<TypstOutlineItem>,
+    /// All errors and warnings produced during compilation.
+    pub diagnostics: Vec<TypstDiagnostic>,
+}
+
+/// Source code location resolved from a preview click.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypstSourceLocation {
+    pub path: Option<String>,
+    pub byte_offset: usize,
+    /// One-based line number.
+    pub line: usize,
+    /// One-based character column.
+    pub col: usize,
+}
+
+/// Reusable compilation session that preserves Typst's incremental `Source` tree across edits.
+pub struct TypstCompilerSession {
+    world: Arc<GmarkTypstWorld>,
+}
+
+impl std::fmt::Debug for TypstCompilerSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("TypstCompilerSession").finish()
+    }
+}
+
+impl TypstCompilerSession {
+    /// Creates a new incremental session initialized with `initial_source` and `mode`.
+    #[must_use]
+    pub fn new(initial_source: &str, mode: TypstWorldMode) -> Self {
+        Self {
+            world: Arc::new(GmarkTypstWorld::new(initial_source, mode)),
+        }
+    }
+
+    /// Compiles the current main source in this session.
+    #[must_use]
+    pub fn compile(&self) -> TypstCompileResult {
+        compile_with_world(Arc::clone(&self.world))
+    }
+
+    /// Incrementally replaces the main source text and recompiles.
+    #[must_use]
+    pub fn update_and_compile(&self, new_source: &str) -> TypstCompileResult {
+        self.world.update_main_source(new_source);
+        compile_with_world(Arc::clone(&self.world))
+    }
+}
+
+/// Compiles a Typst document in one shot with the specified sandbox mode.
+#[must_use]
+pub fn compile_document(source: &str, mode: TypstWorldMode) -> TypstCompileResult {
+    let world = Arc::new(GmarkTypstWorld::new(source, mode));
+    compile_with_world(world)
+}
+
+fn compile_with_world(world: Arc<GmarkTypstWorld>) -> TypstCompileResult {
+    let warned = typst::compile::<PagedDocument>(world.as_ref());
+    let mut diagnostics = warned
+        .warnings
+        .iter()
+        .map(|diag| map_diagnostic(world.as_ref(), diag))
+        .collect::<Vec<_>>();
+
+    match warned.output {
+        Ok(document) => {
+            let pages = extract_page_meta(&document);
+            let outline = extract_outline(world.as_ref(), &document);
+            TypstCompileResult {
+                document: Some(CompiledTypstDoc { document, world }),
+                pages,
+                outline,
+                diagnostics,
+            }
+        }
+        Err(errors) => {
+            diagnostics.extend(
+                errors
+                    .iter()
+                    .map(|diag| map_diagnostic(world.as_ref(), diag)),
+            );
+            TypstCompileResult {
+                document: None,
+                pages: Vec::new(),
+                outline: Vec::new(),
+                diagnostics,
+            }
+        }
+    }
+}
+
+/// Rasterizes a single page into straight RGBA8 pixels at `scale` pixels per point.
+pub fn render_page_rgba(
+    doc: &CompiledTypstDoc,
+    page_index: usize,
+    scale: f32,
+) -> TypstResult<RenderedPageRgba> {
+    with_rendered_page_pixmap(doc, page_index, scale, |width, height, premul| {
+        RenderedPageRgba {
+            width,
+            height,
+            rgba: premultiplied_rgba_to_straight_rgba(premul),
+        }
+    })
+}
+
+/// Rasterizes a single page directly into straight BGRA8 pixels ready for GPUI `RenderImage`.
+///
+/// Accurately unpremultiplies `tiny-skia`'s premultiplied RGBA buffer and swizzles R/B
+/// channels so transparent anti-aliased edges have neither color-channel swap nor dark fringe.
+pub fn render_page_straight_bgra(
+    doc: &CompiledTypstDoc,
+    page_index: usize,
+    scale: f32,
+) -> TypstResult<RenderedPageBgra> {
+    with_rendered_page_pixmap(doc, page_index, scale, |width, height, premul| {
+        RenderedPageBgra {
+            width,
+            height,
+            bgra: premultiplied_rgba_to_straight_bgra(premul),
+        }
+    })
+}
+
+/// Resolves a click at `(x_pt, y_pt)` on `page_index` back to a source location.
+#[must_use]
+pub fn jump_from_click(
+    doc: &CompiledTypstDoc,
+    page_index: usize,
+    x_pt: f32,
+    y_pt: f32,
+) -> Option<TypstSourceLocation> {
+    if page_index >= doc.document.pages().len() || !x_pt.is_finite() || !y_pt.is_finite() {
+        return None;
+    }
+    let page = NonZeroUsize::new(page_index + 1)?;
+    let primary = Point::new(Abs::pt(f64::from(x_pt)), Abs::pt(f64::from(y_pt)));
+
+    // Try exact click first, then small neighborhood offsets for clicks near glyph edges.
+    let offsets = [
+        (0.0_f64, 0.0_f64),
+        (0.0, -3.0),
+        (0.0, 3.0),
+        (-3.0, 0.0),
+        (3.0, 0.0),
+    ];
+    for (dx, dy) in offsets {
+        let position = PagedPosition {
+            page,
+            point: Point::new(
+                Abs::pt((primary.x.to_pt() + dx).max(0.0)),
+                Abs::pt((primary.y.to_pt() + dy).max(0.0)),
+            ),
+        };
+        if let Some(Jump::File(file_id, offset)) =
+            typst_ide::jump_from_click(doc.world(), doc.paged_document(), &position)
+            && let Some(location) = resolve_source_location(doc.world(), file_id, offset)
+        {
+            return Some(location);
+        }
+    }
+    None
+}
+
+fn with_rendered_page_pixmap<T>(
+    doc: &CompiledTypstDoc,
+    page_index: usize,
+    scale: f32,
+    convert: impl FnOnce(u32, u32, &[u8]) -> T,
+) -> TypstResult<T> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(TypstError::InvalidParameter(format!(
+            "render scale must be positive and finite, got {scale}"
+        )));
+    }
+    let page_count = doc.document.pages().len();
+    let page = doc
+        .document
+        .pages()
+        .get(page_index)
+        .ok_or(TypstError::PageOutOfBounds {
+            index: page_index,
+            page_count,
+        })?;
+
+    let size = page.frame.size();
+    let pxw = (scale * (size.x.to_pt() as f32)).round().max(1.0) as u64;
+    let pxh = (scale * (size.y.to_pt() as f32)).round().max(1.0) as u64;
+    let pixels = pxw.saturating_mul(pxh);
+    if pxw > u64::from(MAX_PREVIEW_RENDER_EDGE)
+        || pxh > u64::from(MAX_PREVIEW_RENDER_EDGE)
+        || pixels > MAX_PREVIEW_RENDER_PIXELS
+    {
+        return Err(TypstError::RenderTooLarge {
+            width: pxw.min(u64::from(u32::MAX)) as u32,
+            height: pxh.min(u64::from(u32::MAX)) as u32,
+            max_edge: MAX_PREVIEW_RENDER_EDGE,
+            max_pixels: MAX_PREVIEW_RENDER_PIXELS,
+        });
+    }
+
+    let options = RenderOptions {
+        pixel_per_pt: Scalar::new(f64::from(scale)),
+        render_bleed: false,
+    };
+    let pixmap = typst_render::render(page, &options);
+    Ok(convert(pixmap.width(), pixmap.height(), pixmap.data()))
+}
+
+struct Sha256Hasher(Sha256);
+
+impl Hasher for Sha256Hasher {
+    fn finish(&self) -> u64 {
+        let digest = self.0.clone().finalize();
+        u64::from_le_bytes([
+            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+        ])
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+}
+
+fn extract_page_meta(document: &PagedDocument) -> Vec<TypstPageMeta> {
+    document
+        .pages()
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let size = page.frame.size();
+            let mut hasher = Sha256Hasher(Sha256::new());
+            page.hash(&mut hasher);
+            TypstPageMeta {
+                index,
+                width_pt: size.x.to_pt() as f32,
+                height_pt: size.y.to_pt() as f32,
+                content_hash: hasher.finish(),
+            }
+        })
+        .collect()
+}
+
+fn extract_outline(world: &GmarkTypstWorld, document: &PagedDocument) -> Vec<TypstOutlineItem> {
+    let introspector = document.introspector();
+    let headings = introspector.query(&HeadingElem::ELEM.select());
+    let mut items = Vec::with_capacity(headings.len());
+    for elem in headings.iter() {
+        let Some(heading) = elem.to_packed::<HeadingElem>() else {
+            continue;
+        };
+        if !heading.outlined.get(StyleChain::default()) {
+            continue;
+        }
+        let level = heading.resolve_level(StyleChain::default()).get();
+        let title = heading.body.plain_text().to_string();
+        let pos = elem
+            .location()
+            .and_then(|loc| introspector.position(loc))
+            .unwrap_or(PagedPosition::ORIGIN);
+        let page_index = pos.page.get().saturating_sub(1);
+        let y_pt = pos.point.y.to_pt() as f32;
+        let source_line = span_to_one_based_line(world, elem.span());
+        items.push(TypstOutlineItem {
+            level,
+            title,
+            page_index,
+            y_pt,
+            source_line,
+        });
+    }
+    items
+}
+
+fn span_to_one_based_line(
+    world: &GmarkTypstWorld,
+    span: typst::syntax::Span,
+) -> Option<usize> {
+    let id = span.id()?;
+    let range = world.range(span)?;
+    let source = world.source(id).ok()?;
+    let line_zero_based = source.lines().byte_to_line(range.start)?;
+    Some(line_zero_based + 1)
+}
+
+fn resolve_source_location(
+    world: &GmarkTypstWorld,
+    file_id: typst::syntax::FileId,
+    byte_offset: usize,
+) -> Option<TypstSourceLocation> {
+    let source = world.source(file_id).ok()?;
+    let clamped = byte_offset.min(source.text().len());
+    let (line_idx, col_idx) = source.lines().byte_to_line_column(clamped)?;
+    Some(TypstSourceLocation {
+        path: world.display_path(file_id),
+        byte_offset: clamped,
+        line: line_idx + 1,
+        col: col_idx + 1,
+    })
+}
+
+fn map_diagnostic(world: &GmarkTypstWorld, diag: &SourceDiagnostic) -> TypstDiagnostic {
+    let severity = match diag.severity {
+        Severity::Error => TypstDiagnosticSeverity::Error,
+        Severity::Warning => TypstDiagnosticSeverity::Warning,
+    };
+    let hints = diag
+        .hints
+        .iter()
+        .map(|hint| hint.v.to_string())
+        .collect::<Vec<_>>();
+    let span_id = diag.span.id();
+    let span_range = world.range(diag.span);
+    let path = span_id.and_then(|id| world.display_path(id));
+    let (line, col) = match (span_id, span_range.as_ref()) {
+        (Some(id), Some(range)) => world
+            .source(id)
+            .ok()
+            .and_then(|source| source.lines().byte_to_line_column(range.start))
+            .map(|(line_idx, col_idx)| (Some(line_idx + 1), Some(col_idx + 1)))
+            .unwrap_or((None, None)),
+        _ => (None, None),
+    };
+
+    TypstDiagnostic {
+        severity,
+        message: diag.message.to_string(),
+        hints,
+        path,
+        line,
+        col,
+        span_range,
+    }
+}

@@ -20,6 +20,7 @@ mod options;
 mod resources;
 mod theme;
 mod toc;
+mod typst_backend;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,6 +62,10 @@ pub use resources::{
 pub use theme::{
     ExportColor, ExportColorScheme, ExportFontWeight, ExportTheme, ExportThemeColors,
     ExportThemeDimensions, ExportThemeTypography,
+};
+pub use typst_backend::{
+    TypstExportBackend, render_typst_doc_pdf, render_typst_doc_png, render_typst_doc_svg,
+    render_typst_source,
 };
 
 /// Small cancellation boundary shared by synchronous resource work and

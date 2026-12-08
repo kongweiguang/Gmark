@@ -37,6 +37,7 @@ chromiumoxide.workspace = true
 futures.workspace = true
 gmark-markdown = { path = "../gmark-markdown", default-features = false }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
+gmark-typst = { path = "../gmark-typst" }
 mermaid-rs-renderer.workspace = true
 pulldown-cmark.workspace = true
 ratex-layout.workspace = true

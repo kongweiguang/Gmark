@@ -32,6 +32,7 @@ pub enum SourceLanguage {
     PowerShell,
     Containerfile,
     Mermaid,
+    Typst,
     /// 无法确定语言时的安全回退，不产生语义 token。
     #[default]
     PlainText,
@@ -91,6 +92,7 @@ impl SourceLanguage {
             "ps1" | "psm1" | "psd1" => Self::PowerShell,
             "dockerfile" | "containerfile" => Self::Containerfile,
             "mmd" | "mermaid" => Self::Mermaid,
+            "typ" | "typst" => Self::Typst,
             _ => Self::PlainText,
         }
     }
@@ -145,6 +147,7 @@ impl SourceLanguage {
             Self::PowerShell => "powershell",
             Self::Containerfile => "dockerfile",
             Self::Mermaid => "mermaid",
+            Self::Typst => "typst",
             Self::PlainText => "text",
         }
     }
@@ -289,6 +292,10 @@ const LANGUAGE_DESCRIPTORS: &[LanguageDescriptor] = &[
         language: SourceLanguage::Mermaid,
         aliases: &["mermaid", "mmd"],
     },
+    LanguageDescriptor {
+        language: SourceLanguage::Typst,
+        aliases: &["typst", "typ"],
+    },
 ];
 
 /// 内置围栏语言菜单使用的规范名称。UI 可以直接展示这些值，但语言目录仍由本 crate
@@ -320,6 +327,7 @@ pub const FENCE_LANGUAGE_MENU_ITEMS: &[&str] = &[
     "swift",
     "powershell",
     "dockerfile",
+    "typst",
 ];
 
 #[cfg(feature = "code-highlight-core")]

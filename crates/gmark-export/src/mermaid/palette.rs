@@ -51,6 +51,7 @@ pub struct MermaidPalette {
 
 impl MermaidPalette {
     /// 从原始主题锚点色构建完整语义色板，保证编辑器与导出采用完全一致的混合比例。
+    // 原因: 主题语义色板由完整锚点集一次性派生；移除条件: 抽离为 ThemePaletteAnchors 输入结构体。
     #[allow(clippy::too_many_arguments)]
     pub fn from_anchors(
         is_dark: bool,

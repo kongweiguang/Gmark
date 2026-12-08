@@ -54,13 +54,13 @@ pub fn normalize_export_base_dir(base_path: Option<&Path>) -> Option<&Path> {
 
 /// Renders full-document PNG bytes from a unified [`ExportRequest`].
 ///
-/// Uses Chromium when [`ExportEngine::Browser`] is selected; for [`ExportEngine::Typst`],
-/// pass a wired Typst [`ExportBackend`] via [`render_png_request_with_backend`].
+/// Uses the built-in pure-Rust [`crate::TypstExportBackend`] by default when
+/// [`ExportEngine::Typst`] is selected, or Chromium when [`ExportEngine::Browser`] is selected.
 pub fn render_png_request(
     request: &ExportRequest<'_>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
-    render_png_request_with_backend(request, None, cancelled)
+    render_png_request_with_backend(request, Some(&crate::TypstExportBackend), cancelled)
 }
 
 /// Renders full-document PNG bytes from a unified [`ExportRequest`], delegating
@@ -92,13 +92,13 @@ pub fn render_png_request_with_backend(
 
 /// Renders PDF bytes from a unified [`ExportRequest`].
 ///
-/// Uses Chromium when [`ExportEngine::Browser`] is selected; for [`ExportEngine::Typst`],
-/// pass a wired Typst [`ExportBackend`] via [`render_pdf_request_with_backend`].
+/// Uses the built-in pure-Rust [`crate::TypstExportBackend`] by default when
+/// [`ExportEngine::Typst`] is selected, or Chromium when [`ExportEngine::Browser`] is selected.
 pub fn render_pdf_request(
     request: &ExportRequest<'_>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
-    render_pdf_request_with_backend(request, None, cancelled)
+    render_pdf_request_with_backend(request, Some(&crate::TypstExportBackend), cancelled)
 }
 
 /// Renders PDF bytes from a unified [`ExportRequest`], delegating

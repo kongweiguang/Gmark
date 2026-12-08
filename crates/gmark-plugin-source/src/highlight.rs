@@ -31,6 +31,7 @@ pub fn resolve_source_language(path: Option<&Path>, format_id: &str) -> SourceLa
     }
     match format_id {
         "markdown" => SourceLanguage::Markdown,
+        "typst" => SourceLanguage::Typst,
         "json" => SourceLanguage::Json,
         "json_lines" => SourceLanguage::JsonLines,
         "svg" => SourceLanguage::Html,

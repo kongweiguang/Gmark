@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 ))]
 pub(crate) use crate::highlight_registry::configure_highlights;
 #[cfg(feature = "code-highlight-core")]
-use crate::highlight_registry::{CODE_HIGHLIGHT_REGISTRY, tree_sitter_highlight};
+use crate::highlight_registry::{CODE_HIGHLIGHT_REGISTRY, tree_sitter_highlight, typst_highlight};
 
 /// 适配器可映射到主题色的稳定语义 token 类别。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -42,6 +42,8 @@ pub enum HighlightEngine {
     JsonFallback,
     /// 已成功运行对应 grammar 的 Tree-sitter highlights query。
     TreeSitter,
+    /// Typst 使用官方 `typst-syntax` 语法分析器高亮。
+    TypstSyntax,
     /// 未启用 grammar、解析失败或语言未知时的安全空 token 回退。
     PlainTextFallback,
 }
@@ -97,6 +99,16 @@ fn highlight_source_inner(
             language,
             spans,
             engine: HighlightEngine::JsonFallback,
+        });
+    }
+
+    #[cfg(feature = "code-highlight-core")]
+    if language == SourceLanguage::Typst {
+        let spans = typst_highlight(source, cancellation)?;
+        return Some(HighlightResult {
+            language,
+            spans,
+            engine: HighlightEngine::TypstSyntax,
         });
     }
 

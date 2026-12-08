@@ -373,7 +373,7 @@ pub(super) fn build_export_command_handler(
                             ExportPayload::PlainText(text) => ExportContent::PlainText(text),
                             ExportPayload::Typst { source, base_dir } => ExportContent::Typst {
                                 source,
-                                _base_dir: base_dir.as_deref(),
+                                base_dir: base_dir.as_deref(),
                             },
                             ExportPayload::EmptySelection | ExportPayload::Unsupported => {
                                 anyhow::bail!("unsupported export payload");
@@ -448,7 +448,7 @@ enum ExportContent<'a> {
     PlainText(&'a str),
     Typst {
         source: &'a str,
-        _base_dir: Option<&'a Path>,
+        base_dir: Option<&'a Path>,
     },
 }
 
@@ -499,13 +499,38 @@ fn run_export_task_with_theme(
             write_file_atomic(target_path, text.as_bytes())?;
             return Ok(());
         }
-        ExportContent::Typst { source, .. } => {
+        ExportContent::Typst { source, base_dir } => {
+            let root_dir = base_dir.or_else(|| gmark_export::normalize_export_base_dir(base_path));
             return match kind {
                 ExportKind::Typst | ExportKind::Selection => {
                     write_file_atomic(target_path, source.as_bytes())
                 }
-                ExportKind::Pdf | ExportKind::Image | ExportKind::Svg => {
-                    anyhow::bail!("Typst compilation backend is not yet connected")
+                ExportKind::Pdf => {
+                    let pdf_bytes = gmark_infrastructure::export::render_typst_doc_pdf(
+                        source, root_dir, cancelled,
+                    )?;
+                    if cancelled.load(Ordering::Acquire) {
+                        anyhow::bail!("export cancelled");
+                    }
+                    write_file_atomic(target_path, &pdf_bytes)
+                }
+                ExportKind::Image => {
+                    let png_bytes = gmark_infrastructure::export::render_typst_doc_png(
+                        source, root_dir, cancelled,
+                    )?;
+                    if cancelled.load(Ordering::Acquire) {
+                        anyhow::bail!("export cancelled");
+                    }
+                    write_file_atomic(target_path, &png_bytes)
+                }
+                ExportKind::Svg => {
+                    let pages = gmark_infrastructure::export::render_typst_doc_svg(
+                        source, root_dir, cancelled,
+                    )?;
+                    if cancelled.load(Ordering::Acquire) {
+                        anyhow::bail!("export cancelled");
+                    }
+                    write_typst_svg_pages(target_path, &pages)
                 }
                 ExportKind::Html => anyhow::bail!("Typst documents do not support HTML export"),
             };
@@ -575,9 +600,43 @@ fn run_export_task_with_theme(
             }
             write_file_atomic(target_path, &png_bytes)
         }
-        ExportKind::Typst => anyhow::bail!("Markdown-to-Typst backend is not yet connected"),
+        ExportKind::Typst => {
+            let request = ExportRequest::new(payload, rendered_theme, title)
+                .with_base_path(base_dir)
+                .with_options(options.clone());
+            let typst_source =
+                gmark_infrastructure::export::render_typst_source(&request, cancelled)?;
+            if cancelled.load(Ordering::Acquire) {
+                anyhow::bail!("export cancelled");
+            }
+            write_file_atomic(target_path, typst_source.as_bytes())
+        }
         ExportKind::Svg => anyhow::bail!("Markdown documents do not support SVG export"),
     }
+}
+
+/// 将单页或多页 Typst SVG 导出结果原子落盘；多页文档拆分为 `<stem>-1.svg`、`<stem>-2.svg` 序列。
+fn write_typst_svg_pages(target_path: &Path, pages: &[String]) -> anyhow::Result<()> {
+    if pages.is_empty() {
+        anyhow::bail!("Typst SVG export produced no pages");
+    }
+    if pages.len() == 1 {
+        return write_file_atomic(target_path, pages[0].as_bytes());
+    }
+    let parent = target_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stem = target_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("document");
+    for (idx, svg) in pages.iter().enumerate() {
+        let page_path = parent.join(format!("{stem}-{}.svg", idx + 1));
+        write_file_atomic(&page_path, svg.as_bytes())?;
+    }
+    Ok(())
 }
 
 /// 通过同目录临时文件落盘并原子替换目标路径，避免写入中断遗留半截导出文件。

@@ -241,3 +241,29 @@ fn core_without_official_grammars_remains_a_safe_fallback() {
     assert_eq!(highlighted.engine, HighlightEngine::PlainTextFallback);
     assert!(highlighted.spans.is_empty());
 }
+
+#[test]
+fn typst_language_detection_and_highlighting() {
+    assert_eq!(
+        SourceLanguage::for_path(std::path::Path::new("paper.typ")),
+        SourceLanguage::Typst
+    );
+    assert_eq!(SourceLanguage::from_alias("typst"), Some(SourceLanguage::Typst));
+    assert_eq!(SourceLanguage::from_alias("typ"), Some(SourceLanguage::Typst));
+    assert_eq!(SourceLanguage::Typst.canonical_name(), "typst");
+
+    let source = "= Title\n#let x = 42\n// comment\n#emph[Hello]\n";
+    let highlighted = highlight_source(SourceLanguage::Typst, source);
+    #[cfg(feature = "code-highlight-core")]
+    {
+        assert_eq!(highlighted.engine, HighlightEngine::TypstSyntax);
+        assert!(highlighted.spans.iter().any(|s| s.class == TokenClass::Keyword));
+        assert!(highlighted.spans.iter().any(|s| s.class == TokenClass::Comment));
+        assert!(highlighted.spans.iter().any(|s| s.class == TokenClass::Number));
+    }
+    #[cfg(not(feature = "code-highlight-core"))]
+    {
+        assert_eq!(highlighted.engine, HighlightEngine::PlainTextFallback);
+        assert!(highlighted.spans.is_empty());
+    }
+}

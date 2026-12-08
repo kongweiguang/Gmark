@@ -1,0 +1,36 @@
+# @author kongweiguang
+
+[package]
+name = "gmark-typst"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+png.workspace = true
+pulldown-cmark.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+typst.workspace = true
+typst-ide.workspace = true
+typst-kit.workspace = true
+typst-layout.workspace = true
+typst-pdf.workspace = true
+typst-render.workspace = true
+typst-svg.workspace = true
+typst-syntax.workspace = true
+
+[dev-dependencies]
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+tempfile.workspace = true

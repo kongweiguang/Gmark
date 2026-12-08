@@ -249,7 +249,7 @@ fn join_parts(root: &Path, parts: &[OsString]) -> PathBuf {
     path
 }
 
-fn read_bounded_regular_image(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_bounded_regular_image(path: &Path) -> Option<Vec<u8>> {
     let metadata = fs::symlink_metadata(path).ok()?;
     if !is_regular_image_file(&metadata) || metadata.len() > MAX_INLINE_IMAGE_BYTES {
         return None;

@@ -15,7 +15,7 @@ workspace = true
 
 [features]
 default = ["code-highlight-core", "code-highlight-official", "code-highlight-config", "code-highlight-extra"]
-code-highlight-core = ["dep:tree-sitter", "dep:tree-sitter-highlight"]
+code-highlight-core = ["dep:tree-sitter", "dep:tree-sitter-highlight", "dep:gmark-typst"]
 code-highlight-official = [
     "code-highlight-core",
     "dep:tree-sitter-rust",
@@ -51,6 +51,7 @@ code-highlight-extra = [
 
 [dependencies]
 anyhow.workspace = true
+gmark-typst = { path = "../gmark-typst", optional = true }
 regex.workspace = true
 serde.workspace = true
 tree-sitter = { workspace = true, optional = true }

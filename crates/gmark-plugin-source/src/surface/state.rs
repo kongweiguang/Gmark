@@ -496,6 +496,7 @@ impl SourceSurfaceView {
 fn default_extension_for_format(format_id: &FormatId) -> &'static str {
     match format_id.as_str() {
         "markdown" => "md",
+        "typst" => "typ",
         "json" => "json",
         "json_lines" | "jsonl" => "jsonl",
         "csv" => "csv",

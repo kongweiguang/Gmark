@@ -253,12 +253,20 @@ fn export_request_threads_locale_engine_and_pluggable_typst_backend() {
     assert!(pdf_html_req.contains(">Ready<"));
     assert!(frag_req.contains(">Ready<"));
 
-    // Without a wired Typst backend, Typst engine request returns a clear diagnostic error.
-    let unconfigured = render_pdf_request(&request, &not_cancelled)
-        .expect_err("unwired Typst backend must return explicit error");
+    // Explicitly passing `None` backend returns a clear diagnostic error.
+    let unconfigured = render_pdf_request_with_backend(&request, None, &not_cancelled)
+        .expect_err("explicit None Typst backend must return explicit error");
     assert!(
         unconfigured.to_string().contains("Typst"),
         "expected Typst error, got: {unconfigured}"
+    );
+
+    // Default `render_pdf_request` uses the wired pure-Rust Typst backend to produce real PDF bytes.
+    let real_typst_pdf =
+        render_pdf_request(&request, &not_cancelled).expect("default Typst PDF export");
+    assert!(
+        real_typst_pdf.starts_with(b"%PDF-"),
+        "default Typst backend must emit a valid PDF header"
     );
 
     // With a plugged-in backend, Typst requests route directly to the backend.
@@ -487,4 +495,40 @@ fn render_latex_svg_hex_emits_hex_color_and_depth_metrics() {
         "depth_ratio should be strictly within (0, 1), got {}",
         rendered.depth_ratio
     );
+}
+
+#[test]
+fn typst_default_backend_renders_markdown_with_math_mermaid_and_native_typst_docs() {
+    use gmark_export::{
+        render_png_request, render_typst_doc_pdf, render_typst_doc_png, render_typst_doc_svg,
+        render_typst_source,
+    };
+
+    let theme = ExportTheme::default();
+    let md = concat!(
+        "# Typst Integration Test\n\n",
+        "Inline math $a^2 + b^2 = c^2$ and CJK 中文排版。\n\n",
+        "$$\n\\frac{1}{2} + \\frac{1}{3} = \\frac{5}{6}\n$$\n\n",
+        "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```\n",
+    );
+    let request = ExportRequest::new(md, &theme, "Integration");
+    let cancel = AtomicBool::new(false);
+
+    let pdf = render_pdf_request(&request, &cancel).expect("Typst default PDF export");
+    assert!(pdf.starts_with(b"%PDF-"));
+
+    let png = render_png_request(&request, &cancel).expect("Typst default PNG export");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let typ_src = render_typst_source(&request, &cancel).expect("Markdown -> .typ source");
+    assert!(typ_src.contains("#heading(level: 1)[Typst Integration Test]"));
+
+    let native_typ = "= Native Doc\n\nHello Typst 0.15.\n";
+    let doc_pdf = render_typst_doc_pdf(native_typ, None, &cancel).expect("native Typst PDF");
+    assert!(doc_pdf.starts_with(b"%PDF-"));
+    let doc_png = render_typst_doc_png(native_typ, None, &cancel).expect("native Typst PNG");
+    assert!(doc_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let doc_svgs = render_typst_doc_svg(native_typ, None, &cancel).expect("native Typst SVG");
+    assert_eq!(doc_svgs.len(), 1);
+    assert!(doc_svgs[0].contains("<svg"));
 }

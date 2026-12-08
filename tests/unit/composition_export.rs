@@ -492,3 +492,88 @@ fn html_export_respects_follow_editor_theme_and_editor_font_family() {
     assert!(html.contains("color-scheme: dark;"));
     assert!(html.contains("\"JetBrains Mono\", \"PingFang SC\""));
 }
+
+#[test]
+fn typst_export_routes_markdown_to_typ_and_native_typst_to_pdf_png_svg() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let theme = crate::theme::resolve_export_theme(&crate::theme::Theme::gmark_light(), false, None);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+
+    // 1. Markdown -> .typ source
+    let md_typ_out = dir.path().join("notes.typ");
+    run_export_task_with_theme(
+        ExportKind::Typst,
+        ExportContent::Markdown("# Typst Source\n\nHello *world*.\n"),
+        &theme,
+        "Typst Source",
+        None,
+        &md_typ_out,
+        &ExportOptions::default(),
+        &cancel,
+    )
+    .expect("export markdown to typst source");
+    let typ_text = std::fs::read_to_string(&md_typ_out).expect("read .typ");
+    assert!(typ_text.contains("#heading(level: 1)[Typst Source]"));
+
+    // 2. Native Typst -> PDF, PNG, SVG
+    let typst_doc = "= Report\n\nHello from GMark Typst.\n";
+    let pdf_out = dir.path().join("report.pdf");
+    run_export_task_with_theme(
+        ExportKind::Pdf,
+        ExportContent::Typst {
+            source: typst_doc,
+            base_dir: Some(dir.path()),
+        },
+        &theme,
+        "Report",
+        None,
+        &pdf_out,
+        &ExportOptions::default(),
+        &cancel,
+    )
+    .expect("export native typst to pdf");
+    assert!(
+        std::fs::read(&pdf_out)
+            .expect("read pdf")
+            .starts_with(b"%PDF-")
+    );
+
+    let png_out = dir.path().join("report.png");
+    run_export_task_with_theme(
+        ExportKind::Image,
+        ExportContent::Typst {
+            source: typst_doc,
+            base_dir: Some(dir.path()),
+        },
+        &theme,
+        "Report",
+        None,
+        &png_out,
+        &ExportOptions::default(),
+        &cancel,
+    )
+    .expect("export native typst to png");
+    assert!(
+        std::fs::read(&png_out)
+            .expect("read png")
+            .starts_with(b"\x89PNG\r\n\x1a\n")
+    );
+
+    let svg_out = dir.path().join("report.svg");
+    run_export_task_with_theme(
+        ExportKind::Svg,
+        ExportContent::Typst {
+            source: typst_doc,
+            base_dir: Some(dir.path()),
+        },
+        &theme,
+        "Report",
+        None,
+        &svg_out,
+        &ExportOptions::default(),
+        &cancel,
+    )
+    .expect("export native typst to svg");
+    let svg = std::fs::read_to_string(&svg_out).expect("read svg");
+    assert!(svg.contains("<svg"));
+}

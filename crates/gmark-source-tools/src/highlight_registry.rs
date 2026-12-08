@@ -353,3 +353,50 @@ fn class_for_highlight(highlight: Highlight) -> Option<TokenClass> {
         _ => return None,
     })
 }
+
+/// 使用官方 `gmark_typst::highlight_typst` (`typst-syntax`) 生成排序不重叠的语义高亮区间。
+pub(crate) fn typst_highlight(
+    source: &str,
+    cancellation: Option<&AtomicUsize>,
+) -> Option<Vec<HighlightSpan>> {
+    if cancellation.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed) != 0) {
+        return None;
+    }
+    let raw_spans = gmark_typst::highlight_typst(source);
+    let mut spans = Vec::with_capacity(raw_spans.len());
+    for span in raw_spans {
+        if cancellation.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed) != 0) {
+            return None;
+        }
+        let class = map_typst_token_kind(span.kind);
+        push_highlight_span(&mut spans, source, span.range.start, span.range.end, class);
+    }
+    Some(spans)
+}
+
+fn map_typst_token_kind(kind: gmark_typst::TypstTokenKind) -> TokenClass {
+    use gmark_typst::TypstTokenKind;
+    match kind {
+        TypstTokenKind::Comment => TokenClass::Comment,
+        TypstTokenKind::Keyword
+        | TypstTokenKind::Heading
+        | TypstTokenKind::Strong
+        | TypstTokenKind::Emph
+        | TypstTokenKind::ListMarker => TokenClass::Keyword,
+        TypstTokenKind::String
+        | TypstTokenKind::Raw
+        | TypstTokenKind::Link
+        | TypstTokenKind::Escape => TokenClass::String,
+        TypstTokenKind::Number => TokenClass::Number,
+        TypstTokenKind::Function => TokenClass::Function,
+        TypstTokenKind::Label | TypstTokenKind::Ref | TypstTokenKind::ListTerm => {
+            TokenClass::Property
+        }
+        TypstTokenKind::Interpolated => TokenClass::Variable,
+        TypstTokenKind::Operator
+        | TypstTokenKind::MathOperator
+        | TypstTokenKind::MathDelimiter => TokenClass::Operator,
+        TypstTokenKind::Punctuation | TypstTokenKind::MathGroupingParens => TokenClass::Punctuation,
+        TypstTokenKind::Error => TokenClass::Constant,
+    }
+}
