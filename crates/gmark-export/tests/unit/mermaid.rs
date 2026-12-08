@@ -22,9 +22,7 @@ fn light_palette() -> MermaidPalette {
 #[test]
 fn detects_diagram_labels_across_frontmatter_and_comments() {
     assert_eq!(
-        detect_mermaid_diagram_label(
-            "---\ntitle: Demo\n---\n%% comment\nflowchart LR\nA --> B"
-        ),
+        detect_mermaid_diagram_label("---\ntitle: Demo\n---\n%% comment\nflowchart LR\nA --> B"),
         Some("flowchart")
     );
     assert_eq!(
@@ -214,8 +212,11 @@ fn state_diagram_edge_labels_never_bury_arrows_or_collide_with_each_other() {
             .find(|n| n.label.lines.iter().any(|l| l.contains(text)))
             .unwrap_or_else(|| panic!("missing state node `{text}`"))
     };
-    for (upper, lower) in [("草稿", "编辑中"), ("编辑中", "已保存"), ("已保存", "已导出")]
-    {
+    for (upper, lower) in [
+        ("草稿", "编辑中"),
+        ("编辑中", "已保存"),
+        ("已保存", "已导出"),
+    ] {
         let u = node_by_text(upper);
         let l = node_by_text(lower);
         let gap = l.y - (u.y + u.height);
@@ -309,13 +310,9 @@ fn er_and_class_edges_keep_visible_shaft_clearance_around_labels() {
 
     let class_source = "classDiagram\n    class Document {\n        +String source\n    }\n    class Block {\n        +String kind\n    }\n    class Renderer {\n        +render()\n    }\n    Document --> Block : contains\n    Renderer --> Document : reads";
     let cls_opts = build_mermaid_render_options(class_source, palette);
-    let cls_parsed =
-        mermaid_rs_renderer::parse_mermaid_strict(class_source).expect("class parses");
-    let mut cls_layout = mermaid_rs_renderer::compute_layout(
-        &cls_parsed.graph,
-        &cls_opts.theme,
-        &cls_opts.layout,
-    );
+    let cls_parsed = mermaid_rs_renderer::parse_mermaid_strict(class_source).expect("class parses");
+    let mut cls_layout =
+        mermaid_rs_renderer::compute_layout(&cls_parsed.graph, &cls_opts.theme, &cls_opts.layout);
     unify_layout_theme(&mut cls_layout, palette, &cls_opts.theme, &cls_opts.layout);
     let ren = cls_layout.nodes.get("Renderer").expect("Renderer");
     let cdoc = cls_layout.nodes.get("Document").expect("Document");

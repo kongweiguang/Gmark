@@ -35,11 +35,8 @@ const DOMAIN_CRATES: &[&str] = &[
     "gmark-json-graph",
     "gmark-fuzz-support",
 ];
-const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] = &[
-    "gmark-markdown",
-    "gmark-source-tools",
-    "gmark-typst",
-];
+const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] =
+    &["gmark-markdown", "gmark-source-tools", "gmark-typst"];
 
 const RESTRICTED_ROOT_MODULES: &[&str] = &["net", "ui", "platform", "adapters"];
 const RESTRICTED_MODULE_FORBIDDEN_TARGETS: &[&str] = &["app"];

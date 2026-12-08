@@ -18,8 +18,9 @@ pub use gmark_export::{
     render_html_fragment_with_base_dir, render_html_fragment_with_locale,
     render_html_fragment_with_options, render_html_request, render_html_with_base_dir,
     render_html_with_locale, render_html_with_options, render_latex_svg_hex,
-    render_typst_doc_markdown, render_typst_doc_pdf, render_typst_doc_png, render_typst_doc_svg,
-    render_typst_source, resolve_local_image_path_with_root,
+    render_typst_doc_markdown, render_typst_doc_pdf, render_typst_doc_pdf_with_shadows,
+    render_typst_doc_png, render_typst_doc_png_with_shadows, render_typst_doc_svg,
+    render_typst_doc_svg_with_shadows, render_typst_source, resolve_local_image_path_with_root,
 };
 
 /// Renders a safe HTML body fragment for rich clipboard transfer using default options.

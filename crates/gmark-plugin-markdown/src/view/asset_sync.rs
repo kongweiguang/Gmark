@@ -127,35 +127,42 @@ impl MarkdownView {
         }
 
         for entity in block_entities {
-            let (requests, retry_requested) = entity.update(cx, |block, _cx| {
-                let mut requests = Vec::new();
-                if let Some(path) =
-                    block
-                        .image_runtime()
-                        .and_then(|runtime| match &runtime.resolved_source {
-                            ImageResolvedSource::Local(path) => Some(path.clone()),
-                            ImageResolvedSource::Remote(_) => None,
-                        })
-                {
-                    requests.push((BlockImageAssetTarget::Standalone, path));
-                }
-                requests.extend(block.local_html_image_requests().into_iter().map(|request| {
-                    (BlockImageAssetTarget::HtmlNode(request.node_id), request.path)
-                }));
-                requests.extend(
-                    block
-                        .local_inline_image_requests()
-                        .into_iter()
-                        .map(|request| {
+            let (requests, retry_requested) =
+                entity.update(cx, |block, _cx| {
+                    let mut requests = Vec::new();
+                    if let Some(path) =
+                        block
+                            .image_runtime()
+                            .and_then(|runtime| match &runtime.resolved_source {
+                                ImageResolvedSource::Local(path) => Some(path.clone()),
+                                ImageResolvedSource::Remote(_) => None,
+                            })
+                    {
+                        requests.push((BlockImageAssetTarget::Standalone, path));
+                    }
+                    requests.extend(
+                        block
+                            .local_html_image_requests()
+                            .into_iter()
+                            .map(|request| {
+                                (
+                                    BlockImageAssetTarget::HtmlNode(request.node_id),
+                                    request.path,
+                                )
+                            }),
+                    );
+                    requests.extend(block.local_inline_image_requests().into_iter().map(
+                        |request| {
                             (
                                 BlockImageAssetTarget::InlineImage(request.path.clone()),
                                 request.path,
                             )
-                        }),
-                );
-                (requests, block.take_image_retry_request())
-            });
+                        },
+                    ));
+                    (requests, block.take_image_retry_request())
+                });
 
+            let mut retry_deferred = false;
             for (target, path) in requests {
                 let canonical = dunce::canonicalize(&path).unwrap_or(path);
                 let version = std::fs::metadata(&canonical)
@@ -214,6 +221,9 @@ impl MarkdownView {
                 }
 
                 if self.render_asset_tasks.len() >= decode_limit {
+                    if retry_requested {
+                        retry_deferred = true;
+                    }
                     continue;
                 }
 
@@ -292,6 +302,9 @@ impl MarkdownView {
                     });
                 });
                 self.render_asset_tasks.insert(key, (task, token));
+            }
+            if retry_deferred {
+                entity.update(cx, |block, _cx| block.restore_image_retry_request());
             }
         }
     }

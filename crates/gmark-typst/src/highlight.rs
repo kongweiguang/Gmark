@@ -59,9 +59,7 @@ fn collect_highlight_spans(
     inherited: Option<TypstTokenKind>,
     out: &mut Vec<TypstHighlightSpan>,
 ) {
-    let active = typst_syntax::highlight(node)
-        .map(map_tag)
-        .or(inherited);
+    let active = typst_syntax::highlight(node).map(map_tag).or(inherited);
 
     let mut children = node.children().peekable();
     if children.peek().is_none() {

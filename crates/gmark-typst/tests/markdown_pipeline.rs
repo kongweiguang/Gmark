@@ -10,8 +10,8 @@ use std::io::Cursor;
 use gmark_typst::{
     NoopAssetProvider, NoopCancellation, PngExportOptions, PreRenderedAssetProvider,
     PreRenderedImage, PreRenderedMathSvg, ResourceCardInfo, TypstDiagnosticSeverity,
-    TypstMarkdownTheme, TypstPageMode, TypstWorldMode, compile_document, default_body_font_families,
-    export_long_png, export_pdf, markdown_to_typst,
+    TypstMarkdownTheme, TypstPageMode, TypstWorldMode, compile_document,
+    default_body_font_families, export_long_png, export_pdf, markdown_to_typst,
 };
 
 struct TestAssetProvider;
@@ -244,12 +244,8 @@ Expanded details body for static print output.
     let long_doc = long_compiled.document.expect("long-image document");
     assert_eq!(long_doc.page_count(), 1);
 
-    let long_png = export_long_png(
-        &long_doc,
-        &PngExportOptions::default(),
-        &NoopCancellation,
-    )
-    .expect("long PNG export should succeed");
+    let long_png = export_long_png(&long_doc, &PngExportOptions::default(), &NoopCancellation)
+        .expect("long PNG export should succeed");
     assert!(long_png.png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(long_png.width, 1920);
     assert!(long_png.height > 400);
@@ -416,7 +412,11 @@ fn yaml_frontmatter_is_stripped_while_body_horizontal_rules_remain() {
     )
     .expect("markdown_to_typst should support `...` frontmatter closer");
     assert!(!dot_out.typst_source.contains("author: test"));
-    assert!(dot_out.typst_source.contains("#heading(level: 1)[Dot Closer]"));
+    assert!(
+        dot_out
+            .typst_source
+            .contains("#heading(level: 1)[Dot Closer]")
+    );
 }
 
 #[test]

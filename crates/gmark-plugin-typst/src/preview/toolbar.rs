@@ -2,8 +2,9 @@
 
 //! Subtle bottom-center floating pill toolbar for Typst paged preview.
 //!
-//! Adapts smoothly across four responsive width tiers (`Full` >= 520px, `Compact` 360..520px,
-//! `Narrow` 260..360px, `Minimal` < 260px) so controls never hard-clip inside narrow split panes.
+//! Adapts smoothly across four responsive width tiers (`Full` >= 580px, `Compact` 400..580px,
+//! `Narrow` 260..400px, `Minimal` < 260px) so controls never hard-clip inside narrow split panes
+//! (including CJK labels + Jump-to-Preview + Recompile buttons).
 //! Mouse clicks return focus to the preview canvas so `Space`-drag panning keeps working
 //! immediately, while keyboard users retain full `Tab` + `Enter`/`Space` access.
 //! Surface fill, border, and shadow are resolved strictly through
@@ -23,18 +24,18 @@ use super::TypstPreviewView;
 use super::layout::{TypstFitMode, TypstPreviewLayout};
 use crate::i18n::TypstStrings;
 
-const COMPACT_TOOLBAR_THRESHOLD_W: f32 = 520.0;
-const NARROW_TOOLBAR_THRESHOLD_W: f32 = 360.0;
+const COMPACT_TOOLBAR_THRESHOLD_W: f32 = 580.0;
+const NARROW_TOOLBAR_THRESHOLD_W: f32 = 400.0;
 const MINIMAL_TOOLBAR_THRESHOLD_W: f32 = 260.0;
 
 /// Responsive layout tier for the floating Typst preview pill toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypstToolbarTier {
-    /// Wide preview (`>= 520px` or unmeasured): full labels + fit buttons + refresh.
+    /// Wide preview (`>= 580px` or unmeasured): full labels + fit buttons + refresh.
     Full,
-    /// Medium split pane (`360px..520px`): compact labels + fit buttons + refresh.
+    /// Medium split pane (`400px..580px`): compact labels + fit buttons + refresh.
     Compact,
-    /// Narrow split pane (`260px..360px`): hides fit buttons & refresh; keeps page + zoom `-/%/+`.
+    /// Narrow split pane (`260px..400px`): hides fit buttons & refresh; keeps page + zoom `-/%/+`.
     Narrow,
     /// Ultra-narrow split pane (`< 260px`): hides fit buttons & zoom `+/-`; keeps compact page + `%`.
     Minimal,
@@ -83,11 +84,7 @@ pub struct TypstToolbarProps<'a> {
 }
 
 /// Renders the bottom-center floating pill toolbar wired to a [`TypstPreviewView`] weak handle.
-pub fn render_typst_toolbar(
-    props: TypstToolbarProps<'_>,
-    theme: &Theme,
-    cx: &App,
-) -> AnyElement {
+pub fn render_typst_toolbar(props: TypstToolbarProps<'_>, theme: &Theme, cx: &App) -> AnyElement {
     let TypstToolbarProps {
         layout,
         has_jump_to_preview,
@@ -403,11 +400,7 @@ struct IconButtonSpec {
     icon_size: Pixels,
 }
 
-fn icon_button(
-    spec: IconButtonSpec,
-    theme: &Theme,
-    on_action: TypstToolbarCallback,
-) -> AnyElement {
+fn icon_button(spec: IconButtonSpec, theme: &Theme, on_action: TypstToolbarCallback) -> AnyElement {
     let wb = &theme.colors.workbench;
     let id = spec.id;
     let tooltip = spec.tooltip;
@@ -484,11 +477,7 @@ struct TextButtonSpec {
     height: Pixels,
 }
 
-fn text_button(
-    spec: TextButtonSpec,
-    theme: &Theme,
-    on_action: TypstToolbarCallback,
-) -> AnyElement {
+fn text_button(spec: TextButtonSpec, theme: &Theme, on_action: TypstToolbarCallback) -> AnyElement {
     let wb = &theme.colors.workbench;
     let id = spec.id;
     let tooltip = spec.tooltip;

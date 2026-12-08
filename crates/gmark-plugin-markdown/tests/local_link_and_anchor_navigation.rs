@@ -45,7 +45,10 @@ fn build_workbench_capturing_events(
     cx.add_window_view(|_window, cx| {
         let weak_wb = cx.entity().downgrade();
         let event_sink: PaneItemEventSink = Arc::new(move |event, window, cx| {
-            captured.lock().expect("lock captured events").push(event.clone());
+            captured
+                .lock()
+                .expect("lock captured events")
+                .push(event.clone());
             Workbench::enqueue_item_event(weak_wb.clone(), event, window, cx);
         });
         let options = MarkdownOpenOptions {
@@ -154,14 +157,32 @@ fn heading_anchor_disambiguation_unicode_percent_decode_and_slugify_contract(
         })
     };
 
-    assert_eq!(dispatch_anchor("usage", vcx), CommandDispatchResult::Handled);
-    assert_eq!(vcx.read(|cx| view.read(cx).active_block_id()), Some(usage_0));
+    assert_eq!(
+        dispatch_anchor("usage", vcx),
+        CommandDispatchResult::Handled
+    );
+    assert_eq!(
+        vcx.read(|cx| view.read(cx).active_block_id()),
+        Some(usage_0)
+    );
 
-    assert_eq!(dispatch_anchor("usage-1", vcx), CommandDispatchResult::Handled);
-    assert_eq!(vcx.read(|cx| view.read(cx).active_block_id()), Some(usage_1));
+    assert_eq!(
+        dispatch_anchor("usage-1", vcx),
+        CommandDispatchResult::Handled
+    );
+    assert_eq!(
+        vcx.read(|cx| view.read(cx).active_block_id()),
+        Some(usage_1)
+    );
 
-    assert_eq!(dispatch_anchor("usage-2", vcx), CommandDispatchResult::Handled);
-    assert_eq!(vcx.read(|cx| view.read(cx).active_block_id()), Some(usage_2));
+    assert_eq!(
+        dispatch_anchor("usage-2", vcx),
+        CommandDispatchResult::Handled
+    );
+    assert_eq!(
+        vcx.read(|cx| view.read(cx).active_block_id()),
+        Some(usage_2)
+    );
 
     assert_eq!(
         dispatch_anchor("%E4%B8%AD%E6%96%87-%E6%A0%87%E9%A2%98", vcx),
@@ -185,14 +206,24 @@ fn heading_anchor_disambiguation_unicode_percent_decode_and_slugify_contract(
     captured.lock().expect("lock").clear();
     assert_eq!(dispatch_anchor("!!!", vcx), CommandDispatchResult::Handled);
     vcx.run_until_parked();
-    assert_ne!(vcx.read(|cx| view.read(cx).active_block_id()), Some(section_id));
+    assert_ne!(
+        vcx.read(|cx| view.read(cx).active_block_id()),
+        Some(section_id)
+    );
     assert_eq!(vcx.read(|cx| view.read(cx).active_block_id()), Some(api_id));
-    let had_warning = captured
-        .lock()
-        .expect("lock")
-        .iter()
-        .any(|ev| matches!(ev, PaneItemEvent::Notice { level: NoticeLevel::Warning, .. }));
-    assert!(had_warning, "missing anchor must emit a gentle warning notice");
+    let had_warning = captured.lock().expect("lock").iter().any(|ev| {
+        matches!(
+            ev,
+            PaneItemEvent::Notice {
+                level: NoticeLevel::Warning,
+                ..
+            }
+        )
+    });
+    assert!(
+        had_warning,
+        "missing anchor must emit a gentle warning notice"
+    );
 }
 
 /// 跳转到折叠祖先标题链下的目标标题时，必须自动展开祖先链并同步 `SharedMarkdownViewState`，且不误展无关兄弟分支；
@@ -448,9 +479,7 @@ fn long_document_anchor_and_toc_jump_scroll_in_live_and_preview_modes(cx: &mut T
 
 /// 相对路径 `%20`/中文解码与字面 `%` 回退、自指 `#anchor` 本地跳转、缺失目标警告与跨文档 `RequestOpenLocalLink`。
 #[gpui::test]
-fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(
-    cx: &mut TestAppContext,
-) {
+fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
     let sub_dir = dir.path().join("sub dir");
     std::fs::create_dir_all(&sub_dir).expect("create sub dir");
@@ -485,7 +514,10 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(
         });
     });
     vcx.run_until_parked();
-    assert_eq!(vcx.read(|cx| view.read(cx).active_block_id()), Some(repeat_second));
+    assert_eq!(
+        vcx.read(|cx| view.read(cx).active_block_id()),
+        Some(repeat_second)
+    );
     assert!(
         !captured
             .lock()
@@ -509,9 +541,13 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(
     vcx.run_until_parked();
     let events = captured.lock().expect("lock");
     assert!(
-        events
-            .iter()
-            .any(|ev| matches!(ev, PaneItemEvent::Notice { level: NoticeLevel::Warning, .. })),
+        events.iter().any(|ev| matches!(
+            ev,
+            PaneItemEvent::Notice {
+                level: NoticeLevel::Warning,
+                ..
+            }
+        )),
         "missing local target must emit Warning notice"
     );
     assert!(
@@ -523,8 +559,7 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(
 
     // 3. 含 `%20` 与百分号编码中文路径及中文锚点的跨文档相对链接：解码命中真实文件并携带锚点发出 RequestOpenLocalLink。
     captured.lock().expect("lock").clear();
-    let encoded_link =
-        "./sub%20dir/%E6%96%87%E6%A1%A3%20%E6%8C%87%E5%8D%97.md#%E8%AF%A6%E7%BB%86-%E8%AF%B4%E6%98%8E";
+    let encoded_link = "./sub%20dir/%E6%96%87%E6%A1%A3%20%E6%8C%87%E5%8D%97.md#%E8%AF%A6%E7%BB%86-%E8%AF%B4%E6%98%8E";
     vcx.update(|_window, cx| {
         first_block.update(cx, |_blk, cx| {
             cx.emit(BlockEvent::RequestOpenLink {
@@ -547,7 +582,10 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(
         });
     assert_eq!(
         local_link_event,
-        Some((expected_zh, Some("%E8%AF%A6%E7%BB%86-%E8%AF%B4%E6%98%8E".to_owned())))
+        Some((
+            expected_zh,
+            Some("%E8%AF%A6%E7%BB%86-%E8%AF%B4%E6%98%8E".to_owned())
+        ))
     );
 
     // 4. 磁盘上字面名为 `literal%20name.md` 的文件：解码路径不存在时自动回退原始字面路径命中！

@@ -382,12 +382,7 @@ impl ImagePreviewView {
     }
 
     /// 处理触摸板双指捏合手势，围绕手势位置连续缩放图片预览。
-    fn on_pinch(
-        &mut self,
-        event: &gpui::PinchEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_pinch(&mut self, event: &gpui::PinchEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if let Some(factor) = pinch_zoom_factor(event) {
             let max_zoom = media_max_zoom_for_fit_scale(self.last_fit_scale);
             let next_zoom = (self.zoom * factor).clamp(MEDIA_MIN_ZOOM, max_zoom);

@@ -260,7 +260,10 @@ fn worker_identical_wanted_pages_does_not_discard_in_flight_render() {
             Err(err) => panic!("unexpected channel disconnect: {err}"),
         }
     }
-    assert_eq!(rendered_count, 1, "in-flight render must complete without being discarded");
+    assert_eq!(
+        rendered_count, 1,
+        "in-flight render must complete without being discarded"
+    );
 
     // Identical re-submission after completion must NOT trigger duplicate re-renders.
     worker.set_wanted_pages(req);

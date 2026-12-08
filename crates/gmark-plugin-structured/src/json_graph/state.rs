@@ -350,7 +350,12 @@ impl JsonGraphState {
     ///
     /// 按倍率缩放与 DirectManipulation / macOS `PinchEvent.delta` 的比例语义 1:1 对应，
     /// 在不同缩放层级下都能保持稳定的手势跟手度，避免固定步长加减在高倍率过慢或低倍率跳变。
-    pub fn zoom_by_factor_around_point(&mut self, factor: f32, anchor_x: f32, anchor_y: f32) -> bool {
+    pub fn zoom_by_factor_around_point(
+        &mut self,
+        factor: f32,
+        anchor_x: f32,
+        anchor_y: f32,
+    ) -> bool {
         if !factor.is_finite() || factor <= 0.0 {
             return false;
         }

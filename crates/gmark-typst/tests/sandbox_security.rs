@@ -17,15 +17,14 @@ fn offline_export_never_reads_filesystem_and_serves_virtual_assets() {
     fs::write(&secret, "TOP_SECRET_ON_DISK").expect("write secret");
 
     // Attempting to include an arbitrary path in OfflineExport must fail without reading disk.
-    let result = compile_document(
-        "#include \"secret.typ\"",
-        TypstWorldMode::offline_empty(),
-    );
+    let result = compile_document("#include \"secret.typ\"", TypstWorldMode::offline_empty());
     assert!(result.document.is_none());
-    assert!(result
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == TypstDiagnosticSeverity::Error));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == TypstDiagnosticSeverity::Error)
+    );
 
     // Providing an explicit in-memory virtual asset works with zero disk access.
     let mut assets = HashMap::new();
@@ -53,10 +52,12 @@ fn untitled_workspace_forbids_all_disk_reads() {
         TypstWorldMode::untitled_workspace(),
     );
     assert!(result.document.is_none());
-    assert!(result
-        .diagnostics
-        .iter()
-        .any(|d| d.message.contains("unsaved") || d.message.contains("disabled")));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("unsaved") || d.message.contains("disabled"))
+    );
 }
 
 #[test]
@@ -68,8 +69,11 @@ fn workspace_allows_relative_reads_inside_root_and_rejects_traversal() {
     let workspace_root = outer.path().join("project");
     let sub_dir = workspace_root.join("chapters");
     fs::create_dir_all(&sub_dir).expect("create project/chapters");
-    fs::write(workspace_root.join("shared.typ"), "#let title = [Shared OK]")
-        .expect("write shared.typ");
+    fs::write(
+        workspace_root.join("shared.typ"),
+        "#let title = [Shared OK]",
+    )
+    .expect("write shared.typ");
     let main_path = sub_dir.join("main.typ");
     fs::write(&main_path, "").expect("touch main.typ");
 
@@ -96,10 +100,12 @@ fn workspace_allows_relative_reads_inside_root_and_rejects_traversal() {
         },
     );
     assert!(escaped.document.is_none());
-    assert!(escaped
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == TypstDiagnosticSeverity::Error));
+    assert!(
+        escaped
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == TypstDiagnosticSeverity::Error)
+    );
 }
 
 #[test]
@@ -141,10 +147,11 @@ fn workspace_rejects_symlink_targets() {
         },
     );
     assert!(res.document.is_none());
-    assert!(res
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == TypstDiagnosticSeverity::Error));
+    assert!(
+        res.diagnostics
+            .iter()
+            .any(|d| d.severity == TypstDiagnosticSeverity::Error)
+    );
 }
 
 #[test]

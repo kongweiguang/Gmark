@@ -23,6 +23,7 @@ use gpui::{FocusHandle, SharedString, Window};
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
+pub(crate) use render::resolve_diagram_viewport_size;
 pub use render::{DiagramZoomAction, OverlayRenderCallbacks, render_overlay_stack};
 pub use status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
 

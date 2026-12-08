@@ -355,7 +355,10 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         ("A5", "settings-typst-paper-size-a5"),
         ("适应整页", "settings-row-typst-preview-fit"),
         ("护眼", "settings-row-typst-preview-appearance"),
-        ("follow theme", "settings-typst-preview-appearance-follow-theme"),
+        (
+            "follow theme",
+            "settings-typst-preview-appearance-follow-theme",
+        ),
         ("120ms", "settings-row-typst-compile-mode"),
         ("沙箱", "settings-row-typst-sandbox-mode"),
         ("sandbox", "settings-typst-sandbox-mode-workspace"),
@@ -454,5 +457,25 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
     assert_eq!(
         zh.get("typst_export.action_jump_to_preview"),
         Some("定位到 Typst 预览位置")
+    );
+
+    // 5. 回归：搜索 "typst" 命中「通用」分区后切换到该分区必须渲染默认新建文件格式行，绝不空白。
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.set_search_query("typst", cx);
+            let hits = view.matching_sections(cx);
+            assert!(
+                hits.get(&SettingsSection::General).copied().unwrap_or(0) > 0,
+                "searching 'typst' must hit General section"
+            );
+            view.select_section(SettingsSection::General, cx);
+        })
+        .expect("select General section under typst search");
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual
+            .debug_bounds("settings-row-default-new-file-format")
+            .is_some(),
+        "General section must render default_new_file_format row when filtered by 'typst'"
     );
 }

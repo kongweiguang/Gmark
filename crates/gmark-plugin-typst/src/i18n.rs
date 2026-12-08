@@ -61,7 +61,12 @@ impl TypstStrings {
 
     #[must_use]
     pub fn prev_page_label(&self) -> SharedString {
-        if self.zh { "上一页" } else { "Previous Page" }.into()
+        if self.zh {
+            "上一页"
+        } else {
+            "Previous Page"
+        }
+        .into()
     }
 
     #[must_use]
@@ -148,7 +153,12 @@ impl TypstStrings {
 
     #[must_use]
     pub fn compiling_label(&self) -> SharedString {
-        if self.zh { "编译中…" } else { "Compiling…" }.into()
+        if self.zh {
+            "编译中…"
+        } else {
+            "Compiling…"
+        }
+        .into()
     }
 
     #[must_use]
@@ -168,7 +178,12 @@ impl TypstStrings {
 
     #[must_use]
     pub fn next_error_label(&self) -> SharedString {
-        if self.zh { "下一个错误" } else { "Next Error" }.into()
+        if self.zh {
+            "下一个错误"
+        } else {
+            "Next Error"
+        }
+        .into()
     }
 
     #[must_use]
@@ -282,32 +297,62 @@ impl TypstStrings {
     /// Typst menu never shows two identically named entries.
     #[must_use]
     pub fn menu_preview_submenu(&self) -> SharedString {
-        if self.zh { "缩放与翻页" } else { "Zoom & Page" }.into()
+        if self.zh {
+            "缩放与翻页"
+        } else {
+            "Zoom & Page"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_heading(&self) -> SharedString {
-        if self.zh { "标题 (= )" } else { "Heading (= )" }.into()
+        if self.zh {
+            "标题 (= )"
+        } else {
+            "Heading (= )"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_bold(&self) -> SharedString {
-        if self.zh { "加粗 (*…*)" } else { "Bold (*…*)" }.into()
+        if self.zh {
+            "加粗 (*…*)"
+        } else {
+            "Bold (*…*)"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_italic(&self) -> SharedString {
-        if self.zh { "斜体 (_…_)" } else { "Italic (_…_)" }.into()
+        if self.zh {
+            "斜体 (_…_)"
+        } else {
+            "Italic (_…_)"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_inline_math(&self) -> SharedString {
-        if self.zh { "行内公式 ($…$)" } else { "Inline Math ($…$)" }.into()
+        if self.zh {
+            "行内公式 ($…$)"
+        } else {
+            "Inline Math ($…$)"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_display_math(&self) -> SharedString {
-        if self.zh { "块级公式 ($ … $)" } else { "Display Math ($ … $)" }.into()
+        if self.zh {
+            "块级公式 ($ … $)"
+        } else {
+            "Display Math ($ … $)"
+        }
+        .into()
     }
 
     #[must_use]
@@ -317,22 +362,42 @@ impl TypstStrings {
 
     #[must_use]
     pub fn menu_insert_table(&self) -> SharedString {
-        if self.zh { "表格 (#table)" } else { "Table (#table)" }.into()
+        if self.zh {
+            "表格 (#table)"
+        } else {
+            "Table (#table)"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_image(&self) -> SharedString {
-        if self.zh { "图片 (#image)" } else { "Image (#image)" }.into()
+        if self.zh {
+            "图片 (#image)"
+        } else {
+            "Image (#image)"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_outline(&self) -> SharedString {
-        if self.zh { "目录 (#outline)" } else { "Table of Contents (#outline)" }.into()
+        if self.zh {
+            "目录 (#outline)"
+        } else {
+            "Table of Contents (#outline)"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_insert_pagebreak(&self) -> SharedString {
-        if self.zh { "分页符 (#pagebreak)" } else { "Page Break (#pagebreak)" }.into()
+        if self.zh {
+            "分页符 (#pagebreak)"
+        } else {
+            "Page Break (#pagebreak)"
+        }
+        .into()
     }
 
     #[must_use]
@@ -347,17 +412,32 @@ impl TypstStrings {
 
     #[must_use]
     pub fn menu_export_pdf(&self) -> SharedString {
-        if self.zh { "导出为 PDF…" } else { "Export PDF…" }.into()
+        if self.zh {
+            "导出为 PDF…"
+        } else {
+            "Export PDF…"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_export_png(&self) -> SharedString {
-        if self.zh { "导出为 PNG…" } else { "Export PNG…" }.into()
+        if self.zh {
+            "导出为 PNG…"
+        } else {
+            "Export PNG…"
+        }
+        .into()
     }
 
     #[must_use]
     pub fn menu_export_svg(&self) -> SharedString {
-        if self.zh { "导出为 SVG…" } else { "Export SVG…" }.into()
+        if self.zh {
+            "导出为 SVG…"
+        } else {
+            "Export SVG…"
+        }
+        .into()
     }
 
     #[must_use]

@@ -28,8 +28,12 @@ pub(crate) fn typst_runtime_preferences_from_config(
     preferences: gmark_config::TypstPreferences,
 ) -> gmark_plugin_typst::TypstRuntimePreferences {
     let compile_cadence = match preferences.compile_mode {
-        gmark_config::TypstCompileMode::Realtime => gmark_plugin_typst::TypstCompileCadence::Realtime,
-        gmark_config::TypstCompileMode::Balanced => gmark_plugin_typst::TypstCompileCadence::Balanced,
+        gmark_config::TypstCompileMode::Realtime => {
+            gmark_plugin_typst::TypstCompileCadence::Realtime
+        }
+        gmark_config::TypstCompileMode::Balanced => {
+            gmark_plugin_typst::TypstCompileCadence::Balanced
+        }
         gmark_config::TypstCompileMode::OnSave => gmark_plugin_typst::TypstCompileCadence::OnSave,
     };
     let default_fit = match preferences.preview_fit_mode {
@@ -44,7 +48,9 @@ pub(crate) fn typst_runtime_preferences_from_config(
         }
     };
     let sandbox = match preferences.sandbox_mode {
-        gmark_config::TypstSandboxMode::Workspace => gmark_plugin_typst::TypstSandboxPolicy::Workspace,
+        gmark_config::TypstSandboxMode::Workspace => {
+            gmark_plugin_typst::TypstSandboxPolicy::Workspace
+        }
         gmark_config::TypstSandboxMode::CurrentFileOnly => {
             gmark_plugin_typst::TypstSandboxPolicy::CurrentFileOnly
         }

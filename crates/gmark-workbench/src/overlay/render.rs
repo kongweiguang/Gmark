@@ -28,6 +28,25 @@ type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
 type TableAdjustHandler = Box<dyn Fn(isize, isize, &mut Window, &mut App) + 'static>;
 type DiagramZoomHandler = Box<dyn Fn(DiagramZoomAction, &mut Window, &mut App) + 'static>;
+type DiagramZoomFactorHandler = Box<dyn Fn(f32, &mut Window, &mut App) + 'static>;
+
+/// Mermaid/SVG 大图弹窗宽度（px）。
+pub(crate) const DIAGRAM_MODAL_WIDTH: f32 = 880.0;
+/// Mermaid/SVG 大图弹窗最大视口高度（px），小窗口下由 `resolve_diagram_viewport_size` 自适应收缩。
+pub(crate) const DIAGRAM_VIEWPORT_HEIGHT: f32 = 520.0;
+
+/// 依据当前窗口逻辑尺寸计算 Mermaid/SVG 大图弹窗视口尺寸（宽、高），确保窄/矮窗口下
+/// 标题栏、滚动画布与底部按钮均完整落在弹窗卡片内不溢出，且初始/点击「适应」能完整容纳整图。
+pub(crate) fn resolve_diagram_viewport_size(window_viewport: Option<(f32, f32)>) -> (f32, f32) {
+    let Some((win_w, win_h)) = window_viewport.filter(|(w, h)| *w > 1.0 && *h > 1.0) else {
+        return (DIAGRAM_MODAL_WIDTH - 48.0, DIAGRAM_VIEWPORT_HEIGHT);
+    };
+    let modal_w = (win_w * 0.92).min(DIAGRAM_MODAL_WIDTH);
+    let inner_w = (modal_w - 48.0).clamp(240.0, DIAGRAM_MODAL_WIDTH - 48.0);
+    // 弹窗最大高度 90%，扣除上下 padding + 合并顶栏 + 底栏与间距约 166px，为画布留出真实可用高度。
+    let inner_h = ((win_h * 0.90) - 166.0).clamp(120.0, DIAGRAM_VIEWPORT_HEIGHT);
+    (inner_w, inner_h)
+}
 
 /// Mermaid/SVG 大图弹窗缩放控制动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +79,10 @@ pub struct OverlayRenderCallbacks {
     pub resource_title_input: Option<Entity<TextInput>>,
     pub diagram_zoom: f32,
     pub diagram_svg_path: Option<PathBuf>,
+    pub diagram_intrinsic_size: Option<(f32, f32)>,
+    pub window_viewport_size: Option<(f32, f32)>,
     pub on_diagram_zoom: Option<DiagramZoomHandler>,
+    pub on_diagram_zoom_factor: Option<DiagramZoomFactorHandler>,
     pub on_diagram_save_svg: Option<ActionHandler>,
     pub on_export_cancel: Option<ActionHandler>,
     pub active_status_mode: Option<SharedString>,

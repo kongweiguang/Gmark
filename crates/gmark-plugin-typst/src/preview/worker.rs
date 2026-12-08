@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use gmark_typst::{
     CompiledTypstDoc, RenderedPageBgra, TypstCompilerSession, TypstDiagnostic, TypstOutlineItem,
-    TypstPageMeta, TypstPreviewTone, TypstWorldMode, render_page_straight_bgra_with_tone,
+    TypstPageMeta, TypstPreviewTone, TypstWorldMode, clamp_preview_render_scale,
+    render_page_straight_bgra_with_tone,
 };
 
 /// Default edit debounce window before triggering background Typst compilation (120 ms).
@@ -298,15 +299,14 @@ fn run_worker_loop(
         }
 
         // 3. Render one page per iteration so incoming edits preempt immediately.
-        let next_render = if local.active_doc.is_some()
-            && local.rendered_cursor < local.wanted_pages.len()
-        {
-            let req = local.wanted_pages[local.rendered_cursor].clone();
-            local.rendered_cursor += 1;
-            Some((local.wanted_version, req))
-        } else {
-            None
-        };
+        let next_render =
+            if local.active_doc.is_some() && local.rendered_cursor < local.wanted_pages.len() {
+                let req = local.wanted_pages[local.rendered_cursor].clone();
+                local.rendered_cursor += 1;
+                Some((local.wanted_version, req))
+            } else {
+                None
+            };
 
         if let Some((expected_version, req)) = next_render {
             drop(guard);
@@ -322,11 +322,7 @@ fn run_worker_loop(
     }
 }
 
-fn execute_compile(
-    local: &mut WorkerLocal,
-    job: PendingCompile,
-    emit: &impl Fn(TypstWorkerEvent),
-) {
+fn execute_compile(local: &mut WorkerLocal, job: PendingCompile, emit: &impl Fn(TypstWorkerEvent)) {
     emit(TypstWorkerEvent::CompileStarted {
         revision: job.revision,
     });
@@ -394,8 +390,13 @@ fn execute_page_render(
         }
     }
 
+    let effective_scale = doc
+        .page_size_pt(req.page_index)
+        .map_or(req.pixels_per_pt, |(w_pt, h_pt)| {
+            clamp_preview_render_scale(w_pt, h_pt, req.pixels_per_pt)
+        });
     if let Ok(bitmap) =
-        render_page_straight_bgra_with_tone(doc, req.page_index, req.pixels_per_pt, req.tone)
+        render_page_straight_bgra_with_tone(doc, req.page_index, effective_scale, req.tone)
     {
         let guard = lock_shared(shared);
         let superseded = guard.shutdown || guard.wanted_version != expected_version;
@@ -412,7 +413,9 @@ fn execute_page_render(
     }
 }
 
-fn lock_shared(shared: &Arc<(Mutex<WorkerShared>, Condvar)>) -> std::sync::MutexGuard<'_, WorkerShared> {
+fn lock_shared(
+    shared: &Arc<(Mutex<WorkerShared>, Condvar)>,
+) -> std::sync::MutexGuard<'_, WorkerShared> {
     shared
         .0
         .lock()

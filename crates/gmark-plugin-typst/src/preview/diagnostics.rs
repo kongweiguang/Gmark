@@ -124,12 +124,7 @@ pub fn render_diagnostic_bar(
                 .text_color(wb.text_secondary)
                 .child(first_message),
         )
-        .child(
-            svg()
-                .path(chevron_icon)
-                .size(px(13.0))
-                .text_color(wb.icon),
-        );
+        .child(svg().path(chevron_icon).size(px(13.0)).text_color(wb.icon));
 
     let list_el = expanded.then(|| {
         let rows: Vec<AnyElement> = diagnostics
@@ -286,15 +281,12 @@ fn render_diagnostic_row(
         .collect();
 
     row.child(
-        div()
-            .pt(px(2.0))
-            .flex_shrink_0()
-            .child(
-                svg()
-                    .path("icon/ui/triangle-alert.svg")
-                    .size(px(12.5))
-                    .text_color(color),
-            ),
+        div().pt(px(2.0)).flex_shrink_0().child(
+            svg()
+                .path("icon/ui/triangle-alert.svg")
+                .size(px(12.5))
+                .text_color(color),
+        ),
     )
     .when_some(spec.path_label, |el, path_text| {
         el.child(

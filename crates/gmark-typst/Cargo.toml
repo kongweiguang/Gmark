@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+gmark-markdown = { path = "../gmark-markdown", default-features = false }
 png.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true

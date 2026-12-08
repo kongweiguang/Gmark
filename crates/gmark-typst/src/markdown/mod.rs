@@ -54,7 +54,10 @@ impl TypstColor {
     pub fn to_typst_rgb(self) -> String {
         let alpha_u8 = (self.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         if alpha_u8 == 255 {
-            format!("rgb(\"#{:02x}{:02x}{:02x}\")", self.red, self.green, self.blue)
+            format!(
+                "rgb(\"#{:02x}{:02x}{:02x}\")",
+                self.red, self.green, self.blue
+            )
         } else {
             format!(
                 "rgb(\"#{:02x}{:02x}{:02x}{:02x}\")",
@@ -136,10 +139,7 @@ pub enum TypstPageMode {
     Paged(TypstPaperSize),
     /// Continuous single-page layout (`height: auto`) for long-image PNG export.
     /// Defaults to `width_pt = 960.0` (`1280 CSS px` at 96 dpi).
-    LongImage {
-        width_pt: f32,
-        margin_pt: f32,
-    },
+    LongImage { width_pt: f32, margin_pt: f32 },
     /// Custom page geometry (set `height_pt: None` for `height: auto`).
     Custom {
         width_pt: f32,

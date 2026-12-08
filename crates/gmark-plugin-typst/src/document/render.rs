@@ -3,9 +3,7 @@
 //! GPUI `Render` implementation for [`TypstDocumentView`] across `Source`, `Split`, and `Preview`.
 
 use gmark_ui::{
-    controls::ui_tooltip,
-    theme::SurfaceKind,
-    visual_preferences::VisualPreferencesManager,
+    controls::ui_tooltip, theme::SurfaceKind, visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder as _, *};
 
@@ -116,7 +114,9 @@ impl TypstDocumentView {
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(diag_color)
-                                    .tooltip(move |_window, cx| ui_tooltip(diag_tooltip.clone(), cx))
+                                    .tooltip(move |_window, cx| {
+                                        ui_tooltip(diag_tooltip.clone(), cx)
+                                    })
                                     .child(
                                         svg()
                                             .path(ALERT_ICON)

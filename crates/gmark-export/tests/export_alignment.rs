@@ -359,12 +359,17 @@ fn bare_url_autolinks_handle_localhost_braces_and_isolated_semicolon() {
         "braced bare URL must not swallow trailing closing brace: {html}"
     );
     assert!(
-        html.contains("{<a href=\"https://example.com/items/%7Bid%7D\">https://example.com/items/{id}</a>}")
-            || html.contains("{<a href=\"https://example.com/items/{id}\">https://example.com/items/{id}</a>}"),
+        html.contains(
+            "{<a href=\"https://example.com/items/%7Bid%7D\">https://example.com/items/{id}</a>}"
+        ) || html.contains(
+            "{<a href=\"https://example.com/items/{id}\">https://example.com/items/{id}</a>}"
+        ),
         "balanced braces inside URL must be preserved while outer brace is trimmed: {html}"
     );
     assert!(
-        html.contains("<a href=\"https://example.com/docs\">https://example.com/docs</a>; 后续内容。"),
+        html.contains(
+            "<a href=\"https://example.com/docs\">https://example.com/docs</a>; 后续内容。"
+        ),
         "isolated trailing ASCII semicolon must be stripped from bare URL: {html}"
     );
     assert!(

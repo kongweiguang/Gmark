@@ -123,8 +123,9 @@ impl SettingsView {
         let mut rail = div().size_full().flex().flex_col().overflow_hidden().child(
             div()
                 .flex_shrink_0()
-                .p(px(10.0))
-                .pb(px(8.0))
+                .px(px(10.0))
+                .pt(px(8.0))
+                .pb(px(6.0))
                 .child(search_box),
         );
 
@@ -171,17 +172,17 @@ impl SettingsView {
 
             rail = rail.child(results_scroll);
         } else {
-            // 上方主体滚动区：基础与外观 + 文档与格式
+            // 上方主体滚动区：基础与外观 + 文档与格式（紧凑垂直节奏确保常规 1080×720 / 1280×840 HiDPI 窗口完整可见全部 10 分区含 Typst）
             let mut main_scroll = div()
                 .id("settings-nav-scroll")
                 .flex_1()
                 .min_h(px(0.0))
                 .w_full()
                 .px(px(8.0))
-                .pb(px(10.0))
+                .pb(px(6.0))
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(1.0))
                 .overflow_y_scrollbar();
 
             let top_groups = [
@@ -211,11 +212,11 @@ impl SettingsView {
                 .border_t_1()
                 .border_color(solid.border)
                 .px(px(8.0))
-                .pt(px(8.0))
-                .pb(px(10.0))
+                .pt(px(6.0))
+                .pb(px(8.0))
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(1.0))
                 .child(render_nav_group_heading(bottom_group, true, theme, i18n));
 
             for &section in bottom_group.sections() {
@@ -322,7 +323,7 @@ impl SettingsView {
             .debug_selector(move || selector.clone())
             .w_full()
             .px(px(10.0))
-            .py(px(6.0))
+            .py(px(4.5))
             .rounded(px(6.0))
             .flex()
             .items_center()

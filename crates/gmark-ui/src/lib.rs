@@ -8,6 +8,7 @@ pub mod code_highlight;
 pub mod controls;
 pub mod i18n;
 pub mod motion;
+pub mod svg_size;
 pub mod text;
 pub mod text_editing;
 pub mod theme;

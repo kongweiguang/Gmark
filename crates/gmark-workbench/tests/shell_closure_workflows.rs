@@ -268,6 +268,8 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
                 cx,
             );
             wb.adjust_diagram_zoom(DiagramZoomAction::ZoomIn, cx);
+            wb.scale_diagram_zoom(1.2, cx);
+            wb.scale_diagram_zoom(0.8, cx);
             wb.adjust_diagram_zoom(DiagramZoomAction::Fit, cx);
             let _ = wb.dismiss_escape(window, cx);
             assert!(!wb.overlays().has_modal());

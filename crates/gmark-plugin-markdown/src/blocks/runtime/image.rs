@@ -135,7 +135,11 @@ impl Block {
             return Vec::new();
         };
         let mut requests = Vec::new();
-        collect_html_image_requests(&document.nodes, self.image_base_dir.as_deref(), &mut requests);
+        collect_html_image_requests(
+            &document.nodes,
+            self.image_base_dir.as_deref(),
+            &mut requests,
+        );
         requests
     }
 
@@ -318,16 +322,24 @@ impl Block {
         }
     }
 
-    /// 记录本地图片失败后的重试意图，由视图层 `AssetManager` 调度器在下一帧消费。
+    /// 记录本地图片失败后的重试意图，并发射 `BlockEvent::RequestImageRetry` 立即唤醒视图层 `AssetManager` 调度器。
     pub fn request_image_retry(&mut self, cx: &mut Context<Self>) {
         if self.has_managed_image_assets() {
             self.image_retry_requested = true;
+            cx.emit(BlockEvent::RequestImageRetry);
             cx.notify();
         }
     }
 
     pub fn take_image_retry_request(&mut self) -> bool {
         std::mem::take(&mut self.image_retry_requested)
+    }
+
+    /// 当解码并发槽位已满导致本帧延迟调度时恢复重试标志，确保下次同步继续执行重试。
+    pub fn restore_image_retry_request(&mut self) {
+        if self.has_managed_image_assets() {
+            self.image_retry_requested = true;
+        }
     }
 
     fn standalone_image_markdown_for_runtime(&self) -> Option<String> {

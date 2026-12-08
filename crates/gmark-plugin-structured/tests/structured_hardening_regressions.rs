@@ -472,7 +472,8 @@ async fn json_graph_empty_doc_type_replacement_pan_zoom_undo_focus_and_preview_b
 
     // End-to-end GPUI PinchEvent dispatch through the rendered canvas hitbox.
     visual.run_until_parked();
-    let zoom_before_dispatch = visual.update(|_window, cx| view.read(cx).json_graph_state().unwrap().zoom);
+    let zoom_before_dispatch =
+        visual.update(|_window, cx| view.read(cx).json_graph_state().unwrap().zoom);
     visual.simulate_event(PinchEvent {
         position: point(px(300.0), px(250.0)),
         delta: 0.15,
@@ -480,7 +481,8 @@ async fn json_graph_empty_doc_type_replacement_pan_zoom_undo_focus_and_preview_b
         phase: TouchPhase::Moved,
     });
     visual.run_until_parked();
-    let zoom_after_dispatch = visual.update(|_window, cx| view.read(cx).json_graph_state().unwrap().zoom);
+    let zoom_after_dispatch =
+        visual.update(|_window, cx| view.read(cx).json_graph_state().unwrap().zoom);
     assert!(
         zoom_after_dispatch > zoom_before_dispatch,
         "rendered JSON Graph canvas must handle GPUI PinchEvent end-to-end"

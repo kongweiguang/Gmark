@@ -145,7 +145,7 @@ pub(crate) fn render(
         &[
             &label_new_file_format,
             &desc_new_file_format,
-            "new tab file format untitled markdown md json jsonl csv tsv txt 新建 标签页 文件类型 格式 默认",
+            "new tab file type format untitled ctrl+n markdown md json jsonl csv tsv txt typst typ 新建 标签页 文件类型 格式 默认",
         ],
     ) {
         let options = NewFileFormatPreference::all()

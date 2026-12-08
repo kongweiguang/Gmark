@@ -25,10 +25,10 @@ pub use compiler::{
     CompiledTypstDoc, MAX_PREVIEW_RENDER_EDGE, MAX_PREVIEW_RENDER_PIXELS, RenderedPageBgra,
     RenderedPageRgba, TypstCompileResult, TypstCompilerSession, TypstDiagnostic,
     TypstDiagnosticSeverity, TypstOutlineItem, TypstPageMeta, TypstPreviewLocation,
-    TypstPreviewTone, TypstSourceLocation, compile_document, jump_from_click, jump_from_cursor,
-    premultiplied_rgba_to_straight_bgra, premultiplied_rgba_to_straight_bgra_with_tone,
-    premultiplied_rgba_to_straight_rgba, render_page_rgba, render_page_straight_bgra,
-    render_page_straight_bgra_with_tone,
+    TypstPreviewTone, TypstSourceLocation, clamp_preview_render_scale, compile_document,
+    jump_from_click, jump_from_cursor, premultiplied_rgba_to_straight_bgra,
+    premultiplied_rgba_to_straight_bgra_with_tone, premultiplied_rgba_to_straight_rgba,
+    render_page_rgba, render_page_straight_bgra, render_page_straight_bgra_with_tone,
 };
 pub use export::{
     DEFAULT_PNG_PPI, LONG_IMAGE_DEFAULT_WIDTH_PT, MAX_PNG_EDGE, MAX_PNG_PIXELS, PngExportOptions,

@@ -36,6 +36,7 @@ pub use clipboard::{
     ClipboardFragment, ClipboardSelection, export_clipboard_fragment,
     export_clipboard_fragment_with_options,
 };
+pub use gmark_typst::TypstPaperSize;
 pub use html::{
     contains_tibetan_text, render_chromium_pdf_html_request,
     render_chromium_pdf_html_with_base_dir, render_chromium_pdf_html_with_locale,
@@ -64,10 +65,10 @@ pub use theme::{
     ExportColor, ExportColorScheme, ExportFontWeight, ExportTheme, ExportThemeColors,
     ExportThemeDimensions, ExportThemeTypography,
 };
-pub use gmark_typst::TypstPaperSize;
 pub use typst_backend::{
-    TypstExportBackend, render_typst_doc_markdown, render_typst_doc_pdf, render_typst_doc_png,
-    render_typst_doc_svg, render_typst_source,
+    TypstExportBackend, render_typst_doc_markdown, render_typst_doc_pdf,
+    render_typst_doc_pdf_with_shadows, render_typst_doc_png, render_typst_doc_png_with_shadows,
+    render_typst_doc_svg, render_typst_doc_svg_with_shadows, render_typst_source,
 };
 
 /// Small cancellation boundary shared by synchronous resource work and

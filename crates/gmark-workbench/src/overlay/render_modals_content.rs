@@ -9,10 +9,13 @@ use gmark_ui::{
     i18n::I18nStrings,
     text::text_input_host,
     theme::Theme,
+    zoom_gesture::{pinch_zoom_factor, wheel_zoom_factor},
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use super::render::{DiagramZoomAction, OverlayRenderCallbacks};
+use super::render::{
+    DIAGRAM_MODAL_WIDTH, DiagramZoomAction, OverlayRenderCallbacks, resolve_diagram_viewport_size,
+};
 use super::render_modals::ModalActionCallback;
 
 const MIN_TABLE_DIM: usize = 1;
@@ -274,7 +277,12 @@ pub(super) fn render_diagram_modal(
     let zoom = callbacks.diagram_zoom.clamp(0.25, 4.0);
     let zoom_pct = format!("{}%", (zoom * 100.0).round() as u32);
     let svg_path: Option<PathBuf> = callbacks.diagram_svg_path.take();
+    let intrinsic_size = callbacks.diagram_intrinsic_size;
     let on_zoom = callbacks.on_diagram_zoom.take().map(std::rc::Rc::new);
+    let on_zoom_factor = callbacks
+        .on_diagram_zoom_factor
+        .take()
+        .map(std::rc::Rc::new);
     let on_save = callbacks.on_diagram_save_svg.take();
     let heading = if title.trim().is_empty() {
         strings.shell.diagram_overlay_title.clone().into()
@@ -286,74 +294,127 @@ pub(super) fn render_diagram_modal(
     let zoom_reset = on_zoom.clone();
     let zoom_in = on_zoom.clone();
     let zoom_fit = on_zoom;
-    let controls = div()
+    let (_viewport_w, viewport_h) = resolve_diagram_viewport_size(callbacks.window_viewport_size);
+    let header_bar = div()
         .w_full()
+        .flex_shrink_0()
         .flex()
         .items_center()
-        .justify_end()
-        .gap(px(6.0))
+        .justify_between()
+        .gap(px(12.0))
         .child(
-            Button::new("wb-diagram-zoom-out")
-                .debug_selector("wb-diagram-zoom-out")
-                .label("−")
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| {
-                    if let Some(cb) = zoom_out.as_ref() {
-                        cb(DiagramZoomAction::ZoomOut, window, cx);
-                    }
-                }),
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(DialogHeader::new(heading)),
         )
         .child(
-            Button::new("wb-diagram-zoom-reset")
-                .debug_selector("wb-diagram-zoom-reset")
-                .label(zoom_pct)
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| {
-                    if let Some(cb) = zoom_reset.as_ref() {
-                        cb(DiagramZoomAction::Reset, window, cx);
-                    }
-                }),
-        )
-        .child(
-            Button::new("wb-diagram-zoom-in")
-                .debug_selector("wb-diagram-zoom-in")
-                .label("+")
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| {
-                    if let Some(cb) = zoom_in.as_ref() {
-                        cb(DiagramZoomAction::ZoomIn, window, cx);
-                    }
-                }),
-        )
-        .child(
-            Button::new("wb-diagram-zoom-fit")
-                .debug_selector("wb-diagram-zoom-fit")
-                .label(strings.shell.diagram_overlay_fit.clone())
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| {
-                    if let Some(cb) = zoom_fit.as_ref() {
-                        cb(DiagramZoomAction::Fit, window, cx);
-                    }
-                }),
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    Button::new("wb-diagram-zoom-out")
+                        .debug_selector("wb-diagram-zoom-out")
+                        .label("−")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| {
+                            if let Some(cb) = zoom_out.as_ref() {
+                                cb(DiagramZoomAction::ZoomOut, window, cx);
+                            }
+                        }),
+                )
+                .child(
+                    Button::new("wb-diagram-zoom-reset")
+                        .debug_selector("wb-diagram-zoom-reset")
+                        .label(zoom_pct)
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| {
+                            if let Some(cb) = zoom_reset.as_ref() {
+                                cb(DiagramZoomAction::Reset, window, cx);
+                            }
+                        }),
+                )
+                .child(
+                    Button::new("wb-diagram-zoom-in")
+                        .debug_selector("wb-diagram-zoom-in")
+                        .label("+")
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| {
+                            if let Some(cb) = zoom_in.as_ref() {
+                                cb(DiagramZoomAction::ZoomIn, window, cx);
+                            }
+                        }),
+                )
+                .child(
+                    Button::new("wb-diagram-zoom-fit")
+                        .debug_selector("wb-diagram-zoom-fit")
+                        .label(strings.shell.diagram_overlay_fit.clone())
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| {
+                            if let Some(cb) = zoom_fit.as_ref() {
+                                cb(DiagramZoomAction::Fit, window, cx);
+                            }
+                        }),
+                ),
         );
 
     let canvas_area: AnyElement = if let Some(path) = svg_path {
-        let base_w = 720.0 * zoom;
+        let (base_w, base_h) = intrinsic_size
+            .map(|(w, h)| ((w * zoom).max(1.0), (h * zoom).max(1.0)))
+            .unwrap_or(((720.0 * zoom).max(1.0), (420.0 * zoom).max(1.0)));
+        let pinch_cb = on_zoom_factor.clone();
+        let wheel_cb = on_zoom_factor;
+        // 外层负责滚动与手势缩放，内层采用 `min_w_full().min_h_full()` 居中包裹：
+        // 图小时在视口中央对齐，图放大超出视口时从左上角自然展开，彻底避免 flex 居中裁切左/顶部内容。
         div()
             .id("wb-diagram-viewport")
             .debug_selector(|| "wb-diagram-viewport".to_owned())
             .w_full()
-            .h(px(440.0))
+            .h(px(viewport_h))
             .overflow_scroll()
             .rounded(px(8.0))
             .border(px(1.0))
             .border_color(wb.border_subtle)
-            .bg(wb.editor_surface)
-            .p(px(16.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(img(path).w(px(base_w)).object_fit(ObjectFit::Contain))
+            .bg(wb.solid_surface)
+            .on_pinch(move |event: &PinchEvent, window, cx| {
+                if let Some(factor) = pinch_zoom_factor(event)
+                    && let Some(cb) = pinch_cb.as_ref()
+                {
+                    cb(factor, window, cx);
+                }
+                cx.stop_propagation();
+            })
+            .child(
+                // `on_scroll` 挂在内层内容容器，在 GPUI 冒泡阶段早于外层 `overflow_scroll` 拦截 `Ctrl/Cmd`+滚轮。
+                div()
+                    .min_w_full()
+                    .min_h_full()
+                    .w(px(base_w + 32.0))
+                    .h(px(base_h + 32.0))
+                    .p(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_scroll(move |event: &ScrollEvent, window, cx| {
+                        if !(event.modifiers.control || event.modifiers.platform) {
+                            return;
+                        }
+                        if let Some(factor) = wheel_zoom_factor(event, px(28.0))
+                            && let Some(cb) = wheel_cb.as_ref()
+                        {
+                            cb(factor, window, cx);
+                        }
+                        cx.stop_propagation();
+                    })
+                    .child(
+                        img(path)
+                            .w(px(base_w))
+                            .h(px(base_h))
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            )
             .into_any_element()
     } else {
         div()
@@ -363,7 +424,7 @@ pub(super) fn render_diagram_modal(
             .rounded(px(8.0))
             .border(px(1.0))
             .border_color(wb.border_subtle)
-            .bg(wb.editor_surface)
+            .bg(wb.solid_surface)
             .flex()
             .items_center()
             .justify_center()
@@ -394,9 +455,8 @@ pub(super) fn render_diagram_modal(
     }
 
     Dialog::new("wb-modal-diagram-overlay")
-        .width(840.0)
-        .child(DialogHeader::new(heading))
-        .child(controls)
+        .width(DIAGRAM_MODAL_WIDTH)
+        .child(header_bar)
         .child(canvas_area)
         .child(footer)
         .into_any_element()

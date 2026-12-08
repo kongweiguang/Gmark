@@ -6,16 +6,18 @@
 //! injecting `ratex-svg` math, Mermaid SVG diagrams, sandboxed local images, and
 //! localized resource cards via `PreRenderedAssetProvider` with zero circular dependencies.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail};
 use gmark_markdown::{ResourceLocation, StandardMediaKind};
 use gmark_typst::{
     NoopAssetProvider, PngExportOptions, PreRenderedAssetProvider, PreRenderedImage,
     PreRenderedMathSvg, ResourceCardInfo, TypstCancellation, TypstColor, TypstCompileResult,
-    TypstDiagnosticSeverity, TypstMarkdownColors, TypstMarkdownTheme, TypstPageMode,
-    TypstPaperSize, TypstWorldMode, compile_document, export_long_png, export_pdf_cancellable,
-    export_svg_pages_cancellable, markdown_to_typst_cancellable, typst_to_markdown,
+    TypstCompilerSession, TypstDiagnosticSeverity, TypstMarkdownColors, TypstMarkdownTheme,
+    TypstPageMode, TypstPaperSize, TypstWorldMode, compile_document, export_long_png,
+    export_pdf_cancellable, export_svg_pages_cancellable, markdown_to_typst_cancellable,
+    typst_to_markdown,
 };
 
 use crate::images::{read_bounded_regular_image, resolve_local_image_path_with_root};
@@ -68,8 +70,7 @@ impl ExportBackend for TypstExportBackend {
     ) -> anyhow::Result<Vec<u8>> {
         let cancel_bridge = CancellationBridge(cancelled);
         check_cancelled(cancelled)?;
-        let typst_theme =
-            export_theme_to_typst(request.theme, request.options.paper_size, false);
+        let typst_theme = export_theme_to_typst(request.theme, request.options.paper_size, false);
         let provider = ExportAssetProvider::new(request);
         let generated = markdown_to_typst_cancellable(
             request.markdown,
@@ -130,16 +131,21 @@ pub fn render_typst_doc_pdf(
     main_path: Option<&Path>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
+    render_typst_doc_pdf_with_shadows(source, root_dir, main_path, &HashMap::new(), cancelled)
+}
+
+/// Compiles native Typst document source to PDF bytes, overlaying unsaved sibling `.typ` shadow
+/// buffers strictly when `root_dir` is `Some` (never in `CurrentFileOnly` or untitled sandboxes).
+pub fn render_typst_doc_pdf_with_shadows(
+    source: &str,
+    root_dir: Option<&Path>,
+    main_path: Option<&Path>,
+    shadows: &HashMap<PathBuf, String>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let compiled = compile_document(
-        source,
-        TypstWorldMode::WorkspaceFile {
-            root_dir: root_dir.map(Path::to_path_buf),
-            main_path: main_path.map(Path::to_path_buf),
-        },
-    );
-    let doc = unwrap_compiled_doc(compiled)?;
+    let doc = compile_typst_doc_for_export(source, root_dir, main_path, shadows)?;
     check_cancelled(cancelled)?;
     export_pdf_cancellable(&doc, &cancel_bridge)
         .map_err(|err| anyhow!("failed to export Typst PDF: {err}"))
@@ -152,16 +158,21 @@ pub fn render_typst_doc_png(
     main_path: Option<&Path>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
+    render_typst_doc_png_with_shadows(source, root_dir, main_path, &HashMap::new(), cancelled)
+}
+
+/// Compiles native Typst document source to PNG bytes, overlaying unsaved sibling `.typ` shadow
+/// buffers strictly when `root_dir` is `Some`.
+pub fn render_typst_doc_png_with_shadows(
+    source: &str,
+    root_dir: Option<&Path>,
+    main_path: Option<&Path>,
+    shadows: &HashMap<PathBuf, String>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let compiled = compile_document(
-        source,
-        TypstWorldMode::WorkspaceFile {
-            root_dir: root_dir.map(Path::to_path_buf),
-            main_path: main_path.map(Path::to_path_buf),
-        },
-    );
-    let doc = unwrap_compiled_doc(compiled)?;
+    let doc = compile_typst_doc_for_export(source, root_dir, main_path, shadows)?;
     check_cancelled(cancelled)?;
     let png = export_long_png(&doc, &PngExportOptions::default(), &cancel_bridge)
         .map_err(|err| anyhow!("failed to export Typst PNG: {err}"))?;
@@ -175,19 +186,44 @@ pub fn render_typst_doc_svg(
     main_path: Option<&Path>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<String>> {
+    render_typst_doc_svg_with_shadows(source, root_dir, main_path, &HashMap::new(), cancelled)
+}
+
+/// Compiles native Typst document source to per-page SVG strings, overlaying unsaved sibling `.typ`
+/// shadow buffers strictly when `root_dir` is `Some`.
+pub fn render_typst_doc_svg_with_shadows(
+    source: &str,
+    root_dir: Option<&Path>,
+    main_path: Option<&Path>,
+    shadows: &HashMap<PathBuf, String>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<String>> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let compiled = compile_document(
-        source,
-        TypstWorldMode::WorkspaceFile {
-            root_dir: root_dir.map(Path::to_path_buf),
-            main_path: main_path.map(Path::to_path_buf),
-        },
-    );
-    let doc = unwrap_compiled_doc(compiled)?;
+    let doc = compile_typst_doc_for_export(source, root_dir, main_path, shadows)?;
     check_cancelled(cancelled)?;
     export_svg_pages_cancellable(&doc, &cancel_bridge)
         .map_err(|err| anyhow!("failed to export Typst SVG: {err}"))
+}
+
+fn compile_typst_doc_for_export(
+    source: &str,
+    root_dir: Option<&Path>,
+    main_path: Option<&Path>,
+    shadows: &HashMap<PathBuf, String>,
+) -> anyhow::Result<gmark_typst::CompiledTypstDoc> {
+    let mode = TypstWorldMode::WorkspaceFile {
+        root_dir: root_dir.map(Path::to_path_buf),
+        main_path: main_path.map(Path::to_path_buf),
+    };
+    let compiled = if root_dir.is_some() && !shadows.is_empty() {
+        let session = TypstCompilerSession::new(source, mode);
+        session.set_shadow_files(shadows);
+        session.compile()
+    } else {
+        compile_document(source, mode)
+    };
+    unwrap_compiled_doc(compiled)
 }
 
 struct CancellationBridge<'a>(&'a dyn ExportCancellation);
@@ -350,11 +386,11 @@ impl PreRenderedAssetProvider for ExportAssetProvider<'_> {
         }
         let resolved =
             resolve_local_image_path_with_root(destination, self.base_dir, self.allowed_root)?;
-        let ext = resolved
-            .extension()?
-            .to_string_lossy()
-            .to_ascii_lowercase();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg") {
+        let ext = resolved.extension()?.to_string_lossy().to_ascii_lowercase();
+        if !matches!(
+            ext.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
+        ) {
             return None;
         }
         let bytes = read_bounded_regular_image(&resolved)?;
@@ -371,7 +407,10 @@ impl PreRenderedAssetProvider for ExportAssetProvider<'_> {
         }
         let mode = self.options.media_display.effective_mode(&link);
         // Inline images are handled by `load_local_image` so they embed directly as figures.
-        if link.is_image_syntax && link.kind == StandardMediaKind::Image && mode == ExportMediaMode::Inline {
+        if link.is_image_syntax
+            && link.kind == StandardMediaKind::Image
+            && mode == ExportMediaMode::Inline
+        {
             return None;
         }
         if mode == ExportMediaMode::Link {

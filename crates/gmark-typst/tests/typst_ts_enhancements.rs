@@ -30,13 +30,24 @@ fn fine_grained_cache_avoids_rereading_unchanged_includes_and_reloads_on_change(
     );
 
     let first = session.compile();
-    assert!(first.document.is_some(), "initial compile failed: {:?}", first.diagnostics);
+    assert!(
+        first.document.is_some(),
+        "initial compile failed: {:?}",
+        first.diagnostics
+    );
     let reads_after_first = session.auxiliary_disk_reads();
-    assert_eq!(reads_after_first, 1, "chapter.typ should be read once initially");
+    assert_eq!(
+        reads_after_first, 1,
+        "chapter.typ should be read once initially"
+    );
 
     // Recompile after editing ONLY main source — chapter.typ must NOT be re-read from disk.
     let second = session.update_and_compile("= Updated Title\n#include \"chapter.typ\"\n");
-    assert!(second.document.is_some(), "second compile failed: {:?}", second.diagnostics);
+    assert!(
+        second.document.is_some(),
+        "second compile failed: {:?}",
+        second.diagnostics
+    );
     assert_eq!(
         session.auxiliary_disk_reads(),
         reads_after_first,
@@ -47,7 +58,11 @@ fn fine_grained_cache_avoids_rereading_unchanged_includes_and_reloads_on_change(
     thread::sleep(Duration::from_millis(20));
     fs::write(&chapter_path, "Chapter Version Beta with extra content\n").expect("rewrite chapter");
     let third = session.compile();
-    assert!(third.document.is_some(), "third compile failed: {:?}", third.diagnostics);
+    assert!(
+        third.document.is_some(),
+        "third compile failed: {:?}",
+        third.diagnostics
+    );
     assert_eq!(
         session.auxiliary_disk_reads(),
         reads_after_first + 1,
@@ -84,7 +99,10 @@ fn shadow_overlay_updates_included_file_in_memory_and_respects_sandbox() {
     let baseline = session.compile();
     assert!(baseline.document.is_some());
     assert!(
-        baseline.outline.iter().any(|item| item.title == "Disk Heading"),
+        baseline
+            .outline
+            .iter()
+            .any(|item| item.title == "Disk Heading"),
         "expected Disk Heading in baseline outline: {:?}",
         baseline.outline
     );
@@ -99,24 +117,44 @@ fn shadow_overlay_updates_included_file_in_memory_and_respects_sandbox() {
     session.set_shadow_files(&shadows);
 
     let shadowed = session.compile();
-    assert!(shadowed.document.is_some(), "shadow compile failed: {:?}", shadowed.diagnostics);
     assert!(
-        shadowed.outline.iter().any(|item| item.title == "Live Shadow Heading"),
+        shadowed.document.is_some(),
+        "shadow compile failed: {:?}",
+        shadowed.diagnostics
+    );
+    assert!(
+        shadowed
+            .outline
+            .iter()
+            .any(|item| item.title == "Live Shadow Heading"),
         "in-memory shadow content must affect compiled preview without saving to disk: {:?}",
         shadowed.outline
     );
-    assert!(!shadowed.outline.iter().any(|item| item.title == "Disk Heading"));
+    assert!(
+        !shadowed
+            .outline
+            .iter()
+            .any(|item| item.title == "Disk Heading")
+    );
 
     // Clearing shadow reverts seamlessly back to disk content.
     session.set_shadow_files(&HashMap::new());
     let reverted = session.compile();
     assert!(reverted.document.is_some());
     assert!(
-        reverted.outline.iter().any(|item| item.title == "Disk Heading"),
+        reverted
+            .outline
+            .iter()
+            .any(|item| item.title == "Disk Heading"),
         "removing shadow must revert back to disk content: {:?}",
         reverted.outline
     );
-    assert!(!reverted.outline.iter().any(|item| item.title == "Live Shadow Heading"));
+    assert!(
+        !reverted
+            .outline
+            .iter()
+            .any(|item| item.title == "Live Shadow Heading")
+    );
 
     // Untitled / CurrentFileOnly mode (`root_dir: None`) must strictly ignore shadow files.
     let isolated = TypstCompilerSession::new(
@@ -178,7 +216,7 @@ fn preview_tones_soften_white_and_preserve_hue_on_dark_invert() {
     // Premultiplied RGBA pixels: [pure white, pure black, accent blue #1d5fc8]
     let pixels: [u8; 12] = [
         255, 255, 255, 255, // white paper
-        0, 0, 0, 255,       // black ink
+        0, 0, 0, 255, // black ink
         0x1d, 0x5f, 0xc8, 255, // blue accent
     ];
 
@@ -195,8 +233,16 @@ fn preview_tones_soften_white_and_preserve_hue_on_dark_invert() {
 
     let dark = premultiplied_rgba_to_straight_bgra_with_tone(&pixels, TypstPreviewTone::DarkInvert);
     // White paper -> dark charcoal (< 50), black ink -> bright soft white (> 220).
-    assert!(dark[0] < 50 && dark[1] < 50 && dark[2] < 50, "white should invert to dark charcoal: {:?}", &dark[0..4]);
-    assert!(dark[4] > 220 && dark[5] > 220 && dark[6] > 220, "black should invert to light ink: {:?}", &dark[4..8]);
+    assert!(
+        dark[0] < 50 && dark[1] < 50 && dark[2] < 50,
+        "white should invert to dark charcoal: {:?}",
+        &dark[0..4]
+    );
+    assert!(
+        dark[4] > 220 && dark[5] > 220 && dark[6] > 220,
+        "black should invert to light ink: {:?}",
+        &dark[4..8]
+    );
     // Blue pixel (BGRA: B = dark[8], G = dark[9], R = dark[10]) must preserve blue dominance (not flip to orange!).
     assert!(
         dark[8] > dark[9] && dark[9] > dark[10],
@@ -205,7 +251,10 @@ fn preview_tones_soften_white_and_preserve_hue_on_dark_invert() {
     );
 
     // End-to-end raster sanity check with DarkInvert tone.
-    let res = compile_document("= Dark Preview\nHello world.", TypstWorldMode::offline_empty());
+    let res = compile_document(
+        "= Dark Preview\nHello world.",
+        TypstWorldMode::offline_empty(),
+    );
     let doc = res.document.expect("compile");
     let rendered = render_page_straight_bgra_with_tone(&doc, 0, 1.0, TypstPreviewTone::DarkInvert)
         .expect("render dark invert");

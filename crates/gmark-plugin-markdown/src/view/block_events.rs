@@ -85,6 +85,9 @@ impl MarkdownView {
                 self.bump_accessibility_revision();
                 cx.notify();
             }
+            BlockEvent::RequestImageRetry => {
+                cx.notify();
+            }
             BlockEvent::RequestImeInteraction { interaction } => {
                 self.active_block_id = Some(entity_id);
                 self.pending_ime_interactions

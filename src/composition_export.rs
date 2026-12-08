@@ -28,12 +28,11 @@ use task::{
     ExportContent, ExportKind, ExportTaskOutcome, build_overwrite_prompt_text,
     execute_export_task_with_theme, export_engine_from_preference, format_export_completed_target,
     needs_normalized_overwrite_confirmation, normalize_export_target_path,
-    resolve_typst_export_root, typst_paper_size_from_config, write_typst_svg_pages_cancellable,
+    resolve_markdown_export_allowed_root, resolve_typst_export_root, typst_paper_size_from_config,
+    write_typst_svg_pages_cancellable,
 };
 #[cfg(test)]
-use task::{
-    existing_paths, run_export_task, run_export_task_with_theme, typst_svg_page_paths,
-};
+use task::{existing_paths, run_export_task, run_export_task_with_theme, typst_svg_page_paths};
 
 /// 构造桌面宿主另存为回调：支持常规 SaveAs、未命名 Save 与关闭流程 `CloseWorkflowStep::PromptSaveAs`。
 pub(super) fn build_save_as_prompt_handler(
@@ -167,13 +166,7 @@ async fn confirm_export_overwrite(
                 PromptButton::ok(overwrite_label),
                 PromptButton::cancel(cancel_label),
             ];
-            window.prompt(
-                PromptLevel::Warning,
-                &title,
-                Some(&detail),
-                &buttons,
-                cx,
-            )
+            window.prompt(PromptLevel::Warning, &title, Some(&detail), &buttons, cx)
         })
         .ok();
     match receiver {
@@ -278,9 +271,13 @@ pub(super) fn build_export_command_handler(
             );
             export_options.locale = export_locale;
             export_options.engine = export_engine_from_preference(export_prefs.engine);
-            export_options.allowed_root = workspace_root.clone();
+            export_options.allowed_root = resolve_markdown_export_allowed_root(
+                source_path.as_deref(),
+                workspace_root.as_deref(),
+            );
             export_options.paper_size = typst_paper_size_from_config(typst_prefs.paper_size);
 
+            let mut typst_shadows = std::collections::HashMap::new();
             let extracted = match extracted {
                 ExportPayload::Typst {
                     source,
@@ -293,6 +290,15 @@ pub(super) fn build_export_command_handler(
                         workspace_root.as_deref(),
                         typst_prefs.sandbox_mode,
                     );
+                    if effective_root.is_some()
+                        && let Some(doc_service) =
+                            cx.try_global::<crate::composition::DocumentService>()
+                    {
+                        typst_shadows = doc_service
+                            .inner()
+                            .registry_arc()
+                            .dirty_resident_sources_with_extension("typ");
+                    }
                     ExportPayload::Typst {
                         source,
                         main_path,
@@ -309,7 +315,8 @@ pub(super) fn build_export_command_handler(
             cx.spawn(async move |cx| {
                 let (raw_path, target_path) = match prompt.await {
                     Ok(Ok(Some(raw))) => {
-                        let normalized = normalize_export_target_path(raw.clone(), kind, plain_text);
+                        let normalized =
+                            normalize_export_target_path(raw.clone(), kind, plain_text);
                         (raw, normalized)
                     }
                     Ok(Ok(None)) | Err(_) => return,
@@ -376,6 +383,7 @@ pub(super) fn build_export_command_handler(
                                 source,
                                 main_path: main_path.as_deref(),
                                 root_dir: root_dir.as_deref(),
+                                shadows: Some(&typst_shadows),
                             },
                             ExportPayload::EmptySelection | ExportPayload::Unsupported => {
                                 anyhow::bail!("unsupported export payload");

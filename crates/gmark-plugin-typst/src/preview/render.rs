@@ -22,6 +22,9 @@ use crate::i18n::TypstStrings;
 impl TypstPreviewView {
     /// Computes visible + 1-screen lookahead page render requests and updates the worker queue.
     pub(super) fn request_wanted_pages(&mut self) {
+        if !self.preview_visible {
+            return;
+        }
         let (vw, vh) = self.layout.viewport_size();
         if self.compiled_doc.is_none() || self.layout.page_count() == 0 || vw <= 1.0 || vh <= 1.0 {
             return;
@@ -41,8 +44,11 @@ impl TypstPreviewView {
         let center_y = self.layout.scroll_y() + f64::from(vh) * 0.5;
         let mut visible_order: Vec<usize> = visible.clone().collect();
         visible_order.sort_by(|&a, &b| {
-            page_center_dist(&self.layout, a, center_y)
-                .total_cmp(&page_center_dist(&self.layout, b, center_y))
+            page_center_dist(&self.layout, a, center_y).total_cmp(&page_center_dist(
+                &self.layout,
+                b,
+                center_y,
+            ))
         });
 
         let tone = self.preview_tone;
@@ -99,7 +105,10 @@ impl TypstPreviewView {
         let (icon, message) = if self.compiling {
             ("icon/ui/refresh.svg", strings.compiling_label())
         } else if is_error {
-            ("icon/ui/triangle-alert.svg", strings.compile_error_empty_label())
+            (
+                "icon/ui/triangle-alert.svg",
+                strings.compile_error_empty_label(),
+            )
         } else {
             ("icon/ui/type.svg", strings.empty_preview_label())
         };
@@ -166,6 +175,10 @@ impl TypstPreviewView {
 
 impl Render for TypstPreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 失焦时自动释放 Space 拖拽态，避免 Alt+Tab 或切到其它窗格/浮层后光标卡死在抓手模式。
+        if self.pointer.space_held && !self.focus_handle.is_focused(window) {
+            self.pointer.space_held = false;
+        }
         let theme = current_theme(cx);
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let canvas_material = theme

@@ -8,6 +8,7 @@ mod block;
 mod event;
 mod html;
 mod inline;
+pub mod inline_events;
 mod parser;
 mod parser_builder;
 mod resource;

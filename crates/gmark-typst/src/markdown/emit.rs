@@ -4,6 +4,9 @@
 //! nested lists, task lists, code blocks, math/Mermaid SVGs, local images, highlights,
 //! bare URL autolinks, scripts, and safe HTML.
 
+#[path = "emit_html.rs"]
+mod emit_html;
+
 use std::collections::{HashMap, HashSet};
 
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
@@ -11,15 +14,12 @@ use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use crate::fonts::escape_typst_string;
 use crate::markdown::format::{
     ListState, TableState, callout_style, escape_typst_content, heading_level_number,
-    is_safe_link_url, render_list_markup, render_resource_card_markup, render_table_markup,
-    sanitize_extension,
+    is_safe_link_url, render_list_markup, render_table_markup,
 };
-use crate::markdown::html::{
-    HtmlAction, InlineHtmlTag, close_inline_markup, open_inline_markup, tokenize_html_fragment,
-};
+use crate::markdown::html::{InlineHtmlTag, close_inline_markup};
 use crate::markdown::inline_events::parse_typst_markdown_events;
 use crate::markdown::preamble::render_preamble;
-use crate::markdown::preprocess::{PreprocessedToken, parse_placeholder_id, preprocess_markdown};
+use crate::markdown::preprocess::{PreprocessedToken, preprocess_markdown};
 use crate::markdown::{
     PreRenderedAssetProvider, TypstMarkdownOutput, TypstMarkdownTheme, TypstPageMode,
 };
@@ -93,6 +93,16 @@ struct DetailsFrame {
     header_emitted: bool,
 }
 
+/// 追踪打开中的 Markdown 行内标记与内嵌 HTML 栈层，确保未闭合或交叉的 `<code>`/`<kbd>` 绝不破坏 Typst 括号平衡。
+#[derive(Clone, Copy, Debug)]
+enum InlineMarkdownFrame {
+    Emitted {
+        html_floor: usize,
+        close_bracket: bool,
+    },
+    SuppressedInCode,
+}
+
 struct TypstEmitter<'a> {
     theme: &'a TypstMarkdownTheme,
     assets: &'a dyn PreRenderedAssetProvider,
@@ -107,7 +117,7 @@ struct TypstEmitter<'a> {
     table_stack: Vec<TableState>,
     code_block: Option<(Option<String>, String)>,
     image_state: Option<ImageState>,
-    link_stack: Vec<bool>,
+    inline_markdown_stack: Vec<InlineMarkdownFrame>,
     inline_html_stack: Vec<InlineHtmlTag>,
     html_floor: usize,
     active_footnotes: HashSet<String>,
@@ -145,7 +155,7 @@ impl<'a> TypstEmitter<'a> {
             table_stack: Vec::new(),
             code_block: None,
             image_state: None,
-            link_stack: Vec::new(),
+            inline_markdown_stack: Vec::new(),
             inline_html_stack: Vec::new(),
             html_floor: 0,
             active_footnotes: HashSet::new(),
@@ -337,14 +347,33 @@ impl<'a> TypstEmitter<'a> {
                 }
                 Event::SoftBreak => self.push_str(" "),
                 Event::HardBreak => self.push_str("\\n"),
-                // Block-ending tags unwind unclosed `<code>` cleanly; inline Markdown tags are ignored
-                // so `#strong[` or `]` can never break out of `#gmark-inline-code("...")`.
+                // Inside `<code>...</code>`, suppress nested Markdown inline open tags while tracking
+                // them on `inline_markdown_stack`, and allow matching close tags (both block-level
+                // and outer Markdown inline tags) to unwind `<code>` cleanly without leaving `#strong[`
+                // or `#link(...)[` unclosed.
+                Event::Start(
+                    Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Superscript
+                    | Tag::Subscript
+                    | Tag::Link { .. },
+                ) => {
+                    self.inline_markdown_stack
+                        .push(InlineMarkdownFrame::SuppressedInCode);
+                }
                 Event::End(
                     tag_end @ (TagEnd::Paragraph
                     | TagEnd::Heading(_)
                     | TagEnd::Item
                     | TagEnd::TableCell
-                    | TagEnd::BlockQuote(_)),
+                    | TagEnd::BlockQuote(_)
+                    | TagEnd::Emphasis
+                    | TagEnd::Strong
+                    | TagEnd::Strikethrough
+                    | TagEnd::Superscript
+                    | TagEnd::Subscript
+                    | TagEnd::Link),
                 ) => self.handle_end_tag(*tag_end),
                 _ => {}
             }
@@ -353,11 +382,16 @@ impl<'a> TypstEmitter<'a> {
 
         match event {
             Event::Start(tag) => {
-                if !matches!(tag, Tag::HtmlBlock | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_))
-                {
+                if !matches!(
+                    tag,
+                    Tag::HtmlBlock | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_)
+                ) {
                     self.ensure_pending_details_header();
                 }
-                self.handle_start_tag(tag, is_root_stream && self.standalone_image_paragraphs.contains(&event_idx));
+                self.handle_start_tag(
+                    tag,
+                    is_root_stream && self.standalone_image_paragraphs.contains(&event_idx),
+                );
             }
             Event::End(tag_end) => self.handle_end_tag(*tag_end),
             Event::Text(text) => {
@@ -471,18 +505,62 @@ impl<'a> TypstEmitter<'a> {
                     table.current_cell = Some(String::new());
                 }
             }
-            Tag::Emphasis => self.push_str("#emph["),
-            Tag::Strong => self.push_str("#strong["),
-            Tag::Strikethrough => self.push_str("#strike["),
-            Tag::Superscript => self.push_str("#super["),
-            Tag::Subscript => self.push_str("#sub["),
+            Tag::Emphasis => {
+                self.inline_markdown_stack
+                    .push(InlineMarkdownFrame::Emitted {
+                        html_floor: self.inline_html_stack.len(),
+                        close_bracket: true,
+                    });
+                self.push_str("#emph[");
+            }
+            Tag::Strong => {
+                self.inline_markdown_stack
+                    .push(InlineMarkdownFrame::Emitted {
+                        html_floor: self.inline_html_stack.len(),
+                        close_bracket: true,
+                    });
+                self.push_str("#strong[");
+            }
+            Tag::Strikethrough => {
+                self.inline_markdown_stack
+                    .push(InlineMarkdownFrame::Emitted {
+                        html_floor: self.inline_html_stack.len(),
+                        close_bracket: true,
+                    });
+                self.push_str("#strike[");
+            }
+            Tag::Superscript => {
+                self.inline_markdown_stack
+                    .push(InlineMarkdownFrame::Emitted {
+                        html_floor: self.inline_html_stack.len(),
+                        close_bracket: true,
+                    });
+                self.push_str("#super[");
+            }
+            Tag::Subscript => {
+                self.inline_markdown_stack
+                    .push(InlineMarkdownFrame::Emitted {
+                        html_floor: self.inline_html_stack.len(),
+                        close_bracket: true,
+                    });
+                self.push_str("#sub[");
+            }
             Tag::Link { dest_url, .. } => {
+                let html_floor = self.inline_html_stack.len();
                 if is_safe_link_url(dest_url) {
                     let escaped = escape_typst_string(dest_url);
                     self.push_str(&format!("#link(\"{escaped}\")["));
-                    self.link_stack.push(true);
+                    self.inline_markdown_stack
+                        .push(InlineMarkdownFrame::Emitted {
+                            html_floor,
+                            close_bracket: true,
+                        });
                 } else {
-                    self.link_stack.push(false);
+                    self.inline_markdown_stack
+                        .push(InlineMarkdownFrame::Emitted {
+                            html_floor,
+                            close_bracket: false,
+                        });
                 }
             }
             Tag::Image { dest_url, .. } => {
@@ -559,11 +637,18 @@ impl<'a> TypstEmitter<'a> {
             | TagEnd::Strong
             | TagEnd::Strikethrough
             | TagEnd::Superscript
-            | TagEnd::Subscript => {
-                self.push_str("]");
-            }
-            TagEnd::Link if self.link_stack.pop() == Some(true) => {
-                self.push_str("]");
+            | TagEnd::Subscript
+            | TagEnd::Link => {
+                if let Some(InlineMarkdownFrame::Emitted {
+                    html_floor,
+                    close_bracket,
+                }) = self.inline_markdown_stack.pop()
+                {
+                    self.unwind_inline_html_to(html_floor.max(self.html_floor));
+                    if close_bracket {
+                        self.push_str("]");
+                    }
+                }
             }
             _ => {}
         }
@@ -629,278 +714,5 @@ impl<'a> TypstEmitter<'a> {
             self.push_str(&format!("#super[[{}]]", escape_typst_content(label)));
         }
         Ok(())
-    }
-
-    fn handle_html(&mut self, raw: &str, is_block_html: bool) {
-        if let Some(token_id) = parse_placeholder_id(raw)
-            && let Some(token) = self.tokens.get(token_id).cloned()
-        {
-            self.ensure_pending_details_header();
-            self.emit_preprocessed_token(token);
-            return;
-        }
-
-        let actions = tokenize_html_fragment(raw);
-        let standalone_html_img = is_block_html
-            && !self.in_paragraph
-            && self.list_stack.is_empty()
-            && self.table_stack.is_empty()
-            && actions
-                .iter()
-                .filter(|a| !matches!(a, HtmlAction::Text(t) if t.trim().is_empty()))
-                .count()
-                == 1;
-
-        for action in actions {
-            if self.suppressed_html_depth > 0 {
-                match action {
-                    HtmlAction::EnterSuppressed => self.suppressed_html_depth += 1,
-                    HtmlAction::ExitSuppressed => {
-                        self.suppressed_html_depth = self.suppressed_html_depth.saturating_sub(1);
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-
-            if self.capturing_summary.is_some() {
-                match action {
-                    HtmlAction::CloseSummary => {
-                        let captured = self.capturing_summary.take().unwrap_or_default();
-                        let title = captured.trim();
-                        let title = if title.is_empty() { "Details" } else { title };
-                        if self.details_stack.len() > self.details_floor
-                            && let Some(frame) = self.details_stack.last_mut()
-                            && !frame.header_emitted
-                        {
-                            frame.header_emitted = true;
-                            self.push_str(&format!(
-                                "\n#gmark-details(summary: \"{}\")[\n",
-                                escape_typst_string(title)
-                            ));
-                        } else {
-                            self.push_str(&format!(
-                                "#strong[{}]#linebreak()\n",
-                                escape_typst_content(title)
-                            ));
-                        }
-                    }
-                    HtmlAction::Text(text) => {
-                        if let Some(buf) = self.capturing_summary.as_mut() {
-                            buf.push_str(&text);
-                        }
-                    }
-                    HtmlAction::EnterSuppressed => self.suppressed_html_depth += 1,
-                    _ => {}
-                }
-                continue;
-            }
-
-            if self.in_inline_html_code() {
-                match action {
-                    HtmlAction::CloseInline(InlineHtmlTag::Code) => {
-                        self.close_inline_html_tag(InlineHtmlTag::Code);
-                    }
-                    HtmlAction::CloseParagraph => {
-                        self.unwind_inline_html_to(self.html_floor);
-                        self.push_str("\n\n");
-                    }
-                    HtmlAction::CloseDetails => {
-                        self.unwind_inline_html_to(self.html_floor);
-                        self.close_details_frame();
-                    }
-                    HtmlAction::Text(text) => {
-                        self.push_str(&escape_typst_string(&text));
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-
-            match action {
-                HtmlAction::Placeholder(token_id) => {
-                    if let Some(token) = self.tokens.get(token_id).cloned() {
-                        self.ensure_pending_details_header();
-                        self.emit_preprocessed_token(token);
-                    }
-                }
-                HtmlAction::Text(text) => {
-                    if text.trim().is_empty() {
-                        if !is_block_html && !text.is_empty() {
-                            self.push_str(" ");
-                        }
-                    } else {
-                        self.ensure_pending_details_header();
-                        self.push_str(&escape_typst_content(&text));
-                    }
-                }
-                HtmlAction::Emit(typst) => {
-                    self.ensure_pending_details_header();
-                    self.push_str(&typst);
-                }
-                HtmlAction::Image {
-                    src,
-                    alt,
-                    width_percent,
-                } => {
-                    self.ensure_pending_details_header();
-                    let snippet =
-                        self.render_image_markup(&src, &alt, width_percent, standalone_html_img);
-                    self.push_str(&snippet);
-                }
-                HtmlAction::OpenDetails => {
-                    self.ensure_pending_details_header();
-                    self.details_stack.push(DetailsFrame {
-                        header_emitted: false,
-                    });
-                }
-                HtmlAction::CloseDetails => {
-                    self.close_details_frame();
-                }
-                HtmlAction::OpenSummary => {
-                    self.capturing_summary = Some(String::new());
-                }
-                HtmlAction::CloseSummary => {}
-                HtmlAction::OpenParagraph => {
-                    self.ensure_pending_details_header();
-                }
-                HtmlAction::CloseParagraph => {
-                    self.unwind_inline_html_to(self.html_floor);
-                    self.push_str("\n\n");
-                }
-                HtmlAction::OpenInline(tag) => {
-                    self.ensure_pending_details_header();
-                    self.inline_html_stack.push(tag);
-                    self.push_str(open_inline_markup(tag));
-                }
-                HtmlAction::OpenLink { href } => {
-                    self.ensure_pending_details_header();
-                    self.inline_html_stack.push(InlineHtmlTag::Link);
-                    if let Some(url) = href {
-                        self.push_str(&format!("#link(\"{}\")[", escape_typst_string(&url)));
-                    } else {
-                        self.push_str("[");
-                    }
-                }
-                HtmlAction::CloseInline(tag) => {
-                    self.close_inline_html_tag(tag);
-                }
-                HtmlAction::EnterSuppressed => {
-                    self.suppressed_html_depth += 1;
-                }
-                HtmlAction::ExitSuppressed => {
-                    self.suppressed_html_depth = self.suppressed_html_depth.saturating_sub(1);
-                }
-            }
-        }
-    }
-
-    fn close_details_frame(&mut self) {
-        if self.details_stack.len() > self.details_floor {
-            self.unwind_inline_html_to(self.html_floor);
-            if let Some(frame) = self.details_stack.pop()
-                && frame.header_emitted
-            {
-                self.push_str("\n]\n\n");
-            }
-        }
-    }
-
-    fn close_inline_html_tag(&mut self, tag: InlineHtmlTag) {
-        if let Some(rel_pos) = self.inline_html_stack[self.html_floor..]
-            .iter()
-            .rposition(|open| *open == tag)
-        {
-            let target_len = self.html_floor + rel_pos;
-            self.unwind_inline_html_to(target_len);
-        }
-    }
-
-    fn emit_preprocessed_token(&mut self, token: PreprocessedToken) {
-        match token {
-            PreprocessedToken::Toc => self.push_str("\n#gmark-toc\n\n"),
-            PreprocessedToken::DisplayMath { latex } => {
-                let snippet = self.render_math_markup(&latex, true);
-                self.push_str(&snippet);
-            }
-            PreprocessedToken::InlineMath { latex } => {
-                let snippet = self.render_math_markup(&latex, false);
-                self.push_str(&snippet);
-            }
-            PreprocessedToken::ScaledImage {
-                alt,
-                destination,
-                width_percent,
-            } => {
-                let snippet =
-                    self.render_image_markup(&destination, &alt, Some(width_percent), true);
-                self.push_str(&snippet);
-            }
-            PreprocessedToken::ResourceCard(card) => {
-                let snippet = render_resource_card_markup(&card);
-                self.push_str(&snippet);
-            }
-        }
-    }
-
-    fn render_math_markup(&mut self, latex: &str, display_mode: bool) -> String {
-        if let Some(math_svg) = self.assets.render_math_svg(latex, display_mode) {
-            let path = self.register_asset("math", "svg", math_svg.svg.into_bytes());
-            if display_mode {
-                return format!(
-                    "\n#align(center, block(breakable: false, above: 0.7em, below: 0.8em, image(\"{path}\")))\n\n"
-                );
-            }
-            let height_em = math_svg.height_em.unwrap_or(1.35).clamp(0.8, 4.5);
-            let baseline_em = height_em * math_svg.depth_ratio.clamp(0.0, 0.75);
-            return format!(
-                "#box(baseline: {baseline_em:.2}em, image(\"{path}\", height: {height_em:.2}em))"
-            );
-        }
-
-        let escaped = escape_typst_string(latex);
-        if display_mode {
-            format!("\n#gmark-code(lang: \"latex\", \"{escaped}\")\n\n")
-        } else {
-            format!("#gmark-inline-code(\"{escaped}\")")
-        }
-    }
-
-    fn render_image_markup(
-        &mut self,
-        destination: &str,
-        alt: &str,
-        width_percent: Option<u8>,
-        standalone: bool,
-    ) -> String {
-        if let Some(image) = self.assets.load_local_image(destination) {
-            let ext = sanitize_extension(&image.extension);
-            let path = self.register_asset("img", &ext, image.bytes);
-            if standalone || width_percent.is_some() {
-                let width_arg = match width_percent {
-                    Some(pct) => format!(", width: {}%", pct.clamp(10, 100)),
-                    None => String::new(),
-                };
-                return format!(
-                    "\n#align(center, block(breakable: false, above: 0.7em, below: 0.85em, image(\"{path}\"{width_arg})))\n\n"
-                );
-            }
-            return format!("#box(baseline: 15%, image(\"{path}\", height: 1.15em))");
-        }
-
-        let label = if !alt.trim().is_empty() {
-            alt.trim()
-        } else {
-            destination
-        };
-        format!("#emph[[Image: {}]]", escape_typst_content(label))
-    }
-
-    fn register_asset(&mut self, prefix: &str, ext: &str, bytes: Vec<u8>) -> String {
-        let id = self.asset_counter;
-        self.asset_counter += 1;
-        let path = format!("assets/{prefix}_{id}.{ext}");
-        self.virtual_assets.insert(path.clone(), bytes);
-        path
     }
 }

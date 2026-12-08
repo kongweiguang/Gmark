@@ -65,9 +65,8 @@ fn locate_bare_autolink(
         if is_bare_autolink_stop_char(ch) {
             break;
         }
-        if end_delimiter == Some(Delimiter::HighlightMarkdown)
-            && is_double_equals_delimiter(tokens, cursor)
-            && can_close_delimiter(tokens, cursor, Delimiter::HighlightMarkdown)
+        if let Some(delim) = end_delimiter
+            && matches_closing_delimiter_for_autolink(tokens, cursor, delim)
         {
             break;
         }
@@ -80,6 +79,30 @@ fn locate_bare_autolink(
     }
     let candidate = tokens_to_string(&tokens[index..trimmed_end]);
     is_valid_bare_autolink_target(&candidate, is_www).then_some(trimmed_end)
+}
+
+/// 判断游标位置是否命中当前外层行内定界符的可闭合标记，避免裸 URL 吞掉 `**==`、`~~` 等闭合定界符。
+fn matches_closing_delimiter_for_autolink(
+    tokens: &[CharToken],
+    cursor: usize,
+    delim: Delimiter,
+) -> bool {
+    match delim {
+        Delimiter::CodeMarkdown { .. } => false,
+        Delimiter::SuperscriptMarkdown => {
+            tokens[cursor].ch == '^' && can_close_delimiter(tokens, cursor, delim)
+        }
+        Delimiter::SubscriptMarkdown => {
+            is_single_tilde_delimiter(tokens, cursor) && can_close_delimiter(tokens, cursor, delim)
+        }
+        Delimiter::HighlightMarkdown => {
+            is_double_equals_delimiter(tokens, cursor) && can_close_delimiter(tokens, cursor, delim)
+        }
+        _ => {
+            matches_sequence(tokens, cursor, &delim.close())
+                && can_close_delimiter(tokens, cursor, delim)
+        }
+    }
 }
 
 /// 校验裸 URL 前边界，禁止匹配词内或路径拼接片段（如 `foohttps://...`、`a/www.b.com`）。

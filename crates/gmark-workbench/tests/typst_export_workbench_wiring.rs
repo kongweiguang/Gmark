@@ -80,8 +80,14 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
     let md = DocumentCapabilities::markdown();
     assert_eq!(find_palette_enabled(md, "doc.export_html", &en), Some(true));
     assert_eq!(find_palette_enabled(md, "doc.export_pdf", &en), Some(true));
-    assert_eq!(find_palette_enabled(md, "doc.export_image", &en), Some(true));
-    assert_eq!(find_palette_enabled(md, "doc.export_typst", &en), Some(true));
+    assert_eq!(
+        find_palette_enabled(md, "doc.export_image", &en),
+        Some(true)
+    );
+    assert_eq!(
+        find_palette_enabled(md, "doc.export_typst", &en),
+        Some(true)
+    );
     assert_eq!(find_palette_enabled(md, "doc.export_svg", &en), Some(false));
     assert_eq!(
         find_palette_enabled(md, "doc.export_markdown", &en),
@@ -326,7 +332,10 @@ fn format_menus_gate_markdown_and_expose_typst_fallback_menu() {
                     ..
                 } => {
                     assert_eq!(label.as_ref(), expected_label);
-                    assert_eq!(*requirement, CommandCapabilityRequirement::SupportsViewModes);
+                    assert_eq!(
+                        *requirement,
+                        CommandCapabilityRequirement::SupportsViewModes
+                    );
                     assert_eq!(
                         *action,
                         PaletteAction::Document(DocumentCommand::SetViewMode(mode_str.to_owned()))

@@ -40,14 +40,20 @@ fn paper_light_export_theme_uses_crisp_light_palette_and_preserves_typography_an
     assert_eq!(paper.color_scheme, ExportColorScheme::Light);
 
     // Pure white page background & deep charcoal body text.
-    assert_eq!(paper.colors.background, ExportColor::opaque(0xFF, 0xFF, 0xFF));
+    assert_eq!(
+        paper.colors.background,
+        ExportColor::opaque(0xFF, 0xFF, 0xFF)
+    );
     assert_eq!(paper.colors.text, ExportColor::opaque(0x1D, 0x1F, 0x23));
     assert!(contrast_ratio(paper.colors.text, paper.colors.background) > 15.0);
     assert!(contrast_ratio(paper.colors.link, paper.colors.background) >= 4.5);
     assert!(contrast_ratio(paper.colors.muted, paper.colors.background) >= 4.5);
     assert!(contrast_ratio(paper.colors.code_text, paper.colors.code_background) >= 10.0);
     assert_ne!(paper.colors.code_background, paper.colors.background);
-    assert_ne!(paper.colors.table_header_background, paper.colors.background);
+    assert_ne!(
+        paper.colors.table_header_background,
+        paper.colors.background
+    );
 
     for heading in paper.colors.heading {
         assert!(contrast_ratio(heading, paper.colors.background) >= 6.0);
@@ -88,8 +94,14 @@ fn paper_light_export_theme_uses_crisp_light_palette_and_preserves_typography_an
         );
         for (other_idx, (other_bg, other_border)) in callouts.iter().enumerate() {
             if index != other_idx {
-                assert_ne!(bg, other_bg, "callout backgrounds {index} and {other_idx} must be distinct");
-                assert_ne!(border, other_border, "callout borders {index} and {other_idx} must be distinct");
+                assert_ne!(
+                    bg, other_bg,
+                    "callout backgrounds {index} and {other_idx} must be distinct"
+                );
+                assert_ne!(
+                    border, other_border,
+                    "callout borders {index} and {other_idx} must be distinct"
+                );
             }
         }
     }

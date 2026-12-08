@@ -218,8 +218,8 @@ impl TypstPreviewView {
             return;
         }
         if let Some((start, _, _, _)) = self.pointer.click_start {
-            let moved = f32::from(event.position.x - start.x)
-                .hypot(f32::from(event.position.y - start.y));
+            let moved =
+                f32::from(event.position.x - start.x).hypot(f32::from(event.position.y - start.y));
             if moved > CLICK_SLOP_PX {
                 self.pointer.click_start = None;
             }
@@ -243,8 +243,8 @@ impl TypstPreviewView {
         let mut dirty = self.pointer.pan_anchor.take().is_some()
             | self.pointer.scrollbar_drag_offset.take().is_some();
         if let Some((start, page, x_pt, y_pt)) = self.pointer.click_start.take() {
-            let moved = f32::from(event.position.x - start.x)
-                .hypot(f32::from(event.position.y - start.y));
+            let moved =
+                f32::from(event.position.x - start.x).hypot(f32::from(event.position.y - start.y));
             if moved <= CLICK_SLOP_PX
                 && let Some(doc) = self.compiled_doc.as_ref()
                 && let Some(loc) = jump_from_click(doc, page, x_pt, y_pt)
@@ -301,6 +301,9 @@ impl TypstPreviewView {
                 _ => {}
             }
         }
+        if accel || event.keystroke.modifiers.alt {
+            return;
+        }
         match key {
             "space" if !self.pointer.space_held => {
                 self.pointer.space_held = true;
@@ -321,7 +324,8 @@ impl TypstPreviewView {
                 cx.stop_propagation();
             }
             "left" if self.layout.max_scroll_x() > 0.0 => {
-                self.layout.scroll_by(-(KEYBOARD_SCROLL_STEP_PX as f32), 0.0);
+                self.layout
+                    .scroll_by(-(KEYBOARD_SCROLL_STEP_PX as f32), 0.0);
                 self.request_wanted_pages();
                 cx.notify();
                 cx.stop_propagation();

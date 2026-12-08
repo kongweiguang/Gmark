@@ -229,12 +229,7 @@ impl SourceLine {
     ///
     /// Used by host surfaces (e.g. snippet insertion) so placeholder selections remain natively
     /// replaceable via both IME/text input and Backspace/Delete key actions.
-    pub fn set_selection(
-        &mut self,
-        range: Range<usize>,
-        reversed: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_selection(&mut self, range: Range<usize>, reversed: bool, cx: &mut Context<Self>) {
         let clamped = clamp_ime_range(self.text.as_ref(), range);
         self.selected_range = clamped;
         self.selection_reversed = reversed && !self.selected_range.is_empty();

@@ -10,6 +10,7 @@
 pub mod cache;
 pub mod canvas;
 pub mod diagnostics;
+mod events;
 mod interactions;
 pub mod layout;
 mod layout_geometry;
@@ -28,7 +29,7 @@ use gmark_typst::{CompiledTypstDoc, TypstDiagnostic, TypstOutlineItem, TypstPrev
 use gmark_ui::theme::{Theme, ThemeManager};
 use gpui::*;
 
-use self::cache::{PageCacheKey, TypstPageCache};
+use self::cache::TypstPageCache;
 use self::diagnostics::count_diagnostics;
 use self::interactions::TypstPointerState;
 use self::layout::{TypstFitMode, TypstPreviewLayout};
@@ -86,8 +87,10 @@ pub struct TypstPreviewView {
     canvas_origin: Point<Pixels>,
     scroll_dir_down: bool,
     pending_restore: Option<TypstViewState>,
+    pending_jump_y_pt: Option<f32>,
     pointer: TypstPointerState,
     embedded_in_split: bool,
+    preview_visible: bool,
     preview_appearance: TypstPreviewAppearancePolicy,
     preview_tone: TypstPreviewTone,
     jump_highlight: Option<(usize, f32)>,
@@ -151,9 +154,10 @@ impl TypstPreviewView {
             .debounce_ms()
             .unwrap_or(TYPST_COMPILE_DEBOUNCE_MS);
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<TypstWorkerEvent>();
-        let worker = TypstWorker::spawn_with_debounce(Duration::from_millis(debounce_ms), move |e| {
-            let _ = tx.unbounded_send(e);
-        });
+        let worker =
+            TypstWorker::spawn_with_debounce(Duration::from_millis(debounce_ms), move |e| {
+                let _ = tx.unbounded_send(e);
+            });
 
         let event_task = cx.spawn(async move |weak, cx| {
             while let Some(first) = rx.next().await {
@@ -205,8 +209,10 @@ impl TypstPreviewView {
             canvas_origin: Point::default(),
             scroll_dir_down: true,
             pending_restore: Some(restored),
+            pending_jump_y_pt: None,
             pointer: TypstPointerState::default(),
             embedded_in_split: false,
+            preview_visible: true,
             preview_appearance: prefs.preview_appearance,
             preview_tone: initial_tone,
             jump_highlight: None,
@@ -254,8 +260,22 @@ impl TypstPreviewView {
         self.sync_preview_tone_with_theme(cx);
     }
 
+    /// Marks whether the preview surface is currently visible in the owning document view
+    /// (`Split` / `Preview` vs hidden in `Source` mode) so theme changes avoid eager background
+    /// rasterization for hidden previews.
+    pub fn set_preview_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.preview_visible == visible {
+            return;
+        }
+        self.preview_visible = visible;
+        if visible {
+            self.request_wanted_pages();
+            cx.notify();
+        }
+    }
+
     /// Re-resolves the effective preview tone against the current `ThemeManager` dark-mode state,
-    /// flushing old-tone GPU textures into `pending_drops` and re-rasterizing only visible pages.
+    /// flushing old-tone GPU textures into `pending_drops` and re-rasterizing only when visible.
     pub fn sync_preview_tone_with_theme(&mut self, cx: &mut Context<Self>) {
         let next_tone = self
             .preview_appearance
@@ -265,7 +285,9 @@ impl TypstPreviewView {
         }
         self.preview_tone = next_tone;
         self.cache.clear();
-        self.request_wanted_pages();
+        if self.preview_visible {
+            self.request_wanted_pages();
+        }
         cx.notify();
     }
 
@@ -639,6 +661,7 @@ impl TypstPreviewView {
             restored.page = page_index;
             restored.scroll_x = 0.0;
             restored.scroll_y = 0.0;
+            self.pending_jump_y_pt = (y_pt > 0.0).then_some(y_pt);
         }
         self.layout.scroll_to_page_offset(page_index, y_pt);
         self.request_wanted_pages();
@@ -701,111 +724,6 @@ impl TypstPreviewView {
             restored.fit_mode = self.layout.fit_mode();
             restored.zoom = self.layout.zoom();
         }
-    }
-
-    /// Applies a batch of worker events directly (also usable in tests for deterministic verification).
-    pub fn apply_worker_events(&mut self, events: Vec<TypstWorkerEvent>, cx: &mut Context<Self>) {
-        let mut need_render_queue = false;
-        for event in events {
-            match event {
-                TypstWorkerEvent::CompileStarted { revision } => {
-                    if self.source_empty
-                        && self
-                            .latest_submitted_revision
-                            .is_some_and(|latest| revision < latest)
-                    {
-                        continue;
-                    }
-                    self.compiling = true;
-                }
-                TypstWorkerEvent::Compiled {
-                    revision,
-                    document,
-                    pages,
-                    outline,
-                    diagnostics,
-                } => {
-                    if self.source_empty
-                        && self
-                            .latest_submitted_revision
-                            .is_some_and(|latest| revision < latest)
-                    {
-                        continue;
-                    }
-                    self.compiling = false;
-                    self.last_compiled_revision = Some(revision);
-                    self.diagnostics = diagnostics;
-                    self.diagnostic_cursor = 0;
-                    self.sync_diagnostic_row_focus_handles(cx);
-                    if self.diagnostics.is_empty() {
-                        self.diagnostics_expanded = false;
-                    }
-                    // Zero white-screen on syntax errors: ONLY replace active pages & outline when
-                    // compilation produced a valid `CompiledTypstDoc`.
-                    if let Some(doc) = document {
-                        if self.latest_submitted_revision.is_none() && !pages.is_empty() {
-                            self.source_empty = false;
-                        }
-                        self.compiled_doc = Some(doc);
-                        self.outline = outline;
-                        self.cache.sync_pages(&pages);
-                        self.layout.set_pages(pages);
-                        self.try_apply_pending_restore();
-                        need_render_queue = true;
-                    }
-                }
-                TypstWorkerEvent::PageRendered {
-                    page_index,
-                    content_hash,
-                    scale_milli,
-                    tone,
-                    bitmap,
-                } => {
-                    if self.source_empty || tone != self.preview_tone {
-                        continue;
-                    }
-                    let key = PageCacheKey::with_tone(page_index, content_hash, scale_milli, tone);
-                    self.cache.insert_page(key, bitmap);
-                    need_render_queue = true;
-                }
-            }
-        }
-        if need_render_queue {
-            self.request_wanted_pages();
-        }
-        cx.notify();
-    }
-
-    fn sync_diagnostic_row_focus_handles(&mut self, cx: &mut Context<Self>) {
-        let needed = self.diagnostics.len();
-        if self.diag_row_focus_handles.len() > needed {
-            self.diag_row_focus_handles.truncate(needed);
-        }
-        while self.diag_row_focus_handles.len() < needed {
-            self.diag_row_focus_handles.push(cx.focus_handle());
-        }
-    }
-
-    fn try_apply_pending_restore(&mut self) -> bool {
-        let (vw, vh) = self.layout.viewport_size();
-        if self.layout.page_count() > 0
-            && vw > 1.0
-            && vh > 1.0
-            && let Some(restored) = self.pending_restore.take()
-        {
-            self.layout.apply_initial_zoom(restored.fit_mode, restored.zoom);
-            if restored.fit_mode == TypstFitMode::Page {
-                self.layout.scroll_to_page(restored.page);
-            }
-            if restored.scroll_y > 1.0 || restored.scroll_x > 1.0 {
-                self.layout
-                    .set_scroll(restored.scroll_x, f64::from(restored.scroll_y));
-            } else if restored.page > 0 {
-                self.layout.scroll_to_page(restored.page);
-            }
-            return true;
-        }
-        false
     }
 }
 

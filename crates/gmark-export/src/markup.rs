@@ -244,19 +244,11 @@ fn collect_html_region(lines: &[&str], start: usize, html: &HtmlStart) -> usize 
     lines.len()
 }
 
-fn sanitize_html_block(
-    raw: &str,
-    base_dir: Option<&Path>,
-    allowed_root: Option<&Path>,
-) -> String {
+fn sanitize_html_block(raw: &str, base_dir: Option<&Path>, allowed_root: Option<&Path>) -> String {
     sanitize_html(raw, base_dir, allowed_root)
 }
 
-fn sanitize_html_inline(
-    raw: &str,
-    base_dir: Option<&Path>,
-    allowed_root: Option<&Path>,
-) -> String {
+fn sanitize_html_inline(raw: &str, base_dir: Option<&Path>, allowed_root: Option<&Path>) -> String {
     let trimmed = raw.trim();
     if let Some(end) = html_tag_end(trimmed, 0)
         && let Some(tag) = parse_html_tag(&trimmed[..end])

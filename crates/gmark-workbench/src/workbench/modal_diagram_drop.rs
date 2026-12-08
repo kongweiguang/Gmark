@@ -10,7 +10,8 @@ use std::sync::{
 };
 
 use gmark_document_core::FormatId;
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentId, atomic_write};
+use gmark_ui::svg_size::parse_svg_intrinsic_size;
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 use uuid::Uuid;
 
@@ -19,46 +20,75 @@ use crate::contracts::{CommandDispatchResult, DocumentCommand, NoticeLevel};
 use crate::i18n::current_i18n;
 use crate::overlay::{
     DiagramZoomAction, DropReplaceModal, ExportProgressModal, ModalDialogState,
-    OverlayRenderCallbacks,
+    OverlayRenderCallbacks, resolve_diagram_viewport_size,
 };
 
 use super::Workbench;
 use super::hooks::{SaveAsPromptRequest, default_filename_for_format};
 
 impl Workbench {
-    /// 加载 Mermaid/SVG 大图预览源（支持直接传入 `<svg` 源码落盘或已有 SVG 文件路径）。
+    /// 加载 Mermaid/SVG 大图预览源（支持直接传入 `<svg` 源码落盘或已有 SVG 文件路径），
+    /// 先清理前序临时文件与状态，再解析真实固有尺寸并自动按视口计算初始适配缩放比例。
     pub(super) fn prepare_diagram_payload(&mut self, payload: &str) {
+        self.modal_aux.clear_diagram();
         let trimmed = payload.trim();
-        self.modal_aux.diagram_zoom = 1.0;
         if trimmed.is_empty() {
             return;
         }
         if trimmed.contains("<svg") {
             let temp_path =
                 std::env::temp_dir().join(format!("gmark-mermaid-{}.svg", Uuid::new_v4()));
-            if fs::write(&temp_path, trimmed.as_bytes()).is_ok() {
+            if atomic_write(&temp_path, trimmed.as_bytes()).is_ok() {
                 self.modal_aux.diagram_svg_path = Some(temp_path.clone());
                 self.modal_aux.diagram_temp_file = Some(temp_path);
                 self.modal_aux.diagram_svg_source = Some(trimmed.to_owned());
+                self.modal_aux.diagram_intrinsic_size = parse_svg_intrinsic_size(trimmed);
+                self.modal_aux.diagram_zoom = compute_diagram_fit_zoom(
+                    self.modal_aux.diagram_intrinsic_size,
+                    self.modal_aux.last_window_viewport,
+                );
             }
             return;
         }
         let path = PathBuf::from(trimmed);
         if path.is_file() {
-            self.modal_aux.diagram_svg_path = Some(path.clone());
-            self.modal_aux.diagram_svg_source = fs::read_to_string(&path).ok();
+            let source = fs::read_to_string(&path).ok();
+            self.modal_aux.diagram_intrinsic_size =
+                source.as_deref().and_then(parse_svg_intrinsic_size);
+            self.modal_aux.diagram_zoom = compute_diagram_fit_zoom(
+                self.modal_aux.diagram_intrinsic_size,
+                self.modal_aux.last_window_viewport,
+            );
+            self.modal_aux.diagram_svg_path = Some(path);
+            self.modal_aux.diagram_svg_source = source;
         }
     }
 
-    /// 调整 Mermaid/SVG 大图弹窗缩放比例。
+    /// 调整 Mermaid/SVG 大图弹窗缩放比例：`Reset` 回到 100% 原始尺寸，`Fit` 适配当前窗口视口。
     pub fn adjust_diagram_zoom(&mut self, action: DiagramZoomAction, cx: &mut Context<Self>) {
         let next = match action {
             DiagramZoomAction::ZoomOut => (self.modal_aux.diagram_zoom - 0.25).clamp(0.25, 4.0),
-            DiagramZoomAction::Reset | DiagramZoomAction::Fit => 1.0,
+            DiagramZoomAction::Reset => 1.0,
+            DiagramZoomAction::Fit => compute_diagram_fit_zoom(
+                self.modal_aux.diagram_intrinsic_size,
+                self.modal_aux.last_window_viewport,
+            ),
             DiagramZoomAction::ZoomIn => (self.modal_aux.diagram_zoom + 0.25).clamp(0.25, 4.0),
         };
         self.modal_aux.diagram_zoom = next;
         cx.notify();
+    }
+
+    /// 按连续倍率调整 Mermaid/SVG 大图弹窗缩放比例（用于触摸板双指捏合与 `Ctrl`/滚轮缩放）。
+    pub fn scale_diagram_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let next = (self.modal_aux.diagram_zoom * factor).clamp(0.25, 4.0);
+        if (next - self.modal_aux.diagram_zoom).abs() > f32::EPSILON {
+            self.modal_aux.diagram_zoom = next;
+            cx.notify();
+        }
     }
 
     /// 弹出原生保存路径选择器并将当前 Mermaid SVG 写入磁盘。
@@ -81,12 +111,23 @@ impl Workbench {
             .unwrap_or_else(std::env::temp_dir);
         let prompt = cx.prompt_for_new_path(&default_dir, Some("diagram.svg"));
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(target_path))) = prompt.await else {
-                return;
+            let target_path = match prompt.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    let _ = this.update(cx, |wb, cx| {
+                        let strings = current_i18n(cx);
+                        let msg = strings
+                            .export_failed_generic_template
+                            .replace("{error}", &error.to_string());
+                        wb.push_notice(NoticeLevel::Error, SharedString::from(msg), cx);
+                    });
+                    return;
+                }
             };
             let write_path = target_path.clone();
             let result = cx
-                .background_spawn(async move { fs::write(&write_path, svg_source.as_bytes()) })
+                .background_spawn(async move { atomic_write(&write_path, svg_source.as_bytes()) })
                 .await;
             let _ = this.update(cx, |wb, cx| {
                 let strings = current_i18n(cx);
@@ -109,13 +150,14 @@ impl Workbench {
         .detach();
     }
 
-    /// 展示可取消的导出进度模态，并注册后台取消令牌。
+    /// 展示可取消的导出进度模态，并注册后台取消令牌；若已有前序导出在途则先协同取消。
     pub fn begin_export_progress(
         &mut self,
         label: impl Into<SharedString>,
         cancel_flag: Arc<AtomicBool>,
         cx: &mut Context<Self>,
     ) {
+        self.modal_aux.cancel_export();
         self.open_modal(
             ModalDialogState::ExportProgress(ExportProgressModal {
                 label: label.into(),
@@ -337,6 +379,7 @@ impl Workbench {
         let weak_drop_replace = weak.clone();
         let weak_drop_new = weak.clone();
         let weak_zoom = weak.clone();
+        let weak_zoom_factor = weak.clone();
 
         OverlayRenderCallbacks {
             on_unsaved_save: make(|this, window, cx| {
@@ -384,9 +427,19 @@ impl Workbench {
             resource_title_input: self.modal_aux.resource_title_input.clone(),
             diagram_zoom: self.modal_aux.diagram_zoom,
             diagram_svg_path: self.modal_aux.diagram_svg_path.clone(),
-            on_diagram_zoom: Some(Box::new(move |action, _window, cx| {
+            diagram_intrinsic_size: self.modal_aux.diagram_intrinsic_size,
+            window_viewport_size: self.modal_aux.last_window_viewport,
+            on_diagram_zoom: Some(Box::new(move |action, window, cx| {
+                let vp = window.viewport_size();
                 let _ = weak_zoom.update(cx, |this, cx| {
+                    this.modal_aux.last_window_viewport =
+                        Some((f32::from(vp.width), f32::from(vp.height)));
                     this.adjust_diagram_zoom(action, cx);
+                });
+            })),
+            on_diagram_zoom_factor: Some(Box::new(move |factor, _window, cx| {
+                let _ = weak_zoom_factor.update(cx, |this, cx| {
+                    this.scale_diagram_zoom(factor, cx);
                 });
             })),
             on_diagram_save_svg: make(Workbench::save_diagram_svg),
@@ -410,4 +463,18 @@ fn is_image_path(path: &Path) -> bool {
                 "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg"
             )
         })
+}
+
+/// 依据 SVG 固有尺寸与当前窗口实际可用画布净空计算适配缩放，既不压扁超宽图也不撑爆竖长图。
+fn compute_diagram_fit_zoom(
+    intrinsic: Option<(f32, f32)>,
+    window_viewport: Option<(f32, f32)>,
+) -> f32 {
+    let Some((width, height)) = intrinsic else {
+        return 1.0;
+    };
+    let (viewport_w, viewport_h) = resolve_diagram_viewport_size(window_viewport);
+    let fit_w = (viewport_w - 32.0).max(160.0) / width.max(1.0);
+    let fit_h = (viewport_h - 32.0).max(88.0) / height.max(1.0);
+    fit_w.min(fit_h).clamp(0.25, 1.20)
 }

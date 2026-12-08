@@ -274,11 +274,7 @@ impl MermaidPalette {
             .map(|&rgb| relative_luminance(rgb))
             .sum::<f32>()
             / 6.0;
-        if avg_lum > 0.38 {
-            0x14171a
-        } else {
-            0xf4f6fa
-        }
+        if avg_lum > 0.38 { 0x14171a } else { 0xf4f6fa }
     }
 
     /// 按当前外观为给定语义色生成可读性达标的徽章背景（保证 `self.text` 印在上面清晰可读）。
@@ -323,7 +319,11 @@ impl MermaidPalette {
             ),
             None => {
                 let semantic = self.series[section_index % self.series.len()];
-                blend_rgb(semantic, self.surface, if self.is_dark { 0.50 } else { 0.34 })
+                blend_rgb(
+                    semantic,
+                    self.surface,
+                    if self.is_dark { 0.50 } else { 0.34 },
+                )
             }
         }
     }
@@ -357,9 +357,7 @@ pub fn relative_luminance(rgb: u32) -> f32 {
             ((s + 0.055) / 1.055).powf(2.4)
         }
     };
-    0.2126 * chan((rgb >> 16) & 0xff)
-        + 0.7152 * chan((rgb >> 8) & 0xff)
-        + 0.0722 * chan(rgb & 0xff)
+    0.2126 * chan((rgb >> 16) & 0xff) + 0.7152 * chan((rgb >> 8) & 0xff) + 0.0722 * chan(rgb & 0xff)
 }
 
 /// 为实心底色选择高对比度的前景色（深炭灰或纯白）。

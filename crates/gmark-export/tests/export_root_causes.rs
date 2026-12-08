@@ -161,8 +161,12 @@ fn theme_css_fixes_comment_background_and_pdf_print_pagination_rules() {
         ".vlt-comment must honor --vlt-comment-bg instead of transparent"
     );
 
-    let pdf_html =
-        gmark_export::render_chromium_pdf_html_with_base_dir("# H1\n\n| A |\n|-|\n| 1 |", &theme, "Doc", None);
+    let pdf_html = gmark_export::render_chromium_pdf_html_with_base_dir(
+        "# H1\n\n| A |\n|-|\n| 1 |",
+        &theme,
+        "Doc",
+        None,
+    );
     let print_section = pdf_html
         .split("@media print")
         .nth(1)
@@ -172,7 +176,9 @@ fn theme_css_fixes_comment_background_and_pdf_print_pagination_rules() {
         "print CSS must NOT apply break-inside: avoid to entire table/pre blocks: {print_section}"
     );
     assert!(
-        print_section.contains("tr, figure, blockquote, .vlt-callout, .vlt-math, .vlt-mermaid { break-inside: avoid; }"),
+        print_section.contains(
+            "tr, figure, blockquote, .vlt-callout, .vlt-math, .vlt-mermaid { break-inside: avoid; }"
+        ),
         "print CSS must keep break-inside: avoid on atomic elements: {print_section}"
     );
     assert!(
@@ -188,7 +194,8 @@ fn export_request_threads_locale_engine_and_pluggable_typst_backend() {
 
     let dir = TempDir::new("locale-pipeline");
     fs::write(dir.path().join("spec.pdf"), b"%PDF-1.4").expect("write pdf");
-    let md = "[Spec](./spec.pdf)\n\n[Missing](./missing.pdf)\n\n[Bad](vbscript:x \"gmark:resource\")\n";
+    let md =
+        "[Spec](./spec.pdf)\n\n[Missing](./missing.pdf)\n\n[Bad](vbscript:x \"gmark:resource\")\n";
     let theme = ExportTheme::default();
     let options = ExportOptions {
         media_display: ExportMediaDisplay {
@@ -216,13 +223,22 @@ fn export_request_threads_locale_engine_and_pluggable_typst_backend() {
     );
 
     for rendered in [&html, &pdf_html, &fragment, &clipboard.html] {
-        assert!(rendered.contains(">Ready<"), "missing English Ready: {rendered}");
-        assert!(rendered.contains(">Missing<"), "missing English Missing: {rendered}");
+        assert!(
+            rendered.contains(">Ready<"),
+            "missing English Ready: {rendered}"
+        );
+        assert!(
+            rendered.contains(">Missing<"),
+            "missing English Missing: {rendered}"
+        );
         assert!(
             rendered.contains(">Unsupported protocol<"),
             "missing English Unsupported protocol: {rendered}"
         );
-        assert!(!rendered.contains("就绪"), "leaked Chinese 就绪: {rendered}");
+        assert!(
+            !rendered.contains("就绪"),
+            "leaked Chinese 就绪: {rendered}"
+        );
         assert!(
             !rendered.contains("文件不存在"),
             "leaked Chinese 文件不存在: {rendered}"
@@ -519,7 +535,11 @@ fn render_latex_svg_hex_emits_hex_color_and_depth_metrics() {
 #[test]
 fn inline_math_total_height_accounts_for_padding_and_prevents_micro_scaling() {
     let color = ExportColor::opaque(0x1d, 0x1f, 0x23);
-    for expr in [r"E = mc^2", r"S = \pi r^2", r"y = \beta_0 + \beta_1 x + \varepsilon"] {
+    for expr in [
+        r"E = mc^2",
+        r"S = \pi r^2",
+        r"y = \beta_0 + \beta_1 x + \varepsilon",
+    ] {
         let rendered = render_latex_svg_hex(expr, color, 16.0).expect("render inline expr");
         let scaled_height = rendered.total_height_em * 1.12;
         assert!(
@@ -574,8 +594,7 @@ fn typst_default_backend_renders_markdown_with_math_mermaid_and_native_typst_doc
     assert!(doc_pdf.starts_with(b"%PDF-"));
     let doc_png = render_typst_doc_png(native_typ, None, None, &cancel).expect("native Typst PNG");
     assert!(doc_png.starts_with(b"\x89PNG\r\n\x1a\n"));
-    let doc_svgs =
-        render_typst_doc_svg(native_typ, None, None, &cancel).expect("native Typst SVG");
+    let doc_svgs = render_typst_doc_svg(native_typ, None, None, &cancel).expect("native Typst SVG");
     assert_eq!(doc_svgs.len(), 1);
     assert!(doc_svgs[0].contains("<svg"));
 }

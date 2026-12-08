@@ -223,7 +223,8 @@ fn cancellation_is_honored_across_exports() {
 
 #[test]
 fn incremental_session_and_diagnostics_report_line_and_column() {
-    let session = TypstCompilerSession::new("= Hello\n\nBody text.", TypstWorldMode::offline_empty());
+    let session =
+        TypstCompilerSession::new("= Hello\n\nBody text.", TypstWorldMode::offline_empty());
     let first = session.compile();
     assert!(first.document.is_some());
     let initial_hash = first.pages[0].content_hash;

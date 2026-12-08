@@ -134,33 +134,74 @@ Ref one#footnote[Shared footnote body.]<fn-a> and ref two#footnote(<fn-a>).
     assert!(md.contains("`inline_code`"), "missing inline code: {md}");
 
     // Nested lists
-    assert!(md.contains("- Bullet A\n  - Nested Bullet B\n- Bullet C"), "nested bullets wrong:\n{md}");
-    assert!(md.contains("1. Ordered 1\n  1. Sub Ordered 1\n1. Ordered 2"), "nested enum wrong:\n{md}");
+    assert!(
+        md.contains("- Bullet A\n  - Nested Bullet B\n- Bullet C"),
+        "nested bullets wrong:\n{md}"
+    );
+    assert!(
+        md.contains("1. Ordered 1\n  1. Sub Ordered 1\n1. Ordered 2"),
+        "nested enum wrong:\n{md}"
+    );
 
     // Code block
-    assert!(md.contains("```rust\nfn main() {\n    println!(\"hi\");\n}\n```"), "code block wrong:\n{md}");
+    assert!(
+        md.contains("```rust\nfn main() {\n    println!(\"hi\");\n}\n```"),
+        "code block wrong:\n{md}"
+    );
 
     // Math -> LaTeX
-    assert!(md.contains("$\\alpha + \\beta \\le \\pi$"), "inline math wrong:\n{md}");
+    assert!(
+        md.contains("$\\alpha + \\beta \\le \\pi$"),
+        "inline math wrong:\n{md}"
+    );
     assert!(md.contains("$\\frac{a}{b}$"), "fraction math wrong:\n{md}");
-    assert!(md.contains("$$\n") && md.contains("\\sum_{i=1}^{n}") && md.contains("\\rightarrow") && md.contains("\\sqrt{x}") && md.contains("\\ge") && md.contains("\\ne"), "display math wrong:\n{md}");
+    assert!(
+        md.contains("$$\n")
+            && md.contains("\\sum_{i=1}^{n}")
+            && md.contains("\\rightarrow")
+            && md.contains("\\sqrt{x}")
+            && md.contains("\\ge")
+            && md.contains("\\ne"),
+        "display math wrong:\n{md}"
+    );
 
     // Links, images, figures
-    assert!(md.contains("[Typst](https://typst.app)"), "link wrong:\n{md}");
+    assert!(
+        md.contains("[Typst](https://typst.app)"),
+        "link wrong:\n{md}"
+    );
     assert!(md.contains("![](diagram.png)"), "image wrong:\n{md}");
-    assert!(md.contains("![Quarterly Growth](chart.png)"), "figure wrong:\n{md}");
+    assert!(
+        md.contains("![Quarterly Growth](chart.png)"),
+        "figure wrong:\n{md}"
+    );
 
     // Table
-    assert!(md.contains("| **Name** | **Score** |"), "table header wrong:\n{md}");
-    assert!(md.contains("| :--- | ---: |"), "table alignment wrong:\n{md}");
+    assert!(
+        md.contains("| **Name** | **Score** |"),
+        "table header wrong:\n{md}"
+    );
+    assert!(
+        md.contains("| :--- | ---: |"),
+        "table alignment wrong:\n{md}"
+    );
     assert!(md.contains("| Alice | 98 |"), "table row wrong:\n{md}");
 
     // HR, Quote, Footnotes
     assert!(md.contains("\n---\n"), "missing hr:\n{md}");
-    assert!(md.contains("> Programs must be written for people to read."), "missing quote:\n{md}");
+    assert!(
+        md.contains("> Programs must be written for people to read."),
+        "missing quote:\n{md}"
+    );
     assert!(md.contains("> — Ada"), "missing attribution:\n{md}");
-    assert!(md.contains("Ref one[^1] and ref two[^1]."), "footnote refs wrong:\n{md}");
-    assert!(md.contains("[^1]: Shared footnote body."), "footnote def wrong:\n{md}");
+    assert!(
+        md.contains("Ref one[^1] and ref two[^1]."),
+        "footnote refs wrong:\n{md}"
+    );
+    assert!(
+        md.contains("[^1]: Shared footnote body."),
+        "footnote def wrong:\n{md}"
+    );
 }
 
 #[test]
@@ -183,14 +224,38 @@ fn markdown_to_typst_to_markdown_roundtrip_preserves_document_semantics() {
     .expect("markdown -> typst");
     let roundtripped = typst_to_markdown(&generated.typst_source);
 
-    assert!(roundtripped.contains("# Roundtrip Heading"), "roundtrip:\n{roundtripped}");
-    assert!(roundtripped.contains("**bold**"), "roundtrip:\n{roundtripped}");
-    assert!(roundtripped.contains("*italic*"), "roundtrip:\n{roundtripped}");
-    assert!(roundtripped.contains("~~strike~~"), "roundtrip:\n{roundtripped}");
-    assert!(roundtripped.contains("==focus=="), "roundtrip:\n{roundtripped}");
-    assert!(roundtripped.contains("> Quoted wisdom"), "roundtrip:\n{roundtripped}");
-    assert!(roundtripped.contains("| 1 | 2 |"), "roundtrip:\n{roundtripped}");
-    assert!(roundtripped.contains("```python\nprint(42)\n```"), "roundtrip:\n{roundtripped}");
+    assert!(
+        roundtripped.contains("# Roundtrip Heading"),
+        "roundtrip:\n{roundtripped}"
+    );
+    assert!(
+        roundtripped.contains("**bold**"),
+        "roundtrip:\n{roundtripped}"
+    );
+    assert!(
+        roundtripped.contains("*italic*"),
+        "roundtrip:\n{roundtripped}"
+    );
+    assert!(
+        roundtripped.contains("~~strike~~"),
+        "roundtrip:\n{roundtripped}"
+    );
+    assert!(
+        roundtripped.contains("==focus=="),
+        "roundtrip:\n{roundtripped}"
+    );
+    assert!(
+        roundtripped.contains("> Quoted wisdom"),
+        "roundtrip:\n{roundtripped}"
+    );
+    assert!(
+        roundtripped.contains("| 1 | 2 |"),
+        "roundtrip:\n{roundtripped}"
+    );
+    assert!(
+        roundtripped.contains("```python\nprint(42)\n```"),
+        "roundtrip:\n{roundtripped}"
+    );
 }
 
 #[test]
@@ -249,15 +314,25 @@ fn multi_file_include_reports_accurate_is_main_file_and_relative_paths() {
             main_path: Some(main_path.clone()),
         },
     );
-    assert!(compiled.diagnostics.is_empty(), "{:?}", compiled.diagnostics);
+    assert!(
+        compiled.diagnostics.is_empty(),
+        "{:?}",
+        compiled.diagnostics
+    );
     assert_eq!(compiled.outline.len(), 2);
     assert_eq!(compiled.outline[0].title, "Main Heading");
     assert!(compiled.outline[0].is_main_file);
-    assert_eq!(compiled.outline[0].path.as_deref(), Some("chapters/ch1.typ"));
+    assert_eq!(
+        compiled.outline[0].path.as_deref(),
+        Some("chapters/ch1.typ")
+    );
 
     assert_eq!(compiled.outline[1].title, "Sub Heading");
     assert!(!compiled.outline[1].is_main_file);
-    assert_eq!(compiled.outline[1].path.as_deref(), Some("sections/sub.typ"));
+    assert_eq!(
+        compiled.outline[1].path.as_deref(),
+        Some("sections/sub.typ")
+    );
 
     // Verify diagnostic in included sub-file carries `is_main_file: false` and relative path.
     fs::write(&sub_ok, "== Sub Heading\n\n#unknown_symbol_xyz\n").expect("write broken sub.typ");
@@ -274,7 +349,10 @@ fn multi_file_include_reports_accurate_is_main_file_and_relative_paths() {
         .iter()
         .find(|d| d.severity == TypstDiagnosticSeverity::Error)
         .expect("expected error from sub.typ");
-    assert!(!err.is_main_file, "sub-file error must have is_main_file == false: {err:?}");
+    assert!(
+        !err.is_main_file,
+        "sub-file error must have is_main_file == false: {err:?}"
+    );
     assert_eq!(err.path.as_deref(), Some("sections/sub.typ"));
     assert_eq!(err.line, Some(3));
 }
@@ -313,10 +391,19 @@ fn highlight_autolinks_details_images_scripts_footnotes_checkbox_dark_and_code_s
     let src = &output.typst_source;
 
     // 1. Highlight & themed <mark> (never neon #highlight[)
-    assert!(src.contains("#gmark-highlight[高亮标记]"), "missing ==highlight==:\n{src}");
-    assert!(src.contains("#gmark-highlight[重点标注]"), "missing <mark>:\n{src}");
+    assert!(
+        src.contains("#gmark-highlight[高亮标记]"),
+        "missing ==highlight==:\n{src}"
+    );
+    assert!(
+        src.contains("#gmark-highlight[重点标注]"),
+        "missing <mark>:\n{src}"
+    );
     assert!(!src.contains("==高亮标记=="), "literal == leaked:\n{src}");
-    assert!(!src.contains("#highlight["), "neon #highlight[ must not be used:\n{src}");
+    assert!(
+        !src.contains("#highlight["),
+        "neon #highlight[ must not be used:\n{src}"
+    );
 
     // 2. Bare URL autolinks with CJK & balanced paren boundaries
     assert!(
@@ -337,15 +424,42 @@ fn highlight_autolinks_details_images_scripts_footnotes_checkbox_dark_and_code_s
     );
 
     // 3. <details> / <summary> / <p> / <small>
-    assert!(src.contains("#gmark-details(summary: \"点击查看安全 HTML 示例\")["), "real summary missing:\n{src}");
-    assert!(!src.contains("#gmark-details(summary: \"Details\")"), "duplicate Details header leaked:\n{src}");
-    assert!(src.contains("第一段"), "first <p> inside <details> dropped:\n{src}");
-    assert!(src.contains("第二段内容"), "second <p> inside <details> dropped:\n{src}");
-    assert!(src.contains("#gmark-highlight[高亮]"), "<mark> inside <p> dropped:\n{src}");
-    assert!(src.contains("#gmark-kbd([Ctrl])"), "<kbd> inside <p> dropped:\n{src}");
-    assert!(src.contains("#underline[下划线]"), "<u> inside <p> dropped:\n{src}");
-    assert!(src.contains("#strike[删除线]"), "<del> inside <p> dropped:\n{src}");
-    assert!(src.contains("#text(size: 0.85em)[小号文字]"), "<small> inside <p> dropped:\n{src}");
+    assert!(
+        src.contains("#gmark-details(summary: \"点击查看安全 HTML 示例\")["),
+        "real summary missing:\n{src}"
+    );
+    assert!(
+        !src.contains("#gmark-details(summary: \"Details\")"),
+        "duplicate Details header leaked:\n{src}"
+    );
+    assert!(
+        src.contains("第一段"),
+        "first <p> inside <details> dropped:\n{src}"
+    );
+    assert!(
+        src.contains("第二段内容"),
+        "second <p> inside <details> dropped:\n{src}"
+    );
+    assert!(
+        src.contains("#gmark-highlight[高亮]"),
+        "<mark> inside <p> dropped:\n{src}"
+    );
+    assert!(
+        src.contains("#gmark-kbd([Ctrl])"),
+        "<kbd> inside <p> dropped:\n{src}"
+    );
+    assert!(
+        src.contains("#underline[下划线]"),
+        "<u> inside <p> dropped:\n{src}"
+    );
+    assert!(
+        src.contains("#strike[删除线]"),
+        "<del> inside <p> dropped:\n{src}"
+    );
+    assert!(
+        src.contains("#text(size: 0.85em)[小号文字]"),
+        "<small> inside <p> dropped:\n{src}"
+    );
 
     // 4. Standalone vs inline images
     assert!(
@@ -363,23 +477,51 @@ fn highlight_autolinks_details_images_scripts_footnotes_checkbox_dark_and_code_s
 
     // 5. Robust Unicode & symbol scripts
     assert!(src.contains("上标#super[2]"), "Unicode sup missing:\n{src}");
-    assert!(src.contains("(a\\+b)#super[2]"), "paren sup missing:\n{src}");
-    assert!(src.contains("10#super[\\-3]"), "negative sup missing:\n{src}");
-    assert!(src.contains("x#super[n\\+1]"), "expression sup missing:\n{src}");
+    assert!(
+        src.contains("(a\\+b)#super[2]"),
+        "paren sup missing:\n{src}"
+    );
+    assert!(
+        src.contains("10#super[\\-3]"),
+        "negative sup missing:\n{src}"
+    );
+    assert!(
+        src.contains("x#super[n\\+1]"),
+        "expression sup missing:\n{src}"
+    );
     assert!(src.contains("下标#sub[中]"), "Unicode sub missing:\n{src}");
     assert!(src.contains("H#sub[2]O"), "H2O sub missing:\n{src}");
 
     // 6. Repeated footnotes share label
-    assert!(src.contains("#footnote[共享脚注内容。]<gmark-fn-1>"), "first footnote label missing:\n{src}");
-    assert!(src.contains("#footnote(<gmark-fn-1>)"), "repeat footnote ref missing:\n{src}");
+    assert!(
+        src.contains("#footnote[共享脚注内容。]<gmark-fn-1>"),
+        "first footnote label missing:\n{src}"
+    );
+    assert!(
+        src.contains("#footnote(<gmark-fn-1>)"),
+        "repeat footnote ref missing:\n{src}"
+    );
 
     // 7. Vector checkbox & spacing
-    assert!(src.contains("curve("), "vector checkmark missing in preamble:\n{src}");
-    assert!(!src.contains("fill: white, \"v\""), "literal v checkbox still present:\n{src}");
-    assert!(src.contains("#gmark-checkbox(checked: true)#h(0.35em)"), "checkbox spacing missing:\n{src}");
+    assert!(
+        src.contains("curve("),
+        "vector checkmark missing in preamble:\n{src}"
+    );
+    assert!(
+        !src.contains("fill: white, \"v\""),
+        "literal v checkbox still present:\n{src}"
+    );
+    assert!(
+        src.contains("#gmark-checkbox(checked: true)#h(0.35em)"),
+        "checkbox spacing missing:\n{src}"
+    );
 
     // 8. Inline <code> safety + zero compile errors!
-    assert!(src.contains("#gmark-inline-code(\"bold line1\\nline2 \\\"quoted\\\"\")") || src.contains("#gmark-inline-code("), "inline code missing:\n{src}");
+    assert!(
+        src.contains("#gmark-inline-code(\"bold line1\\nline2 \\\"quoted\\\"\")")
+            || src.contains("#gmark-inline-code("),
+        "inline code missing:\n{src}"
+    );
 
     let compiled = compile_document(
         &output.typst_source,
@@ -392,7 +534,10 @@ fn highlight_autolinks_details_images_scripts_footnotes_checkbox_dark_and_code_s
         .iter()
         .filter(|d| d.severity == TypstDiagnosticSeverity::Error)
         .collect();
-    assert!(errors.is_empty(), "Typst compilation errors: {errors:?}\nSource:\n{src}");
+    assert!(
+        errors.is_empty(),
+        "Typst compilation errors: {errors:?}\nSource:\n{src}"
+    );
     assert!(compiled.document.is_some());
 
     // 9. Dark-mode code contrast & paper sizes
@@ -417,7 +562,10 @@ fn highlight_autolinks_details_images_scripts_footnotes_checkbox_dark_and_code_s
     let dark_compiled = compile_document(&dark_out.typst_source, TypstWorldMode::offline_empty());
     let dark_doc = dark_compiled.document.expect("dark Letter doc compiles");
     let (letter_w, letter_h) = dark_doc.page_size_pt(0).expect("page 0 size");
-    assert!((letter_w - 612.0).abs() < 2.0 && (letter_h - 792.0).abs() < 2.0, "expected US Letter 612x792pt, got {letter_w}x{letter_h}");
+    assert!(
+        (letter_w - 612.0).abs() < 2.0 && (letter_h - 792.0).abs() < 2.0,
+        "expected US Letter 612x792pt, got {letter_w}x{letter_h}"
+    );
 
     let mut a5_theme = TypstMarkdownTheme::paper_light();
     a5_theme.paper_size = TypstPaperSize::A5;
@@ -433,5 +581,8 @@ fn highlight_autolinks_details_images_scripts_footnotes_checkbox_dark_and_code_s
         .document
         .expect("a5 doc compiles");
     let (a5_w, _) = a5_doc.page_size_pt(0).expect("page 0 size");
-    assert!((a5_w - 419.5).abs() < 2.0, "expected A5 width ~419.5pt, got {a5_w}");
+    assert!(
+        (a5_w - 419.5).abs() < 2.0,
+        "expected A5 width ~419.5pt, got {a5_w}"
+    );
 }

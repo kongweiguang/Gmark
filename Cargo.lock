@@ -4849,6 +4849,7 @@ name = "gmark-typst"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gmark-markdown",
  "png 0.18.1",
  "pulldown-cmark",
  "ratex-layout",

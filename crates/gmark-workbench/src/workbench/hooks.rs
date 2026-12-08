@@ -98,6 +98,9 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) diagram_svg_path: Option<PathBuf>,
     pub(super) diagram_temp_file: Option<PathBuf>,
     pub(super) diagram_svg_source: Option<String>,
+    pub(super) diagram_intrinsic_size: Option<(f32, f32)>,
+    /// 最近一帧窗口逻辑尺寸，供 Mermaid 大图弹窗与 `Fit` 缩放实时适配紧凑/高分屏视口。
+    pub(super) last_window_viewport: Option<(f32, f32)>,
     pub(super) active_export_cancel: Option<Arc<AtomicBool>>,
     pub(super) status_picker_selected: Option<usize>,
     pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
@@ -114,6 +117,8 @@ impl Default for WorkbenchModalAuxState {
             diagram_svg_path: None,
             diagram_temp_file: None,
             diagram_svg_source: None,
+            diagram_intrinsic_size: None,
+            last_window_viewport: None,
             active_export_cancel: None,
             status_picker_selected: None,
             tab_scroll_handles: HashMap::new(),
@@ -128,9 +133,15 @@ impl WorkbenchModalAuxState {
     /// 关闭模态弹窗时清理临时 SVG 文件与临时输入实体。
     pub(super) fn clear(&mut self) {
         self.resource_title_input = None;
+        self.clear_diagram();
+    }
+
+    /// 清理大图预览相关的临时 SVG 文件与缩放状态，确保重复打开或空载荷不会泄漏旧临时文件。
+    pub(super) fn clear_diagram(&mut self) {
         self.diagram_zoom = 1.0;
         self.diagram_svg_path = None;
         self.diagram_svg_source = None;
+        self.diagram_intrinsic_size = None;
         if let Some(temp) = self.diagram_temp_file.take() {
             let _ = fs::remove_file(temp);
         }
@@ -146,6 +157,7 @@ impl WorkbenchModalAuxState {
 
 impl Drop for WorkbenchModalAuxState {
     fn drop(&mut self) {
+        self.cancel_export();
         if let Some(temp) = self.diagram_temp_file.take() {
             let _ = fs::remove_file(temp);
         }
@@ -162,6 +174,7 @@ pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str)
         Some("csv") => "csv",
         Some("tsv") => "tsv",
         Some("svg") => "svg",
+        Some("typst") => "typ",
         _ => "txt",
     };
     if trimmed.is_empty() {

@@ -173,10 +173,6 @@ fn literal_bracket_needs_escape(text: &str, index: usize) -> bool {
     if !rest.starts_with('[') {
         return false;
     }
-    // 若紧跟 `!` 之后，前面的 `!` 已由 `\![` 转义且 `locate_inline_link` 会跳过 `![`。
-    if index > 0 && text.as_bytes().get(index - 1) == Some(&b'!') {
-        return false;
-    }
     if rest.starts_with("[^") && rest[2..].contains(']') {
         return true;
     }

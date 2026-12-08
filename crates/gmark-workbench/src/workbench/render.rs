@@ -43,6 +43,8 @@ impl Render for Workbench {
         let wb = &theme.colors.workbench;
         let divider_color = wb.material(SurfaceKind::Solid, visual_prefs).border;
 
+        let vp = window.viewport_size();
+        self.modal_aux.last_window_viewport = Some((f32::from(vp.width), f32::from(vp.height)));
         let layout = self.sync_and_resolve_layout(window);
         let mut chrome_snapshot = self.chrome_snapshot(cx);
         chrome_snapshot.effective_workspace_sidebar_open =

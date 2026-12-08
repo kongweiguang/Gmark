@@ -9,9 +9,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
-    DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry,
-};
+use gmark_document_core::{DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry};
 use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemId};
 use gpui::{App, Window};

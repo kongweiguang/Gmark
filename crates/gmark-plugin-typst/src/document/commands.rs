@@ -75,7 +75,11 @@ impl TypstSnippetKind {
                 }
             }
             Self::Bold => {
-                let inner = if selected.is_empty() { "bold" } else { selected };
+                let inner = if selected.is_empty() {
+                    "bold"
+                } else {
+                    selected
+                };
                 let s = format!("*{inner}*");
                 (s, 1..(1 + inner.len()))
             }
@@ -112,8 +116,9 @@ impl TypstSnippetKind {
                 }
             }
             Self::Table => {
-                let s = "#table(\n  columns: 2,\n  [Header 1], [Header 2],\n  [Cell 1], [Cell 2],\n)\n"
-                    .to_owned();
+                let s =
+                    "#table(\n  columns: 2,\n  [Header 1], [Header 2],\n  [Cell 1], [Cell 2],\n)\n"
+                        .to_owned();
                 let start = s.find("Header 1").unwrap_or(s.len());
                 let end = start.saturating_add("Header 1".len()).min(s.len());
                 (s, start..end)
@@ -176,9 +181,9 @@ impl TypstDocumentView {
             (range, selected)
         };
         let (replacement, rel_sel) = snippet.expand(&selected);
-        let inserted = self
-            .source
-            .update(cx, |src, cx| src.replace_document_range(range.clone(), &replacement, cx));
+        let inserted = self.source.update(cx, |src, cx| {
+            src.replace_document_range(range.clone(), &replacement, cx)
+        });
         if !inserted {
             return false;
         }
@@ -280,9 +285,7 @@ impl TypstDocumentView {
             DocumentCommand::Custom(ref name) if self.dispatch_preview_custom(name, window, cx) => {
                 CommandDispatchResult::Handled
             }
-            DocumentCommand::Custom(ref name)
-                if name.starts_with(SAVE_AS_PATH_COMMAND_PREFIX) =>
-            {
+            DocumentCommand::Custom(ref name) if name.starts_with(SAVE_AS_PATH_COMMAND_PREFIX) => {
                 if let Some(target_path) = parse_save_as_path_command(name) {
                     let result = self.execute_save(&target_path, false, window, cx);
                     let strings = TypstStrings::for_app(cx);
@@ -308,7 +311,7 @@ impl TypstDocumentView {
                     .source
                     .update(cx, |src, cx| src.dispatch_document_command(cmd, window, cx));
                 if self.can_preview(cx) {
-                    self.submit_source_to_preview(true, cx);
+                    self.submit_source_to_preview_with_options(true, true, cx);
                 }
                 res
             }
@@ -325,7 +328,7 @@ impl TypstDocumentView {
                     .source
                     .update(cx, |src, cx| src.dispatch_document_command(cmd, window, cx));
                 if self.can_preview(cx) {
-                    self.submit_source_to_preview(true, cx);
+                    self.submit_source_to_preview_with_options(true, true, cx);
                 }
                 cx.notify();
                 res

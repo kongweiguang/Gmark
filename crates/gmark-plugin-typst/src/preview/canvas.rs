@@ -138,17 +138,16 @@ fn paint_pages(
     };
     let tone = view.preview_tone();
     let paper_bg: Hsla = match tone {
-        TypstPreviewTone::Paper => wb.elevated_surface,
+        TypstPreviewTone::Paper => rgb(0xffffff).into(),
         TypstPreviewTone::SoftPaper => rgb(0xf3efe6).into(),
         TypstPreviewTone::DarkInvert => rgb(0x1e2025).into(),
     };
     let jump_highlight = view.jump_highlight();
 
     for page_index in visible {
-        let (Some(meta), Some(page_rect)) = (
-            layout.pages().get(page_index),
-            layout.page_rect(page_index),
-        ) else {
+        let (Some(meta), Some(page_rect)) =
+            (layout.pages().get(page_index), layout.page_rect(page_index))
+        else {
             continue;
         };
 

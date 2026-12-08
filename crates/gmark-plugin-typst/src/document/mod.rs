@@ -94,8 +94,13 @@ impl TypstDocumentView {
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         let config = Self::source_config(item_id, &hooks);
-        let source =
-            SourceSurfaceView::create_from_existing_lease(lease, FormatId::TYPST, path, config, cx)?;
+        let source = SourceSurfaceView::create_from_existing_lease(
+            lease,
+            FormatId::TYPST,
+            path,
+            config,
+            cx,
+        )?;
         let state = initial_state.cloned();
         if let Some(st) = state.as_ref() {
             source.update(cx, |src, cx| src.restore_view_state(st, cx));
@@ -153,14 +158,8 @@ impl TypstDocumentView {
         let (doc, probe) = SharedSourceDocument::new_untitled(FormatId::TYPST, initial_text)?;
         let state = initial_state.cloned();
         let source = cx.new(|cx| {
-            let mut view = SourceSurfaceView::new_from_shared(
-                doc,
-                probe,
-                FormatId::TYPST,
-                None,
-                config,
-                cx,
-            );
+            let mut view =
+                SourceSurfaceView::new_from_shared(doc, probe, FormatId::TYPST, None, config, cx);
             if let Some(st) = state.as_ref() {
                 view.restore_view_state(st, cx);
             }
@@ -250,9 +249,10 @@ impl TypstDocumentView {
         } else {
             requested_mode
         };
-        if mode == TypstViewMode::Split {
-            preview.update(cx, |prev, cx| prev.set_embedded_in_split(true, cx));
-        }
+        preview.update(cx, |prev, cx| {
+            prev.set_embedded_in_split(mode == TypstViewMode::Split, cx);
+            prev.set_preview_visible(mode != TypstViewMode::Source, cx);
+        });
 
         let source_observer = cx.observe(&source, |this, source, cx| {
             let current_rev = source.read(cx).document().revision();
@@ -372,8 +372,9 @@ impl TypstDocumentView {
         }
 
         if prefs.preview_appearance != prev.preview_appearance {
-            self.preview
-                .update(cx, |p, cx| p.set_preview_appearance(prefs.preview_appearance, cx));
+            self.preview.update(cx, |p, cx| {
+                p.set_preview_appearance(prefs.preview_appearance, cx)
+            });
         }
 
         if self.can_preview(cx) {
@@ -440,8 +441,11 @@ impl TypstDocumentView {
         let changed = self.mode != effective;
         self.mode = effective;
         let in_split = effective == TypstViewMode::Split;
-        self.preview
-            .update(cx, |prev, cx| prev.set_embedded_in_split(in_split, cx));
+        let preview_visible = effective != TypstViewMode::Source;
+        self.preview.update(cx, |prev, cx| {
+            prev.set_embedded_in_split(in_split, cx);
+            prev.set_preview_visible(preview_visible, cx);
+        });
 
         if effective != TypstViewMode::Source && self.can_preview(cx) {
             let current_rev = self.source.read(cx).document().revision();
@@ -496,13 +500,7 @@ impl TypstDocumentView {
         if self.mode == TypstViewMode::Source {
             self.set_mode(TypstViewMode::Split, Some(window), cx);
         }
-        let byte_offset = self
-            .source
-            .read(cx)
-            .document()
-            .selection()
-            .range()
-            .start as usize;
+        let byte_offset = self.source.read(cx).document().selection().range().start as usize;
         let jumped = self
             .preview
             .update(cx, |prev, cx| prev.jump_to_source_offset(byte_offset, cx));
@@ -567,7 +565,9 @@ impl TypstDocumentView {
                     cx,
                 );
             } else {
-                prev.schedule_compile_with_shadows(revision, text, root_dir, main_path, shadows, cx);
+                prev.schedule_compile_with_shadows(
+                    revision, text, root_dir, main_path, shadows, cx,
+                );
             }
         });
     }
@@ -576,8 +576,10 @@ impl TypstDocumentView {
     #[must_use]
     pub fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
         let strings = TypstStrings::for_app(cx);
-        let source_opt =
-            DocumentModeOption::new(DocumentMode::Source, strings.mode_source_label().to_string());
+        let source_opt = DocumentModeOption::new(
+            DocumentMode::Source,
+            strings.mode_source_label().to_string(),
+        );
         if !self.can_preview(cx) {
             return vec![source_opt];
         }

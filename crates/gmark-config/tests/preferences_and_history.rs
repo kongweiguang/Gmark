@@ -14,10 +14,10 @@ use gmark_config::{
     StartupOpenPreference, StatusBarButton, StatusBarPreferences, SystemVisualPreferences,
     ThemeAppearance, ThemePalette, ThemePreferences, TypstCompileMode, TypstPaperSize,
     TypstPreferences, TypstPreviewAppearance, TypstPreviewFitPreference, TypstSandboxMode,
-    VisualAccessibilityPreferences,
-    load_or_create_app_preferences_with_dirs, load_or_create_installation_id_with_dirs,
-    read_app_preferences_with_dirs, read_recent_files_with_dirs, record_recent_file_with_dirs,
-    remove_recent_file_with_dirs, save_app_preferences_with_dirs,
+    VisualAccessibilityPreferences, load_or_create_app_preferences_with_dirs,
+    load_or_create_installation_id_with_dirs, read_app_preferences_with_dirs,
+    read_recent_files_with_dirs, record_recent_file_with_dirs, remove_recent_file_with_dirs,
+    save_app_preferences_with_dirs,
 };
 use tempfile::TempDir;
 

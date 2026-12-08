@@ -11,9 +11,7 @@ use gmark_document_core::{FormatId, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
 };
-use gmark_plugin_typst::{
-    TypstDocumentView, TypstPluginFactory, TypstViewMode, TypstWorkerEvent,
-};
+use gmark_plugin_typst::{TypstDocumentView, TypstPluginFactory, TypstViewMode, TypstWorkerEvent};
 use gmark_typst::{TypstPreviewTone, TypstWorldMode, compile_document};
 use gmark_ui::{
     i18n::I18nManager, theme::ThemeManager, visual_preferences::VisualPreferencesManager,

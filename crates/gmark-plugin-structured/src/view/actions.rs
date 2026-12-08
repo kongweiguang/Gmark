@@ -299,11 +299,7 @@ impl StructuredSurfaceView {
     ///
     /// Windows 精确触摸板在 GPUI DirectManipulation 接管后会直接发送 `PinchEvent`
     /// 而非退化为 `Ctrl+WM_MOUSEWHEEL`，必须在画布上单独消费该事件才能支持触摸板缩放。
-    pub fn json_graph_handle_pinch(
-        &mut self,
-        event: &PinchEvent,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn json_graph_handle_pinch(&mut self, event: &PinchEvent, cx: &mut Context<Self>) -> bool {
         let StructuredDomain::JsonGraph(graph) = &mut self.domain else {
             return false;
         };

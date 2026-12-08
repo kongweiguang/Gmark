@@ -329,9 +329,15 @@ impl TypstPreviewLayout {
         let vh = f64::from(self.viewport_h);
         let (ahead, behind) = (vh, vh * 0.5);
         let (top, bottom) = if scroll_dir_down {
-            ((self.scroll_y - behind).max(0.0), self.scroll_y + vh + ahead)
+            (
+                (self.scroll_y - behind).max(0.0),
+                self.scroll_y + vh + ahead,
+            )
         } else {
-            ((self.scroll_y - ahead).max(0.0), self.scroll_y + vh + behind)
+            (
+                (self.scroll_y - ahead).max(0.0),
+                self.scroll_y + vh + behind,
+            )
         };
         self.visible_pages(top, (bottom - top).max(1.0) as f32)
     }
@@ -374,7 +380,11 @@ impl TypstPreviewLayout {
 
     /// Maps a point in viewport logical coordinates to `(page_index, x_pt, y_pt)` in Typst points.
     #[must_use]
-    pub fn hit_test_page(&self, x_in_viewport: f32, y_in_viewport: f32) -> Option<(usize, f32, f32)> {
+    pub fn hit_test_page(
+        &self,
+        x_in_viewport: f32,
+        y_in_viewport: f32,
+    ) -> Option<(usize, f32, f32)> {
         let doc_x = self.scroll_x + x_in_viewport;
         let doc_y = self.scroll_y + f64::from(y_in_viewport);
         let page = self.page_at_doc_y(doc_y)?;

@@ -57,10 +57,13 @@ fn export_options_paper_size_propagates_to_typst_source_and_pdf() {
         (TypstPaperSize::Letter, "paper: \"us-letter\""),
         (TypstPaperSize::A5, "paper: \"a5\""),
     ] {
-        let request = ExportRequest::new("# Paper Test\n\nBody.", &theme, "Paper")
-            .with_paper_size(paper);
+        let request =
+            ExportRequest::new("# Paper Test\n\nBody.", &theme, "Paper").with_paper_size(paper);
         let typ_src = render_typst_source(&request, &cancel).expect("typst source");
-        assert!(typ_src.contains(expected), "missing {expected} in:\n{typ_src}");
+        assert!(
+            typ_src.contains(expected),
+            "missing {expected} in:\n{typ_src}"
+        );
         let pdf = render_pdf_request(&request, &cancel).expect("pdf bytes");
         assert!(pdf.starts_with(b"%PDF-"));
     }
@@ -200,4 +203,114 @@ fn remove_dir_link(link: &Path) -> std::io::Result<()> {
 #[cfg(windows)]
 fn remove_dir_link(link: &Path) -> std::io::Result<()> {
     fs::remove_dir(link)
+}
+
+#[test]
+fn external_markdown_outside_workspace_resolves_sibling_image_but_rejects_parent_escape() {
+    let workspace = TempDir::new("workspace");
+    let external = TempDir::new("external");
+    let outer_parent = external.path().parent().expect("parent");
+    let sibling_img = external.path().join("diagram.svg");
+    fs::write(
+        &sibling_img,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>"#,
+    )
+    .expect("write sibling svg");
+    let _ = outer_parent;
+
+    // Even if `allowed_root` points to a different open workspace, an external file's own
+    // same-directory image must still resolve via strict `base_dir` fallback.
+    let resolved = gmark_export::resolve_local_image_path_with_root(
+        "./diagram.svg",
+        Some(external.path()),
+        Some(workspace.path()),
+    );
+    assert!(
+        resolved.is_some(),
+        "external file sibling image must resolve when allowed_root belongs to another workspace"
+    );
+
+    // Parent traversal (`..`) must remain strictly forbidden outside `allowed_root`.
+    let escaped = gmark_export::resolve_local_image_path_with_root(
+        "../outside.svg",
+        Some(external.path()),
+        Some(workspace.path()),
+    );
+    assert!(escaped.is_none());
+}
+
+#[test]
+fn native_typst_shadow_export_applies_unsaved_sibling_only_when_workspace_root_is_open() {
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicBool;
+
+    let ws = TempDir::new("typst-shadow");
+    let main_typ = ws.path().join("main.typ");
+    let chapter_typ = ws.path().join("chapter.typ");
+    fs::write(&main_typ, "#include \"chapter.typ\"\n").expect("write main");
+    fs::write(&chapter_typ, "= Disk Heading\n").expect("write disk chapter");
+
+    let mut shadows = HashMap::new();
+    shadows.insert(chapter_typ.clone(), "= Shadow Live Edit\n".to_owned());
+    let cancel = AtomicBool::new(false);
+
+    // With workspace root enabled, export uses the unsaved sibling shadow buffer.
+    let svg_pages = gmark_export::render_typst_doc_svg_with_shadows(
+        "#include \"chapter.typ\"\n",
+        Some(ws.path()),
+        Some(&main_typ),
+        &shadows,
+        &cancel,
+    )
+    .expect("workspace shadow export should succeed");
+    assert_eq!(svg_pages.len(), 1);
+
+    // With `root_dir: None` (CurrentFileOnly / untitled sandbox), shadow files MUST NOT bypass sandbox.
+    let sandbox_err = gmark_export::render_typst_doc_svg_with_shadows(
+        "#include \"chapter.typ\"\n",
+        None,
+        Some(&main_typ),
+        &shadows,
+        &cancel,
+    );
+    assert!(
+        sandbox_err.is_err(),
+        "CurrentFileOnly/untitled sandbox must reject #include even when shadow map is populated"
+    );
+}
+
+#[test]
+fn html_and_typst_export_handle_raw_code_urls_and_unclosed_inline_html_safely() {
+    use std::sync::atomic::AtomicBool;
+
+    let theme = ExportTheme::default();
+    let cancel = AtomicBool::new(false);
+
+    // Raw HTML `<code>https://example.com</code>` must NOT be turned into an `<a>` link in HTML export.
+    let html = gmark_export::render_html(
+        "Literal <code>https://example.com/raw</code> and live https://example.com/live",
+        &theme,
+        "Raw Code URL Test",
+    );
+    assert!(
+        !html.contains("<code><a "),
+        "raw inline <code> URL must not become a link: {html}"
+    );
+    assert!(
+        html.contains("href=\"https://example.com/live\""),
+        "normal bare URL must still autolink: {html}"
+    );
+
+    // Unclosed or crossed inline HTML inside Markdown inline spans must still compile to valid Typst PDF.
+    let malformed = concat!(
+        "**bold <code>unclosed**\n\n",
+        "**<kbd>Ctrl**\n\n",
+        "[link <code>foo](https://example.com)\n\n",
+        "<code>**crossed</code>**\n",
+    );
+    let request = ExportRequest::new(malformed, &theme, "Malformed Inline HTML");
+    let backend = gmark_export::TypstExportBackend;
+    let pdf = gmark_export::ExportBackend::render_pdf(&backend, &request, &cancel)
+        .expect("unclosed/crossed inline HTML must never break Typst PDF compilation");
+    assert!(pdf.starts_with(b"%PDF-"));
 }

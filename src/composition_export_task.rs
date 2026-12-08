@@ -5,12 +5,17 @@
 //! 本模块保持纯同步/无 UI 依赖，使导出路由、工作区根沙箱、`.txt` 选区纯文本、
 //! 覆盖检测与多页 SVG 取消清理均可在单元测试中确定性验证。
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gmark_config::{ExportEnginePreference, TypstPaperSize as ConfigTypstPaperSize, TypstSandboxMode};
-use gmark_export::{ExportEngine, ExportLocale, ExportRequest, TypstPaperSize as ExportTypstPaperSize};
+use gmark_config::{
+    ExportEnginePreference, TypstPaperSize as ConfigTypstPaperSize, TypstSandboxMode,
+};
+use gmark_export::{
+    ExportEngine, ExportLocale, ExportRequest, TypstPaperSize as ExportTypstPaperSize,
+};
 use gmark_workbench::DocumentCommand;
 use tempfile::NamedTempFile;
 
@@ -257,6 +262,22 @@ pub(super) fn typst_paper_size_from_config(size: ConfigTypstPaperSize) -> Export
     }
 }
 
+/// 仅当 Markdown 源文件确实位于当前打开的工作区根目录内时返回该工作区根作为 `allowed_root`；
+/// 外部独立文档返回 `None`，以免侧栏工作区根误杀外部文档自身的同目录本地图片与资源卡片。
+pub(super) fn resolve_markdown_export_allowed_root(
+    source_path: Option<&Path>,
+    workspace_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let base_dir = source_path?.parent()?;
+    let ws = workspace_root?;
+    if base_dir.starts_with(ws) {
+        return Some(ws.to_path_buf());
+    }
+    let canon_ws = std::fs::canonicalize(ws).ok()?;
+    let canon_base = std::fs::canonicalize(base_dir).ok()?;
+    canon_base.starts_with(&canon_ws).then(|| ws.to_path_buf())
+}
+
 /// 按沙箱模式解析原生 Typst 导出的允许根目录。
 ///
 /// 安全约束：
@@ -287,7 +308,7 @@ pub(super) fn resolve_typst_export_root(
     }
 }
 
-/// 传给后台导出线程的借用内容载荷：区分 Markdown、原生 Typst 与原样落盘的 UTF-8 纯文本。
+/// 传给后台导出线程的借用内容载荷：区分 Markdown、原生 Typst（含同工作区未保存影子源码）与原样落盘的 UTF-8 纯文本。
 #[derive(Clone, Copy)]
 pub(super) enum ExportContent<'a> {
     Markdown(&'a str),
@@ -296,6 +317,7 @@ pub(super) enum ExportContent<'a> {
         source: &'a str,
         main_path: Option<&'a Path>,
         root_dir: Option<&'a Path>,
+        shadows: Option<&'a HashMap<PathBuf, String>>,
     },
 }
 
@@ -385,12 +407,15 @@ pub(super) fn execute_export_task_with_theme(
     let payload = match content {
         ExportContent::PlainText(text) => {
             write_file_atomic(target_path, text.as_bytes())?;
-            return Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]));
+            return Ok(ExportTaskOutcome::Completed(vec![
+                target_path.to_path_buf(),
+            ]));
         }
         ExportContent::Typst {
             source,
             main_path,
             root_dir,
+            shadows,
         } => {
             // 未命名 Typst 文档（main_path 为 None）或 CurrentFileOnly 沙箱（root_dir 为 None）
             // 必须严格保持 effective_root 为 None，绝不静默回退到 main_path.parent() 放宽文件访问。
@@ -398,10 +423,18 @@ pub(super) fn execute_export_task_with_theme(
                 Some(_) => root_dir,
                 None => None,
             };
+            let empty_shadows = HashMap::new();
+            let effective_shadows = if effective_root.is_some() {
+                shadows.unwrap_or(&empty_shadows)
+            } else {
+                &empty_shadows
+            };
             return match kind {
                 ExportKind::Typst | ExportKind::Selection => {
                     write_file_atomic(target_path, source.as_bytes())?;
-                    Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+                    Ok(ExportTaskOutcome::Completed(vec![
+                        target_path.to_path_buf(),
+                    ]))
                 }
                 ExportKind::Markdown => {
                     let markdown = gmark_infrastructure::export::render_typst_doc_markdown(source);
@@ -409,39 +442,50 @@ pub(super) fn execute_export_task_with_theme(
                         anyhow::bail!("export cancelled");
                     }
                     write_file_atomic(target_path, markdown.as_bytes())?;
-                    Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+                    Ok(ExportTaskOutcome::Completed(vec![
+                        target_path.to_path_buf(),
+                    ]))
                 }
                 ExportKind::Pdf => {
-                    let pdf_bytes = gmark_infrastructure::export::render_typst_doc_pdf(
-                        source,
-                        effective_root,
-                        main_path,
-                        cancelled,
-                    )?;
+                    let pdf_bytes =
+                        gmark_infrastructure::export::render_typst_doc_pdf_with_shadows(
+                            source,
+                            effective_root,
+                            main_path,
+                            effective_shadows,
+                            cancelled,
+                        )?;
                     if cancelled.load(Ordering::Acquire) {
                         anyhow::bail!("export cancelled");
                     }
                     write_file_atomic(target_path, &pdf_bytes)?;
-                    Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+                    Ok(ExportTaskOutcome::Completed(vec![
+                        target_path.to_path_buf(),
+                    ]))
                 }
                 ExportKind::Image => {
-                    let png_bytes = gmark_infrastructure::export::render_typst_doc_png(
-                        source,
-                        effective_root,
-                        main_path,
-                        cancelled,
-                    )?;
+                    let png_bytes =
+                        gmark_infrastructure::export::render_typst_doc_png_with_shadows(
+                            source,
+                            effective_root,
+                            main_path,
+                            effective_shadows,
+                            cancelled,
+                        )?;
                     if cancelled.load(Ordering::Acquire) {
                         anyhow::bail!("export cancelled");
                     }
                     write_file_atomic(target_path, &png_bytes)?;
-                    Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+                    Ok(ExportTaskOutcome::Completed(vec![
+                        target_path.to_path_buf(),
+                    ]))
                 }
                 ExportKind::Svg => {
-                    let pages = gmark_infrastructure::export::render_typst_doc_svg(
+                    let pages = gmark_infrastructure::export::render_typst_doc_svg_with_shadows(
                         source,
                         effective_root,
                         main_path,
+                        effective_shadows,
                         cancelled,
                     )?;
                     if cancelled.load(Ordering::Acquire) {
@@ -460,7 +504,8 @@ pub(super) fn execute_export_task_with_theme(
                             });
                         }
                     }
-                    let written = write_typst_svg_pages_cancellable(target_path, &pages, cancelled)?;
+                    let written =
+                        write_typst_svg_pages_cancellable(target_path, &pages, cancelled)?;
                     Ok(ExportTaskOutcome::Completed(written))
                 }
                 ExportKind::Html => anyhow::bail!("Typst documents do not support HTML export"),
@@ -512,7 +557,9 @@ pub(super) fn execute_export_task_with_theme(
                     return Err(error);
                 }
             }
-            Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+            Ok(ExportTaskOutcome::Completed(vec![
+                target_path.to_path_buf(),
+            ]))
         }
         ExportKind::Pdf => {
             let request = ExportRequest::new(payload, rendered_theme, title)
@@ -524,7 +571,9 @@ pub(super) fn execute_export_task_with_theme(
                 anyhow::bail!("export cancelled");
             }
             write_file_atomic(target_path, &pdf_bytes)?;
-            Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+            Ok(ExportTaskOutcome::Completed(vec![
+                target_path.to_path_buf(),
+            ]))
         }
         ExportKind::Image => {
             let request = ExportRequest::new(payload, rendered_theme, title)
@@ -536,7 +585,9 @@ pub(super) fn execute_export_task_with_theme(
                 anyhow::bail!("export cancelled");
             }
             write_file_atomic(target_path, &png_bytes)?;
-            Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+            Ok(ExportTaskOutcome::Completed(vec![
+                target_path.to_path_buf(),
+            ]))
         }
         ExportKind::Typst => {
             let request = ExportRequest::new(payload, rendered_theme, title)
@@ -549,7 +600,9 @@ pub(super) fn execute_export_task_with_theme(
                 anyhow::bail!("export cancelled");
             }
             write_file_atomic(target_path, typst_source.as_bytes())?;
-            Ok(ExportTaskOutcome::Completed(vec![target_path.to_path_buf()]))
+            Ok(ExportTaskOutcome::Completed(vec![
+                target_path.to_path_buf(),
+            ]))
         }
         ExportKind::Markdown => anyhow::bail!("Markdown documents do not support Markdown export"),
         ExportKind::Svg => anyhow::bail!("Markdown documents do not support SVG export"),

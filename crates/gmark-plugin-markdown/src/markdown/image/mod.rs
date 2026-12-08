@@ -201,5 +201,5 @@ pub fn rewrite_standalone_image_width(markdown: &str, width_percent: u8) -> Opti
 
 mod references;
 use references::is_escaped;
-pub(crate) use references::{parse_image_target, unescape_ascii_punctuation};
 pub use references::{normalize_reference_label, parse_image_reference_definitions};
+pub(crate) use references::{parse_image_target, unescape_ascii_punctuation};

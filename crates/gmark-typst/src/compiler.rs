@@ -49,7 +49,10 @@ impl std::fmt::Debug for CompiledTypstDoc {
         formatter
             .debug_struct("CompiledTypstDoc")
             .field("page_count", &self.document.pages().len())
-            .field("main_vpath", &self.snapshot.main_vpath().get_without_slash())
+            .field(
+                "main_vpath",
+                &self.snapshot.main_vpath().get_without_slash(),
+            )
             .finish()
     }
 }
@@ -332,7 +335,10 @@ pub fn render_page_straight_bgra_with_tone(
 /// For all other AST nodes, queries `typst_ide::jump_from_cursor` against the document's immutable
 /// main-source snapshot.
 #[must_use]
-pub fn jump_from_cursor(doc: &CompiledTypstDoc, byte_offset: usize) -> Option<TypstPreviewLocation> {
+pub fn jump_from_cursor(
+    doc: &CompiledTypstDoc,
+    byte_offset: usize,
+) -> Option<TypstPreviewLocation> {
     let source = doc.snapshot().main_source();
     let text = source.text();
     let mut clamped = byte_offset.min(text.len());
@@ -425,6 +431,23 @@ pub fn jump_from_click(
         }
     }
     None
+}
+
+/// 计算不突破预览光栅化单边（[`MAX_PREVIEW_RENDER_EDGE`]）与总像素（[`MAX_PREVIEW_RENDER_PIXELS`]）
+/// 上限的最大安全渲染比例，避免 `height: auto` 长页或高倍缩放下静默丢弃页面呈现空白。
+#[must_use]
+pub fn clamp_preview_render_scale(width_pt: f32, height_pt: f32, requested_scale: f32) -> f32 {
+    if !requested_scale.is_finite() || requested_scale <= 0.0 {
+        return 1.0;
+    }
+    let w = width_pt.max(1.0) as f64;
+    let h = height_pt.max(1.0) as f64;
+    // 留出 0.5px 舍入余量，确保 `(scale * dim).round()` 严格 <= MAX_PREVIEW_RENDER_EDGE。
+    let max_edge = f64::from(MAX_PREVIEW_RENDER_EDGE) - 0.5;
+    let edge_cap = (max_edge / w).min(max_edge / h);
+    let pixel_cap = ((MAX_PREVIEW_RENDER_PIXELS as f64 * 0.99) / (w * h)).sqrt();
+    let bounded = f64::from(requested_scale).min(edge_cap).min(pixel_cap);
+    (bounded as f32).max(0.05)
 }
 
 fn with_rendered_page_pixmap<T>(

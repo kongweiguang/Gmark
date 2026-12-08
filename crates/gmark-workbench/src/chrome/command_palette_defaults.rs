@@ -251,7 +251,10 @@ pub fn default_command_palette_catalog_with_shortcuts(
         export_cmd(
             "doc.export_pdf",
             export_as_label(zh, &strings.menu_export, &strings.menu_export_pdf),
-            pick("将当前焦点文档导出为 PDF 文件", "Export focused document to PDF"),
+            pick(
+                "将当前焦点文档导出为 PDF 文件",
+                "Export focused document to PDF",
+            ),
             "export pdf print 导出 打印",
             CommandCapabilityRequirement::ExportPdf,
             DocumentCommand::ExportPdf,

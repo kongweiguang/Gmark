@@ -176,8 +176,7 @@ pub fn export_long_png(
         .sum::<f32>()
         + gap_pt * pages.len().saturating_sub(1) as f32;
 
-    let (scale, _, _) =
-        select_safe_scale(max_width_pt, total_height_pt, requested_scale, options)?;
+    let (scale, _, _) = select_safe_scale(max_width_pt, total_height_pt, requested_scale, options)?;
 
     let render_opts = RenderOptions {
         pixel_per_pt: Scalar::new(f64::from(scale)),
@@ -298,7 +297,9 @@ fn select_safe_scale(
     candidates.push(requested_scale);
     for &step in SCALE_FALLBACK_STEPS {
         if step < requested_scale - 0.001
-            && !candidates.iter().any(|existing| (*existing - step).abs() < 0.001)
+            && !candidates
+                .iter()
+                .any(|existing| (*existing - step).abs() < 0.001)
         {
             candidates.push(step);
         }

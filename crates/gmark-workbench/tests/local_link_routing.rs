@@ -14,9 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gmark_document_core::{DocumentCapabilities, FormatId};
-use gmark_workbench::{
-    PaneId, PaneItemEvent, PaneItemHandle as _, PaneSplitDirection, Workbench,
-};
+use gmark_workbench::{PaneId, PaneItemEvent, PaneItemHandle as _, PaneSplitDirection, Workbench};
 use gpui::TestAppContext;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
@@ -95,7 +93,10 @@ fn request_open_local_link_routes_to_originating_pane_even_when_other_pane_focus
     visual_cx.run_until_parked();
 
     let events = recorded.lock().expect("lock recorded events");
-    assert_eq!(events.as_slice(), &[(pane_left, target_path, target_anchor)]);
+    assert_eq!(
+        events.as_slice(),
+        &[(pane_left, target_path, target_anchor)]
+    );
 
     let cmd = Workbench::build_jump_heading_anchor_command("行内代码");
     assert_eq!(

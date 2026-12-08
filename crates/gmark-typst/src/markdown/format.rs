@@ -92,11 +92,7 @@ pub(crate) fn render_list_markup(list: &ListState) -> String {
 }
 
 pub(crate) fn render_table_markup(table: &TableState) -> String {
-    let col_count = table
-        .alignments
-        .len()
-        .max(table.header_cells.len())
-        .max(1);
+    let col_count = table.alignments.len().max(table.header_cells.len()).max(1);
     let cols_spec = std::iter::repeat_n("auto", col_count)
         .collect::<Vec<_>>()
         .join(", ");
@@ -167,9 +163,7 @@ pub(crate) fn is_safe_link_url(url: &str) -> bool {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("mailto:")
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
 }
 
 /// Escapes plain text so no Typst markup/code metacharacter can trigger unintended syntax.
@@ -178,7 +172,23 @@ pub(crate) fn escape_typst_content(text: &str) -> String {
     for ch in text.chars() {
         if matches!(
             ch,
-            '\\' | '#' | '*' | '_' | '`' | '$' | '<' | '>' | '@' | '[' | ']' | '~' | '=' | '-' | '+' | '/' | '"' | '\''
+            '\\' | '#'
+                | '*'
+                | '_'
+                | '`'
+                | '$'
+                | '<'
+                | '>'
+                | '@'
+                | '['
+                | ']'
+                | '~'
+                | '='
+                | '-'
+                | '+'
+                | '/'
+                | '"'
+                | '\''
         ) {
             out.push('\\');
         }

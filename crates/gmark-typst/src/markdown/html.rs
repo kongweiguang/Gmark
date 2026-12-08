@@ -196,7 +196,11 @@ fn classify_single_tag(tag_slice: &str) -> Option<HtmlAction> {
             let src = extract_attr(trimmed, "src")?;
             let alt = extract_attr(trimmed, "alt").unwrap_or_default();
             let width_percent = extract_attr(trimmed, "width")
-                .and_then(|v| v.trim().strip_suffix('%').and_then(|n| n.parse::<u8>().ok()))
+                .and_then(|v| {
+                    v.trim()
+                        .strip_suffix('%')
+                        .and_then(|n| n.parse::<u8>().ok())
+                })
                 .filter(|w| (10..=100).contains(w));
             Some(HtmlAction::Image {
                 src,

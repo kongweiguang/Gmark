@@ -91,9 +91,13 @@ fn layout_fit_modes_cursor_zoom_and_hit_test() {
 
     // Cursor-anchored zoom keeps document point stable under the cursor.
     let anchor = (rect0.x + 120.0, (rect0.y as f32) + 150.0);
-    let before = layout.hit_test_page(anchor.0, anchor.1).expect("before zoom");
+    let before = layout
+        .hit_test_page(anchor.0, anchor.1)
+        .expect("before zoom");
     layout.zoom_at(2.0, anchor);
-    let after = layout.hit_test_page(anchor.0, anchor.1).expect("after zoom");
+    let after = layout
+        .hit_test_page(anchor.0, anchor.1)
+        .expect("after zoom");
     assert_eq!(before.0, after.0);
     assert!((before.1 - after.1).abs() < 1.5);
     assert!((before.2 - after.2).abs() < 1.5);
@@ -167,7 +171,11 @@ fn cache_content_hash_invalidation_stale_fallback_and_vram_drops() {
     assert!(small.insert_page(p0, synthetic_bgra(16, 16, 1)));
     assert!(small.insert_page(p1, synthetic_bgra(16, 16, 2)));
     assert!(small.insert_page(p2, synthetic_bgra(16, 16, 3)));
-    assert_eq!(small.fallback_count(), 0, "insert_page must not leak into fallback_by_page");
+    assert_eq!(
+        small.fallback_count(),
+        0,
+        "insert_page must not leak into fallback_by_page"
+    );
     let mut protected = HashSet::new();
     protected.insert(p2);
     small.evict_over_budget(&protected);
@@ -262,9 +270,18 @@ fn state_codec_round_trip_and_sanitization() {
 #[test]
 fn typst_view_mode_rejects_live_and_resolves_defaults() {
     assert_eq!(TypstViewMode::default(), TypstViewMode::Split);
-    assert_eq!(TypstViewMode::from_mode_str("source"), Some(TypstViewMode::Source));
-    assert_eq!(TypstViewMode::from_mode_str("split"), Some(TypstViewMode::Split));
-    assert_eq!(TypstViewMode::from_mode_str("preview"), Some(TypstViewMode::Preview));
+    assert_eq!(
+        TypstViewMode::from_mode_str("source"),
+        Some(TypstViewMode::Source)
+    );
+    assert_eq!(
+        TypstViewMode::from_mode_str("split"),
+        Some(TypstViewMode::Split)
+    );
+    assert_eq!(
+        TypstViewMode::from_mode_str("preview"),
+        Some(TypstViewMode::Preview)
+    );
     assert_eq!(
         TypstViewMode::from_mode_str("typst-preview"),
         Some(TypstViewMode::Preview)
@@ -311,7 +328,8 @@ fn host_hooks_root_dir_resolution_respects_untitled_and_workspace_root() {
             compile_cadence: TypstCompileCadence::Balanced,
             default_fit: TypstDefaultFit::FitPage,
             sandbox: TypstSandboxPolicy::CurrentFileOnly,
-            preview_appearance: gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::FollowTheme,
+            preview_appearance:
+                gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::FollowTheme,
         },
         ..TypstHostHooks::default()
     };
@@ -333,7 +351,9 @@ fn host_hooks_root_dir_resolution_respects_untitled_and_workspace_root() {
 fn toolbar_tiers_and_snippets() {
     assert_eq!(toolbar_tier_for_width(0.0), TypstToolbarTier::Full);
     assert_eq!(toolbar_tier_for_width(600.0), TypstToolbarTier::Full);
+    assert_eq!(toolbar_tier_for_width(532.0), TypstToolbarTier::Compact);
     assert_eq!(toolbar_tier_for_width(420.0), TypstToolbarTier::Compact);
+    assert_eq!(toolbar_tier_for_width(380.0), TypstToolbarTier::Narrow);
     assert_eq!(toolbar_tier_for_width(300.0), TypstToolbarTier::Narrow);
     assert_eq!(toolbar_tier_for_width(220.0), TypstToolbarTier::Minimal);
     assert_eq!(toolbar_tier_for_width(160.0), TypstToolbarTier::Minimal);

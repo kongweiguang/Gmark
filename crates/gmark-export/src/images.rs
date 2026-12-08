@@ -96,8 +96,38 @@ fn resolve_local_image_path_raw(
     }
     match allowed_root {
         None => resolve_within_base_dir_strict(source, base_dir),
-        Some(root) => resolve_within_allowed_root(source, base_dir, root),
+        Some(root) => {
+            if base_dir_is_within_allowed_root(base_dir, root) {
+                resolve_within_allowed_root(source, base_dir, root)
+            } else {
+                // 外部文件不在当前工作区根目录内时，退回到严格文档目录沙箱（禁 `..` 与符号链接），
+                // 防止仅因侧栏打开了其它工作区就导致外部文档的同目录本地图片全部失效。
+                resolve_within_base_dir_strict(source, base_dir)
+            }
+        }
     }
+}
+
+/// 判断 `base_dir` 是否位于合法常规目录 `allowed_root` 内部（且中间路径不含符号链接/重解析点）。
+fn base_dir_is_within_allowed_root(base_dir: &Path, allowed_root: &Path) -> bool {
+    let Ok(root_meta) = fs::symlink_metadata(allowed_root) else {
+        return false;
+    };
+    if !is_regular_directory(&root_meta) {
+        return false;
+    }
+    let Ok(base_meta) = fs::symlink_metadata(base_dir) else {
+        return false;
+    };
+    if !is_regular_directory(&base_meta) {
+        return false;
+    }
+    let (Ok(canonical_root), Ok(canonical_base)) =
+        (fs::canonicalize(allowed_root), fs::canonicalize(base_dir))
+    else {
+        return false;
+    };
+    canonical_base.starts_with(&canonical_root)
 }
 
 fn resolve_within_base_dir_strict(source: &str, base_dir: &Path) -> Option<PathBuf> {
@@ -343,9 +373,10 @@ pub(crate) fn rewrite_local_image_event<'a>(
             title,
             id,
         }) => {
-            let dest_url = local_image_data_uri_with_root(dest_url.as_ref(), base_dir, allowed_root)
-                .map(CowStr::from)
-                .unwrap_or(dest_url);
+            let dest_url =
+                local_image_data_uri_with_root(dest_url.as_ref(), base_dir, allowed_root)
+                    .map(CowStr::from)
+                    .unwrap_or(dest_url);
             Event::Start(Tag::Image {
                 link_type,
                 dest_url,
@@ -405,17 +436,14 @@ pub(crate) fn rewrite_scaled_standalone_images(
         } else {
             render_inert_image_html(&image.alt, title.as_deref(), 1.0, Some(image.width))
         };
-        rewritten.push(format!("{indent}<div class=\"gmark-scaled-image\">{rendered}</div>"));
+        rewritten.push(format!(
+            "{indent}<div class=\"gmark-scaled-image\">{rendered}</div>"
+        ));
     }
     Ok(rewritten.join("\n"))
 }
 
-fn render_inert_image_html(
-    alt: &str,
-    title: Option<&str>,
-    zoom: f32,
-    width: Option<u8>,
-) -> String {
+fn render_inert_image_html(alt: &str, title: Option<&str>, zoom: f32, width: Option<u8>) -> String {
     let mut output = String::from("<img");
     if !alt.is_empty() {
         output.push_str(&format!(" alt=\"{}\"", escape_html(alt)));

@@ -357,10 +357,12 @@ impl Block {
         // 仅当渲染后的图表真实超出当前预览盒尺寸时才挂载内部滚动容器，
         // 避免普通短图吞噬鼠标滚轮导致外层文档滚动卡顿。
         let preview_needs_scroll = |pane_width: f32, pane_height: f32| {
-            self.last_successful_mermaid_render.as_ref().is_some_and(|r| {
-                r.display_height + MERMAID_PREVIEW_VERTICAL_INSET > pane_height + 1.0
-                    || r.display_width + 32.0 > pane_width + 1.0
-            })
+            self.last_successful_mermaid_render
+                .as_ref()
+                .is_some_and(|r| {
+                    r.display_height + MERMAID_PREVIEW_VERTICAL_INSET > pane_height + 1.0
+                        || r.display_width + 32.0 > pane_width + 1.0
+                })
         };
         let body = match mode {
             MermaidViewMode::Preview => {

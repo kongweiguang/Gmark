@@ -225,6 +225,8 @@ pub enum BlockEvent {
     RequestEditingCommand { command: EditingCommandId },
     /// Left-gutter `+` clicked: insert an empty paragraph below this block and open the `/` menu.
     RequestInsertBlockBelowWithSlashMenu,
+    /// User clicked the retry pill on a failed managed image asset; wake `MarkdownView` asset sync.
+    RequestImageRetry,
     /// Move the dragged sibling immediately before or after this target block.
     RequestMoveBlock {
         source: EntityId,

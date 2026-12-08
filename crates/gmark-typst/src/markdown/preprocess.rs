@@ -196,9 +196,7 @@ fn parse_display_math_source(raw: &str) -> Option<String> {
             .map(|close| source[..close].trim().to_owned())
             .filter(|body| !body.is_empty());
     }
-    (lines.len() >= 2
-        && strip_indent(lines[0])?.trim_end() == "$$"
-        && lines.last()?.trim() == "$$")
+    (lines.len() >= 2 && strip_indent(lines[0])?.trim_end() == "$$" && lines.last()?.trim() == "$$")
         .then(|| lines[1..lines.len() - 1].join("\n"))
         .filter(|body| !body.trim().is_empty())
 }
@@ -319,7 +317,10 @@ fn parse_scaled_image(
     definitions: &HashMap<String, String>,
 ) -> Option<(String, String, u8)> {
     let attr_start = line.rfind("{width=")?;
-    let width = line[attr_start + 7..].strip_suffix("%}")?.parse::<u8>().ok()?;
+    let width = line[attr_start + 7..]
+        .strip_suffix("%}")?
+        .parse::<u8>()
+        .ok()?;
     if !(10..=100).contains(&width) {
         return None;
     }

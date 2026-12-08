@@ -12,9 +12,9 @@ use gmark_plugin_media::{
     IMAGE_PREVIEW_TILE_EDGE, ImagePreviewContent, ImagePreviewView, MEDIA_MAX_ZOOM, MEDIA_MIN_ZOOM,
     MediaZoomAction, bounded_tile_band_height, load_image_preview_asset,
     media_offset_after_anchored_zoom, media_zoom_after_pinch, media_zoom_after_pinch_with_fit,
-    media_zoom_after_wheel, media_zoom_for_action,
-    resolve_zoom_toolbar_material, validate_image_preview_dimensions,
-    validate_image_preview_tiled_dimensions, visible_tile_row_window,
+    media_zoom_after_wheel, media_zoom_for_action, resolve_zoom_toolbar_material,
+    validate_image_preview_dimensions, validate_image_preview_tiled_dimensions,
+    visible_tile_row_window,
 };
 use gmark_ui::{theme::Theme, visual_preferences::VisualPreferencesManager};
 use gpui::{
@@ -111,14 +111,8 @@ fn zoom_math_and_anchored_wheel_preserve_pointer_and_limits() {
     assert!((media_zoom_after_pinch(1.0, 0.25) - 1.25).abs() < 1e-5);
     assert!((media_zoom_after_pinch(1.0, -0.2) - 0.8).abs() < 1e-5);
     assert_eq!(media_zoom_after_pinch(1.0, f32::NAN), 1.0);
-    assert_eq!(
-        media_zoom_after_pinch(MEDIA_MAX_ZOOM, 10.0),
-        MEDIA_MAX_ZOOM
-    );
-    assert_eq!(
-        media_zoom_after_pinch(MEDIA_MIN_ZOOM, -0.9),
-        MEDIA_MIN_ZOOM
-    );
+    assert_eq!(media_zoom_after_pinch(MEDIA_MAX_ZOOM, 10.0), MEDIA_MAX_ZOOM);
+    assert_eq!(media_zoom_after_pinch(MEDIA_MIN_ZOOM, -0.9), MEDIA_MIN_ZOOM);
     assert!(media_zoom_after_pinch_with_fit(8.0, 0.5, 0.05) > 8.0);
 
     assert_eq!(

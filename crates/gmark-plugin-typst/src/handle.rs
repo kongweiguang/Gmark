@@ -127,11 +127,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
     }
 
     fn can_detach(&self, cx: &App) -> DetachGuard {
-        self.document
-            .read(cx)
-            .source_view()
-            .read(cx)
-            .can_detach(cx)
+        self.document.read(cx).source_view().read(cx).can_detach(cx)
     }
 
     fn detach_state(&self, cx: &App) -> DetachedPaneState {
@@ -195,8 +191,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
     }
 
     fn reload_from_disk(&self, cx: &mut App) -> Result<()> {
-        self.document
-            .update(cx, |doc, cx| doc.reload_from_disk(cx))
+        self.document.update(cx, |doc, cx| doc.reload_from_disk(cx))
     }
 
     fn status_bar_contribution(&self, cx: &App) -> StatusBarContribution {
@@ -213,7 +208,11 @@ impl PaneItemHandle for TypstPaneItemHandle {
             prev.layout().page_count()
         };
         if page_count > 0 {
-            let current = prev.layout().current_page().saturating_add(1).min(page_count);
+            let current = prev
+                .layout()
+                .current_page()
+                .saturating_add(1)
+                .min(page_count);
             custom_segments.push(StatusBarSegment {
                 id: "typst-pages".into(),
                 label: strings.page_count_status(current, page_count),
@@ -355,7 +354,11 @@ impl PaneItemHandle for TypstPaneItemHandle {
         } else {
             prev.layout().page_count()
         };
-        let current = prev.layout().current_page().saturating_add(1).min(page_count.max(1));
+        let current = prev
+            .layout()
+            .current_page()
+            .saturating_add(1)
+            .min(page_count.max(1));
         let status = if page_count > 0 {
             strings.page_count_status(current, page_count).to_string()
         } else if prev.is_compiling() {

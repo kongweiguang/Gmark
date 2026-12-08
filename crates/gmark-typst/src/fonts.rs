@@ -118,7 +118,12 @@ impl SharedFonts {
     /// embedded fallback fonts.
     #[must_use]
     pub fn available_body_font_families(&self, preferred: Option<&str>) -> Vec<String> {
-        filter_available_families(self, preferred, default_body_font_families(preferred), EMBEDDED_BODY_FONTS)
+        filter_available_families(
+            self,
+            preferred,
+            default_body_font_families(preferred),
+            EMBEDDED_BODY_FONTS,
+        )
     }
 
     /// Filters [`default_mono_font_families`] to families installed in this font store,
@@ -126,7 +131,12 @@ impl SharedFonts {
     /// `"DejaVu Sans Mono"`.
     #[must_use]
     pub fn available_mono_font_families(&self, preferred: Option<&str>) -> Vec<String> {
-        filter_available_families(self, preferred, default_mono_font_families(preferred), &["DejaVu Sans Mono"])
+        filter_available_families(
+            self,
+            preferred,
+            default_mono_font_families(preferred),
+            &["DejaVu Sans Mono"],
+        )
     }
 
     pub(crate) fn book(&self) -> &LazyHash<FontBook> {
@@ -367,12 +377,7 @@ fn load_workspace_local_fonts(canonical_root: &Path) -> Vec<Font> {
     }
 
     let mut font_paths = Vec::new();
-    collect_safe_font_paths(
-        &canonical_fonts_dir,
-        canonical_root,
-        0,
-        &mut font_paths,
-    );
+    collect_safe_font_paths(&canonical_fonts_dir, canonical_root, 0, &mut font_paths);
     font_paths.sort();
 
     let mut loaded = Vec::new();
