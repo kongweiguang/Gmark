@@ -8,6 +8,7 @@ use std::io::Read as _;
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,7 +20,7 @@ use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 use typst_ide::IdeWorld;
 
-use crate::fonts::{SharedFonts, shared_fonts};
+use crate::fonts::{LayeredFonts, shared_fonts};
 
 /// Maximum size (64 MiB) allowed when loading a workspace file into Typst.
 const MAX_WORKSPACE_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -72,22 +73,71 @@ enum ResolvedMode {
     },
 }
 
-/// Sandboxed Typst `World` backed by process-wide shared fonts and explicit IO policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DiskStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl DiskStamp {
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CacheOrigin {
+    Disk(DiskStamp),
+    Shadow(u64),
+    Offline,
+}
+
+#[derive(Clone)]
+struct CachedSourceEntry {
+    origin: CacheOrigin,
+    source: Source,
+}
+
+#[derive(Clone)]
+struct CachedFileEntry {
+    origin: CacheOrigin,
+    bytes: Bytes,
+}
+
+#[derive(Default)]
+struct ShadowState {
+    files: HashMap<FileId, (u64, Arc<String>)>,
+    next_rev: u64,
+}
+
+/// Sandboxed Typst `World` backed by layered fonts, in-memory shadow overlays,
+/// and fine-grained disk-stamp caching.
 pub(crate) struct GmarkTypstWorld {
     library: LazyHash<Library>,
-    fonts: Arc<SharedFonts>,
+    fonts: LayeredFonts,
     mode: ResolvedMode,
     main_id: FileId,
     main_display_path: String,
     main_source: Mutex<Source>,
-    source_cache: Mutex<HashMap<FileId, FileResult<Source>>>,
-    file_cache: Mutex<HashMap<FileId, FileResult<Bytes>>>,
+    shadows: Mutex<ShadowState>,
+    source_cache: Mutex<HashMap<FileId, CachedSourceEntry>>,
+    file_cache: Mutex<HashMap<FileId, CachedFileEntry>>,
+    auxiliary_disk_reads: AtomicU64,
 }
 
 impl GmarkTypstWorld {
     pub(crate) fn new(source_text: &str, mode: TypstWorldMode) -> Self {
-        let fonts = shared_fonts();
+        let shared = shared_fonts();
         let (resolved_mode, main_id, main_display_path) = build_mode_and_main_id(mode);
+        let fonts = match &resolved_mode {
+            ResolvedMode::Workspace {
+                canonical_root: Some(root),
+            } => LayeredFonts::with_workspace_fonts(shared, root),
+            _ => LayeredFonts::global_only(shared),
+        };
         let main_source = Source::new(main_id, source_text.to_owned());
 
         Self {
@@ -97,8 +147,10 @@ impl GmarkTypstWorld {
             main_id,
             main_display_path,
             main_source: Mutex::new(main_source),
+            shadows: Mutex::new(ShadowState::default()),
             source_cache: Mutex::new(HashMap::new()),
             file_cache: Mutex::new(HashMap::new()),
+            auxiliary_disk_reads: AtomicU64::new(0),
         }
     }
 
@@ -114,7 +166,7 @@ impl GmarkTypstWorld {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
-            .filter_map(|(&id, result)| result.as_ref().ok().map(|src| (id, src.clone())))
+            .map(|(&id, entry)| (id, entry.source.clone()))
             .collect::<HashMap<_, _>>();
         CompiledWorldSnapshot {
             world: Arc::clone(self),
@@ -130,16 +182,26 @@ impl GmarkTypstWorld {
         id == self.main_id
     }
 
-    /// Incrementally updates the main source text and clears auxiliary file caches
-    /// so external edits within the workspace are observed on recompile.
+    pub(crate) fn local_font_count(&self) -> usize {
+        self.fonts.local_font_count()
+    }
+
+    pub(crate) fn auxiliary_disk_reads(&self) -> u64 {
+        self.auxiliary_disk_reads.load(Ordering::Relaxed)
+    }
+
+    /// Incrementally updates the main source text while preserving auxiliary disk/shadow
+    /// caches so unchanged `#include`d files and images are not needlessly re-read.
     pub(crate) fn update_main_source(&self, new_source: &str) {
         let mut guard = self
             .main_source
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.replace(new_source);
-        drop(guard);
+    }
 
+    /// Explicitly clears cached auxiliary files and sources (used by manual Recompile).
+    pub(crate) fn invalidate_auxiliary_caches(&self) {
         self.source_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -150,17 +212,110 @@ impl GmarkTypstWorld {
             .clear();
     }
 
+    /// Replaces the in-memory shadow overlay for unsaved sibling `.typ` files inside the active
+    /// workspace sandbox. Files outside `canonical_root`, symlinks/reparse points, and the main
+    /// file itself are ignored; strictly disabled for untitled / `CurrentFileOnly` / offline worlds.
+    pub(crate) fn set_shadow_files(&self, shadows: &HashMap<PathBuf, String>) {
+        let ResolvedMode::Workspace {
+            canonical_root: Some(root),
+        } = &self.mode
+        else {
+            self.shadows
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .files
+                .clear();
+            return;
+        };
+
+        let mut next_map: HashMap<FileId, String> = HashMap::new();
+        for (path, text) in shadows {
+            if let Some(id) = self.virtualize_sandboxed_shadow_path(root, path)
+                && id != self.main_id
+            {
+                next_map.insert(id, text.clone());
+            }
+        }
+
+        let mut guard = self
+            .shadows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut changed_ids = Vec::new();
+
+        // Detect removed shadows.
+        guard.files.retain(|id, _| {
+            let keep = next_map.contains_key(id);
+            if !keep {
+                changed_ids.push(*id);
+            }
+            keep
+        });
+
+        // Detect added or modified shadows.
+        for (id, new_text) in next_map {
+            let unchanged = guard
+                .files
+                .get(&id)
+                .is_some_and(|(_, existing)| existing.as_str() == new_text.as_str());
+            if !unchanged {
+                guard.next_rev = guard.next_rev.wrapping_add(1);
+                let rev = guard.next_rev;
+                guard.files.insert(id, (rev, Arc::new(new_text)));
+                changed_ids.push(id);
+            }
+        }
+        drop(guard);
+
+        if !changed_ids.is_empty() {
+            let mut file_cache = self
+                .file_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for id in &changed_ids {
+                file_cache.remove(id);
+            }
+        }
+    }
+
+    fn virtualize_sandboxed_shadow_path(&self, canonical_root: &Path, path: &Path) -> Option<FileId> {
+        let vpath = if let Ok(vpath) = VirtualPath::virtualize(canonical_root, path) {
+            vpath
+        } else {
+            let canon = fs::canonicalize(path).ok()?;
+            VirtualPath::virtualize(canonical_root, &canon).ok()?
+        };
+        // Enforce identical segment/symlink/reparse sandbox checks for shadow paths.
+        if !is_safe_virtual_segments(vpath.get_without_slash()) {
+            return None;
+        }
+        // If the target already exists on disk, ensure no component is a symlink/reparse point.
+        if path.exists() && resolve_sandboxed_workspace_path_with_meta(canonical_root, &vpath).is_err() {
+            return None;
+        }
+        Some(RootedPath::new(VirtualRoot::Project, vpath).intern())
+    }
+
+    fn lookup_shadow(&self, id: FileId) -> Option<(u64, Arc<String>)> {
+        self.shadows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .files
+            .get(&id)
+            .map(|(rev, text)| (*rev, Arc::clone(text)))
+    }
+
     pub(crate) fn display_path(&self, id: FileId) -> Option<String> {
         format_relative_display_path(id, self.main_id, &self.main_display_path)
     }
 
-    fn load_bytes_uncached(&self, id: FileId) -> FileResult<Bytes> {
+    fn load_file_with_origin(&self, id: FileId) -> FileResult<(CacheOrigin, Bytes)> {
         if id == self.main_id {
             let guard = self
                 .main_source
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            return Ok(Bytes::from_string(guard.text().to_owned()));
+            return Ok((CacheOrigin::Offline, Bytes::from_string(guard.text().to_owned())));
         }
 
         if let VirtualRoot::Package(spec) = id.root() {
@@ -169,11 +324,15 @@ impl GmarkTypstWorld {
             )))));
         }
 
+        if let Some((rev, text)) = self.lookup_shadow(id) {
+            return Ok((CacheOrigin::Shadow(rev), Bytes::from_string((*text).clone())));
+        }
+
         match &self.mode {
             ResolvedMode::Offline { assets } => {
                 let normalized = normalize_virtual_key(id.vpath().get_without_slash());
                 if let Some(bytes) = assets.get(&normalized) {
-                    return Ok(bytes.clone());
+                    return Ok((CacheOrigin::Offline, bytes.clone()));
                 }
                 Err(FileError::NotFound(PathBuf::from(
                     id.vpath().get_without_slash(),
@@ -185,8 +344,30 @@ impl GmarkTypstWorld {
                         "filesystem reads are disabled for unsaved Typst documents"
                     ))));
                 };
-                let resolved = resolve_sandboxed_workspace_path(root, id.vpath())?;
-                read_bounded_regular_file(&resolved)
+                let (resolved, stamp) =
+                    resolve_sandboxed_workspace_path_with_meta(root, id.vpath())?;
+                if let Some(cached) = self
+                    .file_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get(&id)
+                    && cached.origin == CacheOrigin::Disk(stamp)
+                {
+                    return Ok((CacheOrigin::Disk(stamp), cached.bytes.clone()));
+                }
+                let bytes = read_bounded_regular_file(&resolved)?;
+                self.auxiliary_disk_reads.fetch_add(1, Ordering::Relaxed);
+                self.file_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(
+                        id,
+                        CachedFileEntry {
+                            origin: CacheOrigin::Disk(stamp),
+                            bytes: bytes.clone(),
+                        },
+                    );
+                Ok((CacheOrigin::Disk(stamp), bytes))
             }
         }
     }
@@ -217,6 +398,10 @@ impl CompiledWorldSnapshot {
 
     pub(crate) fn main_vpath(&self) -> &VirtualPath {
         &self.main_vpath
+    }
+
+    pub(crate) fn main_source(&self) -> &Source {
+        &self.main_source
     }
 }
 
@@ -317,49 +502,79 @@ impl World for GmarkTypstWorld {
                 .clone());
         }
 
-        if let Some(cached) = self
-            .source_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&id)
-            .cloned()
-        {
-            return cached;
+        if let Some((rev, text)) = self.lookup_shadow(id) {
+            let mut cache = self
+                .source_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let target_origin = CacheOrigin::Shadow(rev);
+            if let Some(entry) = cache.get_mut(&id) {
+                if entry.origin == target_origin {
+                    return Ok(entry.source.clone());
+                }
+                entry.source.replace(text.as_str());
+                entry.origin = target_origin;
+                return Ok(entry.source.clone());
+            }
+            let src = Source::new(id, (*text).clone());
+            cache.insert(
+                id,
+                CachedSourceEntry {
+                    origin: target_origin,
+                    source: src.clone(),
+                },
+            );
+            return Ok(src);
         }
 
-        let result = self.file(id).and_then(|bytes| {
-            let text = std::str::from_utf8(bytes.as_slice()).map_err(|_| FileError::InvalidUtf8)?;
-            Ok(Source::new(id, text.to_owned()))
-        });
+        let (origin, bytes) = match self.load_file_with_origin(id) {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.source_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&id);
+                return Err(err);
+            }
+        };
 
-        self.source_cache
+        let mut cache = self
+            .source_cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(id, result.clone());
-        result
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = cache.get_mut(&id) {
+            if entry.origin == origin {
+                return Ok(entry.source.clone());
+            }
+            let text = std::str::from_utf8(bytes.as_slice()).map_err(|_| FileError::InvalidUtf8)?;
+            entry.source.replace(text);
+            entry.origin = origin;
+            return Ok(entry.source.clone());
+        }
+
+        let text = std::str::from_utf8(bytes.as_slice()).map_err(|_| FileError::InvalidUtf8)?;
+        let src = Source::new(id, text.to_owned());
+        cache.insert(
+            id,
+            CachedSourceEntry {
+                origin,
+                source: src.clone(),
+            },
+        );
+        Ok(src)
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
-        if id == self.main_id {
-            return self.load_bytes_uncached(id);
+        match self.load_file_with_origin(id) {
+            Ok((_, bytes)) => Ok(bytes),
+            Err(err) => {
+                self.file_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&id);
+                Err(err)
+            }
         }
-
-        if let Some(cached) = self
-            .file_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&id)
-            .cloned()
-        {
-            return cached;
-        }
-
-        let result = self.load_bytes_uncached(id);
-        self.file_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(id, result.clone());
-        result
     }
 
     fn font(&self, index: usize) -> Option<Font> {
@@ -390,8 +605,8 @@ impl IdeWorld for GmarkTypstWorld {
             .source_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for (&id, result) in cached.iter() {
-            if result.is_ok() && id != self.main_id {
+        for &id in cached.keys() {
+            if id != self.main_id {
                 files.push(id);
             }
         }
@@ -472,10 +687,34 @@ fn normalize_virtual_key(raw: &str) -> String {
         .to_owned()
 }
 
-fn resolve_sandboxed_workspace_path(
+fn is_safe_virtual_segments(relative: &str) -> bool {
+    if relative.is_empty() {
+        return false;
+    }
+    let mut has_segment = false;
+    for raw_segment in relative.split('/') {
+        if raw_segment.is_empty()
+            || raw_segment == "."
+            || raw_segment == ".."
+            || raw_segment.contains('\\')
+            || raw_segment.contains('\0')
+            || raw_segment.bytes().any(|b| b < 0x20 || b == 0x7f)
+        {
+            return false;
+        }
+        let mut components = Path::new(raw_segment).components();
+        match (components.next(), components.next()) {
+            (Some(Component::Normal(_)), None) => has_segment = true,
+            _ => return false,
+        }
+    }
+    has_segment
+}
+
+fn resolve_sandboxed_workspace_path_with_meta(
     canonical_root: &Path,
     vpath: &VirtualPath,
-) -> FileResult<PathBuf> {
+) -> FileResult<(PathBuf, DiskStamp)> {
     let relative = vpath.get_without_slash();
     if relative.is_empty() {
         return Err(FileError::IsDirectory);
@@ -507,9 +746,11 @@ fn resolve_sandboxed_workspace_path(
     let _ = vpath.realize(canonical_root)?;
 
     let mut current = canonical_root.to_path_buf();
+    let mut final_stamp = None;
     for (index, segment) in segments.iter().enumerate() {
         current.push(segment);
-        let metadata = fs::symlink_metadata(&current).map_err(|err| FileError::from_io(err, &current))?;
+        let metadata =
+            fs::symlink_metadata(&current).map_err(|err| FileError::from_io(err, &current))?;
         if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
             return Err(FileError::AccessDenied);
         }
@@ -521,6 +762,7 @@ fn resolve_sandboxed_workspace_path(
             if !metadata.file_type().is_file() {
                 return Err(FileError::AccessDenied);
             }
+            final_stamp = Some(DiskStamp::from_metadata(&metadata));
         } else if !metadata.file_type().is_dir() {
             return Err(FileError::AccessDenied);
         }
@@ -531,7 +773,11 @@ fn resolve_sandboxed_workspace_path(
     if !canonical_target.starts_with(canonical_root) {
         return Err(FileError::AccessDenied);
     }
-    Ok(canonical_target)
+    let stamp = match final_stamp {
+        Some(stamp) => stamp,
+        None => return Err(FileError::AccessDenied),
+    };
+    Ok((canonical_target, stamp))
 }
 
 fn read_bounded_regular_file(path: &Path) -> FileResult<Bytes> {

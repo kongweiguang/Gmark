@@ -2,9 +2,11 @@
 
 //! Incremental Typst compilation, page rasterization, outline extraction, and click-to-source jump.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -22,8 +24,8 @@ use typst_layout::PagedDocument;
 use typst_render::RenderOptions;
 
 pub use crate::pixel::{
-    RenderedPageBgra, RenderedPageRgba, premultiplied_rgba_to_straight_bgra,
-    premultiplied_rgba_to_straight_rgba,
+    RenderedPageBgra, RenderedPageRgba, TypstPreviewTone, premultiplied_rgba_to_straight_bgra,
+    premultiplied_rgba_to_straight_bgra_with_tone, premultiplied_rgba_to_straight_rgba,
 };
 use crate::world::{CompiledWorldSnapshot, GmarkTypstWorld, TypstWorldMode};
 use crate::{TypstError, TypstResult};
@@ -162,6 +164,17 @@ pub struct TypstSourceLocation {
     pub col: usize,
 }
 
+/// Preview page location resolved from a source cursor offset (`jump_from_cursor`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TypstPreviewLocation {
+    /// Zero-based page index in the compiled document.
+    pub page_index: usize,
+    /// Horizontal offset in Typst points (`1pt = 1/72in`) from the left edge of the page.
+    pub x_pt: f32,
+    /// Vertical offset in Typst points (`1pt = 1/72in`) from the top edge of the page.
+    pub y_pt: f32,
+}
+
 /// Reusable compilation session that preserves Typst's incremental `Source` tree across edits.
 pub struct TypstCompilerSession {
     world: Arc<GmarkTypstWorld>,
@@ -180,6 +193,29 @@ impl TypstCompilerSession {
         Self {
             world: Arc::new(GmarkTypstWorld::new(initial_source, mode)),
         }
+    }
+
+    /// Updates the in-memory shadow overlay for unsaved sibling `.typ` files inside the active
+    /// workspace sandbox (no-op for untitled, `CurrentFileOnly`, or offline worlds).
+    pub fn set_shadow_files(&self, shadows: &HashMap<PathBuf, String>) {
+        self.world.set_shadow_files(shadows);
+    }
+
+    /// Explicitly invalidates cached auxiliary workspace sources/files (e.g. on manual Recompile).
+    pub fn invalidate_auxiliary_caches(&self) {
+        self.world.invalidate_auxiliary_caches();
+    }
+
+    /// Returns the cumulative number of auxiliary workspace disk reads performed by this session.
+    #[must_use]
+    pub fn auxiliary_disk_reads(&self) -> u64 {
+        self.world.auxiliary_disk_reads()
+    }
+
+    /// Returns the number of project-local font faces overlaid from `<workspace_root>/fonts`.
+    #[must_use]
+    pub fn local_font_count(&self) -> usize {
+        self.world.local_font_count()
     }
 
     /// Compiles the current main source in this session.
@@ -211,7 +247,7 @@ fn compile_with_world(world: Arc<GmarkTypstWorld>) -> TypstCompileResult {
         .map(|diag| map_diagnostic(world.as_ref(), diag))
         .collect::<Vec<_>>();
 
-    match warned.output {
+    let result = match warned.output {
         Ok(document) => {
             let snapshot = world.snapshot();
             let pages = extract_page_meta(&document);
@@ -236,7 +272,11 @@ fn compile_with_world(world: Arc<GmarkTypstWorld>) -> TypstCompileResult {
                 diagnostics,
             }
         }
-    }
+    };
+
+    // Periodically evict stale comemo memoization entries so long editing sessions stay bounded.
+    typst::comemo::evict(10);
+    result
 }
 
 /// Rasterizes a single page into straight RGBA8 pixels at `scale` pixels per point.
@@ -263,13 +303,52 @@ pub fn render_page_straight_bgra(
     page_index: usize,
     scale: f32,
 ) -> TypstResult<RenderedPageBgra> {
+    render_page_straight_bgra_with_tone(doc, page_index, scale, TypstPreviewTone::Paper)
+}
+
+/// Rasterizes a single page into straight BGRA8 pixels with a preview-only [`TypstPreviewTone`].
+///
+/// Only intended for interactive preview rendering; PDF/PNG/SVG exports always keep original colors.
+pub fn render_page_straight_bgra_with_tone(
+    doc: &CompiledTypstDoc,
+    page_index: usize,
+    scale: f32,
+    tone: TypstPreviewTone,
+) -> TypstResult<RenderedPageBgra> {
     with_rendered_page_pixmap(doc, page_index, scale, |width, height, premul| {
         RenderedPageBgra {
             width,
             height,
-            bgra: premultiplied_rgba_to_straight_bgra(premul),
+            bgra: premultiplied_rgba_to_straight_bgra_with_tone(premul, tone),
         }
     })
+}
+
+/// Resolves a UTF-8 byte offset in the active main Typst source to a rendered preview page location.
+///
+/// Safely clamps out-of-range or mid-codepoint offsets onto a valid UTF-8 boundary and queries
+/// `typst_ide::jump_from_cursor` against the document's immutable main-source snapshot.
+#[must_use]
+pub fn jump_from_cursor(doc: &CompiledTypstDoc, byte_offset: usize) -> Option<TypstPreviewLocation> {
+    let source = doc.snapshot().main_source();
+    let text = source.text();
+    let mut clamped = byte_offset.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+
+    let positions = typst_ide::jump_from_cursor(doc.paged_document(), source, clamped);
+    for pos in positions {
+        let page_index = pos.page.get().saturating_sub(1);
+        if page_index < doc.document.pages().len() {
+            return Some(TypstPreviewLocation {
+                page_index,
+                x_pt: (pos.point.x.to_pt() as f32).max(0.0),
+                y_pt: (pos.point.y.to_pt() as f32).max(0.0),
+            });
+        }
+    }
+    None
 }
 
 /// Resolves a click at `(x_pt, y_pt)` on `page_index` back to a source location.
