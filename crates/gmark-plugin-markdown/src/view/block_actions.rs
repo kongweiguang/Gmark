@@ -81,7 +81,7 @@ impl MarkdownView {
         }
     }
 
-    /// 将真实 Mermaid SVG 载荷（优先真实文件路径，回落受控缓存确定路径或原始 `<svg>` 源码）提交给大图弹窗。
+    /// 将真实 Mermaid 1:1 规范 SVG（带主题底色，经内容哈希落盘防 GPUI 路径缓存串图）提交给大图弹窗。
     pub(super) fn open_mermaid_overlay(
         &mut self,
         _preview_key: u64,
@@ -89,7 +89,7 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         self.last_mermaid_svg = Some(rendered.svg.clone());
-        let detail = persist_mermaid_svg_payload("preview", &rendered.path, &rendered.svg);
+        let detail = persist_mermaid_svg_payload("preview", Path::new(""), &rendered.svg);
         let title = crate::i18n::markdown_strings(cx).mermaid_diagram_title;
         self.queue_overlay_request(build_mermaid_svg_overlay_request(title, detail));
         cx.notify();
@@ -347,12 +347,19 @@ fn resolve_clipboard_image_target_dir(
     })
 }
 
+/// 使用内容哈希命名落盘大图弹窗 SVG，避免不同图表复写同一路径导致 GPUI 图像缓存串图。
 fn persist_mermaid_svg_payload(slot: &str, existing_path: &Path, svg: &str) -> String {
     if existing_path.is_file() {
         return existing_path.to_string_lossy().into_owned();
     }
+    let content_hash = crate::render::mermaid::mermaid_cache_key(svg);
     if let Ok(dirs) = gmark_config::AppDirs::from_system() {
-        let cached_path = dirs.mermaid_svg_dir().join(format!("overlay-{slot}.svg"));
+        let cached_path = dirs
+            .mermaid_svg_dir()
+            .join(format!("overlay-{slot}-{content_hash}.svg"));
+        if cached_path.is_file() {
+            return cached_path.to_string_lossy().into_owned();
+        }
         if dirs.ensure_cache_parent(&cached_path).is_ok()
             && std::fs::write(&cached_path, svg.as_bytes()).is_ok()
         {
@@ -360,10 +367,10 @@ fn persist_mermaid_svg_payload(slot: &str, existing_path: &Path, svg: &str) -> S
         }
     }
     let fallback_path = std::env::temp_dir().join(format!(
-        "gmark-mermaid-overlay-{slot}-{}.svg",
+        "gmark-mermaid-overlay-{slot}-{}-{content_hash}.svg",
         std::process::id()
     ));
-    if std::fs::write(&fallback_path, svg.as_bytes()).is_ok() {
+    if fallback_path.is_file() || std::fs::write(&fallback_path, svg.as_bytes()).is_ok() {
         return fallback_path.to_string_lossy().into_owned();
     }
     svg.to_owned()

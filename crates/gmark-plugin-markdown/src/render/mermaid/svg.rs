@@ -1,39 +1,83 @@
 // @author kongweiguang
 
+//! Mermaid SVG 尺寸解析与内嵌画布背景透明化工具。
+
 use super::*;
 
-/// 只透明化紧跟 `<svg>` 根标签之后（尚未进入 `<g`/`<defs`/`<path`）的画布背景 `<rect`，
-/// 避免在无根背景矩形的 SVG 中误伤首个业务节点。
+/// 透明化位于根 `<svg>` 下、尚未进入任何图形节点（`<g`/`<path`/`<circle`/`<polygon`/`<text`）
+/// 之前的画布全尺寸背景 `<rect x="0" y="0" ...>`。
+///
+/// 允许 `<style>` 与 `<defs>` 出现在背景矩形之前，修复此前 `<defs>` 在前导致背景无法透明化的缺陷；
+/// 仅影响编辑器内嵌显示用的 display 缓存，独立导出保留带主题底色的 base SVG。
 pub(super) fn make_mermaid_display_background_transparent(svg: &str) -> anyhow::Result<String> {
     let (_, root_end) = svg_root_tag_range(svg)?;
     let tail = &svg[root_end..];
-    let Some(rect_offset) = tail.find("<rect") else {
-        return Ok(svg.to_string());
-    };
-    let prefix_before_rect = &tail[..rect_offset];
-    if prefix_before_rect.contains("<g")
-        || prefix_before_rect.contains("<defs")
-        || prefix_before_rect.contains("<path")
-    {
+    let mut scan = 0;
+
+    while let Some(rel) = tail[scan..].find('<') {
+        let tag_start = scan + rel;
+        let rest = &tail[tag_start..];
+        if rest.starts_with("<style") {
+            if let Some(close) = rest.find("</style>") {
+                scan = tag_start + close + "</style>".len();
+                continue;
+            }
+            return Ok(svg.to_string());
+        }
+        if rest.starts_with("<defs") {
+            if let Some(close) = rest.find("</defs>") {
+                scan = tag_start + close + "</defs>".len();
+                continue;
+            }
+            return Ok(svg.to_string());
+        }
+        if rest.starts_with("<!--") {
+            if let Some(close) = rest.find("-->") {
+                scan = tag_start + close + "-->".len();
+                continue;
+            }
+            return Ok(svg.to_string());
+        }
+        if rest.starts_with("<rect") {
+            let Some(rect_len) = rest.find('>').map(|index| index + 1) else {
+                return Ok(svg.to_string());
+            };
+            let rect = &rest[..rect_len];
+            // 仅透明化原点为 (0, 0) 的画布背景矩形，避免误伤首个业务节点矩形。
+            let is_origin_x = svg_tag_attr_equals_zero(rect, "x");
+            let is_origin_y = svg_tag_attr_equals_zero(rect, "y");
+            if !(is_origin_x && is_origin_y) {
+                return Ok(svg.to_string());
+            }
+            let Some(fill_rel) = rect.find("fill=\"").map(|index| index + "fill=\"".len()) else {
+                return Ok(svg.to_string());
+            };
+            let Some(fill_len) = rect[fill_rel..].find('"') else {
+                return Ok(svg.to_string());
+            };
+            let fill_start = root_end + tag_start + fill_rel;
+            let fill_end = fill_start + fill_len;
+            return Ok(format!("{}none{}", &svg[..fill_start], &svg[fill_end..]));
+        }
+        // 已遇到非元数据、非背景矩形的实际图形元素，停止探测。
         return Ok(svg.to_string());
     }
-    let rect_start = root_end + rect_offset;
-    let Some(rect_end) = svg[rect_start..]
-        .find('>')
-        .map(|index| rect_start + index + 1)
-    else {
-        return Ok(svg.to_string());
+
+    Ok(svg.to_string())
+}
+
+fn svg_tag_attr_equals_zero(tag: &str, name: &str) -> bool {
+    let needle = format!(" {name}=\"");
+    let Some(start) = tag.find(&needle).map(|index| index + needle.len()) else {
+        // 未显式写 x/y 时 SVG 规范默认为 0
+        return true;
     };
-    let rect = &svg[rect_start..rect_end];
-    let Some(fill_start) = rect.find("fill=\"").map(|index| index + "fill=\"".len()) else {
-        return Ok(svg.to_string());
+    let Some(len) = tag[start..].find('"') else {
+        return false;
     };
-    let Some(fill_len) = rect[fill_start..].find('"') else {
-        return Ok(svg.to_string());
-    };
-    let fill_start = rect_start + fill_start;
-    let fill_end = fill_start + fill_len;
-    Ok(format!("{}none{}", &svg[..fill_start], &svg[fill_end..]))
+    let raw = tag[start..start + len].trim();
+    raw.parse::<f32>()
+        .is_ok_and(|value| value.is_finite() && value.abs() <= 0.01)
 }
 
 pub(super) fn mermaid_svg_intrinsic_size(svg: &str) -> anyhow::Result<MermaidSvgSize> {

@@ -28,7 +28,8 @@ use crate::markdown::image::{TableCellInlineImageSegment, parse_table_cell_inlin
 use crate::markdown::table::{TableAxisHighlight, TableAxisKind, TableColumnLayout};
 use crate::render::latex::{parse_display_math_source, render_display_math_svg};
 use crate::render::mermaid::{
-    MermaidThemePalette, parse_mermaid_fence_source, render_mermaid_svg_for_display_with_palette,
+    MermaidThemePalette, detect_mermaid_diagram_label, parse_mermaid_fence_source,
+    quantize_mermaid_display_width, render_mermaid_svg_for_display_with_palette,
 };
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gmark_ui::theme::{Theme, ThemeDimensions, ThemeManager};
@@ -198,7 +199,7 @@ pub(super) fn render_mermaid_svg_content(
     let display_width = rendered.display_width.max(1.0);
     let display_height = rendered.display_height.max(1.0);
     let content_height = content_height.max(1.0);
-    let vertical_padding = block_padding_y.max(6.0);
+    let vertical_padding = block_padding_y.max(12.0);
     let canvas_height =
         mermaid_preview_canvas_height(display_height, vertical_padding, content_height);
     let image = img(rendered.path.clone())
@@ -213,14 +214,13 @@ pub(super) fn render_mermaid_svg_content(
         .id("mermaid-rendered-content")
         .debug_selector(|| "mermaid-rendered-content".to_owned())
         .w_full()
+        .min_w(px(display_width + 32.0))
         .h(px(canvas_height))
-        .min_w(px(0.0))
-        .max_w(Length::Definite(relative(1.0)))
-        .overflow_hidden()
+        .px(px(16.0))
+        .py(px(vertical_padding))
         .flex()
         .items_center()
         .justify_center()
-        .py(px(vertical_padding))
         .child(image)
         .into_any_element()
 }
@@ -235,16 +235,17 @@ pub(super) fn mermaid_preview_canvas_height(
 }
 
 pub(super) const MERMAID_NARROW_BREAKPOINT: f32 = 640.0;
-pub(super) const MERMAID_CONTENT_MIN_HEIGHT: f32 = 360.0;
-pub(super) const MERMAID_SPLIT_WIDE_MIN_HEIGHT: f32 = 420.0;
-pub(super) const MERMAID_SPLIT_NARROW_MIN_HEIGHT: f32 = 280.0;
-pub(super) const MERMAID_SPLIT_NARROW_MAX_HEIGHT: f32 = 360.0;
+/// 预览与源码模式的紧凑下限：避免横向子图、Git 图或旅程图被撑出大面积空白黑框。
+pub(super) const MERMAID_CONTENT_MIN_HEIGHT: f32 = 120.0;
+pub(super) const MERMAID_SPLIT_WIDE_MIN_HEIGHT: f32 = 260.0;
+pub(super) const MERMAID_SPLIT_NARROW_MIN_HEIGHT: f32 = 200.0;
+pub(super) const MERMAID_SPLIT_NARROW_MAX_HEIGHT: f32 = 340.0;
 pub(super) const MERMAID_WORKBENCH_MIN_MAX_HEIGHT: f32 = 420.0;
 pub(super) const MERMAID_WORKBENCH_MAX_HEIGHT: f32 = 760.0;
 pub(super) const MERMAID_PREVIEW_MAX_VIEWPORT_RATIO: f32 = 1.5;
 pub(super) const MERMAID_PREVIEW_MIN_MAX_HEIGHT: f32 = 720.0;
 pub(super) const MERMAID_PREVIEW_MAX_HEIGHT: f32 = 1_440.0;
-pub(super) const MERMAID_PREVIEW_VERTICAL_INSET: f32 = 24.0;
+pub(super) const MERMAID_PREVIEW_VERTICAL_INSET: f32 = 32.0;
 pub(super) const MERMAID_SOURCE_VERTICAL_INSET: f32 = 24.0;
 pub(super) const MERMAID_SPLIT_DIVIDER_HEIGHT: f32 = 1.0;
 

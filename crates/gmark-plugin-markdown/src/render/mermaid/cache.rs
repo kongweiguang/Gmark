@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Mermaid 渲染缓存键、目录解析、语法识别与显示缩放计算。
+//! Mermaid 渲染缓存键、目录解析、宽度量化与统一阅读比例缩放计算。
 
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -11,17 +11,21 @@ use std::sync::OnceLock;
 use anyhow::{Context as _, bail};
 
 use super::MermaidSvgSize;
+use super::svg::{
+    make_mermaid_display_background_transparent, mermaid_svg_display_size, rewrite_svg_root_tag,
+    svg_root_size, svg_root_tag_range,
+};
 
-const SIMPLE_MERMAID_LINE_LIMIT: usize = 8;
-const MERMAID_SIMPLE_TARGET_WIDTH_RATIO: f32 = 0.65;
-const MERMAID_SIMPLE_MAX_SCALE: f32 = 1.5;
-const MERMAID_COMPLEX_TARGET_WIDTH_RATIO: f32 = 0.9;
-const MERMAID_SCALE_PER_EXTRA_LINE: f32 = 0.035;
-const MERMAID_MAX_SCALE: f32 = 1.75;
+/// 保持不同类型图表的视觉字号统一：小图不再被强行拉大成 1.75x 大字报，
+/// 仅在宽裕空间内做极克制微调（上限 1.08x），宽图平滑缩放到可用列宽。
+const MERMAID_MAX_NATURAL_UPSCALE: f32 = 1.08;
+const MERMAID_FIT_MARGIN_RATIO: f32 = 0.96;
+const MERMAID_WIDTH_QUANTIZE_STEP: f32 = 16.0;
 
-pub(super) const MERMAID_RENDER_CACHE_VERSION: u8 = 7;
+pub(super) const MERMAID_RENDER_CACHE_VERSION: u8 = 9;
 
 static PROCESS_MERMAID_CACHE: OnceLock<Result<tempfile::TempDir, String>> = OnceLock::new();
+
 /// Stable cache key for Mermaid content.
 pub fn mermaid_cache_key(source: &str) -> String {
     let mut hasher = DefaultHasher::new();
@@ -41,8 +45,15 @@ pub(super) fn mermaid_themed_cache_key<T: Hash>(source: &str, theme_identity: T)
 pub fn mermaid_display_cache_key<T: Hash>(source: &str, scale: f32, theme_identity: T) -> String {
     let mut hasher = DefaultHasher::new();
     mermaid_themed_cache_key(source, theme_identity).hash(&mut hasher);
-    scale.max(0.01).to_bits().hash(&mut hasher);
+    // 缩放比例量化到 0.01 精度，避免浮点尾差导致重复生成 display 缓存文件。
+    ((scale.max(0.01) * 100.0).round() as u32).hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+/// 将可用宽度按固定步长量化，避免窗口平滑拖拽时逐像素重算并写满临时 display 缓存。
+pub fn quantize_mermaid_display_width(width: f32) -> f32 {
+    let clamped = width.max(MERMAID_WIDTH_QUANTIZE_STEP);
+    (clamped / MERMAID_WIDTH_QUANTIZE_STEP).floor() * MERMAID_WIDTH_QUANTIZE_STEP
 }
 
 /// Counts diagram lines that materially contribute to rendered complexity.
@@ -64,39 +75,27 @@ pub fn semantic_mermaid_line_count(source: &str) -> usize {
         .count()
 }
 
-/// Display scale used by the editor for rendered Mermaid diagrams.
+/// 计算编辑器内嵌 Mermaid 显示缩放比例。
+///
+/// 设计取舍：所有图表共享 13.5px 基准字号，内嵌显示坚持“宁可贴近 1:1 自然比例、不暴力放大”，
+/// 使同一文档中流程图、时序图、甘特图、饼图与思维导图的视觉字号高度统一；
+/// 当图表宽于列宽时按 `available_width * 0.96` 平滑收拢，既保留留白又避免截断。
 pub fn mermaid_display_scale(
-    source: &str,
+    _source: &str,
     intrinsic_width: f32,
-    intrinsic_height: f32,
+    _intrinsic_height: f32,
     available_width: f32,
     _viewport_width: f32,
 ) -> f32 {
-    let line_count = semantic_mermaid_line_count(source);
     let intrinsic_width = intrinsic_width.max(1.0);
-    let available_width = available_width.max(1.0);
-    let fit_scale = available_width / intrinsic_width;
-    if line_count <= SIMPLE_MERMAID_LINE_LIMIT {
-        let target_scale = (available_width * MERMAID_SIMPLE_TARGET_WIDTH_RATIO / intrinsic_width)
-            .clamp(1.0, MERMAID_SIMPLE_MAX_SCALE);
-        return target_scale.min(fit_scale).max(0.01);
+    let usable_width = (available_width.max(1.0) * MERMAID_FIT_MARGIN_RATIO).max(1.0);
+    let fit_scale = usable_width / intrinsic_width;
+    if fit_scale < 1.0 {
+        return fit_scale.max(0.01);
     }
-
-    let _intrinsic_height = intrinsic_height.max(1.0);
-    let extra_lines = line_count.saturating_sub(SIMPLE_MERMAID_LINE_LIMIT) as f32;
-
-    let complexity_scale =
-        (1.0 + extra_lines * MERMAID_SCALE_PER_EXTRA_LINE).clamp(1.0, MERMAID_MAX_SCALE);
-    let target_column_width = available_width * MERMAID_COMPLEX_TARGET_WIDTH_RATIO;
-    let column_fit_scale = if intrinsic_width < target_column_width {
-        target_column_width / intrinsic_width
-    } else {
-        1.0
-    };
-    // 编辑器优先完整呈现图表；复杂度只能决定列内放大程度，不能把 SVG 推出内容列。
-    complexity_scale
-        .max(column_fit_scale)
-        .clamp(0.01, fit_scale.clamp(0.01, MERMAID_MAX_SCALE))
+    // 较小的图表仅做极轻微放大以增加清晰度，绝不突破 1.08x 破坏跨图表字号一致性。
+    let gentle_scale = (1.0 + (fit_scale - 1.0) * 0.15).clamp(1.0, MERMAID_MAX_NATURAL_UPSCALE);
+    gentle_scale.min(fit_scale).max(0.01)
 }
 
 pub(super) fn strip_fence_indent(line: &str) -> Option<&str> {
@@ -126,11 +125,6 @@ pub fn scale_mermaid_svg_for_display(
     let size = mermaid_svg_display_size(&rewritten)?;
     Ok((rewritten, size))
 }
-
-use super::svg::{
-    make_mermaid_display_background_transparent, mermaid_svg_display_size, rewrite_svg_root_tag,
-    svg_root_size, svg_root_tag_range,
-};
 
 pub(super) fn mermaid_cache_dir() -> anyhow::Result<PathBuf> {
     if let Ok(dirs) = gmark_config::AppDirs::from_system() {
@@ -172,52 +166,4 @@ pub(super) fn mermaid_cache_file_path_in(
         )
     })?;
     Ok(dir.join(format!("{key}.svg")))
-}
-
-pub(super) fn looks_like_supported_mermaid_source(source: &str) -> bool {
-    let mut in_frontmatter = false;
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed == "---" {
-            in_frontmatter = !in_frontmatter;
-            continue;
-        }
-        if in_frontmatter || trimmed.starts_with("%%") {
-            continue;
-        }
-
-        let lower = trimmed.to_ascii_lowercase();
-        return [
-            "sequencediagram",
-            "classdiagram",
-            "statediagram",
-            "erdiagram",
-            "pie",
-            "mindmap",
-            "journey",
-            "timeline",
-            "gantt",
-            "requirementdiagram",
-            "gitgraph",
-            "c4",
-            "sankey",
-            "quadrantchart",
-            "zenuml",
-            "block",
-            "packet",
-            "kanban",
-            "architecture",
-            "radar",
-            "treemap",
-            "xychart",
-            "flowchart",
-            "graph",
-        ]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix));
-    }
-    false
 }

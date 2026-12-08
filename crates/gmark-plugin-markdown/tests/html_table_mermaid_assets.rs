@@ -145,6 +145,23 @@ fn mermaid_theme_palette_derives_distinct_cache_keys_and_renders_svg() {
         .expect("simple Mermaid flowchart must render to SVG");
     assert!(svg.contains("<svg"));
     assert!(svg.contains("</svg>"));
+
+    // 即使 `<style>` 或 `<defs>` 出现在背景矩形之前，display SVG 也应正确透明化画布背景，
+    // 同时保留独立导出所需的完整背景 base SVG。
+    let sample_with_defs = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><style>text{}</style><defs><marker id=\"m\"/></defs><rect x=\"0\" y=\"0\" width=\"200\" height=\"100\" fill=\"#181a1f\"/><rect x=\"10\" y=\"10\" width=\"80\" height=\"40\" fill=\"#22252c\"/></svg>";
+    let (scaled_svg, size) = gmark_plugin_markdown::scale_mermaid_svg_for_display(sample_with_defs, 1.0)
+        .expect("display SVG scaling must succeed");
+    assert!(scaled_svg.contains("x=\"0\" y=\"0\" width=\"200\" height=\"100\" fill=\"none\""));
+    assert!(scaled_svg.contains("fill=\"#22252c\""));
+    assert!((size.width - 200.0).abs() < 0.5);
+
+    // 统一阅读缩放比例：小图不应被暴力放大到 1.5x+ 导致与大图字号失衡。
+    let small_scale =
+        gmark_plugin_markdown::mermaid_display_scale(source, 260.0, 120.0, 760.0, 1280.0);
+    let wide_scale =
+        gmark_plugin_markdown::mermaid_display_scale(source, 900.0, 200.0, 760.0, 1280.0);
+    assert!(small_scale >= 1.0 && small_scale <= 1.08);
+    assert!(wide_scale < 1.0 && wide_scale > 0.75);
 }
 
 #[test]

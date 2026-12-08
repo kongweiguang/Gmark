@@ -31,6 +31,7 @@ impl ExportFormat {
     }
 }
 
+pub use gmark_export::mermaid;
 pub use html::{
     ExportMediaDisplay, ExportMediaMode, ExportOptions, PreparedHtmlResources,
     contains_tibetan_text, copy_export_asset_cancellable, count_local_resource_cards,

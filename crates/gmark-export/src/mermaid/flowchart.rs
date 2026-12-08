@@ -1,10 +1,61 @@
 // @author kongweiguang
 
-//! Flowchart-specific layout normalization and SVG edge smoothing.
+//! Flowchart 方向识别、决策分支几何归一化与前向边平滑。
+//!
+//! 统一在 `gmark-export` 维护，使编辑器预览与 HTML/PDF 导出获得完全一致的连线质量；
+//! 同时修复了旧实现未跳过前置 YAML frontmatter 导致带 frontmatter 的流程图跳过归一化的问题。
 
-pub(crate) const MERMAID_FLOWCHART_SPACING: f32 = 64.0;
+pub(crate) const MERMAID_FLOWCHART_SPACING: f32 = 56.0;
 pub(crate) const MERMAID_ARROW_TIP_EXTENSION: f32 = 5.0;
 
+/// 流程图主方向。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlowchartDirection {
+    TopDown,
+    BottomUp,
+    LeftRight,
+    RightLeft,
+}
+
+/// 跳过前置 YAML frontmatter 与 `%%` 注释行后，返回首条有效 Mermaid 声明行。
+pub(crate) fn first_mermaid_header_line(source: &str) -> Option<&str> {
+    let mut in_frontmatter = false;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "---" {
+            in_frontmatter = !in_frontmatter;
+            continue;
+        }
+        if in_frontmatter || trimmed.starts_with("%%") {
+            continue;
+        }
+        return Some(trimmed);
+    }
+    None
+}
+
+/// 识别流程图方向；跳过 frontmatter 与注释行，避免配置头导致识别失效。
+pub(crate) fn flowchart_direction(source: &str) -> Option<FlowchartDirection> {
+    let header = first_mermaid_header_line(source)?;
+    let mut parts = header.split_whitespace();
+    let kind = parts.next()?;
+    if !kind.eq_ignore_ascii_case("flowchart") && !kind.eq_ignore_ascii_case("graph") {
+        return None;
+    }
+    Some(
+        match parts.next().unwrap_or("TD").to_ascii_uppercase().as_str() {
+            "BT" => FlowchartDirection::BottomUp,
+            "LR" => FlowchartDirection::LeftRight,
+            "RL" => FlowchartDirection::RightLeft,
+            _ => FlowchartDirection::TopDown,
+        },
+    )
+}
+
+/// 将菱形判断节点出发的分支端点与标签锚点规范到对称展开的位置，避免分支回折挤叠。
 pub(crate) fn normalize_flowchart_decision_branches(
     layout: &mut mermaid_rs_renderer::Layout,
     direction: FlowchartDirection,
@@ -78,7 +129,7 @@ pub(crate) fn normalize_flowchart_decision_branches(
                 (end.0 - start.0).abs()
             }
         };
-        let label_gap = (primary_gap * 0.33).clamp(28.0, 64.0);
+        let label_gap = (primary_gap * 0.35).clamp(24.0, 56.0);
         let tail = (primary_gap * 0.12).clamp(10.0, 18.0);
         let (label_anchor, last_port) = match direction {
             FlowchartDirection::TopDown => ((end.0, end.1 - label_gap), (end.0, end.1 - tail)),
@@ -104,47 +155,7 @@ fn branch_side(delta: f32, edge_index: usize) -> f32 {
     }
 }
 
-pub(crate) fn mermaid_render_options(source: &str) -> mermaid_rs_renderer::RenderOptions {
-    let mut options = mermaid_rs_renderer::RenderOptions::modern();
-    if flowchart_direction(source).is_some() {
-        options = options
-            .with_node_spacing(MERMAID_FLOWCHART_SPACING)
-            .with_rank_spacing(MERMAID_FLOWCHART_SPACING);
-    }
-    // 网格路由会把短分支挤进同一条狭窄通道，圆角化后形成明显的 S 形回折。
-    // 普通分层路由更接近 Mermaid JS：分支从判断节点自然展开，且仍避让节点。
-    options.layout.flowchart.routing.enable_grid_router = false;
-    options
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum FlowchartDirection {
-    TopDown,
-    BottomUp,
-    LeftRight,
-    RightLeft,
-}
-
-pub(crate) fn flowchart_direction(source: &str) -> Option<FlowchartDirection> {
-    let header = source.lines().find_map(|line| {
-        let line = line.trim();
-        (!line.is_empty() && !line.starts_with("%%")).then_some(line)
-    })?;
-    let mut parts = header.split_whitespace();
-    let kind = parts.next()?;
-    if !kind.eq_ignore_ascii_case("flowchart") && !kind.eq_ignore_ascii_case("graph") {
-        return None;
-    }
-    Some(
-        match parts.next().unwrap_or("TD").to_ascii_uppercase().as_str() {
-            "BT" => FlowchartDirection::BottomUp,
-            "LR" => FlowchartDirection::LeftRight,
-            "RL" => FlowchartDirection::RightLeft,
-            _ => FlowchartDirection::TopDown,
-        },
-    )
-}
-
+/// 将流程图前向折线边平滑为连续三次贝塞尔曲线，末端切线保持与箭头方向一致。
 pub(crate) fn smooth_forward_flowchart_edges(source: &str, svg: &str) -> String {
     let Some(direction) = flowchart_direction(source) else {
         return svg.to_string();
@@ -224,7 +235,6 @@ fn smooth_flowchart_edge_path(path: &str, direction: FlowchartDirection) -> Stri
         end[1] - end_tangent_unit[1] * handle,
     ];
 
-    // 中段使用连续曲线；末端控制点保持原入射方向，箭头会沿正确切线进入节点。
     let curve = format!(
         "M {:.3},{:.3} C {:.3},{:.3} {:.3},{:.3} {:.3},{:.3}",
         start[0],

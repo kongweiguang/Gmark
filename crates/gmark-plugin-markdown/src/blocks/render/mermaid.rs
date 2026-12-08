@@ -275,6 +275,17 @@ impl Block {
             .child(export_button)
             .child(expand_button)
             .child(copy_button);
+        let diagram_label = parse_mermaid_fence_source(
+            self.record
+                .raw_fallback
+                .as_deref()
+                .unwrap_or_else(|| self.display_text()),
+        )
+        .and_then(|parsed| detect_mermaid_diagram_label(&parsed.body));
+        let header_title = match diagram_label {
+            Some(kind) if viewport_width >= 520.0 => format!("mermaid · {kind}"),
+            _ => "mermaid".to_owned(),
+        };
         let header = div()
             .id("mermaid-workbench-toolbar")
             .debug_selector(|| "mermaid-workbench-toolbar".to_owned())
@@ -296,12 +307,13 @@ impl Block {
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .text_size(px((t.code_size + 1.0).max(12.0)))
+                    .text_size(px((t.code_size).max(12.0)))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(wb.text_primary)
-                    .child("mermaid")
+                    .text_color(wb.text_secondary)
+                    .child(header_title)
             }))
-            .child(mode_switch)
+            // 只读预览态隐藏不可点击的模式切换器，避免出现灰态禁用按钮制造视觉噪音。
+            .when(!read_only, |bar| bar.child(mode_switch))
             .child(actions);
 
         let available_width = effective_image_width(self, viewport_width, d).max(1.0);
@@ -340,25 +352,56 @@ impl Block {
         .right_0()
         .bottom_0();
 
+        let preview_dblclick_render = self.last_successful_mermaid_render.clone();
+        let preview_dblclick_key = self.mermaid_preview_key;
+        // 仅当渲染后的图表真实超出当前预览盒尺寸时才挂载内部滚动容器，
+        // 避免普通短图吞噬鼠标滚轮导致外层文档滚动卡顿。
+        let preview_needs_scroll = |pane_width: f32, pane_height: f32| {
+            self.last_successful_mermaid_render.as_ref().is_some_and(|r| {
+                r.display_height + MERMAID_PREVIEW_VERTICAL_INSET > pane_height + 1.0
+                    || r.display_width + 32.0 > pane_width + 1.0
+            })
+        };
         let body = match mode {
-            MermaidViewMode::Preview => div()
-                .id("mermaid-preview-pane")
-                .debug_selector(|| "mermaid-preview-pane".to_owned())
-                .w_full()
-                .h(px(heights.preview_height))
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .overflow_y_scroll()
-                .track_scroll(&preview_scroll_handle)
-                .bg(wb.solid_surface)
-                .child(self.render_mermaid_content(
-                    theme,
-                    window,
-                    available_width,
-                    heights.preview_height,
-                    cx,
-                ))
-                .into_any_element(),
+            MermaidViewMode::Preview => {
+                let needs_scroll = preview_needs_scroll(available_width, heights.preview_height);
+                div()
+                    .id("mermaid-preview-pane")
+                    .debug_selector(|| "mermaid-preview-pane".to_owned())
+                    .w_full()
+                    .h(px(heights.preview_height))
+                    .min_w(px(0.0))
+                    .when(needs_scroll, |pane| {
+                        pane.overflow_scroll().track_scroll(&preview_scroll_handle)
+                    })
+                    .when(!needs_scroll, |pane| pane.overflow_hidden())
+                    .bg(wb.solid_surface)
+                    .on_click(cx.listener(move |block, event: &ClickEvent, window, cx| {
+                        if event.click_count() < 2 {
+                            return;
+                        }
+                        if read_only {
+                            if let (Some(rendered), Some(preview_key)) =
+                                (preview_dblclick_render.clone(), preview_dblclick_key)
+                            {
+                                cx.emit(BlockEvent::RequestOpenMermaidOverlay {
+                                    preview_key,
+                                    rendered,
+                                });
+                            }
+                        } else {
+                            block.set_mermaid_view_mode(MermaidViewMode::Split, window, cx);
+                        }
+                    }))
+                    .child(self.render_mermaid_content(
+                        theme,
+                        window,
+                        available_width,
+                        heights.preview_height,
+                        cx,
+                    ))
+                    .into_any_element()
+            }
             MermaidViewMode::Source => div()
                 .id("mermaid-source-pane")
                 .debug_selector(|| "mermaid-source-pane".to_owned())
@@ -403,8 +446,7 @@ impl Block {
                             .w_full()
                             .h(px(heights.preview_height))
                             .min_w(px(0.0))
-                            .overflow_hidden()
-                            .overflow_y_scroll()
+                            .overflow_scroll()
                             .track_scroll(&preview_scroll_handle)
                             .child(preview),
                     )
@@ -430,7 +472,7 @@ impl Block {
                     .bg(wb.solid_surface)
                     .child(
                         div()
-                            .id("mermaid-split-preview-wide")
+                            .id("mermaid-split-source-wide")
                             .w(Length::Definite(relative(0.5)))
                             .h_full()
                             .min_w(px(0.0))
@@ -451,8 +493,7 @@ impl Block {
                             .w(Length::Definite(relative(0.5)))
                             .h_full()
                             .min_w(px(0.0))
-                            .overflow_hidden()
-                            .overflow_y_scroll()
+                            .overflow_scroll()
                             .track_scroll(&preview_scroll_handle)
                             .child(preview),
                     )
@@ -460,7 +501,7 @@ impl Block {
             }
         };
 
-        self.render_shell(block_id, true, CursorStyle::PointingHand, (0.0, 0.0), d, cx)
+        self.render_shell(block_id, true, CursorStyle::Arrow, (0.0, 0.0), d, cx)
             .debug_selector(|| "mermaid-workbench".to_owned())
             .relative()
             .min_h(px(0.0))

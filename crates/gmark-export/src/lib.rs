@@ -15,6 +15,7 @@ mod html;
 mod images;
 mod markup;
 mod math;
+pub mod mermaid;
 mod options;
 mod resources;
 mod theme;
@@ -34,6 +35,11 @@ pub use html::{
     render_chromium_pdf_html_with_locale, render_chromium_pdf_html_with_options, render_html,
     render_html_fragment_with_base_dir, render_html_fragment_with_options,
     render_html_with_base_dir, render_html_with_locale, render_html_with_options,
+};
+pub use mermaid::{
+    MERMAID_BASE_FONT_SIZE, MERMAID_FONT_FAMILY, MermaidPalette, blend_rgb,
+    build_mermaid_render_options, contrast_text_rgb, detect_mermaid_diagram_label,
+    looks_like_supported_mermaid, relative_luminance, render_mermaid_svg, rgb_to_hex,
 };
 pub use options::{ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions};
 pub use resources::{

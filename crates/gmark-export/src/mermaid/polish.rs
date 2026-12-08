@@ -1,0 +1,295 @@
+// @author kongweiguang
+
+//! Mermaid 布局级风格规整与轻量 SVG 抛光。
+//!
+//! 优先在 `mermaid_rs_renderer::Layout` 结构层直接改写各图表的配色与样式（零字符串脆弱性），
+//! 仅对 `render_svg` 内部写死无法通过 `Theme`/`LayoutConfig` 覆盖的少量属性（如硬编码浅灰网格线、
+//! 硬编码亮色象限/时间轴背景、生硬 3px 圆角、以及 ER 无属性实体的表头遮挡描边缺陷）做精准后处理。
+
+use mermaid_rs_renderer::layout::DiagramData;
+use mermaid_rs_renderer::{DiagramKind, Layout};
+
+use super::palette::{MermaidPalette, blend_rgb, rgb_to_hex};
+
+/// 在 `compute_layout` 之后、`render_svg` 之前，把各图表的布局颜色收口到统一主题色板。
+pub(crate) fn unify_layout_theme(layout: &mut Layout, palette: MermaidPalette) {
+    // ER 实体默认使用稳定实色表面，与流程图/状态图/类图保持同一套卡片层次，避免镂空黑框感。
+    if layout.kind == DiagramKind::Er {
+        let surface_hex = rgb_to_hex(palette.surface);
+        for node in layout.nodes.values_mut() {
+            if node.style.fill.is_none() {
+                node.style.fill = Some(surface_hex.clone());
+            }
+        }
+    }
+
+    let soft_series = palette.soft_series_8();
+    let line_series = palette.soft_accent_line_series_6();
+
+    match &mut layout.diagram {
+        DiagramData::Gantt(gantt) => {
+            // 甘特图分组采用克制斑马纹与主题色条，摒弃随机 180° 色相旋转与亮白膏药。
+            let band_even = rgb_to_hex(palette.surface_subtle);
+            let band_odd = rgb_to_hex(palette.surface);
+            for (idx, section) in gantt.sections.iter_mut().enumerate() {
+                section.color = rgb_to_hex(line_series[idx % line_series.len()]);
+                section.band_color = if idx.is_multiple_of(2) {
+                    band_even.clone()
+                } else {
+                    band_odd.clone()
+                };
+            }
+            for task in &mut gantt.tasks {
+                // 使用任务行中心 Y 匹配分组区间，避免首行上边界与上一分组下边界重合导致错配。
+                let task_mid_y = task.y + gantt.row_height * 0.5;
+                let section_idx = gantt
+                    .sections
+                    .iter()
+                    .position(|s| task_mid_y >= s.y && task_mid_y <= s.y + s.height)
+                    .unwrap_or(0);
+                task.color = rgb_to_hex(palette.gantt_task_rgb(task.status, section_idx));
+            }
+        }
+        DiagramData::Journey(journey) => {
+            for (idx, actor) in journey.actors.iter_mut().enumerate() {
+                actor.color = rgb_to_hex(soft_series[idx % soft_series.len()]);
+            }
+            for (idx, section) in journey.sections.iter_mut().enumerate() {
+                section.color = rgb_to_hex(soft_series[idx % soft_series.len()]);
+            }
+            for task in &mut journey.tasks {
+                if let Some(score) = task.score {
+                    // 按分值区间映射主题语义色，并控制底色明度使 `primary_text_color` 分值数字始终清晰可读。
+                    let semantic = if score >= 4.5 {
+                        palette.series[1] // tip / positive
+                    } else if score >= 3.0 {
+                        palette.series[3] // warning / neutral
+                    } else {
+                        palette.series[4] // caution / friction
+                    };
+                    task.score_color = rgb_to_hex(palette.readable_badge_fill(semantic));
+                } else {
+                    task.score_color = rgb_to_hex(palette.surface_subtle);
+                }
+            }
+        }
+        DiagramData::Quadrant(quad) => {
+            for (idx, point) in quad.points.iter_mut().enumerate() {
+                point.color = rgb_to_hex(soft_series[idx % soft_series.len()]);
+            }
+        }
+        DiagramData::XYChart(xy) => {
+            for (idx, bar) in xy.bars.iter_mut().enumerate() {
+                bar.color = rgb_to_hex(soft_series[idx % soft_series.len()]);
+            }
+            for (idx, line) in xy.lines.iter_mut().enumerate() {
+                line.color = rgb_to_hex(soft_series[(idx + 1) % soft_series.len()]);
+            }
+        }
+        DiagramData::Sankey(sankey) => {
+            for (idx, node) in sankey.nodes.iter_mut().enumerate() {
+                node.color = rgb_to_hex(soft_series[idx % soft_series.len()]);
+            }
+            for link in &mut sankey.links {
+                if let Some(src) = sankey.nodes.iter().find(|n| n.id == link.source) {
+                    link.color_start = src.color.clone();
+                }
+                if let Some(dst) = sankey.nodes.iter().find(|n| n.id == link.target) {
+                    link.color_end = dst.color.clone();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 轻量 SVG 视觉抛光：统一节点圆角、替换渲染器内写死的亮色辅助色、并修复 ER 无属性实体描边被遮挡的问题。
+pub(crate) fn polish_rendered_svg(
+    svg: &str,
+    kind: DiagramKind,
+    palette: MermaidPalette,
+) -> String {
+    let mut out = svg.to_string();
+
+    // 1. 统一节点卡片的现代柔和圆角（3px -> 6px，Gantt 条 3px -> 4px），
+    //    让流程图、时序图、类图、状态图与 ER 图具备同一套 Apple/Linear 几何质感。
+    out = out.replace("rx=\"3\" ry=\"3\"", "rx=\"6\" ry=\"6\"");
+    if kind == DiagramKind::Gantt {
+        out = out.replace("rx=\"3\" fill=\"", "rx=\"4\" fill=\"");
+    }
+
+    // 2. 替换 `mermaid-rs-renderer` 中硬编码且无法通过 Theme 覆盖的亮色辅助色。
+    let grid_hex = rgb_to_hex(palette.border_subtle);
+    let text_hex = rgb_to_hex(palette.text);
+    let surface_hex = rgb_to_hex(palette.surface);
+    let bg_hex = rgb_to_hex(palette.background);
+
+    match kind {
+        DiagramKind::Gantt => {
+            // 根治深色模式下甘特图刺眼白网格线 `#E2E8F0`
+            out = out.replace(
+                "stroke=\"#E2E8F0\"",
+                &format!("stroke=\"{grid_hex}\""),
+            );
+            // 柔和化任务条边框，避免高对比边框与网格线缠绕
+            let primary_border = rgb_to_hex(palette.border);
+            out = out.replace(
+                &format!("stroke=\"{primary_border}\" stroke-width=\"1\"/>"),
+                &format!("stroke=\"{bg_hex}\" stroke-width=\"1\" stroke-opacity=\"0.45\"/>"),
+            );
+        }
+        DiagramKind::Er => {
+            // 修复无属性 ER 实体（如 WORKSPACE）被同尺寸无描边表头矩形盖住外框描边的缺陷。
+            out = fix_er_header_overpaint(&out);
+            // 将 PK/FK/UK 硬编码徽章色收口为当前主题柔和语义色。
+            let pk_hex = rgb_to_hex(blend_rgb(
+                palette.series[0],
+                palette.background,
+                if palette.is_dark { 0.72 } else { 0.85 },
+            ));
+            let fk_hex = rgb_to_hex(blend_rgb(
+                palette.series[1],
+                palette.background,
+                if palette.is_dark { 0.72 } else { 0.85 },
+            ));
+            let uk_hex = rgb_to_hex(blend_rgb(
+                palette.series[2],
+                palette.background,
+                if palette.is_dark { 0.72 } else { 0.85 },
+            ));
+            out = out
+                .replace("fill=\"#1D4ED8\"", &format!("fill=\"{pk_hex}\""))
+                .replace("fill=\"#0F766E\"", &format!("fill=\"{fk_hex}\""))
+                .replace("fill=\"#7C3AED\"", &format!("fill=\"{uk_hex}\""));
+        }
+        DiagramKind::Quadrant => {
+            let q0 = rgb_to_hex(blend_rgb(
+                palette.series[0],
+                palette.background,
+                if palette.is_dark { 0.14 } else { 0.10 },
+            ));
+            let q1 = rgb_to_hex(blend_rgb(
+                palette.series[1],
+                palette.background,
+                if palette.is_dark { 0.12 } else { 0.08 },
+            ));
+            let q2 = rgb_to_hex(blend_rgb(
+                palette.series[2],
+                palette.background,
+                if palette.is_dark { 0.12 } else { 0.08 },
+            ));
+            let q3 = rgb_to_hex(blend_rgb(
+                palette.series[3],
+                palette.background,
+                if palette.is_dark { 0.10 } else { 0.06 },
+            ));
+            out = out
+                .replace("fill=\"#ECECFF\"", &format!("fill=\"{q0}\""))
+                .replace("fill=\"#f1f1ff\"", &format!("fill=\"{q1}\""))
+                .replace("fill=\"#f6f6ff\"", &format!("fill=\"{q2}\""))
+                .replace("fill=\"#fbfbff\"", &format!("fill=\"{q3}\""))
+                .replace("stroke=\"#c7c7f1\"", &format!("stroke=\"{grid_hex}\""))
+                .replace("fill=\"#131300\"", &format!("fill=\"{text_hex}\""));
+        }
+        DiagramKind::Timeline => {
+            let cards = palette.soft_card_series_6().map(rgb_to_hex);
+            for (legacy, themed) in [
+                ("#ECECFF", &cards[0]),
+                ("#FFE6CC", &cards[1]),
+                ("#D5E8D4", &cards[2]),
+                ("#F8CECC", &cards[3]),
+                ("#FFF2CC", &cards[4]),
+                ("#E1D5E7", &cards[5]),
+            ] {
+                out = out.replace(&format!("fill=\"{legacy}\""), &format!("fill=\"{themed}\""));
+            }
+        }
+        DiagramKind::XYChart => {
+            out = out
+                .replace("stroke=\"#ccc\"", &format!("stroke=\"{grid_hex}\""))
+                .replace("stroke=\"white\"", &format!("stroke=\"{surface_hex}\""));
+        }
+        DiagramKind::Radar => {
+            let line_hex = rgb_to_hex(palette.line);
+            out = out
+                .replace("stroke=\"#DEDEDE\"", &format!("stroke=\"{grid_hex}\""))
+                .replace("stroke=\"#333333\"", &format!("stroke=\"{line_hex}\""));
+        }
+        _ => {}
+    }
+
+    out
+}
+
+/// 修复 `mermaid-rs-renderer` 的 `render_er_node` 在实体无属性时输出两个同坐标、同尺寸 `<rect>`
+/// 且后一个无 `stroke` 盖住外框描边的缺陷：合并为单个保留表头底色与完整外框描边的 `<rect>`。
+fn fix_er_header_overpaint(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut cursor = 0;
+
+    while let Some(rel_first) = svg[cursor..].find("<rect ") {
+        let first_start = cursor + rel_first;
+        out.push_str(&svg[cursor..first_start]);
+        let Some(first_len) = svg[first_start..].find("/>").map(|i| i + 2) else {
+            out.push_str(&svg[first_start..]);
+            return out;
+        };
+        let first_end = first_start + first_len;
+        let first_tag = &svg[first_start..first_end];
+
+        if svg[first_end..].starts_with("<rect ")
+            && let Some(second_len) = svg[first_end..].find("/>").map(|i| i + 2)
+        {
+            let second_end = first_end + second_len;
+            let second_tag = &svg[first_end..second_end];
+            if let Some(merged) = try_merge_identical_er_header_rects(first_tag, second_tag) {
+                out.push_str(&merged);
+                cursor = second_end;
+                continue;
+            }
+        }
+
+        out.push_str(first_tag);
+        cursor = first_end;
+    }
+    out.push_str(&svg[cursor..]);
+    out
+}
+
+fn try_merge_identical_er_header_rects(outer: &str, inner: &str) -> Option<String> {
+    if !outer.contains("stroke=") || inner.contains("stroke=") {
+        return None;
+    }
+    let outer_geom = extract_rect_geometry(outer)?;
+    let inner_geom = extract_rect_geometry(inner)?;
+    if outer_geom != inner_geom {
+        return None;
+    }
+    let header_fill = extract_attr(inner, "fill")?;
+    let fill_marker = "fill=\"";
+    let fill_start = outer.find(fill_marker)? + fill_marker.len();
+    let fill_len = outer[fill_start..].find('"')?;
+    let fill_end = fill_start + fill_len;
+    Some(format!(
+        "{}{}{}",
+        &outer[..fill_start],
+        header_fill,
+        &outer[fill_end..]
+    ))
+}
+
+fn extract_rect_geometry<'a>(tag: &'a str) -> Option<(&'a str, &'a str, &'a str, &'a str)> {
+    Some((
+        extract_attr(tag, "x")?,
+        extract_attr(tag, "y")?,
+        extract_attr(tag, "width")?,
+        extract_attr(tag, "height")?,
+    ))
+}
+
+fn extract_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!(" {name}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let len = tag[start..].find('"')?;
+    Some(&tag[start..start + len])
+}

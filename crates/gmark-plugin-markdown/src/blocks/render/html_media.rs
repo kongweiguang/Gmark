@@ -293,12 +293,10 @@ impl Block {
             .to_string();
 
         let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
-        let available_width = available_width.max(1.0);
+        // 按 16px 量化可用宽度，避免窗口连续拖拽时逐像素重算并写出大量废弃 display 缓存。
+        let quantized_width = quantize_mermaid_display_width(available_width.max(1.0));
         let palette = MermaidThemePalette::from_theme(theme);
-        let key = preview_key(
-            &raw,
-            (available_width.to_bits(), viewport_width.to_bits(), palette),
-        );
+        let key = preview_key(&raw, (quantized_width.to_bits(), palette));
         if self.mermaid_preview_key != Some(key) {
             self.mermaid_preview_key = Some(key);
             self.mermaid_successful_preview_key = None;
@@ -316,7 +314,7 @@ impl Block {
                                 .and_then(|parsed| {
                                     render_mermaid_svg_for_display_with_palette(
                                         &parsed,
-                                        available_width,
+                                        quantized_width,
                                         viewport_width,
                                         palette,
                                     )

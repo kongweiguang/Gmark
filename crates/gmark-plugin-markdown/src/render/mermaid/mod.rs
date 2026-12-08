@@ -1,6 +1,10 @@
 // @author kongweiguang
 
 //! Mermaid fenced-block parsing and SVG rendering helpers.
+//!
+//! 实际图表渲染、主题派生与布局抛光委托给 `gmark_infrastructure::export::mermaid`，
+//! 确保编辑器内嵌预览、大图查看器与 HTML/PDF/PNG 导出完全同源；
+//! 本模块仅负责围栏解析、磁盘缓存与编辑器显示尺寸缩放。
 
 use std::fs;
 use std::hash::Hash;
@@ -13,21 +17,20 @@ use gmark_ui::theme::Theme;
 
 static CACHE_TMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-mod flowchart;
-use flowchart::*;
 mod cache;
 mod svg;
 mod theme;
 
 pub use cache::{
     mermaid_cache_key, mermaid_display_cache_key, mermaid_display_scale,
-    scale_mermaid_svg_for_display, semantic_mermaid_line_count,
+    quantize_mermaid_display_width, scale_mermaid_svg_for_display, semantic_mermaid_line_count,
 };
+pub use gmark_infrastructure::export::mermaid::detect_mermaid_diagram_label;
 pub use theme::MermaidThemePalette;
 
 use cache::{
-    looks_like_supported_mermaid_source, mermaid_cache_dir, mermaid_cache_file_path_in,
-    mermaid_themed_cache_key, process_mermaid_cache_dir, strip_fence_indent,
+    mermaid_cache_dir, mermaid_cache_file_path_in, mermaid_themed_cache_key,
+    process_mermaid_cache_dir, strip_fence_indent,
 };
 use svg::{mermaid_svg_display_size, mermaid_svg_intrinsic_size};
 
@@ -72,13 +75,13 @@ pub struct MermaidSource {
 /// Result of rendering a Mermaid diagram into an SVG cache file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MermaidSvgRender {
-    /// Path to the SVG file consumed by GPUI's image element.
+    /// Path to the display SVG file consumed by GPUI's inline image element (transparent backdrop).
     pub path: PathBuf,
-    /// SVG document content, used by export paths.
+    /// Canonical 1:1 standalone SVG with theme background, used by export and overlay paths.
     pub svg: String,
-    /// Concrete display width encoded into the cached SVG.
+    /// Concrete display width encoded into the cached inline display SVG.
     pub display_width: f32,
-    /// Concrete display height encoded into the cached SVG.
+    /// Concrete display height encoded into the cached inline display SVG.
     pub display_height: f32,
     /// Scale applied to the renderer's intrinsic SVG size for editor display.
     pub display_scale: f32,
@@ -255,25 +258,26 @@ where
     let display_key = mermaid_display_cache_key(&source.body, scale, theme_identity);
     let display_path = mermaid_cache_file_path_in(cache_dir, "display", &display_key)?;
     if display_path.exists() {
-        let svg = fs::read_to_string(&display_path).with_context(|| {
+        let display_svg = fs::read_to_string(&display_path).with_context(|| {
             format!(
                 "failed to read Mermaid display SVG cache '{}'",
                 display_path.display()
             )
         })?;
-        // display 缓存保留原始 viewBox，但根 width/height 才是 GPUI 实际布局尺寸。
-        let size = mermaid_svg_display_size(&svg)?;
+        // display 缓存保留原始 viewBox，但根 width/height 才是 GPUI 实际布局尺寸；
+        // 返回给导出与大图查看器的 `svg` 则始终使用带主题底色的 1:1 `base_svg`。
+        let size = mermaid_svg_display_size(&display_svg)?;
         return Ok(MermaidSvgRender {
             path: display_path,
-            svg,
+            svg: base_svg,
             display_width: size.width,
             display_height: size.height,
             display_scale: scale,
         });
     }
 
-    let (svg, size) = scale_mermaid_svg_for_display(&base_svg, scale)?;
-    write_cache_file_atomic(&display_path, &svg).with_context(|| {
+    let (display_svg, size) = scale_mermaid_svg_for_display(&base_svg, scale)?;
+    write_cache_file_atomic(&display_path, &display_svg).with_context(|| {
         format!(
             "failed to write Mermaid display SVG cache '{}'",
             display_path.display()
@@ -281,7 +285,7 @@ where
     })?;
     Ok(MermaidSvgRender {
         path: display_path,
-        svg,
+        svg: base_svg,
         display_width: size.width,
         display_height: size.height,
         display_scale: scale,
@@ -349,21 +353,5 @@ pub fn render_mermaid_raw_with_palette(
     source: &str,
     palette: MermaidThemePalette,
 ) -> anyhow::Result<String> {
-    if !looks_like_supported_mermaid_source(source) {
-        return Err(anyhow::anyhow!("unsupported Mermaid diagram"));
-    }
-    let mut options = mermaid_render_options(source);
-    options.theme = palette.to_renderer_theme();
-    let parsed = mermaid_rs_renderer::parse_mermaid_strict(source)
-        .map_err(|err| anyhow::anyhow!("{err}"))?;
-    let mut layout =
-        mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
-    if let Some(direction) = flowchart_direction(source) {
-        normalize_flowchart_decision_branches(&mut layout, direction);
-    }
-    let svg = mermaid_rs_renderer::render_svg(&layout, &options.theme, &options.layout);
-    if svg.contains("class=\"error-text\"") || svg.contains("Syntax error in text") {
-        return Err(anyhow::anyhow!("Mermaid syntax error"));
-    }
-    Ok(smooth_forward_flowchart_edges(source, &svg))
+    gmark_infrastructure::export::mermaid::render_mermaid_svg(source, palette.to_core_palette())
 }
