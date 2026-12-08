@@ -274,7 +274,7 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
         assert_eq!(menus[3].id.as_ref(), "menu.help");
     }
 
-    // 2. Markdown 第 4 菜单包含专注/打字机、顺序统一的 HTML/PDF/PNG 导出与导出选区，无重复显示大纲。
+    // 2. Markdown 第 4 菜单包含专注/打字机、顺序统一的 HTML/PDF/PNG/Typst 导出与导出选区，无重复显示大纲。
     let md_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::MARKDOWN), None);
     assert_eq!(md_menus.len(), 5);
     assert_eq!(md_menus[3].id.as_ref(), "menu.format.markdown");
@@ -293,7 +293,8 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
         vec![
             "menu.format.export.html",
             "menu.format.export.pdf",
-            "menu.format.export.image"
+            "menu.format.export.image",
+            "menu.format.export.typst"
         ]
     );
     assert!(!action_ids(&md_menus[3].items).contains(&"menu.format.outline"));

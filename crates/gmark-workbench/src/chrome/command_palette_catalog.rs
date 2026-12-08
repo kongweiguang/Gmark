@@ -5,10 +5,17 @@
 //! 命令可用性 100% 由当前焦点 `PaneItemHandle::capabilities(cx)` 决定，
 //! 不读取根壳空状态，从而从根源消除多窗格下命令面板错误禁用或误启用的问题（BUG-06）。
 
+use std::sync::{Arc, OnceLock};
+
 use gmark_document_core::DocumentCapabilities;
+use gmark_i18n::{
+    BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, I18nCatalog, TranslationBundle,
+};
+use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
 
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
+use crate::i18n::is_chinese_strings;
 
 const MAX_PALETTE_RESULTS: usize = 100;
 
@@ -34,8 +41,18 @@ pub enum CommandCapabilityRequirement {
     HasDocumentSidebar,
     /// 需要焦点项支持正文复制与全选。
     SelectableText,
-    /// 需要焦点项支持整文档导出（HTML / PDF / PNG）。
+    /// 需要焦点项支持整文档导出（任一导出目标）。
     Exportable,
+    /// 需要焦点项支持导出为 HTML。
+    ExportHtml,
+    /// 需要焦点项支持导出为 PDF。
+    ExportPdf,
+    /// 需要焦点项支持导出为 PNG 图片。
+    ExportImage,
+    /// 需要焦点项支持导出为 Typst `.typ` 源码。
+    ExportTypst,
+    /// 需要焦点项支持导出为 SVG。
+    ExportSvg,
     /// 需要焦点项支持导出当前选区。
     ExportableSelection,
     /// 需要焦点项支持同文档拆分视图。
@@ -68,6 +85,11 @@ impl CommandCapabilityRequirement {
             Self::HasDocumentSidebar => capabilities.has_document_sidebar,
             Self::SelectableText => capabilities.selectable_text,
             Self::Exportable => capabilities.exportable,
+            Self::ExportHtml => capabilities.can_export_html(),
+            Self::ExportPdf => capabilities.can_export_pdf(),
+            Self::ExportImage => capabilities.can_export_image(),
+            Self::ExportTypst => capabilities.can_export_typst(),
+            Self::ExportSvg => capabilities.can_export_svg(),
             Self::ExportableSelection => capabilities.exportable_selection,
             Self::CanSplitSameDocument => capabilities.can_split_same_document,
             Self::SupportsViewModes => capabilities.supports_view_modes,
@@ -217,6 +239,23 @@ pub fn fuzzy_match_score(haystack: &str, query: &str) -> Option<i64> {
         }
     }
     None
+}
+
+/// 读取 `gmark-i18n` 内置 `typst_export` 分组文案（进程级 `OnceLock` 缓存，零重复解析）。
+#[must_use]
+pub(crate) fn typst_export_i18n(strings: &I18nStrings, key: &str) -> String {
+    static EN_BUNDLE: OnceLock<Arc<TranslationBundle>> = OnceLock::new();
+    static ZH_BUNDLE: OnceLock<Arc<TranslationBundle>> = OnceLock::new();
+    let bundle = if is_chinese_strings(strings) {
+        ZH_BUNDLE.get_or_init(|| {
+            I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_arc()
+        })
+    } else {
+        EN_BUNDLE.get_or_init(|| {
+            I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_arc()
+        })
+    };
+    bundle.translate_group("typst_export", key)
 }
 
 pub use crate::chrome::command_palette_defaults::{

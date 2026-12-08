@@ -1,0 +1,39 @@
+{
+  "author": "kongweiguang",
+  "catalogs": {
+    "en-US": {
+      "typst_export": {
+        "menu_export_typst": "Typst (.typ)",
+        "menu_export_svg": "SVG",
+        "palette_export_image_desc": "Export focused document as PNG image",
+        "palette_export_selection_desc": "Export selected content in the focused document",
+        "palette_export_typst_desc": "Export focused document to Typst (.typ) source",
+        "palette_export_svg_desc": "Export focused document to SVG vector graphics",
+        "format_menu_typst_label": "Typst",
+        "format_menu_mode_split": "Split",
+        "format_menu_mode_source": "Source",
+        "format_menu_mode_preview": "Preview",
+        "sidebar_typst_outline": "Outline",
+        "sidebar_typst_info": "Document Info",
+        "status_bar_typst_live_disabled": "Typst does not support Live mode; use Split, Source, or Preview"
+      }
+    },
+    "zh-CN": {
+      "typst_export": {
+        "menu_export_typst": "Typst (.typ)",
+        "menu_export_svg": "SVG",
+        "palette_export_image_desc": "将当前焦点文档导出为 PNG 图片",
+        "palette_export_selection_desc": "导出当前焦点文档中选中的内容",
+        "palette_export_typst_desc": "将当前焦点文档导出为 Typst (.typ) 源码",
+        "palette_export_svg_desc": "将当前焦点文档导出为 SVG 矢量图",
+        "format_menu_typst_label": "Typst",
+        "format_menu_mode_split": "分屏",
+        "format_menu_mode_source": "源码",
+        "format_menu_mode_preview": "预览",
+        "sidebar_typst_outline": "大纲",
+        "sidebar_typst_info": "文档信息",
+        "status_bar_typst_live_disabled": "Typst 不支持实时编辑，请使用分屏、源码或预览"
+      }
+    }
+  }
+}

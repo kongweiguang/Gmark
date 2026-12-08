@@ -20,6 +20,7 @@ use gmark_ui::{
 use gpui::{App, Context, Hsla, SharedString, Window};
 
 use crate::chrome::ChromeSnapshot;
+use crate::chrome::command_palette_catalog::typst_export_i18n;
 use crate::contracts::{DocumentCommand, NoticeLevel, OverlayMenuEntry};
 use crate::i18n::{current_i18n, is_chinese_strings, localize_mode_label};
 use crate::overlay::{StatusPickerOverlay, TransientOverlayState};
@@ -381,6 +382,9 @@ fn disabled_mode_reason(
         } else {
             "SVG does not support Live mode; use Source, Split, or Preview"
         }),
+        Some("typst") if mode == DocumentMode::Live => {
+            SharedString::from(typst_export_i18n(strings, "status_bar_typst_live_disabled"))
+        }
         Some("image") => SharedString::from(if zh {
             "图片仅支持只读预览模式"
         } else {

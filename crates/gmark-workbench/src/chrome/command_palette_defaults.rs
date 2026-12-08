@@ -11,6 +11,7 @@ use gmark_ui::{
 
 use crate::chrome::command_palette_catalog::{
     CommandCapabilityRequirement, PaletteAction, PaletteCommandDescriptor, ShellChromeAction,
+    typst_export_i18n,
 };
 use crate::contracts::DocumentCommand;
 use crate::i18n::is_chinese_strings;
@@ -236,43 +237,64 @@ pub fn default_command_palette_catalog_with_shortcuts(
             CommandCapabilityRequirement::Outline,
             PaletteAction::Document(DocumentCommand::ShowDocumentOutline),
         ),
-        build_cmd(
-            CommandMeta {
-                id: "doc.export_html",
-                label: if zh {
-                    format!("{}为 {}", strings.menu_export, strings.menu_export_html)
-                } else {
-                    format!("{} as {}", strings.menu_export, strings.menu_export_html)
-                },
-                description: pick(
-                    "将当前焦点文档导出为独立 HTML 文件",
-                    "Export focused document to standalone HTML",
-                ),
-                keywords: "export html publish 导出",
-                shortcut: None,
-                icon: "icon/ui/file-output.svg",
-            },
-            CommandCapabilityRequirement::Exportable,
-            PaletteAction::Document(DocumentCommand::ExportHtml),
+        export_cmd(
+            "doc.export_html",
+            export_as_label(zh, &strings.menu_export, &strings.menu_export_html),
+            pick(
+                "将当前焦点文档导出为独立 HTML 文件",
+                "Export focused document to standalone HTML",
+            ),
+            "export html publish 导出",
+            CommandCapabilityRequirement::ExportHtml,
+            DocumentCommand::ExportHtml,
         ),
-        build_cmd(
-            CommandMeta {
-                id: "doc.export_pdf",
-                label: if zh {
-                    format!("{}为 {}", strings.menu_export, strings.menu_export_pdf)
-                } else {
-                    format!("{} as {}", strings.menu_export, strings.menu_export_pdf)
-                },
-                description: pick(
-                    "将当前焦点文档导出为 PDF 文件",
-                    "Export focused document to PDF",
-                ),
-                keywords: "export pdf print 导出 打印",
-                shortcut: None,
-                icon: "icon/ui/file-output.svg",
-            },
-            CommandCapabilityRequirement::Exportable,
-            PaletteAction::Document(DocumentCommand::ExportPdf),
+        export_cmd(
+            "doc.export_pdf",
+            export_as_label(zh, &strings.menu_export, &strings.menu_export_pdf),
+            pick("将当前焦点文档导出为 PDF 文件", "Export focused document to PDF"),
+            "export pdf print 导出 打印",
+            CommandCapabilityRequirement::ExportPdf,
+            DocumentCommand::ExportPdf,
+        ),
+        export_cmd(
+            "doc.export_image",
+            export_as_label(zh, &strings.menu_export, &strings.menu_export_image),
+            typst_export_i18n(strings, "palette_export_image_desc"),
+            "export image png picture 导出 图片 长图",
+            CommandCapabilityRequirement::ExportImage,
+            DocumentCommand::ExportImage,
+        ),
+        export_cmd(
+            "doc.export_typst",
+            export_as_label(
+                zh,
+                &strings.menu_export,
+                &typst_export_i18n(strings, "menu_export_typst"),
+            ),
+            typst_export_i18n(strings, "palette_export_typst_desc"),
+            "export typst typ source 导出 排版",
+            CommandCapabilityRequirement::ExportTypst,
+            DocumentCommand::ExportTypst,
+        ),
+        export_cmd(
+            "doc.export_svg",
+            export_as_label(
+                zh,
+                &strings.menu_export,
+                &typst_export_i18n(strings, "menu_export_svg"),
+            ),
+            typst_export_i18n(strings, "palette_export_svg_desc"),
+            "export svg vector 导出 矢量图",
+            CommandCapabilityRequirement::ExportSvg,
+            DocumentCommand::ExportSvg,
+        ),
+        export_cmd(
+            "doc.export_selection",
+            strings.shell.menu_export_selection.clone(),
+            typst_export_i18n(strings, "palette_export_selection_desc"),
+            "export selection snippet 导出 选区",
+            CommandCapabilityRequirement::ExportableSelection,
+            DocumentCommand::ExportSelection,
         ),
         build_cmd(
             CommandMeta {
@@ -424,6 +446,36 @@ struct CommandMeta {
     keywords: &'static str,
     shortcut: Option<String>,
     icon: &'static str,
+}
+
+fn export_as_label(zh: bool, verb: &str, target: &str) -> String {
+    if zh {
+        format!("{verb}为 {target}")
+    } else {
+        format!("{verb} as {target}")
+    }
+}
+
+fn export_cmd(
+    id: &'static str,
+    label: String,
+    description: String,
+    keywords: &'static str,
+    requirement: CommandCapabilityRequirement,
+    command: DocumentCommand,
+) -> PaletteCommandDescriptor {
+    build_cmd(
+        CommandMeta {
+            id,
+            label,
+            description,
+            keywords,
+            shortcut: None,
+            icon: "icon/ui/file-output.svg",
+        },
+        requirement,
+        PaletteAction::Document(command),
+    )
 }
 
 fn build_cmd(

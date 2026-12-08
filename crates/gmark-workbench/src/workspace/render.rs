@@ -31,6 +31,7 @@ use super::view::{WorkspaceOperationKind, WorkspaceSidebarTab, WorkspaceSidebarV
 
 const FOLDER_ICON: &str = "icon/workspace/folder.svg";
 const MARKDOWN_ICON: &str = "icon/workspace/markdown.svg";
+const TYPST_ICON: &str = "icon/ui/type.svg";
 const IMAGE_ICON: &str = "icon/ui/image.svg";
 const FILE_ICON: &str = "icon/ui/file.svg";
 const FILES_TAB_ICON: &str = "icon/ui/files.svg";
@@ -345,7 +346,7 @@ impl WorkspaceSidebarView {
             (FOLDER_ICON, wb.text_secondary)
         } else {
             let icon = workspace_file_icon_for_path(&row_path);
-            let color = if icon == MARKDOWN_ICON {
+            let color = if icon == MARKDOWN_ICON || icon == TYPST_ICON {
                 wb.accent
             } else {
                 wb.text_secondary
@@ -444,16 +445,24 @@ impl WorkspaceSidebarView {
     }
 }
 
-/// 按文件扩展名返回工作区文件树图标路径，保证 `.svg` 与位图文件统一使用 `icon/ui/image.svg` 与标签栏一致。
+/// 按文件扩展名返回工作区文件树图标路径，保证 `.md`/`.typ`/`.svg`/位图与标签栏语义一致。
 #[must_use]
 pub fn workspace_file_icon_for_path(path: &Path) -> &'static str {
     if is_markdown_extension(path) {
         MARKDOWN_ICON
+    } else if is_typst_extension(path) {
+        TYPST_ICON
     } else if is_image_or_svg_extension(path) {
         IMAGE_ICON
     } else {
         FILE_ICON
     }
+}
+
+fn is_typst_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
 }
 
 fn is_markdown_extension(path: &Path) -> bool {

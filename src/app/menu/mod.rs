@@ -111,6 +111,7 @@ pub(crate) fn menu_action_icon(action: &dyn Action) -> Option<&'static str> {
     } else if action.is::<ExportHtml>()
         || action.is::<ExportImage>()
         || action.is::<ExportPdf>()
+        || action.is::<ExportSelection>()
         || action.is::<ExportTypst>()
         || action.is::<ExportSvg>()
     {

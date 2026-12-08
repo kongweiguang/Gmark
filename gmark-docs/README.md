@@ -16,12 +16,14 @@
 - [交互渲染能力](./markdown/05-interactive-rendering.md)：可见文本查找、折叠、宽表、剪贴板和公式结构模板。
 - [结构化数据与 SVG / 图片样本](./data/README.md)：JSON、JSONL、CSV、TSV、SVG（含透明、无 `viewBox` 与错误回退样本）及位图预览测试文件。
 - [PDF 渲染与书签样本](./data/pdf/sample.pdf)：3 页含书签大纲、可检索正文与矢量边框的轻量 PDF 阅读样例。
+- [Typst 离线排版与导出样本](./typst/showcase.typ)：纯内置 Typst 0.15.1 双语多页样板，覆盖多级标题书签、行内与块级公式、提示框、表格及代码高亮。
 
 ## 目录分类
 
 ```text
 gmark-docs/
 ├── markdown/        Markdown 渲染主题页
+├── typst/           离线 Typst 排版与导出样板
 └── data/
     ├── json/        JSON 与 JSONL
     ├── table/       CSV 与 TSV
@@ -39,6 +41,7 @@ gmark-docs/
 | 专用渲染器 | `$$...$$` 数学块、`mermaid` 代码块、语法高亮代码块 |
 | 安全 HTML | `<details>`、`<mark>`、`<u>`、`<kbd>` 以及受限的样式属性 |
 | 结构化文件 | JSON Graph、JSONL 记录、CSV/TSV 表格、SVG 预览 |
+| Typst 排版 | 离线纯内置 Typst 0.15.1 双语排版、多级大纲书签、数学公式、提示框、表格、代码块与多页导出 |
 
 以上已经覆盖能够通过样本文档直接观察的 Gmark 渲染能力和结构化文件视图。大文件模式按要求暂不提供 fixture；工作区恢复、自动保存、更新、文件操作等应用行为需要运行真实应用验证，不适合伪装成静态样本文档。
 

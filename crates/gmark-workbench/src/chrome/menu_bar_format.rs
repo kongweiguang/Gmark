@@ -14,7 +14,9 @@ use gmark_ui::{
 };
 use gpui::SharedString;
 
-use crate::chrome::command_palette_catalog::{CommandCapabilityRequirement, PaletteAction};
+use crate::chrome::command_palette_catalog::{
+    CommandCapabilityRequirement, PaletteAction, typst_export_i18n,
+};
 use crate::contracts::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
 use crate::i18n::is_chinese_strings;
 
@@ -73,6 +75,7 @@ pub fn build_format_top_level_menu_with_shortcuts(
             chinese,
         )),
         "svg" => Some(build_svg_menu(strings, chinese)),
+        "typst" => Some(build_typst_menu(strings)),
         "image" => Some(build_image_menu(strings, chinese)),
         "pdf" => Some(build_pdf_menu(strings, chinese)),
         _ => Some(build_text_menu(strings)),
@@ -162,22 +165,33 @@ fn build_markdown_menu(
                         "menu.format.export.html",
                         &format!("{} {}", strings.menu_export, strings.menu_export_html),
                         None,
-                        CommandCapabilityRequirement::Exportable,
+                        CommandCapabilityRequirement::ExportHtml,
                         DocumentCommand::ExportHtml,
                     ),
                     doc_item(
                         "menu.format.export.pdf",
                         &format!("{} {}", strings.menu_export, strings.menu_export_pdf),
                         None,
-                        CommandCapabilityRequirement::Exportable,
+                        CommandCapabilityRequirement::ExportPdf,
                         DocumentCommand::ExportPdf,
                     ),
                     doc_item(
                         "menu.format.export.image",
                         &format!("{} {}", strings.menu_export, strings.menu_export_image),
                         None,
-                        CommandCapabilityRequirement::Exportable,
+                        CommandCapabilityRequirement::ExportImage,
                         DocumentCommand::ExportImage,
+                    ),
+                    doc_item(
+                        "menu.format.export.typst",
+                        &format!(
+                            "{} {}",
+                            strings.menu_export,
+                            typst_export_i18n(strings, "menu_export_typst")
+                        ),
+                        None,
+                        CommandCapabilityRequirement::ExportTypst,
+                        DocumentCommand::ExportTypst,
                     ),
                 ],
             },
@@ -310,6 +324,84 @@ fn build_delimited_menu(
                 DocumentCommand::FocusStructuredColumns,
             ),
             MenuBarItem::Separator,
+            doc_item(
+                "menu.format.export_selection",
+                strings.shell.menu_export_selection.as_str(),
+                None,
+                CommandCapabilityRequirement::ExportableSelection,
+                DocumentCommand::ExportSelection,
+            ),
+            MenuBarItem::Separator,
+            doc_item(
+                "menu.format.document_info",
+                strings.document_sidebar_info.as_str(),
+                None,
+                CommandCapabilityRequirement::Always,
+                DocumentCommand::ShowDocumentInfo,
+            ),
+        ],
+    }
+}
+
+/// 构造 Typst 专属回退顶级菜单：覆盖分屏/源码/预览三模式与 PDF/PNG/SVG/选区导出。
+fn build_typst_menu(strings: &I18nStrings) -> TopLevelMenu {
+    let mode_split = typst_export_i18n(strings, "format_menu_mode_split");
+    let mode_source = typst_export_i18n(strings, "format_menu_mode_source");
+    let mode_preview = typst_export_i18n(strings, "format_menu_mode_preview");
+    let export_svg = typst_export_i18n(strings, "menu_export_svg");
+    TopLevelMenu {
+        id: "menu.format.typst".into(),
+        label: typst_export_i18n(strings, "format_menu_typst_label").into(),
+        items: vec![
+            doc_item(
+                "menu.format.typst.mode_split",
+                &mode_split,
+                None,
+                CommandCapabilityRequirement::SupportsViewModes,
+                DocumentCommand::SetViewMode("split".to_owned()),
+            ),
+            doc_item(
+                "menu.format.typst.mode_source",
+                &mode_source,
+                None,
+                CommandCapabilityRequirement::SupportsViewModes,
+                DocumentCommand::SetViewMode("source".to_owned()),
+            ),
+            doc_item(
+                "menu.format.typst.mode_preview",
+                &mode_preview,
+                None,
+                CommandCapabilityRequirement::SupportsViewModes,
+                DocumentCommand::SetViewMode("preview".to_owned()),
+            ),
+            MenuBarItem::Separator,
+            MenuBarItem::Submenu {
+                id: "menu.format.export".into(),
+                label: strings.menu_export.clone().into(),
+                items: vec![
+                    doc_item(
+                        "menu.format.export.pdf",
+                        &format!("{} {}", strings.menu_export, strings.menu_export_pdf),
+                        None,
+                        CommandCapabilityRequirement::ExportPdf,
+                        DocumentCommand::ExportPdf,
+                    ),
+                    doc_item(
+                        "menu.format.export.image",
+                        &format!("{} {}", strings.menu_export, strings.menu_export_image),
+                        None,
+                        CommandCapabilityRequirement::ExportImage,
+                        DocumentCommand::ExportImage,
+                    ),
+                    doc_item(
+                        "menu.format.export.svg",
+                        &format!("{} {export_svg}", strings.menu_export),
+                        None,
+                        CommandCapabilityRequirement::ExportSvg,
+                        DocumentCommand::ExportSvg,
+                    ),
+                ],
+            },
             doc_item(
                 "menu.format.export_selection",
                 strings.shell.menu_export_selection.as_str(),

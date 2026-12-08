@@ -79,6 +79,11 @@ fn load_builtin_catalog() -> Result<BuiltinCatalog> {
         "shell closure",
     )?;
     merge_builtin_supplement(&mut root, include_str!("settings_tab.json"), "settings tab")?;
+    merge_builtin_supplement(
+        &mut root,
+        include_str!("typst_export.json"),
+        "typst export",
+    )?;
     let catalogs = root
         .get("catalogs")
         .and_then(Value::as_object)
