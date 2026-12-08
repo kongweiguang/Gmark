@@ -69,7 +69,9 @@ pub fn detect_mermaid_diagram_label(source: &str) -> Option<&'static str> {
 /// 关键约束：
 /// - Mindmap 必须显式覆写 `section_colors` / `section_line_colors` / `edge_depth_base_width`，
 ///   否则渲染器默认使用 100% 饱和度荧光黄绿与 17px 粗线条，造成强烈风格割裂；
-/// - GitGraph 收敛分支线宽与节点半径，使视觉重量与流程图/状态图保持一致；
+/// - State 图关闭非级联的 `flowchart.objective`，从根因杜绝 `relax_edge_span_constraints`
+///   把带标签上游节点下推撞到下游无标签终态 `[*]`、进而被交叉轴碰撞推挤踹到右侧的拓扑 Bug；
+/// - GitGraph 收敛分支线宽与节点半径，修正分支胶囊留白与提交步距；
 /// - Flowchart 关闭网格路由，消除短分支被挤压成 S 形回折的缺陷。
 pub fn build_mermaid_render_options(
     source: &str,
@@ -77,6 +79,7 @@ pub fn build_mermaid_render_options(
 ) -> mermaid_rs_renderer::RenderOptions {
     let mut options = mermaid_rs_renderer::RenderOptions::modern();
     options.theme = palette.to_renderer_theme();
+    let diagram_label = detect_mermaid_diagram_label(source);
 
     if flowchart_direction(source).is_some() {
         options = options
@@ -84,6 +87,18 @@ pub fn build_mermaid_render_options(
             .with_rank_spacing(MERMAID_FLOWCHART_SPACING);
     }
     options.layout.flowchart.routing.enable_grid_router = false;
+
+    // State 图：从根因消除非级联边距松弛导致的终态节点错位与连线回折，并补偿渲染器内部 0.85x 缩字。
+    if diagram_label == Some("state") {
+        options.layout.flowchart.objective.enabled = false;
+        options.layout.rank_spacing = 54.0;
+        options.layout.node_spacing = 56.0;
+        options.theme.font_size = (MERMAID_BASE_FONT_SIZE / 0.88).clamp(13.5, 16.0);
+    }
+
+    // Pie：适度拉开图例行距，提升右侧图例可读性与呼吸感。
+    options.layout.pie.legend_rect_size = 13.0;
+    options.layout.pie.legend_spacing = 6.0;
 
     // Mindmap：用当前主题的柔和卡片色与精致细树枝取代默认荧光色与粗棒线条。
     let root_fill_rgb = blend_rgb(
@@ -112,8 +127,9 @@ pub fn build_mermaid_render_options(
     options.layout.mindmap.edge_depth_step = -0.9;
     options.layout.mindmap.divider_line_width = 1.5;
 
-    // GitGraph：收敛线宽与圆点尺寸，并修正分支胶囊左右留白比例，防止长分支名右缘贴边溢出。
+    // GitGraph：收敛线宽与圆点尺寸，修正分支胶囊留白与提交步距，消除标签贴边与压线。
     options.layout.gitgraph.arrow_stroke_width = 3.2;
+    options.layout.gitgraph.commit_step = 44.0;
     options.layout.gitgraph.commit_radius = 6.0;
     options.layout.gitgraph.merge_radius_outer = 6.5;
     options.layout.gitgraph.merge_radius_inner = 3.6;
@@ -155,7 +171,7 @@ pub fn render_mermaid_svg(source: &str, palette: MermaidPalette) -> anyhow::Resu
     if let Some(direction) = flowchart_direction(source) {
         normalize_flowchart_decision_branches(&mut layout, direction);
     }
-    unify_layout_theme(&mut layout, palette);
+    unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
 
     let svg = mermaid_rs_renderer::render_svg(&layout, &options.theme, &options.layout);
     if svg.contains("class=\"error-text\"") || svg.contains("Syntax error in text") {
@@ -250,7 +266,7 @@ mod tests {
         let parsed = mermaid_rs_renderer::parse_mermaid_strict(source).expect("gantt parses");
         let mut layout =
             mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
-        unify_layout_theme(&mut layout, palette);
+        unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
         let mermaid_rs_renderer::layout::DiagramData::Gantt(gantt) = layout.diagram else {
             panic!("expected gantt layout");
         };
@@ -259,6 +275,77 @@ mod tests {
             gantt.tasks[1].color, gantt.tasks[2].color,
             "tasks in the same gantt section must resolve to the same section color"
         );
+    }
+
+    #[test]
+    fn state_diagram_terminal_marker_sits_below_final_state_not_to_the_right() {
+        let source = "stateDiagram-v2\n    [*] --> 草稿\n    草稿 --> 编辑中: 开始修改\n    编辑中 --> 已保存: 保存成功\n    编辑中 --> 草稿: 放弃修改\n    已保存 --> 已导出: 导出完成\n    已导出 --> [*]";
+        let palette = dark_palette();
+        let options = build_mermaid_render_options(source, palette);
+        let parsed = mermaid_rs_renderer::parse_mermaid_strict(source).expect("state parses");
+        let layout =
+            mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
+        let exported = layout
+            .nodes
+            .values()
+            .find(|n| n.label.lines.iter().any(|l| l.contains("已导出")))
+            .expect("已导出 state node");
+        let end_node = layout
+            .nodes
+            .values()
+            .find(|n| n.id.starts_with("__end_"))
+            .expect("terminal [*] node");
+        let exported_cx = exported.x + exported.width * 0.5;
+        let end_cx = end_node.x + end_node.width * 0.5;
+        assert!(
+            end_node.y > exported.y + exported.height + 8.0,
+            "terminal [*] marker must sit below final state, got exported bottom={} vs end y={}",
+            exported.y + exported.height,
+            end_node.y
+        );
+        assert!(
+            (end_cx - exported_cx).abs() < 12.0,
+            "terminal [*] marker must align horizontally with final state, got exported_cx={exported_cx} vs end_cx={end_cx}"
+        );
+    }
+
+    #[test]
+    fn er_entities_compact_bottom_whitespace_and_keep_edges_attached() {
+        let source = "erDiagram\n    WORKSPACE ||--o{ DOCUMENT : contains\n    DOCUMENT ||--o{ ASSET : references\n    DOCUMENT {\n        string id\n        string path\n        string title\n    }\n    ASSET {\n        string id\n        string path\n        string kind\n    }";
+        let palette = dark_palette();
+        let options = build_mermaid_render_options(source, palette);
+        let parsed = mermaid_rs_renderer::parse_mermaid_strict(source).expect("ER parses");
+        let mut layout =
+            mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
+        unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
+
+        let line_height = options.theme.font_size * options.layout.label_line_height;
+        let header_height = (line_height + options.theme.font_size * 0.6).max(line_height + 6.0);
+        let doc = layout.nodes.get("DOCUMENT").expect("DOCUMENT node");
+        let asset = layout.nodes.get("ASSET").expect("ASSET node");
+        let expected_content = header_height + 3.0 * line_height;
+        assert!(
+            doc.height <= expected_content + 8.0,
+            "DOCUMENT entity must not leave excessive bottom whitespace: height={}, expected<={}",
+            doc.height,
+            expected_content + 8.0
+        );
+        assert!(
+            asset.height <= expected_content + 8.0,
+            "ASSET entity must not leave excessive bottom whitespace: height={}, expected<={}",
+            asset.height,
+            expected_content + 8.0
+        );
+        // 验证 DOCUMENT -> ASSET 连线端点仍然精准贴合各自的新边框。
+        let rel = layout
+            .edges
+            .iter()
+            .find(|e| e.from == "DOCUMENT" && e.to == "ASSET")
+            .expect("DOCUMENT->ASSET edge");
+        let start = rel.points.first().expect("edge start");
+        let end = rel.points.last().expect("edge end");
+        assert!((start.1 - (doc.y + doc.height)).abs() <= 2.0);
+        assert!((end.1 - asset.y).abs() <= 2.0);
     }
 
     #[test]

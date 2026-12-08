@@ -6,14 +6,21 @@
 //! 仅对 `render_svg` 内部写死无法通过 `Theme`/`LayoutConfig` 覆盖的少量属性（如硬编码浅灰网格线、
 //! 硬编码亮色象限/时间轴背景、生硬 3px 圆角、以及 ER 无属性实体的表头遮挡描边缺陷）做精准后处理。
 
+use std::collections::HashMap;
+
 use mermaid_rs_renderer::layout::DiagramData;
-use mermaid_rs_renderer::{DiagramKind, Layout};
+use mermaid_rs_renderer::{DiagramKind, Layout, LayoutConfig, Theme};
 
 use super::palette::{MermaidPalette, blend_rgb, rgb_to_hex};
 
-/// 在 `compute_layout` 之后、`render_svg` 之前，把各图表的布局颜色收口到统一主题色板。
-pub(crate) fn unify_layout_theme(layout: &mut Layout, palette: MermaidPalette) {
-    // ER 实体默认使用稳定实色表面，与流程图/状态图/类图保持同一套卡片层次，避免镂空黑框感。
+/// 在 `compute_layout` 之后、`render_svg` 之前，把各图表的布局颜色与几何异常收口到统一规范。
+pub(crate) fn unify_layout_theme(
+    layout: &mut Layout,
+    palette: MermaidPalette,
+    theme: &Theme,
+    config: &LayoutConfig,
+) {
+    // ER 实体：统一实色卡片底色，并修正 `shape_size` 与 `render_er_node` 行高估算不一致导致的底部大空白。
     if layout.kind == DiagramKind::Er {
         let surface_hex = rgb_to_hex(palette.surface);
         for node in layout.nodes.values_mut() {
@@ -21,6 +28,7 @@ pub(crate) fn unify_layout_theme(layout: &mut Layout, palette: MermaidPalette) {
                 node.style.fill = Some(surface_hex.clone());
             }
         }
+        normalize_er_entity_heights(layout, theme, config);
     }
 
     let soft_series = palette.soft_series_8();
@@ -256,26 +264,246 @@ fn fix_er_header_overpaint(svg: &str) -> String {
     out
 }
 
+/// 精确对齐 `render_er_node` 的行高模型，消除 `shape_size` 把 `---` 分隔符和大 `node_padding_y`
+/// 重复计入 ER 实体高度造成的底部大片空白，同时按垂直层级同步收紧下游实体、连线与画布总高度。
+fn normalize_er_entity_heights(layout: &mut Layout, theme: &Theme, config: &LayoutConfig) {
+    let font_size = theme.font_size;
+    let line_height = font_size * config.label_line_height;
+    let header_base = (line_height + font_size * 0.6).max(line_height + 6.0);
+
+    #[derive(Clone, Copy)]
+    struct OldRect {
+        y: f32,
+        height: f32,
+        new_height: f32,
+    }
+
+    let mut old_rects: HashMap<String, OldRect> = HashMap::new();
+    let mut visible_ids: Vec<String> = Vec::new();
+    let mut old_max_bottom: f32 = 0.0;
+
+    for (id, node) in &layout.nodes {
+        if node.hidden {
+            continue;
+        }
+        let attr_count = count_er_attributes(&node.label.lines);
+        let ideal_height = if attr_count == 0 {
+            (line_height + font_size * 1.45).max(38.0)
+        } else {
+            header_base + attr_count as f32 * line_height + 4.0
+        };
+        let new_height = node.height.min(ideal_height).max(28.0);
+        old_max_bottom = old_max_bottom.max(node.y + node.height);
+        old_rects.insert(
+            id.clone(),
+            OldRect {
+                y: node.y,
+                height: node.height,
+                new_height,
+            },
+        );
+        visible_ids.push(id.clone());
+    }
+
+    if visible_ids.is_empty() {
+        return;
+    }
+
+    // 按原始 Y 坐标将 ER 实体划分为水平层（同一层内 Y 区间重叠的节点共享层基线），
+    // 这样既支持纵向串行 ER 图，也能正确处理多列并排实体。
+    visible_ids.sort_by(|a, b| {
+        let ya = old_rects.get(a).map(|r| r.y).unwrap_or(0.0);
+        let yb = old_rects.get(b).map(|r| r.y).unwrap_or(0.0);
+        ya.partial_cmp(&yb).unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    struct Band {
+        ids: Vec<String>,
+        old_bottom: f32,
+        new_bottom_unshifted: f32,
+        shift_above: f32,
+    }
+
+    let mut bands: Vec<Band> = Vec::new();
+    for id in visible_ids {
+        let Some(&rect) = old_rects.get(&id) else {
+            continue;
+        };
+        let rect_bottom = rect.y + rect.height;
+        let rect_new_bottom = rect.y + rect.new_height;
+        if let Some(last) = bands.last_mut()
+            && rect.y < last.old_bottom - 1.0
+        {
+            last.ids.push(id);
+            last.old_bottom = last.old_bottom.max(rect_bottom);
+            last.new_bottom_unshifted = last.new_bottom_unshifted.max(rect_new_bottom);
+        } else {
+            bands.push(Band {
+                ids: vec![id],
+                old_bottom: rect_bottom,
+                new_bottom_unshifted: rect_new_bottom,
+                shift_above: 0.0,
+            });
+        }
+    }
+
+    let mut cumulative_shift = 0.0f32;
+    let mut node_shift: HashMap<String, f32> = HashMap::new();
+    let mut band_boundaries: Vec<(f32, f32)> = Vec::new();
+    for band in &mut bands {
+        band.shift_above = cumulative_shift;
+        for id in &band.ids {
+            node_shift.insert(id.clone(), cumulative_shift);
+        }
+        let band_shrink = (band.old_bottom - band.new_bottom_unshifted).max(0.0);
+        cumulative_shift += band_shrink;
+        band_boundaries.push((band.old_bottom, cumulative_shift));
+    }
+
+    if cumulative_shift <= 0.5
+        && old_rects
+            .values()
+            .all(|r| (r.height - r.new_height).abs() <= 0.5)
+    {
+        return;
+    }
+
+    let bottom_margin = (layout.height - old_max_bottom).max(12.0);
+
+    // 1. 应用每个实体的新高度与层级上移量。
+    let mut new_max_bottom = 0.0f32;
+    for (id, node) in &mut layout.nodes {
+        let Some(&old) = old_rects.get(id) else {
+            continue;
+        };
+        let shift = node_shift.get(id).copied().unwrap_or(0.0);
+        node.y = old.y - shift;
+        node.height = old.new_height;
+        new_max_bottom = new_max_bottom.max(node.y + node.height);
+    }
+
+    // 2. 同步重对齐所有关系连线端点与标签锚点，保持鸦脚符号严丝合缝贴合实体边框。
+    let shift_for_y = |y: f32| -> f32 {
+        let mut total = 0.0f32;
+        for &(boundary_y, cum) in &band_boundaries {
+            if y >= boundary_y - 1.0 {
+                total = cum;
+            }
+        }
+        total
+    };
+
+    for edge in &mut layout.edges {
+        let from_old = old_rects.get(&edge.from).copied();
+        let to_old = old_rects.get(&edge.to).copied();
+        let from_new = layout.nodes.get(&edge.from).map(|n| (n.y, n.y + n.height));
+        let to_new = layout.nodes.get(&edge.to).map(|n| (n.y, n.y + n.height));
+        let point_count = edge.points.len();
+
+        for (idx, pt) in edge.points.iter_mut().enumerate() {
+            if idx == 0
+                && let (Some(old), Some((ny, nbottom))) = (from_old, from_new)
+            {
+                if (pt.1 - (old.y + old.height)).abs() <= 3.0 {
+                    pt.1 = nbottom;
+                    continue;
+                } else if (pt.1 - old.y).abs() <= 3.0 {
+                    pt.1 = ny;
+                    continue;
+                }
+            }
+            if idx + 1 == point_count
+                && let (Some(old), Some((ny, nbottom))) = (to_old, to_new)
+            {
+                if (pt.1 - old.y).abs() <= 3.0 {
+                    pt.1 = ny;
+                    continue;
+                } else if (pt.1 - (old.y + old.height)).abs() <= 3.0 {
+                    pt.1 = nbottom;
+                    continue;
+                }
+            }
+            pt.1 -= shift_for_y(pt.1);
+        }
+
+        if let Some(anchor) = &mut edge.label_anchor {
+            if edge.points.len() == 2 {
+                let (p0, p1) = (edge.points[0], edge.points[1]);
+                anchor.0 = (p0.0 + p1.0) * 0.5;
+                anchor.1 = (p0.1 + p1.1) * 0.5;
+            } else {
+                anchor.1 -= shift_for_y(anchor.1);
+            }
+        }
+        if let Some(anchor) = &mut edge.start_label_anchor {
+            anchor.1 -= shift_for_y(anchor.1);
+        }
+        if let Some(anchor) = &mut edge.end_label_anchor {
+            anchor.1 -= shift_for_y(anchor.1);
+        }
+    }
+
+    layout.height = (new_max_bottom + bottom_margin).max(1.0);
+}
+
+/// 统计 ER 实体中的有效属性行数（与 `mermaid_rs_renderer::render::parse_er_attributes` 一致：
+/// 第 0 行为实体名，跳过 `---` 分隔行与空白行）。
+fn count_er_attributes(lines: &[String]) -> usize {
+    if lines.len() <= 1 {
+        return 0;
+    }
+    lines[1..]
+        .iter()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty() && trimmed != "---"
+        })
+        .count()
+}
+
 fn try_merge_identical_er_header_rects(outer: &str, inner: &str) -> Option<String> {
     if !outer.contains("stroke=") || inner.contains("stroke=") {
         return None;
     }
     let outer_geom = extract_rect_geometry(outer)?;
     let inner_geom = extract_rect_geometry(inner)?;
-    if outer_geom != inner_geom {
-        return None;
+    if outer_geom == inner_geom {
+        let header_fill = extract_attr(inner, "fill")?;
+        let fill_marker = "fill=\"";
+        let fill_start = outer.find(fill_marker)? + fill_marker.len();
+        let fill_len = outer[fill_start..].find('"')?;
+        let fill_end = fill_start + fill_len;
+        return Some(format!(
+            "{}{}{}",
+            &outer[..fill_start],
+            header_fill,
+            &outer[fill_end..]
+        ));
     }
-    let header_fill = extract_attr(inner, "fill")?;
-    let fill_marker = "fill=\"";
-    let fill_start = outer.find(fill_marker)? + fill_marker.len();
-    let fill_len = outer[fill_start..].find('"')?;
-    let fill_end = fill_start + fill_len;
-    Some(format!(
-        "{}{}{}",
-        &outer[..fill_start],
-        header_fill,
-        &outer[fill_end..]
-    ))
+
+    // 有属性实体的表头矩形与外框同宽同顶边但高度更小：将其微缩嵌在外框描边内侧，
+    // 防止无描边表头盖住外框上半圈边框导致上下边框粗细不一。
+    if outer_geom.0 == inner_geom.0 && outer_geom.1 == inner_geom.1 && outer_geom.2 == inner_geom.2
+    {
+        let x: f32 = inner_geom.0.parse().ok()?;
+        let y: f32 = inner_geom.1.parse().ok()?;
+        let w: f32 = inner_geom.2.parse().ok()?;
+        let h: f32 = inner_geom.3.parse().ok()?;
+        let header_fill = extract_attr(inner, "fill")?;
+        let inset = 0.75;
+        let iw = (w - inset * 2.0).max(1.0);
+        let ih = (h - inset).max(1.0);
+        let inset_header = format!(
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"5.2\" ry=\"5.2\" fill=\"{header_fill}\"/>",
+            x + inset,
+            y + inset,
+            iw,
+            ih
+        );
+        return Some(format!("{outer}{inset_header}"));
+    }
+
+    None
 }
 
 fn extract_rect_geometry<'a>(tag: &'a str) -> Option<(&'a str, &'a str, &'a str, &'a str)> {
