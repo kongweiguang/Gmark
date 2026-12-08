@@ -491,10 +491,46 @@ fn render_latex_svg_hex_emits_hex_color_and_depth_metrics() {
     assert!(rendered.height_em > 0.0);
     assert!(rendered.depth_em > 0.0);
     assert!(
+        rendered.total_height_em > rendered.height_em + rendered.depth_em + 0.5,
+        "total_height_em ({}) must include 2*padding/font_size on top of height_em ({}) + depth_em ({})",
+        rendered.total_height_em,
+        rendered.height_em,
+        rendered.depth_em
+    );
+    assert!(
+        rendered.baseline_em > rendered.depth_em + 0.2,
+        "baseline_em ({}) must include bottom padding/font_size on top of depth_em ({})",
+        rendered.baseline_em,
+        rendered.depth_em
+    );
+    assert!(
+        ((rendered.baseline_em / rendered.total_height_em) - f64::from(rendered.depth_ratio)).abs()
+            < 1e-4,
+        "depth_ratio must match baseline_em / total_height_em"
+    );
+    assert!(
         rendered.depth_ratio > 0.0 && rendered.depth_ratio < 1.0,
         "depth_ratio should be strictly within (0, 1), got {}",
         rendered.depth_ratio
     );
+}
+
+#[test]
+fn inline_math_total_height_accounts_for_padding_and_prevents_micro_scaling() {
+    let color = ExportColor::opaque(0x1d, 0x1f, 0x23);
+    for expr in [r"E = mc^2", r"S = \pi r^2", r"y = \beta_0 + \beta_1 x + \varepsilon"] {
+        let rendered = render_latex_svg_hex(expr, color, 16.0).expect("render inline expr");
+        let scaled_height = rendered.total_height_em * 1.12;
+        assert!(
+            scaled_height >= 1.45,
+            "inline expr `{expr}` scaled SVG height ({scaled_height:.2}em) must include padding so glyphs stay body-sized"
+        );
+        assert!(
+            rendered.baseline_em > 0.30,
+            "inline expr `{expr}` baseline_em ({:.2}em) must include bottom SVG padding",
+            rendered.baseline_em
+        );
+    }
 }
 
 #[test]
@@ -506,6 +542,11 @@ fn typst_default_backend_renders_markdown_with_math_mermaid_and_native_typst_doc
 
     let theme = ExportTheme::default();
     let md = concat!(
+        "---\n",
+        "title: Hidden Frontmatter\n",
+        "tags:\n",
+        "  - secret-tag\n",
+        "---\n\n",
         "# Typst Integration Test\n\n",
         "Inline math $a^2 + b^2 = c^2$ and CJK 中文排版。\n\n",
         "$$\n\\frac{1}{2} + \\frac{1}{3} = \\frac{5}{6}\n$$\n\n",
@@ -522,6 +563,10 @@ fn typst_default_backend_renders_markdown_with_math_mermaid_and_native_typst_doc
 
     let typ_src = render_typst_source(&request, &cancel).expect("Markdown -> .typ source");
     assert!(typ_src.contains("#heading(level: 1)[Typst Integration Test]"));
+    assert!(
+        !typ_src.contains("Hidden Frontmatter") && !typ_src.contains("secret-tag"),
+        "YAML frontmatter must not leak into exported .typ source"
+    );
 
     let native_typ = "= Native Doc\n\nHello Typst 0.15.\n";
     let doc_pdf = render_typst_doc_pdf(native_typ, None, &cancel).expect("native Typst PDF");

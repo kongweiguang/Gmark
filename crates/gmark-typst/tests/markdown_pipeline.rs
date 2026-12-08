@@ -373,3 +373,82 @@ fn nested_and_mismatched_inline_html_tags_and_code_remain_balanced() {
         out.typst_source
     );
 }
+
+#[test]
+fn yaml_frontmatter_is_stripped_while_body_horizontal_rules_remain() {
+    let md = "\u{feff}---\ntitle: Gmark 渲染总览\ntags:\n  - markdown\n  - gfm\nformula: $E=mc^2$\n---\n\n# Real Title\n\nBody paragraph.\n\n---\n\nAfter rule.\n";
+    let out = markdown_to_typst(
+        md,
+        &TypstMarkdownTheme::paper_light(),
+        TypstPageMode::PagedA4,
+        &NoopAssetProvider,
+    )
+    .expect("markdown_to_typst should succeed with YAML frontmatter");
+
+    assert!(
+        !out.typst_source.contains("Gmark 渲染总览"),
+        "YAML frontmatter title must not leak into Typst output:\n{}",
+        out.typst_source
+    );
+    assert!(
+        !out.typst_source.contains("tags:"),
+        "YAML frontmatter keys must not leak into Typst output:\n{}",
+        out.typst_source
+    );
+    assert!(out.typst_source.contains("#heading(level: 1)[Real Title]"));
+    assert!(out.typst_source.contains("#gmark-hr"));
+    assert!(out.typst_source.contains("After rule."));
+
+    let compiled = compile_document(&out.typst_source, TypstWorldMode::offline_empty());
+    assert!(
+        compiled.document.is_some() && compiled.diagnostics.is_empty(),
+        "frontmatter-stripped document must compile cleanly: {:?}",
+        compiled.diagnostics
+    );
+
+    // Also verify `...` YAML frontmatter closer is stripped cleanly.
+    let dot_md = "---\nauthor: test\n...\n\n# Dot Closer\n";
+    let dot_out = markdown_to_typst(
+        dot_md,
+        &TypstMarkdownTheme::paper_light(),
+        TypstPageMode::PagedA4,
+        &NoopAssetProvider,
+    )
+    .expect("markdown_to_typst should support `...` frontmatter closer");
+    assert!(!dot_out.typst_source.contains("author: test"));
+    assert!(dot_out.typst_source.contains("#heading(level: 1)[Dot Closer]"));
+}
+
+#[test]
+fn inline_math_emits_exact_em_baseline_and_generous_height_clamp() {
+    struct TallInlineMathProvider;
+    impl PreRenderedAssetProvider for TallInlineMathProvider {
+        fn render_math_svg(&self, _latex: &str, display_mode: bool) -> Option<PreRenderedMathSvg> {
+            assert!(!display_mode);
+            Some(PreRenderedMathSvg {
+                svg: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><rect width=\"24\" height=\"24\"/></svg>".to_owned(),
+                depth_ratio: 0.35,
+                height_em: Some(3.60),
+            })
+        }
+    }
+
+    let out = markdown_to_typst(
+        "Formula $\\frac{a}{b}$ inline.\n",
+        &TypstMarkdownTheme::paper_light(),
+        TypstPageMode::PagedA4,
+        &TallInlineMathProvider,
+    )
+    .expect("inline math should convert cleanly");
+
+    assert!(
+        out.typst_source.contains("height: 3.60em"),
+        "inline math height must not be prematurely capped at 3.0em:\n{}",
+        out.typst_source
+    );
+    assert!(
+        out.typst_source.contains("baseline: 1.26em"),
+        "inline math baseline must align in exact em units (3.60 * 0.35 = 1.26em):\n{}",
+        out.typst_source
+    );
+}

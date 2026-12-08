@@ -306,11 +306,17 @@ impl PreRenderedAssetProvider for ExportAssetProvider<'_> {
         };
         let rendered =
             crate::math::render_latex_svg_hex(latex, self.theme.colors.text, font_size).ok()?;
-        let total_em = ((rendered.height_em + rendered.depth_em) as f32).clamp(0.9, 3.0);
+        let inline_height_em =
+            ((rendered.total_height_em as f32) * crate::math::INLINE_MATH_SCALE).clamp(1.1, 4.5);
+        let depth_ratio = if rendered.total_height_em > f64::EPSILON {
+            (rendered.baseline_em / rendered.total_height_em).clamp(0.0, 0.75) as f32
+        } else {
+            rendered.depth_ratio
+        };
         Some(PreRenderedMathSvg {
             svg: rendered.svg,
-            depth_ratio: rendered.depth_ratio as f32,
-            height_em: (!display_mode).then_some(total_em),
+            depth_ratio,
+            height_em: (!display_mode).then_some(inline_height_em),
         })
     }
 

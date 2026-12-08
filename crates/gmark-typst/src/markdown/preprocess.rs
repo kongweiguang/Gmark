@@ -48,8 +48,9 @@ pub(crate) fn preprocess_markdown(
     cancelled: &dyn TypstCancellation,
 ) -> TypstResult<PreprocessedMarkdown> {
     let normalized = markdown.replace("\r\n", "\n");
-    let definitions = collect_image_definitions(&normalized);
-    let lines = normalized.split('\n').collect::<Vec<_>>();
+    let body = strip_yaml_frontmatter(&normalized);
+    let definitions = collect_image_definitions(body);
+    let lines = body.split('\n').collect::<Vec<_>>();
     let mut output = Vec::with_capacity(lines.len());
     let mut tokens = Vec::new();
     let mut active_fence: Option<(char, usize)> = None;
@@ -425,4 +426,34 @@ fn normalize_label(label: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase()
+}
+
+/// Strips a valid leading YAML frontmatter block (`---` ... `---` or `...`, optional UTF-8 BOM)
+/// before line preprocessing so metadata lines (including `$...$`, `[TOC]`, or tag lists)
+/// never leak into Typst output.
+fn strip_yaml_frontmatter(markdown: &str) -> &str {
+    let raw_lines: Vec<&str> = markdown.split_inclusive('\n').collect();
+    let Some(first) = raw_lines.first() else {
+        return markdown;
+    };
+    let opening = first
+        .strip_prefix('\u{feff}')
+        .unwrap_or(first)
+        .trim_end_matches(['\r', '\n']);
+    if opening.trim_end() != "---" {
+        return markdown;
+    }
+    let Some(end_line) = raw_lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(idx, line)| {
+            let trimmed = line.trim_end_matches(['\r', '\n']).trim_end();
+            matches!(trimmed, "---" | "...").then_some(idx + 1)
+        })
+    else {
+        return markdown;
+    };
+    let byte_offset: usize = raw_lines[..end_line].iter().map(|line| line.len()).sum();
+    &markdown[byte_offset..]
 }

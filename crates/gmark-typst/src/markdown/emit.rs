@@ -59,6 +59,7 @@ fn parse_markdown_events(markdown: &str) -> Vec<Event<'_>> {
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_GFM);
+    options.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     Parser::new_ext(markdown, options).collect()
 }
 
@@ -111,6 +112,7 @@ struct TypstEmitter<'a> {
     html_floor: usize,
     active_footnotes: HashSet<String>,
     in_footnote_def: usize,
+    in_metadata_block: usize,
     suppressed_html_depth: usize,
     in_paragraph: bool,
     details_depth: usize,
@@ -142,6 +144,7 @@ impl<'a> TypstEmitter<'a> {
             html_floor: 0,
             active_footnotes: HashSet::new(),
             in_footnote_def: 0,
+            in_metadata_block: 0,
             suppressed_html_depth: 0,
             in_paragraph: false,
             details_depth: 0,
@@ -214,6 +217,15 @@ impl<'a> TypstEmitter<'a> {
         event: &Event<'a>,
         cancelled: &dyn TypstCancellation,
     ) -> TypstResult<()> {
+        if self.in_metadata_block > 0 {
+            match event {
+                Event::Start(Tag::MetadataBlock(_)) => self.in_metadata_block += 1,
+                Event::End(TagEnd::MetadataBlock(_)) => self.in_metadata_block -= 1,
+                _ => {}
+            }
+            return Ok(());
+        }
+
         if self.in_footnote_def > 0 {
             match event {
                 Event::Start(Tag::FootnoteDefinition(_)) => self.in_footnote_def += 1,
@@ -387,8 +399,10 @@ impl<'a> TypstEmitter<'a> {
                     alt_text: String::new(),
                 });
             }
+            Tag::MetadataBlock(_) => {
+                self.in_metadata_block = 1;
+            }
             Tag::HtmlBlock
-            | Tag::MetadataBlock(_)
             | Tag::DefinitionList
             | Tag::DefinitionListTitle
             | Tag::DefinitionListDefinition
@@ -625,10 +639,10 @@ impl<'a> TypstEmitter<'a> {
                     "\n#align(center, block(breakable: false, above: 0.7em, below: 0.8em, image(\"{path}\")))\n\n"
                 );
             }
-            let depth_pct = (math_svg.depth_ratio.clamp(0.0, 0.65) * 100.0).round();
-            let height_em = math_svg.height_em.unwrap_or(1.35).clamp(0.8, 3.0);
+            let height_em = math_svg.height_em.unwrap_or(1.35).clamp(0.8, 4.5);
+            let baseline_em = height_em * math_svg.depth_ratio.clamp(0.0, 0.75);
             return format!(
-                "#box(baseline: {depth_pct:.0}%, image(\"{path}\", height: {height_em:.2}em))"
+                "#box(baseline: {baseline_em:.2}em, image(\"{path}\", height: {height_em:.2}em))"
             );
         }
 

@@ -8,7 +8,7 @@ use gmark_markdown::escape_html;
 use crate::markup::{CodeFenceState, data_uri_for_bytes, is_closing_fence};
 use crate::{ExportCancellation, ExportColor, ExportTheme};
 
-const INLINE_MATH_SCALE: f32 = 1.12;
+pub(crate) const INLINE_MATH_SCALE: f32 = 1.12;
 
 /// Self-contained LaTeX SVG output paired with baseline layout metrics for inline alignment.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +21,10 @@ pub struct RenderedMathSvg {
     pub height_em: f64,
     /// Layout descent below the baseline in em units.
     pub depth_em: f64,
+    /// Total rendered SVG viewBox height in em units, including top and bottom padding.
+    pub total_height_em: f64,
+    /// Distance from the bottom of the rendered SVG viewBox to the math baseline in em units (`depth + padding`).
+    pub baseline_em: f64,
     /// Fraction of total SVG height (including padding) lying below the math baseline (`0.0..=1.0`).
     pub depth_ratio: f32,
 }
@@ -240,6 +244,8 @@ fn render_latex_svg_with_color(
     let depth_em = layout.depth.max(0.0);
     let total_height = (height_em + depth_em) * font_size_f64 + 2.0 * padding;
     let depth_px = depth_em * font_size_f64 + padding;
+    let total_height_em = total_height / font_size_f64;
+    let baseline_em = depth_px / font_size_f64;
     let depth_ratio = if total_height > f64::EPSILON {
         (depth_px / total_height).clamp(0.0, 1.0) as f32
     } else {
@@ -250,6 +256,8 @@ fn render_latex_svg_with_color(
         width_em: layout.width.max(0.0),
         height_em,
         depth_em,
+        total_height_em,
+        baseline_em,
         depth_ratio,
     })
 }
