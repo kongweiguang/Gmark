@@ -22,6 +22,8 @@ fn is_workbench_scoped_menu_action(action: &dyn Action) -> bool {
         || any.is::<ExportHtml>()
         || any.is::<ExportImage>()
         || any.is::<ExportPdf>()
+        || any.is::<ExportTypst>()
+        || any.is::<ExportSvg>()
         || any.is::<ExportSelection>()
         || any.is::<ShowDocumentInfo>()
         || any.is::<ShowDocumentOutline>()

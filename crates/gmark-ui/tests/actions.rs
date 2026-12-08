@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gmark_ui::actions::{
-    ShortcutCategory, ShortcutCommand, format_shortcut_for_display, normalize_shortcut_config,
-    resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions,
+    ExportSvg, ExportTypst, ShortcutCategory, ShortcutCommand, format_shortcut_for_display,
+    normalize_shortcut_config, resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions,
 };
-use gpui::Keystroke;
+use gpui::{Action as _, Keystroke};
 
 fn current_platform_keys(windows_linux: &[&str], macos: &[&str]) -> Vec<String> {
     let keys = if cfg!(target_os = "macos") {
@@ -110,4 +110,14 @@ fn legacy_select_all_and_conflicts_normalize_safely() {
         .expect("split right definition");
     assert_eq!(split_def.category, ShortcutCategory::Navigation);
     assert!(resolved_shortcut_keys(&BTreeMap::new(), ShortcutCommand::SplitRight).is_empty());
+}
+
+#[test]
+fn export_typst_and_export_svg_gpui_actions_register_in_gmark_namespace() {
+    assert_eq!(ExportTypst.name(), "gmark::ExportTypst");
+    assert_eq!(ExportSvg.name(), "gmark::ExportSvg");
+    assert_ne!(
+        std::any::TypeId::of::<ExportTypst>(),
+        std::any::TypeId::of::<ExportSvg>()
+    );
 }

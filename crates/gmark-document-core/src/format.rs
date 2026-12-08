@@ -25,6 +25,7 @@ impl FormatId {
     pub const CSV: Self = Self::new("csv");
     pub const TSV: Self = Self::new("tsv");
     pub const SVG: Self = Self::new("svg");
+    pub const TYPST: Self = Self::new("typst");
     pub const IMAGE: Self = Self::new("image");
     pub const PDF: Self = Self::new("pdf");
     pub const OPEN_FAILURE: Self = Self::new("open_failure");
@@ -109,6 +110,60 @@ pub enum StorageClass {
     StructuredBundle,
 }
 
+/// 整文档导出目标能力集合；将 Markdown 与 Typst 等格式的导出目标解耦，避免命令/菜单碰撞。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExportTargetSet {
+    pub html: bool,
+    pub pdf: bool,
+    pub image: bool,
+    pub typst: bool,
+    pub svg: bool,
+}
+
+impl ExportTargetSet {
+    /// 无整文档导出目标。
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            html: false,
+            pdf: false,
+            image: false,
+            typst: false,
+            svg: false,
+        }
+    }
+
+    /// Markdown 整文档导出目标：HTML / PDF / PNG 图片 / Typst (.typ)。
+    #[must_use]
+    pub const fn markdown() -> Self {
+        Self {
+            html: true,
+            pdf: true,
+            image: true,
+            typst: true,
+            svg: false,
+        }
+    }
+
+    /// Typst 整文档导出目标：PDF / PNG 图片 / SVG。
+    #[must_use]
+    pub const fn typst() -> Self {
+        Self {
+            html: false,
+            pdf: true,
+            image: true,
+            typst: false,
+            svg: true,
+        }
+    }
+
+    /// 返回是否启用了至少一个整文档导出目标。
+    #[must_use]
+    pub const fn any(self) -> bool {
+        self.html || self.pdf || self.image || self.typst || self.svg
+    }
+}
+
 /// 声明某文档格式或活动窗格默认暴露的编辑、查询、大纲、导出与分屏能力。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DocumentCapabilities {
@@ -118,13 +173,15 @@ pub struct DocumentCapabilities {
     pub replaceable: bool,
     pub go_to_line: bool,
     pub outline: bool,
-    /// 支持整文档导出（HTML / PDF / PNG，仅 Markdown 为 `true`）。
+    /// 支持整文档导出总门禁（Markdown 与 Typst 为 `true`，分页降级等场景统一置 `false`）。
     pub exportable: bool,
-    /// 支持导出当前选区（Markdown 全模式、JSON/JSONL/CSV/TSV、纯文本/源码、SVG Source/Split 为 `true`）。
+    /// 格式级整文档导出目标细粒度集合（与 `exportable` 联合判定，区分 Markdown 与 Typst 导出项）。
+    pub export_targets: ExportTargetSet,
+    /// 支持导出当前选区（Markdown 全模式、Typst、JSON/JSONL/CSV/TSV、纯文本/源码、SVG Source/Split 为 `true`）。
     pub exportable_selection: bool,
     /// 支持右侧文档导航/检查器/文档信息侧栏（真实文档均为 `true`，设置页与空态/失败页为 `false`）。
     pub has_document_sidebar: bool,
-    /// 支持正文复制与全选（文本/Markdown/结构化/SVG 源码为 `true`，图片/打开失败页/设置页为 `false`）。
+    /// 支持正文复制与全选（文本/Markdown/Typst/结构化/SVG 源码为 `true`，图片/打开失败页/设置页为 `false`）。
     pub selectable_text: bool,
     pub can_split_same_document: bool,
     pub supports_view_modes: bool,
@@ -135,6 +192,36 @@ pub struct DocumentCapabilities {
 }
 
 impl DocumentCapabilities {
+    /// 判断是否允许导出为 HTML（需同时满足总门禁与目标集合）。
+    #[must_use]
+    pub const fn can_export_html(&self) -> bool {
+        self.exportable && self.export_targets.html
+    }
+
+    /// 判断是否允许导出为 PDF（需同时满足总门禁与目标集合）。
+    #[must_use]
+    pub const fn can_export_pdf(&self) -> bool {
+        self.exportable && self.export_targets.pdf
+    }
+
+    /// 判断是否允许导出为 PNG 图片（需同时满足总门禁与目标集合）。
+    #[must_use]
+    pub const fn can_export_image(&self) -> bool {
+        self.exportable && self.export_targets.image
+    }
+
+    /// 判断是否允许导出为 Typst `.typ` 源码（需同时满足总门禁与目标集合）。
+    #[must_use]
+    pub const fn can_export_typst(&self) -> bool {
+        self.exportable && self.export_targets.typst
+    }
+
+    /// 判断是否允许导出为 SVG（需同时满足总门禁与目标集合）。
+    #[must_use]
+    pub const fn can_export_svg(&self) -> bool {
+        self.exportable && self.export_targets.svg
+    }
+
     /// 只读媒体预设：禁用所有文本编辑与跳转能力，并标记强制只读。
     pub const fn read_only_media() -> Self {
         Self {
@@ -145,6 +232,7 @@ impl DocumentCapabilities {
             go_to_line: false,
             outline: false,
             exportable: false,
+            export_targets: ExportTargetSet::none(),
             exportable_selection: false,
             has_document_sidebar: false,
             selectable_text: false,
@@ -180,6 +268,7 @@ impl DocumentCapabilities {
             go_to_line: true,
             outline: false,
             exportable: false,
+            export_targets: ExportTargetSet::none(),
             exportable_selection: true,
             has_document_sidebar: true,
             selectable_text: true,
@@ -204,6 +293,7 @@ impl DocumentCapabilities {
             go_to_line: true,
             outline: true,
             exportable: true,
+            export_targets: ExportTargetSet::markdown(),
             exportable_selection: true,
             has_document_sidebar: true,
             selectable_text: true,
@@ -212,6 +302,29 @@ impl DocumentCapabilities {
             supports_spellcheck: true,
             supports_formatting: false,
             supports_folding: true,
+            read_only_forced: false,
+        }
+    }
+
+    /// Typst 文档预设：提供源码编辑、大纲、三模式切换与 PDF/PNG/SVG 导出能力（不包含 HTML/Typst 导出）。
+    pub const fn typst_document() -> Self {
+        Self {
+            editable: true,
+            saveable: true,
+            searchable: true,
+            replaceable: true,
+            go_to_line: true,
+            outline: true,
+            exportable: true,
+            export_targets: ExportTargetSet::typst(),
+            exportable_selection: true,
+            has_document_sidebar: true,
+            selectable_text: true,
+            can_split_same_document: true,
+            supports_view_modes: true,
+            supports_spellcheck: false,
+            supports_formatting: false,
+            supports_folding: false,
             read_only_forced: false,
         }
     }
@@ -226,6 +339,7 @@ impl DocumentCapabilities {
             go_to_line: true,
             outline: false,
             exportable: false,
+            export_targets: ExportTargetSet::none(),
             exportable_selection: true,
             has_document_sidebar: true,
             selectable_text: true,
@@ -349,6 +463,7 @@ const JSONL_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("jsonl"), Cow::Borrowed
 const CSV_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("csv")];
 const TSV_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("tsv"), Cow::Borrowed("tab")];
 const SVG_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("svg")];
+const TYPST_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("typ")];
 const IMAGE_EXTS: &[Cow<'static, str>] = &[
     Cow::Borrowed("png"),
     Cow::Borrowed("jpg"),
@@ -378,6 +493,22 @@ fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
             allowed_views: ViewDescriptor::regular_views_for(&DocumentFormat::Markdown),
             default_capabilities: DocumentCapabilities::markdown(),
             legacy_document_format: Some(DocumentFormat::Markdown),
+        },
+        FormatDescriptor {
+            id: FormatId::TYPST,
+            label: Cow::Borrowed("Typst"),
+            extensions: Cow::Borrowed(TYPST_EXTS),
+            priority: BUILTIN_PRIORITY,
+            storage_class: StorageClass::SourceBacked,
+            supports_paged_fallback: true,
+            default_view: DocumentViewId::split(),
+            allowed_views: vec![
+                ViewDescriptor::source(),
+                ViewDescriptor::split(),
+                ViewDescriptor::typst_preview(),
+            ],
+            default_capabilities: DocumentCapabilities::typst_document(),
+            legacy_document_format: None,
         },
         FormatDescriptor {
             id: FormatId::JSON,

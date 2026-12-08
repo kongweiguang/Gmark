@@ -6,7 +6,7 @@ use std::path::Path;
 
 use gmark_markdown::parse_markdown;
 
-use crate::{ExportTheme, render_html_fragment_with_base_dir};
+use crate::{ExportOptions, ExportTheme, render_html_fragment_with_options};
 
 /// MIME payloads written by a platform clipboard adapter.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -51,15 +51,26 @@ pub fn export_clipboard_fragment(
     theme: &ExportTheme,
     base_dir: Option<&Path>,
 ) -> ClipboardFragment {
+    export_clipboard_fragment_with_options(selection, theme, base_dir, &ExportOptions::default())
+}
+
+/// Creates a safe HTML + Markdown clipboard payload using explicit [`ExportOptions`]
+/// (including resource badge locale, media presentation policy, and optional allowed root).
+pub fn export_clipboard_fragment_with_options(
+    selection: ClipboardSelection,
+    theme: &ExportTheme,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+) -> ClipboardFragment {
     let markdown = selection.markdown().to_owned();
     let projection = parse_markdown(&markdown).visible_text_projection();
-    // `render_html_fragment_with_base_dir` is the same sanitized rewrite
+    // `render_html_fragment_with_options` is the same sanitized rewrite
     // pipeline used by standalone HTML and Chromium/PDF export. Do not run
     // the Markdown HTML sanitizer over the completed fragment a second time:
     // that policy intentionally rejects generated `data:image/*` and SVG
     // payloads, which would make otherwise safe math and Mermaid output
     // disappear from rich clipboard consumers.
-    let html = render_html_fragment_with_base_dir(&markdown, theme, base_dir);
+    let html = render_html_fragment_with_options(&markdown, theme, base_dir, options);
     ClipboardFragment {
         markdown,
         plain_text: selection.plain_text(projection.text),

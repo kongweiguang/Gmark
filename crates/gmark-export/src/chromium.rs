@@ -19,10 +19,10 @@ use futures::StreamExt;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::ExportCancellation;
-use crate::ExportOptions;
-use crate::ExportTheme;
-use crate::html::{render_chromium_pdf_html_with_options, render_html_with_options};
+use crate::html::{render_chromium_pdf_html_request, render_html_request};
+use crate::{
+    ExportBackend, ExportCancellation, ExportEngine, ExportOptions, ExportRequest, ExportTheme,
+};
 
 const VIEWPORT_WIDTH: u32 = 1280;
 const VIEWPORT_HEIGHT: u32 = 1600;
@@ -50,6 +50,80 @@ pub fn normalize_export_base_dir(base_path: Option<&Path>) -> Option<&Path> {
             .or(Some(path));
     }
     Some(path)
+}
+
+/// Renders full-document PNG bytes from a unified [`ExportRequest`].
+///
+/// Uses Chromium when [`ExportEngine::Browser`] is selected; for [`ExportEngine::Typst`],
+/// pass a wired Typst [`ExportBackend`] via [`render_png_request_with_backend`].
+pub fn render_png_request(
+    request: &ExportRequest<'_>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
+    render_png_request_with_backend(request, None, cancelled)
+}
+
+/// Renders full-document PNG bytes from a unified [`ExportRequest`], delegating
+/// [`ExportEngine::Typst`] requests to `typst_backend` when attached.
+pub fn render_png_request_with_backend(
+    request: &ExportRequest<'_>,
+    typst_backend: Option<&dyn ExportBackend>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
+    match request.options.engine {
+        ExportEngine::Typst => match typst_backend {
+            Some(backend) => backend.render_png(request, cancelled),
+            None => Err(anyhow!(
+                "Typst PNG export backend is not configured; attach an ExportBackend or select ExportEngine::Browser"
+            )),
+        },
+        ExportEngine::Browser => {
+            let runtime = export_runtime(
+                "gmark-image-export",
+                "failed to create image export runtime",
+            )?;
+            runtime.block_on(render_png_async(request, cancelled))
+        }
+    }
+}
+
+/// Renders PDF bytes from a unified [`ExportRequest`].
+///
+/// Uses Chromium when [`ExportEngine::Browser`] is selected; for [`ExportEngine::Typst`],
+/// pass a wired Typst [`ExportBackend`] via [`render_pdf_request_with_backend`].
+pub fn render_pdf_request(
+    request: &ExportRequest<'_>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
+    render_pdf_request_with_backend(request, None, cancelled)
+}
+
+/// Renders PDF bytes from a unified [`ExportRequest`], delegating
+/// [`ExportEngine::Typst`] requests to `typst_backend` when attached.
+pub fn render_pdf_request_with_backend(
+    request: &ExportRequest<'_>,
+    typst_backend: Option<&dyn ExportBackend>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
+    match request.options.engine {
+        ExportEngine::Typst => match typst_backend {
+            Some(backend) => backend.render_pdf(request, cancelled),
+            None => Err(anyhow!(
+                "Typst PDF export backend is not configured; attach an ExportBackend or select ExportEngine::Browser"
+            )),
+        },
+        ExportEngine::Browser => {
+            let runtime =
+                export_runtime("gmark-pdf-export", "failed to create PDF export runtime")?;
+            runtime.block_on(render_pdf_async(request, cancelled))
+        }
+    }
 }
 
 /// Renders a full-page PNG through a local Chromium-compatible browser.
@@ -87,7 +161,7 @@ pub fn render_png_cancellable<C: ExportCancellation + ?Sized>(
     )
 }
 
-/// 携带用户媒体展示选项渲染全页 PNG，并对 `base_path` 执行防御性目录归一化。
+/// 携带用户媒体展示与语言选项通过 Chromium 渲染全页 PNG，并对 `base_path` 执行防御性目录归一化。
 pub fn render_png_cancellable_with_options<C: ExportCancellation + ?Sized>(
     markdown: &str,
     theme: &ExportTheme,
@@ -96,16 +170,10 @@ pub fn render_png_cancellable_with_options<C: ExportCancellation + ?Sized>(
     options: &ExportOptions,
     cancelled: &C,
 ) -> anyhow::Result<Vec<u8>> {
-    if cancelled.is_cancelled() {
-        return Err(anyhow!("export cancelled"));
-    }
-    let runtime = export_runtime(
-        "gmark-image-export",
-        "failed to create image export runtime",
-    )?;
-    runtime.block_on(render_png_async(
-        markdown, theme, title, base_path, options, cancelled,
-    ))
+    let request = ExportRequest::new(markdown, theme, title)
+        .with_base_path(base_path)
+        .with_options(options.clone().with_engine(ExportEngine::Browser));
+    render_png_request(&request, &cancelled)
 }
 
 /// Renders PDF bytes through Chromium's print pipeline.
@@ -143,7 +211,7 @@ pub fn render_pdf_cancellable<C: ExportCancellation + ?Sized>(
     )
 }
 
-/// 携带用户媒体展示选项打印 PDF，并对 `base_path` 执行防御性目录归一化。
+/// 携带用户媒体展示与语言选项通过 Chromium 打印 PDF，并对 `base_path` 执行防御性目录归一化。
 pub fn render_pdf_cancellable_with_options<C: ExportCancellation + ?Sized>(
     markdown: &str,
     theme: &ExportTheme,
@@ -152,13 +220,10 @@ pub fn render_pdf_cancellable_with_options<C: ExportCancellation + ?Sized>(
     options: &ExportOptions,
     cancelled: &C,
 ) -> anyhow::Result<Vec<u8>> {
-    if cancelled.is_cancelled() {
-        return Err(anyhow!("export cancelled"));
-    }
-    let runtime = export_runtime("gmark-pdf-export", "failed to create PDF export runtime")?;
-    runtime.block_on(render_pdf_async(
-        markdown, theme, title, base_path, options, cancelled,
-    ))
+    let request = ExportRequest::new(markdown, theme, title)
+        .with_base_path(base_path)
+        .with_options(options.clone().with_engine(ExportEngine::Browser));
+    render_pdf_request(&request, &cancelled)
 }
 
 /// Screenshot parameters used by the public PNG export.
@@ -191,17 +256,15 @@ pub fn file_url_from_path(path: &Path) -> anyhow::Result<url::Url> {
 }
 
 /// 临时文件先取得所有权以保证浏览器先释放；截图使用最小视口高度，让全页尺寸取自正文而非窗口留白。
-async fn render_png_async<C: ExportCancellation + ?Sized>(
-    markdown: &str,
-    theme: &ExportTheme,
-    title: &str,
-    base_path: Option<&Path>,
-    options: &ExportOptions,
-    cancelled: &C,
+async fn render_png_async(
+    request: &ExportRequest<'_>,
+    cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
     let deadline = Instant::now() + CHROMIUM_TIMEOUT;
-    let base_dir = normalize_export_base_dir(base_path);
-    let html = render_html_with_options(markdown, theme, title, base_dir, options);
+    let html = render_html_request(request, cancelled)?;
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
     let executables = browser_executables()?;
     let (temp, mut browser, mut handler) =
         launch_export_browser(&html, "image", &executables, cancelled, deadline).await?;
@@ -246,17 +309,15 @@ async fn render_png_async<C: ExportCancellation + ?Sized>(
 }
 
 /// 打印沿用文档的 CSS 分页，并按浏览器、临时文件的释放顺序保留失败与取消后的清理边界。
-async fn render_pdf_async<C: ExportCancellation + ?Sized>(
-    markdown: &str,
-    theme: &ExportTheme,
-    title: &str,
-    base_path: Option<&Path>,
-    options: &ExportOptions,
-    cancelled: &C,
+async fn render_pdf_async(
+    request: &ExportRequest<'_>,
+    cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
     let deadline = Instant::now() + CHROMIUM_TIMEOUT;
-    let base_dir = normalize_export_base_dir(base_path);
-    let html = render_chromium_pdf_html_with_options(markdown, theme, title, base_dir, options);
+    let html = render_chromium_pdf_html_request(request, cancelled)?;
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
     let executables = browser_executables()?;
     let (temp, mut browser, mut handler) =
         launch_export_browser(&html, "PDF", &executables, cancelled, deadline).await?;

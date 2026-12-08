@@ -86,6 +86,8 @@ actions!(
         ExportHtml,
         ExportImage,
         ExportPdf,
+        ExportTypst,
+        ExportSvg,
         ExportSelection,
         ShowDocumentInfo,
         ShowDocumentOutline,

@@ -5,7 +5,9 @@
 use gmark_export::{ExportColor, ExportColorScheme};
 use gmark_ui::theme::{
     Theme,
-    export::{export_theme, paper_light_export_theme, resolve_export_theme},
+    export::{
+        export_theme, export_theme_with_font_family, paper_light_export_theme, resolve_export_theme,
+    },
 };
 
 fn relative_luminance(c: ExportColor) -> f32 {
@@ -34,7 +36,7 @@ fn paper_light_export_theme_uses_crisp_light_palette_and_preserves_typography_an
     dark.dimensions.callout_radius = 9.0;
     dark.dimensions.code_bg_radius = 7.0;
 
-    let paper = paper_light_export_theme(&dark);
+    let paper = paper_light_export_theme(&dark, None);
     assert_eq!(paper.color_scheme, ExportColorScheme::Light);
 
     // Pure white page background & deep charcoal body text.
@@ -103,11 +105,20 @@ fn paper_light_export_theme_uses_crisp_light_palette_and_preserves_typography_an
 #[test]
 fn resolve_export_theme_switches_between_paper_light_and_editor_theme() {
     let dark = Theme::paper_dark();
-    let default_resolved = resolve_export_theme(&dark, false);
-    assert_eq!(default_resolved, paper_light_export_theme(&dark));
+    let default_resolved = resolve_export_theme(&dark, false, None);
+    assert_eq!(default_resolved, paper_light_export_theme(&dark, None));
     assert_eq!(default_resolved.color_scheme, ExportColorScheme::Light);
+    assert_eq!(default_resolved.typography.font_family, None);
 
-    let follow_resolved = resolve_export_theme(&dark, true);
+    let follow_resolved = resolve_export_theme(&dark, true, None);
     assert_eq!(follow_resolved, export_theme(&dark));
     assert_eq!(follow_resolved.color_scheme, ExportColorScheme::Dark);
+
+    let with_font = resolve_export_theme(&dark, false, Some("  Inter, PingFang SC  ".to_owned()));
+    assert_eq!(
+        with_font.typography.font_family.as_deref(),
+        Some("Inter, PingFang SC")
+    );
+    let with_blank = export_theme_with_font_family(&dark, Some("   ".to_owned()));
+    assert_eq!(with_blank.typography.font_family, None);
 }

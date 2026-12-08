@@ -2,6 +2,7 @@
 
 //! `MarkdownView` 链接打开、多行/图片粘贴与 Mermaid SVG 导出/大图载荷辅助。
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use gmark_config::ResourceInsertBehavior;
@@ -113,13 +114,10 @@ impl MarkdownView {
         let Some(svg) = self.last_mermaid_svg.as_deref() else {
             anyhow::bail!("no rendered Mermaid SVG available to export");
         };
-        if let Some(parent) = target.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
+        if target.as_os_str().is_empty() {
+            anyhow::bail!("export target path must not be empty");
         }
-        std::fs::write(target, svg.as_bytes())?;
-        Ok(())
+        write_bytes_atomically(target, svg.as_bytes())
     }
 
     /// 多行粘贴：将多行文本拆分为块并保留前后文本衔接，然后提交共享文档。
@@ -321,6 +319,22 @@ impl MarkdownView {
         self.focus_block_on_next_frame(target_id, cx);
         true
     }
+}
+
+/// 在目标父目录创建临时文件并 `sync_all` 后原子替换目标路径，避免半写文件或孤立临时文件残留。
+fn write_bytes_atomically(target: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let parent = match target.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => {
+            std::fs::create_dir_all(dir)?;
+            dir
+        }
+        _ => Path::new("."),
+    };
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(target).map_err(|err| err.error)?;
+    Ok(())
 }
 
 /// 按 4 种 `ResourceInsertBehavior` 计算剪贴板图片应落盘的目标目录。

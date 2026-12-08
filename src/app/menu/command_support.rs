@@ -200,6 +200,10 @@ pub(super) fn action_to_document_command(action: &dyn Action) -> Option<Document
         Some(DocumentCommand::ExportImage)
     } else if any.is::<ExportPdf>() {
         Some(DocumentCommand::ExportPdf)
+    } else if any.is::<ExportTypst>() {
+        Some(DocumentCommand::ExportTypst)
+    } else if any.is::<ExportSvg>() {
+        Some(DocumentCommand::ExportSvg)
     } else if any.is::<ExportSelection>() {
         Some(DocumentCommand::ExportSelection)
     } else if any.is::<ShowDocumentInfo>() {

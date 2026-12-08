@@ -29,29 +29,13 @@ pub(crate) fn export_options_from_media_display(
                 AttachmentDisplayMode::Link => ExportMediaMode::Link,
             },
         },
+        ..ExportOptions::default()
     }
 }
 
 #[cfg(test)]
 pub(crate) fn render_html(markdown: &str, theme: &Theme, title: &str) -> String {
     gmark_infrastructure::export::render_html(markdown, &export_theme(theme), title)
-}
-
-/// 携带源文档基目录与媒体展示选项渲染独立 HTML 文档。
-pub(crate) fn render_html_with_options(
-    markdown: &str,
-    theme: &Theme,
-    title: &str,
-    base_dir: Option<&Path>,
-    options: &ExportOptions,
-) -> String {
-    gmark_infrastructure::export::render_html_with_options(
-        markdown,
-        &export_theme(theme),
-        title,
-        base_dir,
-        options,
-    )
 }
 
 #[cfg(test)]

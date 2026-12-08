@@ -60,6 +60,13 @@ fn document_mode_set_and_options_cover_four_mode_and_svg_presets() {
     assert!(svg.supports(DocumentMode::Split));
     assert!(svg.supports(DocumentMode::Preview));
 
+    let typst = DocumentModeSet::typst_three_mode();
+    assert_eq!(typst.default_mode, DocumentMode::Split);
+    assert!(!typst.supports(DocumentMode::Live));
+    assert!(typst.supports(DocumentMode::Source));
+    assert!(typst.supports(DocumentMode::Split));
+    assert!(typst.supports(DocumentMode::Preview));
+
     let opt = DocumentModeOption::new(DocumentMode::Preview, "Preview");
     assert!(opt.read_only);
     assert_eq!(opt.id.as_ref(), "mode-preview");
@@ -71,6 +78,10 @@ fn document_mode_set_and_options_cover_four_mode_and_svg_presets() {
     );
     assert_eq!(
         DocumentMode::from_str_compat("svg-preview"),
+        Some(DocumentMode::Preview)
+    );
+    assert_eq!(
+        DocumentMode::from_str_compat("typst-preview"),
         Some(DocumentMode::Preview)
     );
     assert_eq!(
@@ -101,7 +112,13 @@ fn persistence_policy_and_export_payload_preserve_semantics() {
 
     let md = ExportPayload::Markdown("# Title".to_owned());
     let plain = ExportPayload::PlainText("raw".to_owned());
+    let typst = ExportPayload::Typst {
+        source: "= Heading".to_owned(),
+        base_dir: Some(std::path::PathBuf::from("docs")),
+    };
     assert_ne!(md, plain);
+    assert_ne!(md, typst);
+    assert_ne!(DocumentCommand::ExportTypst, DocumentCommand::ExportSvg);
 }
 
 #[test]

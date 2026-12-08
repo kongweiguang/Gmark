@@ -19,12 +19,13 @@ use assets::{
     relative_export_asset_href, select_export_asset_target, validate_export_asset_target,
 };
 use render::{
-    is_file_uri_destination, is_safe_export_url, render_inline_media_html,
-    render_prepared_inline_media_markdown, render_resource_card_html, render_standard_link_html,
-    render_standard_link_markdown, standalone_media_line,
+    is_file_uri_destination, render_inline_media_html, render_prepared_inline_media_markdown,
+    render_resource_card_html, render_standard_link_html, render_standard_link_markdown,
+    standalone_media_line,
 };
 
 pub use assets::copy_export_asset_cancellable;
+pub(crate) use render::is_safe_export_url;
 
 /// The source projection and filesystem objects created beside an HTML export.
 /// Existing matching resources are deliberately not owned by this value.
@@ -106,7 +107,7 @@ pub fn prepare_html_resources_with_options<C: ExportCancellation + ?Sized>(
         cancelled,
         completed,
         options,
-        ExportLocale::ZhCn,
+        options.locale,
     )
 }
 

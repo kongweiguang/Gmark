@@ -37,12 +37,35 @@ fn sample_custom_format(id: FormatId, ext: &'static str) -> FormatDescriptor {
 #[test]
 fn builtin_default_registers_all_core_plugins_and_formats() -> TestResult {
     let registry = DocumentPluginRegistry::builtin_default();
-    assert_eq!(registry.all().len(), 5);
+    assert_eq!(registry.all().len(), 6);
     assert!(registry.get("gmark.markdown").is_some());
+    assert!(registry.get("gmark.typst").is_some());
     assert!(registry.get("gmark.structured").is_some());
     assert!(registry.get("gmark.media").is_some());
     assert!(registry.get("gmark.pdf").is_some());
     assert!(registry.get("gmark.source").is_some());
+
+    let (typst_plugin, typst_format) = registry
+        .resolve_by_path(Path::new("paper.TYP"))
+        .ok_or("missing typst plugin")?;
+    assert_eq!(typst_plugin.id.as_ref(), "gmark.typst");
+    assert_eq!(typst_plugin.display_name.as_ref(), "Typst");
+    assert_eq!(
+        typst_plugin.provided_views,
+        vec![
+            DocumentViewId::source(),
+            DocumentViewId::split(),
+            DocumentViewId::typst_preview(),
+        ]
+    );
+    assert_eq!(
+        typst_plugin.capabilities,
+        DocumentCapabilities::typst_document()
+    );
+    assert!(typst_plugin.supports_recovery);
+    assert!(typst_plugin.supports_external_watch);
+    assert_eq!(typst_format.id, FormatId::TYPST);
+    assert_eq!(typst_format.default_view, DocumentViewId::split());
 
     let (svg_plugin, svg_format) = registry
         .resolve_by_path(Path::new("diagram.svg"))

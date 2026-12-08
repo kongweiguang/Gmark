@@ -5,11 +5,12 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
-use gmark_export::ExportLocale;
+use gmark_config::ExportEnginePreference;
+use gmark_export::{ExportEngine, ExportLocale, ExportRequest};
 use gmark_workbench::{
     AnyPaneItem, CloseStepOutcome, DocumentCommand, ExportCommandHandler,
     ExportPayload as SdkExportPayload, NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest,
@@ -19,7 +20,7 @@ use gpui::{App, AppContext as _, WeakEntity, Window};
 use tempfile::NamedTempFile;
 
 use crate::i18n::I18nManager;
-use crate::theme::{ThemeManager, export_theme};
+use crate::theme::{ThemeManager, resolve_export_theme};
 
 /// 构造桌面宿主另存为回调：支持常规 SaveAs、未命名 Save 与关闭流程 `CloseWorkflowStep::PromptSaveAs`。
 pub(super) fn build_save_as_prompt_handler(
@@ -135,6 +136,8 @@ enum ExportKind {
     Html,
     Pdf,
     Image,
+    Typst,
+    Svg,
     Selection,
 }
 
@@ -144,6 +147,8 @@ impl ExportKind {
             DocumentCommand::ExportHtml => Some(Self::Html),
             DocumentCommand::ExportPdf => Some(Self::Pdf),
             DocumentCommand::ExportImage => Some(Self::Image),
+            DocumentCommand::ExportTypst => Some(Self::Typst),
+            DocumentCommand::ExportSvg => Some(Self::Svg),
             DocumentCommand::ExportSelection => Some(Self::Selection),
             _ => None,
         }
@@ -154,25 +159,87 @@ impl ExportKind {
             Self::Html => format!("{stem}.html"),
             Self::Pdf => format!("{stem}.pdf"),
             Self::Image => format!("{stem}.png"),
+            Self::Typst => format!("{stem}.typ"),
+            Self::Svg => format!("{stem}.svg"),
             Self::Selection if plain_text => format!("{stem}.selection.txt"),
             Self::Selection => format!("{stem}.selection.html"),
         }
     }
 
-    fn progress_label(self, strings: &crate::i18n::I18nStrings) -> String {
+    fn default_extension(self, plain_text: bool) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Pdf => "pdf",
+            Self::Image => "png",
+            Self::Typst => "typ",
+            Self::Svg => "svg",
+            Self::Selection if plain_text => "txt",
+            Self::Selection => "html",
+        }
+    }
+
+    fn accepts_extension(self, ext: &str, plain_text: bool) -> bool {
+        match self {
+            Self::Html => matches!(ext, "html" | "htm"),
+            Self::Pdf => ext == "pdf",
+            Self::Image => ext == "png",
+            Self::Typst => matches!(ext, "typ" | "typst"),
+            Self::Svg => ext == "svg",
+            Self::Selection if plain_text => matches!(ext, "txt" | "md" | "markdown"),
+            Self::Selection => matches!(ext, "html" | "htm" | "md" | "markdown" | "txt"),
+        }
+    }
+
+    fn progress_label(self, strings: &crate::i18n::I18nStrings, locale: ExportLocale) -> String {
         match self {
             Self::Html => format!("{} {}", strings.menu_export, strings.menu_export_html),
             Self::Pdf => format!("{} {}", strings.menu_export, strings.menu_export_pdf),
             Self::Image => format!("{} {}", strings.menu_export, strings.menu_export_image),
+            Self::Typst => match locale {
+                ExportLocale::ZhCn => "导出 Typst (.typ)".to_owned(),
+                ExportLocale::EnUs => "Export Typst (.typ)".to_owned(),
+            },
+            Self::Svg => match locale {
+                ExportLocale::ZhCn => "导出 SVG (.svg)".to_owned(),
+                ExportLocale::EnUs => "Export SVG (.svg)".to_owned(),
+            },
             Self::Selection => strings.shell.menu_export_selection.clone(),
         }
     }
 }
 
-/// 导出回调在工作台租约结束后执行，因而可直接回写通知并保留原始文档目标。
+/// 补齐用户在保存对话框中省略的目标扩展名，同时保留已合法指定的扩展名（如选区导出 `.md`）。
+fn normalize_export_target_path(
+    target_path: PathBuf,
+    kind: ExportKind,
+    plain_text: bool,
+) -> PathBuf {
+    let has_accepted_ext = target_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .is_some_and(|ext| kind.accepts_extension(&ext, plain_text));
+    if has_accepted_ext {
+        return target_path;
+    }
+    let mut os = target_path.into_os_string();
+    os.push(".");
+    os.push(kind.default_extension(plain_text));
+    PathBuf::from(os)
+}
+
+fn export_engine_from_preference(preference: ExportEnginePreference) -> ExportEngine {
+    match preference {
+        ExportEnginePreference::Typst => ExportEngine::Typst,
+        ExportEnginePreference::Browser => ExportEngine::Browser,
+    }
+}
+
+/// 导出回调在工作台租约结束后执行，因而可直接回写通知、维护单飞取消并保留原始文档目标。
 pub(super) fn build_export_command_handler(
     workbench: WeakEntity<Workbench>,
 ) -> ExportCommandHandler {
+    let active_export: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
     Arc::new(
         move |command: DocumentCommand, item: AnyPaneItem, window: &mut Window, cx: &mut App| {
             let Some(kind) = ExportKind::from_command(&command) else {
@@ -192,34 +259,52 @@ pub(super) fn build_export_command_handler(
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or_else(|| "document".to_owned())
                 });
-            let (payload_text, plain_text) =
-                match extract_export_payload(&item, kind == ExportKind::Selection, cx) {
-                    ExportPayload::Markdown(text) => (text, false),
-                    ExportPayload::PlainText(text) => (text, true),
-                    ExportPayload::EmptySelection => {
-                        let msg = cx
-                            .global::<I18nManager>()
-                            .strings()
-                            .shell
-                            .export_selection_empty
-                            .clone();
-                        let _ = workbench.update(cx, |wb, cx| {
-                            wb.show_notice(NoticeLevel::Warning, msg, cx);
-                        });
-                        return;
-                    }
-                    ExportPayload::Unsupported => {
-                        let strings = cx.global::<I18nManager>().strings().clone();
-                        let msg = strings
-                            .shell
-                            .command_unsupported_template
-                            .replace("{detail}", &kind.progress_label(&strings));
-                        let _ = workbench.update(cx, |wb, cx| {
-                            wb.show_notice(NoticeLevel::Warning, msg, cx);
-                        });
-                        return;
-                    }
-                };
+            let i18n = cx.global::<I18nManager>();
+            let export_locale = ExportLocale::from_language_id(i18n.current_language_id());
+            let strings = i18n.strings().clone();
+            let progress_label = kind.progress_label(&strings, export_locale);
+
+            let extracted = match extract_export_payload(&item, kind == ExportKind::Selection, cx) {
+                ExportPayload::EmptySelection => {
+                    let msg = strings.shell.export_selection_empty.clone();
+                    let _ = workbench.update(cx, |wb, cx| {
+                        wb.show_notice(NoticeLevel::Warning, msg, cx);
+                    });
+                    return;
+                }
+                ExportPayload::Unsupported => {
+                    let msg = strings
+                        .shell
+                        .command_unsupported_template
+                        .replace("{detail}", &progress_label);
+                    let _ = workbench.update(cx, |wb, cx| {
+                        wb.show_notice(NoticeLevel::Warning, msg, cx);
+                    });
+                    return;
+                }
+                ExportPayload::Typst { .. } if kind == ExportKind::Html => {
+                    let msg = strings
+                        .shell
+                        .command_unsupported_template
+                        .replace("{detail}", &progress_label);
+                    let _ = workbench.update(cx, |wb, cx| {
+                        wb.show_notice(NoticeLevel::Warning, msg, cx);
+                    });
+                    return;
+                }
+                ExportPayload::Markdown(_) if kind == ExportKind::Svg => {
+                    let msg = strings
+                        .shell
+                        .command_unsupported_template
+                        .replace("{detail}", &progress_label);
+                    let _ = workbench.update(cx, |wb, cx| {
+                        wb.show_notice(NoticeLevel::Warning, msg, cx);
+                    });
+                    return;
+                }
+                other => other,
+            };
+            let plain_text = matches!(extracted, ExportPayload::PlainText(_));
 
             let default_dir = source_path
                 .as_deref()
@@ -230,21 +315,46 @@ pub(super) fn build_export_command_handler(
             let suggested = kind.default_filename(&stem, plain_text);
             let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
             let theme = cx.global::<ThemeManager>().current_arc();
-            let export_options = crate::adapters::export::export_options_from_media_display(
+            let export_prefs = crate::config::EditorSettings::export(cx);
+            let editor_font_family = crate::config::EditorSettings::editor_font_family(cx);
+            let rendered_theme = resolve_export_theme(
+                &theme,
+                export_prefs.follow_editor_theme,
+                Some(editor_font_family),
+            );
+            let mut export_options = crate::adapters::export::export_options_from_media_display(
                 crate::config::EditorSettings::media_display(cx),
             );
-            let i18n = cx.global::<I18nManager>();
-            let export_locale = ExportLocale::from_language_id(i18n.current_language_id());
-            let strings = i18n.strings().clone();
-            let progress_label = kind.progress_label(&strings);
+            export_options.locale = export_locale;
+            export_options.engine = export_engine_from_preference(export_prefs.engine);
             let wb = workbench.clone();
             let window_handle = window.window_handle();
+            let active_slot = Arc::clone(&active_export);
 
             cx.spawn(async move |cx| {
-                let Ok(Ok(Some(target_path))) = prompt.await else {
-                    return;
+                let target_path = match prompt.await {
+                    Ok(Ok(Some(path))) => normalize_export_target_path(path, kind, plain_text),
+                    Ok(Ok(None)) | Err(_) => return,
+                    Ok(Err(error)) => {
+                        eprintln!("export file dialog failed: {error:#}");
+                        let _ = window_handle.update(cx, |_, _window, cx| {
+                            let strings = cx.global::<I18nManager>().strings().clone();
+                            let msg = strings
+                                .export_failed_generic_template
+                                .replace("{error}", &error.to_string());
+                            let _ = wb.update(cx, |this, cx| {
+                                this.show_notice(NoticeLevel::Error, msg, cx);
+                            });
+                        });
+                        return;
+                    }
                 };
                 let cancel_flag = Arc::new(AtomicBool::new(false));
+                if let Ok(mut guard) = active_slot.lock()
+                    && let Some(prev) = guard.replace(Arc::clone(&cancel_flag))
+                {
+                    prev.store(true, Ordering::Release);
+                }
                 let modal_cancel = Arc::clone(&cancel_flag);
                 let _ = window_handle.update(cx, |_, _window, cx| {
                     let _ = wb.update(cx, |this, cx| {
@@ -258,25 +368,37 @@ pub(super) fn build_export_command_handler(
                 let worker_options = export_options.clone();
                 let result = cx
                     .background_spawn(async move {
-                        let content = if plain_text {
-                            ExportContent::PlainText(&payload_text)
-                        } else {
-                            ExportContent::Markdown(&payload_text)
+                        let content = match &extracted {
+                            ExportPayload::Markdown(text) => ExportContent::Markdown(text),
+                            ExportPayload::PlainText(text) => ExportContent::PlainText(text),
+                            ExportPayload::Typst { source, base_dir } => ExportContent::Typst {
+                                source,
+                                _base_dir: base_dir.as_deref(),
+                            },
+                            ExportPayload::EmptySelection | ExportPayload::Unsupported => {
+                                anyhow::bail!("unsupported export payload");
+                            }
                         };
-                        run_export_task_with_locale(
+                        run_export_task_with_theme(
                             kind,
                             content,
-                            &theme,
+                            &rendered_theme,
                             &title,
                             worker_base.as_deref(),
                             &worker_path,
                             &worker_options,
-                            export_locale,
                             &worker_cancel,
                         )
                     })
                     .await;
 
+                if let Ok(mut guard) = active_slot.lock()
+                    && guard
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(active, &cancel_flag))
+                {
+                    *guard = None;
+                }
                 let was_cancelled = cancel_flag.load(Ordering::Acquire);
                 let _ = window_handle.update(cx, |_, window, cx| {
                     let strings = cx.global::<I18nManager>().strings().clone();
@@ -319,16 +441,20 @@ pub(super) fn build_export_command_handler(
     )
 }
 
-/// 传给后台导出线程的借用内容载荷：严格区分需要渲染的 Markdown 与原样落盘的 UTF-8 纯文本。
+/// 传给后台导出线程的借用内容载荷：区分 Markdown、Typst 与原样落盘的 UTF-8 纯文本。
 #[derive(Clone, Copy)]
 enum ExportContent<'a> {
     Markdown(&'a str),
     PlainText(&'a str),
+    Typst {
+        source: &'a str,
+        _base_dir: Option<&'a Path>,
+    },
 }
 
-/// 在后台线程落盘导出载荷：非 Markdown 选区直接写入 UTF-8 纯文本，Markdown 走既定渲染/导出管道。
+/// 在后台线程落盘导出载荷（测试入口，默认遵循 `follow_editor_theme = false` 的纸张浅色主题）。
 #[cfg(test)]
-// 原因: 导出后台任务需要同时接收载荷、主题、路径、媒体展示选项与取消标志；移除条件: 引入统一的 ExportTaskRequest 结构体。
+// 原因: 兼容既有单元测试签名；移除条件: 统一迁移至 ExportRequest 测试入口。
 #[allow(clippy::too_many_arguments)]
 fn run_export_task(
     kind: ExportKind,
@@ -340,30 +466,29 @@ fn run_export_task(
     options: &crate::adapters::export::ExportOptions,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<()> {
-    run_export_task_with_locale(
+    let rendered_theme = resolve_export_theme(theme, false, None);
+    run_export_task_with_theme(
         kind,
         content,
-        theme,
+        &rendered_theme,
         title,
         base_path,
         target_path,
         options,
-        ExportLocale::ZhCn,
         cancelled,
     )
 }
 
-// 原因: 导出后台任务需要同时接收载荷、主题、路径、媒体展示选项、本地化与取消标志；移除条件: 引入统一的 ExportTaskRequest 结构体。
+// 原因: 后台导出线程需要同时接收载荷、已解析导出主题、路径、导出选项与取消标志；移除条件: Wave 2 接入 gmark-typst 后收敛为单请求结构。
 #[allow(clippy::too_many_arguments)]
-fn run_export_task_with_locale(
+fn run_export_task_with_theme(
     kind: ExportKind,
     content: ExportContent<'_>,
-    theme: &crate::theme::Theme,
+    rendered_theme: &gmark_export::ExportTheme,
     title: &str,
     base_path: Option<&Path>,
     target_path: &Path,
     options: &crate::adapters::export::ExportOptions,
-    locale: ExportLocale,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<()> {
     if cancelled.load(Ordering::Acquire) {
@@ -374,10 +499,20 @@ fn run_export_task_with_locale(
             write_file_atomic(target_path, text.as_bytes())?;
             return Ok(());
         }
+        ExportContent::Typst { source, .. } => {
+            return match kind {
+                ExportKind::Typst | ExportKind::Selection => {
+                    write_file_atomic(target_path, source.as_bytes())
+                }
+                ExportKind::Pdf | ExportKind::Image | ExportKind::Svg => {
+                    anyhow::bail!("Typst compilation backend is not yet connected")
+                }
+                ExportKind::Html => anyhow::bail!("Typst documents do not support HTML export"),
+            };
+        }
         ExportContent::Markdown(markdown) => markdown,
     };
     let base_dir = gmark_export::normalize_export_base_dir(base_path);
-    let rendered_theme = export_theme(theme);
     match kind {
         ExportKind::Html | ExportKind::Selection => {
             if kind == ExportKind::Selection
@@ -397,29 +532,21 @@ fn run_export_task_with_locale(
                     cancelled,
                     None,
                     options,
-                    locale,
+                    options.locale,
                 )?;
                 if cancelled.load(Ordering::Acquire) {
                     prepared.cleanup_created();
                     anyhow::bail!("export cancelled");
                 }
-                let html = if locale == ExportLocale::ZhCn {
-                    crate::adapters::export::render_html_with_options(
-                        &prepared.markdown,
-                        theme,
-                        title,
-                        base_dir,
-                        options,
-                    )
-                } else {
-                    gmark_export::render_html_with_locale(
-                        &prepared.markdown,
-                        &rendered_theme,
-                        title,
-                        base_dir,
-                        options,
-                        locale,
-                    )
+                let html_request = ExportRequest::new(&prepared.markdown, rendered_theme, title)
+                    .with_base_path(base_dir)
+                    .with_options(options.clone());
+                let html = match gmark_export::render_html_request(&html_request, cancelled) {
+                    Ok(html) => html,
+                    Err(error) => {
+                        prepared.cleanup_created();
+                        return Err(error);
+                    }
                 };
                 if let Err(error) = write_file_atomic(target_path, html.as_bytes()) {
                     prepared.cleanup_created();
@@ -429,45 +556,27 @@ fn run_export_task_with_locale(
             Ok(())
         }
         ExportKind::Pdf => {
-            let pdf_bytes = if *options == crate::adapters::export::ExportOptions::default() {
-                crate::adapters::export::render_pdf_cancellable(
-                    payload, theme, title, base_dir, cancelled,
-                )?
-            } else {
-                gmark_export::render_pdf_cancellable_with_options(
-                    payload,
-                    &rendered_theme,
-                    title,
-                    base_dir,
-                    options,
-                    cancelled,
-                )?
-            };
+            let request = ExportRequest::new(payload, rendered_theme, title)
+                .with_base_path(base_dir)
+                .with_options(options.clone());
+            let pdf_bytes = gmark_infrastructure::export::render_pdf_request(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }
             write_file_atomic(target_path, &pdf_bytes)
         }
         ExportKind::Image => {
-            let png_bytes = if *options == crate::adapters::export::ExportOptions::default() {
-                crate::adapters::export::render_png_cancellable(
-                    payload, theme, title, base_dir, cancelled,
-                )?
-            } else {
-                gmark_export::render_png_cancellable_with_options(
-                    payload,
-                    &rendered_theme,
-                    title,
-                    base_dir,
-                    options,
-                    cancelled,
-                )?
-            };
+            let request = ExportRequest::new(payload, rendered_theme, title)
+                .with_base_path(base_dir)
+                .with_options(options.clone());
+            let png_bytes = gmark_infrastructure::export::render_png_request(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }
             write_file_atomic(target_path, &png_bytes)
         }
+        ExportKind::Typst => anyhow::bail!("Markdown-to-Typst backend is not yet connected"),
+        ExportKind::Svg => anyhow::bail!("Markdown documents do not support SVG export"),
     }
 }
 
@@ -491,10 +600,14 @@ fn write_file_atomic(target_path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 导出内容提取结果，严格区分 Markdown 载荷、纯文本选区、无选区与不支持导出的文档类型。
+/// 导出内容提取结果，严格区分 Markdown 载荷、Typst 载荷、纯文本选区、无选区与不支持导出的文档类型。
 enum ExportPayload {
     Markdown(String),
     PlainText(String),
+    Typst {
+        source: String,
+        base_dir: Option<PathBuf>,
+    },
     EmptySelection,
     Unsupported,
 }
@@ -510,9 +623,15 @@ fn extract_export_payload(item: &AnyPaneItem, selection_only: bool, cx: &App) ->
         Some(SdkExportPayload::PlainText(text)) if !text.is_empty() => {
             ExportPayload::PlainText(text)
         }
+        Some(SdkExportPayload::Typst { source, base_dir }) if !source.is_empty() => {
+            ExportPayload::Typst { source, base_dir }
+        }
         Some(_) if selection_only => ExportPayload::EmptySelection,
         Some(SdkExportPayload::Markdown(text)) => ExportPayload::Markdown(text),
         Some(SdkExportPayload::PlainText(text)) => ExportPayload::PlainText(text),
+        Some(SdkExportPayload::Typst { source, base_dir }) => {
+            ExportPayload::Typst { source, base_dir }
+        }
         None => {
             if selection_only {
                 let caps = item.capabilities(cx);

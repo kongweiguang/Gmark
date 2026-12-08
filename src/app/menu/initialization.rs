@@ -38,6 +38,8 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &ExportHtml, cx| dispatch_menu_action(&ExportHtml, cx));
     cx.on_action(|_: &ExportImage, cx| dispatch_menu_action(&ExportImage, cx));
     cx.on_action(|_: &ExportPdf, cx| dispatch_menu_action(&ExportPdf, cx));
+    cx.on_action(|_: &ExportTypst, cx| dispatch_menu_action(&ExportTypst, cx));
+    cx.on_action(|_: &ExportSvg, cx| dispatch_menu_action(&ExportSvg, cx));
     cx.on_action(|_: &ExportSelection, cx| dispatch_menu_action(&ExportSelection, cx));
     cx.on_action(|_: &ShowDocumentInfo, cx| dispatch_menu_action(&ShowDocumentInfo, cx));
     cx.on_action(|_: &ShowDocumentOutline, cx| dispatch_menu_action(&ShowDocumentOutline, cx));

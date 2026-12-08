@@ -19,6 +19,7 @@ pub(crate) fn render_pdf(
     gmark_infrastructure::export::render_pdf(markdown, &export_theme(theme), title, base_path)
 }
 
+#[cfg(test)]
 pub(crate) fn render_pdf_cancellable(
     markdown: &str,
     theme: &Theme,

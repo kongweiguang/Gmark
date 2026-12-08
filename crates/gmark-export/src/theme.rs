@@ -27,6 +27,12 @@ impl ExportColor {
         }
     }
 
+    /// Formats the RGB channels as a lowercase `#rrggbb` SVG/Typst hex color string.
+    #[must_use]
+    pub fn hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.red, self.green, self.blue)
+    }
+
     pub(crate) fn css(self) -> String {
         format!(
             "rgba({},{},{},{:.3})",
@@ -189,6 +195,9 @@ pub struct ExportThemeTypography {
     pub heading_sizes: [f32; 6],
     pub heading_weight: ExportFontWeight,
     pub code_size: f32,
+    /// Optional primary font family (e.g. editor font) safely sanitized and prepended
+    /// before the cross-platform CJK/Tibetan fallback chain.
+    pub font_family: Option<String>,
 }
 
 impl Default for ExportThemeTypography {
@@ -199,6 +208,7 @@ impl Default for ExportThemeTypography {
             heading_sizes: [32.0, 26.0, 22.0, 20.0, 18.0, 16.0],
             heading_weight: ExportFontWeight::Bold,
             code_size: 14.0,
+            font_family: None,
         }
     }
 }
@@ -243,6 +253,7 @@ pub(crate) fn theme_css(theme: &ExportTheme) -> String {
     let colors = &theme.colors;
     let typography = &theme.typography;
     let dimensions = &theme.dimensions;
+    let body_font_family = build_body_font_family(typography.font_family.as_deref());
     let mut css = format!(
         r#":root {{
   color-scheme: {};
@@ -276,7 +287,7 @@ body {{
   margin: 0;
   background-color: var(--vlt-bg);
   color: var(--vlt-text);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Serif Tibetan", "Noto Sans Tibetan", "Microsoft Himalaya", Kailasa, "BabelStone Tibetan", sans-serif;
+  font-family: {};
   font-size: {}px;
   line-height: {};
 }}
@@ -300,7 +311,7 @@ blockquote.markdown-alert-caution {{ background-color: var(--vlt-callout-caution
 code {{ background-color: var(--vlt-code-bg); color: var(--vlt-code-text); border-radius: 4px; padding: 0.12em 0.32em; font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: {}px; }}
 pre {{ overflow: auto; background-color: var(--vlt-code-bg); color: var(--vlt-code-text); border-radius: {}px; padding: 1rem; }}
 pre code {{ padding: 0; background-color: transparent; }}
-.vlt-comment {{ white-space: pre-wrap; padding: 0; border: 0; background-color: transparent; color: var(--vlt-link); }}
+.vlt-comment {{ white-space: pre-wrap; padding: 0; border: 0; background-color: var(--vlt-comment-bg); color: var(--vlt-link); }}
 .vlt-raw-html {{ white-space: pre-wrap; background-color: var(--vlt-code-bg); color: var(--vlt-code-text); }}
 .vlt-math, .vlt-mermaid {{ display: flex; justify-content: center; margin: 1rem 0; overflow-x: auto; }}
 .vlt-math svg, .vlt-mermaid img {{ max-width: 100%; height: auto; }}
@@ -352,6 +363,7 @@ hr {{ border: 0; border-top: 1px solid var(--vlt-border); }}
         colors.callout_warning_border.css(),
         colors.callout_caution_background.css(),
         colors.callout_caution_border.css(),
+        body_font_family,
         typography.text_size,
         typography.text_line_height,
         document_layout_css(),
@@ -402,13 +414,90 @@ pub(crate) fn chromium_pdf_theme_css(theme: &ExportTheme) -> String {
 @media print {
   html, body { background-color: var(--vlt-bg); border: 0; outline: 0; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .vlt-document { width: auto; max-width: none; margin: 0; padding: 0; border: 0; outline: 0; box-shadow: none; }
+  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+  thead { display: table-header-group; }
   pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
   img, svg { max-width: 100%; height: auto; break-inside: avoid; }
-  table, blockquote, pre, .vlt-math, .vlt-mermaid { break-inside: avoid; }
+  tr, figure, blockquote, .vlt-callout, .vlt-math, .vlt-mermaid { break-inside: avoid; }
 }
 "#,
     );
     css
+}
+
+const DEFAULT_BODY_FONT_FALLBACK: &str = concat!(
+    r#"system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "#,
+    r#""PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", "#,
+    r#""Noto Serif Tibetan", "Noto Sans Tibetan", "Microsoft Himalaya", Kailasa, "BabelStone Tibetan", sans-serif"#
+);
+
+fn build_body_font_family(custom: Option<&str>) -> String {
+    match custom.and_then(sanitize_css_font_family) {
+        Some(sanitized) => format!("{sanitized}, {DEFAULT_BODY_FONT_FALLBACK}"),
+        None => DEFAULT_BODY_FONT_FALLBACK.to_owned(),
+    }
+}
+
+/// Sanitizes an untrusted CSS `font-family` value so malformed quotes, control bytes,
+/// or CSS/HTML delimiters (`;`, `{`, `}`, `<`, `>`, `/`, `\`) can never inject rules.
+fn sanitize_css_font_family(raw: &str) -> Option<String> {
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for segment in raw.split(',') {
+        let trimmed = segment.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let unquoted = strip_matching_quotes(trimmed).trim();
+        if unquoted.is_empty() || unquoted.len() > 128 {
+            return None;
+        }
+        if unquoted.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    '"' | '\'' | '\\' | ';' | '{' | '}' | '<' | '>' | '(' | ')' | '/' | '*' | ':'
+                )
+        }) {
+            return None;
+        }
+        if is_generic_css_font_family(unquoted) {
+            parts.push(unquoted.to_owned());
+        } else {
+            parts.push(format!("\"{unquoted}\""));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+fn strip_matching_quotes(value: &str) -> &str {
+    if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
+    {
+        &value[1..value.len() - 1]
+    } else {
+        value
+    }
+}
+
+fn is_generic_css_font_family(value: &str) -> bool {
+    matches!(
+        value,
+        "serif"
+            | "sans-serif"
+            | "monospace"
+            | "cursive"
+            | "fantasy"
+            | "system-ui"
+            | "ui-sans-serif"
+            | "ui-serif"
+            | "ui-monospace"
+            | "-apple-system"
+            | "BlinkMacSystemFont"
+    )
 }
 
 fn document_layout_css() -> &'static str {

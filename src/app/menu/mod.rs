@@ -21,7 +21,8 @@ use crate::ui::actions::{
     AddLanguageConfig, BalancePanes, BoldSelection, CancelFormatting, CheckForUpdates, ClosePane,
     CloseTab, CloseWindow, CodeSelection, CollapseAllFolds, CollapseFold, CommandPalette, Copy,
     CopyAsMarkdown, Cut, DeleteLine, DuplicateLine, ExpandAllFolds, ExpandFold, ExportHtml,
-    ExportImage, ExportPdf, ExportSelection, FindInDocument, FindNext, FindPrevious,
+    ExportImage, ExportPdf, ExportSelection, ExportSvg, ExportTypst, FindInDocument, FindNext,
+    FindPrevious,
     FocusStructuredColumns, FocusStructuredFilter, FormatDocument, FormatSelection, GoToLine,
     HighlightSelection, InlineMathSelection, InsertResource, InstallCliTool, ItalicSelection,
     LinkSelection, MoveLineDown, MoveLineUp, NewTab, NewWindow, NoRecentFiles,
@@ -107,7 +108,12 @@ pub(crate) fn menu_action_icon(action: &dyn Action) -> Option<&'static str> {
         || action.is::<NormalizeLineEndingsCr>()
     {
         Some("icon/ui/source.svg")
-    } else if action.is::<ExportHtml>() || action.is::<ExportImage>() || action.is::<ExportPdf>() {
+    } else if action.is::<ExportHtml>()
+        || action.is::<ExportImage>()
+        || action.is::<ExportPdf>()
+        || action.is::<ExportTypst>()
+        || action.is::<ExportSvg>()
+    {
         Some("icon/ui/file-output.svg")
     } else if action.is::<SelectLanguage>()
         || action.is::<AddLanguageConfig>()

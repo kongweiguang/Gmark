@@ -57,7 +57,7 @@ fn custom_bundle_descriptor(
 #[test]
 fn builtin_default_registers_all_expected_formats_and_extensions() {
     let registry = FormatRegistry::builtin_default();
-    assert_eq!(registry.all().len(), 9);
+    assert_eq!(registry.all().len(), 10);
 
     // 核对内置集合无重复或空标识，可逐条重新注册到空注册表。
     let mut rebuilt = FormatRegistry::new();
@@ -76,6 +76,8 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
         ("tsv", FormatId::TSV),
         ("tab", FormatId::TSV),
         ("svg", FormatId::SVG),
+        ("typ", FormatId::TYPST),
+        (".TYP", FormatId::TYPST),
         ("png", FormatId::IMAGE),
         ("jpg", FormatId::IMAGE),
         ("jpeg", FormatId::IMAGE),
@@ -107,6 +109,12 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
     );
     assert_eq!(
         registry
+            .resolve_by_path(Path::new("docs/paper.TYP"))
+            .map(|d| d.id.clone()),
+        Some(FormatId::TYPST)
+    );
+    assert_eq!(
+        registry
             .resolve_by_path(Path::new("docs/manual.PDF"))
             .map(|d| d.id.clone()),
         Some(FormatId::PDF)
@@ -131,6 +139,26 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
     assert!(svg.default_capabilities.supports_view_modes);
     assert!(svg.default_capabilities.editable);
     assert_eq!(svg.legacy_document_format, None);
+
+    let typst = registry.get(FormatId::TYPST).expect("builtin typst");
+    assert_eq!(typst.label, "Typst");
+    assert_eq!(typst.priority, 100);
+    assert_eq!(typst.storage_class, StorageClass::SourceBacked);
+    assert!(typst.supports_paged_fallback);
+    assert_eq!(typst.default_view, DocumentViewId::split());
+    assert_eq!(
+        typst.allowed_views,
+        vec![
+            ViewDescriptor::source(),
+            ViewDescriptor::split(),
+            ViewDescriptor::typst_preview(),
+        ]
+    );
+    assert_eq!(
+        typst.default_capabilities,
+        DocumentCapabilities::typst_document()
+    );
+    assert_eq!(typst.legacy_document_format, None);
 
     let image = registry.get(FormatId::IMAGE).expect("builtin image");
     assert_eq!(image.storage_class, StorageClass::BinaryReadOnly);
@@ -303,6 +331,10 @@ fn owned_format_id_settings_id_and_document_mode_contracts_work() {
         DocumentMode::from_str_compat("svg-preview"),
         Some(DocumentMode::Preview)
     );
+    assert_eq!(
+        DocumentMode::from_str_compat("typst-preview"),
+        Some(DocumentMode::Preview)
+    );
     assert_eq!(DocumentMode::from_str_compat("unknown"), None);
 
     let opt = DocumentModeOption::new(DocumentMode::Preview, "Preview");
@@ -319,4 +351,11 @@ fn owned_format_id_settings_id_and_document_mode_contracts_work() {
     assert!(svg_caps.supports(DocumentMode::Source));
     assert!(svg_caps.supports(DocumentMode::Split));
     assert!(svg_caps.supports(DocumentMode::Preview));
+
+    let typst_caps = DocumentModeCapabilities::typst_three_mode();
+    assert_eq!(typst_caps.default_mode, DocumentMode::Split);
+    assert!(!typst_caps.supports(DocumentMode::Live));
+    assert!(typst_caps.supports(DocumentMode::Source));
+    assert!(typst_caps.supports(DocumentMode::Split));
+    assert!(typst_caps.supports(DocumentMode::Preview));
 }

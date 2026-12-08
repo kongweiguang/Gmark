@@ -19,6 +19,7 @@ pub(crate) fn render_png(
     gmark_infrastructure::export::render_png(markdown, &export_theme(theme), title, base_path)
 }
 
+#[cfg(test)]
 pub(crate) fn render_png_cancellable(
     markdown: &str,
     theme: &Theme,

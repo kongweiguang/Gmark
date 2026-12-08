@@ -4,17 +4,21 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Read as _;
 #[cfg(windows)]
 use std::os::windows::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
+use anyhow::anyhow;
 use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
 use pulldown_cmark::{CowStr, Event, Tag};
 
-use crate::markup::{is_closing_fence, opening_fence};
+use crate::ExportCancellation;
+use crate::markup::CodeFenceState;
+use crate::resources::is_safe_export_url;
 
 /// Hard ceiling (32 MiB) for inlining a single local raster/vector image as a base64 data URI.
 const MAX_INLINE_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
@@ -26,21 +30,12 @@ pub(crate) fn data_uri_for_bytes(mime: &str, bytes: &[u8]) -> String {
     )
 }
 
-pub(crate) fn local_image_data_uri(source: &str, base_dir: Option<&Path>) -> Option<String> {
-    if source.is_empty()
-        || source.starts_with('#')
-        || source.starts_with("data:")
-        || source.starts_with("http://")
-        || source.starts_with("https://")
-    {
-        return None;
-    }
-    let decoded = percent_decode_utf8(source)?;
-    let resolved = resolve_local_image_path(decoded.as_ref(), base_dir).or_else(|| {
-        (decoded.as_ref() != source)
-            .then(|| resolve_local_image_path(source, base_dir))
-            .flatten()
-    })?;
+pub(crate) fn local_image_data_uri_with_root(
+    source: &str,
+    base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
+) -> Option<String> {
+    let resolved = resolve_local_image_path_with_root(source, base_dir, allowed_root)?;
     let mime = match resolved
         .extension()?
         .to_string_lossy()
@@ -60,11 +55,52 @@ pub(crate) fn local_image_data_uri(source: &str, base_dir: Option<&Path>) -> Opt
     Some(data_uri_for_bytes(mime, &bytes))
 }
 
-fn resolve_local_image_path(source: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
-    let base_dir = base_dir?;
-    if source.is_empty() {
+/// Safely resolves a local image reference relative to `base_dir` with optional root containment.
+///
+/// - Rejects URLs (`http:`, `https:`, `data:`), fragment links (`#`), control bytes, encoded path
+///   separators (`%2f`/`%5c`), absolute paths, and any symlink or Windows reparse-point component.
+/// - When `allowed_root` is `None`, preserves strict containment within `base_dir` and rejects all
+///   `..` parent directory components.
+/// - When `allowed_root` is `Some(root)`, resolves `..` ONLY when every traversed component is a
+///   non-symlink directory/file and the canonical target remains strictly inside canonical `root`.
+#[must_use]
+pub fn resolve_local_image_path_with_root(
+    source: &str,
+    base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
+) -> Option<PathBuf> {
+    if source.is_empty()
+        || source.starts_with('#')
+        || source.starts_with("data:")
+        || source.starts_with("http://")
+        || source.starts_with("https://")
+    {
         return None;
     }
+    let decoded = percent_decode_utf8(source)?;
+    resolve_local_image_path_raw(decoded.as_ref(), base_dir, allowed_root).or_else(|| {
+        (decoded.as_ref() != source)
+            .then(|| resolve_local_image_path_raw(source, base_dir, allowed_root))
+            .flatten()
+    })
+}
+
+fn resolve_local_image_path_raw(
+    source: &str,
+    base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let base_dir = base_dir?;
+    if source.is_empty() || source.bytes().any(is_control_byte) {
+        return None;
+    }
+    match allowed_root {
+        None => resolve_within_base_dir_strict(source, base_dir),
+        Some(root) => resolve_within_allowed_root(source, base_dir, root),
+    }
+}
+
+fn resolve_within_base_dir_strict(source: &str, base_dir: &Path) -> Option<PathBuf> {
     let mut parts = Vec::new();
     for component in Path::new(source).components() {
         match component {
@@ -94,6 +130,123 @@ fn resolve_local_image_path(source: &str, base_dir: Option<&Path>) -> Option<Pat
     canonical_target
         .starts_with(&canonical_base)
         .then_some(canonical_target)
+}
+
+fn resolve_within_allowed_root(
+    source: &str,
+    base_dir: &Path,
+    allowed_root: &Path,
+) -> Option<PathBuf> {
+    let root_meta = fs::symlink_metadata(allowed_root).ok()?;
+    if !is_regular_directory(&root_meta) {
+        return None;
+    }
+    let canonical_root = fs::canonicalize(allowed_root).ok()?;
+    let base_meta = fs::symlink_metadata(base_dir).ok()?;
+    if !is_regular_directory(&base_meta) {
+        return None;
+    }
+    let canonical_base = fs::canonicalize(base_dir).ok()?;
+    let rel_base_path = canonical_base.strip_prefix(&canonical_root).ok()?;
+
+    // Ensure every directory component from `allowed_root` down to `base_dir` is a regular directory.
+    if let Ok(unnormalized_rel) = base_dir.strip_prefix(allowed_root) {
+        let mut cursor = allowed_root.to_path_buf();
+        for component in unnormalized_rel.components() {
+            match component {
+                Component::CurDir => {}
+                Component::Normal(part) => {
+                    cursor.push(part);
+                    let meta = fs::symlink_metadata(&cursor).ok()?;
+                    if !is_regular_directory(&meta) {
+                        return None;
+                    }
+                }
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+            }
+        }
+    }
+
+    let mut stack: Vec<OsString> = Vec::new();
+    for component in rel_base_path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => {
+                stack.push(part.to_os_string());
+                let step_path = join_parts(&canonical_root, &stack);
+                let meta = fs::symlink_metadata(&step_path).ok()?;
+                if !is_regular_directory(&meta) {
+                    return None;
+                }
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+
+    let components: Vec<Component<'_>> = Path::new(source).components().collect();
+    if components.is_empty() {
+        return None;
+    }
+
+    for (index, component) in components.iter().enumerate() {
+        let has_more = index + 1 < components.len();
+        match component {
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) => return None,
+            Component::ParentDir => {
+                // Never allow escaping above canonical_root at any intermediate step.
+                stack.pop()?;
+                let step_path = join_parts(&canonical_root, &stack);
+                let meta = fs::symlink_metadata(&step_path).ok()?;
+                if !is_regular_directory(&meta) {
+                    return None;
+                }
+            }
+            Component::Normal(part) => {
+                stack.push(part.to_os_string());
+                let step_path = join_parts(&canonical_root, &stack);
+                let meta = fs::symlink_metadata(&step_path).ok()?;
+                // Reject symlinks/reparse points immediately, even if followed by `..`.
+                if meta.file_type().is_symlink() || is_reparse_point(&meta) {
+                    return None;
+                }
+                if has_more && !is_regular_directory(&meta) {
+                    return None;
+                }
+            }
+        }
+    }
+
+    if stack.is_empty() {
+        return None;
+    }
+
+    // Re-verify the final normalized path component-by-component from canonical_root.
+    let mut final_path = canonical_root.clone();
+    for (index, part) in stack.iter().enumerate() {
+        final_path.push(part);
+        let meta = fs::symlink_metadata(&final_path).ok()?;
+        let is_last = index + 1 == stack.len();
+        if is_last {
+            if !is_regular_image_file(&meta) {
+                return None;
+            }
+        } else if !is_regular_directory(&meta) {
+            return None;
+        }
+    }
+
+    let canonical_target = fs::canonicalize(&final_path).ok()?;
+    (canonical_target.starts_with(&canonical_root) && canonical_target != canonical_root)
+        .then_some(canonical_target)
+}
+
+fn join_parts(root: &Path, parts: &[OsString]) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in parts {
+        path.push(part);
+    }
+    path
 }
 
 fn read_bounded_regular_image(path: &Path) -> Option<Vec<u8>> {
@@ -181,6 +334,7 @@ fn hex_digit_value(byte: u8) -> Option<u8> {
 pub(crate) fn rewrite_local_image_event<'a>(
     event: Event<'a>,
     base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
 ) -> Event<'a> {
     match event {
         Event::Start(Tag::Image {
@@ -189,7 +343,7 @@ pub(crate) fn rewrite_local_image_event<'a>(
             title,
             id,
         }) => {
-            let dest_url = local_image_data_uri(dest_url.as_ref(), base_dir)
+            let dest_url = local_image_data_uri_with_root(dest_url.as_ref(), base_dir, allowed_root)
                 .map(CowStr::from)
                 .unwrap_or(dest_url);
             Event::Start(Tag::Image {
@@ -203,20 +357,20 @@ pub(crate) fn rewrite_local_image_event<'a>(
     }
 }
 
-pub(crate) fn rewrite_scaled_standalone_images(markdown: &str) -> String {
+pub(crate) fn rewrite_scaled_standalone_images(
+    markdown: &str,
+    base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
     let definitions = image_reference_definitions(markdown);
-    let mut active_fence = None;
+    let mut active_fence = CodeFenceState::default();
     let mut rewritten = Vec::with_capacity(markdown.lines().count());
     for line in markdown.split('\n') {
-        if let Some((marker, length)) = active_fence {
-            rewritten.push(line.to_owned());
-            if is_closing_fence(line, marker, length) {
-                active_fence = None;
-            }
-            continue;
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
         }
-        if let Some(fence) = opening_fence(line) {
-            active_fence = Some(fence);
+        if active_fence.consume_line(line) {
             rewritten.push(line.to_owned());
             continue;
         }
@@ -230,18 +384,54 @@ pub(crate) fn rewrite_scaled_standalone_images(markdown: &str) -> String {
             rewritten.push(line.to_owned());
             continue;
         };
-        rewritten.push(format!(
-            "{indent}{}",
+        let rendered = if let Some(inlined) =
+            local_image_data_uri_with_root(&source, base_dir, allowed_root)
+        {
+            render_image_html(
+                &inlined,
+                &image.alt,
+                title.as_deref(),
+                1.0,
+                Some(image.width),
+            )
+        } else if is_safe_export_url(&source, false) {
             render_image_html(
                 &source,
                 &image.alt,
                 title.as_deref(),
                 1.0,
-                Some(image.width)
+                Some(image.width),
             )
-        ));
+        } else {
+            render_inert_image_html(&image.alt, title.as_deref(), 1.0, Some(image.width))
+        };
+        rewritten.push(format!("{indent}{rendered}"));
     }
-    rewritten.join("\n")
+    Ok(rewritten.join("\n"))
+}
+
+fn render_inert_image_html(
+    alt: &str,
+    title: Option<&str>,
+    zoom: f32,
+    width: Option<u8>,
+) -> String {
+    let mut output = String::from("<img");
+    if !alt.is_empty() {
+        output.push_str(&format!(" alt=\"{}\"", escape_html(alt)));
+    }
+    if let Some(title) = title.filter(|value| !value.is_empty()) {
+        output.push_str(&format!(" title=\"{}\"", escape_html(title)));
+    }
+    if (zoom - 1.0).abs() > f32::EPSILON || width.is_some() {
+        output.push_str(&format!(" style=\"zoom: {}%;", css_number(zoom * 100.0)));
+        if let Some(width) = width {
+            output.push_str(&format!(" width: {}%;", width.clamp(10, 100)));
+        }
+        output.push('"');
+    }
+    output.push('>');
+    output
 }
 
 pub(crate) fn render_image_html(

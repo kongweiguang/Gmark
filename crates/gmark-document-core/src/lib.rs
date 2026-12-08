@@ -13,8 +13,8 @@ mod view;
 
 pub use errors::{OpenError, PersistenceError, ProjectionError};
 pub use format::{
-    DocumentCapabilities, FormatDescriptor, FormatId, FormatRegistry, FormatRegistryError,
-    StorageClass,
+    DocumentCapabilities, ExportTargetSet, FormatDescriptor, FormatId, FormatRegistry,
+    FormatRegistryError, StorageClass,
 };
 pub use mode::{DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentModeSet};
 pub use policy::{

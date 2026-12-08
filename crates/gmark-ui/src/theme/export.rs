@@ -9,6 +9,16 @@ use super::{FontWeightDef, Theme};
 /// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] for HTML/PDF/PNG export.
 #[must_use]
 pub fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
+    export_theme_with_font_family(theme, None)
+}
+
+/// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] with an optional
+/// custom editor `font_family` forwarded to [`gmark_export::ExportThemeTypography::font_family`].
+#[must_use]
+pub fn export_theme_with_font_family(
+    theme: &Theme,
+    font_family: Option<String>,
+) -> gmark_export::ExportTheme {
     let colors = &theme.colors;
     gmark_export::ExportTheme {
         color_scheme: if colors.editor_background.l < 0.5 {
@@ -48,18 +58,21 @@ pub fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
                 color(colors.text_h6),
             ],
         },
-        typography: export_typography(theme),
+        typography: export_typography(theme, font_family),
         dimensions: export_dimensions(theme),
     }
 }
 
 /// Builds a publication-grade paper-light [`gmark_export::ExportTheme`] while preserving
-/// the active theme's typography and corner dimensions.
+/// the active theme's typography, optional `font_family`, and corner dimensions.
 ///
 /// Used as the default export palette so documents exported while editing in dark mode
 /// still produce crisp, high-contrast white-page PDF/PNG/HTML output.
 #[must_use]
-pub fn paper_light_export_theme(theme: &Theme) -> gmark_export::ExportTheme {
+pub fn paper_light_export_theme(
+    theme: &Theme,
+    font_family: Option<String>,
+) -> gmark_export::ExportTheme {
     use gmark_export::ExportColor;
 
     let white = ExportColor::opaque(0xFF, 0xFF, 0xFF);
@@ -105,7 +118,7 @@ pub fn paper_light_export_theme(theme: &Theme) -> gmark_export::ExportTheme {
                 ExportColor::opaque(0x52, 0x5A, 0x66),
             ],
         },
-        typography: export_typography(theme),
+        typography: export_typography(theme, font_family),
         dimensions: export_dimensions(theme),
     }
 }
@@ -118,16 +131,23 @@ pub fn paper_light_export_theme(theme: &Theme) -> gmark_export::ExportTheme {
 pub fn resolve_export_theme(
     theme: &Theme,
     follow_editor_theme: bool,
+    font_family: Option<String>,
 ) -> gmark_export::ExportTheme {
     if follow_editor_theme {
-        export_theme(theme)
+        export_theme_with_font_family(theme, font_family)
     } else {
-        paper_light_export_theme(theme)
+        paper_light_export_theme(theme, font_family)
     }
 }
 
-fn export_typography(theme: &Theme) -> gmark_export::ExportThemeTypography {
+fn export_typography(
+    theme: &Theme,
+    font_family: Option<String>,
+) -> gmark_export::ExportThemeTypography {
     let typography = &theme.typography;
+    let font_family = font_family
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
     gmark_export::ExportThemeTypography {
         text_size: typography.text_size,
         text_line_height: typography.text_line_height,
@@ -141,6 +161,7 @@ fn export_typography(theme: &Theme) -> gmark_export::ExportThemeTypography {
         ],
         heading_weight: font_weight(&typography.h1_weight),
         code_size: typography.code_size,
+        font_family,
     }
 }
 

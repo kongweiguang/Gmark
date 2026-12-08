@@ -70,7 +70,7 @@ impl DocumentMode {
         }
     }
 
-    /// 解析规范与历史兼容字符串（如 `"rendered"`、`"structure"`、`"svg-preview"`、`"paged source"`）。
+    /// 解析规范与历史兼容字符串（如 `"rendered"`、`"structure"`、`"svg-preview"`、`"typst-preview"`、`"paged source"`）。
     #[must_use]
     pub fn from_str_compat(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -78,7 +78,9 @@ impl DocumentMode {
             | "delimited-table" => Some(Self::Live),
             "source" | "paged-source" | "paged source" => Some(Self::Source),
             "split" => Some(Self::Split),
-            "preview" | "svg-preview" | "image-preview" | "pdf-preview" => Some(Self::Preview),
+            "preview" | "svg-preview" | "typst-preview" | "image-preview" | "pdf-preview" => {
+                Some(Self::Preview)
+            }
             _ => None,
         }
     }
@@ -176,6 +178,19 @@ impl DocumentModeCapabilities {
                 DocumentMode::Preview,
             ],
             default_mode: DocumentMode::Preview,
+        }
+    }
+
+    /// Typst 三模式预设：`Source | Split | Preview`，默认 `Split`。
+    #[must_use]
+    pub fn typst_three_mode() -> Self {
+        Self {
+            supported: vec![
+                DocumentMode::Source,
+                DocumentMode::Split,
+                DocumentMode::Preview,
+            ],
+            default_mode: DocumentMode::Split,
         }
     }
 

@@ -18,7 +18,10 @@ use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager
 use gmark_workbench::{DocumentCommand, DocumentOpenRequest, GlobalEditorSettings, NoticeLevel};
 use gpui::{TestAppContext, WindowOptions};
 
-use super::{ExportContent, ExportKind, ExportPayload, extract_export_payload, run_export_task};
+use super::{
+    ExportContent, ExportKind, ExportPayload, extract_export_payload, normalize_export_target_path,
+    run_export_task, run_export_task_with_theme,
+};
 use crate::adapters::export::{ExportOptions, export_options_from_media_display};
 use crate::composition::DesktopComposition;
 use crate::config::EditorSettings;
@@ -150,7 +153,9 @@ async fn export_selection_exports_plain_text_for_source_and_structured_views(
                     ExportPayload::EmptySelection => {
                         panic!("expected default CSV cell selection")
                     }
-                    ExportPayload::Markdown(_) | ExportPayload::Unsupported => {
+                    ExportPayload::Markdown(_)
+                    | ExportPayload::Typst { .. }
+                    | ExportPayload::Unsupported => {
                         panic!("CSV selection must export as plain text")
                     }
                 }
@@ -413,4 +418,77 @@ fn preferences_init_applies_custom_theme_style_and_html_export_media_display(
         html.contains("<a href=\"./demo.mp4\"") && !html.contains("<video"),
         "video_audio_mode=Link must emit hyperlink instead of video card: {html}"
     );
+    // 默认导出使用纸张浅色主题，即使编辑器在暗色主题下也输出浅色页面。
+    assert!(
+        html.contains("color-scheme: light;")
+            && html.contains("--vlt-bg: rgba(255,255,255,1.000);"),
+        "default HTML export must use paper-light theme even when editor is dark"
+    );
+}
+
+#[test]
+fn normalize_export_target_path_appends_missing_extensions_and_preserves_valid_ones() {
+    use std::path::PathBuf;
+
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("report"), ExportKind::Pdf, false),
+        PathBuf::from("report.pdf")
+    );
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("report.v2"), ExportKind::Pdf, false),
+        PathBuf::from("report.v2.pdf")
+    );
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("report.pdf"), ExportKind::Pdf, false),
+        PathBuf::from("report.pdf")
+    );
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("page.htm"), ExportKind::Html, false),
+        PathBuf::from("page.htm")
+    );
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("notes"), ExportKind::Typst, false),
+        PathBuf::from("notes.typ")
+    );
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("diagram"), ExportKind::Svg, false),
+        PathBuf::from("diagram.svg")
+    );
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("excerpt.md"), ExportKind::Selection, false),
+        PathBuf::from("excerpt.md")
+    );
+    assert_eq!(
+        normalize_export_target_path(PathBuf::from("excerpt"), ExportKind::Selection, true),
+        PathBuf::from("excerpt.txt")
+    );
+}
+
+#[test]
+fn html_export_respects_follow_editor_theme_and_editor_font_family() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let dark = crate::theme::Theme::gmark_dark();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+
+    let follow_out = dir.path().join("dark.html");
+    let dark_export = crate::theme::resolve_export_theme(
+        &dark,
+        true,
+        Some("JetBrains Mono, PingFang SC".to_owned()),
+    );
+    run_export_task_with_theme(
+        ExportKind::Html,
+        ExportContent::Markdown("# Dark Export\n"),
+        &dark_export,
+        "Dark Export",
+        None,
+        &follow_out,
+        &ExportOptions::default(),
+        &cancel,
+    )
+    .expect("export html following dark editor theme");
+
+    let html = std::fs::read_to_string(&follow_out).expect("read dark html");
+    assert!(html.contains("color-scheme: dark;"));
+    assert!(html.contains("\"JetBrains Mono\", \"PingFang SC\""));
 }

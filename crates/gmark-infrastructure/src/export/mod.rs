@@ -33,11 +33,26 @@ impl ExportFormat {
 
 pub use gmark_export::mermaid;
 pub use html::{
-    ExportMediaDisplay, ExportMediaMode, ExportOptions, PreparedHtmlResources,
-    contains_tibetan_text, copy_export_asset_cancellable, count_local_resource_cards,
-    prepare_html_resources, prepare_html_resources_with_progress,
-    render_chromium_pdf_html_with_base_dir, render_clipboard_fragment_with_base_dir, render_html,
-    render_html_with_base_dir, render_html_with_options,
+    ClipboardFragment, ClipboardSelection, ExportBackend, ExportCancellation,
+    ExportCancellationHandle, ExportEngine, ExportLocale, ExportMediaDisplay, ExportMediaMode,
+    ExportOptions, ExportRequest, PreparedHtmlResources, RenderedMathSvg, contains_tibetan_text,
+    copy_export_asset_cancellable, count_local_export_resources, count_local_resource_cards,
+    export_clipboard_fragment, export_clipboard_fragment_with_options, prepare_html_resources,
+    prepare_html_resources_with_locale, prepare_html_resources_with_options,
+    prepare_html_resources_with_progress, render_chromium_pdf_html_request,
+    render_chromium_pdf_html_with_base_dir, render_chromium_pdf_html_with_locale,
+    render_chromium_pdf_html_with_options, render_clipboard_fragment_with_base_dir,
+    render_clipboard_fragment_with_options, render_html, render_html_fragment_request,
+    render_html_fragment_with_base_dir, render_html_fragment_with_locale,
+    render_html_fragment_with_options, render_html_request, render_html_with_base_dir,
+    render_html_with_locale, render_html_with_options, render_latex_svg_hex,
+    resolve_local_image_path_with_root,
 };
-pub use image::{png_screenshot_params, render_png, render_png_cancellable};
-pub use pdf::{chromium_pdf_params, file_url_from_path, render_pdf, render_pdf_cancellable};
+pub use image::{
+    png_screenshot_params, render_png, render_png_cancellable, render_png_cancellable_with_options,
+    render_png_request, render_png_request_with_backend,
+};
+pub use pdf::{
+    chromium_pdf_params, file_url_from_path, render_pdf, render_pdf_cancellable,
+    render_pdf_cancellable_with_options, render_pdf_request, render_pdf_request_with_backend,
+};

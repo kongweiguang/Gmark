@@ -40,6 +40,7 @@ fn builtin_factory_registry_registers_and_validates_all_four_plugins() {
 
     for format_id in [
         FormatId::MARKDOWN,
+        FormatId::TYPST,
         FormatId::PLAIN_TEXT,
         FormatId::JSON,
         FormatId::JSON_LINES,

@@ -26,22 +26,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use chromium::{
     chromium_pdf_params, file_url_from_path, normalize_export_base_dir, png_screenshot_params,
-    render_pdf, render_pdf_cancellable, render_pdf_cancellable_with_options, render_png,
-    render_png_cancellable, render_png_cancellable_with_options,
+    render_pdf, render_pdf_cancellable, render_pdf_cancellable_with_options, render_pdf_request,
+    render_pdf_request_with_backend, render_png, render_png_cancellable,
+    render_png_cancellable_with_options, render_png_request, render_png_request_with_backend,
 };
-pub use clipboard::{ClipboardFragment, ClipboardSelection, export_clipboard_fragment};
+pub use clipboard::{
+    ClipboardFragment, ClipboardSelection, export_clipboard_fragment,
+    export_clipboard_fragment_with_options,
+};
 pub use html::{
-    contains_tibetan_text, render_chromium_pdf_html_with_base_dir,
-    render_chromium_pdf_html_with_locale, render_chromium_pdf_html_with_options, render_html,
-    render_html_fragment_with_base_dir, render_html_fragment_with_options,
-    render_html_with_base_dir, render_html_with_locale, render_html_with_options,
+    contains_tibetan_text, render_chromium_pdf_html_request,
+    render_chromium_pdf_html_with_base_dir, render_chromium_pdf_html_with_locale,
+    render_chromium_pdf_html_with_options, render_html, render_html_fragment_request,
+    render_html_fragment_with_base_dir, render_html_fragment_with_locale,
+    render_html_fragment_with_options, render_html_request, render_html_with_base_dir,
+    render_html_with_locale, render_html_with_options,
 };
+pub use images::resolve_local_image_path_with_root;
+pub use math::{RenderedMathSvg, render_latex_svg_hex};
 pub use mermaid::{
     MERMAID_BASE_FONT_SIZE, MERMAID_FONT_FAMILY, MermaidPalette, blend_rgb,
     build_mermaid_render_options, contrast_text_rgb, detect_mermaid_diagram_label,
     looks_like_supported_mermaid, relative_luminance, render_mermaid_svg, rgb_to_hex,
 };
-pub use options::{ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions};
+pub use options::{
+    ExportBackend, ExportEngine, ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions,
+    ExportRequest,
+};
 pub use resources::{
     PreparedHtmlResources, copy_export_asset_cancellable, count_local_export_resources,
     count_local_resource_cards, prepare_html_resources, prepare_html_resources_with_locale,

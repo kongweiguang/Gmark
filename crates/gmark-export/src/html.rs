@@ -4,19 +4,61 @@
 
 use std::path::Path;
 
+use anyhow::anyhow;
 use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
 use pulldown_cmark::{Options, Parser, html};
 
 use crate::markup::{
-    is_closing_fence, is_root_comment_start, opening_fence, rewrite_local_image_event,
+    CodeFenceState, is_root_comment_start, rewrite_local_image_event,
     rewrite_scaled_standalone_images, rewrite_unsafe_html_blocks,
 };
 use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_mermaid_blocks};
 use crate::resources::rewrite_standalone_media_blocks;
 use crate::theme::{chromium_pdf_theme_css, theme_css};
 use crate::toc::{collect_toc_entries, inject_heading_ids, rewrite_table_of_contents_markers};
-use crate::{ExportLocale, ExportMediaMode, ExportOptions, ExportTheme};
+use crate::{
+    ExportCancellation, ExportLocale, ExportMediaMode, ExportOptions, ExportRequest, ExportTheme,
+};
+
+struct NeverCancelled;
+
+impl ExportCancellation for NeverCancelled {
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Builds a standalone browser HTML document from a unified [`ExportRequest`] while honoring cancellation.
+pub fn render_html_request(
+    request: &ExportRequest<'_>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
+    render_html_document_cancellable(request, &theme_css(request.theme), cancelled)
+}
+
+/// Builds Chromium print-to-PDF HTML from a unified [`ExportRequest`] while honoring cancellation.
+pub fn render_chromium_pdf_html_request(
+    request: &ExportRequest<'_>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
+    render_html_document_cancellable(request, &chromium_pdf_theme_css(request.theme), cancelled)
+}
+
+/// Builds only the safe rendered HTML body fragment from a unified [`ExportRequest`] while honoring cancellation.
+pub fn render_html_fragment_request(
+    request: &ExportRequest<'_>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
+    render_browser_html_body_cancellable(
+        request.markdown,
+        request.theme,
+        request.normalized_base_dir(),
+        request.effective_allowed_root(),
+        &request.options,
+        cancelled,
+    )
+}
 
 /// Builds a standalone browser HTML document.
 pub fn render_html(markdown: &str, theme: &ExportTheme, title: &str) -> String {
@@ -41,14 +83,7 @@ pub fn render_html_with_options(
     base_dir: Option<&Path>,
     options: &ExportOptions,
 ) -> String {
-    render_html_with_locale(
-        markdown,
-        theme,
-        title,
-        base_dir,
-        options,
-        ExportLocale::ZhCn,
-    )
+    render_html_with_locale(markdown, theme, title, base_dir, options, options.locale)
 }
 
 /// Builds browser HTML with explicit export presentation options and resource badge locale.
@@ -60,15 +95,10 @@ pub fn render_html_with_locale(
     options: &ExportOptions,
     locale: ExportLocale,
 ) -> String {
-    render_html_document(
-        markdown,
-        theme,
-        title,
-        base_dir,
-        &theme_css(theme),
-        options,
-        locale,
-    )
+    let request = ExportRequest::new(markdown, theme, title)
+        .with_base_path(base_dir)
+        .with_options(options.clone().with_locale(locale));
+    render_html_request(&request, &NeverCancelled).unwrap_or_default()
 }
 
 /// Builds only the safe rendered body used by rich clipboard adapters.
@@ -91,7 +121,21 @@ pub fn render_html_fragment_with_options(
     base_dir: Option<&Path>,
     options: &ExportOptions,
 ) -> String {
-    render_browser_html_body(markdown, theme, base_dir, options, ExportLocale::ZhCn)
+    render_html_fragment_with_locale(markdown, theme, base_dir, options, options.locale)
+}
+
+/// Builds only the safe rendered body using explicit export presentation options and locale.
+pub fn render_html_fragment_with_locale(
+    markdown: &str,
+    theme: &ExportTheme,
+    base_dir: Option<&Path>,
+    options: &ExportOptions,
+    locale: ExportLocale,
+) -> String {
+    let request = ExportRequest::new(markdown, theme, "")
+        .with_base_path(base_dir)
+        .with_options(options.clone().with_locale(locale));
+    render_html_fragment_request(&request, &NeverCancelled).unwrap_or_default()
 }
 
 /// Builds HTML tailored to Chromium's print-to-PDF pipeline.
@@ -118,14 +162,7 @@ pub fn render_chromium_pdf_html_with_options(
     base_dir: Option<&Path>,
     options: &ExportOptions,
 ) -> String {
-    render_chromium_pdf_html_with_locale(
-        markdown,
-        theme,
-        title,
-        base_dir,
-        options,
-        ExportLocale::ZhCn,
-    )
+    render_chromium_pdf_html_with_locale(markdown, theme, title, base_dir, options, options.locale)
 }
 
 /// Builds Chromium print-to-PDF HTML with explicit export options and resource badge locale.
@@ -137,15 +174,10 @@ pub fn render_chromium_pdf_html_with_locale(
     options: &ExportOptions,
     locale: ExportLocale,
 ) -> String {
-    render_html_document(
-        markdown,
-        theme,
-        title,
-        base_dir,
-        &chromium_pdf_theme_css(theme),
-        options,
-        locale,
-    )
+    let request = ExportRequest::new(markdown, theme, title)
+        .with_base_path(base_dir)
+        .with_options(options.clone().with_locale(locale));
+    render_chromium_pdf_html_request(&request, &NeverCancelled).unwrap_or_default()
 }
 
 /// Detects Tibetan text so the document can opt into an appropriate language and font fallback.
@@ -155,15 +187,16 @@ pub fn contains_tibetan_text(text: &str) -> bool {
 }
 
 /// 标注正文采用的文字语言，让中文与藏文导出使用合适的读屏语言和字体回退。
-fn render_html_document(
-    markdown: &str,
-    theme: &ExportTheme,
-    title: &str,
-    base_dir: Option<&Path>,
+fn render_html_document_cancellable(
+    request: &ExportRequest<'_>,
     css: &str,
-    options: &ExportOptions,
-    locale: ExportLocale,
-) -> String {
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
+    let markdown = request.markdown;
+    let title = request.title;
     let language = if contains_tibetan_text(markdown) || contains_tibetan_text(title) {
         "bo"
     } else if markdown
@@ -187,42 +220,85 @@ fn render_html_document(
     } else {
         "en"
     };
-    let body = render_browser_html_body(markdown, theme, base_dir, options, locale);
-    format!(
+    let body = render_browser_html_body_cancellable(
+        markdown,
+        request.theme,
+        request.normalized_base_dir(),
+        request.effective_allowed_root(),
+        &request.options,
+        cancelled,
+    )?;
+    Ok(format!(
         "<!doctype html>\n<html lang=\"{language}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main class=\"vlt-document\">\n{body}</main>\n</body>\n</html>\n",
         escape_html(title)
-    )
+    ))
 }
 
-fn render_browser_html_body(
+fn render_browser_html_body_cancellable(
     markdown: &str,
     theme: &ExportTheme,
     base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
     options: &ExportOptions,
-    locale: ExportLocale,
-) -> String {
-    let rewritten = rewrite_unsafe_html_blocks(markdown, base_dir, markdown_options());
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
+    let rewritten = rewrite_unsafe_html_blocks(
+        markdown,
+        base_dir,
+        allowed_root,
+        markdown_options(),
+        cancelled,
+    )?;
     let rewritten = if options.media_display.image == ExportMediaMode::Inline {
-        rewrite_scaled_standalone_images(&rewritten)
+        rewrite_scaled_standalone_images(&rewritten, base_dir, allowed_root, cancelled)?
     } else {
         rewritten
     };
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
     let rewritten = rewrite_visible_comment_blocks(&rewritten);
-    let rewritten = rewrite_unsafe_html_blocks(&rewritten, base_dir, markdown_options());
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
     // Rewrite standalone media/file links after raw HTML sanitization so GMark-owned
     // `<video>`/`<audio>` figures pass through intact while user-authored media tags stay blocked.
-    let rewritten =
-        rewrite_standalone_media_blocks(&rewritten, base_dir, &options.media_display, locale);
-    let rewritten = rewrite_display_math_blocks(&rewritten, theme);
-    let rewritten = rewrite_inline_math(&rewritten, theme);
-    let rewritten = rewrite_mermaid_blocks(&rewritten, theme);
+    let rewritten = rewrite_standalone_media_blocks(
+        &rewritten,
+        base_dir,
+        &options.media_display,
+        options.locale,
+    );
+    let rewritten = rewrite_display_math_blocks(&rewritten, theme, cancelled)?;
+    let rewritten = rewrite_inline_math(&rewritten, theme, cancelled)?;
+    let rewritten = rewrite_mermaid_blocks(&rewritten, theme, cancelled)?;
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
     let rewritten = rewrite_table_of_contents_markers(&rewritten, markdown_options());
-    let parser = Parser::new_ext(&rewritten, markdown_options())
-        .map(|event| rewrite_local_image_event(event, base_dir));
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
+    let mut events = Vec::new();
+    for event in Parser::new_ext(&rewritten, markdown_options()) {
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
+        }
+        events.push(rewrite_local_image_event(event, base_dir, allowed_root));
+    }
     let mut body = String::new();
-    html::push_html(&mut body, parser);
+    html::push_html(&mut body, events.into_iter());
     let body = restore_visible_comment_payloads(&body);
-    inject_heading_ids(&body, &collect_toc_entries(markdown, markdown_options()))
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
+    Ok(inject_heading_ids(
+        &body,
+        &collect_toc_entries(markdown, markdown_options()),
+    ))
 }
 
 fn markdown_options() -> Options {
@@ -239,19 +315,10 @@ fn rewrite_visible_comment_blocks(markdown: &str) -> String {
     let lines = markdown.split('\n').collect::<Vec<_>>();
     let mut rewritten = Vec::with_capacity(lines.len());
     let mut index = 0;
-    let mut active_fence = None;
+    let mut active_fence = CodeFenceState::default();
     while index < lines.len() {
         let line = lines[index];
-        if let Some((marker, length)) = active_fence {
-            rewritten.push(line.to_owned());
-            if is_closing_fence(line, marker, length) {
-                active_fence = None;
-            }
-            index += 1;
-            continue;
-        }
-        if let Some(fence) = opening_fence(line) {
-            active_fence = Some(fence);
+        if active_fence.consume_line(line) {
             rewritten.push(line.to_owned());
             index += 1;
             continue;

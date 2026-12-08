@@ -301,6 +301,7 @@ fn export_options_defaults_and_standard_markdown_media_modes_work_without_propri
             video_audio: ExportMediaMode::Inline,
             file: ExportMediaMode::Card,
         },
+        ..ExportOptions::default()
     };
     assert_eq!(
         count_local_export_resources(markdown, Some(&root), &custom),
@@ -353,6 +354,7 @@ fn export_blocks_smuggled_javascript_vbscript_and_file_schemes_across_all_media_
             video_audio: ExportMediaMode::Inline,
             file: ExportMediaMode::Link,
         },
+        ..ExportOptions::default()
     };
 
     for payload in [
@@ -426,6 +428,7 @@ fn two_stage_inline_export_preserves_extensionless_legacy_explicit_video_links()
             video_audio: ExportMediaMode::Inline,
             file: ExportMediaMode::Link,
         },
+        ..ExportOptions::default()
     };
     let markdown = concat!(
         "[Remote](https://example.test/stream \"gmark:resource;type=video\")\n\n",

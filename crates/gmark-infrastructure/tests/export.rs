@@ -141,7 +141,7 @@ fn sanitizes_raw_html_comments_styles_and_scripts_for_export() {
     let theme = dark_export_theme();
     let comment = render_html("<!--\n<strong>not html</strong>\n-->", &theme, "Doc");
     assert!(comment.contains("class=\"vlt-comment\""));
-    assert!(comment.contains("background-color: transparent"));
+    assert!(comment.contains(".vlt-comment { white-space: pre-wrap; padding: 0; border: 0; background-color: var(--vlt-comment-bg);"));
     assert!(comment.contains("&lt;strong&gt;not html&lt;/strong&gt;"));
 
     let fenced = render_html("```\n<!--\nnot a comment block\n-->\n```", &theme, "Doc");
@@ -349,6 +349,7 @@ fn prepares_and_renders_standard_markdown_media_links_alongside_legacy_samples()
             video_audio: ExportMediaMode::Inline,
             file: ExportMediaMode::Card,
         },
+        ..ExportOptions::default()
     };
     let prepared_inline = prepare_html_resources_with_options(
         "[Clip](./clip.mp4)\n\n[Doc](./doc.pdf)",
@@ -440,4 +441,51 @@ fn png_and_pdf_export_parameters_cancellation_and_print_layout_match_contract() 
             "unexpected PDF export error: {message}"
         );
     }
+}
+
+#[test]
+fn infrastructure_export_wrappers_forward_unified_request_locale_and_allowed_root() {
+    let root = std::env::temp_dir().join(format!("gmark-infra-unified-{}", Uuid::new_v4()));
+    let docs = root.join("docs");
+    let assets = root.join("assets");
+    fs::create_dir_all(&docs).unwrap();
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(assets.join("pic.png"), [137, 80, 78, 71]).unwrap();
+    fs::write(docs.join("spec.pdf"), b"%PDF-1.4").unwrap();
+
+    let options = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Inline,
+            video_audio: ExportMediaMode::Card,
+            file: ExportMediaMode::Card,
+        },
+        locale: gmark_infrastructure::export::ExportLocale::EnUs,
+        allowed_root: Some(root.clone()),
+        engine: gmark_infrastructure::export::ExportEngine::Typst,
+    };
+    let theme = light_export_theme();
+    let md = "![Pic](../assets/pic.png)\n\n[Spec](./spec.pdf)\n\n[Missing](./missing.pdf)\n";
+
+    let frag = gmark_infrastructure::export::render_clipboard_fragment_with_options(
+        md,
+        &theme,
+        Some(&docs),
+        &options,
+    );
+    assert!(frag.contains("data:image/png;base64,"));
+    assert!(frag.contains(">Ready<"));
+    assert!(frag.contains(">Missing<"));
+    assert!(!frag.contains("就绪"));
+    assert!(!frag.contains("文件不存在"));
+
+    let request = gmark_infrastructure::export::ExportRequest::new(md, &theme, "Unified")
+        .with_base_path(Some(&docs))
+        .with_options(options);
+    let html = gmark_infrastructure::export::render_html_request(&request, &AtomicBool::new(false))
+        .unwrap();
+    assert!(html.contains("data:image/png;base64,"));
+    assert!(html.contains(">Ready<"));
+    assert!(!html.contains("就绪"));
+
+    let _ = fs::remove_dir_all(&root);
 }

@@ -2,7 +2,12 @@
 
 //! Configurable presentation options for Markdown HTML, PDF, and PNG export.
 
+use std::path::{Path, PathBuf};
+
 use gmark_markdown::{StandardMediaKind, StandardMediaLink};
+
+use crate::chromium::normalize_export_base_dir;
+use crate::{ExportCancellation, ExportTheme};
 
 /// How one category of standard Markdown media or file link is presented on export.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,9 +129,162 @@ impl ExportLocale {
     }
 }
 
-/// Export options accepted by `render_*_with_options` and `prepare_html_resources_with_options`.
+/// Rendering engine used for paginated PDF and full-document PNG exports.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExportEngine {
+    /// Pure-Rust Typst rendering engine (default).
+    #[default]
+    Typst,
+    /// Local Chromium / Edge headless browser engine.
+    Browser,
+}
+
+/// Export options accepted by `render_*_with_options`, `prepare_html_resources_with_options`,
+/// and [`ExportRequest`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExportOptions {
     /// Per-category display policy for standard Markdown media and attachment links.
     pub media_display: ExportMediaDisplay,
+    /// Language used for exported resource status badges (`Ready` / `就绪`, etc.).
+    pub locale: ExportLocale,
+    /// Optional workspace root bounding safe parent-relative (`..`) local image resolution.
+    /// When `None`, all `..` path components are strictly rejected.
+    pub allowed_root: Option<PathBuf>,
+    /// Rendering engine selected for PDF and PNG export (default: [`ExportEngine::Typst`]).
+    pub engine: ExportEngine,
+}
+
+impl ExportOptions {
+    /// Sets the media presentation policy.
+    #[must_use]
+    pub fn with_media_display(mut self, media_display: ExportMediaDisplay) -> Self {
+        self.media_display = media_display;
+        self
+    }
+
+    /// Sets the locale used for exported resource status badges.
+    #[must_use]
+    pub fn with_locale(mut self, locale: ExportLocale) -> Self {
+        self.locale = locale;
+        self
+    }
+
+    /// Sets an optional workspace root bounding safe `..` local image resolution.
+    #[must_use]
+    pub fn with_allowed_root(mut self, allowed_root: Option<PathBuf>) -> Self {
+        self.allowed_root = allowed_root;
+        self
+    }
+
+    /// Sets the export rendering engine.
+    #[must_use]
+    pub fn with_engine(mut self, engine: ExportEngine) -> Self {
+        self.engine = engine;
+        self
+    }
+}
+
+/// Unified, extensible request describing one Markdown export operation.
+#[derive(Clone, Debug)]
+pub struct ExportRequest<'a> {
+    /// Source Markdown document text.
+    pub markdown: &'a str,
+    /// UI-neutral theme tokens applied to exported output.
+    pub theme: &'a ExportTheme,
+    /// Document title (used for HTML `<title>` and print metadata).
+    pub title: &'a str,
+    /// Optional source file path or containing directory for relative asset resolution.
+    pub base_path: Option<&'a Path>,
+    /// Optional workspace root bounding safe parent-relative (`..`) local image resolution.
+    /// Overrides [`ExportOptions::allowed_root`] when `Some`.
+    pub allowed_root: Option<&'a Path>,
+    /// Presentation, locale, root-bound, and engine options.
+    pub options: ExportOptions,
+}
+
+impl<'a> ExportRequest<'a> {
+    /// Creates an export request with default [`ExportOptions`].
+    #[must_use]
+    pub fn new(markdown: &'a str, theme: &'a ExportTheme, title: &'a str) -> Self {
+        Self {
+            markdown,
+            theme,
+            title,
+            base_path: None,
+            allowed_root: None,
+            options: ExportOptions::default(),
+        }
+    }
+
+    /// Sets the optional source file path or base directory.
+    #[must_use]
+    pub fn with_base_path(mut self, base_path: Option<&'a Path>) -> Self {
+        self.base_path = base_path;
+        self
+    }
+
+    /// Sets an optional workspace root bounding safe `..` local image resolution.
+    #[must_use]
+    pub fn with_allowed_root(mut self, allowed_root: Option<&'a Path>) -> Self {
+        self.allowed_root = allowed_root;
+        self
+    }
+
+    /// Replaces the request's [`ExportOptions`].
+    #[must_use]
+    pub fn with_options(mut self, options: ExportOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Updates media presentation rules on the request.
+    #[must_use]
+    pub fn with_media_display(mut self, media_display: ExportMediaDisplay) -> Self {
+        self.options.media_display = media_display;
+        self
+    }
+
+    /// Updates resource badge locale on the request.
+    #[must_use]
+    pub fn with_locale(mut self, locale: ExportLocale) -> Self {
+        self.options.locale = locale;
+        self
+    }
+
+    /// Updates the export rendering engine on the request.
+    #[must_use]
+    pub fn with_engine(mut self, engine: ExportEngine) -> Self {
+        self.options.engine = engine;
+        self
+    }
+
+    /// Resolves [`Self::base_path`] defensively to its containing directory.
+    #[must_use]
+    pub fn normalized_base_dir(&self) -> Option<&'a Path> {
+        normalize_export_base_dir(self.base_path)
+    }
+
+    /// Returns the effective workspace root bounding local image traversal.
+    #[must_use]
+    pub fn effective_allowed_root(&self) -> Option<&Path> {
+        self.allowed_root.or(self.options.allowed_root.as_deref())
+    }
+}
+
+/// Pluggable backend boundary for rendering an [`ExportRequest`] to PDF or PNG bytes
+/// (used to attach the pure-Rust Typst backend without introducing circular dependencies).
+pub trait ExportBackend {
+    /// Renders the request to PDF bytes.
+    fn render_pdf(
+        &self,
+        request: &ExportRequest<'_>,
+        cancelled: &dyn ExportCancellation,
+    ) -> anyhow::Result<Vec<u8>>;
+
+    /// Renders the request to full-document PNG bytes.
+    fn render_png(
+        &self,
+        request: &ExportRequest<'_>,
+        cancelled: &dyn ExportCancellation,
+    ) -> anyhow::Result<Vec<u8>>;
 }

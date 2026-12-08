@@ -290,5 +290,7 @@ pub use catalog::{
 pub mod export;
 pub mod kit;
 pub mod update_agent;
-pub use export::export_theme;
+pub use export::{
+    export_theme, export_theme_with_font_family, paper_light_export_theme, resolve_export_theme,
+};
 pub use kit::{init_gpui_kit, sync_current_gpui_kit_theme, sync_gpui_kit_theme};

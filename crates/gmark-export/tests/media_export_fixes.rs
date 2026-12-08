@@ -202,6 +202,7 @@ fn html_resource_export_uses_localized_status_badges_for_en_us_and_zh_cn() {
             video_audio: ExportMediaMode::Card,
             file: ExportMediaMode::Card,
         },
+        ..ExportOptions::default()
     };
     let md = "[Spec](./spec.pdf)\n\n[Missing](./missing.pdf)\n\n[Bad](vbscript:msgbox(1) \"gmark:resource\")\n";
     let cancel = AtomicBool::new(false);

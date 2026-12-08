@@ -72,7 +72,7 @@ impl DocumentPluginRegistry {
         Self::default()
     }
 
-    /// 创建包含 GMark 五大内置文档插件族（Markdown / Structured / Media / PDF / Source）的默认注册表。
+    /// 创建包含 GMark 六大内置文档插件族（Markdown / Typst / Structured / Media / PDF / Source）的默认注册表。
     pub fn builtin_default() -> Self {
         let mut registry = Self::new();
         for descriptor in builtin_plugin_descriptors() {
@@ -192,6 +192,23 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
             formats: pick(&[FormatId::MARKDOWN]),
             provided_views: vec![DocumentViewId::source(), DocumentViewId::markdown_live()],
             capabilities: DocumentCapabilities::markdown(),
+            supports_recovery: true,
+            supports_external_watch: true,
+        },
+        DocumentPluginDescriptor {
+            id: Cow::Borrowed("gmark.typst"),
+            display_name: Cow::Borrowed("Typst"),
+            version: Cow::Borrowed("1.0.0"),
+            description: Cow::Borrowed(
+                "Built-in Typst Source/Split/Preview editor and compiler plugin",
+            ),
+            formats: pick(&[FormatId::TYPST]),
+            provided_views: vec![
+                DocumentViewId::source(),
+                DocumentViewId::split(),
+                DocumentViewId::typst_preview(),
+            ],
+            capabilities: DocumentCapabilities::typst_document(),
             supports_recovery: true,
             supports_external_watch: true,
         },

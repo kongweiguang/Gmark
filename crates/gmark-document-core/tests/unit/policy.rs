@@ -64,3 +64,59 @@ fn safe_source_overrides_regular_profile_without_changing_limits() {
     assert_eq!(plan.backend, DocumentBackendKind::Paged);
     assert_eq!(plan.reason, OpenReason::ForcedSafeSource);
 }
+
+#[test]
+fn typst_default_mode_maps_three_modes_and_rejects_live() {
+    assert_eq!(
+        OpenPolicyResolver.view_id_for_default_mode(&FormatId::TYPST, "source"),
+        Some(DocumentViewId::source())
+    );
+    assert_eq!(
+        OpenPolicyResolver.view_id_for_default_mode(&FormatId::TYPST, "preview"),
+        Some(DocumentViewId::typst_preview())
+    );
+    assert_eq!(
+        OpenPolicyResolver.view_id_for_default_mode(&FormatId::TYPST, "typst-preview"),
+        Some(DocumentViewId::typst_preview())
+    );
+    assert_eq!(
+        OpenPolicyResolver.view_id_for_default_mode(&FormatId::TYPST, "split"),
+        Some(DocumentViewId::split())
+    );
+    assert_eq!(
+        OpenPolicyResolver.view_id_for_default_mode(&FormatId::TYPST, "live"),
+        Some(DocumentViewId::split())
+    );
+    assert_eq!(
+        OpenPolicyResolver.view_id_for_default_mode(&FormatId::TYPST, "unexpected"),
+        Some(DocumentViewId::split())
+    );
+
+    let registry = crate::FormatRegistry::builtin_default();
+    let typst = registry.get(FormatId::TYPST).expect("builtin typst");
+    let resident_plan = OpenPolicyResolver.resolve_for_format(
+        LoadingPolicy::default(),
+        &DocumentProfile {
+            len: 64,
+            ..profile(DocumentFormat::PlainText)
+        },
+        typst,
+    );
+    let preview_plan =
+        OpenPolicyResolver.apply_default_mode(resident_plan, &FormatId::TYPST, "preview");
+    assert_eq!(preview_plan.initial_view, DocumentViewId::typst_preview());
+
+    let paged_plan = OpenPolicyResolver.resolve_for_format(
+        LoadingPolicy {
+            force_safe_source: true,
+            ..LoadingPolicy::default()
+        },
+        &DocumentProfile {
+            len: 64,
+            ..profile(DocumentFormat::PlainText)
+        },
+        typst,
+    );
+    let kept_paged = OpenPolicyResolver.apply_default_mode(paged_plan, &FormatId::TYPST, "preview");
+    assert_eq!(kept_paged.initial_view, DocumentViewId::source());
+}

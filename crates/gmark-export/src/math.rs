@@ -5,28 +5,51 @@
 use anyhow::anyhow;
 use gmark_markdown::escape_html;
 
-use crate::ExportTheme;
-use crate::markup::{data_uri_for_bytes, is_closing_fence, opening_fence};
+use crate::markup::{CodeFenceState, data_uri_for_bytes, is_closing_fence};
+use crate::{ExportCancellation, ExportColor, ExportTheme};
 
 const INLINE_MATH_SCALE: f32 = 1.12;
 
-pub(crate) fn rewrite_display_math_blocks(markdown: &str, theme: &ExportTheme) -> String {
+/// Self-contained LaTeX SVG output paired with baseline layout metrics for inline alignment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderedMathSvg {
+    /// Rendered SVG markup with embedded glyph paths and `#rrggbb` foreground color.
+    pub svg: String,
+    /// Layout width in em units from `ratex_layout`.
+    pub width_em: f64,
+    /// Layout ascent above the baseline in em units.
+    pub height_em: f64,
+    /// Layout descent below the baseline in em units.
+    pub depth_em: f64,
+    /// Fraction of total SVG height (including padding) lying below the math baseline (`0.0..=1.0`).
+    pub depth_ratio: f32,
+}
+
+/// Renders a LaTeX expression into a self-contained SVG using a `#rrggbb` hex foreground color
+/// (compatible with Typst / `usvg` SVG rendering) alongside baseline depth metrics.
+pub fn render_latex_svg_hex(
+    source: &str,
+    color: ExportColor,
+    font_size: f32,
+) -> anyhow::Result<RenderedMathSvg> {
+    render_latex_svg_with_color(source, &color.hex(), font_size)
+}
+
+pub(crate) fn rewrite_display_math_blocks(
+    markdown: &str,
+    theme: &ExportTheme,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
     let lines = markdown.split('\n').collect::<Vec<_>>();
     let mut rewritten = Vec::with_capacity(lines.len());
     let mut index = 0;
-    let mut active_fence = None;
+    let mut active_fence = CodeFenceState::default();
     while index < lines.len() {
-        let line = lines[index];
-        if let Some((marker, length)) = active_fence {
-            rewritten.push(line.to_owned());
-            if is_closing_fence(line, marker, length) {
-                active_fence = None;
-            }
-            index += 1;
-            continue;
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
         }
-        if let Some(fence) = opening_fence(line) {
-            active_fence = Some(fence);
+        let line = lines[index];
+        if active_fence.consume_line(line) {
             rewritten.push(line.to_owned());
             index += 1;
             continue;
@@ -38,6 +61,9 @@ pub(crate) fn rewrite_display_math_blocks(markdown: &str, theme: &ExportTheme) -
         }
         let end = collect_display_math_region(&lines, index);
         let raw = lines[index..end].join("\n");
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
+        }
         match parse_display_math_source(&raw)
             .and_then(|source| render_latex_to_svg(&source, theme, theme.typography.text_size).ok())
         {
@@ -50,30 +76,49 @@ pub(crate) fn rewrite_display_math_blocks(markdown: &str, theme: &ExportTheme) -
         }
         index = end;
     }
-    rewritten.join("\n")
+    Ok(rewritten.join("\n"))
 }
 
-pub(crate) fn rewrite_mermaid_blocks(markdown: &str, theme: &ExportTheme) -> String {
+pub(crate) fn rewrite_mermaid_blocks(
+    markdown: &str,
+    theme: &ExportTheme,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
     let lines = markdown.split('\n').collect::<Vec<_>>();
     let mut rewritten = Vec::with_capacity(lines.len());
     let mut index = 0;
+    let mut active_fence = CodeFenceState::default();
     while index < lines.len() {
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
+        }
         let line = lines[index];
+        if active_fence.is_inside() {
+            rewritten.push(line.to_owned());
+            active_fence.observe_closing(line);
+            index += 1;
+            continue;
+        }
         let Some(fence) = parse_mermaid_fence_start(line) else {
+            active_fence.observe_opening(line);
             rewritten.push(line.to_owned());
             index += 1;
             continue;
         };
         let mut end = index + 1;
-        while end < lines.len() && !is_mermaid_closing_fence(lines[end], fence) {
+        while end < lines.len() && !is_closing_fence(lines[end], fence.marker, fence.length) {
             end += 1;
         }
         if end >= lines.len() {
+            active_fence.enter(fence.marker, fence.length);
             rewritten.push(line.to_owned());
             index += 1;
             continue;
         }
         let raw = lines[index..=end].join("\n");
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
+        }
         match parse_mermaid_fence_source(&raw)
             .and_then(|source| render_mermaid_to_svg(&source, theme).ok())
         {
@@ -91,31 +136,34 @@ pub(crate) fn rewrite_mermaid_blocks(markdown: &str, theme: &ExportTheme) -> Str
         }
         index = end + 1;
     }
-    rewritten.join("\n")
+    Ok(rewritten.join("\n"))
 }
 
-pub(crate) fn rewrite_inline_math(markdown: &str, theme: &ExportTheme) -> String {
+pub(crate) fn rewrite_inline_math(
+    markdown: &str,
+    theme: &ExportTheme,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
     let mut rewritten = Vec::with_capacity(markdown.lines().count());
-    let mut active_fence = None;
+    let mut active_fence = CodeFenceState::default();
     for line in markdown.split('\n') {
-        if let Some((marker, length)) = active_fence {
-            rewritten.push(line.to_owned());
-            if is_closing_fence(line, marker, length) {
-                active_fence = None;
-            }
-            continue;
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
         }
-        if let Some(fence) = opening_fence(line) {
-            active_fence = Some(fence);
+        if active_fence.consume_line(line) {
             rewritten.push(line.to_owned());
             continue;
         }
-        rewritten.push(rewrite_inline_math_line(line, theme));
+        rewritten.push(rewrite_inline_math_line(line, theme, cancelled)?);
     }
-    rewritten.join("\n")
+    Ok(rewritten.join("\n"))
 }
 
-fn rewrite_inline_math_line(line: &str, theme: &ExportTheme) -> String {
+fn rewrite_inline_math_line(
+    line: &str,
+    theme: &ExportTheme,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
     let mut output = String::with_capacity(line.len());
     let mut index = 0;
     while index < line.len() {
@@ -133,6 +181,9 @@ fn rewrite_inline_math_line(line: &str, theme: &ExportTheme) -> String {
         if let Some((end, body)) =
             locate_inline_dollar_math(line, index).or_else(|| locate_inline_paren_math(line, index))
         {
+            if cancelled.is_cancelled() {
+                return Err(anyhow!("export cancelled"));
+            }
             match render_latex_to_svg(&body, theme, theme.typography.text_size * INLINE_MATH_SCALE)
             {
                 Ok(svg) => {
@@ -154,7 +205,7 @@ fn rewrite_inline_math_line(line: &str, theme: &ExportTheme) -> String {
         output.push(character);
         index += character.len_utf8();
     }
-    output
+    Ok(output)
 }
 
 fn render_latex_to_svg(
@@ -162,23 +213,50 @@ fn render_latex_to_svg(
     theme: &ExportTheme,
     font_size: f32,
 ) -> anyhow::Result<String> {
+    render_latex_svg_with_color(source, &theme.colors.text.css(), font_size)
+        .map(|rendered| rendered.svg)
+}
+
+fn render_latex_svg_with_color(
+    source: &str,
+    color: &str,
+    font_size: f32,
+) -> anyhow::Result<RenderedMathSvg> {
     let parsed = ratex_parser::parse(source).map_err(|error| anyhow!("{error}"))?;
     let layout = ratex_layout::layout(&parsed, &ratex_layout::LayoutOptions::default());
     let display_list = ratex_layout::to_display_list(&layout);
+    let font_size_f64 = f64::from(font_size.max(1.0));
+    let padding = f64::from((font_size * 0.35).max(4.0));
     let mut svg = ratex_svg::render_to_svg(
         &display_list,
         &ratex_svg::SvgOptions {
-            font_size: f64::from(font_size.max(1.0)),
-            padding: f64::from((font_size * 0.35).max(4.0)),
+            font_size: font_size_f64,
+            padding,
             embed_glyphs: true,
             ..ratex_svg::SvgOptions::default()
         },
     );
-    let color = theme.colors.text.css();
     svg = svg
-        .replace("rgba(0,0,0,1)", &color)
-        .replace("rgba(0, 0, 0, 1)", &color);
-    Ok(svg)
+        .replace("rgba(0,0,0,1)", color)
+        .replace("rgba(0, 0, 0, 1)", color)
+        .replace("rgb(0,0,0)", color)
+        .replace("rgb(0, 0, 0)", color);
+    let height_em = layout.height.max(0.0);
+    let depth_em = layout.depth.max(0.0);
+    let total_height = (height_em + depth_em) * font_size_f64 + 2.0 * padding;
+    let depth_px = depth_em * font_size_f64 + padding;
+    let depth_ratio = if total_height > f64::EPSILON {
+        (depth_px / total_height).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
+    Ok(RenderedMathSvg {
+        svg,
+        width_em: layout.width.max(0.0),
+        height_em,
+        depth_em,
+        depth_ratio,
+    })
 }
 
 fn is_root_display_math_start(line: &str) -> bool {
@@ -243,25 +321,12 @@ fn parse_mermaid_fence_start(line: &str) -> Option<MermaidFence> {
     .then_some(MermaidFence { marker, length })
 }
 
-fn is_mermaid_closing_fence(line: &str, fence: MermaidFence) -> bool {
-    let Some(trimmed) = strip_indent(line).map(str::trim_end) else {
-        return false;
-    };
-    let length = trimmed
-        .chars()
-        .take_while(|character| *character == fence.marker)
-        .count();
-    length >= fence.length
-        && trimmed[fence.marker.len_utf8() * length..]
-            .trim()
-            .is_empty()
-}
-
 fn parse_mermaid_fence_source(raw: &str) -> Option<String> {
     let raw = raw.trim_matches('\n');
     let lines = raw.split('\n').collect::<Vec<_>>();
     let fence = parse_mermaid_fence_start(lines.first()?)?;
-    is_mermaid_closing_fence(lines.last()?, fence).then(|| lines[1..lines.len() - 1].join("\n"))
+    is_closing_fence(lines.last()?, fence.marker, fence.length)
+        .then(|| lines[1..lines.len() - 1].join("\n"))
 }
 
 /// 与编辑器共用统一 Mermaid 渲染管线，使 HTML/PDF/PNG 导出与编辑器内视觉完全一致。

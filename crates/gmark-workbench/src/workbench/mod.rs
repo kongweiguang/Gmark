@@ -500,6 +500,8 @@ impl Workbench {
             DocumentCommand::ExportHtml
             | DocumentCommand::ExportPdf
             | DocumentCommand::ExportImage
+            | DocumentCommand::ExportTypst
+            | DocumentCommand::ExportSvg
             | DocumentCommand::ExportSelection => {
                 if let Some(handler) = self.host_hooks.on_export_request.clone() {
                     window.defer(cx, move |window, cx| handler(command, item, window, cx));

@@ -166,8 +166,13 @@ pub enum DiscardOutcome {
 /// 插件向导出管道提供的强类型内容载荷，消除组合根对具体视图实体的 `downcast` 耦合。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportPayload {
-    /// 经 Markdown 管道渲染为 HTML/PDF/PNG 或直接保存为 `.md` 的内容。
+    /// 经 Markdown 管道渲染为 HTML/PDF/PNG/Typst 或直接保存为 `.md` 的内容。
     Markdown(String),
+    /// 经 Typst 编译器导出为 PDF/PNG/SVG 的源码与可选基准目录载荷。
+    Typst {
+        source: String,
+        base_dir: Option<PathBuf>,
+    },
     /// 保持 UTF-8 原样落盘的纯文本或结构化选区文本。
     PlainText(String),
 }
@@ -228,6 +233,8 @@ pub enum DocumentCommand {
     ExportHtml,
     ExportImage,
     ExportPdf,
+    ExportTypst,
+    ExportSvg,
     ExportSelection,
     ShowDocumentInfo,
     ShowDocumentOutline,

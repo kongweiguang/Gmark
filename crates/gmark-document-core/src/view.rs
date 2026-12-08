@@ -202,6 +202,10 @@ impl DocumentViewId {
     pub fn svg_preview() -> Self {
         Self::new("svg-preview")
     }
+    /// Typst 只读编译预览视图标识，与 `source()` / `split()` 共同构成 Typst 三模式视图集合。
+    pub fn typst_preview() -> Self {
+        Self::new("typst-preview")
+    }
     /// 文档打开失败占位视图标识，避免失败路径退化为可编辑空正文。
     pub fn open_failure() -> Self {
         Self::new("open-failure")
@@ -294,6 +298,19 @@ impl ViewDescriptor {
             id: DocumentViewId::svg_preview(),
             label: Arc::from("SVG Preview"),
             icon: Arc::from("image"),
+            supported_formats: Arc::from([]),
+            available: true,
+            read_only: true,
+            max_items: None,
+        }
+    }
+
+    /// 构造只读 Typst 预览视图描述；不绑定旧 `ViewFormat`，避免普通文本误暴露 Typst 预览。
+    pub fn typst_preview() -> Self {
+        Self {
+            id: DocumentViewId::typst_preview(),
+            label: Arc::from("Typst Preview"),
+            icon: Arc::from("file-text"),
             supported_formats: Arc::from([]),
             available: true,
             read_only: true,

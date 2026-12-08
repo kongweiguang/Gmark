@@ -167,6 +167,7 @@ impl OpenPolicyResolver {
     /// 将用户配置的默认模式字符串（`"live" | "source" | "split" | "preview"`）映射为指定格式的规范视图 ID。
     ///
     /// - `FormatId::SVG` 严禁 `"live"`，非法值安全回退 `DocumentViewId::svg_preview()`；
+    /// - `FormatId::TYPST` 严禁 `"live"`，非法值安全回退 `DocumentViewId::split()`；
     /// - `FormatId::IMAGE` 固定 `image_preview()`，`FormatId::PLAIN_TEXT` 固定 `source()`；
     /// - 未知格式返回 `None` 以保持格式描述自带默认视图。
     #[must_use]
@@ -205,6 +206,11 @@ impl OpenPolicyResolver {
                 "source" => DocumentViewId::source(),
                 "split" => DocumentViewId::split(),
                 _ => DocumentViewId::svg_preview(),
+            }),
+            "typst" => Some(match normalized.as_str() {
+                "source" => DocumentViewId::source(),
+                "preview" | "typst-preview" => DocumentViewId::typst_preview(),
+                "live" | "split" | _ => DocumentViewId::split(),
             }),
             "image" => Some(DocumentViewId::image_preview()),
             "plain_text" => Some(DocumentViewId::source()),

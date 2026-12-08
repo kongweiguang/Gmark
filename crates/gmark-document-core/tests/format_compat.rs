@@ -75,6 +75,7 @@ fn legacy_document_format_bridge_and_open_policy_resolution_stay_compatible() {
     );
 
     assert_eq!(FormatId::SVG.to_legacy_document_format(), None);
+    assert_eq!(FormatId::TYPST.to_legacy_document_format(), None);
     assert_eq!(FormatId::IMAGE.to_legacy_document_format(), None);
     assert_eq!(FormatId::PDF.to_legacy_document_format(), None);
     assert_eq!(FormatId::OPEN_FAILURE.to_legacy_document_format(), None);
@@ -87,8 +88,11 @@ fn legacy_document_format_bridge_and_open_policy_resolution_stay_compatible() {
     assert_eq!(DocumentViewId::image_preview().as_str(), "image-preview");
     assert_eq!(DocumentViewId::pdf_preview().as_str(), "pdf-preview");
     assert_eq!(DocumentViewId::svg_preview().as_str(), "svg-preview");
+    assert_eq!(DocumentViewId::typst_preview().as_str(), "typst-preview");
     assert_eq!(DocumentViewId::open_failure().as_str(), "open-failure");
     assert!(!ViewDescriptor::svg_preview().supports(&DocumentFormat::PlainText));
+    assert!(!ViewDescriptor::typst_preview().supports(&DocumentFormat::PlainText));
+    assert!(ViewDescriptor::typst_preview().read_only);
     assert!(!ViewDescriptor::image_preview().supports(&DocumentFormat::PlainText));
     assert!(!ViewDescriptor::pdf_preview().supports(&DocumentFormat::PlainText));
     assert!(ViewDescriptor::pdf_preview().read_only);
@@ -129,6 +133,21 @@ fn legacy_document_format_bridge_and_open_policy_resolution_stay_compatible() {
     assert_eq!(large_svg_plan.backend, DocumentBackendKind::Paged);
     assert_eq!(large_svg_plan.initial_view, DocumentViewId::source());
     assert_eq!(large_svg_plan.reason, OpenReason::ByteLimitExceeded);
+
+    let typst = registry.get(FormatId::TYPST).expect("builtin typst");
+    let small_typst_plan = OpenPolicyResolver.resolve_for_format(
+        LoadingPolicy::default(),
+        &profile_with(DocumentFormat::PlainText, 256),
+        typst,
+    );
+    assert_eq!(small_typst_plan.backend, DocumentBackendKind::Resident);
+    assert_eq!(small_typst_plan.initial_view, DocumentViewId::split());
+
+    let large_typst_plan =
+        OpenPolicyResolver.resolve_for_format(LoadingPolicy::default(), &oversized_profile, typst);
+    assert_eq!(large_typst_plan.backend, DocumentBackendKind::Paged);
+    assert_eq!(large_typst_plan.initial_view, DocumentViewId::source());
+    assert_eq!(large_typst_plan.reason, OpenReason::ByteLimitExceeded);
 }
 
 #[test]
@@ -356,6 +375,11 @@ fn format_id_serializes_transparently_as_string_and_capabilities_presets_match()
         md.editable
             && md.outline
             && md.exportable
+            && md.can_export_html()
+            && md.can_export_pdf()
+            && md.can_export_image()
+            && md.can_export_typst()
+            && !md.can_export_svg()
             && md.exportable_selection
             && md.has_document_sidebar
             && md.selectable_text
@@ -363,5 +387,37 @@ fn format_id_serializes_transparently_as_string_and_capabilities_presets_match()
             && !md.supports_formatting
             && md.supports_folding
             && !md.read_only_forced
+    );
+
+    let typst = DocumentCapabilities::typst_document();
+    assert!(
+        typst.editable
+            && typst.saveable
+            && typst.searchable
+            && typst.replaceable
+            && typst.go_to_line
+            && typst.outline
+            && typst.exportable
+            && !typst.can_export_html()
+            && typst.can_export_pdf()
+            && typst.can_export_image()
+            && !typst.can_export_typst()
+            && typst.can_export_svg()
+            && typst.exportable_selection
+            && typst.has_document_sidebar
+            && typst.selectable_text
+            && typst.can_split_same_document
+            && typst.supports_view_modes
+            && !typst.read_only_forced
+    );
+
+    let paged_typst = DocumentCapabilities {
+        exportable: false,
+        ..typst
+    };
+    assert!(
+        !paged_typst.can_export_pdf()
+            && !paged_typst.can_export_image()
+            && !paged_typst.can_export_svg()
     );
 }
