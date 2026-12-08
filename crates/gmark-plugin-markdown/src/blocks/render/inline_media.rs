@@ -23,13 +23,14 @@ pub(super) fn inline_image_display_size(
 }
 
 /// 渲染紧凑行内图片加载/失败重试占位胶囊，避免在正文行内撑裂行高。
+/// 重试胶囊使用 `block_id + span_start + src` 组合 ID，避免同块/同窗多次引用同一缺失路径冲突。
 fn render_compact_inline_image_placeholder(
     runtime: &ImageRuntime,
     height_px: f32,
     loading: bool,
     theme: &Theme,
     strings: &I18nStrings,
-    retry_block: Option<WeakEntity<Block>>,
+    retry: Option<(ElementId, WeakEntity<Block>)>,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let ms = &theme.markdown_style;
@@ -82,20 +83,18 @@ fn render_compact_inline_image_placeholder(
                 .child(label),
         );
 
-    if let Some(block) = retry_block {
-        pill.id(ElementId::Name(
-            format!("inline-image-retry-{}", runtime.src).into(),
-        ))
-        .cursor_pointer()
-        .hover(|this| this.bg(wb.control_hover))
-        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-            cx.stop_propagation();
-        })
-        .on_click(move |_event, _window, cx| {
-            cx.stop_propagation();
-            let _ = block.update(cx, |block, cx| block.request_image_retry(cx));
-        })
-        .into_any_element()
+    if let Some((retry_id, block)) = retry {
+        pill.id(retry_id)
+            .cursor_pointer()
+            .hover(|this| this.bg(wb.control_hover))
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(move |_event, _window, cx| {
+                cx.stop_propagation();
+                let _ = block.update(cx, |block, cx| block.request_image_retry(cx));
+            })
+            .into_any_element()
     } else {
         pill.into_any_element()
     }
@@ -135,6 +134,7 @@ impl Block {
         let strings = cx.global::<I18nManager>().strings_arc();
         let content = self.render_inline_image_content(
             &runtime,
+            span.range.start,
             run_ctx.theme,
             &strings,
             run_ctx.style.font_size,
@@ -209,6 +209,7 @@ impl Block {
     pub(super) fn render_inline_image_content(
         &self,
         runtime: &ImageRuntime,
+        span_start: usize,
         theme: &Theme,
         strings: &I18nStrings,
         font_size: f32,
@@ -240,6 +241,13 @@ impl Block {
         let runtime_for_fallback = runtime.clone();
         let runtime_for_loading = runtime.clone();
         let retry_block = cx.entity().downgrade();
+        let retry_id = ElementId::Name(
+            format!(
+                "inline-image-retry-{}-{}-{}",
+                self.record.id, span_start, runtime.src
+            )
+            .into(),
+        );
 
         let managed_local = matches!(source, ImageResolvedSource::Local(_))
             && runtime.local_asset_state().is_some();
@@ -294,7 +302,7 @@ impl Block {
                     false,
                     &placeholder_theme,
                     &placeholder_strings,
-                    Some(retry_block.clone()),
+                    Some((retry_id.clone(), retry_block.clone())),
                 )
             } else {
                 render_compact_inline_image_placeholder(
@@ -307,6 +315,7 @@ impl Block {
                 )
             }
         } else {
+            let fallback_retry_id = retry_id.clone();
             match source {
                 ImageResolvedSource::Local(path) => img(path),
                 ImageResolvedSource::Remote(uri) => img(uri),
@@ -321,7 +330,7 @@ impl Block {
                     false,
                     &placeholder_theme,
                     &placeholder_strings,
-                    Some(retry_block.clone()),
+                    Some((fallback_retry_id.clone(), retry_block.clone())),
                 )
             })
             .with_loading(move || {

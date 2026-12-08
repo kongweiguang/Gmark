@@ -582,3 +582,115 @@ async fn markdown_view_decodes_and_renders_inline_images_and_linked_badges_unifo
         "transparent inline PNG/SVG must paint checkerboard backdrop"
     );
 }
+
+/// 回归验证：行内图片失败重试请求在 `sync_image_focus_state` 与 `sync_image_runtime` 后不得被清零，
+/// 且同一块/窗口内重复引用同一缺失路径时重试占位胶囊拥有唯一 `ElementId`、可安全渲染。
+#[gpui::test]
+async fn inline_image_retry_request_survives_focus_sync_and_duplicate_missing_paths_render_safely(
+    cx: &mut TestAppContext,
+) {
+    let dir = TempDir::new().expect("tempdir");
+    let missing_path = dir.path().join("missing-badge.png");
+
+    // 1) 块级状态回归：行内图片失败后请求重试，经历失焦/聚焦同步与运行时同步后仍保留给调度器消费。
+    let block = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut block = Block::with_record(
+                cx,
+                BlockRecord::new(
+                    BlockKind::Paragraph,
+                    InlineTextTree::from_markdown(
+                        "前 ![m1](missing-badge.png) 中 ![m2](missing-badge.png) 后",
+                    ),
+                ),
+            );
+            block.set_runtime_context(
+                Some(dir.path().to_path_buf()),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+            );
+            let key = AssetKey::new("doc/1/1/missing-badge.png#inline-image", "missing", 64, 64);
+            block.bind_inline_image_asset_state(
+                missing_path.clone(),
+                key,
+                AssetState::Failed {
+                    generation: 1,
+                    error: "not found".to_owned(),
+                    last_good: None,
+                },
+            );
+            block
+        })
+    });
+
+    cx.update(|cx| {
+        block.update(cx, |block, cx| {
+            block.request_image_retry(cx);
+            assert!(block.image_retry_requested);
+            assert!(
+                !block.sync_image_focus_state(false),
+                "unfocused sync must not wipe pending inline-image retry request"
+            );
+            assert!(block.image_retry_requested);
+            assert!(!block.sync_image_focus_state(true));
+            assert!(block.image_retry_requested);
+            block.sync_render_cache();
+            assert!(
+                block.image_retry_requested,
+                "sync_image_runtime must preserve retry request while inline image assets remain"
+            );
+            assert!(block.take_image_retry_request());
+            assert!(!block.image_retry_requested);
+
+            // 移除所有行内图片后，残留重试标记会被清理。
+            block.request_image_retry(cx);
+            block.record.set_title(InlineTextTree::plain("纯文本"));
+            block.sync_render_cache();
+            assert!(!block.image_retry_requested);
+        });
+    });
+
+    // 2) 真实 GPUI 视图回归：同段出现两次相同缺失路径时不因重复 ElementId 冲突。
+    let md_path = dir.path().join("duplicate_missing.md");
+    std::fs::write(
+        &md_path,
+        "重复缺失 ![m1](./missing-badge.png) 与 ![m2](./missing-badge.png)。\n",
+    )
+    .expect("write md");
+
+    cx.update(|cx: &mut App| {
+        cx.set_global(ThemeManager::default());
+        cx.set_global(I18nManager::default());
+        VisualPreferencesManager::init(cx, Default::default());
+        cx.set_global(MarkdownEditorSettings::default());
+        cx.set_global(SharedRenderAssetManager::default());
+        cx.set_global(SharedMarkdownViewState::default());
+    });
+    let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
+    let handle = cx.update(|cx| {
+        factory
+            .create_markdown_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    md_path,
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open markdown handle")
+    });
+    let view = handle.markdown_view().clone();
+    cx.update(|cx| {
+        view.update(cx, |v, cx| v.set_view_mode(MarkdownViewMode::Live, cx));
+    });
+    let view_for_window = view.clone();
+    let (_, vcx) = cx.add_window_view(move |_window, _cx| InlineTestHost(view_for_window));
+    vcx.run_until_parked();
+    vcx.run_until_parked();
+
+    assert!(
+        vcx.debug_bounds("inline-image-fallback").is_some(),
+        "duplicate missing inline images must render fallback retry pills safely"
+    );
+}

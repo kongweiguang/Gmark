@@ -281,6 +281,13 @@ impl Block {
         self.image_base_dir.as_deref()
     }
 
+    /// 当前块是否持有任一由 `AssetManager` 托管的图片资产（独立图、行内图或安全 HTML 图）。
+    fn has_managed_image_assets(&self) -> bool {
+        self.image_runtime.is_some()
+            || !self.inline_image_asset_states.is_empty()
+            || !self.html_image_asset_states.is_empty()
+    }
+
     pub(super) fn sync_image_runtime(&mut self) {
         let next_runtime = if self.can_present_as_image() {
             self.standalone_image_markdown_for_runtime()
@@ -292,11 +299,6 @@ impl Block {
             None
         };
 
-        if next_runtime.is_none() {
-            self.image_edit_expanded = false;
-            self.image_expand_requested = false;
-            self.image_retry_requested = false;
-        }
         self.image_runtime = next_runtime;
         if !self.inline_image_asset_states.is_empty() {
             let active_paths: Vec<PathBuf> = self
@@ -307,16 +309,18 @@ impl Block {
             self.inline_image_asset_states
                 .retain(|path, _| active_paths.iter().any(|active| active == path));
         }
+        if self.image_runtime.is_none() {
+            self.image_edit_expanded = false;
+            self.image_expand_requested = false;
+            if !self.has_managed_image_assets() {
+                self.image_retry_requested = false;
+            }
+        }
     }
 
-    /// Requests a fresh bounded decode after a failed local-image load. The
-    /// editor owns the generation/token transition; the block only records
-    /// the user intent so the render pass remains side-effect free.
+    /// 记录本地图片失败后的重试意图，由视图层 `AssetManager` 调度器在下一帧消费。
     pub fn request_image_retry(&mut self, cx: &mut Context<Self>) {
-        if self.image_runtime.is_some()
-            || !self.inline_image_asset_states.is_empty()
-            || !self.html_image_asset_states.is_empty()
-        {
+        if self.has_managed_image_assets() {
             self.image_retry_requested = true;
             cx.notify();
         }
@@ -331,7 +335,6 @@ impl Block {
         if parse_standalone_image(&visible).is_some() {
             return Some(visible);
         }
-
         let serialized = self.record.title.serialize_markdown();
         parse_standalone_image(&serialized)
             .is_some()
@@ -359,22 +362,25 @@ impl Block {
             self.clear_vertical_motion();
             return true;
         }
-
         false
     }
 
+    /// 同步独立图片焦点态；若块内仍有行内/HTML 图片资产，不得提前清空 `image_retry_requested`。
     pub fn sync_image_focus_state(&mut self, focused: bool) -> bool {
         if self.image_runtime.is_none() {
+            let clear_retry = self.image_retry_requested && !self.has_managed_image_assets();
             let had_image_state = self.image_edit_expanded
                 || self.image_expand_requested
-                || self.image_retry_requested
+                || clear_retry
                 || self.image_selected
                 || self.image_resize_session.is_some()
                 || self.image_preview_width_percent.is_some();
             if had_image_state {
                 self.image_edit_expanded = false;
                 self.image_expand_requested = false;
-                self.image_retry_requested = false;
+                if clear_retry {
+                    self.image_retry_requested = false;
+                }
                 self.image_selected = false;
                 self.image_resize_session = None;
                 self.image_preview_width_percent = None;
