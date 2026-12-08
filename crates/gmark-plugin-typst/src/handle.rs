@@ -26,6 +26,7 @@ use gmark_ui::accessibility::{
 use gpui::{AnyView, App, Entity, FocusHandle, Focusable as _, SharedString, Window};
 
 use crate::document::{TypstDocumentView, TypstViewMode};
+use crate::hooks::TypstRuntimePreferences;
 use crate::i18n::TypstStrings;
 use crate::menu::build_typst_menu_contribution;
 
@@ -53,6 +54,12 @@ impl TypstPaneItemHandle {
     #[must_use]
     pub const fn document_view(&self) -> &Entity<TypstDocumentView> {
         &self.document
+    }
+
+    /// Applies updated live Typst runtime preferences to the underlying [`TypstDocumentView`].
+    pub fn apply_runtime_preferences(&self, prefs: TypstRuntimePreferences, cx: &mut App) {
+        self.document
+            .update(cx, |doc, cx| doc.apply_runtime_preferences(prefs, cx));
     }
 }
 
@@ -200,7 +207,11 @@ impl PaneItemHandle for TypstPaneItemHandle {
         let prev = doc.preview_view().read(cx);
 
         let mut custom_segments = Vec::new();
-        let page_count = prev.layout().page_count();
+        let page_count = if prev.is_source_empty() {
+            0
+        } else {
+            prev.layout().page_count()
+        };
         if page_count > 0 {
             let current = prev.layout().current_page().saturating_add(1).min(page_count);
             custom_segments.push(StatusBarSegment {
@@ -218,10 +229,24 @@ impl PaneItemHandle for TypstPaneItemHandle {
         }
         let (errors, warnings) = prev.diagnostic_counts();
         if errors > 0 || warnings > 0 {
+            let diag_tooltip = prev.diagnostics().first().map(|d| {
+                let mut parts = Vec::new();
+                if let Some(p) = prev.format_diagnostic_path(d.path.as_deref()) {
+                    parts.push(p);
+                }
+                if let Some(l) = d.line {
+                    parts.push(format!("L{l}"));
+                }
+                if parts.is_empty() {
+                    SharedString::from(d.message.clone())
+                } else {
+                    SharedString::from(format!("{} — {}", parts.join(":"), d.message))
+                }
+            });
             custom_segments.push(StatusBarSegment {
                 id: "typst-diagnostics".into(),
                 label: strings.error_count_badge(errors, warnings),
-                tooltip: prev.diagnostics().first().map(|d| d.message.clone().into()),
+                tooltip: diag_tooltip,
             });
         }
 
@@ -267,11 +292,14 @@ impl PaneItemHandle for TypstPaneItemHandle {
                 let y_tenths = (item.y_pt * 10.0).round() as i32;
                 let id: SharedString =
                     format!("typst:heading:{idx}:{}:{y_tenths}", item.page_index).into();
+                // Gate source_line by `item.is_main_file` so `#include`d headings jump the preview
+                // page without mis-jumping the main `.typ` source buffer to an unrelated line number.
+                let main_source_line = item.is_main_file.then_some(item.source_line).flatten();
                 let is_at_or_before = match doc.mode() {
                     TypstViewMode::Preview => item.page_index <= current_page,
                     TypstViewMode::Source | TypstViewMode::Split => {
-                        item.source_line.is_some_and(|line| line <= cursor_line)
-                            || (item.source_line.is_none() && item.page_index <= current_page)
+                        main_source_line.is_some_and(|line| line <= cursor_line)
+                            || (main_source_line.is_none() && item.page_index <= current_page)
                     }
                 };
                 if is_at_or_before {
@@ -281,7 +309,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
                     id,
                     title: item.title.clone().into(),
                     level: item.level.clamp(1, 6) as u8,
-                    source_line: item.source_line.unwrap_or(0),
+                    source_line: main_source_line.unwrap_or(0),
                 });
             }
             return OutlineContribution {
@@ -293,16 +321,18 @@ impl PaneItemHandle for TypstPaneItemHandle {
         // Document Info fallback when no headings are present yet.
         let src = doc.source_view().read(cx);
         let base = strings.base();
+        let page_count = if prev.is_source_empty() {
+            0
+        } else {
+            prev.layout().page_count()
+        };
         let mut entries = vec![
             info_entry("info:name", src.localized_title(cx)),
             info_entry(
                 "info:format",
                 format!("{}: Typst", base.document_sidebar_format),
             ),
-            info_entry(
-                "info:pages",
-                strings.info_pages_label(prev.layout().page_count()),
-            ),
+            info_entry("info:pages", strings.info_pages_label(page_count)),
         ];
         if let Some(path) = src.file_path() {
             entries.push(info_entry("info:path", path.display().to_string()));
@@ -320,7 +350,11 @@ impl PaneItemHandle for TypstPaneItemHandle {
         }
         let prev = doc.preview_view().read(cx);
         let strings = TypstStrings::for_app(cx);
-        let page_count = prev.layout().page_count();
+        let page_count = if prev.is_source_empty() {
+            0
+        } else {
+            prev.layout().page_count()
+        };
         let current = prev.layout().current_page().saturating_add(1).min(page_count.max(1));
         let status = if page_count > 0 {
             strings.page_count_status(current, page_count).to_string()
@@ -379,9 +413,11 @@ impl PaneItemHandle for TypstPaneItemHandle {
 
     fn document_menu_contribution(&self, cx: &App) -> Option<DocumentMenuContribution> {
         let doc = self.document.read(cx);
+        let has_diagnostics = !doc.preview_view().read(cx).diagnostics().is_empty();
         Some(build_typst_menu_contribution(
             doc.mode(),
             doc.can_preview(cx),
+            has_diagnostics,
             doc.capabilities(cx),
             cx,
         ))

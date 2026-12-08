@@ -9,12 +9,13 @@ use gpui::{App, SharedString};
 use crate::document::TypstViewMode;
 use crate::i18n::TypstStrings;
 
-/// Builds the top-level `"Typst"` menu with View Modes, Preview Zoom, Export (`PDF`/`PNG`/`SVG`/`Selection`),
-/// and Document Navigation entries.
+/// Builds the top-level `"Typst"` menu with View & Compile, Insert submenu, Preview submenu,
+/// Convert & Export (`Markdown`/`PDF`/`PNG`/`SVG`/`Selection`), Outline, and Document Info.
 #[must_use]
 pub fn build_typst_menu_contribution(
     active_mode: TypstViewMode,
     can_preview: bool,
+    has_diagnostics: bool,
     caps: DocumentCapabilities,
     cx: &App,
 ) -> DocumentMenuContribution {
@@ -56,7 +57,128 @@ pub fn build_typst_menu_contribution(
             }
         };
 
-    let zoom_disabled = !can_preview || active_mode == TypstViewMode::Source;
+    let preview_disabled = !can_preview || active_mode == TypstViewMode::Source;
+    let insert_disabled = active_mode == TypstViewMode::Preview || !caps.editable;
+
+    let insert_submenu = DocumentMenuEntry::Submenu {
+        id: "menu.format.typst_insert".into(),
+        label: strings.menu_insert_submenu(),
+        items: vec![
+            custom_item(
+                "menu.format.typst_insert_heading",
+                strings.menu_insert_heading(),
+                "typst.insert.heading",
+                insert_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_insert_bold",
+                strings.menu_insert_bold(),
+                "typst.insert.bold",
+                insert_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_insert_italic",
+                strings.menu_insert_italic(),
+                "typst.insert.italic",
+                insert_disabled,
+            ),
+            DocumentMenuEntry::Separator,
+            custom_item(
+                "menu.format.typst_insert_inline_math",
+                strings.menu_insert_inline_math(),
+                "typst.insert.inline_math",
+                insert_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_insert_display_math",
+                strings.menu_insert_display_math(),
+                "typst.insert.display_math",
+                insert_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_insert_code_block",
+                strings.menu_insert_code_block(),
+                "typst.insert.code_block",
+                insert_disabled,
+            ),
+            DocumentMenuEntry::Separator,
+            custom_item(
+                "menu.format.typst_insert_table",
+                strings.menu_insert_table(),
+                "typst.insert.table",
+                insert_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_insert_image",
+                strings.menu_insert_image(),
+                "typst.insert.image",
+                insert_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_insert_outline",
+                strings.menu_insert_outline(),
+                "typst.insert.outline",
+                insert_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_insert_pagebreak",
+                strings.menu_insert_pagebreak(),
+                "typst.insert.pagebreak",
+                insert_disabled,
+            ),
+        ],
+    };
+
+    let preview_submenu = DocumentMenuEntry::Submenu {
+        id: "menu.format.typst_preview".into(),
+        label: strings.menu_preview_submenu(),
+        items: vec![
+            custom_item(
+                "menu.format.typst_zoom_in",
+                strings.zoom_in_label(),
+                "typst.zoom_in",
+                preview_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_zoom_out",
+                strings.zoom_out_label(),
+                "typst.zoom_out",
+                preview_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_zoom_reset",
+                strings.actual_size_label(),
+                "typst.zoom_reset",
+                preview_disabled,
+            ),
+            DocumentMenuEntry::Separator,
+            custom_item(
+                "menu.format.typst_fit_width",
+                strings.fit_width_label(),
+                "typst.fit_width",
+                preview_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_fit_page",
+                strings.fit_page_label(),
+                "typst.fit_page",
+                preview_disabled,
+            ),
+            DocumentMenuEntry::Separator,
+            custom_item(
+                "menu.format.typst_prev_page",
+                strings.prev_page_label(),
+                "typst.prev_page",
+                preview_disabled,
+            ),
+            custom_item(
+                "menu.format.typst_next_page",
+                strings.next_page_label(),
+                "typst.next_page",
+                preview_disabled,
+            ),
+        ],
+    };
 
     DocumentMenuContribution {
         id: "menu.format.typst".into(),
@@ -79,36 +201,27 @@ pub fn build_typst_menu_contribution(
             ),
             DocumentMenuEntry::Separator,
             custom_item(
-                "menu.format.typst_zoom_in",
-                strings.zoom_in_label(),
-                "typst.zoom_in",
-                zoom_disabled,
+                "menu.format.typst_recompile",
+                strings.recompile_label(),
+                "typst.recompile",
+                !can_preview,
             ),
             custom_item(
-                "menu.format.typst_zoom_out",
-                strings.zoom_out_label(),
-                "typst.zoom_out",
-                zoom_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_zoom_reset",
-                strings.actual_size_label(),
-                "typst.zoom_reset",
-                zoom_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_fit_width",
-                strings.fit_width_label(),
-                "typst.fit_width",
-                zoom_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_fit_page",
-                strings.fit_page_label(),
-                "typst.fit_page",
-                zoom_disabled,
+                "menu.format.typst_next_error",
+                strings.next_error_label(),
+                "typst.next_error",
+                !has_diagnostics,
             ),
             DocumentMenuEntry::Separator,
+            insert_submenu,
+            preview_submenu,
+            DocumentMenuEntry::Separator,
+            export_item(
+                "menu.format.typst_export_markdown",
+                strings.menu_export_markdown(),
+                DocumentCommand::ExportMarkdown,
+                caps.can_export_markdown(),
+            ),
             export_item(
                 "menu.format.typst_export_pdf",
                 strings.menu_export_pdf(),

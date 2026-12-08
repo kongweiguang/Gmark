@@ -252,14 +252,42 @@ fn typst_language_detection_and_highlighting() {
     assert_eq!(SourceLanguage::from_alias("typ"), Some(SourceLanguage::Typst));
     assert_eq!(SourceLanguage::Typst.canonical_name(), "typst");
 
-    let source = "= Title\n#let x = 42\n// comment\n#emph[Hello]\n";
+    let source = "= Title\n#let x = 42\n// comment\n- *bold* and _italic_\n$ x^2 / y $\n#emph[Hello]\n";
     let highlighted = highlight_source(SourceLanguage::Typst, source);
     #[cfg(feature = "code-highlight-core")]
     {
         assert_eq!(highlighted.engine, HighlightEngine::TypstSyntax);
-        assert!(highlighted.spans.iter().any(|s| s.class == TokenClass::Keyword));
-        assert!(highlighted.spans.iter().any(|s| s.class == TokenClass::Comment));
-        assert!(highlighted.spans.iter().any(|s| s.class == TokenClass::Number));
+        let has = |class, needle: &str| {
+            highlighted.spans.iter().any(|span| {
+                span.class == class
+                    && span
+                        .range
+                        .slice(source)
+                        .is_ok_and(|text| text.contains(needle))
+            })
+        };
+        assert!(has(TokenClass::Function, "Title"), "Heading maps to Function");
+        assert!(has(TokenClass::Keyword, "let"), "Keyword maps to Keyword");
+        assert!(has(TokenClass::Comment, "comment"), "Comment maps to Comment");
+        assert!(has(TokenClass::Number, "42"), "Number maps to Number");
+        assert!(has(TokenClass::Type, "bold"), "Strong maps to Type");
+        assert!(has(TokenClass::Property, "italic"), "Emph maps to Property");
+        assert!(has(TokenClass::Punctuation, "-"), "ListMarker maps to Punctuation");
+        assert!(has(TokenClass::Type, "$"), "MathDelimiter maps to Type");
+        assert!(has(TokenClass::Operator, "^"), "MathOperator maps to Operator");
+        assert!(has(TokenClass::Operator, "/"), "MathOperator maps to Operator");
+
+        // Error token maps exclusively to TokenClass::Constant (distinct from valid syntax).
+        assert!(
+            !highlighted.spans.iter().any(|s| s.class == TokenClass::Constant),
+            "valid Typst tokens must not collide with Error's TokenClass::Constant"
+        );
+        let broken = "#let x = (1 +";
+        let broken_hl = highlight_source(SourceLanguage::Typst, broken);
+        assert!(
+            broken_hl.spans.iter().any(|s| s.class == TokenClass::Constant),
+            "broken Typst syntax must produce Error -> TokenClass::Constant"
+        );
     }
     #[cfg(not(feature = "code-highlight-core"))]
     {

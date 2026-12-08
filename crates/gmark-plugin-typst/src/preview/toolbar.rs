@@ -2,10 +2,13 @@
 
 //! Subtle bottom-center floating pill toolbar for Typst paged preview.
 //!
-//! Layout: `[Prev] [Page N of M] [Next]  |  [-] [100%] [+]  |  [Fit Width] [Fit Page]`.
+//! Adapts smoothly across four responsive width tiers (`Full` >= 520px, `Compact` 360..520px,
+//! `Narrow` 260..360px, `Minimal` < 260px) so controls never hard-clip inside narrow split panes.
+//! Mouse clicks return focus to the preview canvas so `Space`-drag panning keeps working
+//! immediately, while keyboard users retain full `Tab` + `Enter`/`Space` access.
 //! Surface fill, border, and shadow are resolved strictly through
-//! `WorkbenchThemeTokens::material(SurfaceKind::Elevated, visual_preferences)` for crisp,
-//! Apple-calm contrast without glass abuse. Every `svg()` explicitly sets `.text_color(...)`.
+//! `WorkbenchThemeTokens::material(SurfaceKind::Elevated, visual_preferences)`. Every `svg()`
+//! explicitly sets `.text_color(...)`.
 
 use std::sync::Arc;
 
@@ -21,6 +24,35 @@ use super::layout::{TypstFitMode, TypstPreviewLayout};
 use crate::i18n::TypstStrings;
 
 const COMPACT_TOOLBAR_THRESHOLD_W: f32 = 520.0;
+const NARROW_TOOLBAR_THRESHOLD_W: f32 = 360.0;
+const MINIMAL_TOOLBAR_THRESHOLD_W: f32 = 260.0;
+
+/// Responsive layout tier for the floating Typst preview pill toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypstToolbarTier {
+    /// Wide preview (`>= 520px` or unmeasured): full labels + fit buttons + refresh.
+    Full,
+    /// Medium split pane (`360px..520px`): compact labels + fit buttons + refresh.
+    Compact,
+    /// Narrow split pane (`260px..360px`): hides fit buttons & refresh; keeps page + zoom `-/%/+`.
+    Narrow,
+    /// Ultra-narrow split pane (`< 260px`): hides fit buttons & zoom `+/-`; keeps compact page + `%`.
+    Minimal,
+}
+
+/// Computes the responsive toolbar tier for a viewport logical width.
+#[must_use]
+pub fn toolbar_tier_for_width(viewport_w: f32) -> TypstToolbarTier {
+    if !viewport_w.is_finite() || viewport_w <= 1.0 || viewport_w >= COMPACT_TOOLBAR_THRESHOLD_W {
+        TypstToolbarTier::Full
+    } else if viewport_w >= NARROW_TOOLBAR_THRESHOLD_W {
+        TypstToolbarTier::Compact
+    } else if viewport_w >= MINIMAL_TOOLBAR_THRESHOLD_W {
+        TypstToolbarTier::Narrow
+    } else {
+        TypstToolbarTier::Minimal
+    }
+}
 
 /// Semantic actions emitted by the floating Typst preview pill toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +64,7 @@ pub enum TypstToolbarAction {
     ZoomIn,
     FitWidth,
     FitPage,
+    Recompile,
 }
 
 /// Callback invoked when any floating toolbar control is activated.
@@ -42,7 +75,8 @@ pub type TypstToolbarCallback =
 pub fn render_typst_toolbar(
     layout: &TypstPreviewLayout,
     bottom_offset_px: f32,
-    focus_handles: &[FocusHandle; 7],
+    preview_focus: FocusHandle,
+    focus_handles: &[FocusHandle; 8],
     weak: WeakEntity<TypstPreviewView>,
     theme: &Theme,
     cx: &App,
@@ -54,7 +88,11 @@ pub fn render_typst_toolbar(
     let strings = TypstStrings::for_app(cx);
 
     let vw = layout.viewport_size().0;
-    let compact = vw > 1.0 && vw < COMPACT_TOOLBAR_THRESHOLD_W;
+    let tier = toolbar_tier_for_width(vw);
+    let compact = tier != TypstToolbarTier::Full;
+    let show_zoom_steppers = tier != TypstToolbarTier::Minimal;
+    let show_fit_buttons = matches!(tier, TypstToolbarTier::Full | TypstToolbarTier::Compact);
+    let show_refresh = matches!(tier, TypstToolbarTier::Full | TypstToolbarTier::Compact);
 
     let page_count = layout.page_count();
     let current_page = layout.current_page();
@@ -73,7 +111,7 @@ pub fn render_typst_toolbar(
     let zoom_label: SharedString = format!("{}%", (layout.zoom() * 100.0).round() as i32).into();
     let fit_mode = layout.fit_mode();
 
-    let on_action: TypstToolbarCallback = Arc::new(move |action, _window, cx| {
+    let on_action: TypstToolbarCallback = Arc::new(move |action, window, cx| {
         let _ = weak.update(cx, |this, cx| match action {
             TypstToolbarAction::PrevPage => this.prev_page(cx),
             TypstToolbarAction::NextPage => this.next_page(cx),
@@ -82,6 +120,7 @@ pub fn render_typst_toolbar(
             TypstToolbarAction::ZoomIn => this.zoom_in(cx),
             TypstToolbarAction::FitWidth => this.set_fit_mode(TypstFitMode::Width, cx),
             TypstToolbarAction::FitPage => this.set_fit_mode(TypstFitMode::Page, cx),
+            TypstToolbarAction::Recompile => this.trigger_recompile(window, cx),
         });
     });
 
@@ -96,6 +135,7 @@ pub fn render_typst_toolbar(
             tooltip: strings.prev_page_label(),
             action: TypstToolbarAction::PrevPage,
             focus: focus_handles[0].clone(),
+            canvas_focus: preview_focus.clone(),
             disabled: !can_prev,
             btn_size,
             icon_size,
@@ -111,6 +151,7 @@ pub fn render_typst_toolbar(
             tooltip: strings.next_page_label(),
             action: TypstToolbarAction::NextPage,
             focus: focus_handles[1].clone(),
+            canvas_focus: preview_focus.clone(),
             disabled: !can_next,
             btn_size,
             icon_size,
@@ -119,20 +160,23 @@ pub fn render_typst_toolbar(
         Arc::clone(&on_action),
     );
 
-    let zoom_out_btn = icon_button(
-        IconButtonSpec {
-            id: "typst-toolbar-zoom-out",
-            icon: "icon/ui/minus.svg",
-            tooltip: strings.zoom_out_label(),
-            action: TypstToolbarAction::ZoomOut,
-            focus: focus_handles[2].clone(),
-            disabled: false,
-            btn_size,
-            icon_size,
-        },
-        theme,
-        Arc::clone(&on_action),
-    );
+    let zoom_out_btn = show_zoom_steppers.then(|| {
+        icon_button(
+            IconButtonSpec {
+                id: "typst-toolbar-zoom-out",
+                icon: "icon/ui/minus.svg",
+                tooltip: strings.zoom_out_label(),
+                action: TypstToolbarAction::ZoomOut,
+                focus: focus_handles[2].clone(),
+                canvas_focus: preview_focus.clone(),
+                disabled: false,
+                btn_size,
+                icon_size,
+            },
+            theme,
+            Arc::clone(&on_action),
+        )
+    });
 
     let zoom_pct_btn = text_button(
         TextButtonSpec {
@@ -141,72 +185,104 @@ pub fn render_typst_toolbar(
             tooltip: strings.actual_size_label(),
             action: TypstToolbarAction::ActualSize,
             focus: focus_handles[3].clone(),
+            canvas_focus: preview_focus.clone(),
             active: false,
-            min_w: if compact { px(38.0) } else { px(42.0) },
+            min_w: if compact { px(36.0) } else { px(42.0) },
             height: btn_size,
         },
         theme,
         Arc::clone(&on_action),
     );
 
-    let zoom_in_btn = icon_button(
-        IconButtonSpec {
-            id: "typst-toolbar-zoom-in",
-            icon: "icon/ui/plus.svg",
-            tooltip: strings.zoom_in_label(),
-            action: TypstToolbarAction::ZoomIn,
-            focus: focus_handles[4].clone(),
-            disabled: false,
-            btn_size,
-            icon_size,
-        },
-        theme,
-        Arc::clone(&on_action),
-    );
-
-    let fit_width_btn = text_button(
-        TextButtonSpec {
-            id: "typst-toolbar-fit-width",
-            label: if compact {
-                strings.fit_width_short()
-            } else {
-                strings.fit_width_label()
+    let zoom_in_btn = show_zoom_steppers.then(|| {
+        icon_button(
+            IconButtonSpec {
+                id: "typst-toolbar-zoom-in",
+                icon: "icon/ui/plus.svg",
+                tooltip: strings.zoom_in_label(),
+                action: TypstToolbarAction::ZoomIn,
+                focus: focus_handles[4].clone(),
+                canvas_focus: preview_focus.clone(),
+                disabled: false,
+                btn_size,
+                icon_size,
             },
-            tooltip: strings.fit_width_label(),
-            action: TypstToolbarAction::FitWidth,
-            focus: focus_handles[5].clone(),
-            active: fit_mode == TypstFitMode::Width,
-            min_w: px(32.0),
-            height: btn_size,
-        },
-        theme,
-        Arc::clone(&on_action),
-    );
+            theme,
+            Arc::clone(&on_action),
+        )
+    });
 
-    let fit_page_btn = text_button(
-        TextButtonSpec {
-            id: "typst-toolbar-fit-page",
-            label: if compact {
-                strings.fit_page_short()
-            } else {
-                strings.fit_page_label()
+    let fit_width_btn = show_fit_buttons.then(|| {
+        text_button(
+            TextButtonSpec {
+                id: "typst-toolbar-fit-width",
+                label: if compact {
+                    strings.fit_width_short()
+                } else {
+                    strings.fit_width_label()
+                },
+                tooltip: strings.fit_width_label(),
+                action: TypstToolbarAction::FitWidth,
+                focus: focus_handles[5].clone(),
+                canvas_focus: preview_focus.clone(),
+                active: fit_mode == TypstFitMode::Width,
+                min_w: px(32.0),
+                height: btn_size,
             },
-            tooltip: strings.fit_page_label(),
-            action: TypstToolbarAction::FitPage,
-            focus: focus_handles[6].clone(),
-            active: fit_mode == TypstFitMode::Page,
-            min_w: px(32.0),
-            height: btn_size,
-        },
-        theme,
-        on_action,
-    );
+            theme,
+            Arc::clone(&on_action),
+        )
+    });
+
+    let fit_page_btn = show_fit_buttons.then(|| {
+        text_button(
+            TextButtonSpec {
+                id: "typst-toolbar-fit-page",
+                label: if compact {
+                    strings.fit_page_short()
+                } else {
+                    strings.fit_page_label()
+                },
+                tooltip: strings.fit_page_label(),
+                action: TypstToolbarAction::FitPage,
+                focus: focus_handles[6].clone(),
+                canvas_focus: preview_focus.clone(),
+                active: fit_mode == TypstFitMode::Page,
+                min_w: px(32.0),
+                height: btn_size,
+            },
+            theme,
+            Arc::clone(&on_action),
+        )
+    });
+
+    let refresh_btn = show_refresh.then(|| {
+        icon_button(
+            IconButtonSpec {
+                id: "typst-toolbar-recompile",
+                icon: "icon/ui/refresh.svg",
+                tooltip: strings.recompile_label(),
+                action: TypstToolbarAction::Recompile,
+                focus: focus_handles[7].clone(),
+                canvas_focus: preview_focus,
+                disabled: false,
+                btn_size,
+                icon_size: px(12.5),
+            },
+            theme,
+            on_action,
+        )
+    });
 
     let page_badge = div()
         .id("typst-toolbar-page-label")
         .debug_selector(|| "typst-toolbar-page-label".to_owned())
         .h(btn_size)
-        .px(px(6.0))
+        .px(if tier == TypstToolbarTier::Minimal {
+            px(4.0)
+        } else {
+            px(6.0)
+        })
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -238,19 +314,24 @@ pub fn render_typst_toolbar(
         .child(page_badge)
         .child(next_btn)
         .child(divider(wb.border_subtle))
-        .child(zoom_out_btn)
+        .children(zoom_out_btn)
         .child(zoom_pct_btn)
-        .child(zoom_in_btn)
-        .child(divider(wb.border_subtle))
-        .child(fit_width_btn)
-        .child(fit_page_btn);
+        .children(zoom_in_btn)
+        .when(show_fit_buttons, |el| {
+            el.child(divider(wb.border_subtle))
+                .children(fit_width_btn)
+                .children(fit_page_btn)
+        })
+        .when(show_refresh, |el| {
+            el.child(divider(wb.border_subtle)).children(refresh_btn)
+        });
 
     div()
         .absolute()
         .left_0()
         .right_0()
         .bottom(px(bottom_offset_px))
-        .px(px(12.0))
+        .px(px(10.0))
         .flex()
         .justify_center()
         .child(pill)
@@ -261,7 +342,7 @@ fn divider(color: Hsla) -> AnyElement {
     div()
         .w(px(1.0))
         .h(px(14.0))
-        .mx(px(3.0))
+        .mx(px(2.5))
         .flex_shrink_0()
         .bg(color)
         .into_any_element()
@@ -273,6 +354,7 @@ struct IconButtonSpec {
     tooltip: SharedString,
     action: TypstToolbarAction,
     focus: FocusHandle,
+    canvas_focus: FocusHandle,
     disabled: bool,
     btn_size: Pixels,
     icon_size: Pixels,
@@ -286,7 +368,7 @@ fn icon_button(
     let wb = &theme.colors.workbench;
     let id = spec.id;
     let tooltip = spec.tooltip;
-    let pointer_focus = spec.focus.clone();
+    let canvas_focus = spec.canvas_focus;
     let click_cb = Arc::clone(&on_action);
     let key_cb = on_action;
     let action = spec.action;
@@ -322,7 +404,8 @@ fn icon_button(
             if disabled {
                 return;
             }
-            pointer_focus.focus(window, cx);
+            // Keep focus on the preview canvas so holding Space pans instead of re-clicking.
+            canvas_focus.focus(window, cx);
             click_cb(action, window, cx);
         })
         .on_key_down(move |event, window, cx| {
@@ -340,6 +423,7 @@ struct TextButtonSpec {
     tooltip: SharedString,
     action: TypstToolbarAction,
     focus: FocusHandle,
+    canvas_focus: FocusHandle,
     active: bool,
     min_w: Pixels,
     height: Pixels,
@@ -353,7 +437,7 @@ fn text_button(
     let wb = &theme.colors.workbench;
     let id = spec.id;
     let tooltip = spec.tooltip;
-    let pointer_focus = spec.focus.clone();
+    let canvas_focus = spec.canvas_focus;
     let click_cb = Arc::clone(&on_action);
     let key_cb = on_action;
     let action = spec.action;
@@ -389,7 +473,7 @@ fn text_button(
         .child(spec.label)
         .on_click(move |_event, window, cx| {
             cx.stop_propagation();
-            pointer_focus.focus(window, cx);
+            canvas_focus.focus(window, cx);
             click_cb(action, window, cx);
         })
         .on_key_down(move |event, window, cx| {

@@ -155,7 +155,11 @@ pub fn dispatch_status_bar_action_id(
         return true;
     }
     if let Some(wb) = workbench.and_then(WeakEntity::upgrade) {
-        let cmd = DocumentCommand::Custom(format!("{STATUS_BAR_CUSTOM_ACTION_PREFIX}{requested}"));
+        let cmd = if requested.starts_with("typst.") {
+            DocumentCommand::Custom(requested.to_owned())
+        } else {
+            DocumentCommand::Custom(format!("{STATUS_BAR_CUSTOM_ACTION_PREFIX}{requested}"))
+        };
         let result = wb.update(cx, |this, cx| {
             this.dispatch_document_command(cmd, window, cx)
         });

@@ -4,13 +4,16 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{DocumentMode, DocumentViewId};
 use gmark_plugin_typst::{
     MAX_ZOOM, MIN_ZOOM, PAGE_GAP, PAGE_MARGIN, PT_TO_LPX, PageCacheKey, TYPST_STATE_PLUGIN_ID,
-    TypstFitMode, TypstHostHooks, TypstPageCache, TypstPreviewLayout, TypstViewMode,
-    TypstViewState, decode_view_state, encode_view_state, sanitize_zoom,
+    TypstCompileCadence, TypstDefaultFit, TypstFitMode, TypstHostHooks, TypstPageCache,
+    TypstPreviewLayout, TypstRuntimePreferences, TypstSandboxPolicy, TypstSnippetKind,
+    TypstToolbarTier, TypstViewMode, TypstViewState, decode_view_state, encode_view_state,
+    location_belongs_to_main_file, sanitize_zoom, toolbar_tier_for_width,
 };
 use gmark_typst::{RenderedPageBgra, TypstPageMeta};
 
@@ -155,7 +158,7 @@ fn cache_content_hash_invalidation_stale_fallback_and_vram_drops() {
     assert!(cache.pending_drop_count() >= 1);
     let _ = cache.take_pending_drops();
 
-    // Budget eviction respects protected keys and queues evicted textures.
+    // Budget eviction respects protected keys AND immediately queues evicted textures into pending_drops!
     let mut small = TypstPageCache::with_max_bytes(2048);
     small.set_active_scale(1000);
     let p0 = PageCacheKey::new(0, 1, 1000);
@@ -164,16 +167,65 @@ fn cache_content_hash_invalidation_stale_fallback_and_vram_drops() {
     assert!(small.insert_page(p0, synthetic_bgra(16, 16, 1)));
     assert!(small.insert_page(p1, synthetic_bgra(16, 16, 2)));
     assert!(small.insert_page(p2, synthetic_bgra(16, 16, 3)));
+    assert_eq!(small.fallback_count(), 0, "insert_page must not leak into fallback_by_page");
     let mut protected = HashSet::new();
     protected.insert(p2);
     small.evict_over_budget(&protected);
     assert!(small.total_bytes() <= 2048);
     assert!(small.contains(&p2));
+    assert!(
+        small.pending_drop_count() > 0,
+        "evict_over_budget MUST enqueue evicted GPU textures into pending_drops"
+    );
+    let evicted = small.take_pending_drops();
+    assert_eq!(evicted.len(), 1);
 
     // Clear queues every remaining GPU texture for drop.
     small.clear();
     assert!(small.is_empty());
-    assert!(small.pending_drop_count() >= 1);
+    assert_eq!(small.pending_drop_count(), 2);
+}
+
+#[test]
+fn cache_caps_stale_scales_and_releases_offscreen_fallbacks() {
+    let mut cache = TypstPageCache::with_max_bytes(16 * 1024);
+    cache.set_active_scale(1000);
+    assert!(cache.insert_page(PageCacheKey::new(0, 10, 1000), synthetic_bgra(16, 16, 1)));
+    assert!(cache.insert_page(PageCacheKey::new(1, 20, 1000), synthetic_bgra(16, 16, 2)));
+
+    // Zoom twice: only 1 stale scale may be retained; older scale 1000 must drop into pending_drops.
+    cache.set_active_scale(1250);
+    assert_eq!(cache.stale_scales(), &[1000]);
+    assert!(cache.insert_page(PageCacheKey::new(0, 10, 1250), synthetic_bgra(16, 16, 3)));
+    cache.set_active_scale(1500);
+    assert_eq!(cache.stale_scales(), &[1250]);
+    assert_eq!(cache.take_pending_drops().len(), 2);
+
+    // Trigger cross-revision fallback on page 0 and page 1, then scroll so only page 1 is visible.
+    cache.set_active_scale(1250);
+    assert!(cache.insert_page(PageCacheKey::new(1, 20, 1250), synthetic_bgra(16, 16, 4)));
+    cache.sync_pages(&[
+        TypstPageMeta {
+            index: 0,
+            width_pt: 595.0,
+            height_pt: 842.0,
+            content_hash: 99,
+        },
+        TypstPageMeta {
+            index: 1,
+            width_pt: 595.0,
+            height_pt: 842.0,
+            content_hash: 88,
+        },
+    ]);
+    assert_eq!(cache.fallback_count(), 2);
+    assert_eq!(cache.total_bytes(), 2048);
+
+    // Retaining visible range 1..2 immediately drops off-screen fallback for page 0.
+    cache.retain_visible_fallbacks(1..2);
+    assert_eq!(cache.fallback_count(), 1);
+    assert_eq!(cache.total_bytes(), 1024);
+    assert_eq!(cache.take_pending_drops().len(), 1);
 }
 
 #[test]
@@ -251,4 +303,76 @@ fn host_hooks_root_dir_resolution_respects_untitled_and_workspace_root() {
         ws_hooks.resolve_root_dir(Some(file_path)).as_deref(),
         Some(Path::new("C:/docs"))
     );
+
+    // CurrentFileOnly sandbox forbids all external local reads by returning root_dir = None.
+    let restricted = TypstHostHooks {
+        workspace_root: Some(Path::new("C:/docs").to_path_buf()),
+        runtime_preferences: TypstRuntimePreferences {
+            compile_cadence: TypstCompileCadence::Balanced,
+            default_fit: TypstDefaultFit::FitPage,
+            sandbox: TypstSandboxPolicy::CurrentFileOnly,
+        },
+        ..TypstHostHooks::default()
+    };
+    assert_eq!(restricted.resolve_root_dir(Some(file_path)), None);
+
+    // Dynamic workspace_root_provider overrides static workspace_root.
+    let provider_hooks = TypstHostHooks {
+        workspace_root_provider: Some(Arc::new(|| Some(Path::new("C:/docs").to_path_buf()))),
+        ..TypstHostHooks::default()
+    };
+    assert_eq!(
+        provider_hooks.resolve_root_dir(Some(file_path)).as_deref(),
+        Some(Path::new("C:/docs"))
+    );
+    assert_eq!(provider_hooks.resolve_root_dir(None), None);
+}
+
+#[test]
+fn toolbar_tiers_main_file_location_and_snippets() {
+    assert_eq!(toolbar_tier_for_width(0.0), TypstToolbarTier::Full);
+    assert_eq!(toolbar_tier_for_width(600.0), TypstToolbarTier::Full);
+    assert_eq!(toolbar_tier_for_width(420.0), TypstToolbarTier::Compact);
+    assert_eq!(toolbar_tier_for_width(300.0), TypstToolbarTier::Narrow);
+    assert_eq!(toolbar_tier_for_width(220.0), TypstToolbarTier::Minimal);
+    assert_eq!(toolbar_tier_for_width(160.0), TypstToolbarTier::Minimal);
+
+    let root = Path::new("C:/proj");
+    let main = Path::new("C:/proj/chapters/ch1.typ");
+    assert!(location_belongs_to_main_file(None, Some(main), Some(root)));
+    assert!(location_belongs_to_main_file(
+        Some("C:/proj/chapters/ch1.typ"),
+        Some(main),
+        Some(root)
+    ));
+    assert!(location_belongs_to_main_file(
+        Some("chapters/ch1.typ"),
+        Some(main),
+        Some(root)
+    ));
+    assert!(!location_belongs_to_main_file(
+        Some("C:/proj/template.typ"),
+        Some(main),
+        Some(root)
+    ));
+    assert!(!location_belongs_to_main_file(
+        Some("template.typ"),
+        Some(main),
+        Some(root)
+    ));
+    assert!(location_belongs_to_main_file(Some("untitled.typ"), None, None));
+    assert!(!location_belongs_to_main_file(Some("helper.typ"), None, None));
+
+    // Snippets expand both empty selections and wrapped selections cleanly.
+    let (bold_empty, bold_sel) = TypstSnippetKind::Bold.expand("");
+    assert_eq!(bold_empty, "*bold*");
+    assert_eq!(&bold_empty[bold_sel], "bold");
+
+    let (bold_wrap, wrap_sel) = TypstSnippetKind::Bold.expand("Typst");
+    assert_eq!(bold_wrap, "*Typst*");
+    assert_eq!(&bold_wrap[wrap_sel], "Typst");
+
+    let (math, math_sel) = TypstSnippetKind::DisplayMath.expand("a^2 + b^2");
+    assert_eq!(math, "$ a^2 + b^2 $");
+    assert_eq!(&math[math_sel], "a^2 + b^2");
 }

@@ -8,7 +8,7 @@ use gmark_ui::{
     theme::{SurfaceKind, Theme},
     visual_preferences::VisualPreferencesManager,
 };
-use gpui::*;
+use gpui::{prelude::FluentBuilder as _, *};
 
 use super::cache::PageCacheKey;
 use super::canvas::TypstCanvasElement;
@@ -32,6 +32,7 @@ impl TypstPreviewView {
 
         let visible = self.layout.visible_pages(self.layout.scroll_y(), vh);
         let prefetch = self.layout.prefetch_pages(self.scroll_dir_down);
+        self.cache.retain_visible_fallbacks(visible.clone());
         let mut protected = HashSet::new();
         let mut wanted = Vec::new();
         let mut all_visible_complete = !visible.is_empty();
@@ -90,18 +91,35 @@ impl TypstPreviewView {
 
     fn render_empty_state(&self, theme: &Theme, strings: &TypstStrings) -> AnyElement {
         let wb = &theme.colors.workbench;
+        let is_error = !self.compiling && !self.diagnostics.is_empty();
+        let is_blank_guide = !self.compiling && self.diagnostics.is_empty();
         let (icon, message) = if self.compiling {
             ("icon/ui/refresh.svg", strings.compiling_label())
-        } else if !self.diagnostics.is_empty() {
+        } else if is_error {
             ("icon/ui/triangle-alert.svg", strings.compile_error_empty_label())
         } else {
             ("icon/ui/type.svg", strings.empty_preview_label())
         };
-        let icon_color = if !self.compiling && !self.diagnostics.is_empty() {
+        let icon_color = if is_error {
             wb.danger
         } else {
             wb.text_tertiary
         };
+        let subtitle = strings.empty_preview_subtitle();
+
+        let hint_chip = |snippet: &'static str| {
+            div()
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .border(px(1.0))
+                .border_color(wb.border_subtle)
+                .bg(wb.control_surface)
+                .text_size(px(11.5))
+                .text_color(wb.text_secondary)
+                .child(snippet)
+        };
+
         div()
             .id("typst-preview-empty")
             .debug_selector(|| "typst-preview-empty".to_owned())
@@ -111,17 +129,40 @@ impl TypstPreviewView {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(10.0))
-            .text_size(px(13.0))
-            .text_color(wb.text_secondary)
+            .gap(px(8.0))
             .child(svg().path(icon).size(px(26.0)).text_color(icon_color))
-            .child(message)
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(wb.text_primary)
+                    .child(message),
+            )
+            .when(is_blank_guide, |el| {
+                el.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(wb.text_tertiary)
+                        .child(subtitle),
+                )
+                .child(
+                    div()
+                        .pt(px(6.0))
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(6.0))
+                        .child(hint_chip("= Heading"))
+                        .child(hint_chip("*bold*  _italic_"))
+                        .child(hint_chip("$ E = m c^2 $")),
+                )
+            })
             .into_any_element()
     }
 }
 
 impl Render for TypstPreviewView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = current_theme(cx);
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let canvas_material = theme
@@ -130,19 +171,18 @@ impl Render for TypstPreviewView {
             .material(SurfaceKind::Solid, visual_prefs);
         let strings = TypstStrings::for_app(cx);
         let weak = cx.entity().downgrade();
-        let has_pages = self.layout.page_count() > 0;
-        let diag_bar = render_diagnostic_bar(
-            &self.diagnostics,
-            self.diagnostics_expanded,
-            weak.clone(),
-            &theme,
-            cx,
-        );
+        let show_pages = !self.source_empty && self.layout.page_count() > 0;
+        if !show_pages {
+            // Ensure GPU textures evicted while clearing or entering empty state are released promptly.
+            self.flush_pending_drops(window);
+        }
+        let diag_bar = render_diagnostic_bar(self, weak.clone(), &theme, cx);
 
-        let canvas_area: AnyElement = if has_pages {
+        let canvas_area: AnyElement = if show_pages {
             let toolbar = render_typst_toolbar(
                 &self.layout,
                 14.0,
+                self.focus_handle.clone(),
                 &self.toolbar_focus_handles,
                 weak,
                 &theme,

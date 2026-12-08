@@ -12,6 +12,7 @@ use super::layout::TypstPreviewLayout;
 
 const WHEEL_LINE_HEIGHT_PX: f32 = 42.0;
 const CLICK_SLOP_PX: f32 = 4.0;
+const KEYBOARD_SCROLL_STEP_PX: f64 = 64.0;
 
 /// Tracks pointer pan, scrollbar drag, and click-to-source candidate state for [`TypstPreviewView`].
 #[derive(Clone, Debug, Default)]
@@ -247,6 +248,7 @@ impl TypstPreviewView {
             if moved <= CLICK_SLOP_PX
                 && let Some(doc) = self.compiled_doc.as_ref()
                 && let Some(loc) = jump_from_click(doc, page, x_pt, y_pt)
+                && self.is_main_file_location(loc.path.as_deref())
             {
                 self.jump_to_source_location(loc.line, loc.col, window, cx);
             }
@@ -303,6 +305,32 @@ impl TypstPreviewView {
             "space" if !self.pointer.space_held => {
                 self.pointer.space_held = true;
                 cx.notify();
+            }
+            "up" => {
+                self.scroll_dir_down = false;
+                self.layout.scroll_by(0.0, -KEYBOARD_SCROLL_STEP_PX);
+                self.request_wanted_pages();
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "down" => {
+                self.scroll_dir_down = true;
+                self.layout.scroll_by(0.0, KEYBOARD_SCROLL_STEP_PX);
+                self.request_wanted_pages();
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "left" if self.layout.max_scroll_x() > 0.0 => {
+                self.layout.scroll_by(-(KEYBOARD_SCROLL_STEP_PX as f32), 0.0);
+                self.request_wanted_pages();
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "right" if self.layout.max_scroll_x() > 0.0 => {
+                self.layout.scroll_by(KEYBOARD_SCROLL_STEP_PX as f32, 0.0);
+                self.request_wanted_pages();
+                cx.notify();
+                cx.stop_propagation();
             }
             "pageup" => {
                 self.prev_page(cx);

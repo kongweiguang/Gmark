@@ -38,7 +38,7 @@ use gmark_plugin_markdown::{
 use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_plugin_structured::StructuredOpenOptions;
-use gmark_plugin_typst::TypstHostHooks;
+use gmark_plugin_typst::{TypstHostHooks, TypstRuntimePreferences, TypstWorkspaceRootProvider};
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
 use gmark_workbench::workspace::{
     WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarSlot, WorkspaceSidebarView,
@@ -57,9 +57,9 @@ use crate::builtin_plugins::{
 };
 use export_wiring::{build_export_command_handler, build_save_as_prompt_handler};
 use lifecycle_wiring::{
-    WorkspaceMarkdownSnapshot, build_external_drop_handler, build_workspace_markdown_provider,
-    install_auto_save_observer, install_session_persistence, install_window_observers,
-    sync_workspace_markdown_snapshot,
+    WorkspaceMarkdownSnapshot, build_external_drop_handler, build_typst_workspace_root_provider,
+    build_workspace_markdown_provider, install_auto_save_observer, install_session_persistence,
+    install_window_observers, sync_workspace_markdown_snapshot,
 };
 use ports::{
     ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
@@ -294,21 +294,29 @@ impl DesktopComposition {
         MediaPluginFactory::with_hooks(self.media_hooks_for(workbench, loading_policy))
     }
 
-    /// 构造完整的 `TypstHostHooks`（含共享 `DocumentService`、租约回调、恢复目录与防重入事件通道）。
+    /// 构造完整的 `TypstHostHooks`（含共享 `DocumentService`、租约回调、恢复目录、实时工作区根提供器与运行期偏好同步）。
     pub(crate) fn typst_hooks_for(
         &self,
         workbench: WeakEntity<Workbench>,
         loading_policy: LoadingPolicy,
+        workspace_root_provider: Option<TypstWorkspaceRootProvider>,
+        runtime_preferences: TypstRuntimePreferences,
     ) -> TypstHostHooks {
+        let root_provider = workspace_root_provider.unwrap_or_else(|| {
+            build_typst_workspace_root_provider(Arc::clone(&self.latest_workspace_markdown))
+        });
         TypstHostHooks {
             document_service: Some(self.document_service.inner().clone()),
             loading_policy,
             recovery_dir: self.recovery_dir.clone(),
             workspace_root: None,
+            workspace_root_provider: Some(root_provider),
             event_sink: Some(self.event_sink_for(workbench)),
             on_acquire_lease: Some(build_typst_lease_acquire_hook(Arc::clone(
                 &self.open_router,
             ))),
+            runtime_preferences,
+            sync_global_preferences: true,
         }
     }
 
@@ -318,10 +326,17 @@ impl DesktopComposition {
         workbench: WeakEntity<Workbench>,
         loading_policy: LoadingPolicy,
         workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
+        typst_workspace_root_provider: Option<TypstWorkspaceRootProvider>,
+        typst_runtime_preferences: TypstRuntimePreferences,
     ) -> Result<Arc<PluginFactoryRegistry>> {
         let event_sink = self.event_sink_for(workbench.clone());
         let media_hooks = self.media_hooks_for(workbench.clone(), loading_policy);
-        let typst_hooks = self.typst_hooks_for(workbench, loading_policy);
+        let typst_hooks = self.typst_hooks_for(
+            workbench,
+            loading_policy,
+            typst_workspace_root_provider,
+            typst_runtime_preferences,
+        );
         let provider = workspace_markdown_provider.unwrap_or_else(|| {
             build_workspace_markdown_provider(Arc::clone(&self.latest_workspace_markdown))
         });
@@ -383,6 +398,8 @@ impl DesktopComposition {
                 let window_md_snapshot: WorkspaceMarkdownSnapshot = Arc::new(Mutex::new(None));
                 let md_provider =
                     build_workspace_markdown_provider(Arc::clone(&window_md_snapshot));
+                let typst_root_provider =
+                    build_typst_workspace_root_provider(Arc::clone(&window_md_snapshot));
                 let workbench = cx.new(|cx| {
                     let weak_wb = cx.entity().downgrade();
                     let effective_policy = if loading_policy.force_safe_source {
@@ -390,8 +407,17 @@ impl DesktopComposition {
                     } else {
                         Self::live_loading_policy(cx)
                     };
+                    let typst_prefs = crate::preferences::typst_runtime_preferences_from_config(
+                        crate::preferences::EditorSettings::typst(cx),
+                    );
                     let factories = composition
-                        .build_window_factories(weak_wb, effective_policy, Some(md_provider))
+                        .build_window_factories(
+                            weak_wb,
+                            effective_policy,
+                            Some(md_provider),
+                            Some(typst_root_provider),
+                            typst_prefs,
+                        )
                         .unwrap_or_else(|error| {
                             eprintln!("failed to initialize builtin plugins: {error:#}");
                             Arc::new(PluginFactoryRegistry::new())

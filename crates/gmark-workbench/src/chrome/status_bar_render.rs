@@ -140,6 +140,21 @@ pub fn render_status_bar(
                 .clone()
                 .unwrap_or_else(|| segment.label.clone());
             let selector = format!("wb-status-segment-{}", segment.id);
+            let is_typst_diag = segment.id.as_ref() == "typst-diagnostics";
+            let text_color = if is_typst_diag {
+                let label = segment.label.as_ref();
+                if label.contains("error") || label.contains("错误") {
+                    style.danger
+                } else {
+                    style.warning
+                }
+            } else {
+                style.text_secondary
+            };
+            let on_custom = is_typst_diag
+                .then(|| callbacks.on_custom_button.clone())
+                .flatten();
+            let hover_bg = style.hover_bg;
             right_items.push(
                 div()
                     .id(("wb-status-segment", idx))
@@ -148,8 +163,18 @@ pub fn render_status_bar(
                     .px(px(6.0))
                     .flex()
                     .items_center()
+                    .rounded(px(4.0))
                     .text_size(px(d.status_bar_text_size))
-                    .text_color(style.text_secondary)
+                    .text_color(text_color)
+                    .when(on_custom.is_some(), |el| {
+                        el.cursor_pointer().hover(move |s| s.bg(hover_bg))
+                    })
+                    .when_some(on_custom, |el, cb| {
+                        el.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            cx.stop_propagation();
+                            cb("typst.toggle_diagnostics", window, cx);
+                        })
+                    })
                     .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
                     .child(segment.label.clone())
                     .into_any_element(),

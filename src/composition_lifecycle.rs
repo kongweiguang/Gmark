@@ -45,6 +45,18 @@ pub(super) fn build_workspace_markdown_provider(
     Arc::new(move || snapshot.lock().ok().and_then(|guard| guard.clone()))
 }
 
+/// 构造传给 `TypstPluginFactory` 的实时 `TypstWorkspaceRootProvider`，复用窗口级工作区根目录快照。
+pub(super) fn build_typst_workspace_root_provider(
+    snapshot: WorkspaceMarkdownSnapshot,
+) -> gmark_plugin_typst::TypstWorkspaceRootProvider {
+    Arc::new(move || {
+        snapshot
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|(root, _)| root.clone()))
+    })
+}
+
 /// 将侧栏当前工作区根目录与已扫描的 Markdown 文件列表同步到共享快照。
 pub(super) fn sync_workspace_markdown_snapshot(
     sidebar: &Entity<WorkspaceSidebarView>,

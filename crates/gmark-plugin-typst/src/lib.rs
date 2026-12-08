@@ -23,10 +23,14 @@ pub mod menu;
 pub mod preview;
 pub mod state_codec;
 
-pub use document::{TypstDocumentView, TypstViewMode};
+pub use document::{TypstDocumentView, TypstSnippetKind, TypstViewMode};
 pub use factory::{TYPST_FORMAT_IDS, TYPST_PLUGIN_ID, TypstPluginFactory, typst_plugin_descriptor};
 pub use handle::TypstPaneItemHandle;
-pub use hooks::{TypstHostHooks, TypstLeaseAcquireCallback};
+pub use hooks::{
+    TypstCompileCadence, TypstDefaultFit, TypstEditorSettings, TypstHostHooks,
+    TypstLeaseAcquireCallback, TypstPreviewConfig, TypstRuntimePreferences, TypstSandboxPolicy,
+    TypstWorkspaceRootProvider,
+};
 pub use i18n::TypstStrings;
 pub use menu::build_typst_menu_contribution;
 pub use preview::cache::{CachedPageImage, PageCacheKey, TypstPageCache, bgra_to_render_image};
@@ -36,11 +40,16 @@ pub use preview::layout::{
     MAX_ZOOM, MIN_ZOOM, PAGE_GAP, PAGE_MARGIN, PT_TO_LPX, PageLayoutRect, ScrollbarGeometry,
     TypstFitMode, TypstPreviewLayout, ZOOM_STEPS,
 };
-pub use preview::toolbar::{TypstToolbarAction, render_typst_toolbar};
+pub use preview::toolbar::{
+    TypstToolbarAction, TypstToolbarTier, render_typst_toolbar, toolbar_tier_for_width,
+};
 pub use preview::worker::{
     PageRenderRequest, TYPST_COMPILE_DEBOUNCE_MS, TypstWorker, TypstWorkerEvent,
 };
-pub use preview::{SourceJumpCallback, TypstPreviewView, current_theme};
+pub use preview::{
+    RecompileCallback, SourceJumpCallback, TypstPreviewView, current_theme,
+    location_belongs_to_main_file,
+};
 pub use state_codec::{
     TYPST_STATE_PLUGIN_ID, TYPST_STATE_VERSION, TypstViewState, decode_view_state,
     encode_view_state, sanitize_zoom,

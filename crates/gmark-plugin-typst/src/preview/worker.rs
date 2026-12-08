@@ -8,6 +8,7 @@
 //! `TypstCompilerSession` reuse, and straight-BGRA page rendering.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -71,7 +72,7 @@ struct WorkerShared {
 /// Handle to a dedicated Typst compilation & page rasterization worker thread.
 pub struct TypstWorker {
     shared: Arc<(Mutex<WorkerShared>, Condvar)>,
-    debounce: Duration,
+    debounce_ms: AtomicU64,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -92,11 +93,30 @@ impl TypstWorker {
             .name("gmark-typst-worker".to_owned())
             .spawn(move || run_worker_loop(worker_shared, emit))
             .ok();
+        let ms = u64::try_from(debounce.as_millis()).unwrap_or(TYPST_COMPILE_DEBOUNCE_MS);
         Self {
             shared,
-            debounce,
+            debounce_ms: AtomicU64::new(ms),
             thread,
         }
+    }
+
+    /// Updates the debounce duration used by subsequent [`Self::submit_compile_debounced`] calls.
+    pub fn set_debounce(&self, debounce: Duration) {
+        let ms = u64::try_from(debounce.as_millis()).unwrap_or(TYPST_COMPILE_DEBOUNCE_MS);
+        self.debounce_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// Returns the currently configured edit debounce duration.
+    #[must_use]
+    pub fn debounce(&self) -> Duration {
+        Duration::from_millis(self.debounce_ms.load(Ordering::Relaxed))
+    }
+
+    /// Cancels any pending unstarted compile job without shutting down the worker thread.
+    pub fn cancel_pending_compile(&self) {
+        let mut guard = lock_shared(&self.shared);
+        guard.pending_compile = None;
     }
 
     /// Submits a debounced compile job (120ms default); supersedes any older pending compile.
@@ -107,13 +127,8 @@ impl TypstWorker {
         root_dir: Option<PathBuf>,
         main_path: Option<PathBuf>,
     ) {
-        self.submit_compile_at(
-            revision,
-            source,
-            root_dir,
-            main_path,
-            Instant::now() + self.debounce,
-        );
+        let delay = self.debounce();
+        self.submit_compile_at(revision, source, root_dir, main_path, Instant::now() + delay);
     }
 
     /// Submits an immediate compile job (no debounce delay), used on initial open and reload.

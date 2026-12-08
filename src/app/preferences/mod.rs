@@ -22,6 +22,40 @@ pub(crate) use gmark_config::{
     DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior, StatusBarPreferences,
 };
 
+/// 将配置域 `TypstPreferences` 映射为 `gmark-plugin-typst` 的运行期偏好结构。
+#[must_use]
+pub(crate) fn typst_runtime_preferences_from_config(
+    preferences: gmark_config::TypstPreferences,
+) -> gmark_plugin_typst::TypstRuntimePreferences {
+    let compile_cadence = match preferences.compile_mode {
+        gmark_config::TypstCompileMode::Realtime => gmark_plugin_typst::TypstCompileCadence::Realtime,
+        gmark_config::TypstCompileMode::Balanced => gmark_plugin_typst::TypstCompileCadence::Balanced,
+        gmark_config::TypstCompileMode::OnSave => gmark_plugin_typst::TypstCompileCadence::OnSave,
+    };
+    let default_fit = match preferences.preview_fit_mode {
+        gmark_config::TypstPreviewFitPreference::FitWidth => {
+            gmark_plugin_typst::TypstDefaultFit::FitWidth
+        }
+        gmark_config::TypstPreviewFitPreference::FitPage => {
+            gmark_plugin_typst::TypstDefaultFit::FitPage
+        }
+        gmark_config::TypstPreviewFitPreference::ActualSize => {
+            gmark_plugin_typst::TypstDefaultFit::ActualSize
+        }
+    };
+    let sandbox = match preferences.sandbox_mode {
+        gmark_config::TypstSandboxMode::Workspace => gmark_plugin_typst::TypstSandboxPolicy::Workspace,
+        gmark_config::TypstSandboxMode::CurrentFileOnly => {
+            gmark_plugin_typst::TypstSandboxPolicy::CurrentFileOnly
+        }
+    };
+    gmark_plugin_typst::TypstRuntimePreferences {
+        compile_cadence,
+        default_fit,
+        sandbox,
+    }
+}
+
 /// Runtime-accessible editor settings mirrored from [`AppPreferences`] via
 /// `gmark_application::EditorSettingsState` so the render path never touches disk.
 #[derive(Clone)]
@@ -64,6 +98,10 @@ impl EditorSettings {
             cx,
         );
         gmark_plugin_source::SourceEditorSettings::set(settings.state.clone(), cx);
+        gmark_plugin_typst::TypstEditorSettings::set(
+            typst_runtime_preferences_from_config(preferences.typst),
+            cx,
+        );
         gmark_workbench::GlobalEditorSettings::set(settings.state.clone(), cx);
         gmark_workbench::GlobalLoadingPolicy::set(preferences.document_loading.policy(), cx);
         if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
@@ -110,6 +148,10 @@ impl EditorSettings {
             cx,
         );
         gmark_plugin_source::SourceEditorSettings::set(next_state.clone(), cx);
+        gmark_plugin_typst::TypstEditorSettings::set(
+            typst_runtime_preferences_from_config(preferences.typst),
+            cx,
+        );
         gmark_workbench::GlobalEditorSettings::set(next_state.clone(), cx);
         if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
             composition
@@ -177,7 +219,6 @@ impl EditorSettings {
     }
 
     /// 返回运行态 Typst 排版、预览、编译与安全沙箱偏好快照。
-    #[allow(dead_code)]
     #[must_use]
     pub(crate) fn typst(cx: &App) -> gmark_config::TypstPreferences {
         cx.try_global::<Self>()

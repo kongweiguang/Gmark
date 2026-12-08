@@ -4,13 +4,14 @@
 //!
 //! - Keys rendered pages by `(page_index, content_hash, scale_milli)` so unchanged pages skip
 //!   re-rasterization completely across live edits.
-//! - Retains up to 3 stale fallback zoom scales plus per-page last-good images for zero-flicker
-//!   zooming and live typing.
-//! - Pushes every evicted or replaced `Arc<RenderImage>` into `pending_drops` so `canvas::paint`
-//!   flushes them via `window.drop_image` and `cx.on_release` flushes the remainder via
-//!   `cx.drop_image`, preventing GPU texture leaks.
+//! - Retains at most 1 stale fallback zoom scale plus bounded visible-page cross-revision
+//!   fallbacks, with every retained texture accounted for inside `total_bytes <= max_bytes`.
+//! - Pushes every evicted or replaced `Arc<RenderImage>` immediately into `pending_drops` so
+//!   `canvas::paint`, `TypstPreviewView::flush_pending_drops`, and `cx.on_release` release GPU
+//!   textures deterministically via `window.drop_image` / `cx.drop_image`.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use gmark_typst::{RenderedPageBgra, TypstPageMeta};
@@ -18,7 +19,7 @@ use gpui::RenderImage;
 use lru::LruCache;
 use smallvec::smallvec;
 
-const MAX_STALE_SCALES: usize = 3;
+const MAX_STALE_SCALES: usize = 1;
 const DEFAULT_MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const BYTES_PER_PIXEL: usize = 4;
 
@@ -142,6 +143,12 @@ impl TypstPageCache {
         self.entries.is_empty()
     }
 
+    /// Returns the number of temporary cross-revision fallback textures currently retained.
+    #[must_use]
+    pub fn fallback_count(&self) -> usize {
+        self.fallback_by_page.len()
+    }
+
     #[must_use]
     pub const fn active_scale(&self) -> u32 {
         self.active_scale
@@ -152,7 +159,7 @@ impl TypstPageCache {
         &self.stale_scales
     }
 
-    /// Switches active render scale, retaining up to 3 previous scales as flicker-free fallbacks.
+    /// Switches active render scale, retaining at most 1 previous scale as flicker-free fallback.
     pub fn set_active_scale(&mut self, scale_milli: u32) {
         if scale_milli == 0 || scale_milli == self.active_scale {
             return;
@@ -172,10 +179,24 @@ impl TypstPageCache {
     }
 
     /// Prunes entries whose page index or content hash no longer matches `pages`,
-    /// preserving per-page fallback images for existing page indices to prevent blank flashes.
+    /// moving at most 1 obsolete entry per surviving page into `fallback_by_page`
+    /// (still counted in `total_bytes`) to prevent blank flashes during live edits.
     pub fn sync_pages(&mut self, pages: &[TypstPageMeta]) {
         let valid_hashes: HashMap<usize, u64> =
             pages.iter().map(|p| (p.index, p.content_hash)).collect();
+
+        let obsolete_fallbacks: Vec<usize> = self
+            .fallback_by_page
+            .keys()
+            .copied()
+            .filter(|idx| !valid_hashes.contains_key(idx))
+            .collect();
+        for idx in obsolete_fallbacks {
+            if let Some(old) = self.fallback_by_page.remove(&idx) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                self.queue_drop_if_unused(old.image);
+            }
+        }
 
         let obsolete_keys: Vec<PageCacheKey> = self
             .entries
@@ -188,29 +209,32 @@ impl TypstPageCache {
             if let Some(entry) = self.entries.pop(&key) {
                 self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
                 if valid_hashes.contains_key(&key.page_index) {
-                    if let Some(old) = self.fallback_by_page.insert(key.page_index, entry) {
-                        self.queue_drop_if_unused(old.image);
+                    let keep_as_fallback = match self.fallback_by_page.get(&key.page_index) {
+                        None => true,
+                        Some(existing) => {
+                            self.active_scale != 0
+                                && entry.scale_milli == self.active_scale
+                                && existing.scale_milli != self.active_scale
+                        }
+                    };
+                    if keep_as_fallback {
+                        self.total_bytes = self.total_bytes.saturating_add(entry.bytes);
+                        if let Some(old) = self.fallback_by_page.insert(key.page_index, entry) {
+                            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                            self.queue_drop_if_unused(old.image);
+                        }
+                    } else {
+                        self.queue_drop_if_unused(entry.image);
                     }
                 } else {
                     self.queue_drop_if_unused(entry.image);
                 }
             }
         }
-
-        let obsolete_fallbacks: Vec<usize> = self
-            .fallback_by_page
-            .keys()
-            .copied()
-            .filter(|idx| !valid_hashes.contains_key(idx))
-            .collect();
-        for idx in obsolete_fallbacks {
-            if let Some(old) = self.fallback_by_page.remove(&idx) {
-                self.queue_drop_if_unused(old.image);
-            }
-        }
     }
 
-    /// Inserts a newly rendered page bitmap into the cache and updates the page's fallback slot.
+    /// Inserts a newly rendered page bitmap into the LRU cache and immediately releases
+    /// any temporary cross-revision fallback held for that page.
     pub fn insert_page(&mut self, key: PageCacheKey, bitmap: RenderedPageBgra) -> bool {
         let (width, height) = (bitmap.width, bitmap.height);
         let Some(image) = bgra_to_render_image(bitmap) else {
@@ -227,10 +251,8 @@ impl TypstPageCache {
             scale_milli: key.scale_milli,
             content_hash: key.content_hash,
         };
-        if let Some(old_fb) = self
-            .fallback_by_page
-            .insert(key.page_index, cached.clone())
-        {
+        if let Some(old_fb) = self.fallback_by_page.remove(&key.page_index) {
+            self.total_bytes = self.total_bytes.saturating_sub(old_fb.bytes);
             self.queue_drop_if_unused(old_fb.image);
         }
         if let Some(prev) = self.entries.put(key, cached) {
@@ -239,6 +261,22 @@ impl TypstPageCache {
         }
         self.total_bytes = self.total_bytes.saturating_add(bytes);
         true
+    }
+
+    /// Releases any cross-revision fallback textures for pages that have scrolled out of the viewport.
+    pub fn retain_visible_fallbacks(&mut self, visible_pages: Range<usize>) {
+        let offscreen: Vec<usize> = self
+            .fallback_by_page
+            .keys()
+            .copied()
+            .filter(|idx| !visible_pages.contains(idx))
+            .collect();
+        for idx in offscreen {
+            if let Some(old) = self.fallback_by_page.remove(&idx) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                self.queue_drop_if_unused(old.image);
+            }
+        }
     }
 
     /// Returns `true` if the exact `(page_index, content_hash, scale_milli)` is already cached.
@@ -280,18 +318,46 @@ impl TypstPageCache {
         }
     }
 
-    /// Evicts oldest non-protected entries until `total_bytes <= max_bytes`.
+    /// Evicts oldest non-protected fallbacks and entries until `total_bytes <= max_bytes`.
     pub fn evict_over_budget(&mut self, protected: &HashSet<PageCacheKey>) {
         if self.total_bytes <= self.max_bytes {
             return;
         }
+
+        let protected_pages: HashSet<usize> = protected.iter().map(|k| k.page_index).collect();
+        let offscreen_fallbacks: Vec<usize> = self
+            .fallback_by_page
+            .keys()
+            .copied()
+            .filter(|idx| !protected_pages.contains(idx))
+            .collect();
+        for idx in offscreen_fallbacks {
+            if self.total_bytes <= self.max_bytes {
+                return;
+            }
+            if let Some(old) = self.fallback_by_page.remove(&idx) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                self.queue_drop_if_unused(old.image);
+            }
+        }
+
+        self.evict_entries_pass(protected, true);
+        if self.total_bytes > self.max_bytes {
+            self.evict_entries_pass(protected, false);
+        }
+    }
+
+    fn evict_entries_pass(&mut self, protected: &HashSet<PageCacheKey>, skip_stale_scales: bool) {
         let mut to_evict = Vec::new();
         let mut projected = self.total_bytes;
         for (key, entry) in self.entries.iter().rev() {
             if projected <= self.max_bytes {
                 break;
             }
-            if protected.contains(key) || self.stale_scales.contains(&key.scale_milli) {
+            if protected.contains(key) {
+                continue;
+            }
+            if skip_stale_scales && self.stale_scales.contains(&key.scale_milli) {
                 continue;
             }
             projected = projected.saturating_sub(entry.bytes);

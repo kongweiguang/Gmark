@@ -378,25 +378,24 @@ fn map_typst_token_kind(kind: gmark_typst::TypstTokenKind) -> TokenClass {
     use gmark_typst::TypstTokenKind;
     match kind {
         TypstTokenKind::Comment => TokenClass::Comment,
-        TypstTokenKind::Keyword
-        | TypstTokenKind::Heading
-        | TypstTokenKind::Strong
-        | TypstTokenKind::Emph
-        | TypstTokenKind::ListMarker => TokenClass::Keyword,
+        TypstTokenKind::Keyword => TokenClass::Keyword,
+        TypstTokenKind::Heading | TypstTokenKind::Function => TokenClass::Function,
+        TypstTokenKind::Strong | TypstTokenKind::MathDelimiter => TokenClass::Type,
+        TypstTokenKind::Emph
+        | TypstTokenKind::Label
+        | TypstTokenKind::Ref
+        | TypstTokenKind::ListTerm => TokenClass::Property,
         TypstTokenKind::String
         | TypstTokenKind::Raw
         | TypstTokenKind::Link
         | TypstTokenKind::Escape => TokenClass::String,
         TypstTokenKind::Number => TokenClass::Number,
-        TypstTokenKind::Function => TokenClass::Function,
-        TypstTokenKind::Label | TypstTokenKind::Ref | TypstTokenKind::ListTerm => {
-            TokenClass::Property
-        }
         TypstTokenKind::Interpolated => TokenClass::Variable,
-        TypstTokenKind::Operator
-        | TypstTokenKind::MathOperator
-        | TypstTokenKind::MathDelimiter => TokenClass::Operator,
-        TypstTokenKind::Punctuation | TypstTokenKind::MathGroupingParens => TokenClass::Punctuation,
+        TypstTokenKind::Operator | TypstTokenKind::MathOperator => TokenClass::Operator,
+        TypstTokenKind::ListMarker
+        | TypstTokenKind::Punctuation
+        | TypstTokenKind::MathGroupingParens => TokenClass::Punctuation,
+        // Reserved exclusively for Typst syntax errors (distinct rose/magenta across light & dark themes).
         TypstTokenKind::Error => TokenClass::Constant,
     }
 }

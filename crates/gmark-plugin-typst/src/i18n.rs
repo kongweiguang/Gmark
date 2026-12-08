@@ -152,8 +152,13 @@ impl TypstStrings {
     }
 
     #[must_use]
-    pub fn compiled_label(&self) -> SharedString {
-        if self.zh { "已编译" } else { "Compiled" }.into()
+    pub fn recompile_label(&self) -> SharedString {
+        if self.zh { "重新编译" } else { "Recompile" }.into()
+    }
+
+    #[must_use]
+    pub fn next_error_label(&self) -> SharedString {
+        if self.zh { "下一个错误" } else { "Next Error" }.into()
     }
 
     #[must_use]
@@ -162,6 +167,16 @@ impl TypstStrings {
             "开始输入 Typst 源码以实时预览"
         } else {
             "Start typing Typst source to preview"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn empty_preview_subtitle(&self) -> SharedString {
+        if self.zh {
+            "支持实时排版、数学公式与点击反跳源码"
+        } else {
+            "Live typesetting, math equations, and click-to-source sync"
         }
         .into()
     }
@@ -217,6 +232,16 @@ impl TypstStrings {
     }
 
     #[must_use]
+    pub fn diagnostics_external_file_tooltip(&self, path: &str) -> SharedString {
+        if self.zh {
+            format!("来自引用文件：{path}")
+        } else {
+            format!("From included file: {path}")
+        }
+        .into()
+    }
+
+    #[must_use]
     pub fn switch_to_split_tooltip(&self) -> SharedString {
         if self.zh {
             "切换到分屏预览"
@@ -227,8 +252,83 @@ impl TypstStrings {
     }
 
     #[must_use]
-    pub fn menu_view_mode_section(&self) -> SharedString {
-        if self.zh { "视图模式" } else { "View Mode" }.into()
+    pub fn source_error_pill_tooltip(&self) -> SharedString {
+        if self.zh {
+            "存在 Typst 诊断，点击在分屏中查看"
+        } else {
+            "Typst diagnostics present — click to inspect in Split view"
+        }
+        .into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_submenu(&self) -> SharedString {
+        if self.zh { "插入" } else { "Insert" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_preview_submenu(&self) -> SharedString {
+        if self.zh { "预览" } else { "Preview" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_heading(&self) -> SharedString {
+        if self.zh { "标题 (= )" } else { "Heading (= )" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_bold(&self) -> SharedString {
+        if self.zh { "加粗 (*…*)" } else { "Bold (*…*)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_italic(&self) -> SharedString {
+        if self.zh { "斜体 (_…_)" } else { "Italic (_…_)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_inline_math(&self) -> SharedString {
+        if self.zh { "行内公式 ($…$)" } else { "Inline Math ($…$)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_display_math(&self) -> SharedString {
+        if self.zh { "块级公式 ($ … $)" } else { "Display Math ($ … $)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_code_block(&self) -> SharedString {
+        if self.zh { "代码块" } else { "Code Block" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_table(&self) -> SharedString {
+        if self.zh { "表格 (#table)" } else { "Table (#table)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_image(&self) -> SharedString {
+        if self.zh { "图片 (#image)" } else { "Image (#image)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_outline(&self) -> SharedString {
+        if self.zh { "目录 (#outline)" } else { "Table of Contents (#outline)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_insert_pagebreak(&self) -> SharedString {
+        if self.zh { "分页符 (#pagebreak)" } else { "Page Break (#pagebreak)" }.into()
+    }
+
+    #[must_use]
+    pub fn menu_export_markdown(&self) -> SharedString {
+        if self.zh {
+            "导出为 Markdown (.md)…"
+        } else {
+            "Export Markdown (.md)…"
+        }
+        .into()
     }
 
     #[must_use]

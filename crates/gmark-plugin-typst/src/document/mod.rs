@@ -11,10 +11,12 @@ mod commands;
 mod mode;
 mod render;
 
+pub use commands::TypstSnippetKind;
 pub use mode::TypstViewMode;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
@@ -30,9 +32,25 @@ use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, WeakEntity, Window,
 };
 
-use crate::hooks::TypstHostHooks;
+use crate::hooks::{
+    TypstCompileCadence, TypstEditorSettings, TypstHostHooks, TypstRuntimePreferences,
+};
 use crate::i18n::TypstStrings;
-use crate::preview::{SourceJumpCallback, TypstPreviewView};
+use crate::preview::layout::TypstFitMode;
+use crate::preview::{RecompileCallback, SourceJumpCallback, TypstPreviewView};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TypstHostStatusKey {
+    mode: TypstViewMode,
+    compiling: bool,
+    last_compiled_revision: Option<u64>,
+    page_count: usize,
+    current_page: usize,
+    errors: usize,
+    warnings: usize,
+    outline_len: usize,
+    source_empty: bool,
+}
 
 /// Single-lease three-mode composite view hosting `SourceSurfaceView` + `TypstPreviewView`.
 pub struct TypstDocumentView {
@@ -42,9 +60,13 @@ pub struct TypstDocumentView {
     pub(super) preview: Entity<TypstPreviewView>,
     pub(super) split_host: Entity<SplitViewHost>,
     pub(super) switch_focus_handle: FocusHandle,
+    pub(super) error_pill_focus_handle: FocusHandle,
     pub(super) hooks: TypstHostHooks,
     pub(super) last_compiled_revision: Option<u64>,
+    pub(super) last_notified_host_state: Option<TypstHostStatusKey>,
     _source_observer: Subscription,
+    _preview_observer: Subscription,
+    _prefs_observer: Subscription,
 }
 
 impl TypstDocumentView {
@@ -153,6 +175,19 @@ impl TypstDocumentView {
         cx: &mut Context<Self>,
     ) -> Self {
         let is_paged = source.read(cx).is_paged();
+        let initial_source_empty = if is_paged {
+            false
+        } else {
+            source
+                .read(cx)
+                .document()
+                .handle()
+                .lock()
+                .ok()
+                .and_then(|ctrl| ctrl.session().resident_snapshot())
+                .is_some_and(|snap| snap.text().trim().is_empty())
+        };
+
         let weak_doc: WeakEntity<Self> = cx.entity().downgrade();
         let on_jump: SourceJumpCallback = Arc::new(move |line, col, window, cx| {
             let _ = weak_doc.update(cx, |this, cx| {
@@ -160,7 +195,32 @@ impl TypstDocumentView {
             });
         });
 
-        let preview = cx.new(|cx| TypstPreviewView::new(initial_state, Some(on_jump), cx));
+        let weak_recompile: WeakEntity<Self> = cx.entity().downgrade();
+        let on_recompile: RecompileCallback = Arc::new(move |_window, cx| {
+            let _ = weak_recompile.update(cx, |this, cx| {
+                if this.can_preview(cx) {
+                    this.submit_source_to_preview(true, cx);
+                }
+            });
+        });
+
+        let mut hooks = hooks;
+        if hooks.sync_global_preferences
+            && let Some(global_prefs) = TypstEditorSettings::try_current(cx)
+        {
+            hooks.runtime_preferences = global_prefs;
+        }
+        let prefs = hooks.runtime_preferences;
+        let preview = cx.new(|cx| {
+            TypstPreviewView::new_with_config(
+                initial_state,
+                prefs,
+                initial_source_empty,
+                Some(on_jump),
+                Some(on_recompile),
+                cx,
+            )
+        });
 
         let initial_ratio = initial_state
             .and_then(|s| s.split_ratio)
@@ -183,15 +243,27 @@ impl TypstDocumentView {
             preview.update(cx, |prev, cx| prev.set_embedded_in_split(true, cx));
         }
 
-        let observer = cx.observe(&source, |this, source, cx| {
+        let source_observer = cx.observe(&source, |this, source, cx| {
             let current_rev = source.read(cx).document().revision();
-            if this.mode != TypstViewMode::Source
-                && this.can_preview(cx)
+            if this.can_preview(cx)
                 && this.last_compiled_revision != Some(current_rev)
+                && this.hooks.runtime_preferences.compile_cadence != TypstCompileCadence::OnSave
             {
                 this.submit_source_to_preview(false, cx);
             }
             cx.notify();
+        });
+
+        let preview_observer = cx.observe(&preview, |_this, _preview, cx| {
+            cx.notify();
+        });
+
+        let prefs_observer = cx.observe_global::<TypstEditorSettings>(|this, cx| {
+            if this.hooks.sync_global_preferences
+                && let Some(next) = TypstEditorSettings::try_current(cx)
+            {
+                this.apply_runtime_preferences(next, cx);
+            }
         });
 
         let mut view = Self {
@@ -201,12 +273,18 @@ impl TypstDocumentView {
             preview,
             split_host,
             switch_focus_handle: cx.focus_handle(),
+            error_pill_focus_handle: cx.focus_handle(),
             hooks,
             last_compiled_revision: None,
-            _source_observer: observer,
+            last_notified_host_state: None,
+            _source_observer: source_observer,
+            _preview_observer: preview_observer,
+            _prefs_observer: prefs_observer,
         };
 
-        if view.mode != TypstViewMode::Source && view.can_preview(cx) {
+        // Always kick off an initial compile on resident documents (even when opened directly
+        // in Source mode) so the Outline sidebar and status bar populate immediately.
+        if view.can_preview(cx) {
             view.submit_source_to_preview(true, cx);
         }
 
@@ -249,6 +327,88 @@ impl TypstDocumentView {
             .update(cx, |host, cx| host.set_ratio(ratio, cx));
     }
 
+    /// Returns the currently active runtime Typst preferences on this view.
+    #[must_use]
+    pub const fn runtime_preferences(&self) -> TypstRuntimePreferences {
+        self.hooks.runtime_preferences
+    }
+
+    /// Applies updated live runtime preferences (compile debounce, default fit, sandbox policy).
+    pub fn apply_runtime_preferences(
+        &mut self,
+        prefs: TypstRuntimePreferences,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.hooks.runtime_preferences;
+        if prev == prefs {
+            return;
+        }
+        self.hooks.runtime_preferences = prefs;
+
+        if let Some(ms) = prefs.compile_cadence.debounce_ms() {
+            self.preview
+                .read(cx)
+                .set_debounce(Duration::from_millis(ms));
+        }
+
+        if prefs.default_fit != prev.default_fit {
+            let (fit_mode, _zoom) = prefs.default_fit.to_fit_and_zoom();
+            self.preview.update(cx, |p, cx| match fit_mode {
+                TypstFitMode::Width => p.set_fit_mode(TypstFitMode::Width, cx),
+                TypstFitMode::Page => p.set_fit_mode(TypstFitMode::Page, cx),
+                TypstFitMode::Manual => p.zoom_reset(cx),
+            });
+        }
+
+        if self.can_preview(cx) {
+            if prefs.sandbox != prev.sandbox {
+                self.submit_source_to_preview(true, cx);
+            } else if prev.compile_cadence == TypstCompileCadence::OnSave
+                && prefs.compile_cadence != TypstCompileCadence::OnSave
+            {
+                let current_rev = self.source.read(cx).document().revision();
+                if self.last_compiled_revision != Some(current_rev) {
+                    self.submit_source_to_preview(false, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Computes a compact status fingerprint and notifies the workbench via `AccessibilityChanged`
+    /// whenever compile status, page index, diagnostics, or outline changes.
+    pub(super) fn notify_host_if_state_changed(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = {
+            let prev = self.preview.read(cx);
+            let (errors, warnings) = prev.diagnostic_counts();
+            TypstHostStatusKey {
+                mode: self.mode,
+                compiling: prev.is_compiling(),
+                last_compiled_revision: prev.last_compiled_revision(),
+                page_count: prev.layout().page_count(),
+                current_page: prev.layout().current_page(),
+                errors,
+                warnings,
+                outline_len: prev.outline().len(),
+                source_empty: prev.is_source_empty(),
+            }
+        };
+        if self.last_notified_host_state == Some(key) {
+            return;
+        }
+        self.last_notified_host_state = Some(key);
+        if let Some(sink) = self.hooks.event_sink.clone() {
+            let item_id = self.item_id;
+            window.defer(cx, move |window, cx| {
+                sink(PaneItemEvent::AccessibilityChanged { item_id }, window, cx);
+            });
+        }
+    }
+
     /// Switches view mode in place without replacing the tab or recreating the document lease.
     pub fn set_mode(
         &mut self,
@@ -275,17 +435,16 @@ impl TypstDocumentView {
         }
 
         if let Some(window) = window {
+            if effective == TypstViewMode::Source {
+                self.preview
+                    .update(cx, |prev, _| prev.flush_pending_drops(window));
+            }
             let focus = match effective {
                 TypstViewMode::Preview => self.preview.focus_handle(cx),
                 TypstViewMode::Source | TypstViewMode::Split => self.source.focus_handle(cx),
             };
             focus.focus(window, cx);
-            if let Some(sink) = self.hooks.event_sink.clone() {
-                let item_id = self.item_id;
-                window.defer(cx, move |window, cx| {
-                    sink(PaneItemEvent::AccessibilityChanged { item_id }, window, cx);
-                });
-            }
+            self.notify_host_if_state_changed(window, cx);
         }
         cx.notify();
         changed
@@ -338,11 +497,11 @@ impl TypstDocumentView {
         };
         let root_dir = self.hooks.resolve_root_dir(main_path.as_deref());
         self.last_compiled_revision = Some(revision);
-        self.preview.update(cx, |prev, _cx| {
+        self.preview.update(cx, |prev, cx| {
             if immediate {
-                prev.compile_now(revision, text, root_dir, main_path);
+                prev.compile_now(revision, text, root_dir, main_path, cx);
             } else {
-                prev.schedule_compile(revision, text, root_dir, main_path);
+                prev.schedule_compile(revision, text, root_dir, main_path, cx);
             }
         });
     }
@@ -412,6 +571,15 @@ impl TypstDocumentView {
         }
     }
 
+    /// Resolves `(main_path, root_dir)` for export compilation using the same workspace sandbox
+    /// rules as live preview (untitled documents strictly return `(None, None)`).
+    #[must_use]
+    pub fn resolved_export_context(&self, cx: &App) -> (Option<PathBuf>, Option<PathBuf>) {
+        let main_path = self.source.read(cx).file_path();
+        let root_dir = self.hooks.resolve_root_dir(main_path.as_deref());
+        (main_path, root_dir)
+    }
+
     /// Returns `ExportPayload::Typst { source, main_path, root_dir }` for full-document export,
     /// or `ExportPayload::PlainText(selected)` when `selection_only == true` and source has selection.
     ///
@@ -431,14 +599,7 @@ impl TypstDocumentView {
                 .map(ExportPayload::PlainText);
         }
         let source = self.read_full_source(cx)?;
-        let main_path = self.source.read(cx).file_path();
-        let root_dir = main_path.as_deref().and_then(|path| {
-            self.hooks.workspace_root.clone().or_else(|| {
-                path.parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .map(Path::to_path_buf)
-            })
-        });
+        let (main_path, root_dir) = self.resolved_export_context(cx);
         Some(ExportPayload::Typst {
             source,
             main_path,
