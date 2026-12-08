@@ -372,13 +372,6 @@ impl TypstDocumentView {
             "typst.jump_to_preview" => {
                 let _ = self.jump_preview_to_cursor(window, cx);
             }
-            "typst.cycle_preview_tone" => {
-                if self.can_preview(cx) {
-                    self.preview.update(cx, |p, cx| {
-                        let _ = p.cycle_preview_tone(cx);
-                    });
-                }
-            }
             "typst.next_error" => {
                 if !self.preview.read(cx).diagnostics().is_empty() {
                     if self.mode == TypstViewMode::Source && self.can_preview(cx) {

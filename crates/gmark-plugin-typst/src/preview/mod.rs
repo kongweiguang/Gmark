@@ -33,7 +33,7 @@ use self::diagnostics::count_diagnostics;
 use self::interactions::TypstPointerState;
 use self::layout::{TypstFitMode, TypstPreviewLayout};
 use self::worker::{TYPST_COMPILE_DEBOUNCE_MS, TypstWorker, TypstWorkerEvent};
-use crate::hooks::TypstRuntimePreferences;
+use crate::hooks::{TypstPreviewAppearancePolicy, TypstRuntimePreferences};
 use crate::state_codec::{
     TYPST_STATE_PLUGIN_ID, TypstViewState, decode_view_state, encode_view_state,
 };
@@ -50,6 +50,12 @@ pub fn current_theme(cx: &App) -> Arc<Theme> {
     cx.try_global::<ThemeManager>()
         .map(ThemeManager::current_arc)
         .unwrap_or_else(|| Arc::new(Theme::gmark_light()))
+}
+
+/// Returns `true` when the active theme uses a dark editor surface.
+#[must_use]
+fn current_theme_is_dark(cx: &App) -> bool {
+    current_theme(cx).colors.editor_background.l < 0.5
 }
 
 /// Options attached to a single preview compilation request (in-memory shadow overlays and
@@ -82,6 +88,7 @@ pub struct TypstPreviewView {
     pending_restore: Option<TypstViewState>,
     pointer: TypstPointerState,
     embedded_in_split: bool,
+    preview_appearance: TypstPreviewAppearancePolicy,
     preview_tone: TypstPreviewTone,
     jump_highlight: Option<(usize, f32)>,
     _highlight_task: Option<Task<()>>,
@@ -89,10 +96,11 @@ pub struct TypstPreviewView {
     on_jump_to_preview: Option<RecompileCallback>,
     on_recompile: Option<RecompileCallback>,
     focus_handle: FocusHandle,
-    toolbar_focus_handles: [FocusHandle; 10],
+    toolbar_focus_handles: [FocusHandle; 9],
     diag_header_focus: FocusHandle,
     diag_row_focus_handles: Vec<FocusHandle>,
     _event_task: Task<()>,
+    _theme_observer: Subscription,
 }
 
 impl TypstPreviewView {
@@ -171,6 +179,13 @@ impl TypstPreviewView {
         })
         .detach();
 
+        let initial_tone = prefs
+            .preview_appearance
+            .resolve_tone(current_theme_is_dark(cx));
+        let theme_observer = cx.observe_global::<ThemeManager>(|this, cx| {
+            this.sync_preview_tone_with_theme(cx);
+        });
+
         Self {
             worker,
             compiled_doc: None,
@@ -192,7 +207,8 @@ impl TypstPreviewView {
             pending_restore: Some(restored),
             pointer: TypstPointerState::default(),
             embedded_in_split: false,
-            preview_tone: prefs.preview_tone,
+            preview_appearance: prefs.preview_appearance,
+            preview_tone: initial_tone,
             jump_highlight: None,
             _highlight_task: None,
             on_jump_to_source,
@@ -203,6 +219,7 @@ impl TypstPreviewView {
             diag_header_focus: cx.focus_handle(),
             diag_row_focus_handles: Vec::new(),
             _event_task: event_task,
+            _theme_observer: theme_observer,
         }
     }
 
@@ -211,29 +228,45 @@ impl TypstPreviewView {
         self.on_jump_to_preview = callback;
     }
 
-    /// Returns the currently active preview-only paper tone (`Paper` / `SoftPaper` / `DarkInvert`).
+    /// Returns the configured preview paper appearance policy (`FollowTheme` / `OriginalPaper`).
+    #[must_use]
+    pub const fn preview_appearance(&self) -> TypstPreviewAppearancePolicy {
+        self.preview_appearance
+    }
+
+    /// Returns the effective resolved preview-only pixel tone (`Paper` / `DarkInvert`).
     #[must_use]
     pub const fn preview_tone(&self) -> TypstPreviewTone {
         self.preview_tone
     }
 
-    /// Updates the preview-only paper tone without triggering recompilation, flushing old-tone
-    /// GPU textures into `pending_drops` and re-rasterizing only visible pages.
-    pub fn set_preview_tone(&mut self, tone: TypstPreviewTone, cx: &mut Context<Self>) {
-        if self.preview_tone == tone {
+    /// Updates the preview appearance policy and re-resolves the effective tone against the active
+    /// `ThemeManager` without recompiling the Typst document.
+    pub fn set_preview_appearance(
+        &mut self,
+        policy: TypstPreviewAppearancePolicy,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preview_appearance == policy {
             return;
         }
-        self.preview_tone = tone;
+        self.preview_appearance = policy;
+        self.sync_preview_tone_with_theme(cx);
+    }
+
+    /// Re-resolves the effective preview tone against the current `ThemeManager` dark-mode state,
+    /// flushing old-tone GPU textures into `pending_drops` and re-rasterizing only visible pages.
+    pub fn sync_preview_tone_with_theme(&mut self, cx: &mut Context<Self>) {
+        let next_tone = self
+            .preview_appearance
+            .resolve_tone(current_theme_is_dark(cx));
+        if self.preview_tone == next_tone {
+            return;
+        }
+        self.preview_tone = next_tone;
         self.cache.clear();
         self.request_wanted_pages();
         cx.notify();
-    }
-
-    /// Cycles the preview-only paper tone (`Paper` -> `SoftPaper` -> `DarkInvert` -> `Paper`).
-    pub fn cycle_preview_tone(&mut self, cx: &mut Context<Self>) -> TypstPreviewTone {
-        let next = self.preview_tone.next_cycle();
-        self.set_preview_tone(next, cx);
-        next
     }
 
     /// Returns the active transient forward-sync highlight target `(page_index, y_pt)` if any.

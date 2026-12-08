@@ -333,9 +333,8 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         "settings-typst-preview-fit-fit-page",
         "settings-typst-preview-fit-actual-size",
         "settings-row-typst-preview-appearance",
-        "settings-typst-preview-appearance-paper",
-        "settings-typst-preview-appearance-soft-paper",
-        "settings-typst-preview-appearance-dark-invert",
+        "settings-typst-preview-appearance-follow-theme",
+        "settings-typst-preview-appearance-original-paper",
         "settings-row-typst-compile-mode",
         "settings-typst-compile-mode-realtime",
         "settings-typst-compile-mode-balanced",
@@ -356,7 +355,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         ("A5", "settings-typst-paper-size-a5"),
         ("适应整页", "settings-row-typst-preview-fit"),
         ("护眼", "settings-row-typst-preview-appearance"),
-        ("dark invert", "settings-typst-preview-appearance-dark-invert"),
+        ("follow theme", "settings-typst-preview-appearance-follow-theme"),
         ("120ms", "settings-row-typst-compile-mode"),
         ("沙箱", "settings-row-typst-sandbox-mode"),
         ("sandbox", "settings-typst-sandbox-mode-workspace"),
@@ -391,7 +390,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
                     prefs.typst.preview_fit_mode = TypstPreviewFitPreference::FitPage;
                     prefs.typst.compile_mode = TypstCompileMode::OnSave;
                     prefs.typst.sandbox_mode = TypstSandboxMode::CurrentFileOnly;
-                    prefs.typst.preview_appearance = TypstPreviewAppearance::DarkInvert;
+                    prefs.typst.preview_appearance = TypstPreviewAppearance::OriginalPaper;
                 },
                 cx,
             );
@@ -403,7 +402,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         preview_fit_mode: TypstPreviewFitPreference::FitPage,
         compile_mode: TypstCompileMode::OnSave,
         sandbox_mode: TypstSandboxMode::CurrentFileOnly,
-        preview_appearance: TypstPreviewAppearance::DarkInvert,
+        preview_appearance: TypstPreviewAppearance::OriginalPaper,
     };
     assert_eq!(applied.lock().expect("lock applied").len(), 2);
     assert_eq!(
@@ -442,7 +441,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
     );
     assert_eq!(
         en.get("settings_tab.label_typst_preview_appearance"),
-        Some("Preview Paper Tone")
+        Some("Preview Paper Appearance")
     );
     assert_eq!(
         zh.get("settings_tab.label_typst_preview_appearance"),

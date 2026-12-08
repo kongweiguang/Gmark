@@ -153,7 +153,7 @@ fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() 
             preview_fit_mode: TypstPreviewFitPreference::ActualSize,
             compile_mode: TypstCompileMode::OnSave,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
-            preview_appearance: TypstPreviewAppearance::DarkInvert,
+            preview_appearance: TypstPreviewAppearance::OriginalPaper,
         },
         default_view_modes: FormatDefaultModes {
             typst: "live".to_owned(),

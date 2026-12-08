@@ -12,7 +12,6 @@
 
 use std::sync::Arc;
 
-use gmark_typst::TypstPreviewTone;
 use gmark_ui::{
     controls::ui_tooltip,
     theme::{SurfaceKind, Theme},
@@ -24,8 +23,8 @@ use super::TypstPreviewView;
 use super::layout::{TypstFitMode, TypstPreviewLayout};
 use crate::i18n::TypstStrings;
 
-const COMPACT_TOOLBAR_THRESHOLD_W: f32 = 540.0;
-const NARROW_TOOLBAR_THRESHOLD_W: f32 = 390.0;
+const COMPACT_TOOLBAR_THRESHOLD_W: f32 = 520.0;
+const NARROW_TOOLBAR_THRESHOLD_W: f32 = 360.0;
 const MINIMAL_TOOLBAR_THRESHOLD_W: f32 = 260.0;
 
 /// Responsive layout tier for the floating Typst preview pill toolbar.
@@ -66,7 +65,6 @@ pub enum TypstToolbarAction {
     FitWidth,
     FitPage,
     JumpToPreview,
-    CyclePreviewTone,
     Recompile,
 }
 
@@ -77,11 +75,10 @@ pub type TypstToolbarCallback =
 /// Properties required to render the bottom-center floating Typst preview pill toolbar.
 pub struct TypstToolbarProps<'a> {
     pub layout: &'a TypstPreviewLayout,
-    pub preview_tone: TypstPreviewTone,
     pub has_jump_to_preview: bool,
     pub bottom_offset_px: f32,
     pub preview_focus: FocusHandle,
-    pub focus_handles: &'a [FocusHandle; 10],
+    pub focus_handles: &'a [FocusHandle; 9],
     pub weak: WeakEntity<TypstPreviewView>,
 }
 
@@ -93,7 +90,6 @@ pub fn render_typst_toolbar(
 ) -> AnyElement {
     let TypstToolbarProps {
         layout,
-        preview_tone,
         has_jump_to_preview,
         bottom_offset_px,
         preview_focus,
@@ -140,9 +136,6 @@ pub fn render_typst_toolbar(
             TypstToolbarAction::FitWidth => this.set_fit_mode(TypstFitMode::Width, cx),
             TypstToolbarAction::FitPage => this.set_fit_mode(TypstFitMode::Page, cx),
             TypstToolbarAction::JumpToPreview => this.trigger_jump_to_preview(window, cx),
-            TypstToolbarAction::CyclePreviewTone => {
-                let _ = this.cycle_preview_tone(cx);
-            }
             TypstToolbarAction::Recompile => this.trigger_recompile(window, cx),
         });
     });
@@ -302,30 +295,6 @@ pub fn render_typst_toolbar(
         )
     });
 
-    let tone_icon = match preview_tone {
-        TypstPreviewTone::Paper => "icon/ui/sun.svg",
-        TypstPreviewTone::SoftPaper => "icon/ui/palette.svg",
-        TypstPreviewTone::DarkInvert => "icon/ui/moon.svg",
-    };
-    let preview_tone_btn = show_refresh.then(|| {
-        icon_button(
-            IconButtonSpec {
-                id: "typst-toolbar-preview-tone",
-                icon: tone_icon,
-                tooltip: strings.preview_tone_tooltip(preview_tone),
-                action: TypstToolbarAction::CyclePreviewTone,
-                focus: focus_handles[8].clone(),
-                canvas_focus: preview_focus.clone(),
-                disabled: false,
-                active: preview_tone != TypstPreviewTone::Paper,
-                btn_size,
-                icon_size: px(12.5),
-            },
-            theme,
-            Arc::clone(&on_action),
-        )
-    });
-
     let refresh_btn = show_refresh.then(|| {
         icon_button(
             IconButtonSpec {
@@ -333,7 +302,7 @@ pub fn render_typst_toolbar(
                 icon: "icon/ui/refresh.svg",
                 tooltip: strings.recompile_label(),
                 action: TypstToolbarAction::Recompile,
-                focus: focus_handles[9].clone(),
+                focus: focus_handles[8].clone(),
                 canvas_focus: preview_focus,
                 disabled: false,
                 active: false,
@@ -396,7 +365,6 @@ pub fn render_typst_toolbar(
         .when(show_refresh, |el| {
             el.child(divider(wb.border_subtle))
                 .children(jump_preview_btn)
-                .children(preview_tone_btn)
                 .children(refresh_btn)
         });
 

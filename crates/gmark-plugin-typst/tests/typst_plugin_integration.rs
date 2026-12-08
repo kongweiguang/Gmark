@@ -653,13 +653,14 @@ fn polish_regressions_empty_state_doc_info_snippets_multifile_and_live_events(
             // Changing preview page emits another AccessibilityChanged event after render.
             view.preview_view().update(cx, |prev, cx| prev.go_to_page(1, cx));
 
-            // Live runtime preferences update debounce, fit mode, preview tone, and sandbox cleanly.
+            // Live runtime preferences update debounce, fit mode, preview appearance, and sandbox cleanly.
             view.apply_runtime_preferences(
                 TypstRuntimePreferences {
                     compile_cadence: TypstCompileCadence::Balanced,
                     default_fit: TypstDefaultFit::FitPage,
                     sandbox: TypstSandboxPolicy::CurrentFileOnly,
-                    preview_tone: TypstPreviewTone::SoftPaper,
+                    preview_appearance:
+                        gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::OriginalPaper,
                 },
                 cx,
             );
@@ -668,8 +669,12 @@ fn polish_regressions_empty_state_doc_info_snippets_multifile_and_live_events(
                 TypstFitMode::Page
             );
             assert_eq!(
+                view.preview_view().read(cx).preview_appearance(),
+                gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::OriginalPaper
+            );
+            assert_eq!(
                 view.preview_view().read(cx).preview_tone(),
-                TypstPreviewTone::SoftPaper
+                TypstPreviewTone::Paper
             );
             match view.export_payload(false, cx) {
                 Some(ExportPayload::Typst { root_dir, .. }) => {
@@ -767,10 +772,6 @@ fn polish_regressions_empty_state_doc_info_snippets_multifile_and_live_events(
         assert!(has_action(
             preview_items,
             &DocumentCommand::Custom("typst.next_page".to_owned())
-        ));
-        assert!(has_action(
-            preview_items,
-            &DocumentCommand::Custom("typst.cycle_preview_tone".to_owned())
         ));
     });
 }

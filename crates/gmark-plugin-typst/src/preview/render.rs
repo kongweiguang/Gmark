@@ -185,7 +185,6 @@ impl Render for TypstPreviewView {
             let toolbar = render_typst_toolbar(
                 TypstToolbarProps {
                     layout: &self.layout,
-                    preview_tone: self.preview_tone,
                     has_jump_to_preview: self.on_jump_to_preview.is_some(),
                     bottom_offset_px: 14.0,
                     preview_focus: self.focus_handle.clone(),

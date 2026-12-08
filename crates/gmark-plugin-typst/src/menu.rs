@@ -177,13 +177,6 @@ pub fn build_typst_menu_contribution(
                 "typst.next_page",
                 preview_disabled,
             ),
-            DocumentMenuEntry::Separator,
-            custom_item(
-                "menu.format.typst_cycle_preview_tone",
-                strings.cycle_preview_tone_label(),
-                "typst.cycle_preview_tone",
-                preview_disabled,
-            ),
         ],
     };
 

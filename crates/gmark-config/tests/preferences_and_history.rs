@@ -119,7 +119,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
             preview_fit_mode: TypstPreviewFitPreference::FitPage,
             compile_mode: TypstCompileMode::Balanced,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
-            preview_appearance: TypstPreviewAppearance::DarkInvert,
+            preview_appearance: TypstPreviewAppearance::OriginalPaper,
         },
     };
 
@@ -668,7 +668,7 @@ preview_appearance = "invalid_tone"
     assert_eq!(partial.typst.sandbox_mode, TypstSandboxMode::Workspace);
     assert_eq!(
         partial.typst.preview_appearance,
-        TypstPreviewAppearance::Paper
+        TypstPreviewAppearance::FollowTheme
     );
 
     // 4. 全枚举往返序列化一致。
@@ -678,7 +678,7 @@ preview_appearance = "invalid_tone"
             preview_fit_mode: TypstPreviewFitPreference::ActualSize,
             compile_mode: TypstCompileMode::OnSave,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
-            preview_appearance: TypstPreviewAppearance::SoftPaper,
+            preview_appearance: TypstPreviewAppearance::OriginalPaper,
         },
         ..AppPreferences::default()
     };

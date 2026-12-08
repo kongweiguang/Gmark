@@ -80,15 +80,38 @@ pub enum TypstSandboxPolicy {
     CurrentFileOnly,
 }
 
+/// Preview-only paper appearance policy for Typst vector preview.
+///
+/// Exported PDF/PNG/SVG output always preserves the document's original colors regardless of this setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TypstPreviewAppearancePolicy {
+    /// Follow GMark's active theme automatically (white paper in light themes, hue-preserving dark invert in dark themes).
+    #[default]
+    FollowTheme,
+    /// Always keep original white print paper even when GMark is in a dark theme.
+    OriginalPaper,
+}
+
+impl TypstPreviewAppearancePolicy {
+    /// Resolves the concrete pixel tone for the current application theme dark-mode state.
+    #[must_use]
+    pub const fn resolve_tone(self, is_dark_theme: bool) -> TypstPreviewTone {
+        match self {
+            Self::FollowTheme if is_dark_theme => TypstPreviewTone::DarkInvert,
+            Self::FollowTheme | Self::OriginalPaper => TypstPreviewTone::Paper,
+        }
+    }
+}
+
 /// Live runtime preferences configurable from `EditorSettings::typst(cx)` or host hooks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TypstRuntimePreferences {
     pub compile_cadence: TypstCompileCadence,
     pub default_fit: TypstDefaultFit,
     pub sandbox: TypstSandboxPolicy,
-    /// Preview-only eye-comfort paper appearance (`Paper` / `SoftPaper` / `DarkInvert`).
+    /// Preview-only paper appearance policy (`FollowTheme` default / `OriginalPaper`).
     /// Never alters PDF/PNG/SVG export output.
-    pub preview_tone: TypstPreviewTone,
+    pub preview_appearance: TypstPreviewAppearancePolicy,
 }
 
 /// Alias for [`TypstRuntimePreferences`] used by host/preview configuration call sites.

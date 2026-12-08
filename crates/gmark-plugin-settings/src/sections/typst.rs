@@ -239,22 +239,20 @@ fn render_document_preview_rows(
         ));
     }
 
-    // 4. Preview paper tone (preview-only eye comfort; never alters PDF/PNG/SVG exports)
+    // 4. Preview paper appearance (Follow Theme by default; PDF/PNG/SVG exports always keep original colors)
     let tone_label = i18n.text("label_typst_preview_appearance");
     let tone_desc = i18n.text("desc_typst_preview_appearance");
-    let opt_paper = i18n.text("opt_typst_tone_paper");
-    let opt_soft = i18n.text("opt_typst_tone_soft");
-    let opt_dark_invert = i18n.text("opt_typst_tone_dark_invert");
+    let opt_follow_theme = i18n.text("opt_typst_preview_follow_theme");
+    let opt_original_paper = i18n.text("opt_typst_preview_original_paper");
     if matches_query(
         query,
         &[
             &group_title,
             &tone_label,
             &tone_desc,
-            &opt_paper,
-            &opt_soft,
-            &opt_dark_invert,
-            "typst preview paper tone appearance eye comfort soft warm dark invert night 预览 纸面 外观 护眼 暖纸 夜间 反色",
+            &opt_follow_theme,
+            &opt_original_paper,
+            "typst preview paper tone appearance follow theme dark invert original white 预览 纸面 外观 跟随 主题 护眼 反色 原色",
         ],
     ) {
         let weak_tone = cx.entity().downgrade();
@@ -267,19 +265,14 @@ fn render_document_preview_rows(
                 "settings-typst-preview-appearance",
                 vec![
                     SegmentedOption {
-                        value: TypstPreviewAppearance::Paper,
-                        label: opt_paper.into(),
-                        slug: "paper",
+                        value: TypstPreviewAppearance::FollowTheme,
+                        label: opt_follow_theme.into(),
+                        slug: "follow-theme",
                     },
                     SegmentedOption {
-                        value: TypstPreviewAppearance::SoftPaper,
-                        label: opt_soft.into(),
-                        slug: "soft-paper",
-                    },
-                    SegmentedOption {
-                        value: TypstPreviewAppearance::DarkInvert,
-                        label: opt_dark_invert.into(),
-                        slug: "dark-invert",
+                        value: TypstPreviewAppearance::OriginalPaper,
+                        label: opt_original_paper.into(),
+                        slug: "original-paper",
                     },
                 ],
                 typst.preview_appearance,

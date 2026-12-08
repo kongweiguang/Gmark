@@ -49,22 +49,19 @@ pub(crate) fn typst_runtime_preferences_from_config(
             gmark_plugin_typst::TypstSandboxPolicy::CurrentFileOnly
         }
     };
-    let preview_tone = match preferences.preview_appearance {
-        gmark_config::TypstPreviewAppearance::Paper => {
-            gmark_plugin_typst::hooks::TypstPreviewTone::Paper
+    let preview_appearance = match preferences.preview_appearance {
+        gmark_config::TypstPreviewAppearance::FollowTheme => {
+            gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::FollowTheme
         }
-        gmark_config::TypstPreviewAppearance::SoftPaper => {
-            gmark_plugin_typst::hooks::TypstPreviewTone::SoftPaper
-        }
-        gmark_config::TypstPreviewAppearance::DarkInvert => {
-            gmark_plugin_typst::hooks::TypstPreviewTone::DarkInvert
+        gmark_config::TypstPreviewAppearance::OriginalPaper => {
+            gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::OriginalPaper
         }
     };
     gmark_plugin_typst::TypstRuntimePreferences {
         compile_cadence,
         default_fit,
         sandbox,
-        preview_tone,
+        preview_appearance,
     }
 }
 

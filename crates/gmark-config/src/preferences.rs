@@ -355,29 +355,26 @@ impl TypstSandboxMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TypstPreviewAppearance {
-    /// 纯净纸面（原始文档白底色彩，默认）。
+    /// 跟随应用主题（浅色主题显示纯净白纸，深色主题自动护眼反色，默认）。
     #[default]
-    Paper,
-    /// 护眼暖纸（柔和降低纯白眩光，保留原始彩图色相）。
-    SoftPaper,
-    /// 夜间反色（暗色主题下智能色相保持亮度反转，深炭纸面配柔和亮字）。
-    DarkInvert,
+    FollowTheme,
+    /// 始终保持纯净白纸原色（方便在深色模式下直接校对印刷外观）。
+    OriginalPaper,
 }
 
 impl TypstPreviewAppearance {
     /// 返回按界面展示顺序排列的全部预览纸面外观模式。
     #[must_use]
-    pub const fn all() -> [Self; 3] {
-        [Self::Paper, Self::SoftPaper, Self::DarkInvert]
+    pub const fn all() -> [Self; 2] {
+        [Self::FollowTheme, Self::OriginalPaper]
     }
 
     /// 返回稳定的 TOML 表示。
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Paper => "paper",
-            Self::SoftPaper => "soft_paper",
-            Self::DarkInvert => "dark_invert",
+            Self::FollowTheme => "follow_theme",
+            Self::OriginalPaper => "original_paper",
         }
     }
 
@@ -385,9 +382,9 @@ impl TypstPreviewAppearance {
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "paper" | "default" | "light" => Some(Self::Paper),
-            "soft_paper" | "soft-paper" | "soft" | "warm" => Some(Self::SoftPaper),
-            "dark_invert" | "dark-invert" | "invert" | "dark" => Some(Self::DarkInvert),
+            "follow_theme" | "follow-theme" | "auto" | "system" | "dark_invert" | "dark-invert"
+            | "soft_paper" | "soft-paper" => Some(Self::FollowTheme),
+            "original_paper" | "original-paper" | "paper" | "light" => Some(Self::OriginalPaper),
             _ => None,
         }
     }

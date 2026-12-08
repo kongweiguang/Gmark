@@ -18,7 +18,7 @@ use gmark_typst::{TypstPreviewTone, TypstWorldMode, compile_document};
 use gmark_ui::{
     i18n::I18nManager, theme::ThemeManager, visual_preferences::VisualPreferencesManager,
 };
-use gpui::TestAppContext;
+use gpui::{BorrowAppContext as _, TestAppContext};
 
 const MULTIPAGE_TYPST: &str = r#"= Chapter One
 
@@ -139,23 +139,46 @@ fn forward_jump_to_preview_and_cycle_preview_tone_work_end_to_end(cx: &mut TestA
                 prev.jump_highlight()
             );
 
-            // Cycling preview tone advances Paper -> SoftPaper -> DarkInvert -> Paper cleanly.
+            // Under default `FollowTheme`, preview tone tracks ThemeManager Light <-> Dark live!
+            assert_eq!(
+                prev.preview_appearance(),
+                gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::FollowTheme
+            );
             assert_eq!(prev.preview_tone(), TypstPreviewTone::Paper);
-            for expected in [
-                TypstPreviewTone::SoftPaper,
-                TypstPreviewTone::DarkInvert,
-                TypstPreviewTone::Paper,
-            ] {
-                assert_eq!(
-                    view.dispatch_document_command(
-                        DocumentCommand::Custom("typst.cycle_preview_tone".to_owned()),
-                        window,
-                        cx,
-                    ),
-                    CommandDispatchResult::Handled
-                );
-                assert_eq!(view.preview_view().read(cx).preview_tone(), expected);
-            }
         });
+    });
+
+    // Switching global ThemeManager to Dark automatically flips FollowTheme preview to DarkInvert!
+    doc_cx.update(|_window, cx| {
+        cx.update_global::<ThemeManager, _>(|mgr, _| {
+            mgr.set_theme_preference(
+                gmark_ui::theme::ThemeAppearance::Dark,
+                gmark_ui::theme::ThemePalette::GMark,
+                gpui::WindowAppearance::Dark,
+            );
+        });
+    });
+    doc_cx.run_until_parked();
+    doc_cx.update(|_window, cx| {
+        assert_eq!(
+            doc_entity.read(cx).preview_view().read(cx).preview_tone(),
+            TypstPreviewTone::DarkInvert,
+            "FollowTheme must automatically switch preview to DarkInvert under dark app theme"
+        );
+
+        // Switching policy to OriginalPaper forces pure Paper even while app theme remains Dark.
+        doc_entity.update(cx, |view, cx| {
+            view.preview_view().update(cx, |prev, cx| {
+                prev.set_preview_appearance(
+                    gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::OriginalPaper,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            doc_entity.read(cx).preview_view().read(cx).preview_tone(),
+            TypstPreviewTone::Paper,
+            "OriginalPaper must keep white print paper even in dark app theme"
+        );
     });
 }

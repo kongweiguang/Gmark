@@ -371,9 +371,9 @@ impl TypstDocumentView {
             });
         }
 
-        if prefs.preview_tone != prev.preview_tone {
+        if prefs.preview_appearance != prev.preview_appearance {
             self.preview
-                .update(cx, |p, cx| p.set_preview_tone(prefs.preview_tone, cx));
+                .update(cx, |p, cx| p.set_preview_appearance(prefs.preview_appearance, cx));
         }
 
         if self.can_preview(cx) {
