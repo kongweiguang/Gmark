@@ -91,8 +91,8 @@ pub fn build_mermaid_render_options(
     // State 图：从根因消除非级联边距松弛导致的终态节点错位与连线回折，并补偿渲染器内部 0.85x 缩字。
     if diagram_label == Some("state") {
         options.layout.flowchart.objective.enabled = false;
-        options.layout.rank_spacing = 54.0;
-        options.layout.node_spacing = 56.0;
+        options.layout.rank_spacing = 60.0;
+        options.layout.node_spacing = 60.0;
         options.theme.font_size = (MERMAID_BASE_FONT_SIZE / 0.88).clamp(13.5, 16.0);
     }
 
@@ -173,12 +173,20 @@ pub fn render_mermaid_svg(source: &str, palette: MermaidPalette) -> anyhow::Resu
     }
     unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
 
+    let gantt_trim_bounds = match &layout.diagram {
+        mermaid_rs_renderer::layout::DiagramData::Gantt(g) => {
+            let chart_right = g.chart_x + g.chart_width;
+            Some((chart_right + g.label_x, chart_right))
+        }
+        _ => None,
+    };
+
     let svg = mermaid_rs_renderer::render_svg(&layout, &options.theme, &options.layout);
     if svg.contains("class=\"error-text\"") || svg.contains("Syntax error in text") {
         return Err(anyhow!("Mermaid syntax error"));
     }
 
-    let polished = polish_rendered_svg(&svg, layout.kind, palette);
+    let polished = polish_rendered_svg(&svg, layout.kind, palette, gantt_trim_bounds);
     Ok(smooth_forward_flowchart_edges(source, &polished))
 }
 
@@ -274,6 +282,59 @@ mod tests {
         assert_eq!(
             gantt.tasks[1].color, gantt.tasks[2].color,
             "tasks in the same gantt section must resolve to the same section color"
+        );
+    }
+
+    #[test]
+    fn journey_sections_share_single_horizontal_row_and_fit_within_baseline() {
+        let source = "journey\n    title 第一次查看渲染示例\n    section 打开\n      选择 gmark-docs: 5: 读者\n      打开总览: 5: 读者\n    section 检查\n      切换 Preview: 4: 读者\n      查看代码和公式: 5: 读者\n      调整窗口宽度: 3: 读者";
+        let palette = dark_palette();
+        let options = build_mermaid_render_options(source, palette);
+        let parsed = mermaid_rs_renderer::parse_mermaid_strict(source).expect("journey parses");
+        let mut layout =
+            mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
+        unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
+        let mermaid_rs_renderer::layout::DiagramData::Journey(journey) = layout.diagram else {
+            panic!("expected journey layout");
+        };
+        assert_eq!(journey.sections.len(), 2);
+        assert!(
+            (journey.sections[0].y - journey.sections[1].y).abs() < 0.5,
+            "journey sections must align on one horizontal row, got {} vs {}",
+            journey.sections[0].y,
+            journey.sections[1].y
+        );
+        let (base_x1, _, base_x2) = journey.baseline.expect("journey baseline");
+        for section in &journey.sections {
+            assert!(
+                section.x >= base_x1 - 0.5 && section.x + section.width <= base_x2 + 0.5,
+                "journey section [{}, {}] must not overhang baseline [{}, {}]",
+                section.x,
+                section.x + section.width,
+                base_x1,
+                base_x2
+            );
+        }
+    }
+
+    #[test]
+    fn gantt_grid_lines_do_not_overhang_chart_right_edge() {
+        let source = "gantt\n    title Gmark Demo 整理计划\n    dateFormat YYYY-MM-DD\n    section 内容\n    参考资料整理 :done, docs1, 2026-08-01, 2d\n    示例编写     :active, docs2, after docs1, 3d\n    section 校验\n    源码检查     :check1, after docs2, 1d\n    主题检查     :check2, after check1, 1d";
+        let palette = dark_palette();
+        let options = build_mermaid_render_options(source, palette);
+        let parsed = mermaid_rs_renderer::parse_mermaid_strict(source).expect("gantt parses");
+        let mut layout =
+            mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
+        unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
+        let mermaid_rs_renderer::layout::DiagramData::Gantt(gantt) = &layout.diagram else {
+            panic!("expected gantt layout");
+        };
+        let chart_right = gantt.chart_x + gantt.chart_width;
+        let old_overhang = format!("x2=\"{:.2}\"", chart_right + gantt.label_x);
+        let svg = render_mermaid_svg(source, palette).expect("gantt svg");
+        assert!(
+            !svg.contains(&old_overhang),
+            "gantt horizontal grid lines must terminate cleanly at chart_right={chart_right:.2}, found overhang {old_overhang}"
         );
     }
 

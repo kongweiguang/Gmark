@@ -33,6 +33,7 @@ pub(crate) fn unify_layout_theme(
 
     let soft_series = palette.soft_series_8();
     let line_series = palette.soft_accent_line_series_6();
+    let mut updated_layout_size: Option<(f32, f32)> = None;
 
     match &mut layout.diagram {
         DiagramData::Gantt(gantt) => {
@@ -57,6 +58,9 @@ pub(crate) fn unify_layout_theme(
                     .unwrap_or(0);
                 task.color = rgb_to_hex(palette.gantt_task_rgb(task.status, section_idx));
             }
+            if let Some(new_w) = normalize_gantt_layout(gantt, theme) {
+                updated_layout_size = Some((new_w, layout.height));
+            }
         }
         DiagramData::Journey(journey) => {
             for (idx, actor) in journey.actors.iter_mut().enumerate() {
@@ -80,6 +84,12 @@ pub(crate) fn unify_layout_theme(
                     task.score_color = rgb_to_hex(palette.surface_subtle);
                 }
             }
+            normalize_journey_layout(journey, theme);
+            updated_layout_size = Some((journey.width, journey.height));
+        }
+        DiagramData::Pie(pie) => {
+            let new_w = normalize_pie_width(pie, layout.width, theme);
+            updated_layout_size = Some((new_w, layout.height));
         }
         DiagramData::Quadrant(quad) => {
             for (idx, point) in quad.points.iter_mut().enumerate() {
@@ -109,13 +119,201 @@ pub(crate) fn unify_layout_theme(
         }
         _ => {}
     }
+
+    if let Some((new_w, new_h)) = updated_layout_size {
+        layout.width = new_w.max(1.0);
+        layout.height = new_h.max(1.0);
+    }
 }
 
-/// 轻量 SVG 视觉抛光：统一节点圆角、替换渲染器内写死的亮色辅助色、并修复 ER 无属性实体描边被遮挡的问题。
+/// 规整甘特图时间轴与左侧分组列宽度：
+/// - 若适度放宽时间轴（≤ 1.65x 且总宽 ≤ 640px）即可让短任务条把文字完整居中放进进度条内，
+///   则统一把任务文字收入条内，并把左侧多余的空任务列收紧到仅贴合分组名称，彻底消除“上面空两行、下面挤最左”的割裂感；
+/// - 始终给最右侧日期刻度（如 `2026-08-08`）留足安全右边距，避免贴边或裁切。
+fn normalize_gantt_layout(
+    gantt: &mut mermaid_rs_renderer::layout::GanttLayout,
+    theme: &Theme,
+) -> Option<f32> {
+    if gantt.chart_width <= 1.0 || gantt.tasks.is_empty() {
+        return None;
+    }
+    let old_chart_x = gantt.chart_x;
+    let old_chart_w = gantt.chart_width;
+    let label_font = theme.font_size * 0.85 * 0.95;
+    let pad = (label_font * 0.6).max(6.0);
+
+    // 估算每个非里程碑任务要想把文字完整放进进度条内所需的最小缩放比例。
+    let mut required_scale = 1.0f32;
+    let mut all_fit_reasonably = true;
+    for task in &gantt.tasks {
+        if matches!(task.status, Some(mermaid_rs_renderer::ir::GanttStatus::Milestone)) {
+            continue;
+        }
+        let text = task
+            .label
+            .lines
+            .iter()
+            .find(|l| !l.trim().is_empty())
+            .map(String::as_str)
+            .unwrap_or("");
+        if text.is_empty() || task.width <= 1.0 {
+            continue;
+        }
+        let est_text_w = estimate_text_width_px(text, label_font);
+        let needed_bar_w = est_text_w + pad * 2.0 + 10.0;
+        if needed_bar_w > task.width {
+            let ratio = needed_bar_w / task.width;
+            if ratio > 1.75 {
+                all_fit_reasonably = false;
+            } else {
+                required_scale = required_scale.max(ratio);
+            }
+        }
+    }
+
+    let (new_chart_x, new_chart_w) = if all_fit_reasonably && old_chart_w * required_scale <= 640.0
+    {
+        let max_section_w = gantt
+            .sections
+            .iter()
+            .map(|s| {
+                let title = s
+                    .label
+                    .lines
+                    .iter()
+                    .find(|l| !l.trim().is_empty())
+                    .map(String::as_str)
+                    .unwrap_or("");
+                estimate_text_width_px(title, theme.font_size * 0.9)
+            })
+            .fold(0.0f32, f32::max);
+        let compact_left = if gantt.sections.is_empty() {
+            24.0
+        } else {
+            (gantt.section_label_x + max_section_w + 26.0).min(old_chart_x)
+        };
+        (compact_left, (old_chart_w * required_scale).max(old_chart_w))
+    } else {
+        (old_chart_x, old_chart_w)
+    };
+
+    let scale = new_chart_w / old_chart_w;
+    gantt.chart_x = new_chart_x;
+    gantt.chart_width = new_chart_w;
+    for task in &mut gantt.tasks {
+        task.x = new_chart_x + (task.x - old_chart_x) * scale;
+        task.width *= scale;
+    }
+    for tick in &mut gantt.ticks {
+        tick.x = new_chart_x + (tick.x - old_chart_x) * scale;
+    }
+
+    // 为最右侧居中绘制的日期标签（约 60px 宽的一半 + 余量）确保充足右边距。
+    let right_tick_pad = (theme.font_size * 2.8).max(38.0);
+    Some(gantt.chart_x + gantt.chart_width + right_tick_pad)
+}
+
+/// 将用户旅程图拉平为标准的单行水平旅程带：
+/// - 消除上游把不同 `section` 堆成对角线楼梯造成的右上/左下大面积空白黑洞；
+/// - 让每个 `section` 胶囊严格对齐所属首尾任务卡片，相邻分组保持清晰间隔；
+/// - 重算底部时间轴箭头严丝合缝包裹最左到最右卡片/分组，杜绝右端胶囊伸出箭头之外。
+fn normalize_journey_layout(
+    journey: &mut mermaid_rs_renderer::layout::JourneyLayout,
+    theme: &Theme,
+) {
+    if journey.tasks.is_empty() {
+        return;
+    }
+    let top_y = journey
+        .sections
+        .iter()
+        .map(|s| s.y)
+        .fold(f32::MAX, f32::min);
+    let header_h = journey
+        .sections
+        .first()
+        .map(|s| s.height)
+        .unwrap_or(theme.font_size * 1.6);
+    if !top_y.is_finite() {
+        return;
+    }
+
+    let score_y = top_y + header_h + journey.score_radius + theme.font_size * 0.25;
+    let card_y = top_y + header_h + journey.score_radius * 2.0 + journey.card_gap_y + theme.font_size * 0.25;
+    let mut max_card_bottom = card_y;
+    let mut min_task_x = f32::MAX;
+    let mut max_task_right = f32::MIN;
+
+    for task in &mut journey.tasks {
+        task.y = card_y;
+        task.score_y = score_y;
+        if let Some(actor_y) = &mut task.actor_y {
+            *actor_y = card_y + task.height + theme.font_size * 0.4 + journey.actor_radius;
+            max_card_bottom = max_card_bottom.max(*actor_y + journey.actor_radius);
+        } else {
+            max_card_bottom = max_card_bottom.max(card_y + task.height);
+        }
+        min_task_x = min_task_x.min(task.x);
+        max_task_right = max_task_right.max(task.x + task.width);
+    }
+
+    // 所有分组标题条置于同一水平带，且左右严格对齐该分组内首尾任务卡片的外缘。
+    for (sec_idx, section) in journey.sections.iter_mut().enumerate() {
+        section.y = top_y;
+        let mut sec_min_x = f32::MAX;
+        let mut sec_max_r = f32::MIN;
+        for task in &journey.tasks {
+            if task.section_idx == sec_idx {
+                sec_min_x = sec_min_x.min(task.x);
+                sec_max_r = sec_max_r.max(task.x + task.width);
+            }
+        }
+        if sec_min_x < sec_max_r {
+            section.x = sec_min_x;
+            section.width = sec_max_r - sec_min_x;
+        }
+    }
+
+    if min_task_x < max_task_right {
+        let baseline_y = max_card_bottom + theme.font_size * 0.9;
+        journey.baseline = Some((min_task_x, baseline_y, max_task_right));
+        journey.width = (max_task_right + theme.font_size * 2.0).max(journey.width);
+        journey.height = (baseline_y + theme.font_size * 1.4).max(1.0);
+    }
+}
+
+/// 为饼图右侧图例文字预留安全右边距，避免长英文/中文图例贴近 SVG 右边缘。
+fn normalize_pie_width(
+    pie: &mermaid_rs_renderer::layout::PieData,
+    current_width: f32,
+    theme: &Theme,
+) -> f32 {
+    let mut max_right = current_width;
+    for item in &pie.legend {
+        let label_text = item.label.lines.join(" ");
+        let text_w = estimate_text_width_px(&label_text, theme.pie_legend_text_size);
+        let right = item.x + item.marker_size + 6.0 + text_w + 24.0;
+        max_right = max_right.max(right);
+    }
+    max_right
+}
+
+/// 轻量 CJK/ASCII 混合宽度估算（全角字符 ~1.05em，半角字符 ~0.60em），用于布局留白安全下界。
+fn estimate_text_width_px(text: &str, font_size: f32) -> f32 {
+    let units: f32 = text
+        .chars()
+        .map(|ch| if ch.is_ascii() { 0.60 } else { 1.05 })
+        .sum();
+    units * font_size
+}
+
+/// 轻量 SVG 视觉抛光：统一节点圆角、替换渲染器内写死的亮色辅助色、裁齐甘特图右边缘网格毛刺、
+/// 并修复 ER 实体描边遮挡问题。
 pub(crate) fn polish_rendered_svg(
     svg: &str,
     kind: DiagramKind,
     palette: MermaidPalette,
+    gantt_trim_bounds: Option<(f32, f32)>,
 ) -> String {
     let mut out = svg.to_string();
 
@@ -135,10 +333,15 @@ pub(crate) fn polish_rendered_svg(
     match kind {
         DiagramKind::Gantt => {
             // 根治深色模式下甘特图刺眼白网格线 `#E2E8F0`
-            out = out.replace(
-                "stroke=\"#E2E8F0\"",
-                &format!("stroke=\"{grid_hex}\""),
-            );
+            out = out.replace("stroke=\"#E2E8F0\"", &format!("stroke=\"{grid_hex}\""));
+            // 裁齐水平网格线右端（消除 `full_width = chart_right + label_x` 伸出时间轴外的毛刺）
+            // 且起点略避开左侧 4px 分组竖色条，避免竖色条被横线切出断痕。
+            if let Some((old_full_w, chart_right)) = gantt_trim_bounds {
+                let old_x2 = format!("x2=\"{old_full_w:.2}\"");
+                let new_x2 = format!("x2=\"{chart_right:.2}\"");
+                out = out.replace(&old_x2, &new_x2);
+                out = out.replace("<line x1=\"0.00\" ", "<line x1=\"4.05\" ");
+            }
             // 柔和化任务条边框，避免高对比边框与网格线缠绕
             let primary_border = rgb_to_hex(palette.border);
             out = out.replace(
