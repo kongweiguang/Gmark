@@ -64,7 +64,39 @@ Markdown currently supports:
 
 ## Native Typst Editing & Offline Export
 
-Gmark bundles pure-Rust **Typst 0.15.1** directly inside the desktop app with zero external CLI required:
+Gmark bundles pure-Rust **Typst 0.15.1** directly inside the desktop app with zero external CLI required. The screenshot below shows the offline bilingual [Typst showcase](gmark-docs/typst/showcase.typ) in Split view (automatically adapting to GitHub's light and dark theme):
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/gmark-typst-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/gmark-typst-light.png" />
+    <img
+      src="assets/screenshots/gmark-typst-light.png"
+      width="1040"
+      alt="Gmark Typst Split view showing syntax-highlighted Typst source on the left and live compiled vector preview with floating toolbar on the right"
+    />
+  </picture>
+</div>
+
+Try saving a minimal `.typ` file (or open [gmark-docs/typst/showcase.typ](gmark-docs/typst/showcase.typ)) directly in Gmark:
+
+```typst
+#set page(paper: "a4", margin: 20mm)
+#set heading(numbering: "1.1")
+
+= Release Notes & Math
+
+Inline math $E = m c^2$ and display equations compile incrementally offline:
+
+$ integral_(-infinity)^infinity e^(-x^2) dif x = sqrt(pi) $
+
+#table(
+  columns: (auto, 1fr),
+  [*Export*], [*Built-in Offline Output*],
+  [PDF / PNG / SVG], [Vector PDF with `/Outlines`, long PNG, multi-page SVG],
+  [Markdown], [Clean GFM `.md` via CST conversion],
+)
+```
 
 - **Three Views (`Split` default, `Source`, `Preview`)**: Edit `.typ` source alongside incremental vector preview while retaining the last valid frame on syntax errors.
 - **Theme-Following Eye-Care Preview**: Preview automatically adapts to dark themes (`Follow Theme`) with zero recompilation, or stays crisp white (`Always Paper`) for print proofing — exported PDF, PNG, and SVG always preserve the document's true colors.

@@ -64,7 +64,39 @@ Markdown 当前支持：
 
 ## 原生 Typst 排版与离线导出
 
-Gmark 内置纯 Rust **Typst 0.15.1** 排版引擎，无需安装外部 CLI 或拉取网络包即可在本地完成写作、实时预览与导出：
+Gmark 内置纯 Rust **Typst 0.15.1** 排版引擎，无需安装外部 CLI 或拉取网络包即可在本地完成写作、实时预览与导出。下图展示离线双语 [Typst 排版示例](gmark-docs/typst/showcase.typ) 的分屏视图（随页面深/浅主题自动切换护眼暗色或白纸预览）：
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/gmark-typst-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/gmark-typst-light.png" />
+    <img
+      src="assets/screenshots/gmark-typst-light.png"
+      width="1040"
+      alt="Gmark Typst 分屏视图：左侧显示带语法高亮与折叠的 Typst 源码，右侧实时渲染分页矢量预览与底部浮动控制条"
+    />
+  </picture>
+</div>
+
+新建或直接打开 [gmark-docs/typst/showcase.typ](gmark-docs/typst/showcase.typ) 即可在本地体验实时编译与双向同步，例如：
+
+```typst
+#set page(paper: "a4", margin: 20mm)
+#set heading(numbering: "1.1")
+
+= 排版与公式示例
+
+行内公式 $E = m c^2$ 与独立公式均在本地毫秒级增量编译：
+
+$ integral_(-infinity)^infinity e^(-x^2) dif x = sqrt(pi) $
+
+#table(
+  columns: (auto, 1fr),
+  [*导出格式*], [*内置离线能力*],
+  [PDF / PNG / SVG], [带 `/Outlines` 书签的矢量 PDF、长图 PNG、多页 SVG],
+  [Markdown], [基于语法树无正则转为可编辑 GFM `.md`],
+)
+```
 
 - **三种视图（默认 `Split`、`Source`、`Preview`）**：左侧编辑 `.typ` 源码，右侧实时增量编译预览；输入中途出现语法错误时保留上一帧有效画面，绝不白屏闪烁。
 - **主题跟随护眼预览**：预览默认「跟随应用主题」，浅色显示纯净白纸、深色自动切换色相保持的暗炭护眼纸面且零重编译；也可在设置中固定为「始终保持白纸」校对印刷外观（导出的 PDF/PNG/SVG 始终忠实保留文档原始配色）。
