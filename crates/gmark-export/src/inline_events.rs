@@ -445,17 +445,14 @@ fn trim_bare_url_trailing(
             end -= last.len_utf8();
             continue;
         }
-        if last == ')' {
-            let open_count = candidate.bytes().filter(|&b| b == b'(').count();
-            let close_count = candidate.bytes().filter(|&b| b == b')').count();
-            if close_count > open_count {
-                end -= 1;
-                continue;
-            }
-        }
-        if last == ']' {
-            let open_count = candidate.bytes().filter(|&b| b == b'[').count();
-            let close_count = candidate.bytes().filter(|&b| b == b']').count();
+        if let Some((open_byte, close_byte)) = match last {
+            ')' => Some((b'(', b')')),
+            ']' => Some((b'[', b']')),
+            '}' => Some((b'{', b'}')),
+            _ => None,
+        } {
+            let open_count = candidate.bytes().filter(|&b| b == open_byte).count();
+            let close_count = candidate.bytes().filter(|&b| b == close_byte).count();
             if close_count > open_count {
                 end -= 1;
                 continue;
@@ -486,6 +483,8 @@ fn trailing_html_entity_len(candidate: &str) -> Option<usize> {
 fn validate_bare_url_href(candidate: &str, is_www: bool) -> Option<String> {
     let after_scheme = if is_www {
         candidate
+            .get(4..)
+            .filter(|_| starts_with_ascii_case_insensitive(candidate, "www."))?
     } else if let Some(rest) = candidate
         .get(8..)
         .filter(|_| starts_with_ascii_case_insensitive(candidate, "https://"))
@@ -498,10 +497,18 @@ fn validate_bare_url_href(candidate: &str, is_www: bool) -> Option<String> {
     };
 
     let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host_part)| host_part);
-    let host = host.split(':').next().unwrap_or("");
+    let host_and_port = if is_www {
+        authority
+    } else {
+        authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host_part)| host_part)
+    };
+    let host = match host_and_port.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
+        Some(_) => return None,
+        None => host_and_port,
+    };
     if !is_valid_bare_url_host(host, is_www) {
         return None;
     }
@@ -518,35 +525,24 @@ fn is_valid_bare_url_host(host: &str, is_www: bool) -> bool {
     if host.is_empty() {
         return false;
     }
-    let segments: Vec<&str> = host.split('.').collect();
-    if is_www {
-        if segments.len() < 2 || segments.iter().any(|segment| segment.is_empty()) {
-            return false;
-        }
-        let valid_chars = segments.iter().all(|segment| {
-            segment
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        });
-        let no_underscore_in_tail = segments
-            .iter()
-            .rev()
-            .take(2)
-            .all(|segment| !segment.contains('_'));
-        return valid_chars && no_underscore_in_tail;
-    }
-
-    if host.eq_ignore_ascii_case("localhost") {
+    if !is_www && host.eq_ignore_ascii_case("localhost") {
         return true;
     }
+    let segments: Vec<&str> = host.split('.').collect();
     if segments.len() < 2 || segments.iter().any(|segment| segment.is_empty()) {
         return false;
     }
-    segments.iter().all(|segment| {
+    let valid_chars = segments.iter().all(|segment| {
         segment
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    })
+    });
+    let no_underscore_in_tail = segments
+        .iter()
+        .rev()
+        .take(2)
+        .all(|segment| !segment.contains('_'));
+    valid_chars && no_underscore_in_tail
 }
 
 /// 在事件流中补齐词内 `^sup^` 与单波浪 `~sub~` 转换。

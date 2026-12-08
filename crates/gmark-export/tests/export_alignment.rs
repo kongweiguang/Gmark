@@ -337,6 +337,54 @@ fn bare_url_autolinks_match_gfm_and_cjk_boundaries() {
 }
 
 #[test]
+fn bare_url_autolinks_handle_localhost_braces_and_isolated_semicolon() {
+    let md = concat!(
+        "本地接口 http://localhost:3000/api; 以及 https://LOCALHOST。\n\n",
+        "花括号包裹：{https://example.com} 与配平模板 {https://example.com/items/{id}}。\n\n",
+        "孤立分号：https://example.com/docs; 后续内容。\n\n",
+        "拒绝非法域名：www.localhost、www.localhost:3000、https://bad_domain.com、http://localhost:abc。\n",
+    );
+    let html = render_html_fragment_with_base_dir(md, &ExportTheme::default(), None);
+
+    assert!(
+        html.contains("<a href=\"http://localhost:3000/api\">http://localhost:3000/api</a>;"),
+        "localhost with port and isolated trailing ASCII semicolon failed: {html}"
+    );
+    assert!(
+        html.contains("<a href=\"https://LOCALHOST\">https://LOCALHOST</a>。"),
+        "case-insensitive https://LOCALHOST bare URL failed: {html}"
+    );
+    assert!(
+        html.contains("{<a href=\"https://example.com\">https://example.com</a>}"),
+        "braced bare URL must not swallow trailing closing brace: {html}"
+    );
+    assert!(
+        html.contains("{<a href=\"https://example.com/items/%7Bid%7D\">https://example.com/items/{id}</a>}")
+            || html.contains("{<a href=\"https://example.com/items/{id}\">https://example.com/items/{id}</a>}"),
+        "balanced braces inside URL must be preserved while outer brace is trimmed: {html}"
+    );
+    assert!(
+        html.contains("<a href=\"https://example.com/docs\">https://example.com/docs</a>; 后续内容。"),
+        "isolated trailing ASCII semicolon must be stripped from bare URL: {html}"
+    );
+    assert!(
+        !html.contains("href=\"https://www.localhost\"")
+            && !html.contains("href=\"https://www.localhost:3000\"")
+            && html.contains("www.localhost、www.localhost:3000"),
+        "www.localhost must remain rejected: {html}"
+    );
+    assert!(
+        !html.contains("href=\"https://bad_domain.com\"")
+            && html.contains("https://bad_domain.com"),
+        "http(s) domain with underscore in last two segments must be rejected: {html}"
+    );
+    assert!(
+        !html.contains("href=\"http://localhost:abc\"") && html.contains("http://localhost:abc"),
+        "non-numeric port on localhost must be rejected: {html}"
+    );
+}
+
+#[test]
 fn toc_heading_ids_reuse_gmark_markdown_slugify_without_drift() {
     let headings = [
         "1. 快速上手（基础）",
