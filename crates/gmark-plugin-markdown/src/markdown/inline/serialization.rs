@@ -67,6 +67,8 @@ pub(super) fn serialize_fragment_run_markdown_with_offset_map(
 
         let escaped = if let Some(math) = fragment.math.as_ref() {
             identity_text_with_offset_map(&math.source)
+        } else if let Some(image) = fragment.image.as_ref() {
+            identity_text_with_offset_map(&image.source)
         } else if matches!(fragment.link, Some(InlineLink::Autolink { .. })) {
             identity_text_with_offset_map(&fragment.text)
         } else if fragment.style.code {
@@ -183,6 +185,7 @@ impl InlineTextTree {
                         link: fragment.link.clone(),
                         footnote: fragment.footnote.clone(),
                         math: None,
+                        image: None,
                     });
                 }
                 if split_offset < fragment_len {
@@ -193,6 +196,7 @@ impl InlineTextTree {
                         link: fragment.link.clone(),
                         footnote: fragment.footnote.clone(),
                         math: None,
+                        image: None,
                     });
                 }
             }
@@ -245,12 +249,15 @@ impl InlineTextTree {
                 };
             }
 
-            // Typing at a delimited-fragment or autolink boundary should produce
-            // plain text, not extend the span past its visible closing/opening
-            // boundary (e.g. typing ` 你好` after `https://a.com` must stay plain).
-            let is_autolink = matches!(fragment.link, Some(InlineLink::Autolink { .. }));
+            // Typing at a delimited-fragment, autolink, or inline-image boundary
+            // should produce plain text, not extend the span past its visible
+            // boundary (e.g. typing ` 你好` after `https://a.com` or a linked badge).
+            let blocks_boundary_inherit = fragment.style.code
+                || fragment.style.strikethrough
+                || matches!(fragment.link, Some(InlineLink::Autolink { .. }))
+                || fragment.image.is_some();
             if clamped == fragment_end && index + 1 == self.fragments.len() {
-                return if fragment.style.code || fragment.style.strikethrough || is_autolink {
+                return if blocks_boundary_inherit {
                     InlineInsertionAttributes::default()
                 } else {
                     InlineInsertionAttributes {
@@ -264,7 +271,7 @@ impl InlineTextTree {
             }
 
             if clamped == fragment_start && index == 0 {
-                return if fragment.style.code || fragment.style.strikethrough || is_autolink {
+                return if blocks_boundary_inherit {
                     InlineInsertionAttributes::default()
                 } else {
                     InlineInsertionAttributes {

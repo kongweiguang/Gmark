@@ -23,6 +23,7 @@ pub(super) fn parse_autolink(
         }),
         footnote: None,
         math: None,
+        image: None,
     }];
 
     let normalized_start = builder.normalized_len;
@@ -56,6 +57,8 @@ pub(super) fn parse_autolink(
             && last.footnote == fragment.footnote
             && last.math.is_none()
             && fragment.math.is_none()
+            && last.image.is_none()
+            && fragment.image.is_none()
         {
             last.text.push_str(&fragment.text);
         } else {

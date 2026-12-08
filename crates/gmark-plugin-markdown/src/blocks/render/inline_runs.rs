@@ -161,6 +161,7 @@ impl Block {
                     link: None,
                     footnote: None,
                     math: None,
+                    image: None,
                 };
                 children.extend(self.render_inline_text_word_segments(
                     &text[cursor..span.range.start],
@@ -175,6 +176,13 @@ impl Block {
             if let Some(math) = span.math.as_ref() {
                 let highlight = inline_range_find_highlight(&span.range, find_matches);
                 children.push(self.render_inline_math_segment(math, span, highlight, &run_ctx, cx));
+            } else if let Some(image) = span.image.as_ref() {
+                let highlight = inline_range_find_highlight(&span.range, find_matches);
+                children.push(
+                    self.render_inline_image_segment(
+                        image, span_text, span, highlight, &run_ctx, cx,
+                    ),
+                );
             } else {
                 children.extend(self.render_inline_text_word_segments(
                     span_text,
@@ -195,6 +203,7 @@ impl Block {
                 link: None,
                 footnote: None,
                 math: None,
+                image: None,
             };
             children.extend(self.render_inline_text_word_segments(
                 &text[cursor..],

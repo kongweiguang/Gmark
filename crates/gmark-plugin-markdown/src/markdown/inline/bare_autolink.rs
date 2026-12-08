@@ -29,6 +29,7 @@ pub(super) fn parse_bare_autolink(
         }),
         footnote: None,
         math: None,
+        image: None,
     };
 
     let normalized_start = builder.normalized_len;

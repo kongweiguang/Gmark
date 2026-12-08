@@ -2,8 +2,28 @@
 
 //! GFM 裸 URL 自动链接与统一行内图片/链接包图徽章回归测试。
 
-use gmark_plugin_markdown::{Block, BlockKind, BlockRecord, InlineLink, InlineTextTree};
-use gpui::{AppContext, TestAppContext};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gmark_application::OpenEntryPoint;
+use gmark_document_core::FormatId;
+use gmark_plugin_markdown::{
+    AssetKey, AssetState, Block, BlockKind, BlockRecord, ImageReferenceDefinition,
+    ImageReferenceDefinitions, ImageTarget, InlineLink, InlineTextTree, LinkReferenceDefinition,
+    LinkReferenceDefinitions, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
+    MarkdownView, MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
+    parse_standalone_image,
+};
+use gmark_ui::i18n::I18nManager;
+use gmark_ui::theme::ThemeManager;
+use gmark_ui::visual_preferences::VisualPreferencesManager;
+use gmark_workbench::DocumentOpenRequest;
+use gpui::{
+    App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
+    Window, div,
+};
+use tempfile::TempDir;
 
 /// 验证 `http://`、`https://`、`www.` 裸 URL 解析、`www.` 自动补全协议头及原文无损往返。
 #[test]
@@ -208,4 +228,357 @@ async fn bare_autolink_skips_empty_projection_delimiters_and_edits_cleanly(cx: &
             assert_eq!(block.projected_delimiter_ranges().len(), 2);
         });
     });
+}
+
+/// 验证行内图片（直链与参考式）是一等公民、不合并相邻图片片段、不误伤转义与行内代码，并完整保留独立图片 `{width=N%}`。
+#[test]
+fn inline_image_first_class_parsing_normalization_and_roundtrip() {
+    let source = "前缀 ![icon](./my_icon.svg) 中间 ![logo][brand] 后缀";
+    let tree = InlineTextTree::from_markdown(source);
+    assert!(tree.has_mixed_inline_visuals());
+    assert_eq!(tree.visible_text(), source);
+    assert_eq!(tree.serialize_markdown(), source);
+
+    let image_fragments: Vec<_> = tree
+        .fragments
+        .iter()
+        .filter(|fragment| fragment.image.is_some())
+        .collect();
+    assert_eq!(image_fragments.len(), 2);
+    assert_eq!(
+        image_fragments[0].image.as_ref().map(|i| i.source.as_str()),
+        Some("![icon](./my_icon.svg)")
+    );
+    assert_eq!(
+        image_fragments[0].image.as_ref().map(|i| &i.syntax.target),
+        Some(&ImageTarget::Direct {
+            src: "./my_icon.svg".to_owned(),
+            title: None,
+        })
+    );
+    assert_eq!(
+        image_fragments[1].image.as_ref().map(|i| &i.syntax.target),
+        Some(&ImageTarget::Reference {
+            label: "brand".to_owned(),
+        })
+    );
+
+    // 相邻行内图片不得在 normalize_fragments 中被合并。
+    let adjacent = InlineTextTree::from_markdown("![a](a.svg)![b](b.svg)");
+    assert_eq!(adjacent.fragments.len(), 2);
+    assert!(adjacent.fragments[0].image.is_some());
+    assert!(adjacent.fragments[1].image.is_some());
+    assert_eq!(adjacent.serialize_markdown(), "![a](a.svg)![b](b.svg)");
+
+    // 行内代码与转义形式不得被解析为行内图片。
+    let literal = InlineTextTree::from_markdown("`![a](a.svg)` 与 \\![b](b.svg)");
+    assert!(
+        literal
+            .fragments
+            .iter()
+            .all(|fragment| fragment.image.is_none())
+    );
+
+    // 独立成行图片及 `{width=50%}` 仍保持无损往返与 StandaloneImage 识别。
+    let standalone = "![封面](./cover_img.png){width=50%}";
+    let standalone_tree = InlineTextTree::from_markdown(standalone);
+    assert_eq!(standalone_tree.serialize_markdown(), standalone);
+    let parsed_standalone = parse_standalone_image(&standalone_tree.visible_text());
+    assert!(parsed_standalone.is_some());
+    assert_eq!(parsed_standalone.map(|s| s.width_percent), Some(50));
+}
+
+/// 验证 `[![alt](img)](url)` 链接包图徽章让 `InlineImage` 与 `InlineLink` 正交共存且偏移映射精确。
+#[test]
+fn linked_image_badge_coexists_orthogonally_with_exact_offset_map() {
+    let badge = "[![CI](https://example.com/ci_badge.svg)](https://github.com/kongweiguang/gmark)";
+    let tree = InlineTextTree::from_markdown(badge);
+    assert!(tree.has_mixed_inline_visuals());
+    assert_eq!(tree.fragments.len(), 1);
+    let frag = &tree.fragments[0];
+    assert_eq!(
+        frag.image.as_ref().map(|img| img.source.as_str()),
+        Some("![CI](https://example.com/ci_badge.svg)")
+    );
+    assert_eq!(
+        frag.link.as_ref().map(|link| link.open_target().into_owned()),
+        Some("https://github.com/kongweiguang/gmark".to_owned())
+    );
+
+    let map = tree.markdown_offset_map();
+    assert_eq!(map.markdown(), badge);
+    let visible_len = tree.visible_len();
+    assert_eq!(map.visible_to_markdown_offset(0), 1);
+    assert_eq!(map.visible_to_markdown_offset(visible_len), 1 + visible_len);
+    assert_eq!(map.markdown_to_visible_offset(0), 0);
+    assert_eq!(map.markdown_to_visible_offset(badge.len()), visible_len);
+
+    // 同一链接内混合正文与图片徽章，完整往返。
+    let mixed = "[版本 ![v1](./v1_badge.svg) 说明](https://example.com/releases)";
+    let mixed_tree = InlineTextTree::from_markdown(mixed);
+    assert_eq!(mixed_tree.serialize_markdown(), mixed);
+    assert_eq!(mixed_tree.fragments.len(), 3);
+    assert!(mixed_tree.fragments.iter().all(|f| f.link.is_some()));
+    assert!(mixed_tree.fragments[0].image.is_none());
+    assert!(mixed_tree.fragments[1].image.is_some());
+    assert!(mixed_tree.fragments[2].image.is_none());
+
+    // 参考式链接包裹参考式图片。
+    let mut link_refs: LinkReferenceDefinitions = HashMap::new();
+    link_refs.insert(
+        "repo".to_owned(),
+        LinkReferenceDefinition {
+            destination: "https://github.com/kongweiguang/gmark".to_owned(),
+            title: None,
+        },
+    );
+    let ref_badge = "[![logo][brand]][repo]";
+    let ref_tree = InlineTextTree::from_markdown_with_link_references(ref_badge, &link_refs);
+    assert_eq!(ref_tree.serialize_markdown(), ref_badge);
+    assert_eq!(ref_tree.fragments.len(), 1);
+    assert!(ref_tree.fragments[0].image.is_some());
+    assert_eq!(
+        ref_tree.fragments[0]
+            .link
+            .as_ref()
+            .map(|l| l.open_target().into_owned()),
+        Some("https://github.com/kongweiguang/gmark".to_owned())
+    );
+}
+
+/// 验证段落与标题内行内本地图片/徽章的请求收集、独立图去重及世代安全资产状态更新。
+#[gpui::test]
+async fn inline_image_asset_requests_and_generation_safe_state_updates(cx: &mut TestAppContext) {
+    let base_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon");
+    let expected_svg = base_dir.join("gmark-icon.svg");
+    let expected_png = base_dir.join("gmark-icon-32.png");
+    let mut img_refs: ImageReferenceDefinitions = HashMap::new();
+    img_refs.insert(
+        "icon".to_owned(),
+        ImageReferenceDefinition {
+            src: "gmark-icon-32.png".to_owned(),
+            title: None,
+        },
+    );
+
+    let paragraph = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut block = Block::with_record(
+                cx,
+                BlockRecord::new(
+                    BlockKind::Paragraph,
+                    InlineTextTree::from_markdown(
+                        "徽章 [![GMark](gmark-icon.svg)](https://example.com) 与 ![图标][icon] 重复 ![GMark](gmark-icon.svg)",
+                    ),
+                ),
+            );
+            block.set_runtime_context(
+                Some(base_dir.clone()),
+                Arc::new(img_refs.clone()),
+                Arc::default(),
+                Arc::default(),
+            );
+            block
+        })
+    });
+
+    let standalone = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut block = Block::with_record(
+                cx,
+                BlockRecord::new(
+                    BlockKind::Paragraph,
+                    InlineTextTree::from_markdown("![独立图](gmark-icon.svg){width=60%}"),
+                ),
+            );
+            block.set_runtime_context(
+                Some(base_dir.clone()),
+                Arc::new(img_refs.clone()),
+                Arc::default(),
+                Arc::default(),
+            );
+            block
+        })
+    });
+
+    cx.update(|cx| {
+        paragraph.update(cx, |block, _cx| {
+            let requests = block.local_inline_image_requests();
+            assert_eq!(requests.len(), 2, "duplicate local inline image paths should deduplicate");
+            assert_eq!(requests[0].path, expected_svg);
+            assert_eq!(requests[1].path, expected_png);
+
+            let key = AssetKey::new("doc/1/1/gmark-icon.svg#inline-image", "v1", 64, 64);
+            let stale_key = AssetKey::new("doc/1/0/gmark-icon.svg#inline-image", "v0", 64, 64);
+            assert!(block.bind_inline_image_asset_state(
+                expected_svg.clone(),
+                key.clone(),
+                AssetState::Loading {
+                    generation: 1,
+                    last_good: None,
+                },
+            ));
+            // 旧世代 key 不得污染当前状态。
+            assert!(!block.set_inline_image_asset_state(
+                &stale_key,
+                AssetState::Failed {
+                    generation: 0,
+                    error: "stale".to_owned(),
+                    last_good: None,
+                },
+            ));
+            assert!(block.set_inline_image_asset_state(
+                &key,
+                AssetState::Failed {
+                    generation: 1,
+                    error: "decode err".to_owned(),
+                    last_good: None,
+                },
+            ));
+            let image_syntax = block.record.title.fragments[1]
+                .image
+                .as_ref()
+                .map(|img| img.syntax.clone())
+                .expect("linked badge fragment must carry image syntax");
+            let runtime = block
+                .inline_image_runtime_for_syntax(&image_syntax)
+                .expect("inline image runtime should resolve local SVG");
+            assert_eq!(runtime.asset_key.as_ref(), Some(&key));
+            assert_eq!(runtime.asset_state.error_message(), Some("decode err"));
+        });
+
+        standalone.update(cx, |block, _cx| {
+            assert!(block.renders_as_standalone_image());
+            assert!(
+                block.local_inline_image_requests().is_empty(),
+                "standalone image must stay on standalone image_runtime without duplicating inline requests"
+            );
+        });
+    });
+}
+
+struct InlineTestHost(Entity<MarkdownView>);
+
+impl Render for InlineTestHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// 端到端验证普通段落与表格单元格内的本地行内图片及链接包图徽章统一走 `AssetManager` 解码、
+/// 克制行高渲染并保留透明棋盘底纹。
+#[gpui::test]
+async fn markdown_view_decodes_and_renders_inline_images_and_linked_badges_uniformly(
+    cx: &mut TestAppContext,
+) {
+    let icon_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon");
+    let svg_abs = icon_root
+        .join("gmark-icon.svg")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let png_abs = icon_root
+        .join("gmark-icon-64.png")
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let markdown = format!(
+        "段落徽章 [![GMark]({svg_abs})](https://github.com/kongweiguang/gmark) 与文字。\n\n\
+         | 状态 | 图示 |\n\
+         | --- | --- |\n\
+         | 正常 | 图标 ![ok]({png_abs}) |\n"
+    );
+
+    let dir = TempDir::new().expect("tempdir");
+    let md_path = dir.path().join("inline_media.md");
+    std::fs::write(&md_path, &markdown).expect("write md");
+
+    cx.update(|cx: &mut App| {
+        cx.set_global(ThemeManager::default());
+        cx.set_global(I18nManager::default());
+        VisualPreferencesManager::init(cx, Default::default());
+        cx.set_global(MarkdownEditorSettings::default());
+        cx.set_global(SharedRenderAssetManager::default());
+        cx.set_global(SharedMarkdownViewState::default());
+    });
+
+    let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
+    let handle = cx.update(|cx| {
+        factory
+            .create_markdown_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    md_path,
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open markdown handle")
+    });
+    let view = handle.markdown_view().clone();
+    cx.update(|cx| {
+        view.update(cx, |v, cx| v.set_view_mode(MarkdownViewMode::Live, cx));
+    });
+    let view_for_window = view.clone();
+    let (_, vcx) = cx.add_window_view(move |_window, _cx| InlineTestHost(view_for_window));
+    vcx.run_until_parked();
+    vcx.run_until_parked();
+
+    // 段落链接包图徽章与表格单元格行内图片均应由 AssetManager 解码就绪。
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let visible = view_ref.tree().visible_blocks();
+
+        let para = visible
+            .iter()
+            .find(|v| v.entity.read(cx).display_text().contains("段落徽章"))
+            .expect("paragraph with linked badge must exist");
+        let para_block = para.entity.read(cx);
+        assert!(
+            para_block
+                .inline_image_asset_states
+                .values()
+                .any(|(_, state)| state.last_good().is_some()),
+            "paragraph linked SVG badge must decode via AssetManager"
+        );
+
+        let table = visible
+            .iter()
+            .find(|v| v.entity.read(cx).kind() == BlockKind::Table)
+            .expect("table block must exist");
+        let table_runtime = table
+            .entity
+            .read(cx)
+            .table_runtime
+            .clone()
+            .expect("table runtime must exist");
+        let image_cell = table_runtime
+            .rows
+            .iter()
+            .flatten()
+            .find(|cell| cell.read(cx).display_text().contains("图标"))
+            .expect("table cell with inline image must exist");
+        let cell_block = image_cell.read(cx);
+        assert!(cell_block.has_mixed_inline_visuals());
+        assert!(
+            cell_block
+                .inline_image_asset_states
+                .values()
+                .any(|(_, state)| state.last_good().is_some()),
+            "table cell inline PNG must decode via AssetManager through the unified pipeline"
+        );
+    });
+
+    // 验证链接包图徽章渲染了统一选择器且行高保持克制，同时保留透明棋盘底纹。
+    let linked_bounds = vcx
+        .debug_bounds("inline-linked-image-run")
+        .expect("linked inline badge must render");
+    assert!(
+        f32::from(linked_bounds.size.height) <= 32.0,
+        "paragraph inline badge height must remain restrained, got {:?}",
+        linked_bounds.size.height
+    );
+    assert!(
+        vcx.debug_bounds("media-transparency-backdrop").is_some(),
+        "transparent inline PNG/SVG must paint checkerboard backdrop"
+    );
 }

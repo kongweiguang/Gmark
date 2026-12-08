@@ -220,6 +220,7 @@ pub(super) fn push_projected_fragment(
             link: None,
             footnote: None,
             math: None,
+            image: None,
         });
         segments.push(ExpandedInlineSegment {
             display_range: *display_cursor..*display_cursor + marker_len,
@@ -266,6 +267,7 @@ pub(super) fn push_projected_fragment(
             link: None,
             footnote: None,
             math: None,
+            image: None,
         });
         segments.push(ExpandedInlineSegment {
             display_range: *display_cursor..*display_cursor + marker_len,

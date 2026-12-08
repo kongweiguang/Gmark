@@ -10,7 +10,7 @@ use crate::markdown::link::LinkReferenceDefinitions;
 impl InlineTextTree {
     pub fn selection_supports_toolbar(&self, range: Range<usize>) -> bool {
         self.all_selected_fragments(range, |fragment| {
-            fragment.math.is_none() && fragment.footnote.is_none()
+            fragment.math.is_none() && fragment.footnote.is_none() && fragment.image.is_none()
         })
     }
 
@@ -187,6 +187,7 @@ impl InlineTextTree {
                 link: inserted_attributes.link,
                 footnote: inserted_attributes.footnote,
                 math: inserted_attributes.math,
+                image: None,
             });
         }
         temp.append_tree(after);
@@ -217,6 +218,7 @@ impl InlineTextTree {
                 link: inserted_attributes.link,
                 footnote: inserted_attributes.footnote,
                 math: inserted_attributes.math,
+                image: None,
             });
         }
         temp.append_tree(after);
@@ -286,6 +288,8 @@ impl InlineTextTree {
                 && last.footnote == fragment.footnote
                 && last.math.is_none()
                 && fragment.math.is_none()
+                && last.image.is_none()
+                && fragment.image.is_none()
             {
                 last.text.push_str(&fragment.text);
                 continue;

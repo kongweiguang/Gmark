@@ -1,20 +1,238 @@
 // @author kongweiguang
 
+use super::inline_runs::{InlineRunRenderCtx, InlineTextSegmentOpts};
 use super::*;
+use crate::render::block::LinkFollowCursor;
+
+/// 计算行内图片在克制行高约束下的逻辑展示尺寸，兼顾等比缩放与窄屏不溢出。
+pub(super) fn inline_image_display_size(
+    intrinsic_logical_size: Option<(u32, u32)>,
+    max_height_px: f32,
+    max_width_cap_px: f32,
+) -> Option<(f32, f32)> {
+    let (width, height) = intrinsic_logical_size?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let width = width as f32;
+    let height = height as f32;
+    let scale = (max_height_px.max(1.0) / height)
+        .min(max_width_cap_px.max(1.0) / width)
+        .min(1.0);
+    Some(((width * scale).max(1.0), (height * scale).max(1.0)))
+}
+
+/// 渲染紧凑行内图片加载/失败重试占位胶囊，避免在正文行内撑裂行高。
+fn render_compact_inline_image_placeholder(
+    runtime: &ImageRuntime,
+    height_px: f32,
+    loading: bool,
+    theme: &Theme,
+    strings: &I18nStrings,
+    retry_block: Option<WeakEntity<Block>>,
+) -> AnyElement {
+    let wb = &theme.colors.workbench;
+    let ms = &theme.markdown_style;
+    let label = if loading {
+        if runtime.alt.trim().is_empty() {
+            SharedString::from(strings.image_loading_without_alt.clone())
+        } else {
+            SharedString::from(
+                strings
+                    .image_loading_with_alt_template
+                    .replace("{alt}", &runtime.alt),
+            )
+        }
+    } else {
+        fallback_image_label(&runtime.alt, strings)
+    };
+    let pill = div()
+        .debug_selector(move || {
+            if loading {
+                "inline-image-loading".to_owned()
+            } else {
+                "inline-image-fallback".to_owned()
+            }
+        })
+        .h(px(height_px.max(18.0)))
+        .max_w(px(200.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .overflow_hidden()
+        .rounded(px(ms.blocks.image_radius.min(4.0)))
+        .border(px(1.0))
+        .border_color(wb.border_subtle)
+        .bg(wb.elevated_surface)
+        .text_size(px((ms.typography.code_size - 1.0).max(11.0)))
+        .text_color(wb.text_secondary)
+        .child(
+            svg()
+                .path(super::media_cards::MEDIA_IMAGE_ICON)
+                .size(px(12.0))
+                .flex_shrink_0()
+                .text_color(wb.text_secondary),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .truncate()
+                .child(label),
+        );
+
+    if let Some(block) = retry_block {
+        pill.id(ElementId::Name(
+            format!("inline-image-retry-{}", runtime.src).into(),
+        ))
+        .cursor_pointer()
+        .hover(|this| this.bg(wb.control_hover))
+        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_event, _window, cx| {
+            cx.stop_propagation();
+            let _ = block.update(cx, |block, cx| block.request_image_retry(cx));
+        })
+        .into_any_element()
+    } else {
+        pill.into_any_element()
+    }
+}
 
 impl Block {
+    /// 统一渲染普通段落、列表、标题、引用与表格单元格中的行内图片及链接包图徽章。
+    pub(super) fn render_inline_image_segment(
+        &self,
+        image: &crate::markdown::inline::InlineImage,
+        span_text: &str,
+        span: &crate::markdown::inline::InlineSpan,
+        find_highlight: MixedInlineFindHighlight,
+        run_ctx: &InlineRunRenderCtx<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = run_ctx
+            .selection
+            .as_ref()
+            .is_some_and(|sel| sel.start < span.range.end && sel.end > span.range.start);
+        let Some(runtime) = self.inline_image_runtime_for_syntax(&image.syntax) else {
+            // 未定义参考式图片回退为普通文本渲染，不制造空占位符。
+            return self.render_inline_text_segment(
+                span_text,
+                span,
+                InlineTextSegmentOpts {
+                    find_highlight,
+                    selected,
+                    probe_range: run_ctx.track_segments.then_some(span.range.clone()),
+                },
+                run_ctx.theme,
+                run_ctx.style,
+                cx,
+            );
+        };
+
+        let strings = cx.global::<I18nManager>().strings_arc();
+        let content = self.render_inline_image_content(
+            &runtime,
+            run_ctx.theme,
+            &strings,
+            run_ctx.style.font_size,
+            cx,
+        );
+
+        let mut container = div()
+            .debug_selector(|| "inline-image-run".to_owned())
+            .relative()
+            .mx(px(2.0))
+            .max_w(Length::Definite(relative(1.0)))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .child(content);
+
+        match find_highlight {
+            MixedInlineFindHighlight::None => {}
+            MixedInlineFindHighlight::Match => {
+                container = container
+                    .rounded(px(2.0))
+                    .bg(run_ctx.theme.colors.find_match_bg);
+            }
+            MixedInlineFindHighlight::ActiveMatch => {
+                let mut active_border = run_ctx.theme.colors.find_match_active_bg;
+                active_border.a = (active_border.a * 1.9).clamp(0.65, 0.92);
+                container = container
+                    .rounded(px(2.5))
+                    .border(px(1.0))
+                    .border_color(active_border)
+                    .bg(run_ctx.theme.colors.find_match_active_bg);
+            }
+        }
+        if selected {
+            container = container
+                .rounded(px(2.0))
+                .bg(run_ctx.theme.colors.workbench.selection);
+        }
+        if run_ctx.track_segments {
+            container = container.child(super::selectable_elements::segment_bounds_probe_canvas(
+                span.range.clone(),
+                std::sync::Arc::clone(&self.mixed_inline_segment_bounds),
+            ));
+        }
+
+        if let Some(link) = span.link.clone() {
+            let linked = container
+                .debug_selector(|| "inline-linked-image-run".to_owned())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(Self::on_rendered_link_mouse_down),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |block, event: &MouseUpEvent, _window, cx| {
+                        if event.modifiers.secondary(cx) {
+                            block.open_rendered_link(&link, cx);
+                        }
+                    }),
+                );
+            return LinkFollowCursor {
+                child: linked.into_any_element(),
+            }
+            .into_any_element();
+        }
+
+        container.into_any_element()
+    }
+
+    /// 渲染单个行内图片内容：按字号自适应克制行高（表格单元格保留 `image_cell_placeholder_height` 上限），
+    /// 本地图片/SVG 复用 `AssetManager` 解码结果与裁剪透明棋盘底纹，远端图片沿用 GPUI 加载与回退。
     pub(super) fn render_inline_image_content(
         &self,
         runtime: &ImageRuntime,
         theme: &Theme,
         strings: &I18nStrings,
+        font_size: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let d = &theme.dimensions;
         let source = runtime.resolved_source.clone();
-        let max_height = px(d.image_cell_placeholder_height);
-        let max_width =
-            Length::Definite(px((d.image_cell_placeholder_height * 1.6).max(48.0)).into());
+        let line_height_cap = (font_size * 1.45).max(20.0);
+        let max_height_px = if self.is_table_cell() {
+            d.image_cell_placeholder_height.max(line_height_cap)
+        } else {
+            line_height_cap
+        };
+        let max_width_cap_px = if self.is_table_cell() {
+            (d.image_cell_placeholder_height * 2.0).max(180.0)
+        } else {
+            (line_height_cap * 10.0).max(220.0)
+        };
+        let placeholder_height_px = if self.is_table_cell() {
+            d.image_cell_placeholder_height.min(44.0).max(line_height_cap)
+        } else {
+            line_height_cap
+        };
+        let max_height = px(max_height_px);
         let placeholder_theme = theme.clone();
         let loading_theme = theme.clone();
         let placeholder_strings = strings.clone();
@@ -29,16 +247,33 @@ impl Block {
             if let Some(asset) = runtime.asset_state.last_good()
                 && let Some(render_image) = asset.render_image()
             {
-                let image_el = img(render_image)
-                    .max_w(max_width)
-                    .max_h(max_height)
-                    .object_fit(ObjectFit::Contain);
+                let fitted = inline_image_display_size(
+                    asset.intrinsic_logical_size(),
+                    max_height_px,
+                    max_width_cap_px,
+                );
+                let image_el = match fitted {
+                    Some((width, height)) => img(render_image)
+                        .w(px(width))
+                        .h(px(height))
+                        .max_w(Length::Definite(relative(1.0)))
+                        .max_h(max_height)
+                        .object_fit(ObjectFit::Contain),
+                    None => img(render_image)
+                        .max_w(Length::Definite(relative(1.0)))
+                        .max_h(max_height)
+                        .object_fit(ObjectFit::Contain),
+                };
                 if asset.has_transparency() {
                     let c = &theme.colors;
-                    div()
+                    let mut frame = div()
                         .relative()
-                        .max_w(max_width)
-                        .max_h(max_height)
+                        .max_w(Length::Definite(relative(1.0)))
+                        .max_h(max_height);
+                    if let Some((width, height)) = fitted {
+                        frame = frame.w(px(width)).h(px(height));
+                    }
+                    frame
                         .child(gmark_ui::transparency_backdrop_canvas(
                             c.media_backdrop_light,
                             c.media_backdrop_dark,
@@ -53,21 +288,22 @@ impl Block {
             } else if runtime.asset_state.error_message().is_some()
                 && !runtime.asset_state.is_loading()
             {
-                render_image_placeholder_with_retry(
+                render_compact_inline_image_placeholder(
                     runtime,
-                    max_width,
-                    max_height,
+                    placeholder_height_px,
+                    false,
                     &placeholder_theme,
                     &placeholder_strings,
-                    retry_block.clone(),
+                    Some(retry_block.clone()),
                 )
             } else {
-                render_loading_placeholder(
+                render_compact_inline_image_placeholder(
                     runtime,
-                    max_width,
-                    max_height,
+                    placeholder_height_px,
+                    true,
                     &loading_theme,
                     &loading_strings,
+                    None,
                 )
             }
         } else {
@@ -75,26 +311,27 @@ impl Block {
                 ImageResolvedSource::Local(path) => img(path),
                 ImageResolvedSource::Remote(uri) => img(uri),
             }
-            .max_w(max_width)
+            .max_w(Length::Definite(relative(1.0)))
             .max_h(max_height)
             .object_fit(ObjectFit::Contain)
             .with_fallback(move || {
-                render_image_placeholder_with_retry(
+                render_compact_inline_image_placeholder(
                     &runtime_for_fallback,
-                    max_width,
-                    max_height,
+                    placeholder_height_px,
+                    false,
                     &placeholder_theme,
                     &placeholder_strings,
-                    retry_block.clone(),
+                    Some(retry_block.clone()),
                 )
             })
             .with_loading(move || {
-                render_loading_placeholder(
+                render_compact_inline_image_placeholder(
                     &runtime_for_loading,
-                    max_width,
-                    max_height,
+                    placeholder_height_px,
+                    true,
                     &loading_theme,
                     &loading_strings,
+                    None,
                 )
             })
             .into_any_element()
@@ -103,76 +340,11 @@ impl Block {
         div()
             .flex()
             .flex_shrink_0()
+            .max_w(Length::Definite(relative(1.0)))
             .items_center()
             .justify_center()
             .child(image)
             .into_any_element()
-    }
-
-    pub(super) fn render_table_cell_inline_images(
-        &self,
-        theme: &Theme,
-        strings: &I18nStrings,
-        font_weight: FontWeight,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let segments = parse_table_cell_inline_images(&self.record.title.serialize_markdown());
-        if !segments
-            .iter()
-            .any(|segment| matches!(segment, TableCellInlineImageSegment::Image { .. }))
-        {
-            return None;
-        }
-
-        let mut children = Vec::new();
-        for segment in segments {
-            match segment {
-                TableCellInlineImageSegment::Text(text) => {
-                    if text.is_empty() {
-                        continue;
-                    }
-                    let tree = self.inline_tree_from_markdown_with_context(&text);
-                    children.extend(self.render_inline_tree_children(
-                        &tree,
-                        theme,
-                        theme.colors.text_default,
-                        theme.typography.text_size,
-                        font_weight,
-                        cx,
-                    ));
-                }
-                TableCellInlineImageSegment::Image { markdown, syntax } => {
-                    if let Some(runtime) = self.image_runtime_for_syntax(syntax) {
-                        children
-                            .push(self.render_inline_image_content(&runtime, theme, strings, cx));
-                    } else {
-                        let tree = crate::markdown::inline::InlineTextTree::plain(markdown);
-                        children.extend(self.render_inline_tree_children(
-                            &tree,
-                            theme,
-                            theme.colors.text_default,
-                            theme.typography.text_size,
-                            font_weight,
-                            cx,
-                        ));
-                    }
-                }
-            }
-        }
-
-        Some(
-            div()
-                .w_full()
-                .min_w(px(0.0))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .text_size(px(theme.typography.text_size))
-                .line_height(rems(theme.typography.text_line_height))
-                .children(children)
-                .into_any_element(),
-        )
     }
 
     pub(super) fn render_shell(

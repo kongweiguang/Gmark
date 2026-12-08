@@ -24,7 +24,6 @@ use crate::markdown::html::{
 };
 #[cfg(feature = "native-html-render")]
 use crate::markdown::image::resolve_image_source;
-use crate::markdown::image::{TableCellInlineImageSegment, parse_table_cell_inline_images};
 use crate::markdown::table::{TableAxisHighlight, TableAxisKind, TableColumnLayout};
 use crate::render::latex::{parse_display_math_source, render_display_math_svg};
 use crate::render::mermaid::{

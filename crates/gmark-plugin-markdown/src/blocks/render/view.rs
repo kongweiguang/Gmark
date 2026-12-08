@@ -200,21 +200,6 @@ impl Render for Block {
                     .into_any_element();
             }
 
-            if !focused
-                && let Some(inline_images) = self.render_table_cell_inline_images(
-                    &theme,
-                    &strings,
-                    if style_as_header {
-                        header_weight
-                    } else {
-                        FontWeight::NORMAL
-                    },
-                    cx,
-                )
-            {
-                return cell_base.child(inline_images).into_any_element();
-            }
-
             return cell_base
                 .child(self.render_text_or_mixed_inline_visuals(
                     &theme,

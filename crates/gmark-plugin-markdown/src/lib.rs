@@ -88,14 +88,14 @@ pub use markdown::html::{
 };
 pub use markdown::image::{
     ImageReferenceDefinition, ImageReferenceDefinitions, ImageResolvedSource, ImageSyntax,
-    ImageTarget, ResolvedImageTarget, TableCellInlineImageSegment, normalize_reference_label,
-    parse_image_reference_definitions, parse_standalone_image, parse_table_cell_inline_images,
-    resolve_image_source, rewrite_standalone_image_width,
+    ImageTarget, ResolvedImageTarget, normalize_reference_label, parse_image_reference_definitions,
+    parse_standalone_image, resolve_image_source, rewrite_standalone_image_width,
 };
 pub use markdown::inline::{
-    InlineEditResult, InlineFragment, InlineInsertionAttributes, InlineLink, InlineLinkHit,
-    InlineMarkdownOffsetMap, InlineMath, InlineMathDelimiter, InlineRenderCache, InlineScript,
-    InlineSpan, InlineStyle, InlineTextTree, StyleFlag, can_use_markdown_script_delimiters,
+    InlineEditResult, InlineFragment, InlineImage, InlineInsertionAttributes, InlineLink,
+    InlineLinkHit, InlineMarkdownOffsetMap, InlineMath, InlineMathDelimiter, InlineRenderCache,
+    InlineScript, InlineSpan, InlineStyle, InlineTextTree, StyleFlag,
+    can_use_markdown_script_delimiters,
 };
 pub use markdown::link::{
     LinkReferenceDefinition, LinkReferenceDefinitions, parse_link_reference_definitions,

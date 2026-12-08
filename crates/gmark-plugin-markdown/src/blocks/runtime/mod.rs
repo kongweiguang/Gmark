@@ -15,7 +15,7 @@ mod auto_pair;
 mod code;
 mod construction;
 mod image;
-pub use image::{ImageResizeSession, ImageRuntime};
+pub use image::{ImageResizeSession, ImageRuntime, InlineImageAssetRequest};
 mod mermaid;
 mod projection;
 mod resource;
@@ -352,6 +352,9 @@ pub struct Block {
     /// their stable domain node id rather than by block title text.
     pub html_image_asset_states:
         HashMap<gmark_markdown::HtmlNodeId, (crate::assets::AssetKey, crate::assets::AssetState)>,
+    /// 行内本地图片与 SVG 的世代安全解码状态，按解析后的本地路径去重索引。
+    pub inline_image_asset_states:
+        HashMap<PathBuf, (crate::assets::AssetKey, crate::assets::AssetState)>,
     image_base_dir: Option<PathBuf>,
     image_reference_definitions: Arc<ImageReferenceDefinitions>,
     link_reference_definitions: Arc<LinkReferenceDefinitions>,

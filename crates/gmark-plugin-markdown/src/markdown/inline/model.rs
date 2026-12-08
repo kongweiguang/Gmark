@@ -203,6 +203,7 @@ impl NormalizeBuilder {
             && last.link.is_none()
             && last.footnote.is_none()
             && last.math.is_none()
+            && last.image.is_none()
         {
             last.text.push_str(&text);
             return;
@@ -215,6 +216,7 @@ impl NormalizeBuilder {
             link: None,
             footnote: None,
             math: None,
+            image: None,
         });
     }
 
@@ -249,6 +251,7 @@ impl NormalizeBuilder {
             link: None,
             footnote: None,
             math: Some(math),
+            image: None,
         });
     }
 }
@@ -369,6 +372,20 @@ pub(super) fn parse_until(
             if tokens[index].ch == '['
                 && let Some(next_index) =
                     parse_footnote_reference(tokens, index, extra_style, extra_html_style, builder)
+            {
+                index = next_index;
+                continue;
+            }
+
+            if tokens[index].ch == '!'
+                && let Some(next_index) = parse_inline_image(
+                    tokens,
+                    index,
+                    extra_style,
+                    extra_html_style,
+                    builder,
+                    reference_definitions,
+                )
             {
                 index = next_index;
                 continue;

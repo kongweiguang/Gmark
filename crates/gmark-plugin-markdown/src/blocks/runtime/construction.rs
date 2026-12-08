@@ -149,6 +149,7 @@ impl Block {
             html_details_state: HashMap::new(),
             html_details_source_hash: None,
             html_image_asset_states: HashMap::new(),
+            inline_image_asset_states: HashMap::new(),
             image_base_dir: None,
             image_reference_definitions: Arc::default(),
             link_reference_definitions: Arc::default(),

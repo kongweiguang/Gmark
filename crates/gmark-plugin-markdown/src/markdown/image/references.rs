@@ -292,7 +292,7 @@ fn parse_reference_scan_html_close_tag_name(line: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-pub(super) fn parse_image_target(inner: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn parse_image_target(inner: &str) -> Option<(String, Option<String>)> {
     if inner.is_empty() {
         return None;
     }
@@ -352,7 +352,7 @@ pub(super) fn normalize_image_source(source: &str) -> String {
     }
 }
 
-pub(super) fn unescape_ascii_punctuation(input: &str) -> String {
+pub(crate) fn unescape_ascii_punctuation(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {

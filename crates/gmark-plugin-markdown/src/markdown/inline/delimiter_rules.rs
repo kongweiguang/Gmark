@@ -107,6 +107,8 @@ pub fn can_use_markdown_script_delimiters(
         && fragment.footnote.is_none()
         && previous.math.is_none()
         && fragment.math.is_none()
+        && previous.image.is_none()
+        && fragment.image.is_none()
         && styles_match_ignoring_script(previous.style, fragment.style)
 }
 

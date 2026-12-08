@@ -20,6 +20,7 @@ impl InlineTextTree {
             link: None,
             footnote: None,
             math: None,
+            image: None,
         }])
     }
 
@@ -120,6 +121,7 @@ impl InlineTextTree {
                 .is_some_and(InlineLink::is_source_preserving)
                 || fragment.footnote.is_some()
                 || fragment.math.is_some()
+                || fragment.image.is_some()
         })
     }
 
@@ -134,9 +136,9 @@ impl InlineTextTree {
     }
 
     pub fn has_mixed_inline_visuals(&self) -> bool {
-        self.fragments
-            .iter()
-            .any(|fragment| fragment.math.is_some() || fragment.style.has_script())
+        self.fragments.iter().any(|fragment| {
+            fragment.math.is_some() || fragment.image.is_some() || fragment.style.has_script()
+        })
     }
 
     pub fn has_footnote_references(&self) -> bool {

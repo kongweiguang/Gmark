@@ -18,6 +18,10 @@ use super::html::{
     HtmlAttr, HtmlInlineStyle, HtmlNode, HtmlNodeKind, has_dangerous_attrs, is_inline_tag,
     parse_html_attrs, style_for_node,
 };
+use super::image::{
+    ImageSyntax, ImageTarget, normalize_reference_label, parse_image_target,
+    unescape_ascii_punctuation,
+};
 use super::link::{LinkReferenceDefinition, LinkReferenceDefinitions, parse_link_target};
 
 /// Bitfield of active inline formatting flags for a span of text.
@@ -122,6 +126,16 @@ pub struct InlineFragment {
     pub link: Option<InlineLink>,
     pub footnote: Option<InlineFootnoteReference>,
     pub math: Option<InlineMath>,
+    pub image: Option<InlineImage>,
+}
+
+/// 保真行内图片元数据，与 [`InlineLink`] 正交共存以原生支持 `[![alt](img)](url)` 徽章链接。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineImage {
+    /// 原始 Markdown 源码，如 `![alt](src)` 或 `![alt][ref]`。
+    pub source: String,
+    /// 复用标准图片语法结构，统一解析直链与参考式图片目标。
+    pub syntax: ImageSyntax,
 }
 
 /// Source-preserving inline LaTeX math metadata.
@@ -279,6 +293,7 @@ pub struct InlineSpan {
     pub link: Option<InlineLinkHit>,
     pub footnote: Option<InlineFootnoteHit>,
     pub math: Option<InlineMath>,
+    pub image: Option<InlineImage>,
 }
 
 /// Fragment attributes inherited by inserted text at a caret position.
@@ -358,6 +373,7 @@ impl InlineRenderCache {
                         .as_ref()
                         .and_then(InlineFootnoteReference::hit),
                     math: fragment.math.clone(),
+                    image: fragment.image.clone(),
                 });
             }
 

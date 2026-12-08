@@ -166,6 +166,7 @@ pub(super) fn parse_footnote_reference(
             occurrence_index: 0,
         }),
         math: None,
+        image: None,
     }];
 
     let normalized_start = builder.normalized_len;
@@ -188,6 +189,8 @@ pub(super) fn parse_footnote_reference(
             && last.footnote == fragment.footnote
             && last.math.is_none()
             && fragment.math.is_none()
+            && last.image.is_none()
+            && fragment.image.is_none()
         {
             last.text.push_str(&fragment.text);
         } else {
@@ -199,6 +202,147 @@ pub(super) fn parse_footnote_reference(
         builder.visible_to_normalized[boundary] = normalized_end;
     }
 
+    Some(end_index + 1)
+}
+
+/// 解析行内图片语法（直链 `![alt](src)` 与参考式 `![alt][ref]` / `![ref]`），
+/// 复用 [`ImageSyntax`] 并将原始源码与结构化目标一并保存在 [`InlineImage`] 中。
+pub(super) fn parse_inline_image(
+    tokens: &[CharToken],
+    index: usize,
+    extra_style: InlineStyle,
+    extra_html_style: Option<HtmlInlineStyle>,
+    builder: &mut NormalizeBuilder,
+    reference_definitions: &LinkReferenceDefinitions,
+) -> Option<usize> {
+    if tokens.get(index)?.ch != '!'
+        || tokens.get(index + 1)?.ch != '['
+        || token_is_backslash_escaped(tokens, index)
+    {
+        return None;
+    }
+
+    let mut alt_depth = 0usize;
+    let mut cursor = index + 2;
+    let alt_end = loop {
+        let token = tokens.get(cursor)?;
+        if token.ch == '\n' || token.ch == '\r' {
+            return None;
+        }
+        if token.ch == '\\' {
+            cursor += 2;
+            continue;
+        }
+        match token.ch {
+            '[' => alt_depth += 1,
+            ']' if alt_depth == 0 => break cursor,
+            ']' => alt_depth = alt_depth.saturating_sub(1),
+            _ => {}
+        }
+        cursor += 1;
+    };
+
+    let alt_raw = tokens_to_string(&tokens[index + 2..alt_end]);
+    let alt = unescape_ascii_punctuation(&alt_raw);
+
+    let (target, end_index) = match tokens.get(alt_end + 1).map(|token| token.ch) {
+        Some('(') => {
+            let url_start = alt_end + 2;
+            let mut paren_depth = 0usize;
+            cursor = url_start;
+            let url_end = loop {
+                let token = tokens.get(cursor)?;
+                if token.ch == '\n' || token.ch == '\r' {
+                    return None;
+                }
+                if token.ch == '\\' {
+                    cursor += 2;
+                    continue;
+                }
+                match token.ch {
+                    '(' => paren_depth += 1,
+                    ')' if paren_depth == 0 => break cursor,
+                    ')' => paren_depth = paren_depth.saturating_sub(1),
+                    _ => {}
+                }
+                cursor += 1;
+            };
+            let inner = tokens_to_string(&tokens[url_start..url_end]);
+            let (src, title) = parse_image_target(&inner)?;
+            (ImageTarget::Direct { src, title }, url_end)
+        }
+        Some('[') => {
+            let ref_start = alt_end + 2;
+            cursor = ref_start;
+            let ref_end = loop {
+                let token = tokens.get(cursor)?;
+                if token.ch == '\n' || token.ch == '\r' {
+                    return None;
+                }
+                if token.ch == '\\' {
+                    cursor += 2;
+                    continue;
+                }
+                if token.ch == ']' {
+                    break cursor;
+                }
+                cursor += 1;
+            };
+            let raw_label = tokens_to_string(&tokens[ref_start..ref_end]);
+            let label_source = if raw_label.is_empty() {
+                alt.as_str()
+            } else {
+                raw_label.as_str()
+            };
+            let label = normalize_reference_label(label_source)?;
+            (ImageTarget::Reference { label }, ref_end)
+        }
+        _ => {
+            let label = normalize_reference_label(&alt)?;
+            // 简写参考图片仅在存在同名引用定义时匹配，避免误伤普通文本里的 `![foo]`。
+            if !reference_definitions.contains_key(&label) {
+                return None;
+            }
+            (ImageTarget::Reference { label }, alt_end)
+        }
+    };
+
+    let image_tokens = &tokens[index..=end_index];
+    let source = tokens_to_string(image_tokens);
+    let syntax = ImageSyntax {
+        alt,
+        target,
+        width_percent: 100,
+        has_explicit_width: false,
+    };
+    let image = InlineImage {
+        source: source.clone(),
+        syntax,
+    };
+
+    let normalized_start = builder.normalized_len;
+    let source_start = image_tokens
+        .first()
+        .map(|token| token.source_range.start)
+        .unwrap_or(0);
+    for token in image_tokens {
+        let token_len = token.source_range.len();
+        for delta in 0..=token_len {
+            builder.visible_to_normalized[token.source_range.start + delta] =
+                normalized_start + (token.source_range.start + delta - source_start);
+        }
+    }
+
+    builder.normalized_len += source.len();
+    builder.fragments.push(InlineFragment {
+        text: source,
+        style: extra_style,
+        html_style: extra_html_style,
+        link: None,
+        footnote: None,
+        math: None,
+        image: Some(image),
+    });
     Some(end_index + 1)
 }
 
@@ -251,6 +395,7 @@ pub(super) fn parse_inline_link(
         fragment.link = Some(link.clone());
         fragment.footnote = None;
         fragment.math = None;
+        // 保留标签内的 `fragment.image`，与外层 `link` 正交共存，零特判支持 `[![alt](img)](url)` 徽章链接。
         builder.normalized_len += fragment.text.len();
         if let Some(last) = builder.fragments.last_mut()
             && last.style == fragment.style
@@ -259,6 +404,8 @@ pub(super) fn parse_inline_link(
             && last.footnote == fragment.footnote
             && last.math.is_none()
             && fragment.math.is_none()
+            && last.image.is_none()
+            && fragment.image.is_none()
         {
             last.text.push_str(&fragment.text);
         } else {

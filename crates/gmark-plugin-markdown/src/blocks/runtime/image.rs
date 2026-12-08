@@ -3,6 +3,7 @@
 //! Rendered standalone image runtime state.
 
 use super::*;
+use crate::assets::{AssetKey, AssetState};
 
 /// Cached standalone image presentation state for a block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,15 +17,13 @@ pub struct ImageRuntime {
     pub resolved_source: ImageResolvedSource,
     /// Process-local bounded image preparation identity. Remote sources leave
     /// this unset and continue through GPUI's URL/resource loader unchanged.
-    pub asset_key: Option<crate::assets::AssetKey>,
+    pub asset_key: Option<AssetKey>,
     /// Explicit local preparation state projected by the editor scheduler.
-    pub asset_state: crate::assets::AssetState,
+    pub asset_state: AssetState,
 }
 
 impl ImageRuntime {
-    pub fn local_asset_state(
-        &self,
-    ) -> Option<(&crate::assets::AssetKey, &crate::assets::AssetState)> {
+    pub fn local_asset_state(&self) -> Option<(&AssetKey, &AssetState)> {
         self.asset_key.as_ref().map(|key| (key, &self.asset_state))
     }
 }
@@ -38,29 +37,112 @@ pub struct HtmlImageAssetRequest {
     pub path: PathBuf,
 }
 
+/// 块内行内本地图片（含链接包图徽章与表格单元格行内图）的资产解码请求。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InlineImageAssetRequest {
+    pub path: PathBuf,
+}
+
 impl Block {
+    /// 收集当前块内所有需要通过 `AssetManager` 解码的行内本地图片/SVG 路径（已去重）。
+    /// 独立成行图片由 `image_runtime` 独占调度，此处跳过以避免同一资源被重复解码。
+    pub fn local_inline_image_requests(&self) -> Vec<InlineImageAssetRequest> {
+        if self.image_runtime.is_some() {
+            return Vec::new();
+        }
+        let mut requests: Vec<InlineImageAssetRequest> = Vec::new();
+        for fragment in &self.record.title.fragments {
+            let Some(image) = fragment.image.as_ref() else {
+                continue;
+            };
+            let Some(resolved) = image
+                .syntax
+                .resolve_target(&self.image_reference_definitions)
+            else {
+                continue;
+            };
+            if let ImageResolvedSource::Local(path) =
+                resolve_image_source(&resolved.src, self.image_base_dir.as_deref())
+                && !requests.iter().any(|existing| existing.path == path)
+            {
+                requests.push(InlineImageAssetRequest { path });
+            }
+        }
+        requests
+    }
+
+    /// 查询指定本地行内图片路径当前绑定的资产键与世代安全解码状态。
+    pub fn inline_image_asset_state(&self, path: &Path) -> Option<(&AssetKey, &AssetState)> {
+        self.inline_image_asset_states
+            .get(path)
+            .map(|(key, state)| (key, state))
+    }
+
+    /// 绑定或更新指定行内本地图片路径对应的资产键与状态。
+    pub fn bind_inline_image_asset_state(
+        &mut self,
+        path: PathBuf,
+        key: AssetKey,
+        state: AssetState,
+    ) -> bool {
+        let entry = self
+            .inline_image_asset_states
+            .entry(path)
+            .or_insert_with(|| (key.clone(), AssetState::Idle));
+        let changed = entry.0 != key || entry.1 != state;
+        *entry = (key, state);
+        changed
+    }
+
+    /// 按资产键回写异步解码结果，确保旧世代/旧路径回调不会污染最新文档状态。
+    pub fn set_inline_image_asset_state(&mut self, key: &AssetKey, state: AssetState) -> bool {
+        let mut changed = false;
+        for (current_key, current_state) in self.inline_image_asset_states.values_mut() {
+            if current_key == key && *current_state != state {
+                *current_state = state.clone();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 为任意行内支持块解析行内图片运行时并注入已绑定的本地 `AssetManager` 状态。
+    pub fn inline_image_runtime_for_syntax(&self, syntax: &ImageSyntax) -> Option<ImageRuntime> {
+        let resolved_target = syntax.resolve_target(&self.image_reference_definitions)?;
+        let resolved_source =
+            resolve_image_source(&resolved_target.src, self.image_base_dir.as_deref());
+        let (asset_key, asset_state) = match &resolved_source {
+            ImageResolvedSource::Local(path) => self
+                .inline_image_asset_state(path)
+                .map(|(key, state)| (Some(key.clone()), state.clone()))
+                .unwrap_or((None, AssetState::Idle)),
+            ImageResolvedSource::Remote(_) => (None, AssetState::Idle),
+        };
+        Some(ImageRuntime {
+            alt: syntax.alt.clone(),
+            src: resolved_target.src,
+            title: resolved_target.title,
+            width_percent: syntax.width_percent,
+            has_explicit_width: syntax.has_explicit_width,
+            resolved_source,
+            asset_key,
+            asset_state,
+        })
+    }
+
     pub fn local_html_image_requests(&self) -> Vec<HtmlImageAssetRequest> {
-        let Some(document) = self
-            .record
-            .html
-            .as_ref()
-            .filter(|document| document.is_semantic())
-        else {
+        let Some(document) = self.record.html.as_ref().filter(|doc| doc.is_semantic()) else {
             return Vec::new();
         };
         let mut requests = Vec::new();
-        collect_html_image_requests(
-            &document.nodes,
-            self.image_base_dir.as_deref(),
-            &mut requests,
-        );
+        collect_html_image_requests(&document.nodes, self.image_base_dir.as_deref(), &mut requests);
         requests
     }
 
     pub fn html_image_asset_state(
         &self,
         node_id: gmark_markdown::HtmlNodeId,
-    ) -> Option<(&crate::assets::AssetKey, &crate::assets::AssetState)> {
+    ) -> Option<(&AssetKey, &AssetState)> {
         self.html_image_asset_states
             .get(&node_id)
             .map(|(key, state)| (key, state))
@@ -69,13 +151,13 @@ impl Block {
     pub fn bind_html_image_asset_state(
         &mut self,
         node_id: gmark_markdown::HtmlNodeId,
-        key: crate::assets::AssetKey,
-        state: crate::assets::AssetState,
+        key: AssetKey,
+        state: AssetState,
     ) -> bool {
         let entry = self
             .html_image_asset_states
             .entry(node_id)
-            .or_insert_with(|| (key.clone(), crate::assets::AssetState::Idle));
+            .or_insert_with(|| (key.clone(), AssetState::Idle));
         let changed = entry.0 != key || entry.1 != state;
         *entry = (key, state);
         changed
@@ -84,8 +166,8 @@ impl Block {
     pub fn set_html_image_asset_state(
         &mut self,
         node_id: gmark_markdown::HtmlNodeId,
-        key: &crate::assets::AssetKey,
-        state: crate::assets::AssetState,
+        key: &AssetKey,
+        state: AssetState,
     ) -> bool {
         let Some((current_key, current_state)) = self.html_image_asset_states.get_mut(&node_id)
         else {
@@ -98,11 +180,7 @@ impl Block {
         true
     }
 
-    pub fn bind_image_asset_state(
-        &mut self,
-        key: crate::assets::AssetKey,
-        state: crate::assets::AssetState,
-    ) -> bool {
+    pub fn bind_image_asset_state(&mut self, key: AssetKey, state: AssetState) -> bool {
         let Some(runtime) = self.image_runtime.as_mut() else {
             return false;
         };
@@ -115,18 +193,11 @@ impl Block {
     /// Projects editor-owned image preparation state into the block snapshot.
     /// The key guard prevents a completion for an old path/size bucket from
     /// mutating a runtime that has already changed in the document.
-    pub fn set_image_asset_state(
-        &mut self,
-        key: crate::assets::AssetKey,
-        state: crate::assets::AssetState,
-    ) -> bool {
+    pub fn set_image_asset_state(&mut self, key: AssetKey, state: AssetState) -> bool {
         let Some(runtime) = self.image_runtime.as_mut() else {
             return false;
         };
-        if runtime.asset_key.as_ref() != Some(&key) {
-            return false;
-        }
-        if runtime.asset_state == state {
+        if runtime.asset_key.as_ref() != Some(&key) || runtime.asset_state == state {
             return false;
         }
         runtime.asset_state = state;
@@ -202,12 +273,8 @@ impl Block {
             has_explicit_width: syntax.has_explicit_width,
             resolved_source: resolve_image_source(&resolved_target.src, base_dir),
             asset_key: None,
-            asset_state: crate::assets::AssetState::Idle,
+            asset_state: AssetState::Idle,
         })
-    }
-
-    pub fn image_runtime_for_syntax(&self, syntax: ImageSyntax) -> Option<ImageRuntime> {
-        self.compute_image_runtime(self.image_base_dir.as_deref(), syntax)
     }
 
     pub fn image_base_dir(&self) -> Option<&Path> {
@@ -231,13 +298,25 @@ impl Block {
             self.image_retry_requested = false;
         }
         self.image_runtime = next_runtime;
+        if !self.inline_image_asset_states.is_empty() {
+            let active_paths: Vec<PathBuf> = self
+                .local_inline_image_requests()
+                .into_iter()
+                .map(|request| request.path)
+                .collect();
+            self.inline_image_asset_states
+                .retain(|path, _| active_paths.iter().any(|active| active == path));
+        }
     }
 
     /// Requests a fresh bounded decode after a failed local-image load. The
     /// editor owns the generation/token transition; the block only records
     /// the user intent so the render pass remains side-effect free.
     pub fn request_image_retry(&mut self, cx: &mut Context<Self>) {
-        if self.image_runtime.is_some() {
+        if self.image_runtime.is_some()
+            || !self.inline_image_asset_states.is_empty()
+            || !self.html_image_asset_states.is_empty()
+        {
             self.image_retry_requested = true;
             cx.notify();
         }
