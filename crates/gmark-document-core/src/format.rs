@@ -118,6 +118,7 @@ pub struct ExportTargetSet {
     pub image: bool,
     pub typst: bool,
     pub svg: bool,
+    pub markdown: bool,
 }
 
 impl ExportTargetSet {
@@ -130,6 +131,7 @@ impl ExportTargetSet {
             image: false,
             typst: false,
             svg: false,
+            markdown: false,
         }
     }
 
@@ -142,10 +144,11 @@ impl ExportTargetSet {
             image: true,
             typst: true,
             svg: false,
+            markdown: false,
         }
     }
 
-    /// Typst 整文档导出目标：PDF / PNG 图片 / SVG。
+    /// Typst 整文档导出目标：PDF / PNG 图片 / SVG / Markdown (.md)。
     #[must_use]
     pub const fn typst() -> Self {
         Self {
@@ -154,13 +157,14 @@ impl ExportTargetSet {
             image: true,
             typst: false,
             svg: true,
+            markdown: true,
         }
     }
 
     /// 返回是否启用了至少一个整文档导出目标。
     #[must_use]
     pub const fn any(self) -> bool {
-        self.html || self.pdf || self.image || self.typst || self.svg
+        self.html || self.pdf || self.image || self.typst || self.svg || self.markdown
     }
 }
 
@@ -220,6 +224,12 @@ impl DocumentCapabilities {
     #[must_use]
     pub const fn can_export_svg(&self) -> bool {
         self.exportable && self.export_targets.svg
+    }
+
+    /// 判断是否允许导出为 Markdown `.md`（需同时满足总门禁与目标集合）。
+    #[must_use]
+    pub const fn can_export_markdown(&self) -> bool {
+        self.exportable && self.export_targets.markdown
     }
 
     /// 只读媒体预设：禁用所有文本编辑与跳转能力，并标记强制只读。
@@ -306,7 +316,7 @@ impl DocumentCapabilities {
         }
     }
 
-    /// Typst 文档预设：提供源码编辑、大纲、三模式切换与 PDF/PNG/SVG 导出能力（不包含 HTML/Typst 导出）。
+    /// Typst 文档预设：提供源码编辑、大纲、三模式切换与 PDF/PNG/SVG/Markdown 导出能力（不包含 HTML/Typst 导出）。
     pub const fn typst_document() -> Self {
         Self {
             editable: true,

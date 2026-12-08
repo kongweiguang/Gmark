@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gmark_document_core::{
     DEFAULT_LOADING_LIMITS, DocumentBackendKind, DocumentCapabilities, DocumentFormat,
     DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentProfile, DocumentViewId,
-    FormatDescriptor, FormatId, FormatRegistry, FormatRegistryError, LoadingPolicy,
-    OpenPolicyResolver, OpenReason, StorageClass, TextEncoding, ViewDescriptor,
+    ExportTargetSet, FormatDescriptor, FormatId, FormatRegistry, FormatRegistryError,
+    LoadingPolicy, OpenPolicyResolver, OpenReason, StorageClass, TextEncoding, ViewDescriptor,
 };
 
 fn profile_with(format: DocumentFormat, len: u64) -> DocumentProfile {
@@ -358,4 +358,53 @@ fn owned_format_id_settings_id_and_document_mode_contracts_work() {
     assert!(typst_caps.supports(DocumentMode::Source));
     assert!(typst_caps.supports(DocumentMode::Split));
     assert!(typst_caps.supports(DocumentMode::Preview));
+}
+
+#[test]
+fn export_target_set_and_capabilities_gate_bidirectional_markdown_export() {
+    let none = ExportTargetSet::none();
+    assert!(!none.markdown);
+    assert!(!none.any());
+
+    let md_targets = ExportTargetSet::markdown();
+    assert!(md_targets.html);
+    assert!(md_targets.pdf);
+    assert!(md_targets.image);
+    assert!(md_targets.typst);
+    assert!(!md_targets.svg);
+    assert!(!md_targets.markdown);
+    assert!(md_targets.any());
+
+    let typst_targets = ExportTargetSet::typst();
+    assert!(!typst_targets.html);
+    assert!(typst_targets.pdf);
+    assert!(typst_targets.image);
+    assert!(!typst_targets.typst);
+    assert!(typst_targets.svg);
+    assert!(typst_targets.markdown);
+    assert!(typst_targets.any());
+
+    let only_markdown = ExportTargetSet {
+        markdown: true,
+        ..ExportTargetSet::none()
+    };
+    assert!(only_markdown.any());
+
+    // Markdown never advertises "Export Markdown" on itself; Typst cleanly does.
+    let md_caps = DocumentCapabilities::markdown();
+    assert!(!md_caps.can_export_markdown());
+    assert!(md_caps.can_export_typst());
+
+    let typst_doc_caps = DocumentCapabilities::typst_document();
+    assert!(typst_doc_caps.can_export_markdown());
+    assert!(typst_doc_caps.can_export_svg());
+    assert!(!typst_doc_caps.can_export_typst());
+    assert!(!typst_doc_caps.can_export_html());
+
+    // Master `exportable = false` disables `can_export_markdown()` even when target bit is set.
+    let paged_typst = DocumentCapabilities {
+        exportable: false,
+        ..typst_doc_caps
+    };
+    assert!(!paged_typst.can_export_markdown());
 }

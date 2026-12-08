@@ -27,7 +27,13 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
 
     let page_setup = match page_mode {
         TypstPageMode::PagedA4 => format!(
-            "#set page(paper: \"a4\", margin: 15mm, fill: {})",
+            "#set page(paper: \"{}\", margin: 15mm, fill: {})",
+            theme.paper_size.typst_paper_name(),
+            theme.colors.background.to_typst_rgb()
+        ),
+        TypstPageMode::Paged(paper) => format!(
+            "#set page(paper: \"{}\", margin: 15mm, fill: {})",
+            paper.typst_paper_name(),
             theme.colors.background.to_typst_rgb()
         ),
         TypstPageMode::LongImage {
@@ -88,6 +94,21 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
         ));
     }
 
+    let is_dark = theme.dark_mode || c.background.is_dark();
+    let raw_theme_rule = if is_dark {
+        "#set raw(theme: none)\n"
+    } else {
+        ""
+    };
+    let effective_highlight_bg = c.highlight_background.composite_over(c.background);
+    let highlight_text_color = if !effective_highlight_bg.is_dark() && !c.text.is_dark() {
+        "rgb(\"#1d1f23\")".to_owned()
+    } else if effective_highlight_bg.is_dark() && c.text.is_dark() {
+        "rgb(\"#f3f4f6\")".to_owned()
+    } else {
+        "gmark-text".to_owned()
+    };
+
     format!(
         r#"{page_setup}
 #let gmark-text = {text_color}
@@ -96,6 +117,8 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
 #let gmark-border = {border_color}
 #let gmark-code-bg = {code_bg}
 #let gmark-code-text = {code_text}
+#let gmark-highlight-bg = {highlight_bg}
+#let gmark-highlight-text = {highlight_text}
 #let gmark-table-head-bg = {table_head_bg}
 #let gmark-table-cell-bg = {table_cell_bg}
 #let gmark-quote-border = {quote_border}
@@ -111,10 +134,17 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
   spacing: 0.85em,
   justify: false,
 )
-#show raw: set text(font: {mono_fonts}, size: {code_size:.2}pt, fill: gmark-code-text)
+{raw_theme_rule}#show raw: set text(font: {mono_fonts}, size: {code_size:.2}pt, fill: gmark-code-text)
 #show link: set text(fill: gmark-link)
 #show heading: set heading(outlined: true, bookmarked: true)
 {heading_rules}
+#let gmark-highlight(body) = highlight(
+  fill: gmark-highlight-bg,
+  radius: 2pt,
+  extent: 1pt,
+  text(fill: gmark-highlight-text, body),
+)
+
 #let gmark-inline-code(code) = box(
   fill: gmark-code-bg,
   inset: (x: 3.5pt, y: 1.5pt),
@@ -178,14 +208,22 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
 )
 
 #let gmark-checkbox(checked: false) = box(
-  width: 0.82em,
-  height: 0.82em,
-  baseline: 12%,
-  radius: 1.5pt,
+  width: 0.85em,
+  height: 0.85em,
+  baseline: 14%,
+  radius: 1.8pt,
   fill: if checked {{ gmark-link }} else {{ none }},
-  stroke: 0.8pt + if checked {{ gmark-link }} else {{ gmark-muted }},
+  stroke: 0.85pt + if checked {{ gmark-link }} else {{ gmark-muted }},
   if checked {{
-    align(center + horizon, text(size: 0.65em, weight: "bold", fill: white, "v"))
+    align(
+      center + horizon,
+      curve(
+        stroke: (paint: white, thickness: 1.15pt, cap: "round", join: "round"),
+        curve.move((0pt, 0.22em)),
+        curve.line((0.18em, 0.40em)),
+        curve.line((0.50em, 0pt)),
+      ),
+    )
   }},
 )
 
@@ -252,6 +290,8 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
         border_color = c.border.to_typst_rgb(),
         code_bg = c.code_background.to_typst_rgb(),
         code_text = c.code_text.to_typst_rgb(),
+        highlight_bg = c.highlight_background.to_typst_rgb(),
+        highlight_text = highlight_text_color,
         table_head_bg = c.table_header_background.to_typst_rgb(),
         table_cell_bg = c.table_cell_background.to_typst_rgb(),
         quote_border = c.quote_border.to_typst_rgb(),

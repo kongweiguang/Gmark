@@ -198,6 +198,8 @@ pub(super) fn action_to_document_command(action: &dyn Action) -> Option<Document
         Some(DocumentCommand::ExportHtml)
     } else if any.is::<ExportImage>() {
         Some(DocumentCommand::ExportImage)
+    } else if any.is::<ExportMarkdown>() {
+        Some(DocumentCommand::ExportMarkdown)
     } else if any.is::<ExportPdf>() {
         Some(DocumentCommand::ExportPdf)
     } else if any.is::<ExportTypst>() {

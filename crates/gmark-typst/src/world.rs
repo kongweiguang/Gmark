@@ -78,31 +78,56 @@ pub(crate) struct GmarkTypstWorld {
     fonts: Arc<SharedFonts>,
     mode: ResolvedMode,
     main_id: FileId,
+    main_display_path: String,
     main_source: Mutex<Source>,
     source_cache: Mutex<HashMap<FileId, FileResult<Source>>>,
     file_cache: Mutex<HashMap<FileId, FileResult<Bytes>>>,
-    display_paths: Mutex<HashMap<FileId, String>>,
 }
 
 impl GmarkTypstWorld {
     pub(crate) fn new(source_text: &str, mode: TypstWorldMode) -> Self {
         let fonts = shared_fonts();
-        let (resolved_mode, main_id, main_display) = build_mode_and_main_id(mode);
+        let (resolved_mode, main_id, main_display_path) = build_mode_and_main_id(mode);
         let main_source = Source::new(main_id, source_text.to_owned());
-
-        let mut display_paths = HashMap::new();
-        display_paths.insert(main_id, main_display);
 
         Self {
             library: LazyHash::new(Library::default()),
             fonts,
             mode: resolved_mode,
             main_id,
+            main_display_path,
             main_source: Mutex::new(main_source),
             source_cache: Mutex::new(HashMap::new()),
             file_cache: Mutex::new(HashMap::new()),
-            display_paths: Mutex::new(display_paths),
         }
+    }
+
+    /// Captures an immutable snapshot of the active main source and all loaded included sources.
+    pub(crate) fn snapshot(self: &Arc<Self>) -> CompiledWorldSnapshot {
+        let main_source = self
+            .main_source
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let sources = self
+            .source_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter_map(|(&id, result)| result.as_ref().ok().map(|src| (id, src.clone())))
+            .collect::<HashMap<_, _>>();
+        CompiledWorldSnapshot {
+            world: Arc::clone(self),
+            main_id: self.main_id,
+            main_vpath: self.main_id.vpath().clone(),
+            main_display_path: self.main_display_path.clone(),
+            main_source,
+            sources,
+        }
+    }
+
+    pub(crate) fn is_main_file(&self, id: FileId) -> bool {
+        id == self.main_id
     }
 
     /// Incrementally updates the main source text and clears auxiliary file caches
@@ -126,21 +151,7 @@ impl GmarkTypstWorld {
     }
 
     pub(crate) fn display_path(&self, id: FileId) -> Option<String> {
-        if let Some(existing) = self
-            .display_paths
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&id)
-            .cloned()
-        {
-            return Some(existing);
-        }
-        match id.root() {
-            VirtualRoot::Project => Some(id.vpath().get_without_slash().to_owned()),
-            VirtualRoot::Package(spec) => {
-                Some(format!("{spec}{}", id.vpath().get_with_slash()))
-            }
-        }
+        format_relative_display_path(id, self.main_id, &self.main_display_path)
     }
 
     fn load_bytes_uncached(&self, id: FileId) -> FileResult<Bytes> {
@@ -175,15 +186,112 @@ impl GmarkTypstWorld {
                     ))));
                 };
                 let resolved = resolve_sandboxed_workspace_path(root, id.vpath())?;
-                if let Some(text_path) = resolved.to_str() {
-                    self.display_paths
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert(id, text_path.to_owned());
-                }
                 read_bounded_regular_file(&resolved)
             }
         }
+    }
+}
+
+/// Immutable per-compile world snapshot retained inside `CompiledTypstDoc`.
+///
+/// Guarantees that click-to-source resolution on a retained last-good document ALWAYS resolves
+/// Revision N spans against Revision N's immutable `main_source` (and included sources), never
+/// against Revision N+1's mutated source inside `TypstCompilerSession`.
+pub(crate) struct CompiledWorldSnapshot {
+    world: Arc<GmarkTypstWorld>,
+    main_id: FileId,
+    main_vpath: VirtualPath,
+    main_display_path: String,
+    main_source: Source,
+    sources: HashMap<FileId, Source>,
+}
+
+impl CompiledWorldSnapshot {
+    pub(crate) fn is_main_file(&self, id: FileId) -> bool {
+        id == self.main_id
+    }
+
+    pub(crate) fn display_path(&self, id: FileId) -> Option<String> {
+        format_relative_display_path(id, self.main_id, &self.main_display_path)
+    }
+
+    pub(crate) fn main_vpath(&self) -> &VirtualPath {
+        &self.main_vpath
+    }
+}
+
+impl World for CompiledWorldSnapshot {
+    fn library(&self) -> &LazyHash<Library> {
+        self.world.library()
+    }
+
+    fn book(&self) -> &LazyHash<FontBook> {
+        self.world.book()
+    }
+
+    fn main(&self) -> FileId {
+        self.main_id
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.main_id {
+            return Ok(self.main_source.clone());
+        }
+        self.sources
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| FileError::NotFound(PathBuf::from(id.vpath().get_without_slash())))
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        if id == self.main_id {
+            return Ok(Bytes::from_string(self.main_source.text().to_owned()));
+        }
+        if let Some(src) = self.sources.get(&id) {
+            return Ok(Bytes::from_string(src.text().to_owned()));
+        }
+        Err(FileError::NotFound(PathBuf::from(
+            id.vpath().get_without_slash(),
+        )))
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.world.font(index)
+    }
+
+    fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
+        self.world.today(offset)
+    }
+}
+
+impl IdeWorld for CompiledWorldSnapshot {
+    fn upcast(&self) -> &dyn World {
+        self
+    }
+
+    fn files(&self) -> Vec<FileId> {
+        let mut files = Vec::with_capacity(self.sources.len() + 1);
+        files.push(self.main_id);
+        for &id in self.sources.keys() {
+            if id != self.main_id {
+                files.push(id);
+            }
+        }
+        files
+    }
+}
+
+fn format_relative_display_path(
+    id: FileId,
+    main_id: FileId,
+    main_display_path: &str,
+) -> Option<String> {
+    if id == main_id {
+        return Some(main_display_path.to_owned());
+    }
+    match id.root() {
+        VirtualRoot::Project => Some(id.vpath().get_without_slash().to_owned()),
+        VirtualRoot::Package(spec) => Some(format!("{spec}{}", id.vpath().get_with_slash())),
     }
 }
 
@@ -309,12 +417,16 @@ fn build_mode_and_main_id(mode: TypstWorldMode) -> (ResolvedMode, FileId, String
             let (main_id, display) = match (canonical_root.as_deref(), main_path.as_deref()) {
                 (Some(root), Some(path)) => {
                     let vpath = virtualize_main_path(root, path);
-                    let display = path.to_string_lossy().into_owned();
+                    let display = vpath.get_without_slash().to_owned();
                     let id = RootedPath::new(VirtualRoot::Project, vpath).intern();
                     (id, display)
                 }
                 (_, Some(path)) => {
-                    let display = path.to_string_lossy().into_owned();
+                    let display = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("main.typ")
+                        .to_owned();
                     (default_main_file_id(), display)
                 }
                 _ => (default_main_file_id(), "untitled.typ".to_owned()),

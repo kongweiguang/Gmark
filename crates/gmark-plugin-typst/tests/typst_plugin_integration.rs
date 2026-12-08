@@ -126,11 +126,16 @@ fn factory_registration_single_lease_modes_export_and_session_restore(cx: &mut T
         ));
         assert_eq!(item.active_mode(cx), Some(DocumentMode::Split));
 
-        // Full-document export payload returns ExportPayload::Typst with base_dir.
+        // Full-document export payload returns ExportPayload::Typst with main_path & root_dir.
         match item.export_payload(false, cx) {
-            Some(ExportPayload::Typst { source, base_dir }) => {
+            Some(ExportPayload::Typst {
+                source,
+                main_path,
+                root_dir,
+            }) => {
                 assert_eq!(source, SAMPLE_TYPST);
-                assert_eq!(base_dir.as_deref(), Some(dir.path()));
+                assert_eq!(main_path.as_deref(), Some(typ_path.as_path()));
+                assert_eq!(root_dir.as_deref(), Some(dir.path()));
             }
             other => panic!("expected ExportPayload::Typst, got {other:?}"),
         }
@@ -227,10 +232,19 @@ fn factory_registration_single_lease_modes_export_and_session_restore(cx: &mut T
         assert_eq!(untitled.file_path(cx), None);
         assert_eq!(untitled.title(cx).as_ref(), "Untitled.typ");
         assert_eq!(untitled.active_mode(cx), Some(DocumentMode::Preview));
-        // Untitled tab MUST emit base_dir: None even when workspace_root is configured.
+        // Untitled tab MUST emit main_path: None and root_dir: None even when workspace_root is configured.
         match untitled.export_payload(false, cx) {
-            Some(ExportPayload::Typst { base_dir, .. }) => assert_eq!(base_dir, None),
-            other => panic!("expected untitled ExportPayload::Typst with base_dir: None, got {other:?}"),
+            Some(ExportPayload::Typst {
+                main_path,
+                root_dir,
+                ..
+            }) => {
+                assert_eq!(main_path, None);
+                assert_eq!(root_dir, None);
+            }
+            other => panic!(
+                "expected untitled ExportPayload::Typst with main_path/root_dir None, got {other:?}"
+            ),
         }
         let doc_entity = untitled
             .view()
@@ -328,6 +342,7 @@ fn zero_white_screen_on_error_outline_jump_and_localized_menus(cx: &mut TestAppC
                         message: "unclosed delimiter".to_owned(),
                         hints: vec!["close the parenthesis".to_owned()],
                         path: Some("notes.typ".to_owned()),
+                        is_main_file: true,
                         line: Some(7),
                         col: Some(4),
                         span_range: None,

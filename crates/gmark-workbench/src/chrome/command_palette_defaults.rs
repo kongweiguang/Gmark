@@ -289,6 +289,32 @@ pub fn default_command_palette_catalog_with_shortcuts(
             DocumentCommand::ExportSvg,
         ),
         export_cmd(
+            "doc.export_markdown",
+            pick("导出 Markdown (.md)", "Export Markdown (.md)"),
+            pick(
+                "将当前 Typst 文档导出为 Markdown (.md) 文件",
+                "Export focused Typst document to Markdown (.md)",
+            ),
+            "export markdown md typst convert 导出 转换",
+            CommandCapabilityRequirement::ExportMarkdown,
+            DocumentCommand::ExportMarkdown,
+        ),
+        build_cmd(
+            CommandMeta {
+                id: "typst.recompile",
+                label: pick("重新编译 Typst", "Recompile Typst"),
+                description: pick(
+                    "重新编译当前 Typst 文档并刷新预览与外部引用",
+                    "Recompile the focused Typst document and refresh preview",
+                ),
+                keywords: "typst recompile compile refresh build preview 重新编译 编译 刷新",
+                shortcut: None,
+                icon: "icon/ui/refresh.svg",
+            },
+            CommandCapabilityRequirement::ExportMarkdown,
+            PaletteAction::Document(DocumentCommand::Custom("typst.recompile".to_owned())),
+        ),
+        export_cmd(
             "doc.export_selection",
             strings.shell.menu_export_selection.clone(),
             typst_export_i18n(strings, "palette_export_selection_desc"),

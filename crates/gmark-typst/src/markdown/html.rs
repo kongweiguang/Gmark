@@ -1,13 +1,17 @@
 // @author kongweiguang
 
-//! Graceful, safe conversion of simple inline/block HTML fragments into Typst markup.
+//! Graceful, safe tokenization and conversion of inline/block HTML fragments into Typst markup.
 
-use crate::fonts::escape_typst_string;
-use crate::markdown::format::{escape_typst_content, is_safe_link_url};
+use crate::markdown::format::is_safe_link_url;
+use crate::markdown::preprocess::parse_placeholder_id;
 
-/// Result of inspecting a raw HTML fragment encountered during Markdown parsing.
+/// Action emitted for each safe token discovered while scanning a raw HTML fragment.
 pub(crate) enum HtmlAction {
-    /// Emit exact Typst markup immediately.
+    /// Decoded plain text found inside an HTML block (e.g. inside `<p>` or `<summary>`).
+    Text(String),
+    /// Preprocessed placeholder token embedded inside an HTML block.
+    Placeholder(usize),
+    /// Emit exact Typst markup immediately (`<br>`, `<hr>`).
     Emit(String),
     /// Load and emit a local image with optional alt text and percentage width.
     Image {
@@ -15,10 +19,18 @@ pub(crate) enum HtmlAction {
         alt: String,
         width_percent: Option<u8>,
     },
-    /// Open a `<details>` block (closed by `</details>`).
-    OpenDetails { summary: Option<String> },
+    /// Open a `<details>` block (header emitted once `<summary>` or first content arrives).
+    OpenDetails,
     /// Close a `<details>` block.
     CloseDetails,
+    /// Begin `<summary>` title capture.
+    OpenSummary,
+    /// End `<summary>` title capture.
+    CloseSummary,
+    /// Begin an HTML block paragraph/container (`<p>`, `<div>`).
+    OpenParagraph,
+    /// End an HTML block paragraph/container (`</p>`, `</div>`).
+    CloseParagraph,
     /// Open an inline tag wrapper (matching a later closing tag).
     OpenInline(InlineHtmlTag),
     /// Open an inline `<a>` link with optional validated safe `href`.
@@ -29,8 +41,6 @@ pub(crate) enum HtmlAction {
     EnterSuppressed,
     /// Exit a suppressed raw tag (`</script>`, `</style>`, etc.).
     ExitSuppressed,
-    /// Safely ignored (comments, unknown structural wrappers).
-    Ignore,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,91 +54,65 @@ pub(crate) enum InlineHtmlTag {
     Strike,
     Underline,
     Mark,
+    Small,
     Link,
 }
 
-/// Translates a single inline or block HTML token from `pulldown-cmark` into a safe [`HtmlAction`].
-pub(crate) fn classify_html_fragment(raw: &str) -> HtmlAction {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.starts_with("<!--") {
-        return HtmlAction::Ignore;
-    }
+/// Tokenizes an inline or block HTML fragment from `pulldown-cmark` into safe [`HtmlAction`] items.
+///
+/// Multi-tag HTML blocks (such as `<details><summary>...</summary><p>...<mark>...</mark>...</p></details>`)
+/// are decomposed into ordered tag and text actions so inner paragraphs and inline formatting tags
+/// are preserved rather than silently dropped.
+pub(crate) fn tokenize_html_fragment(raw: &str) -> Vec<HtmlAction> {
+    let mut actions = Vec::new();
+    let mut cursor = 0usize;
+    let bytes = raw.as_bytes();
 
-    // Handle multi-line `<details>` blocks when pulldown-cmark emits them as a single HTML block.
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("<details") && lower.contains("</details>") {
-        return HtmlAction::Emit(render_inline_details_block(trimmed));
-    }
-
-    if lower.starts_with("<details") {
-        let summary = extract_tag_inner_text(trimmed, "summary");
-        return HtmlAction::OpenDetails { summary };
-    }
-    if lower.starts_with("</details") {
-        return HtmlAction::CloseDetails;
-    }
-    if lower.starts_with("<summary") || lower.starts_with("</summary") {
-        if let Some(text) = extract_tag_inner_text(trimmed, "summary") {
-            return HtmlAction::Emit(format!("#strong[{}]#linebreak()", escape_typst_content(&text)));
+    while cursor < raw.len() {
+        if bytes[cursor] == b'<' {
+            // HTML comments (including our own preprocessed placeholder comments).
+            if raw[cursor..].starts_with("<!--") {
+                let end = raw[cursor + 4..]
+                    .find("-->")
+                    .map(|rel| cursor + 4 + rel + 3)
+                    .unwrap_or(raw.len());
+                if let Some(id) = parse_placeholder_id(&raw[cursor..end]) {
+                    actions.push(HtmlAction::Placeholder(id));
+                }
+                cursor = end;
+                continue;
+            }
+            if let Some(tag_end) = find_html_tag_end(raw, cursor) {
+                let tag_slice = &raw[cursor..=tag_end];
+                if let Some(action) = classify_single_tag(tag_slice) {
+                    actions.push(action);
+                }
+                cursor = tag_end + 1;
+                continue;
+            }
         }
-        return HtmlAction::Ignore;
-    }
 
-    if let Some(tag) = suppressed_open_tag_name(&lower) {
-        if tag == "embed"
-            || lower.ends_with("/>")
-            || lower.contains(&format!("</{tag}"))
-        {
-            return HtmlAction::Ignore;
-        }
-        return HtmlAction::EnterSuppressed;
-    }
-    if is_suppressed_close_tag(&lower) {
-        return HtmlAction::ExitSuppressed;
-    }
-
-    if is_void_tag(&lower, "br") {
-        return HtmlAction::Emit("#linebreak()\n".to_owned());
-    }
-    if is_void_tag(&lower, "hr") {
-        return HtmlAction::Emit("\n#gmark-hr\n".to_owned());
-    }
-    if lower.starts_with("<img") {
-        if let Some(src) = extract_attr(trimmed, "src") {
-            let alt = extract_attr(trimmed, "alt").unwrap_or_default();
-            let width_percent = extract_attr(trimmed, "width")
-                .and_then(|v| v.trim().strip_suffix('%').and_then(|n| n.parse::<u8>().ok()))
-                .filter(|w| (10..=100).contains(w));
-            return HtmlAction::Image {
-                src,
-                alt,
-                width_percent,
-            };
-        }
-        return HtmlAction::Ignore;
-    }
-
-    if lower.starts_with("<a ") || lower.starts_with("<a>") {
-        let href = extract_attr(trimmed, "href").filter(|url| is_safe_link_url(url));
-        return HtmlAction::OpenLink { href };
-    }
-    if lower.starts_with("</a") {
-        return HtmlAction::CloseInline(InlineHtmlTag::Link);
-    }
-
-    if let Some((tag, is_close)) = match_inline_tag(&lower) {
-        return if is_close {
-            HtmlAction::CloseInline(tag)
+        let next_tag = raw[cursor..]
+            .find('<')
+            .map(|rel| cursor + rel)
+            .unwrap_or(raw.len());
+        let text_chunk = if next_tag == cursor {
+            // Lone `<` without matching `>`: advance by one byte as literal text.
+            cursor += 1;
+            "<"
         } else {
-            HtmlAction::OpenInline(tag)
+            let chunk = &raw[cursor..next_tag];
+            cursor = next_tag;
+            chunk
         };
+
+        let decoded = decode_basic_html_entities(text_chunk);
+        if !decoded.is_empty() {
+            actions.push(HtmlAction::Text(decoded));
+        }
     }
 
-    if !trimmed.starts_with('<') {
-        return HtmlAction::Emit(format!("{}\n", escape_typst_content(trimmed)));
-    }
-
-    HtmlAction::Ignore
+    actions
 }
 
 pub(crate) fn open_inline_markup(tag: InlineHtmlTag) -> &'static str {
@@ -141,7 +125,8 @@ pub(crate) fn open_inline_markup(tag: InlineHtmlTag) -> &'static str {
         InlineHtmlTag::Code => "#gmark-inline-code(\"",
         InlineHtmlTag::Strike => "#strike[",
         InlineHtmlTag::Underline => "#underline[",
-        InlineHtmlTag::Mark => "#highlight[",
+        InlineHtmlTag::Mark => "#gmark-highlight[",
+        InlineHtmlTag::Small => "#text(size: 0.85em)[",
         InlineHtmlTag::Link => "[",
     }
 }
@@ -154,111 +139,148 @@ pub(crate) fn close_inline_markup(tag: InlineHtmlTag) -> &'static str {
     }
 }
 
-fn suppressed_open_tag_name(lower: &str) -> Option<&'static str> {
-    ["script", "style", "iframe", "object", "embed"]
-        .into_iter()
-        .find(|name| {
-            let prefix = format!("<{name}");
-            lower.starts_with(&prefix)
-                && matches!(
-                    lower[prefix.len()..].chars().next(),
-                    Some('>' | '/' | ' ' | '\t')
-                )
-        })
-}
-
-fn is_suppressed_close_tag(lower: &str) -> bool {
-    ["script", "style", "iframe", "object"]
-        .iter()
-        .any(|name| {
-            let prefix = format!("</{name}");
-            lower.starts_with(&prefix)
-                && matches!(
-                    lower[prefix.len()..].chars().next(),
-                    Some('>' | ' ' | '\t')
-                )
-        })
-}
-
-fn is_void_tag(lower: &str, name: &str) -> bool {
-    let prefix = format!("<{name}");
-    if !lower.starts_with(&prefix) {
-        return false;
+fn find_html_tag_end(raw: &str, start: usize) -> Option<usize> {
+    let bytes = raw.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut idx = start + 1;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(idx),
+            None => {}
+        }
+        idx += 1;
     }
-    matches!(
-        lower[prefix.len()..].chars().next(),
-        Some('>' | '/' | ' ' | '\t')
-    )
+    None
 }
 
-fn match_inline_tag(lower: &str) -> Option<(InlineHtmlTag, bool)> {
+fn classify_single_tag(tag_slice: &str) -> Option<HtmlAction> {
+    let trimmed = tag_slice.trim();
+    if trimmed.len() < 3 || !trimmed.starts_with('<') || !trimmed.ends_with('>') {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
     let is_close = lower.starts_with("</");
-    let rest = if is_close { &lower[2..] } else { &lower[1..] };
+    let is_self_closing = lower.ends_with("/>");
+    let name_start = if is_close { 2 } else { 1 };
+    let rest = &lower[name_start..lower.len() - 1];
     let name_end = rest
         .find(|ch: char| !ch.is_ascii_alphanumeric())
         .unwrap_or(rest.len());
     let name = &rest[..name_end];
-    let tag = match name {
-        "sup" => InlineHtmlTag::Sup,
-        "sub" => InlineHtmlTag::Sub,
-        "kbd" => InlineHtmlTag::Kbd,
-        "b" | "strong" => InlineHtmlTag::Strong,
-        "i" | "em" => InlineHtmlTag::Emph,
-        "code" => InlineHtmlTag::Code,
-        "s" | "del" => InlineHtmlTag::Strike,
-        "u" => InlineHtmlTag::Underline,
-        "mark" => InlineHtmlTag::Mark,
-        _ => return None,
-    };
-    Some((tag, is_close))
-}
-
-fn render_inline_details_block(raw: &str) -> String {
-    let summary = extract_tag_inner_text(raw, "summary").unwrap_or_else(|| "Details".to_owned());
-    let body = strip_details_wrapper(raw);
-    format!(
-        "\n#gmark-details(summary: \"{}\")[{}]\n",
-        escape_typst_string(summary.trim()),
-        escape_typst_content(body.trim())
-    )
-}
-
-fn strip_details_wrapper(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    let start = lower
-        .find("</summary>")
-        .map(|pos| pos + "</summary>".len())
-        .or_else(|| lower.find('>').map(|pos| pos + 1))
-        .unwrap_or(0);
-    let end = lower.rfind("</details>").unwrap_or(raw.len());
-    if start >= end || end > raw.len() {
-        return String::new();
+    if name.is_empty() {
+        return None;
     }
-    strip_simple_tags(&raw[start..end])
-}
 
-fn extract_tag_inner_text(raw: &str, tag: &str) -> Option<String> {
-    let lower = raw.to_ascii_lowercase();
-    let open = format!("<{tag}");
-    let close = format!("</{tag}>");
-    let open_pos = lower.find(&open)?;
-    let content_start = lower[open_pos..].find('>')? + open_pos + 1;
-    let content_end = lower[content_start..].find(&close)? + content_start;
-    Some(strip_simple_tags(&raw[content_start..content_end]).trim().to_owned())
-}
-
-fn strip_simple_tags(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut in_tag = false;
-    for ch in input.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
+    match (name, is_close) {
+        ("script" | "style" | "iframe" | "object" | "embed", false) => {
+            if name == "embed" || is_self_closing {
+                None
+            } else {
+                Some(HtmlAction::EnterSuppressed)
+            }
+        }
+        ("script" | "style" | "iframe" | "object", true) => Some(HtmlAction::ExitSuppressed),
+        ("details", false) => Some(HtmlAction::OpenDetails),
+        ("details", true) => Some(HtmlAction::CloseDetails),
+        ("summary", false) => Some(HtmlAction::OpenSummary),
+        ("summary", true) => Some(HtmlAction::CloseSummary),
+        ("p" | "div", false) => Some(HtmlAction::OpenParagraph),
+        ("p" | "div", true) => Some(HtmlAction::CloseParagraph),
+        ("br", false) => Some(HtmlAction::Emit("#linebreak()\n".to_owned())),
+        ("hr", false) => Some(HtmlAction::Emit("\n#gmark-hr\n".to_owned())),
+        ("img", false) => {
+            let src = extract_attr(trimmed, "src")?;
+            let alt = extract_attr(trimmed, "alt").unwrap_or_default();
+            let width_percent = extract_attr(trimmed, "width")
+                .and_then(|v| v.trim().strip_suffix('%').and_then(|n| n.parse::<u8>().ok()))
+                .filter(|w| (10..=100).contains(w));
+            Some(HtmlAction::Image {
+                src,
+                alt,
+                width_percent,
+            })
+        }
+        ("a", false) => {
+            let href = extract_attr(trimmed, "href").filter(|url| is_safe_link_url(url));
+            Some(HtmlAction::OpenLink { href })
+        }
+        ("a", true) => Some(HtmlAction::CloseInline(InlineHtmlTag::Link)),
+        _ => {
+            let inline = match name {
+                "sup" => InlineHtmlTag::Sup,
+                "sub" => InlineHtmlTag::Sub,
+                "kbd" => InlineHtmlTag::Kbd,
+                "b" | "strong" => InlineHtmlTag::Strong,
+                "i" | "em" => InlineHtmlTag::Emph,
+                "code" => InlineHtmlTag::Code,
+                "s" | "del" => InlineHtmlTag::Strike,
+                "u" => InlineHtmlTag::Underline,
+                "mark" => InlineHtmlTag::Mark,
+                "small" => InlineHtmlTag::Small,
+                _ => return None,
+            };
+            if is_close {
+                Some(HtmlAction::CloseInline(inline))
+            } else {
+                Some(HtmlAction::OpenInline(inline))
+            }
         }
     }
+}
+
+fn decode_basic_html_entities(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while cursor < input.len() {
+        let rest = &input[cursor..];
+        if rest.starts_with('&')
+            && let Some(semi) = rest.find(';')
+            && semi <= 12
+        {
+            let entity = &rest[1..semi];
+            if let Some(decoded) = decode_entity(entity) {
+                out.push_str(&decoded);
+                cursor += semi + 1;
+                continue;
+            }
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        out.push(ch);
+        cursor += ch.len_utf8();
+    }
     out
+}
+
+fn decode_entity(entity: &str) -> Option<String> {
+    match entity {
+        "amp" => Some("&".to_owned()),
+        "lt" => Some("<".to_owned()),
+        "gt" => Some(">".to_owned()),
+        "quot" => Some("\"".to_owned()),
+        "apos" | "#39" => Some("'".to_owned()),
+        "nbsp" => Some(" ".to_owned()),
+        "mdash" => Some("—".to_owned()),
+        "ndash" => Some("–".to_owned()),
+        "hellip" => Some("…".to_owned()),
+        _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+            let code = u32::from_str_radix(&entity[2..], 16).ok()?;
+            char::from_u32(code).map(|c| c.to_string())
+        }
+        _ if entity.starts_with('#') => {
+            let code = entity[1..].parse::<u32>().ok()?;
+            char::from_u32(code).map(|c| c.to_string())
+        }
+        _ => None,
+    }
 }
 
 fn extract_attr(tag: &str, attr_name: &str) -> Option<String> {

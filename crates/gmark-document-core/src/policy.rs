@@ -210,7 +210,8 @@ impl OpenPolicyResolver {
             "typst" => Some(match normalized.as_str() {
                 "source" => DocumentViewId::source(),
                 "preview" | "typst-preview" => DocumentViewId::typst_preview(),
-                "live" | "split" | _ => DocumentViewId::split(),
+                // `"live"`, `"split"`, and any unknown value safely fall back to Split.
+                _ => DocumentViewId::split(),
             }),
             "image" => Some(DocumentViewId::image_preview()),
             "plain_text" => Some(DocumentViewId::source()),

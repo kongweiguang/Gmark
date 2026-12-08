@@ -502,6 +502,7 @@ impl Workbench {
             | DocumentCommand::ExportImage
             | DocumentCommand::ExportTypst
             | DocumentCommand::ExportSvg
+            | DocumentCommand::ExportMarkdown
             | DocumentCommand::ExportSelection => {
                 if let Some(handler) = self.host_hooks.on_export_request.clone() {
                     window.defer(cx, move |window, cx| handler(command, item, window, cx));

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gmark_markdown::{StandardMediaKind, StandardMediaLink};
+use gmark_typst::TypstPaperSize;
 
 use crate::chromium::normalize_export_base_dir;
 use crate::{ExportCancellation, ExportTheme};
@@ -152,6 +153,8 @@ pub struct ExportOptions {
     pub allowed_root: Option<PathBuf>,
     /// Rendering engine selected for PDF and PNG export (default: [`ExportEngine::Typst`]).
     pub engine: ExportEngine,
+    /// Paper size used for paginated Typst PDF and `.typ` export (default: [`TypstPaperSize::A4`]).
+    pub paper_size: TypstPaperSize,
 }
 
 impl ExportOptions {
@@ -180,6 +183,13 @@ impl ExportOptions {
     #[must_use]
     pub fn with_engine(mut self, engine: ExportEngine) -> Self {
         self.engine = engine;
+        self
+    }
+
+    /// Sets the paper size used for paginated Typst PDF export.
+    #[must_use]
+    pub fn with_paper_size(mut self, paper_size: TypstPaperSize) -> Self {
+        self.paper_size = paper_size;
         self
     }
 }
@@ -255,6 +265,13 @@ impl<'a> ExportRequest<'a> {
     #[must_use]
     pub fn with_engine(mut self, engine: ExportEngine) -> Self {
         self.options.engine = engine;
+        self
+    }
+
+    /// Updates the Typst paper size on the request.
+    #[must_use]
+    pub fn with_paper_size(mut self, paper_size: TypstPaperSize) -> Self {
+        self.options.paper_size = paper_size;
         self
     }
 

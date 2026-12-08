@@ -14,6 +14,7 @@ pub mod fonts;
 pub mod highlight;
 pub mod markdown;
 pub mod pixel;
+pub mod to_markdown;
 pub mod world;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -40,8 +41,9 @@ pub use highlight::{TypstHighlightSpan, TypstTokenKind, highlight_typst};
 pub use markdown::{
     NoopAssetProvider, PreRenderedAssetProvider, PreRenderedImage, PreRenderedMathSvg,
     ResourceCardInfo, TypstColor, TypstMarkdownColors, TypstMarkdownOutput, TypstMarkdownTheme,
-    TypstPageMode, markdown_to_typst, markdown_to_typst_cancellable,
+    TypstPageMode, TypstPaperSize, markdown_to_typst, markdown_to_typst_cancellable,
 };
+pub use to_markdown::typst_to_markdown;
 pub use world::TypstWorldMode;
 
 /// Cooperative cancellation signal polled throughout Typst conversion and export operations.

@@ -14,15 +14,15 @@ use gmark_typst::{
     NoopAssetProvider, PngExportOptions, PreRenderedAssetProvider, PreRenderedImage,
     PreRenderedMathSvg, ResourceCardInfo, TypstCancellation, TypstColor, TypstCompileResult,
     TypstDiagnosticSeverity, TypstMarkdownColors, TypstMarkdownTheme, TypstPageMode,
-    TypstWorldMode, compile_document, export_long_png, export_pdf_cancellable,
-    export_svg_pages_cancellable, markdown_to_typst_cancellable,
+    TypstPaperSize, TypstWorldMode, compile_document, export_long_png, export_pdf_cancellable,
+    export_svg_pages_cancellable, markdown_to_typst_cancellable, typst_to_markdown,
 };
 
 use crate::images::{read_bounded_regular_image, resolve_local_image_path_with_root};
 use crate::resources::{is_file_uri_destination, is_safe_export_url, standalone_media_line};
 use crate::{
-    ExportBackend, ExportCancellation, ExportColor, ExportMediaMode, ExportOptions, ExportRequest,
-    ExportTheme,
+    ExportBackend, ExportCancellation, ExportColor, ExportColorScheme, ExportMediaMode,
+    ExportOptions, ExportRequest, ExportTheme,
 };
 
 /// Default pure-Rust Typst [`ExportBackend`] used when [`crate::ExportEngine::Typst`] is selected.
@@ -37,12 +37,13 @@ impl ExportBackend for TypstExportBackend {
     ) -> anyhow::Result<Vec<u8>> {
         let cancel_bridge = CancellationBridge(cancelled);
         check_cancelled(cancelled)?;
-        let typst_theme = export_theme_to_typst(request.theme, false);
+        let paper_size = request.options.paper_size;
+        let typst_theme = export_theme_to_typst(request.theme, paper_size, false);
         let provider = ExportAssetProvider::new(request);
         let generated = markdown_to_typst_cancellable(
             request.markdown,
             &typst_theme,
-            TypstPageMode::PagedA4,
+            TypstPageMode::Paged(paper_size),
             &provider,
             &cancel_bridge,
         )
@@ -67,7 +68,8 @@ impl ExportBackend for TypstExportBackend {
     ) -> anyhow::Result<Vec<u8>> {
         let cancel_bridge = CancellationBridge(cancelled);
         check_cancelled(cancelled)?;
-        let typst_theme = export_theme_to_typst(request.theme, false);
+        let typst_theme =
+            export_theme_to_typst(request.theme, request.options.paper_size, false);
         let provider = ExportAssetProvider::new(request);
         let generated = markdown_to_typst_cancellable(
             request.markdown,
@@ -102,11 +104,12 @@ pub fn render_typst_source(
 ) -> anyhow::Result<String> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let typst_theme = export_theme_to_typst(request.theme, true);
+    let paper_size = request.options.paper_size;
+    let typst_theme = export_theme_to_typst(request.theme, paper_size, true);
     let generated = markdown_to_typst_cancellable(
         request.markdown,
         &typst_theme,
-        TypstPageMode::PagedA4,
+        TypstPageMode::Paged(paper_size),
         &NoopAssetProvider,
         &cancel_bridge,
     )
@@ -114,10 +117,17 @@ pub fn render_typst_source(
     Ok(generated.typst_source)
 }
 
+/// Converts native Typst document source into clean, editable GitHub-Flavored Markdown.
+#[must_use]
+pub fn render_typst_doc_markdown(source: &str) -> String {
+    typst_to_markdown(source)
+}
+
 /// Compiles native Typst document source directly to PDF bytes inside the workspace sandbox.
 pub fn render_typst_doc_pdf(
     source: &str,
     root_dir: Option<&Path>,
+    main_path: Option<&Path>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
     check_cancelled(cancelled)?;
@@ -126,7 +136,7 @@ pub fn render_typst_doc_pdf(
         source,
         TypstWorldMode::WorkspaceFile {
             root_dir: root_dir.map(Path::to_path_buf),
-            main_path: None,
+            main_path: main_path.map(Path::to_path_buf),
         },
     );
     let doc = unwrap_compiled_doc(compiled)?;
@@ -139,6 +149,7 @@ pub fn render_typst_doc_pdf(
 pub fn render_typst_doc_png(
     source: &str,
     root_dir: Option<&Path>,
+    main_path: Option<&Path>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
     check_cancelled(cancelled)?;
@@ -147,7 +158,7 @@ pub fn render_typst_doc_png(
         source,
         TypstWorldMode::WorkspaceFile {
             root_dir: root_dir.map(Path::to_path_buf),
-            main_path: None,
+            main_path: main_path.map(Path::to_path_buf),
         },
     );
     let doc = unwrap_compiled_doc(compiled)?;
@@ -161,6 +172,7 @@ pub fn render_typst_doc_png(
 pub fn render_typst_doc_svg(
     source: &str,
     root_dir: Option<&Path>,
+    main_path: Option<&Path>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<String>> {
     check_cancelled(cancelled)?;
@@ -169,7 +181,7 @@ pub fn render_typst_doc_svg(
         source,
         TypstWorldMode::WorkspaceFile {
             root_dir: root_dir.map(Path::to_path_buf),
-            main_path: None,
+            main_path: main_path.map(Path::to_path_buf),
         },
     );
     let doc = unwrap_compiled_doc(compiled)?;
@@ -217,7 +229,11 @@ fn unwrap_compiled_doc(
 }
 
 /// Maps UI-neutral [`ExportTheme`] tokens into [`TypstMarkdownTheme`] parameters.
-fn export_theme_to_typst(theme: &ExportTheme, portable_fonts: bool) -> TypstMarkdownTheme {
+fn export_theme_to_typst(
+    theme: &ExportTheme,
+    paper_size: TypstPaperSize,
+    portable_fonts: bool,
+) -> TypstMarkdownTheme {
     let c = &theme.colors;
     let t = &theme.typography;
     let d = &theme.dimensions;
@@ -231,6 +247,7 @@ fn export_theme_to_typst(theme: &ExportTheme, portable_fonts: bool) -> TypstMark
             border: to_typst_color(c.border),
             code_background: to_typst_color(c.code_background),
             code_text: to_typst_color(c.code_text),
+            highlight_background: to_typst_color(c.highlight_background),
             table_header_background: to_typst_color(c.table_header_background),
             table_cell_background: to_typst_color(c.table_cell_background),
             quote_border: to_typst_color(c.quote_border),
@@ -270,6 +287,8 @@ fn export_theme_to_typst(theme: &ExportTheme, portable_fonts: bool) -> TypstMark
         callout_radius_pt: px_to_pt(d.callout_radius, 0.0, 16.0),
         code_radius_pt: px_to_pt(d.code_background_radius, 0.0, 16.0),
         portable_fonts,
+        paper_size,
+        dark_mode: theme.color_scheme == ExportColorScheme::Dark,
     }
 }
 
@@ -368,7 +387,13 @@ impl PreRenderedAssetProvider for ExportAssetProvider<'_> {
                     .to_owned();
                 let status = if is_file_uri_destination(&link.destination) {
                     locale.status_unsupported_protocol()
-                } else if path.is_file() {
+                } else if resolve_local_image_path_with_root(
+                    &link.destination,
+                    self.base_dir,
+                    self.allowed_root,
+                )
+                .is_some()
+                {
                     locale.status_ready()
                 } else {
                     locale.status_missing()

@@ -5,6 +5,7 @@
 mod emit;
 mod format;
 mod html;
+mod inline_events;
 mod preamble;
 mod preprocess;
 
@@ -67,14 +68,72 @@ impl TypstColor {
     pub fn to_hex_rgb(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.red, self.green, self.blue)
     }
+
+    /// Computes approximate relative luminance in `0.0..=1.0` for dark/light contrast checks.
+    #[must_use]
+    pub fn relative_luminance(self) -> f32 {
+        (0.2126 * f32::from(self.red)
+            + 0.7152 * f32::from(self.green)
+            + 0.0722 * f32::from(self.blue))
+            / 255.0
+    }
+
+    /// Returns `true` when this color has dark relative luminance (`< 0.45`).
+    #[must_use]
+    pub fn is_dark(self) -> bool {
+        self.relative_luminance() < 0.45
+    }
+
+    /// Alpha-composites `self` over an opaque `background` color.
+    #[must_use]
+    pub fn composite_over(self, background: Self) -> Self {
+        let a = self.alpha.clamp(0.0, 1.0);
+        let inv = 1.0 - a;
+        let blend = |fg: u8, bg: u8| -> u8 {
+            (f32::from(fg) * a + f32::from(bg) * inv)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
+        Self::opaque(
+            blend(self.red, background.red),
+            blend(self.green, background.green),
+            blend(self.blue, background.blue),
+        )
+    }
+}
+
+/// Standard paper size used for paginated Markdown-to-Typst PDF export.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TypstPaperSize {
+    /// ISO A4 (210mm × 297mm).
+    #[default]
+    A4,
+    /// US Letter (8.5in × 11in).
+    Letter,
+    /// ISO A5 (148mm × 210mm).
+    A5,
+}
+
+impl TypstPaperSize {
+    /// Returns the official Typst `page(paper: ...)` identifier string.
+    #[must_use]
+    pub const fn typst_paper_name(self) -> &'static str {
+        match self {
+            Self::A4 => "a4",
+            Self::Letter => "us-letter",
+            Self::A5 => "a5",
+        }
+    }
 }
 
 /// Page layout mode used when generating Typst source from Markdown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum TypstPageMode {
-    /// Standard A4 paged layout with 15mm margins suitable for PDF export and printing.
+    /// Standard paged layout using `theme.paper_size` (defaults to A4) with 15mm margins.
     #[default]
     PagedA4,
+    /// Explicit paper-size paged layout with 15mm margins suitable for PDF export and printing.
+    Paged(TypstPaperSize),
     /// Continuous single-page layout (`height: auto`) for long-image PNG export.
     /// Defaults to `width_pt = 960.0` (`1280 CSS px` at 96 dpi).
     LongImage {
@@ -100,6 +159,10 @@ impl TypstPageMode {
     }
 }
 
+fn default_highlight_background() -> TypstColor {
+    TypstColor::rgba(253, 230, 138, 0.6)
+}
+
 /// Semantic color palette for Markdown-to-Typst rendering.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TypstMarkdownColors {
@@ -110,6 +173,8 @@ pub struct TypstMarkdownColors {
     pub border: TypstColor,
     pub code_background: TypstColor,
     pub code_text: TypstColor,
+    #[serde(default = "default_highlight_background")]
+    pub highlight_background: TypstColor,
     pub table_header_background: TypstColor,
     pub table_cell_background: TypstColor,
     pub quote_border: TypstColor,
@@ -140,6 +205,7 @@ impl TypstMarkdownColors {
             border: TypstColor::opaque(218, 223, 230),
             code_background: TypstColor::opaque(246, 248, 250),
             code_text: TypstColor::opaque(36, 41, 47),
+            highlight_background: default_highlight_background(),
             table_header_background: TypstColor::opaque(244, 246, 249),
             table_cell_background: TypstColor::opaque(255, 255, 255),
             quote_border: TypstColor::opaque(186, 194, 204),
@@ -189,6 +255,12 @@ pub struct TypstMarkdownTheme {
     /// export). When `false` (default), filters system fallback entries to families present on the
     /// host so local PDF/PNG export emits zero unknown-font warnings.
     pub portable_fonts: bool,
+    /// Paper size used for paginated PDF export (defaults to [`TypstPaperSize::A4`]).
+    #[serde(default)]
+    pub paper_size: TypstPaperSize,
+    /// Explicit dark-mode indicator so code blocks and highlights preserve crisp contrast on dark pages.
+    #[serde(default)]
+    pub dark_mode: bool,
 }
 
 impl TypstMarkdownTheme {
@@ -206,6 +278,8 @@ impl TypstMarkdownTheme {
             callout_radius_pt: 4.5,
             code_radius_pt: 4.5,
             portable_fonts: false,
+            paper_size: TypstPaperSize::A4,
+            dark_mode: false,
         }
     }
 }

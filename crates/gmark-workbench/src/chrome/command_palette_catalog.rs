@@ -53,6 +53,8 @@ pub enum CommandCapabilityRequirement {
     ExportTypst,
     /// 需要焦点项支持导出为 SVG。
     ExportSvg,
+    /// 需要焦点项支持导出为 Markdown `.md`。
+    ExportMarkdown,
     /// 需要焦点项支持导出当前选区。
     ExportableSelection,
     /// 需要焦点项支持同文档拆分视图。
@@ -90,6 +92,7 @@ impl CommandCapabilityRequirement {
             Self::ExportImage => capabilities.can_export_image(),
             Self::ExportTypst => capabilities.can_export_typst(),
             Self::ExportSvg => capabilities.can_export_svg(),
+            Self::ExportMarkdown => capabilities.can_export_markdown(),
             Self::ExportableSelection => capabilities.exportable_selection,
             Self::CanSplitSameDocument => capabilities.can_split_same_document,
             Self::SupportsViewModes => capabilities.supports_view_modes,

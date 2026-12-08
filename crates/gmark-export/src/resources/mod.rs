@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::anyhow;
 use gmark_markdown::{ResourceLocation, StandardMediaKind};
 
+use crate::chromium::normalize_export_base_dir;
+use crate::images::resolve_local_image_path_with_root;
 use crate::markup::{is_closing_fence, opening_fence};
 use crate::{ExportCancellation, ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions};
 
@@ -134,6 +136,7 @@ pub fn prepare_html_resources_with_locale<C: ExportCancellation + ?Sized>(
         .filter(|stem| !stem.is_empty())
         .unwrap_or("untitled");
     let asset_directory = export_directory.join(format!("{stem}.assets"));
+    let normalized_source_base = normalize_export_base_dir(source_base_dir);
     let mut created_files = Vec::new();
     let mut owned_files = Vec::new();
     let mut created_asset_dir = None;
@@ -180,42 +183,52 @@ pub fn prepare_html_resources_with_locale<C: ExportCancellation + ?Sized>(
                 ResourceLocation::Local(_) if is_file_uri_destination(&link.destination) => {
                     (None, locale.status_unsupported_protocol())
                 }
-                ResourceLocation::Local(path) if path.is_file() => {
-                    let asset_directory = ensure_export_asset_directory(
-                        &mut prepared_asset_directory,
-                        export_directory,
-                        &asset_directory,
-                        &mut created_asset_dir,
-                        &mut owned_asset_dir,
-                    )?;
-                    let file_name = path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or("resource");
-                    let (target, reused) =
-                        select_export_asset_target(path, asset_directory, file_name)?;
-                    if !reused {
-                        validate_export_asset_target(asset_directory, &target)?;
-                        copy_export_asset_cancellable(path, &target, cancelled)?;
-                        owned_files.push(target.clone());
-                        created_files.push(public_export_asset_path(asset_directory, &target));
-                        asset_directory.ensure_current()?;
+                ResourceLocation::Local(_) => {
+                    if let Some(validated_path) = resolve_local_image_path_with_root(
+                        &link.destination,
+                        normalized_source_base,
+                        options.allowed_root.as_deref(),
+                    ) {
+                        let asset_directory = ensure_export_asset_directory(
+                            &mut prepared_asset_directory,
+                            export_directory,
+                            &asset_directory,
+                            &mut created_asset_dir,
+                            &mut owned_asset_dir,
+                        )?;
+                        let file_name = validated_path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or("resource");
+                        let (target, reused) = select_export_asset_target(
+                            &validated_path,
+                            asset_directory,
+                            file_name,
+                        )?;
+                        if !reused {
+                            validate_export_asset_target(asset_directory, &target)?;
+                            copy_export_asset_cancellable(&validated_path, &target, cancelled)?;
+                            owned_files.push(target.clone());
+                            created_files.push(public_export_asset_path(asset_directory, &target));
+                            asset_directory.ensure_current()?;
+                        }
+                        let href = relative_export_asset_href(
+                            asset_directory
+                                .path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("assets"),
+                            target
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("resource"),
+                        );
+                        (Some(href), locale.status_ready())
+                    } else {
+                        (None, locale.status_missing())
                     }
-                    let href = relative_export_asset_href(
-                        asset_directory
-                            .path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("assets"),
-                        target
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("resource"),
-                    );
-                    (Some(href), locale.status_ready())
                 }
-                ResourceLocation::Local(_) => (None, locale.status_missing()),
                 ResourceLocation::Url(url)
                     if link.is_unsafe_url() || !is_safe_export_url(url.as_str(), allow_mailto) =>
                 {

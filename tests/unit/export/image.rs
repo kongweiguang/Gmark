@@ -1,9 +1,36 @@
 // @author kongweiguang
 
-use super::{png_screenshot_params, render_png, render_png_cancellable};
-use crate::theme::Theme;
-use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
+
+use crate::theme::{Theme, export_theme};
+use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
+use gmark_infrastructure::export::png_screenshot_params;
+
+fn render_png(
+    markdown: &str,
+    theme: &Theme,
+    title: &str,
+    base_path: Option<&Path>,
+) -> anyhow::Result<Vec<u8>> {
+    gmark_infrastructure::export::render_png(markdown, &export_theme(theme), title, base_path)
+}
+
+fn render_png_cancellable(
+    markdown: &str,
+    theme: &Theme,
+    title: &str,
+    base_path: Option<&Path>,
+    cancelled: &AtomicBool,
+) -> anyhow::Result<Vec<u8>> {
+    gmark_infrastructure::export::render_png_cancellable(
+        markdown,
+        &export_theme(theme),
+        title,
+        base_path,
+        cancelled,
+    )
+}
 
 #[test]
 fn png_capture_uses_full_document_and_opaque_theme_background() {

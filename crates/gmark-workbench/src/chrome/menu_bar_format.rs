@@ -75,7 +75,7 @@ pub fn build_format_top_level_menu_with_shortcuts(
             chinese,
         )),
         "svg" => Some(build_svg_menu(strings, chinese)),
-        "typst" => Some(build_typst_menu(strings)),
+        "typst" => Some(build_typst_menu(strings, chinese)),
         "image" => Some(build_image_menu(strings, chinese)),
         "pdf" => Some(build_pdf_menu(strings, chinese)),
         _ => Some(build_text_menu(strings)),
@@ -343,12 +343,22 @@ fn build_delimited_menu(
     }
 }
 
-/// 构造 Typst 专属回退顶级菜单：覆盖分屏/源码/预览三模式与 PDF/PNG/SVG/选区导出。
-fn build_typst_menu(strings: &I18nStrings) -> TopLevelMenu {
+/// 构造 Typst 专属回退顶级菜单：覆盖三模式、编译/错误导航、插入子菜单与 Markdown/PDF/PNG/SVG/选区导出。
+fn build_typst_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
+    let pick = |zh, en| if chinese { zh } else { en };
     let mode_split = typst_export_i18n(strings, "format_menu_mode_split");
     let mode_source = typst_export_i18n(strings, "format_menu_mode_source");
     let mode_preview = typst_export_i18n(strings, "format_menu_mode_preview");
     let export_svg = typst_export_i18n(strings, "menu_export_svg");
+    let insert_item = |id: &'static str, label: &str, cmd: &str| {
+        doc_item(
+            id,
+            label,
+            None,
+            CommandCapabilityRequirement::Editable,
+            DocumentCommand::Custom(cmd.to_owned()),
+        )
+    };
     TopLevelMenu {
         id: "menu.format.typst".into(),
         label: typst_export_i18n(strings, "format_menu_typst_label").into(),
@@ -375,10 +385,91 @@ fn build_typst_menu(strings: &I18nStrings) -> TopLevelMenu {
                 DocumentCommand::SetViewMode("preview".to_owned()),
             ),
             MenuBarItem::Separator,
+            doc_item(
+                "menu.format.typst.recompile",
+                pick("重新编译 Typst", "Recompile Typst"),
+                None,
+                CommandCapabilityRequirement::ExportMarkdown,
+                DocumentCommand::Custom("typst.recompile".to_owned()),
+            ),
+            doc_item(
+                "menu.format.typst.next_error",
+                pick("下一个错误", "Next Error"),
+                None,
+                CommandCapabilityRequirement::ExportMarkdown,
+                DocumentCommand::Custom("typst.next_error".to_owned()),
+            ),
+            MenuBarItem::Separator,
+            MenuBarItem::Submenu {
+                id: "menu.format.typst.insert".into(),
+                label: SharedString::from(pick("插入", "Insert")),
+                items: vec![
+                    insert_item(
+                        "menu.format.typst.insert.heading",
+                        pick("标题", "Heading"),
+                        "typst.insert.heading",
+                    ),
+                    insert_item(
+                        "menu.format.typst.insert.bold",
+                        pick("粗体", "Bold"),
+                        "typst.insert.bold",
+                    ),
+                    insert_item(
+                        "menu.format.typst.insert.italic",
+                        pick("斜体", "Italic"),
+                        "typst.insert.italic",
+                    ),
+                    MenuBarItem::Separator,
+                    insert_item(
+                        "menu.format.typst.insert.inline_math",
+                        pick("行内公式", "Inline Math"),
+                        "typst.insert.inline_math",
+                    ),
+                    insert_item(
+                        "menu.format.typst.insert.display_math",
+                        pick("块级公式", "Display Math"),
+                        "typst.insert.display_math",
+                    ),
+                    insert_item(
+                        "menu.format.typst.insert.code_block",
+                        pick("代码块", "Code Block"),
+                        "typst.insert.code_block",
+                    ),
+                    MenuBarItem::Separator,
+                    insert_item(
+                        "menu.format.typst.insert.table",
+                        pick("表格", "Table"),
+                        "typst.insert.table",
+                    ),
+                    insert_item(
+                        "menu.format.typst.insert.image",
+                        pick("图片", "Image"),
+                        "typst.insert.image",
+                    ),
+                    insert_item(
+                        "menu.format.typst.insert.outline",
+                        pick("目录", "Table of Contents"),
+                        "typst.insert.outline",
+                    ),
+                    insert_item(
+                        "menu.format.typst.insert.pagebreak",
+                        pick("分页符", "Page Break"),
+                        "typst.insert.pagebreak",
+                    ),
+                ],
+            },
+            MenuBarItem::Separator,
             MenuBarItem::Submenu {
                 id: "menu.format.export".into(),
                 label: strings.menu_export.clone().into(),
                 items: vec![
+                    doc_item(
+                        "menu.format.export.markdown",
+                        pick("导出 Markdown (.md)", "Export Markdown (.md)"),
+                        None,
+                        CommandCapabilityRequirement::ExportMarkdown,
+                        DocumentCommand::ExportMarkdown,
+                    ),
                     doc_item(
                         "menu.format.export.pdf",
                         &format!("{} {}", strings.menu_export, strings.menu_export_pdf),

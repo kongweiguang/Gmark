@@ -1,8 +1,27 @@
 // @author kongweiguang
 
-use super::{render_chromium_pdf_html_with_base_dir, render_html};
-use crate::theme::Theme;
+use std::path::Path;
+
+use crate::theme::{Theme, export_theme};
 use base64::{Engine as _, engine::general_purpose};
+
+fn render_html(markdown: &str, theme: &Theme, title: &str) -> String {
+    gmark_infrastructure::export::render_html(markdown, &export_theme(theme), title)
+}
+
+fn render_chromium_pdf_html_with_base_dir(
+    markdown: &str,
+    theme: &Theme,
+    title: &str,
+    base_dir: Option<&Path>,
+) -> String {
+    gmark_infrastructure::export::render_chromium_pdf_html_with_base_dir(
+        markdown,
+        &export_theme(theme),
+        title,
+        base_dir,
+    )
+}
 
 #[test]
 fn emits_pdf_compatible_theme_css_from_default_gpui_theme() {

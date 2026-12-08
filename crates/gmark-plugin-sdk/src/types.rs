@@ -168,10 +168,15 @@ pub enum DiscardOutcome {
 pub enum ExportPayload {
     /// 经 Markdown 管道渲染为 HTML/PDF/PNG/Typst 或直接保存为 `.md` 的内容。
     Markdown(String),
-    /// 经 Typst 编译器导出为 PDF/PNG/SVG 的源码与可选基准目录载荷。
+    /// 经 Typst 编译器导出为 PDF/PNG/SVG 或转换为 Markdown 的源码与工作区上下文载荷。
+    ///
+    /// - `main_path`：当前 `.typ` 主文件路径；未保存的未命名文档为 `None`。
+    /// - `root_dir`：已保存文件的工作区根目录或父目录（用于解析相对 `#include`/图片）；
+    ///   未保存的未命名文档严格为 `None`，避免意外暴露宿主磁盘路径。
     Typst {
         source: String,
-        base_dir: Option<PathBuf>,
+        main_path: Option<PathBuf>,
+        root_dir: Option<PathBuf>,
     },
     /// 保持 UTF-8 原样落盘的纯文本或结构化选区文本。
     PlainText(String),
@@ -235,6 +240,7 @@ pub enum DocumentCommand {
     ExportPdf,
     ExportTypst,
     ExportSvg,
+    ExportMarkdown,
     ExportSelection,
     ShowDocumentInfo,
     ShowDocumentOutline,

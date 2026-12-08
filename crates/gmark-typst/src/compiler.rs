@@ -25,7 +25,7 @@ pub use crate::pixel::{
     RenderedPageBgra, RenderedPageRgba, premultiplied_rgba_to_straight_bgra,
     premultiplied_rgba_to_straight_rgba,
 };
-use crate::world::{GmarkTypstWorld, TypstWorldMode};
+use crate::world::{CompiledWorldSnapshot, GmarkTypstWorld, TypstWorldMode};
 use crate::{TypstError, TypstResult};
 
 /// Maximum single-edge dimension allowed for interactive page rasterization.
@@ -34,9 +34,12 @@ pub const MAX_PREVIEW_RENDER_EDGE: u32 = 16_384;
 pub const MAX_PREVIEW_RENDER_PIXELS: u64 = 64_000_000;
 
 /// Opaque compiled Typst paged document that never leaks internal `typst::*` types.
+///
+/// Retains an immutable per-compile source snapshot so click-to-source resolution remains
+/// accurate even after a `TypstCompilerSession` mutates its world on a subsequent failing edit.
 pub struct CompiledTypstDoc {
     document: PagedDocument,
-    world: Arc<GmarkTypstWorld>,
+    snapshot: CompiledWorldSnapshot,
 }
 
 impl std::fmt::Debug for CompiledTypstDoc {
@@ -44,6 +47,7 @@ impl std::fmt::Debug for CompiledTypstDoc {
         formatter
             .debug_struct("CompiledTypstDoc")
             .field("page_count", &self.document.pages().len())
+            .field("main_vpath", &self.snapshot.main_vpath().get_without_slash())
             .finish()
     }
 }
@@ -67,8 +71,8 @@ impl CompiledTypstDoc {
         &self.document
     }
 
-    pub(crate) fn world(&self) -> &GmarkTypstWorld {
-        &self.world
+    pub(crate) fn snapshot(&self) -> &CompiledWorldSnapshot {
+        &self.snapshot
     }
 }
 
@@ -98,6 +102,12 @@ pub struct TypstOutlineItem {
     pub y_pt: f32,
     /// Optional 1-based line number in the originating Typst source file.
     pub source_line: Option<usize>,
+    /// Relative path of the originating Typst source file, when known.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `true` when this heading originated in the active main Typst source file.
+    #[serde(default)]
+    pub is_main_file: bool,
 }
 
 /// Severity of a Typst compiler diagnostic.
@@ -114,6 +124,9 @@ pub struct TypstDiagnostic {
     pub message: String,
     pub hints: Vec<String>,
     pub path: Option<String>,
+    /// `true` when this diagnostic originated in the active main Typst source file.
+    #[serde(default)]
+    pub is_main_file: bool,
     /// One-based line number when a source span is available.
     pub line: Option<usize>,
     /// One-based character column when a source span is available.
@@ -139,6 +152,9 @@ pub struct TypstCompileResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypstSourceLocation {
     pub path: Option<String>,
+    /// `true` when this location belongs to the active main Typst source file.
+    #[serde(default)]
+    pub is_main_file: bool,
     pub byte_offset: usize,
     /// One-based line number.
     pub line: usize,
@@ -197,10 +213,11 @@ fn compile_with_world(world: Arc<GmarkTypstWorld>) -> TypstCompileResult {
 
     match warned.output {
         Ok(document) => {
+            let snapshot = world.snapshot();
             let pages = extract_page_meta(&document);
-            let outline = extract_outline(world.as_ref(), &document);
+            let outline = extract_outline(&snapshot, &document);
             TypstCompileResult {
-                document: Some(CompiledTypstDoc { document, world }),
+                document: Some(CompiledTypstDoc { document, snapshot }),
                 pages,
                 outline,
                 diagnostics,
@@ -286,8 +303,8 @@ pub fn jump_from_click(
             ),
         };
         if let Some(Jump::File(file_id, offset)) =
-            typst_ide::jump_from_click(doc.world(), doc.paged_document(), &position)
-            && let Some(location) = resolve_source_location(doc.world(), file_id, offset)
+            typst_ide::jump_from_click(doc.snapshot(), doc.paged_document(), &position)
+            && let Some(location) = resolve_source_location(doc.snapshot(), file_id, offset)
         {
             return Some(location);
         }
@@ -374,7 +391,10 @@ fn extract_page_meta(document: &PagedDocument) -> Vec<TypstPageMeta> {
         .collect()
 }
 
-fn extract_outline(world: &GmarkTypstWorld, document: &PagedDocument) -> Vec<TypstOutlineItem> {
+fn extract_outline(
+    snapshot: &CompiledWorldSnapshot,
+    document: &PagedDocument,
+) -> Vec<TypstOutlineItem> {
     let introspector = document.introspector();
     let headings = introspector.query(&HeadingElem::ELEM.select());
     let mut items = Vec::with_capacity(headings.len());
@@ -393,39 +413,46 @@ fn extract_outline(world: &GmarkTypstWorld, document: &PagedDocument) -> Vec<Typ
             .unwrap_or(PagedPosition::ORIGIN);
         let page_index = pos.page.get().saturating_sub(1);
         let y_pt = pos.point.y.to_pt() as f32;
-        let source_line = span_to_one_based_line(world, elem.span());
+        let span = elem.span();
+        let span_id = span.id();
+        let is_main_file = span_id.is_some_and(|id| snapshot.is_main_file(id));
+        let path = span_id.and_then(|id| snapshot.display_path(id));
+        let source_line = span_to_one_based_line(snapshot, span);
         items.push(TypstOutlineItem {
             level,
             title,
             page_index,
             y_pt,
             source_line,
+            path,
+            is_main_file,
         });
     }
     items
 }
 
 fn span_to_one_based_line(
-    world: &GmarkTypstWorld,
+    snapshot: &CompiledWorldSnapshot,
     span: typst::syntax::Span,
 ) -> Option<usize> {
     let id = span.id()?;
-    let range = world.range(span)?;
-    let source = world.source(id).ok()?;
+    let range = snapshot.range(span)?;
+    let source = snapshot.source(id).ok()?;
     let line_zero_based = source.lines().byte_to_line(range.start)?;
     Some(line_zero_based + 1)
 }
 
 fn resolve_source_location(
-    world: &GmarkTypstWorld,
+    snapshot: &CompiledWorldSnapshot,
     file_id: typst::syntax::FileId,
     byte_offset: usize,
 ) -> Option<TypstSourceLocation> {
-    let source = world.source(file_id).ok()?;
+    let source = snapshot.source(file_id).ok()?;
     let clamped = byte_offset.min(source.text().len());
     let (line_idx, col_idx) = source.lines().byte_to_line_column(clamped)?;
     Some(TypstSourceLocation {
-        path: world.display_path(file_id),
+        path: snapshot.display_path(file_id),
+        is_main_file: snapshot.is_main_file(file_id),
         byte_offset: clamped,
         line: line_idx + 1,
         col: col_idx + 1,
@@ -445,6 +472,7 @@ fn map_diagnostic(world: &GmarkTypstWorld, diag: &SourceDiagnostic) -> TypstDiag
     let span_id = diag.span.id();
     let span_range = world.range(diag.span);
     let path = span_id.and_then(|id| world.display_path(id));
+    let is_main_file = span_id.is_some_and(|id| world.is_main_file(id));
     let (line, col) = match (span_id, span_range.as_ref()) {
         (Some(id), Some(range)) => world
             .source(id)
@@ -460,6 +488,7 @@ fn map_diagnostic(world: &GmarkTypstWorld, diag: &SourceDiagnostic) -> TypstDiag
         message: diag.message.to_string(),
         hints,
         path,
+        is_main_file,
         line,
         col,
         span_range,

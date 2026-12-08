@@ -412,8 +412,11 @@ impl TypstDocumentView {
         }
     }
 
-    /// Returns `ExportPayload::Typst { source, base_dir }` for full-document export,
+    /// Returns `ExportPayload::Typst { source, main_path, root_dir }` for full-document export,
     /// or `ExportPayload::PlainText(selected)` when `selection_only == true` and source has selection.
+    ///
+    /// Security: untitled documents strictly emit `main_path: None, root_dir: None` so Typst export
+    /// never widens filesystem access beyond the untitled sandbox.
     #[must_use]
     pub fn export_payload(&self, selection_only: bool, cx: &App) -> Option<ExportPayload> {
         if selection_only {
@@ -428,13 +431,19 @@ impl TypstDocumentView {
                 .map(ExportPayload::PlainText);
         }
         let source = self.read_full_source(cx)?;
-        let file_path = self.source.read(cx).file_path();
-        let base_dir = file_path
-            .as_deref()
-            .and_then(Path::parent)
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf);
-        Some(ExportPayload::Typst { source, base_dir })
+        let main_path = self.source.read(cx).file_path();
+        let root_dir = main_path.as_deref().and_then(|path| {
+            self.hooks.workspace_root.clone().or_else(|| {
+                path.parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+            })
+        });
+        Some(ExportPayload::Typst {
+            source,
+            main_path,
+            root_dir,
+        })
     }
 
     /// Serializes view state including `view_mode`, `split_ratio`, zoom, fit mode, page, and scroll.

@@ -88,6 +88,7 @@ actions!(
         ExportPdf,
         ExportTypst,
         ExportSvg,
+        ExportMarkdown,
         ExportSelection,
         ShowDocumentInfo,
         ShowDocumentOutline,

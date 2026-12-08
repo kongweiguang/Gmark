@@ -462,6 +462,7 @@ fn infrastructure_export_wrappers_forward_unified_request_locale_and_allowed_roo
         locale: gmark_infrastructure::export::ExportLocale::EnUs,
         allowed_root: Some(root.clone()),
         engine: gmark_infrastructure::export::ExportEngine::Typst,
+        ..ExportOptions::default()
     };
     let theme = light_export_theme();
     let md = "![Pic](../assets/pic.png)\n\n[Spec](./spec.pdf)\n\n[Missing](./missing.pdf)\n";

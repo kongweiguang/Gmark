@@ -21,12 +21,6 @@ pub(crate) enum PreprocessedToken {
     InlineMath {
         latex: String,
     },
-    InlineSuperscript {
-        text: String,
-    },
-    InlineSubscript {
-        text: String,
-    },
     ScaledImage {
         alt: String,
         destination: String,
@@ -229,17 +223,6 @@ fn rewrite_inline_tokens(line: &str, tokens: &mut Vec<PreprocessedToken>) -> Str
             index = end;
             continue;
         }
-        if let Some((end, text, is_sup)) = locate_inline_script(line, index) {
-            let token = if is_sup {
-                PreprocessedToken::InlineSuperscript { text }
-            } else {
-                PreprocessedToken::InlineSubscript { text }
-            };
-            let id = push_token(tokens, token);
-            out.push_str(&placeholder_tag(id));
-            index = end;
-            continue;
-        }
         let Some(ch) = line[index..].chars().next() else {
             break;
         };
@@ -294,49 +277,6 @@ fn locate_inline_paren_math(line: &str, index: usize) -> Option<(usize, String)>
     None
 }
 
-fn locate_inline_script(line: &str, index: usize) -> Option<(usize, String, bool)> {
-    if is_escaped(line, index) {
-        return None;
-    }
-    if line[index..].starts_with('^') {
-        locate_script_close(line, index, '^').map(|(end, body)| (end, body, true))
-    } else if is_single_tilde(line, index) {
-        locate_script_close(line, index, '~').map(|(end, body)| (end, body, false))
-    } else {
-        None
-    }
-}
-
-fn locate_script_close(line: &str, index: usize, marker: char) -> Option<(usize, String)> {
-    if !line
-        .get(..index)?
-        .chars()
-        .next_back()?
-        .is_ascii_alphanumeric()
-    {
-        return None;
-    }
-    let start = index + marker.len_utf8();
-    if !line[start..].chars().next()?.is_ascii_alphanumeric() {
-        return None;
-    }
-    let mut cursor = start;
-    while cursor < line.len() {
-        if line[cursor..].starts_with(marker)
-            && !is_escaped(line, cursor)
-            && (marker != '~' || is_single_tilde(line, cursor))
-        {
-            let body = &line[start..cursor];
-            return body
-                .chars()
-                .all(char::is_alphanumeric)
-                .then(|| (cursor + marker.len_utf8(), body.to_owned()));
-        }
-        cursor += line[cursor..].chars().next()?.len_utf8();
-    }
-    None
-}
-
 fn valid_math_body(body: &str) -> bool {
     !body.is_empty() && !body.contains(['\n', '\r']) && body.trim() == body
 }
@@ -349,12 +289,6 @@ fn looks_like_currency(line: &str, open: usize, close: usize, body: &str) -> boo
             .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ',' | '_'))
             && body.chars().any(|ch| ch.is_ascii_digit())
             && body.len() > 1)
-}
-
-fn is_single_tilde(line: &str, index: usize) -> bool {
-    line[index..].starts_with('~')
-        && line.get(..index).and_then(|v| v.chars().next_back()) != Some('~')
-        && !line[index + 1..].starts_with('~')
 }
 
 fn is_escaped(line: &str, index: usize) -> bool {

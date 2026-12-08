@@ -64,9 +64,10 @@ pub use theme::{
     ExportColor, ExportColorScheme, ExportFontWeight, ExportTheme, ExportThemeColors,
     ExportThemeDimensions, ExportThemeTypography,
 };
+pub use gmark_typst::TypstPaperSize;
 pub use typst_backend::{
-    TypstExportBackend, render_typst_doc_pdf, render_typst_doc_png, render_typst_doc_svg,
-    render_typst_source,
+    TypstExportBackend, render_typst_doc_markdown, render_typst_doc_pdf, render_typst_doc_png,
+    render_typst_doc_svg, render_typst_source,
 };
 
 /// Small cancellation boundary shared by synchronous resource work and

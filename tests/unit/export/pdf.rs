@@ -1,9 +1,49 @@
 // @author kongweiguang
 
-use super::super::html::render_chromium_pdf_html_with_base_dir;
-use super::{chromium_pdf_params, file_url_from_path, render_pdf, render_pdf_cancellable};
-use crate::theme::Theme;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
+
+use crate::theme::{Theme, export_theme};
+use gmark_infrastructure::export::{chromium_pdf_params, file_url_from_path};
+
+fn render_chromium_pdf_html_with_base_dir(
+    markdown: &str,
+    theme: &Theme,
+    title: &str,
+    base_dir: Option<&Path>,
+) -> String {
+    gmark_infrastructure::export::render_chromium_pdf_html_with_base_dir(
+        markdown,
+        &export_theme(theme),
+        title,
+        base_dir,
+    )
+}
+
+fn render_pdf(
+    markdown: &str,
+    theme: &Theme,
+    title: &str,
+    base_path: Option<&Path>,
+) -> anyhow::Result<Vec<u8>> {
+    gmark_infrastructure::export::render_pdf(markdown, &export_theme(theme), title, base_path)
+}
+
+fn render_pdf_cancellable(
+    markdown: &str,
+    theme: &Theme,
+    title: &str,
+    base_path: Option<&Path>,
+    cancelled: &AtomicBool,
+) -> anyhow::Result<Vec<u8>> {
+    gmark_infrastructure::export::render_pdf_cancellable(
+        markdown,
+        &export_theme(theme),
+        title,
+        base_path,
+        cancelled,
+    )
+}
 
 #[test]
 fn chromium_pdf_html_uses_print_layout_and_preserves_resources() {

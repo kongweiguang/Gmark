@@ -1,11 +1,12 @@
 // @author kongweiguang
 
 //! `pulldown-cmark` AST-to-Typst emitter supporting GFM tables, callouts, footnotes,
-//! nested lists, task lists, code blocks, math/Mermaid SVGs, local images, and safe HTML.
+//! nested lists, task lists, code blocks, math/Mermaid SVGs, local images, highlights,
+//! bare URL autolinks, scripts, and safe HTML.
 
 use std::collections::{HashMap, HashSet};
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 
 use crate::fonts::escape_typst_string;
 use crate::markdown::format::{
@@ -14,12 +15,11 @@ use crate::markdown::format::{
     sanitize_extension,
 };
 use crate::markdown::html::{
-    HtmlAction, InlineHtmlTag, classify_html_fragment, close_inline_markup, open_inline_markup,
+    HtmlAction, InlineHtmlTag, close_inline_markup, open_inline_markup, tokenize_html_fragment,
 };
+use crate::markdown::inline_events::parse_typst_markdown_events;
 use crate::markdown::preamble::render_preamble;
-use crate::markdown::preprocess::{
-    PreprocessedToken, parse_placeholder_id, preprocess_markdown,
-};
+use crate::markdown::preprocess::{PreprocessedToken, parse_placeholder_id, preprocess_markdown};
 use crate::markdown::{
     PreRenderedAssetProvider, TypstMarkdownOutput, TypstMarkdownTheme, TypstPageMode,
 };
@@ -37,11 +37,17 @@ pub(crate) fn convert_markdown_to_typst(
     }
 
     let preprocessed = preprocess_markdown(markdown, assets, cancelled)?;
-    let events = parse_markdown_events(&preprocessed.markdown);
-    let footnotes = collect_footnote_definitions(&events);
+    let parsed = parse_typst_markdown_events(&preprocessed.markdown);
+    let footnotes = collect_footnote_definitions(&parsed.events);
 
-    let mut emitter = TypstEmitter::new(theme, assets, &preprocessed.tokens, footnotes);
-    emitter.emit_events(&events, cancelled)?;
+    let mut emitter = TypstEmitter::new(
+        theme,
+        assets,
+        &preprocessed.tokens,
+        footnotes,
+        parsed.standalone_image_paragraphs,
+    );
+    emitter.emit_events(&parsed.events, true, cancelled)?;
 
     let mut typst_source = render_preamble(theme, page_mode);
     typst_source.push_str(&emitter.output);
@@ -50,17 +56,6 @@ pub(crate) fn convert_markdown_to_typst(
         typst_source,
         virtual_assets: emitter.virtual_assets,
     })
-}
-
-fn parse_markdown_events(markdown: &str) -> Vec<Event<'_>> {
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_FOOTNOTES);
-    options.insert(Options::ENABLE_STRIKETHROUGH);
-    options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_GFM);
-    options.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
-    Parser::new_ext(markdown, options).collect()
 }
 
 fn collect_footnote_definitions<'a>(events: &[Event<'a>]) -> HashMap<String, Vec<Event<'a>>> {
@@ -94,11 +89,16 @@ struct ImageState {
     alt_text: String,
 }
 
+struct DetailsFrame {
+    header_emitted: bool,
+}
+
 struct TypstEmitter<'a> {
     theme: &'a TypstMarkdownTheme,
     assets: &'a dyn PreRenderedAssetProvider,
     tokens: &'a [PreprocessedToken],
     footnotes: HashMap<String, Vec<Event<'a>>>,
+    standalone_image_paragraphs: HashSet<usize>,
     output: String,
     virtual_assets: HashMap<String, Vec<u8>>,
     asset_counter: usize,
@@ -111,12 +111,16 @@ struct TypstEmitter<'a> {
     inline_html_stack: Vec<InlineHtmlTag>,
     html_floor: usize,
     active_footnotes: HashSet<String>,
+    emitted_footnotes: HashMap<String, String>,
+    footnote_counter: usize,
     in_footnote_def: usize,
     in_metadata_block: usize,
     suppressed_html_depth: usize,
     in_paragraph: bool,
-    details_depth: usize,
+    in_standalone_image_paragraph: bool,
+    details_stack: Vec<DetailsFrame>,
     details_floor: usize,
+    capturing_summary: Option<String>,
 }
 
 impl<'a> TypstEmitter<'a> {
@@ -125,12 +129,14 @@ impl<'a> TypstEmitter<'a> {
         assets: &'a dyn PreRenderedAssetProvider,
         tokens: &'a [PreprocessedToken],
         footnotes: HashMap<String, Vec<Event<'a>>>,
+        standalone_image_paragraphs: HashSet<usize>,
     ) -> Self {
         Self {
             theme,
             assets,
             tokens,
             footnotes,
+            standalone_image_paragraphs,
             output: String::with_capacity(4096),
             virtual_assets: HashMap::new(),
             asset_counter: 0,
@@ -143,12 +149,16 @@ impl<'a> TypstEmitter<'a> {
             inline_html_stack: Vec::new(),
             html_floor: 0,
             active_footnotes: HashSet::new(),
+            emitted_footnotes: HashMap::new(),
+            footnote_counter: 0,
             in_footnote_def: 0,
             in_metadata_block: 0,
             suppressed_html_depth: 0,
             in_paragraph: false,
-            details_depth: 0,
+            in_standalone_image_paragraph: false,
+            details_stack: Vec::new(),
             details_floor: 0,
+            capturing_summary: None,
         }
     }
 
@@ -180,15 +190,26 @@ impl<'a> TypstEmitter<'a> {
         }
     }
 
+    fn ensure_pending_details_header(&mut self) {
+        if self.details_stack.len() > self.details_floor
+            && let Some(frame) = self.details_stack.last_mut()
+            && !frame.header_emitted
+        {
+            frame.header_emitted = true;
+            self.push_str("\n#gmark-details(summary: \"Details\")[\n");
+        }
+    }
+
     fn emit_events(
         &mut self,
         events: &[Event<'a>],
+        is_root_stream: bool,
         cancelled: &dyn TypstCancellation,
     ) -> TypstResult<()> {
         let prev_html_floor = self.html_floor;
         let prev_details_floor = self.details_floor;
         self.html_floor = self.inline_html_stack.len();
-        self.details_floor = self.details_depth;
+        self.details_floor = self.details_stack.len();
 
         let mut result = Ok(());
         for (idx, event) in events.iter().enumerate() {
@@ -196,16 +217,20 @@ impl<'a> TypstEmitter<'a> {
                 result = Err(TypstError::Cancelled);
                 break;
             }
-            if let Err(err) = self.handle_event(event, cancelled) {
+            if let Err(err) = self.handle_event(idx, is_root_stream, event, cancelled) {
                 result = Err(err);
                 break;
             }
         }
 
         self.unwind_inline_html_to(self.html_floor);
-        while self.details_depth > self.details_floor {
-            self.details_depth -= 1;
-            self.push_str("\n]\n");
+        self.capturing_summary = None;
+        while self.details_stack.len() > self.details_floor {
+            if let Some(frame) = self.details_stack.pop()
+                && frame.header_emitted
+            {
+                self.push_str("\n]\n");
+            }
         }
         self.html_floor = prev_html_floor;
         self.details_floor = prev_details_floor;
@@ -214,6 +239,8 @@ impl<'a> TypstEmitter<'a> {
 
     fn handle_event(
         &mut self,
+        event_idx: usize,
+        is_root_stream: bool,
         event: &Event<'a>,
         cancelled: &dyn TypstCancellation,
     ) -> TypstResult<()> {
@@ -237,13 +264,7 @@ impl<'a> TypstEmitter<'a> {
 
         if self.suppressed_html_depth > 0 {
             if let Event::Html(html) | Event::InlineHtml(html) = event {
-                match classify_html_fragment(html) {
-                    HtmlAction::EnterSuppressed => self.suppressed_html_depth += 1,
-                    HtmlAction::ExitSuppressed => {
-                        self.suppressed_html_depth = self.suppressed_html_depth.saturating_sub(1);
-                    }
-                    _ => {}
-                }
+                self.handle_html(html, matches!(event, Event::Html(_)));
             }
             return Ok(());
         }
@@ -254,8 +275,12 @@ impl<'a> TypstEmitter<'a> {
                 Event::SoftBreak | Event::HardBreak => image.alt_text.push(' '),
                 Event::End(TagEnd::Image) => {
                     if let Some(finished) = self.image_state.take() {
-                        let snippet =
-                            self.render_image_markup(&finished.destination, &finished.alt_text, None);
+                        let snippet = self.render_image_markup(
+                            &finished.destination,
+                            &finished.alt_text,
+                            None,
+                            self.in_standalone_image_paragraph,
+                        );
                         self.push_str(&snippet);
                     }
                 }
@@ -277,41 +302,105 @@ impl<'a> TypstEmitter<'a> {
             return Ok(());
         }
 
+        // While inside `<summary>...</summary>`, capture text directly into the summary buffer.
+        if self.capturing_summary.is_some() {
+            match event {
+                Event::Html(html) | Event::InlineHtml(html) => {
+                    self.handle_html(html, matches!(event, Event::Html(_)));
+                }
+                Event::Text(text) | Event::Code(text) => {
+                    if let Some(buf) = self.capturing_summary.as_mut() {
+                        buf.push_str(text);
+                    }
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    if let Some(buf) = self.capturing_summary.as_mut() {
+                        buf.push(' ');
+                    }
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+
+        // Strict Typst string safety while inside inline HTML `<code>...</code>`.
+        if self.in_inline_html_code() {
+            match event {
+                Event::Html(html) | Event::InlineHtml(html) => {
+                    self.handle_html(html, matches!(event, Event::Html(_)));
+                }
+                Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => {
+                    self.push_str(&escape_typst_string(text));
+                }
+                Event::FootnoteReference(label) => {
+                    self.push_str(&escape_typst_string(label));
+                }
+                Event::SoftBreak => self.push_str(" "),
+                Event::HardBreak => self.push_str("\\n"),
+                // Block-ending tags unwind unclosed `<code>` cleanly; inline Markdown tags are ignored
+                // so `#strong[` or `]` can never break out of `#gmark-inline-code("...")`.
+                Event::End(
+                    tag_end @ (TagEnd::Paragraph
+                    | TagEnd::Heading(_)
+                    | TagEnd::Item
+                    | TagEnd::TableCell
+                    | TagEnd::BlockQuote(_)),
+                ) => self.handle_end_tag(*tag_end),
+                _ => {}
+            }
+            return Ok(());
+        }
+
         match event {
-            Event::Start(tag) => self.handle_start_tag(tag),
+            Event::Start(tag) => {
+                if !matches!(tag, Tag::HtmlBlock | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_))
+                {
+                    self.ensure_pending_details_header();
+                }
+                self.handle_start_tag(tag, is_root_stream && self.standalone_image_paragraphs.contains(&event_idx));
+            }
             Event::End(tag_end) => self.handle_end_tag(*tag_end),
             Event::Text(text) => {
-                if self.in_inline_html_code() {
-                    self.push_str(&escape_typst_string(text));
-                } else {
-                    self.push_str(&escape_typst_content(text));
+                if !text.trim().is_empty() {
+                    self.ensure_pending_details_header();
                 }
+                self.push_str(&escape_typst_content(text));
             }
             Event::Code(code) => {
+                self.ensure_pending_details_header();
                 let escaped = escape_typst_string(code);
                 self.push_str(&format!("#gmark-inline-code(\"{escaped}\")"));
             }
             Event::SoftBreak => self.push_str(" "),
             Event::HardBreak => self.push_str("#linebreak()\n"),
-            Event::Rule => self.push_str("\n#gmark-hr\n"),
+            Event::Rule => {
+                self.ensure_pending_details_header();
+                self.push_str("\n#gmark-hr\n");
+            }
             Event::TaskListMarker(checked) => {
                 if let Some(list) = self.list_stack.last_mut() {
                     list.has_task_items = true;
                 }
                 let flag = if *checked { "true" } else { "false" };
-                self.push_str(&format!("#gmark-checkbox(checked: {flag}) "));
+                self.push_str(&format!("#gmark-checkbox(checked: {flag})#h(0.35em)"));
             }
             Event::FootnoteReference(label) => {
+                self.ensure_pending_details_header();
                 self.emit_footnote_reference(label, cancelled)?;
             }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                self.handle_html(html);
+            Event::Html(html) => {
+                self.handle_html(html, true);
+            }
+            Event::InlineHtml(html) => {
+                self.handle_html(html, false);
             }
             Event::InlineMath(latex) => {
+                self.ensure_pending_details_header();
                 let snippet = self.render_math_markup(latex, false);
                 self.push_str(&snippet);
             }
             Event::DisplayMath(latex) => {
+                self.ensure_pending_details_header();
                 let snippet = self.render_math_markup(latex, true);
                 self.push_str(&snippet);
             }
@@ -319,10 +408,11 @@ impl<'a> TypstEmitter<'a> {
         Ok(())
     }
 
-    fn handle_start_tag(&mut self, tag: &Tag<'a>) {
+    fn handle_start_tag(&mut self, tag: &Tag<'a>, is_standalone_image_para: bool) {
         match tag {
             Tag::Paragraph => {
                 self.in_paragraph = true;
+                self.in_standalone_image_paragraph = is_standalone_image_para;
             }
             Tag::Heading { level, .. } => {
                 let depth = heading_level_number(*level);
@@ -384,6 +474,8 @@ impl<'a> TypstEmitter<'a> {
             Tag::Emphasis => self.push_str("#emph["),
             Tag::Strong => self.push_str("#strong["),
             Tag::Strikethrough => self.push_str("#strike["),
+            Tag::Superscript => self.push_str("#super["),
+            Tag::Subscript => self.push_str("#sub["),
             Tag::Link { dest_url, .. } => {
                 if is_safe_link_url(dest_url) {
                     let escaped = escape_typst_string(dest_url);
@@ -405,9 +497,7 @@ impl<'a> TypstEmitter<'a> {
             Tag::HtmlBlock
             | Tag::DefinitionList
             | Tag::DefinitionListTitle
-            | Tag::DefinitionListDefinition
-            | Tag::Superscript
-            | Tag::Subscript => {}
+            | Tag::DefinitionListDefinition => {}
         }
     }
 
@@ -416,6 +506,7 @@ impl<'a> TypstEmitter<'a> {
             TagEnd::Paragraph => {
                 self.unwind_inline_html_to(self.html_floor);
                 self.in_paragraph = false;
+                self.in_standalone_image_paragraph = false;
                 self.push_str("\n\n");
             }
             TagEnd::Heading(_) => {
@@ -423,6 +514,7 @@ impl<'a> TypstEmitter<'a> {
                 self.push_str("]\n\n");
             }
             TagEnd::BlockQuote(_) => {
+                self.unwind_inline_html_to(self.html_floor);
                 self.push_str("\n]\n\n");
             }
             TagEnd::List(_) => {
@@ -463,7 +555,11 @@ impl<'a> TypstEmitter<'a> {
                     self.push_str(&rendered);
                 }
             }
-            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {
+            TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript => {
                 self.push_str("]");
             }
             TagEnd::Link if self.link_stack.pop() == Some(true) => {
@@ -501,91 +597,212 @@ impl<'a> TypstEmitter<'a> {
         label: &str,
         cancelled: &dyn TypstCancellation,
     ) -> TypstResult<()> {
+        if let Some(typst_label) = self.emitted_footnotes.get(label).cloned() {
+            self.push_str(&format!("#footnote(<{typst_label}>)"));
+            return Ok(());
+        }
+
         if !self.active_footnotes.contains(label)
             && let Some(def_events) = self.footnotes.get(label).cloned()
         {
             self.active_footnotes.insert(label.to_owned());
             let saved_in_paragraph = self.in_paragraph;
+            let saved_standalone = self.in_standalone_image_paragraph;
             self.in_paragraph = false;
+            self.in_standalone_image_paragraph = false;
             self.buffer_stack.push(String::new());
 
-            let emit_result = self.emit_events(&def_events, cancelled);
+            let emit_result = self.emit_events(&def_events, false, cancelled);
 
             let body = self.buffer_stack.pop().unwrap_or_default();
             self.in_paragraph = saved_in_paragraph;
+            self.in_standalone_image_paragraph = saved_standalone;
             self.active_footnotes.remove(label);
             emit_result?;
 
-            self.push_str(&format!("#footnote[{}]", body.trim()));
+            self.footnote_counter += 1;
+            let typst_label = format!("gmark-fn-{}", self.footnote_counter);
+            self.emitted_footnotes
+                .insert(label.to_owned(), typst_label.clone());
+            self.push_str(&format!("#footnote[{}]<{typst_label}>", body.trim()));
         } else {
             self.push_str(&format!("#super[[{}]]", escape_typst_content(label)));
         }
         Ok(())
     }
 
-    fn handle_html(&mut self, raw: &str) {
+    fn handle_html(&mut self, raw: &str, is_block_html: bool) {
         if let Some(token_id) = parse_placeholder_id(raw)
             && let Some(token) = self.tokens.get(token_id).cloned()
         {
+            self.ensure_pending_details_header();
             self.emit_preprocessed_token(token);
             return;
         }
 
-        let action = classify_html_fragment(raw);
-        if self.in_inline_html_code() {
-            if matches!(action, HtmlAction::CloseInline(InlineHtmlTag::Code)) {
-                self.close_inline_html_tag(InlineHtmlTag::Code);
-            }
-            return;
-        }
+        let actions = tokenize_html_fragment(raw);
+        let standalone_html_img = is_block_html
+            && !self.in_paragraph
+            && self.list_stack.is_empty()
+            && self.table_stack.is_empty()
+            && actions
+                .iter()
+                .filter(|a| !matches!(a, HtmlAction::Text(t) if t.trim().is_empty()))
+                .count()
+                == 1;
 
-        match action {
-            HtmlAction::Emit(typst) => self.push_str(&typst),
-            HtmlAction::Image {
-                src,
-                alt,
-                width_percent,
-            } => {
-                let snippet = self.render_image_markup(&src, &alt, width_percent);
-                self.push_str(&snippet);
+        for action in actions {
+            if self.suppressed_html_depth > 0 {
+                match action {
+                    HtmlAction::EnterSuppressed => self.suppressed_html_depth += 1,
+                    HtmlAction::ExitSuppressed => {
+                        self.suppressed_html_depth = self.suppressed_html_depth.saturating_sub(1);
+                    }
+                    _ => {}
+                }
+                continue;
             }
-            HtmlAction::OpenDetails { summary } => {
-                let title = summary.unwrap_or_else(|| "Details".to_owned());
-                self.details_depth += 1;
-                self.push_str(&format!(
-                    "\n#gmark-details(summary: \"{}\")[\n",
-                    escape_typst_string(&title)
-                ));
+
+            if self.capturing_summary.is_some() {
+                match action {
+                    HtmlAction::CloseSummary => {
+                        let captured = self.capturing_summary.take().unwrap_or_default();
+                        let title = captured.trim();
+                        let title = if title.is_empty() { "Details" } else { title };
+                        if self.details_stack.len() > self.details_floor
+                            && let Some(frame) = self.details_stack.last_mut()
+                            && !frame.header_emitted
+                        {
+                            frame.header_emitted = true;
+                            self.push_str(&format!(
+                                "\n#gmark-details(summary: \"{}\")[\n",
+                                escape_typst_string(title)
+                            ));
+                        } else {
+                            self.push_str(&format!(
+                                "#strong[{}]#linebreak()\n",
+                                escape_typst_content(title)
+                            ));
+                        }
+                    }
+                    HtmlAction::Text(text) => {
+                        if let Some(buf) = self.capturing_summary.as_mut() {
+                            buf.push_str(&text);
+                        }
+                    }
+                    HtmlAction::EnterSuppressed => self.suppressed_html_depth += 1,
+                    _ => {}
+                }
+                continue;
             }
-            HtmlAction::CloseDetails => {
-                if self.details_depth > self.details_floor {
+
+            if self.in_inline_html_code() {
+                match action {
+                    HtmlAction::CloseInline(InlineHtmlTag::Code) => {
+                        self.close_inline_html_tag(InlineHtmlTag::Code);
+                    }
+                    HtmlAction::CloseParagraph => {
+                        self.unwind_inline_html_to(self.html_floor);
+                        self.push_str("\n\n");
+                    }
+                    HtmlAction::CloseDetails => {
+                        self.unwind_inline_html_to(self.html_floor);
+                        self.close_details_frame();
+                    }
+                    HtmlAction::Text(text) => {
+                        self.push_str(&escape_typst_string(&text));
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
+            match action {
+                HtmlAction::Placeholder(token_id) => {
+                    if let Some(token) = self.tokens.get(token_id).cloned() {
+                        self.ensure_pending_details_header();
+                        self.emit_preprocessed_token(token);
+                    }
+                }
+                HtmlAction::Text(text) => {
+                    if text.trim().is_empty() {
+                        if !is_block_html && !text.is_empty() {
+                            self.push_str(" ");
+                        }
+                    } else {
+                        self.ensure_pending_details_header();
+                        self.push_str(&escape_typst_content(&text));
+                    }
+                }
+                HtmlAction::Emit(typst) => {
+                    self.ensure_pending_details_header();
+                    self.push_str(&typst);
+                }
+                HtmlAction::Image {
+                    src,
+                    alt,
+                    width_percent,
+                } => {
+                    self.ensure_pending_details_header();
+                    let snippet =
+                        self.render_image_markup(&src, &alt, width_percent, standalone_html_img);
+                    self.push_str(&snippet);
+                }
+                HtmlAction::OpenDetails => {
+                    self.ensure_pending_details_header();
+                    self.details_stack.push(DetailsFrame {
+                        header_emitted: false,
+                    });
+                }
+                HtmlAction::CloseDetails => {
+                    self.close_details_frame();
+                }
+                HtmlAction::OpenSummary => {
+                    self.capturing_summary = Some(String::new());
+                }
+                HtmlAction::CloseSummary => {}
+                HtmlAction::OpenParagraph => {
+                    self.ensure_pending_details_header();
+                }
+                HtmlAction::CloseParagraph => {
                     self.unwind_inline_html_to(self.html_floor);
-                    self.details_depth -= 1;
-                    self.push_str("\n]\n\n");
+                    self.push_str("\n\n");
+                }
+                HtmlAction::OpenInline(tag) => {
+                    self.ensure_pending_details_header();
+                    self.inline_html_stack.push(tag);
+                    self.push_str(open_inline_markup(tag));
+                }
+                HtmlAction::OpenLink { href } => {
+                    self.ensure_pending_details_header();
+                    self.inline_html_stack.push(InlineHtmlTag::Link);
+                    if let Some(url) = href {
+                        self.push_str(&format!("#link(\"{}\")[", escape_typst_string(&url)));
+                    } else {
+                        self.push_str("[");
+                    }
+                }
+                HtmlAction::CloseInline(tag) => {
+                    self.close_inline_html_tag(tag);
+                }
+                HtmlAction::EnterSuppressed => {
+                    self.suppressed_html_depth += 1;
+                }
+                HtmlAction::ExitSuppressed => {
+                    self.suppressed_html_depth = self.suppressed_html_depth.saturating_sub(1);
                 }
             }
-            HtmlAction::OpenInline(tag) => {
-                self.inline_html_stack.push(tag);
-                self.push_str(open_inline_markup(tag));
+        }
+    }
+
+    fn close_details_frame(&mut self) {
+        if self.details_stack.len() > self.details_floor {
+            self.unwind_inline_html_to(self.html_floor);
+            if let Some(frame) = self.details_stack.pop()
+                && frame.header_emitted
+            {
+                self.push_str("\n]\n\n");
             }
-            HtmlAction::OpenLink { href } => {
-                self.inline_html_stack.push(InlineHtmlTag::Link);
-                if let Some(url) = href {
-                    self.push_str(&format!("#link(\"{}\")[", escape_typst_string(&url)));
-                } else {
-                    self.push_str("[");
-                }
-            }
-            HtmlAction::CloseInline(tag) => {
-                self.close_inline_html_tag(tag);
-            }
-            HtmlAction::EnterSuppressed => {
-                self.suppressed_html_depth += 1;
-            }
-            HtmlAction::ExitSuppressed => {
-                self.suppressed_html_depth = self.suppressed_html_depth.saturating_sub(1);
-            }
-            HtmlAction::Ignore => {}
         }
     }
 
@@ -610,18 +827,13 @@ impl<'a> TypstEmitter<'a> {
                 let snippet = self.render_math_markup(&latex, false);
                 self.push_str(&snippet);
             }
-            PreprocessedToken::InlineSuperscript { text } => {
-                self.push_str(&format!("#super[{}]", escape_typst_content(&text)));
-            }
-            PreprocessedToken::InlineSubscript { text } => {
-                self.push_str(&format!("#sub[{}]", escape_typst_content(&text)));
-            }
             PreprocessedToken::ScaledImage {
                 alt,
                 destination,
                 width_percent,
             } => {
-                let snippet = self.render_image_markup(&destination, &alt, Some(width_percent));
+                let snippet =
+                    self.render_image_markup(&destination, &alt, Some(width_percent), true);
                 self.push_str(&snippet);
             }
             PreprocessedToken::ResourceCard(card) => {
@@ -646,7 +858,6 @@ impl<'a> TypstEmitter<'a> {
             );
         }
 
-        // Clean Typst fallback when no SVG provider is attached or LaTeX fails to parse.
         let escaped = escape_typst_string(latex);
         if display_mode {
             format!("\n#gmark-code(lang: \"latex\", \"{escaped}\")\n\n")
@@ -660,20 +871,21 @@ impl<'a> TypstEmitter<'a> {
         destination: &str,
         alt: &str,
         width_percent: Option<u8>,
+        standalone: bool,
     ) -> String {
         if let Some(image) = self.assets.load_local_image(destination) {
             let ext = sanitize_extension(&image.extension);
             let path = self.register_asset("img", &ext, image.bytes);
-            let width_arg = match width_percent {
-                Some(pct) => format!(", width: {}%", pct.clamp(10, 100)),
-                None => String::new(),
-            };
-            if self.in_paragraph && width_percent.is_none() {
-                return format!("#box(image(\"{path}\"))");
+            if standalone || width_percent.is_some() {
+                let width_arg = match width_percent {
+                    Some(pct) => format!(", width: {}%", pct.clamp(10, 100)),
+                    None => String::new(),
+                };
+                return format!(
+                    "\n#align(center, block(breakable: false, above: 0.7em, below: 0.85em, image(\"{path}\"{width_arg})))\n\n"
+                );
             }
-            return format!(
-                "\n#align(center, block(breakable: false, above: 0.7em, below: 0.85em, image(\"{path}\"{width_arg})))\n\n"
-            );
+            return format!("#box(baseline: 15%, image(\"{path}\", height: 1.15em))");
         }
 
         let label = if !alt.trim().is_empty() {

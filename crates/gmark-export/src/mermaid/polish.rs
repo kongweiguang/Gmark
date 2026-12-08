@@ -1151,7 +1151,7 @@ fn try_merge_identical_er_header_rects(outer: &str, inner: &str) -> Option<Strin
     None
 }
 
-fn extract_rect_geometry<'a>(tag: &'a str) -> Option<(&'a str, &'a str, &'a str, &'a str)> {
+fn extract_rect_geometry(tag: &str) -> Option<(&str, &str, &str, &str)> {
     Some((
         extract_attr(tag, "x")?,
         extract_attr(tag, "y")?,

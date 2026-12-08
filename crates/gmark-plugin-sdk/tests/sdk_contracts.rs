@@ -112,13 +112,25 @@ fn persistence_policy_and_export_payload_preserve_semantics() {
 
     let md = ExportPayload::Markdown("# Title".to_owned());
     let plain = ExportPayload::PlainText("raw".to_owned());
-    let typst = ExportPayload::Typst {
+    let typst_saved = ExportPayload::Typst {
         source: "= Heading".to_owned(),
-        base_dir: Some(std::path::PathBuf::from("docs")),
+        main_path: Some(std::path::PathBuf::from("workspace/chapters/ch1.typ")),
+        root_dir: Some(std::path::PathBuf::from("workspace")),
+    };
+    let typst_untitled = ExportPayload::Typst {
+        source: "= Draft".to_owned(),
+        main_path: None,
+        root_dir: None,
     };
     assert_ne!(md, plain);
-    assert_ne!(md, typst);
+    assert_ne!(md, typst_saved);
+    assert_ne!(typst_saved, typst_untitled);
     assert_ne!(DocumentCommand::ExportTypst, DocumentCommand::ExportSvg);
+    assert_ne!(
+        DocumentCommand::ExportMarkdown,
+        DocumentCommand::ExportTypst
+    );
+    assert_ne!(DocumentCommand::ExportMarkdown, DocumentCommand::ExportSvg);
 }
 
 #[test]

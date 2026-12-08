@@ -76,7 +76,7 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
     let en = I18nStrings::en_us();
     let zh = I18nStrings::zh_cn();
 
-    // Markdown: HTML, PDF, PNG, Typst, Selection enabled; SVG disabled.
+    // Markdown: HTML, PDF, PNG, Typst, Selection enabled; SVG, ExportMarkdown, typst.recompile disabled.
     let md = DocumentCapabilities::markdown();
     assert_eq!(find_palette_enabled(md, "doc.export_html", &en), Some(true));
     assert_eq!(find_palette_enabled(md, "doc.export_pdf", &en), Some(true));
@@ -84,11 +84,19 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
     assert_eq!(find_palette_enabled(md, "doc.export_typst", &en), Some(true));
     assert_eq!(find_palette_enabled(md, "doc.export_svg", &en), Some(false));
     assert_eq!(
+        find_palette_enabled(md, "doc.export_markdown", &en),
+        Some(false)
+    );
+    assert_eq!(
+        find_palette_enabled(md, "typst.recompile", &en),
+        Some(false)
+    );
+    assert_eq!(
         find_palette_enabled(md, "doc.export_selection", &en),
         Some(true)
     );
 
-    // Typst: PDF, PNG, SVG, Selection enabled; HTML and ExportTypst NEVER enabled.
+    // Typst: PDF, PNG, SVG, ExportMarkdown, typst.recompile, Selection enabled; HTML and ExportTypst NEVER enabled.
     let typst = DocumentCapabilities::typst_document();
     assert_eq!(
         find_palette_enabled(typst, "doc.export_html", &zh),
@@ -108,6 +116,14 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
     );
     assert_eq!(
         find_palette_enabled(typst, "doc.export_svg", &zh),
+        Some(true)
+    );
+    assert_eq!(
+        find_palette_enabled(typst, "doc.export_markdown", &zh),
+        Some(true)
+    );
+    assert_eq!(
+        find_palette_enabled(typst, "typst.recompile", &zh),
         Some(true)
     );
     assert_eq!(
@@ -138,11 +154,19 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         Some(false)
     );
     assert_eq!(
+        find_palette_enabled(structured, "doc.export_markdown", &en),
+        Some(false)
+    );
+    assert_eq!(
+        find_palette_enabled(structured, "typst.recompile", &en),
+        Some(false)
+    );
+    assert_eq!(
         find_palette_enabled(structured, "doc.export_selection", &en),
         Some(true)
     );
 
-    // Read-only media: all 6 export entries disabled.
+    // Read-only media: all export entries and typst.recompile disabled.
     let media = DocumentCapabilities::read_only_media();
     for id in [
         "doc.export_html",
@@ -150,6 +174,8 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         "doc.export_image",
         "doc.export_typst",
         "doc.export_svg",
+        "doc.export_markdown",
+        "typst.recompile",
         "doc.export_selection",
     ] {
         assert_eq!(find_palette_enabled(media, id, &en), Some(false), "{id}");
@@ -164,6 +190,7 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
             image: true,
             typst: true,
             svg: true,
+            markdown: true,
         },
         ..DocumentCapabilities::markdown()
     };
@@ -173,12 +200,16 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         CommandCapabilityRequirement::ExportImage,
         CommandCapabilityRequirement::ExportTypst,
         CommandCapabilityRequirement::ExportSvg,
+        CommandCapabilityRequirement::ExportMarkdown,
     ] {
         assert!(!req.is_satisfied_by(paged_override), "{req:?}");
     }
 
     // Verify localized labels/descriptions and real icon path on both en-US and zh-CN catalogs.
-    for strings in [&en, &zh] {
+    for (strings, expected_md_label, expected_recompile_label) in [
+        (&en, "Export Markdown (.md)", "Recompile Typst"),
+        (&zh, "导出 Markdown (.md)", "重新编译 Typst"),
+    ] {
         let catalog = default_command_palette_catalog_localized(strings);
         for (id, expected_cmd) in [
             ("doc.export_html", DocumentCommand::ExportHtml),
@@ -186,6 +217,7 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
             ("doc.export_image", DocumentCommand::ExportImage),
             ("doc.export_typst", DocumentCommand::ExportTypst),
             ("doc.export_svg", DocumentCommand::ExportSvg),
+            ("doc.export_markdown", DocumentCommand::ExportMarkdown),
             ("doc.export_selection", DocumentCommand::ExportSelection),
         ] {
             let entry = catalog
@@ -196,7 +228,21 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
             assert!(!entry.description.trim().is_empty(), "{id} desc empty");
             assert_eq!(entry.icon, "icon/ui/file-output.svg");
             assert_eq!(entry.action, PaletteAction::Document(expected_cmd));
+            if id == "doc.export_markdown" {
+                assert_eq!(entry.label.as_ref(), expected_md_label);
+            }
         }
+        let recompile = catalog
+            .iter()
+            .find(|cmd| cmd.id.as_ref() == "typst.recompile")
+            .expect("missing typst.recompile");
+        assert_eq!(recompile.label.as_ref(), expected_recompile_label);
+        assert!(!recompile.description.trim().is_empty());
+        assert_eq!(recompile.icon, "icon/ui/refresh.svg");
+        assert_eq!(
+            recompile.action,
+            PaletteAction::Document(DocumentCommand::Custom("typst.recompile".to_owned()))
+        );
     }
 }
 
@@ -284,6 +330,49 @@ fn format_menus_gate_markdown_and_expose_typst_fallback_menu() {
 
         assert!(menu_item_enabled(
             &typst_menu.items,
+            "menu.format.typst.recompile",
+            typst_caps
+        ));
+        assert!(menu_item_enabled(
+            &typst_menu.items,
+            "menu.format.typst.next_error",
+            typst_caps
+        ));
+        assert!(!menu_item_enabled(
+            &typst_menu.items,
+            "menu.format.typst.recompile",
+            md_caps
+        ));
+        assert!(find_menu_item(&typst_menu.items, "menu.format.typst.insert").is_some());
+        for insert_id in [
+            "menu.format.typst.insert.heading",
+            "menu.format.typst.insert.bold",
+            "menu.format.typst.insert.italic",
+            "menu.format.typst.insert.inline_math",
+            "menu.format.typst.insert.display_math",
+            "menu.format.typst.insert.code_block",
+            "menu.format.typst.insert.table",
+            "menu.format.typst.insert.image",
+            "menu.format.typst.insert.outline",
+            "menu.format.typst.insert.pagebreak",
+        ] {
+            assert!(
+                menu_item_enabled(&typst_menu.items, insert_id, typst_caps),
+                "expected insert item {insert_id}"
+            );
+        }
+        assert!(menu_item_enabled(
+            &typst_menu.items,
+            "menu.format.export.markdown",
+            typst_caps
+        ));
+        assert!(!menu_item_enabled(
+            &typst_menu.items,
+            "menu.format.export.markdown",
+            md_caps
+        ));
+        assert!(menu_item_enabled(
+            &typst_menu.items,
             "menu.format.export.pdf",
             typst_caps
         ));
@@ -309,6 +398,7 @@ fn format_menus_gate_markdown_and_expose_typst_fallback_menu() {
         ));
         assert!(find_menu_item(&typst_menu.items, "menu.format.export.html").is_none());
         assert!(find_menu_item(&typst_menu.items, "menu.format.export.typst").is_none());
+        assert!(find_menu_item(&md_menu.items, "menu.format.export.markdown").is_none());
         assert!(find_menu_item(&typst_menu.items, "menu.format.document_info").is_some());
     }
 }
@@ -459,6 +549,7 @@ fn workbench_forwards_typst_and_svg_export_commands_to_host_handler(cx: &mut Tes
                 DocumentCommand::ExportImage,
                 DocumentCommand::ExportTypst,
                 DocumentCommand::ExportSvg,
+                DocumentCommand::ExportMarkdown,
                 DocumentCommand::ExportSelection,
             ] {
                 assert_eq!(
@@ -476,6 +567,7 @@ fn workbench_forwards_typst_and_svg_export_commands_to_host_handler(cx: &mut Tes
             DocumentCommand::ExportImage,
             DocumentCommand::ExportTypst,
             DocumentCommand::ExportSvg,
+            DocumentCommand::ExportMarkdown,
             DocumentCommand::ExportSelection,
         ]
     );

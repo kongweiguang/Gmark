@@ -199,6 +199,7 @@ fn export_request_threads_locale_engine_and_pluggable_typst_backend() {
         locale: ExportLocale::EnUs,
         allowed_root: None,
         engine: ExportEngine::Typst,
+        ..ExportOptions::default()
     };
 
     let html = render_html_with_options(md, &theme, "Doc", Some(dir.path()), &options);
@@ -569,11 +570,12 @@ fn typst_default_backend_renders_markdown_with_math_mermaid_and_native_typst_doc
     );
 
     let native_typ = "= Native Doc\n\nHello Typst 0.15.\n";
-    let doc_pdf = render_typst_doc_pdf(native_typ, None, &cancel).expect("native Typst PDF");
+    let doc_pdf = render_typst_doc_pdf(native_typ, None, None, &cancel).expect("native Typst PDF");
     assert!(doc_pdf.starts_with(b"%PDF-"));
-    let doc_png = render_typst_doc_png(native_typ, None, &cancel).expect("native Typst PNG");
+    let doc_png = render_typst_doc_png(native_typ, None, None, &cancel).expect("native Typst PNG");
     assert!(doc_png.starts_with(b"\x89PNG\r\n\x1a\n"));
-    let doc_svgs = render_typst_doc_svg(native_typ, None, &cancel).expect("native Typst SVG");
+    let doc_svgs =
+        render_typst_doc_svg(native_typ, None, None, &cancel).expect("native Typst SVG");
     assert_eq!(doc_svgs.len(), 1);
     assert!(doc_svgs[0].contains("<svg"));
 }

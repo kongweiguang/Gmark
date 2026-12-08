@@ -21,6 +21,7 @@ fn is_workbench_scoped_menu_action(action: &dyn Action) -> bool {
         || any.is::<SaveDocumentAs>()
         || any.is::<ExportHtml>()
         || any.is::<ExportImage>()
+        || any.is::<ExportMarkdown>()
         || any.is::<ExportPdf>()
         || any.is::<ExportTypst>()
         || any.is::<ExportSvg>()
