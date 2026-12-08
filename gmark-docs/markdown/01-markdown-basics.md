@@ -16,6 +16,10 @@
 >
 > 第二段引用内容可以继续说明背景。
 
+### 检查要点
+
+段落之间保留空行，并确认 ==关键高亮==、上标 x^2^ 与下标 H~2~O 在浅色与深色主题下清晰可读。
+
 ## 列表与任务清单
 
 - 一级项目
@@ -43,18 +47,28 @@
 | 粗体 | **重点** | 语义强调 |
 | 斜体 | *备注* | 轻量强调 |
 | 删除线 | ~~旧版本~~ | 表示已移除内容 |
+| 高亮 | ==关键结论== | 语义高亮标记 |
 | 下划线 | <u>术语</u> | 使用安全 HTML |
 | 上下标 | x^2^、H~2~O | 数学和化学记号 |
 
-表格单元格也可以包含 [链接](https://example.com)、`代码` 和 $x + y$。
+表格单元格也可以包含 [链接](https://example.com)、`代码`、==高亮==、![Gmark 图标](../../assets/icon/gmark-icon-32.png) 和 $x + y$。
 
 ## 链接引用和图片
 
 普通链接适合跨文档导航：[代码示例](./02-code.md)、[数学公式](./03-math.md)、[Mermaid 图表](./04-mermaid.md)。
 
+带中文锚点的跨文档链接：[行内代码](./02-code.md#行内代码)、[分段函数](./03-math.md#分段函数)、[Mermaid 流程图](./04-mermaid.md#流程图)；本页同名标题消歧锚点：[第一处检查要点](#检查要点) 与 [第二处检查要点](#检查要点-1)。
+
+GFM 裸 URL 自动链接：直接输入 https://github.com/kongweiguang/gmark 或 www.example.com/markdown-guide，含成对括号示例（见 https://en.wikipedia.org/wiki/C_(programming_language)）与句末标点均不会误吞。
+
 也可以把引用链接集中放在文档末尾：[项目仓库][gmark-repo] 和 [本地图片][gmark-icon]。
 
 ![Gmark 图标](../../assets/icon/gmark-icon-128.png "本地图片")
+
+行内图片 ![图标](../../assets/icon/gmark-icon-32.png) 与链接包图徽章 [![Gmark Badge](../../assets/icon/gmark-icon.svg)](https://github.com/kongweiguang/gmark) 位于段落中时随正文同行排版：
+
+- 列表项内嵌图标 ![透明 SVG](../data/svg/transparent.svg) 与正文文字对齐。
+- 列表项内嵌徽章 [![本地 SVG 样本](../data/svg/sample.svg)](https://github.com/kongweiguang/gmark) 保持行内高度并可点击跳转。
 
 [gmark-repo]: https://github.com/kongweiguang/gmark "Gmark repository"
 [gmark-icon]: ../../assets/icon/gmark-icon-64.png "Gmark icon"
@@ -110,5 +124,9 @@ Gmark 会对 HTML 做安全清理，只保留受支持的语义标签和安全�
 > | --- | --- |
 > | 公式 | $f(x) = x^2$ |
 > | 任务 | - [x] 已完成 |
+
+### 检查要点
+
+切到 Preview 或导出 HTML 时，分别核对 [第一处检查要点](#检查要点) 与本节（`#检查要点-1`）的锚点跳转、以及行内图片和裸 URL 的折行表现。
 
 下一页：[代码示例](./02-code.md)。

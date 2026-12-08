@@ -1,3 +1,10 @@
+---
+title: Gmark 渲染总览
+tags:
+  - markdown
+  - gfm
+---
+
 <!-- @author kongweiguang -->
 
 # Gmark 渲染总览
@@ -6,7 +13,9 @@
 
 ## 1. 标题、段落与行内格式
 
-Gmark 支持从一级到六级标题，并保留原始 Markdown 源码。普通段落可以混合 **粗体**、*斜体*、***粗斜体***、~~删除线~~、<u>下划线</u>、上标 x^2^、下标 H~2~O、`inline code` 和 [普通链接](https://example.com)。
+Gmark 支持从一级到六级标题，并保留原始 Markdown 源码。普通段落可以混合 **粗体**、*斜体*、***粗斜体***、~~删除线~~、==高亮标记==、<u>下划线</u>、上标 x^2^、下标 H~2~O、`inline code` 和 [普通链接](https://example.com)。
+
+扩展行内语法示例：==重点结论== 会在正文与导出中保持语义高亮，化学式 H~2~O 与幂次 x^2^ 保持紧凑行高；行内代码 `==not highlight==` 与转义 \==literal== 不会误触发高亮。
 
 行内数学公式适合短表达式，例如 $E = mc^2$、$S = \pi r^2$ 和 $y = \beta_0 + \beta_1x + \varepsilon$。
 
@@ -37,7 +46,15 @@ Gmark 支持从一级到六级标题，并保留原始 Markdown 源码。普通�
 
 [查看示例配置](../../assets/custom-language.example.jsonc)
 
-还可以使用自动链接：<https://github.com/kongweiguang/gmark> 和 <mailto:hello@example.com>。
+普通段落中的行内图片 ![Gmark 图标](../../assets/icon/gmark-icon-32.png) 与透明 SVG ![透明 SVG](../data/svg/transparent.svg) 会随正文同一行排版，也可组合成可点击的徽章链接：[![Gmark 仓库](../../assets/icon/gmark-icon.svg)](https://github.com/kongweiguang/gmark) [![SVG 样本](../data/svg/sample.svg)](https://github.com/kongweiguang/gmark)。
+
+- 列表中的行内图标 ![Gmark 图标](../../assets/icon/gmark-icon-32.png) 可与 ==重点标注== 及文字自然混排。
+- 链接包图徽章 [![Gmark SVG 徽章](../data/svg/sample.svg)](https://github.com/kongweiguang/gmark) 保持行内高度并支持点击跳转。
+
+除了尖括号自动链接 <https://github.com/kongweiguang/gmark> 和 <mailto:hello@example.com>，也支持 GFM 裸 URL 自动链接：
+直接访问 https://github.com/kongweiguang/gmark。无协议短域名支持 www.example.com/gmark-demo，带成对括号的地址（例如 https://en.wikipedia.org/wiki/Rust_(programming_language)）也不会把末尾中文括号或句号并入链接。
+
+跨文档相对链接可直接打开目标页面或定位中文标题锚点：[代码示例](./02-code.md)、[行内代码](./02-code.md#行内代码)、[链式法则推导](./03-math.md#链式法则推导) 和 [Mermaid 时序图](./04-mermaid.md#时序图)。
 
 ## 3. 列表与任务
 
