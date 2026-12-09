@@ -41,8 +41,8 @@ const KIND_CUSTOM: &str = "custom";
 
 use crate::ui::actions::DispatchFormatDocumentCommand;
 
-/// 驱动原生系统菜单动态态（格式菜单与侧栏勾选态）的最小只读快照。
-#[derive(Clone, Debug, Default)]
+/// 驱动原生系统菜单动态态（格式菜单、能力门禁、零窗口门禁与侧栏勾选态）的最小只读快照。
+#[derive(Clone, Debug)]
 pub(super) struct ActiveNativeMenuContext {
     #[cfg(any(target_os = "macos", test))]
     pub(super) format_id: Option<FormatId>,
@@ -51,26 +51,103 @@ pub(super) struct ActiveNativeMenuContext {
     #[cfg(any(target_os = "macos", test))]
     pub(super) capabilities: DocumentCapabilities,
     #[cfg(target_os = "macos")]
+    pub(super) has_window: bool,
+    #[cfg(target_os = "macos")]
+    pub(super) has_focused_item: bool,
+    #[cfg(target_os = "macos")]
+    pub(super) has_closed_tabs: bool,
+    #[cfg(target_os = "macos")]
+    pub(super) pane_count: usize,
+    #[cfg(target_os = "macos")]
     pub(super) workspace_sidebar_open: bool,
     #[cfg(target_os = "macos")]
     pub(super) document_sidebar_open: bool,
 }
 
-/// 从当前最前端 `Workbench` 采集动态原生菜单上下文；无活跃工作台窗口时返回空默认态。
+impl Default for ActiveNativeMenuContext {
+    /// 默认结构化菜单快照：保留可编辑、可保存、多分屏、有已关闭标签的基线能力，
+    /// 供无窗口上下文的静态菜单结构单测与非 macOS 构建路径使用；
+    /// 运行期无活跃窗口时请使用 [`Self::no_window`]。
+    fn default() -> Self {
+        Self {
+            #[cfg(any(target_os = "macos", test))]
+            format_id: None,
+            #[cfg(any(target_os = "macos", test))]
+            custom_menu: None,
+            #[cfg(any(target_os = "macos", test))]
+            capabilities: DocumentCapabilities {
+                editable: true,
+                saveable: true,
+                searchable: true,
+                replaceable: true,
+                go_to_line: true,
+                outline: true,
+                exportable: true,
+                exportable_selection: true,
+                has_document_sidebar: true,
+                selectable_text: true,
+                can_split_same_document: true,
+                supports_view_modes: true,
+                supports_formatting: true,
+                supports_folding: true,
+                ..DocumentCapabilities::default()
+            },
+            #[cfg(target_os = "macos")]
+            has_window: true,
+            #[cfg(target_os = "macos")]
+            has_focused_item: true,
+            #[cfg(target_os = "macos")]
+            has_closed_tabs: true,
+            #[cfg(target_os = "macos")]
+            pane_count: 2,
+            #[cfg(target_os = "macos")]
+            workspace_sidebar_open: false,
+            #[cfg(target_os = "macos")]
+            document_sidebar_open: false,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl ActiveNativeMenuContext {
+    /// macOS Dock 常驻零窗口态快照：仅保留新建/打开/偏好/退出等全局命令，窗口与文档命令一律置灰。
+    pub(super) fn no_window() -> Self {
+        Self {
+            format_id: None,
+            custom_menu: None,
+            capabilities: DocumentCapabilities::default(),
+            has_window: false,
+            has_focused_item: false,
+            has_closed_tabs: false,
+            pane_count: 0,
+            workspace_sidebar_open: false,
+            document_sidebar_open: false,
+        }
+    }
+}
+
+/// 从当前最前端 `Workbench` 采集动态原生菜单上下文；无活跃工作台窗口时返回零窗口快照。
 #[cfg(target_os = "macos")]
 pub(super) fn collect_active_native_menu_context(cx: &App) -> ActiveNativeMenuContext {
     let Some(window) = primary_window(cx).and_then(|handle| handle.downcast::<Workbench>()) else {
-        return ActiveNativeMenuContext::default();
+        return ActiveNativeMenuContext::no_window();
     };
     let Ok(wb) = window.read(cx) else {
-        return ActiveNativeMenuContext::default();
+        return ActiveNativeMenuContext::no_window();
     };
     let mut ctx = ActiveNativeMenuContext {
+        format_id: None,
+        custom_menu: None,
+        capabilities: DocumentCapabilities::default(),
+        has_window: true,
+        has_focused_item: false,
+        has_closed_tabs: !wb.closed_tabs().is_empty(),
+        pane_count: wb.pane_tree().pane_count(),
         workspace_sidebar_open: wb.is_workspace_sidebar_open(),
         document_sidebar_open: wb.is_document_sidebar_open(),
-        ..ActiveNativeMenuContext::default()
     };
     if let Some(item) = wb.focused_item() {
+        ctx.has_focused_item = true;
         ctx.format_id = Some(item.format_id());
         ctx.custom_menu = item.document_menu_contribution(cx);
         ctx.capabilities = item.capabilities(cx);
@@ -253,12 +330,25 @@ pub(super) fn native_menu_sync_fingerprint(
     context: &ActiveNativeMenuContext,
     format_menu: Option<&Menu>,
 ) -> String {
-    let mut out = String::with_capacity(256);
+    let mut out = String::with_capacity(320);
+    let caps = context.capabilities;
     let _ = write!(
         out,
-        "lang={language_id};cli={cli_installed};ws={};doc={};fmt={:?};",
+        "lang={language_id};cli={cli_installed};win={};item={};closed={};panes={};ws={};doc={};caps={}{}{}{}{}{}{}{};fmt={:?};",
+        context.has_window,
+        context.has_focused_item,
+        context.has_closed_tabs,
+        context.pane_count,
         context.workspace_sidebar_open,
         context.document_sidebar_open,
+        u8::from(caps.saveable),
+        u8::from(caps.go_to_line),
+        u8::from(caps.supports_formatting),
+        u8::from(caps.supports_folding),
+        u8::from(caps.supports_view_modes),
+        u8::from(caps.can_split_same_document),
+        u8::from(caps.has_document_sidebar),
+        u8::from(caps.read_only_forced),
         context.format_id.as_ref().map(|id| id.as_str()),
     );
     for path in recent_files {
@@ -299,17 +389,25 @@ fn write_menu_fingerprint(out: &mut String, menu: &Menu) {
     out.push(']');
 }
 
+/// 构造带能力/窗口门禁与可选勾选态的 macOS 原生菜单项：
+/// 禁用时统一改绑未注册的 `NoAction` 并设置 `disabled: true`，避免 AppKit `validateMenuItem:`
+/// 因全局监听器已注册而将其重新启用。
 #[cfg(target_os = "macos")]
-pub(super) fn checked_menu_action(
+pub(super) fn gated_menu_action(
     name: impl Into<SharedString>,
     action: impl Action,
+    enabled: bool,
     checked: bool,
 ) -> MenuItem {
     MenuItem::Action {
         name: name.into(),
-        action: Box::new(action),
+        action: if enabled {
+            Box::new(action)
+        } else {
+            Box::new(NoAction)
+        },
         os_action: None,
-        checked,
-        disabled: false,
+        checked: enabled && checked,
+        disabled: !enabled,
     }
 }

@@ -198,7 +198,7 @@ use format_menu::build_native_format_menu;
 use format_menu::{ActiveNativeMenuContext, decode_format_document_command};
 #[cfg(target_os = "macos")]
 use format_menu::{
-    checked_menu_action, collect_active_native_menu_context, native_menu_sync_fingerprint,
+    collect_active_native_menu_context, gated_menu_action, native_menu_sync_fingerprint,
 };
 pub(crate) use initialization::init;
 #[cfg(all(test, target_os = "macos"))]

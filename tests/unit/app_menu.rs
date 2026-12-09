@@ -310,8 +310,11 @@ fn recent_files_submenu_uses_empty_state_when_history_is_empty() {
     assert_eq!(recent_menu.items.len(), 1);
     assert_eq!(action_name(&recent_menu.items[0]), "No Recent Files");
     match &recent_menu.items[0] {
-        MenuItem::Action { action, .. } => {
+        MenuItem::Action {
+            action, disabled, ..
+        } => {
             assert!(action.as_any().is::<NoRecentFiles>());
+            assert!(*disabled);
         }
         _ => panic!("expected empty recent-file action item"),
     }
@@ -686,6 +689,99 @@ fn macos_native_menu_bar_inserts_dynamic_format_menu_between_view_and_window() {
         settings_names,
         vec!["Gmark", "File", "Edit", "View", "Window", "Help"]
     );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn macos_native_menu_bar_enforces_zero_window_and_capability_gating() {
+    use super::{ActiveNativeMenuContext, build_menus_with_context};
+    use gmark_document_core::{DocumentCapabilities, FormatId};
+    use std::collections::BTreeMap;
+
+    let is_disabled_noop = |menu: &gpui::Menu, label: &str| {
+        matches!(
+            action_named(menu, label),
+            MenuItem::Action { action, disabled: true, .. } if action.as_any().is::<gpui::NoAction>()
+        )
+    };
+    let is_enabled = |menu: &gpui::Menu, label: &str| {
+        matches!(
+            action_named(menu, label),
+            MenuItem::Action {
+                disabled: false,
+                ..
+            }
+        )
+    };
+
+    let theme_manager = ThemeManager::default();
+    let i18n_manager = I18nManager::default();
+
+    // 1. Zero-window Dock-resident state: global creation/open/prefs/quit stay enabled;
+    //    window & document actions are cleanly disabled with NoAction.
+    let zero_menus = build_menus_with_context(
+        &theme_manager,
+        &i18n_manager,
+        &[],
+        &ActiveNativeMenuContext::no_window(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        zero_menus
+            .iter()
+            .map(|m| m.name.as_ref())
+            .collect::<Vec<_>>(),
+        vec!["Gmark", "File", "Edit", "View", "Window", "Help"]
+    );
+    assert!(is_enabled(&zero_menus[FILE_IDX], "New Tab"));
+    assert!(is_enabled(&zero_menus[FILE_IDX], "New Window"));
+    assert!(is_enabled(&zero_menus[FILE_IDX], "Open File"));
+    assert!(is_enabled(&zero_menus[FILE_IDX], "Open Folder"));
+    assert!(is_disabled_noop(&zero_menus[FILE_IDX], "Quick Open"));
+    assert!(is_disabled_noop(&zero_menus[FILE_IDX], "Save"));
+    assert!(is_disabled_noop(&zero_menus[FILE_IDX], "Save As"));
+    assert!(is_disabled_noop(&zero_menus[FILE_IDX], "Reopen Closed Tab"));
+    assert!(is_disabled_noop(&zero_menus[FILE_IDX], "Close Tab"));
+    assert!(is_disabled_noop(&zero_menus[FILE_IDX], "Close Window"));
+    assert!(is_disabled_noop(&zero_menus[EDIT_IDX], "Format Document"));
+    assert!(submenu_named(&zero_menus[EDIT_IDX], "Folding").disabled);
+    assert!(is_disabled_noop(&zero_menus[VIEW_IDX], "Command Palette"));
+    assert!(is_disabled_noop(&zero_menus[VIEW_IDX], "Toggle Workspace"));
+    assert!(is_disabled_noop(&zero_menus[WINDOW_IDX], "Minimize"));
+    assert!(is_disabled_noop(&zero_menus[WINDOW_IDX], "Zoom"));
+
+    // 2. Single-pane PDF window without closed tabs: non-applicable commands disabled.
+    let pdf_ctx = ActiveNativeMenuContext {
+        format_id: Some(FormatId::PDF),
+        capabilities: DocumentCapabilities::read_only_pdf(),
+        has_window: true,
+        has_focused_item: true,
+        has_closed_tabs: false,
+        pane_count: 1,
+        workspace_sidebar_open: false,
+        document_sidebar_open: true,
+        custom_menu: None,
+    };
+    let pdf_menus = build_menus_with_context(
+        &theme_manager,
+        &i18n_manager,
+        &[],
+        &pdf_ctx,
+        &BTreeMap::new(),
+    );
+    assert!(is_disabled_noop(&pdf_menus[FILE_IDX], "Save"));
+    assert!(is_disabled_noop(&pdf_menus[FILE_IDX], "Reopen Closed Tab"));
+    assert!(is_enabled(&pdf_menus[FILE_IDX], "Close Tab"));
+    assert!(is_disabled_noop(&pdf_menus[EDIT_IDX], "Format Document"));
+    assert!(submenu_named(&pdf_menus[EDIT_IDX], "Folding").disabled);
+    assert!(is_disabled_noop(&pdf_menus[VIEW_IDX], "Toggle View Mode"));
+    assert!(is_disabled_noop(&pdf_menus[VIEW_IDX], "Close Pane"));
+    assert!(is_disabled_noop(&pdf_menus[VIEW_IDX], "Balance Panes"));
+    assert!(is_enabled(&pdf_menus[VIEW_IDX], "Toggle Workspace"));
+    assert!(is_enabled(
+        &pdf_menus[VIEW_IDX],
+        "Toggle Document Navigator"
+    ));
 }
 
 #[path = "app/menu/launch_inputs.rs"]

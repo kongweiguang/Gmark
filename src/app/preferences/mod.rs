@@ -319,6 +319,9 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
     install_keybindings(cx, &preferences.keybindings);
     if language_changed {
         crate::app_menu::install_menus(cx);
+    } else {
+        #[cfg(target_os = "macos")]
+        crate::app_menu::schedule_native_menu_sync(cx);
     }
     cx.refresh_windows();
 }

@@ -49,7 +49,6 @@ pub(crate) fn init(cx: &mut App) {
     register_global_menu_action::<OpenFolder>(cx);
     register_global_menu_action::<OpenPreferences>(cx);
     register_global_menu_action::<OpenRecentFile>(cx);
-    register_global_menu_action::<NoRecentFiles>(cx);
     register_global_menu_action::<AddLanguageConfig>(cx);
     register_global_menu_action::<SaveDocument>(cx);
     register_global_menu_action::<SaveDocumentAs>(cx);

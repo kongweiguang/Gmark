@@ -379,7 +379,9 @@ pub(super) fn install_session_persistence(
     let sched_sidebar = schedule;
     window
         .observe(workspace_sidebar, cx, move |_sidebar, window, cx| {
-            sched_sidebar(window, cx)
+            sched_sidebar(window, cx);
+            #[cfg(target_os = "macos")]
+            crate::app_menu::schedule_native_menu_sync(cx);
         })
         .detach();
 }
