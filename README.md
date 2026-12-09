@@ -152,7 +152,7 @@ Settings are organized into ten sections across three groups, with a search box 
 - **Documents & Formats**: Editor, Files & Opening Modes, Markdown, Typst
 - **System & Extensions**: Shortcuts, Plugins, About & Updates
 
-In **Files & Opening Modes**, you can choose default views independently for Markdown, Typst (`Split` / `Source` / `Preview`), JSON, JSONL, and CSV / TSV. SVG opens in Preview by default, with Source and Split also available. Images and PDFs always open in read-only Preview, and plain text always opens in Source. In **Typst**, you can configure default opening mode, paper size (`A4` / `Letter` / `A5`), default preview fit, preview paper appearance (`Follow Theme` / `Always Paper`), compile cadence (`Realtime` / `Balanced` / `On Save`), and sandbox mode (`Workspace` / `Current File Only`). The **Files & Opening Modes** page also lets you adjust the large-file threshold so pageable text files above the limit open in Paged Source automatically.
+In **Files & Opening Modes**, you can choose default views independently for Markdown, Typst (`Split` / `Source` / `Preview`), JSON, JSONL, and CSV / TSV. SVG opens in Preview by default, with Source and Split also available. Images and PDFs always open in read-only Preview, and plain text always opens in Source. In **Typst**, you can configure paper size (`A4` / `Letter` / `A5`), default preview fit, preview paper appearance (`Follow Theme` / `Always Paper`), compile cadence (`Realtime` / `Balanced` / `On Save`), and sandbox mode (`Workspace` / `Current File Only`). The **Files & Opening Modes** page also lets you adjust the large-file threshold so pageable text files above the limit open in Paged Source automatically.
 
 <p align="center">
   <img

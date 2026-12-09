@@ -309,7 +309,8 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(1100.0), px(1000.0)));
 
-    // 1. 切换到 Typst 独立设置分区，验证全部 5 项设置行和选项控件完整渲染。
+    // 1. 切换到 Typst 独立设置分区：默认打开方式统一收口在「文件与打开方式」，
+    //    Typst 分区仅渲染 5 项专属设置行（纸张/预览缩放/纸面外观/编译频率/沙箱），绝不重复渲染打开方式。
     handle
         .update(&mut visual, |view, _, cx| {
             view.select_section(SettingsSection::Typst, cx);
@@ -318,12 +319,15 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
+    assert!(
+        visual
+            .debug_bounds("settings-row-typst-default-mode")
+            .is_none(),
+        "Typst section must not duplicate Default Open Mode from Files & Opening Modes"
+    );
+
     for selector in [
         "settings-nav-typst",
-        "settings-row-typst-default-mode",
-        "settings-typst-default-mode-split",
-        "settings-typst-default-mode-source",
-        "settings-typst-default-mode-preview",
         "settings-row-typst-paper-size",
         "settings-typst-paper-size-a4",
         "settings-typst-paper-size-letter",
@@ -348,6 +352,27 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
             "Typst control '{selector}' must render in Typst section"
         );
     }
+
+    // 回归：搜索「默认打开方式」只命中 FilesAndModes，不再在 Typst 分区重复命中。
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.set_search_query("默认打开方式", cx);
+            let hits = view.matching_sections(cx);
+            assert!(
+                hits.get(&SettingsSection::FilesAndModes)
+                    .copied()
+                    .unwrap_or(0)
+                    > 0,
+                "searching '默认打开方式' must hit FilesAndModes"
+            );
+            assert_eq!(
+                hits.get(&SettingsSection::Typst).copied().unwrap_or(0),
+                0,
+                "searching '默认打开方式' must not duplicate-hit Typst section"
+            );
+            view.clear_search(cx);
+        })
+        .expect("verify single-entry opening mode search");
 
     // 2. 验证中英文关键词搜索命中 Typst 分区并渲染对应设置行。
     for (query, expected_selector) in [

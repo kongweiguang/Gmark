@@ -199,14 +199,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         desc_key: "desc_export_engine",
         keywords: "export engine pdf png image typst browser chromium 导出 引擎 图片 浏览器",
     },
-    // 6. Typst
-    SearchIndexSpec {
-        section: SettingsSection::Typst,
-        item_id: "typst.default_mode",
-        label_key: "label_typst_default_mode",
-        desc_key: "desc_typst_default_mode",
-        keywords: "typst typ open default mode split source preview 排版 默认打开方式 默认打开模式 分屏 源码 预览",
-    },
+    // 6. Typst（默认打开方式统一归属 FilesAndModes，此处仅保留 Typst 专属排版/预览/编译/沙箱项）
     SearchIndexSpec {
         section: SettingsSection::Typst,
         item_id: "typst.paper_size",
@@ -277,7 +270,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         item_id: "files.typst_mode",
         label_key: "label_default_mode_typst",
         desc_key: "desc_default_mode_typst",
-        keywords: "typst typ document typesetting default mode split source preview 排版 默认打开模式 分屏 源码 预览",
+        keywords: "typst typ document typesetting default open mode split source preview 排版 默认打开方式 默认打开模式 分屏 源码 预览",
     },
     SearchIndexSpec {
         section: SettingsSection::FilesAndModes,

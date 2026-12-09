@@ -1,17 +1,20 @@
 // @author kongweiguang
 
 //! Typst 一等设置分区：
-//! - 默认打开方式（与「文件与打开方式」中的 `default_view_modes.typst` 严格同步）；
 //! - 默认纸张规格（用于 Markdown -> Typst PDF 导出与默认页面设置）；
 //! - 预览默认缩放适应方式；
+//! - 预览纸面外观（跟随应用主题 / 始终保持白纸）；
 //! - 实时编译防抖频率；
 //! - 外部文件引用安全沙箱边界。
+//!
+//! 约束：`.typ` 的默认打开方式（`default_view_modes.typst`）严格统一收口在
+//! 「文件与打开方式」分区（`sections/files_and_modes.rs`），不在此重复渲染控件。
 
 use std::rc::Rc;
 
 use gmark_config::{
-    FormatDefaultModes, TypstCompileMode, TypstPaperSize, TypstPreviewAppearance,
-    TypstPreviewFitPreference, TypstSandboxMode,
+    TypstCompileMode, TypstPaperSize, TypstPreviewAppearance, TypstPreviewFitPreference,
+    TypstSandboxMode,
 };
 use gmark_ui::theme::{Theme, workbench::ResolvedVisualPreferences};
 use gpui::*;
@@ -69,65 +72,7 @@ fn render_document_preview_rows(
     let typst = view.preferences.typst;
     let mut rows = Vec::new();
 
-    // 1. Default open mode for .typ (synced with default_view_modes.typst)
-    let mode_label = i18n.text("label_typst_default_mode");
-    let mode_desc = i18n.text("desc_typst_default_mode");
-    let opt_split = i18n.text("opt_view_mode_split");
-    let opt_source = i18n.text("opt_view_mode_source");
-    let opt_preview = i18n.text("opt_view_mode_preview");
-    if matches_query(
-        query,
-        &[
-            &group_title,
-            &mode_label,
-            &mode_desc,
-            &opt_split,
-            &opt_source,
-            &opt_preview,
-            "typst typ open default mode split source preview 排版 默认打开方式 默认打开模式 分屏 源码 预览",
-        ],
-    ) {
-        let current_mode =
-            FormatDefaultModes::normalize_typst_mode(&view.preferences.default_view_modes.typst);
-        let weak_mode = cx.entity().downgrade();
-        rows.push(settings_row(
-            "settings-row-typst-default-mode",
-            Some("icon/ui/split.svg"),
-            mode_label,
-            Some(mode_desc.into()),
-            segmented_selector(
-                "settings-typst-default-mode",
-                vec![
-                    SegmentedOption {
-                        value: "split",
-                        label: opt_split.into(),
-                        slug: "split",
-                    },
-                    SegmentedOption {
-                        value: "source",
-                        label: opt_source.into(),
-                        slug: "source",
-                    },
-                    SegmentedOption {
-                        value: "preview",
-                        label: opt_preview.into(),
-                        slug: "preview",
-                    },
-                ],
-                current_mode,
-                Rc::new(move |next, _window, cx| {
-                    let _ = weak_mode.update(cx, |this, cx| {
-                        this.set_format_default_mode("typst", next, cx);
-                    });
-                }),
-                theme,
-                visual_prefs,
-            ),
-            theme,
-        ));
-    }
-
-    // 2. Default paper size
+    // 1. Default paper size
     let paper_label = i18n.text("label_typst_paper_size");
     let paper_desc = i18n.text("desc_typst_paper_size");
     let opt_a4 = i18n.text("opt_typst_paper_a4");
