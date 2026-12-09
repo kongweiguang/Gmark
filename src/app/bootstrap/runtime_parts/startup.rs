@@ -49,7 +49,7 @@ fn absolute_input_path(path: PathBuf) -> PathBuf {
 // 原因：单实例转发复用统一路径路由入口，确保目录与目录+文件组合与首次 CLI 启动语义一致。
 fn handle_instance_message(cx: &mut App, message: single_instance::InstanceMessage) {
     if message.paths.is_empty() {
-        let window = cx.active_window().or_else(|| cx.windows().last().copied());
+        let window = app_menu::primary_window(cx);
         if let Some(window) = window {
             let _ = window.update(cx, |_view, window, _cx| window.activate_window());
         } else if let Err(error) = open_editor_window(cx, String::new(), None) {
@@ -253,12 +253,50 @@ fn remove_startup_first_frame(cx: &mut App, first_frame: Option<WindowHandle<Wor
     }
 }
 
+/// 启动阶段占位首帧与外部打开事件的共享状态：
+/// 当 Finder `on_open_urls` 或单实例转发先于后台 session 恢复到达时，
+/// 标记 `external_opened = true` 并关闭未触碰的空白首帧，防止旧 session/recent 窗口覆盖用户显式打开的目标。
+#[derive(Default)]
+struct StartupRestoreState {
+    placeholder: Option<WindowHandle<Workbench>>,
+    external_opened: bool,
+}
+
+#[cfg(target_os = "macos")]
+/// 若冷启动创建的占位首帧仍为空白未修改态，则在 Finder `on_open_urls` 成功打开目标后移除，
+/// 同时抑制尚未落地的旧 session/recent 恢复（不抑制未保存崩溃恢复），避免双重窗口或覆盖目标。
+fn mark_external_open_and_remove_placeholder(
+    cx: &mut App,
+    state: &std::cell::RefCell<StartupRestoreState>,
+) {
+    let handle = {
+        let mut guard = state.borrow_mut();
+        guard.external_opened = true;
+        guard.placeholder.take()
+    };
+    let Some(handle) = handle else {
+        return;
+    };
+    let is_untouched = handle
+        .update(cx, |wb, _window, cx| {
+            wb.pane_tree()
+                .all_tabs()
+                .iter()
+                .all(|(_, entry)| entry.item.file_path(cx).is_none() && !entry.item.is_dirty(cx))
+        })
+        .unwrap_or(false);
+    if is_untouched {
+        let _ = handle.update(cx, |_wb, window, _cx| window.remove_window());
+    }
+}
+
 /// 立即创建首帧，再以后台任务恢复文件、journal 和 workspace session；超过
 /// deadline 的代次只留下首帧，不再把迟到 lease 安装到窗口树。
 fn schedule_startup_restore(
     cx: &mut App,
     startup_open: config::StartupOpenPreference,
     restore_sessions: bool,
+    startup_state: std::rc::Rc<std::cell::RefCell<StartupRestoreState>>,
 ) {
     let first_frame = if restore_sessions {
         match open_editor_window(cx, String::new(), None) {
@@ -271,6 +309,7 @@ fn schedule_startup_restore(
     } else {
         None
     };
+    startup_state.borrow_mut().placeholder = first_frame;
     let service = DesktopComposition::ensure(cx).document_service().clone();
     cx.spawn(async move |cx| {
         let prepared = match select(
@@ -288,12 +327,16 @@ fn schedule_startup_restore(
             }
         };
         cx.update(move |cx| {
+            let (current_first_frame, external_opened) = {
+                let mut guard = startup_state.borrow_mut();
+                (guard.placeholder.take(), guard.external_opened)
+            };
             install_prepared_startup_state(
                 cx,
                 prepared,
                 startup_open,
-                restore_sessions,
-                first_frame,
+                restore_sessions && !external_opened,
+                current_first_frame,
             );
         });
     })
@@ -392,7 +435,7 @@ pub(crate) fn run_app() {
         };
 
     #[cfg(target_os = "macos")]
-    let (open_file_tx, mut open_file_rx) = mpsc::unbounded::<PathBuf>();
+    let (open_file_tx, mut open_file_rx) = mpsc::unbounded::<Vec<PathBuf>>();
 
     let preferences = load_preferences_before_gpui();
     let app = gpui_platform::application().with_assets(GmarkAssets);
@@ -400,11 +443,17 @@ pub(crate) fn run_app() {
     #[cfg(target_os = "macos")]
     {
         app.on_open_urls(move |urls| {
-            for url in urls {
-                let Some(path) = parse_file_url(&url) else {
-                    continue;
-                };
-                let _ = open_file_tx.unbounded_send(path);
+            let paths: Vec<PathBuf> = urls.iter().filter_map(|url| parse_file_url(url)).collect();
+            if !paths.is_empty() {
+                let _ = open_file_tx.unbounded_send(paths);
+            }
+        });
+        app.on_reopen(|cx: &mut App| {
+            let window = app_menu::primary_window(cx);
+            if let Some(window) = window {
+                let _ = window.update(cx, |_view, window, _cx| window.activate_window());
+            } else if let Err(error) = open_editor_window(cx, String::new(), None) {
+                eprintln!("failed to reopen workbench window: {error}");
             }
         });
     }
@@ -457,15 +506,27 @@ pub(crate) fn run_app() {
         })
         .detach();
 
-        schedule_startup_restore(cx, preferences.startup_open, input_paths.is_empty());
+        let startup_state =
+            std::rc::Rc::new(std::cell::RefCell::new(StartupRestoreState::default()));
+        schedule_startup_restore(
+            cx,
+            preferences.startup_open,
+            input_paths.is_empty(),
+            std::rc::Rc::clone(&startup_state),
+        );
 
         #[cfg(target_os = "macos")]
         cx.spawn(async move |cx| {
-            while let Some(path) = open_file_rx.next().await {
+            while let Some(paths) = open_file_rx.next().await {
+                let state = std::rc::Rc::clone(&startup_state);
                 cx.update(move |cx| {
-                    if let Err(err) = app_menu::open_file_in_new_window(cx, &path) {
-                        eprintln!("failed to open '{}': {err}", path.display());
+                    // 批量经统一入口路由，兼容 Finder 双击文件、拖拽目录到 Dock 以及目录+文件混合打开。
+                    let opened = app_menu::open_input_paths_in_windows(cx, &paths);
+                    if opened {
+                        mark_external_open_and_remove_placeholder(cx, &state);
                     }
+                    app_menu::install_menus(cx);
+                    cx.refresh_windows();
                 });
             }
         })

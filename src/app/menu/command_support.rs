@@ -31,11 +31,36 @@ pub(super) fn show_window_prompt(
     }
 }
 
+/// 解析当前最前端窗口句柄：优先 `cx.active_window()`，在 macOS 原生菜单栏回调或弹窗收起瞬间
+/// `NSApp.mainWindow` 暂为空时，依次回退到按真实 Z 序排列的 `cx.window_stack()` 前端与 `cx.windows()`。
+pub(crate) fn primary_window(cx: &App) -> Option<AnyWindowHandle> {
+    cx.active_window()
+        .or_else(|| cx.window_stack().and_then(|stack| stack.into_iter().next()))
+        .or_else(|| cx.windows().last().copied())
+}
+
+/// 在当前最前端 `Workbench` 窗口上执行操作，避免 macOS 原生菜单栏触发时因 `mainWindow == NULL`
+/// 导致命令被静默吞掉或误开多余空白窗口。
 pub(super) fn with_active_workbench<R>(
     cx: &mut App,
     update: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) -> R,
 ) -> Option<R> {
-    let window = cx.active_window()?.downcast::<Workbench>()?;
+    let window = cx
+        .active_window()
+        .and_then(|window| window.downcast::<Workbench>())
+        .or_else(|| {
+            cx.window_stack().and_then(|stack| {
+                stack
+                    .into_iter()
+                    .find_map(|window| window.downcast::<Workbench>())
+            })
+        })
+        .or_else(|| {
+            cx.windows()
+                .into_iter()
+                .rev()
+                .find_map(|window| window.downcast::<Workbench>())
+        })?;
     window.update(cx, update).ok()
 }
 
@@ -84,6 +109,34 @@ pub(crate) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
     .detach();
 }
 
+/// 无活跃窗口时（典型于 macOS 关闭所有窗口后通过顶栏点击「打开文件夹」）弹出目录选择器，
+/// 选中后经统一入口创建带工作区目录的新窗口。
+pub(super) fn prompt_open_folder_for_app(cx: &mut App) {
+    let prompt_title = cx
+        .global::<I18nManager>()
+        .strings()
+        .menu_open_folder
+        .clone();
+    let prompt = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some(prompt_title.into()),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = prompt.await
+            && let Some(folder) = paths.into_iter().next()
+        {
+            cx.update(move |cx| {
+                let _ = open_input_paths_in_windows(cx, &[folder]);
+                install_menus(cx);
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+}
+
 /// 在已持有的 `Workbench` 上直接打开「关于 Gmark」弹窗，避免帧内重入 `window.update`。
 pub(crate) fn show_about_dialog_on_workbench(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let strings = cx.global::<I18nManager>().strings().clone();
@@ -104,10 +157,19 @@ pub(crate) fn show_about_dialog_on_workbench(wb: &mut Workbench, cx: &mut Contex
     );
 }
 
+/// 在当前活跃工作台展示「关于 Gmark」弹窗；macOS 零窗口状态下先创建窗口再弹出，避免顶栏菜单静默无响应。
 pub(super) fn show_about_dialog_on_active_workbench(cx: &mut App) {
-    let _ = with_active_workbench(cx, |wb, _window, cx| {
+    if with_active_workbench(cx, |wb, _window, cx| {
         show_about_dialog_on_workbench(wb, cx);
-    });
+    })
+    .is_none()
+        && let Ok(handle) = open_editor_window(cx, String::new(), None)
+    {
+        let _ = handle.update(cx, |wb, window, cx| {
+            window.activate_window();
+            show_about_dialog_on_workbench(wb, cx);
+        });
+    }
 }
 
 pub(super) fn request_update_check_on_active_workbench(cx: &mut App) {
@@ -125,13 +187,13 @@ pub(super) fn open_crash_reports(cx: &mut App) {
                 .strings()
                 .open_failed_title
                 .clone();
-            show_window_prompt(cx.active_window(), &title, &error.to_string(), cx);
+            show_window_prompt(primary_window(cx), &title, &error.to_string(), cx);
         }
     }
 }
 
 pub(super) fn open_recent_file(cx: &mut App, path: PathBuf) {
-    let error_window = cx.active_window();
+    let error_window = primary_window(cx);
     open_recent_file_with_error_window(cx, path, error_window);
 }
 

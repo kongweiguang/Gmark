@@ -2,7 +2,8 @@
 
 use super::{
     parse_gsettings_bool, parse_gtk_settings_ini, parse_linux_theme_high_contrast,
-    parse_macos_universal_access_bool, resolve_linux_preferences_with_probes,
+    parse_macos_universal_access_bool, parse_macos_universal_access_domain,
+    resolve_linux_preferences_with_probes,
 };
 use gmark_config::SystemVisualPreferences;
 use std::cell::Cell;
@@ -31,6 +32,41 @@ fn macos_universal_access_bool_parses_truthy_and_falsy_outputs() {
             "expected '{falsy}' to parse as false"
         );
     }
+}
+
+#[test]
+fn macos_universal_access_domain_extracts_top_level_flags_and_ignores_nested_blocks() {
+    let raw = r#"{
+    "com.apple.custommenu.apps" = (
+        "NSGlobalDomain"
+    );
+    nested = {
+        reduceMotion = 1;
+        reduceTransparency = 1;
+        increaseContrast = 1;
+    };
+    inlineEmpty = {};
+    quotedBrace = "literal { brace";
+    reduceMotion = 1;
+    "reduceTransparency" = 0;
+    increaseContrast = 1;
+}
+"#;
+    assert_eq!(
+        parse_macos_universal_access_domain(raw),
+        SystemVisualPreferences {
+            reduced_motion: true,
+            reduced_transparency: false,
+            high_contrast: true,
+        }
+    );
+
+    assert_eq!(
+        parse_macos_universal_access_domain(
+            "{\n    nested = {\n        reduceMotion = 1;\n    };\n}\n"
+        ),
+        SystemVisualPreferences::default()
+    );
 }
 
 #[test]

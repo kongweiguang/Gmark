@@ -469,8 +469,17 @@ pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>, cx: &App) ->
 
 pub fn install_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>) {
     super::active_overrides::set_active_shortcut_overrides(cx, config);
-    let bindings = resolved_keybindings(config, cx);
-    cx.bind_keys(bindings);
+    cx.bind_keys(resolved_keybindings(config, cx));
+    #[cfg(target_os = "macos")]
+    {
+        // macOS 系统标准应用与窗口快捷键：始终与原生菜单栏保持一致，不挤占跨平台可编辑快捷键表。
+        cx.bind_keys([
+            KeyBinding::new("cmd-h", HideApplication, None),
+            KeyBinding::new("cmd-alt-h", HideOtherApplications, None),
+            KeyBinding::new("cmd-m", MinimizeWindow, None),
+            KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        ]);
+    }
 }
 
 /// Register default key bindings for isolated GPUI tests.

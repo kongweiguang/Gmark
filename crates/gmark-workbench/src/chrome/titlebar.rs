@@ -200,7 +200,20 @@ pub fn render_titlebar(
         .menu_bar_height
         .max(WORKBENCH_TITLEBAR_HEIGHT);
 
-    let left_section = if cfg!(target_os = "macos") {
+    let left_section = if let Some(menu) = menu_bar_slot {
+        div()
+            .id("wb-titlebar-left")
+            .debug_selector(|| "wb-titlebar-left".to_owned())
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .when(cfg!(target_os = "macos"), |this| {
+                this.pl(px(MAC_TRAFFIC_LIGHT_RESERVED_WIDTH))
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(menu)
+    } else if cfg!(target_os = "macos") {
         div()
             .id("wb-titlebar-left")
             .debug_selector(|| "wb-titlebar-left".to_owned())
@@ -215,8 +228,6 @@ pub fn render_titlebar(
             .flex_shrink_0()
             .flex()
             .items_center()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(menu_bar_slot, |this, menu| this.child(menu))
     };
 
     let drag_region = build_drag_region(drag_strategy, double_click_strategy);

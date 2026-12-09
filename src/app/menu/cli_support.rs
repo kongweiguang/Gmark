@@ -24,7 +24,10 @@ pub(super) fn is_cli_symlink_current_app() -> bool {
             .unwrap_or(target)
     };
     match std::env::current_exe() {
-        Ok(exe) => resolved == exe,
+        Ok(exe) => {
+            let canonical_exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+            resolved == canonical_exe
+        }
         Err(_) => false,
     }
 }

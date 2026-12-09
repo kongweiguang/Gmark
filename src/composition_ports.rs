@@ -381,6 +381,7 @@ pub(super) fn build_quick_open_view(
     })
 }
 
+#[cfg(not(target_os = "macos"))]
 /// 构造嵌入标题栏的自绘菜单栏视图并绑定共享壳层动作与最近文件数据源。
 pub(super) fn build_menu_bar(
     weak_wb: WeakEntity<Workbench>,
@@ -390,12 +391,17 @@ pub(super) fn build_menu_bar(
     cx.new(|cx| {
         let mut bar = MenuBarView::new(weak_wb, cx);
         bar.set_on_shell_action(shell_action);
-        bar.set_recent_files_provider(Arc::new(|cx| {
-            cx.try_global::<crate::app_menu::AppMenuState>()
-                .map(|state| state.recent_files.clone())
-                .unwrap_or_default()
-        }));
+        bar.set_recent_files_provider(desktop_recent_files_provider());
         bar
+    })
+}
+
+/// 构造共享的桌面最近文件数据源，供空态欢迎页与非 macOS 自绘菜单栏复用。
+fn desktop_recent_files_provider() -> gmark_workbench::chrome::RecentFilesProvider {
+    Arc::new(|cx| {
+        cx.try_global::<crate::app_menu::AppMenuState>()
+            .map(|state| state.recent_files.clone())
+            .unwrap_or_default()
     })
 }
 
@@ -403,7 +409,7 @@ pub(super) fn build_menu_bar(
 pub(super) struct ChromeSlotInputs {
     pub(super) workbench: WeakEntity<Workbench>,
     pub(super) workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
-    pub(super) menu_bar: Entity<MenuBarView>,
+    pub(super) menu_bar: Option<Entity<MenuBarView>>,
     pub(super) document_sidebar_open: Arc<AtomicBool>,
     pub(super) update_panel: Entity<UpdatePanelView>,
     pub(super) command_palette: Entity<CommandPaletteView>,
@@ -422,9 +428,12 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         quick_open,
     } = inputs;
     let mut standard = StandardChromeSlot::for_workbench(weak_wb.clone())
-        .with_menu_bar(menu_bar)
+        .with_recent_files_provider(desktop_recent_files_provider())
         .with_command_palette(command_palette)
         .with_quick_open(quick_open);
+    if let Some(menu_bar) = menu_bar {
+        standard = standard.with_menu_bar(menu_bar);
+    }
     standard.titlebar_config = TitleBarConfig {
         enabled: true,
         app_name: "Gmark".into(),

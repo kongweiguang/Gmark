@@ -22,7 +22,8 @@ pub(crate) fn titlebar_options_for_target_os(
         title: Some(title),
         appears_transparent: matches!(target_os, "macos" | "windows"),
         traffic_light_position: if target_os == "macos" {
-            Some(point(px(14.0), px(10.0)))
+            // 34px 标题栏高度下，12px 红绿灯在 y=11px 处垂直居中（11 + 12 + 11 = 34）。
+            Some(point(px(14.0), px(11.0)))
         } else {
             None
         },

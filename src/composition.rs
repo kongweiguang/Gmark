@@ -61,9 +61,11 @@ use lifecycle_wiring::{
     build_workspace_markdown_provider, install_auto_save_observer, install_session_persistence,
     install_window_observers, sync_workspace_markdown_snapshot,
 };
+#[cfg(not(target_os = "macos"))]
+use ports::build_menu_bar;
 use ports::{
     ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
-    build_chrome_slot, build_menu_bar, build_quick_open_view, build_shell_action_callback,
+    build_chrome_slot, build_quick_open_view, build_shell_action_callback,
     collect_quick_open_candidates,
 };
 use update_wiring::{
@@ -478,7 +480,14 @@ impl DesktopComposition {
             view
         });
 
-        let menu_bar = build_menu_bar(weak_wb.clone(), Arc::clone(&shell_action), cx);
+        #[cfg(not(target_os = "macos"))]
+        let menu_bar = Some(build_menu_bar(
+            weak_wb.clone(),
+            Arc::clone(&shell_action),
+            cx,
+        ));
+        #[cfg(target_os = "macos")]
+        let menu_bar = None;
         let update_panel = build_update_panel(cx);
         let chrome_slot = build_chrome_slot(ChromeSlotInputs {
             workbench: weak_wb.clone(),

@@ -53,8 +53,16 @@ pub(crate) fn open_settings_tab(cx: &mut App) -> Result<()> {
         .active_window()
         .and_then(|window| window.downcast::<Workbench>())
         .or_else(|| {
+            cx.window_stack().and_then(|stack| {
+                stack
+                    .into_iter()
+                    .find_map(|window| window.downcast::<Workbench>())
+            })
+        })
+        .or_else(|| {
             cx.windows()
                 .into_iter()
+                .rev()
                 .find_map(|window| window.downcast::<Workbench>())
         });
 

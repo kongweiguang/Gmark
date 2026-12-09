@@ -86,29 +86,77 @@ fn high_contrast_from_system_parameters() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-/// 通过 `defaults` 一次性读取 macOS 通用辅助功能布尔项；无 shell 调用，失败时安全回退为 `false`。
-fn read_macos_universal_access_key(key: &str) -> bool {
+/// 通过单次 `defaults read com.apple.universalaccess` 读取全部视觉辅助功能项，
+/// 相比逐项启动三次子进程减少 2/3 启动开销；无 shell 调用，失败时安全回退为默认 `false`。
+fn platform_snapshot() -> SystemVisualPreferences {
     let Ok(output) = std::process::Command::new("defaults")
-        .args(["read", "com.apple.universalaccess", key])
+        .args(["read", "com.apple.universalaccess"])
         .output()
     else {
-        return false;
+        return SystemVisualPreferences::default();
     };
     if !output.status.success() {
-        return false;
+        return SystemVisualPreferences::default();
     }
     std::str::from_utf8(&output.stdout)
-        .map(parse_macos_universal_access_bool)
-        .unwrap_or(false)
+        .map(parse_macos_universal_access_domain)
+        .unwrap_or_default()
 }
 
-#[cfg(target_os = "macos")]
-fn platform_snapshot() -> SystemVisualPreferences {
-    SystemVisualPreferences {
-        reduced_motion: read_macos_universal_access_key("reduceMotion"),
-        reduced_transparency: read_macos_universal_access_key("reduceTransparency"),
-        high_contrast: read_macos_universal_access_key("increaseContrast"),
+#[cfg(any(target_os = "macos", test))]
+/// 解析 `defaults read com.apple.universalaccess` 整域输出，提取 `reduceMotion`、
+/// `reduceTransparency` 与 `increaseContrast` 三个顶层键，忽略嵌套块与异常行。
+#[must_use]
+pub(crate) fn parse_macos_universal_access_domain(raw: &str) -> SystemVisualPreferences {
+    let mut prefs = SystemVisualPreferences::default();
+    let mut brace_depth = 0usize;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let at_top_level = brace_depth == 1;
+        if at_top_level && let Some((raw_key, raw_value)) = trimmed.split_once('=') {
+            let key = raw_key.trim().trim_matches('"');
+            let value = raw_value
+                .trim()
+                .trim_end_matches(';')
+                .trim()
+                .trim_matches('"');
+            match key {
+                "reduceMotion" => prefs.reduced_motion = parse_macos_universal_access_bool(value),
+                "reduceTransparency" => {
+                    prefs.reduced_transparency = parse_macos_universal_access_bool(value)
+                }
+                "increaseContrast" => {
+                    prefs.high_contrast = parse_macos_universal_access_bool(value)
+                }
+                _ => {}
+            }
+        }
+        let mut in_quotes = false;
+        let mut escaped = false;
+        for ch in trimmed.chars() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' && in_quotes {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' {
+                in_quotes = !in_quotes;
+                continue;
+            }
+            if in_quotes {
+                continue;
+            }
+            match ch {
+                '{' => brace_depth = brace_depth.saturating_add(1),
+                '}' => brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
     }
+    prefs
 }
 
 #[cfg(any(target_os = "macos", test))]

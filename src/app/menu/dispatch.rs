@@ -142,6 +142,7 @@ fn request_close_workbench_window(window: AnyWindowHandle, cx: &mut App) -> bool
 fn request_close_current_workbench_window(cx: &mut App) {
     let candidates = current_window_candidates(cx);
     if candidates.is_empty() {
+        #[cfg(not(target_os = "macos"))]
         cx.quit();
         return;
     }
@@ -351,6 +352,16 @@ fn reopen_closed_tab_on_active_workbench(cx: &mut App) {
     }
 }
 
+/// 供 `initialization.rs` 经 `cx.on_action` 延后派发使用：
+/// 仅跳过 `is_focused_window_dispatch_action`（因为到达全局监听器意味着窗口焦点树已经遍历过且无人消费，
+/// 再次 `window.dispatch_action` 会触发无限重入），其余所有菜单命令全部复用到 `dispatch_menu_action`。
+pub(super) fn dispatch_global_menu_action(action: &dyn Action, cx: &mut App) {
+    if is_focused_window_dispatch_action(action) {
+        return;
+    }
+    dispatch_menu_action(action, cx);
+}
+
 /// Executes one of the app-menu actions against the current application state.
 pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
     if action.as_any().is::<NewWindow>() {
@@ -358,7 +369,7 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
             eprintln!("failed to open workbench window: {error}");
         }
     } else if action.as_any().is::<NewTab>() {
-        let _ = with_active_workbench(cx, |wb, window, cx| {
+        if with_active_workbench(cx, |wb, window, cx| {
             if let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
                 eprintln!("failed to open new untitled tab: {error:#}");
                 let title = cx
@@ -368,14 +379,21 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
                     .clone();
                 wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
             }
-        });
+        })
+        .is_none()
+            && let Err(error) = open_editor_window(cx, String::new(), None)
+        {
+            eprintln!("failed to open workbench window for new tab: {error}");
+        }
     } else if action.as_any().is::<OpenFile>() {
         prompt_and_open_files(cx);
     } else if action.as_any().is::<OpenSafeSource>() {
         prompt_and_open_safe_source(cx);
     } else if action.as_any().is::<OpenFolder>() {
-        if let Some(window) = cx.active_window() {
+        if let Some(window) = primary_window(cx) {
             prompt_open_folder_in_window(window.window_id(), cx);
+        } else {
+            prompt_open_folder_for_app(cx);
         }
     } else if action.as_any().is::<OpenPreferences>() {
         if let Err(error) = open_settings_tab(cx) {
@@ -420,7 +438,7 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
                     .strings()
                     .preferences_save_failed_title
                     .clone();
-                show_window_prompt(cx.active_window(), &title, &err.to_string(), cx);
+                show_window_prompt(primary_window(cx), &title, &err.to_string(), cx);
             }
         }
     } else if action.as_any().is::<CheckForUpdates>() {
@@ -436,24 +454,24 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
     } else if action.as_any().is::<UninstallCliTool>() {
         uninstall_cli_tool(cx);
     } else if action.as_any().is::<ToggleWorkspace>() {
-        if let Some(window) = cx.active_window() {
+        if let Some(window) = primary_window(cx) {
             toggle_workspace_sidebar_for_window(window.window_id(), cx);
             cx.refresh_windows();
         }
     } else if action.as_any().is::<ToggleDocumentSidebar>() {
-        if let Some(window) = cx.active_window() {
+        if let Some(window) = primary_window(cx) {
             toggle_document_sidebar_for_window(window.window_id(), cx);
             cx.refresh_windows();
         }
     } else if action.as_any().is::<CommandPalette>() {
-        if let Some(window) = cx.active_window() {
+        if let Some(window) = primary_window(cx) {
             let window_id = window.window_id();
             let _ = window.update(cx, |_view, window, cx| {
                 let _ = DesktopComposition::open_command_palette_for_window(window_id, window, cx);
             });
         }
     } else if action.as_any().is::<QuickOpen>() {
-        if let Some(window) = cx.active_window() {
+        if let Some(window) = primary_window(cx) {
             let window_id = window.window_id();
             let _ = window.update(cx, |_view, window, cx| {
                 let _ = DesktopComposition::open_quick_open_for_window(window_id, window, cx);
@@ -501,6 +519,24 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
         reopen_closed_tab_on_active_workbench(cx);
     } else if action.as_any().is::<QuitApplication>() {
         request_quit_application(cx);
+    } else if action.as_any().is::<HideApplication>() {
+        cx.hide();
+    } else if action.as_any().is::<HideOtherApplications>() {
+        cx.hide_other_apps();
+    } else if action.as_any().is::<ShowAllApplications>() {
+        cx.unhide_other_apps();
+    } else if action.as_any().is::<MinimizeWindow>() {
+        if let Some(window) = primary_window(cx) {
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+        }
+    } else if action.as_any().is::<ZoomWindow>() {
+        if let Some(window) = primary_window(cx) {
+            let _ = window.update(cx, |_, window, _| window.zoom_window());
+        }
+    } else if action.as_any().is::<ToggleFullScreen>() {
+        if let Some(window) = primary_window(cx) {
+            let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
+        }
     } else if action.as_any().is::<CloseWindow>() {
         request_close_current_workbench_window(cx);
     }

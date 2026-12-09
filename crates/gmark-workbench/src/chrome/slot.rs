@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gpui::*;
 
 use crate::chrome::{
-    ChromeSnapshot, WorkbenchChromeSlot,
+    ChromeSnapshot, RecentFilesProvider, WorkbenchChromeSlot,
     command_palette::CommandPaletteView,
     menu_bar::MenuBarView,
     quick_open::QuickOpenView,
@@ -45,6 +45,7 @@ pub struct StandardChromeSlot {
     pub status_bar_callbacks: StatusBarCallbacks,
     pub document_sidebar_open: bool,
     pub document_sidebar_width: f32,
+    pub recent_files_provider: Option<RecentFilesProvider>,
     recent_files_forwarded: Cell<bool>,
 }
 
@@ -62,6 +63,7 @@ impl Default for StandardChromeSlot {
             status_bar_callbacks: StatusBarCallbacks::default(),
             document_sidebar_open: false,
             document_sidebar_width: 240.0,
+            recent_files_provider: None,
             recent_files_forwarded: Cell::new(false),
         }
     }
@@ -135,6 +137,12 @@ impl StandardChromeSlot {
         self
     }
 
+    /// 直接提供最近文件数据源，使 macOS 等不挂载窗口内菜单栏的平台仍能在空态页展示最近文件。
+    pub fn with_recent_files_provider(mut self, provider: RecentFilesProvider) -> Self {
+        self.recent_files_provider = Some(provider);
+        self
+    }
+
     /// 绑定窗口级唯一命令面板视图，使其接管 `TransientOverlayState::CommandPalette` 的单点呈现。
     pub fn with_command_palette(mut self, command_palette: Entity<CommandPaletteView>) -> Self {
         self.command_palette = Some(command_palette);
@@ -157,11 +165,11 @@ impl StandardChromeSlot {
         if self.recent_files_forwarded.get() {
             return;
         }
-        let Some(provider) = self
-            .menu_bar
-            .as_ref()
-            .and_then(|bar| bar.read(cx).recent_files_provider())
-        else {
+        let Some(provider) = self.recent_files_provider.clone().or_else(|| {
+            self.menu_bar
+                .as_ref()
+                .and_then(|bar| bar.read(cx).recent_files_provider())
+        }) else {
             return;
         };
         let Some(wb) = self.workbench.clone() else {

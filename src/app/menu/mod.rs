@@ -23,18 +23,19 @@ use crate::ui::actions::{
     CopyAsMarkdown, Cut, DeleteLine, DuplicateLine, ExpandAllFolds, ExpandFold, ExportHtml,
     ExportImage, ExportMarkdown, ExportPdf, ExportSelection, ExportSvg, ExportTypst,
     FindInDocument, FindNext, FindPrevious, FocusStructuredColumns, FocusStructuredFilter,
-    FormatDocument, FormatSelection, GoToLine, HighlightSelection, InlineMathSelection,
-    InsertResource, InstallCliTool, ItalicSelection, LinkSelection, MoveLineDown, MoveLineUp,
-    NewTab, NewWindow, NoRecentFiles, NormalizeLineEndingsCr, NormalizeLineEndingsCrLf,
-    NormalizeLineEndingsLf, OpenCrashReports, OpenFile, OpenFolder, OpenPreferences,
-    OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource, Paste, PasteAsPlainText, QuickOpen,
-    QuitApplication, Redo, ReopenClosedTab, ReplaceInDocument, SaveDocument, SaveDocumentAs,
-    SelectAll, SelectLanguage, SetBulletedList, SetCodeBlock, SetHeading1, SetHeading2,
-    SetHeading3, SetHeading4, SetHeading5, SetHeading6, SetNumberedList, SetParagraph, SetQuote,
-    SetTaskList, ShowAbout, ShowDocumentInfo, ShowDocumentOutline, ShowStructureView,
-    ShowStructuredInspector, SplitDown, SplitRight, StrikethroughSelection, SubscriptSelection,
-    SuperscriptSelection, ToggleDocumentSidebar, ToggleFocusMode, ToggleTypewriterMode,
-    ToggleViewMode, ToggleWorkspace, UnderlineSelection, Undo, UninstallCliTool,
+    FormatDocument, FormatSelection, GoToLine, HideApplication, HideOtherApplications,
+    HighlightSelection, InlineMathSelection, InsertResource, InstallCliTool, ItalicSelection,
+    LinkSelection, MinimizeWindow, MoveLineDown, MoveLineUp, NewTab, NewWindow, NoRecentFiles,
+    NormalizeLineEndingsCr, NormalizeLineEndingsCrLf, NormalizeLineEndingsLf, OpenCrashReports,
+    OpenFile, OpenFolder, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource,
+    Paste, PasteAsPlainText, QuickOpen, QuitApplication, Redo, ReopenClosedTab, ReplaceInDocument,
+    SaveDocument, SaveDocumentAs, SelectAll, SelectLanguage, SetBulletedList, SetCodeBlock,
+    SetHeading1, SetHeading2, SetHeading3, SetHeading4, SetHeading5, SetHeading6, SetNumberedList,
+    SetParagraph, SetQuote, SetTaskList, ShowAbout, ShowAllApplications, ShowDocumentInfo,
+    ShowDocumentOutline, ShowStructureView, ShowStructuredInspector, SplitDown, SplitRight,
+    StrikethroughSelection, SubscriptSelection, SuperscriptSelection, ToggleDocumentSidebar,
+    ToggleFocusMode, ToggleFullScreen, ToggleTypewriterMode, ToggleViewMode, ToggleWorkspace,
+    UnderlineSelection, Undo, UninstallCliTool, ZoomWindow,
 };
 #[cfg(test)]
 use crate::ui::actions::{NextTab, PreviousTab};
@@ -161,12 +162,14 @@ use cli_support::applescript_string_literal;
 #[cfg(target_os = "macos")]
 use cli_support::is_cli_symlink_current_app;
 use command_support::{
-    action_to_document_command, open_crash_reports, open_recent_file,
+    action_to_document_command, open_crash_reports, open_recent_file, prompt_open_folder_for_app,
     request_update_check_on_active_workbench, show_about_dialog_on_active_workbench,
     show_window_prompt, toggle_document_sidebar_for_window, toggle_workspace_sidebar_for_window,
     with_active_workbench,
 };
-pub(crate) use command_support::{prompt_open_folder_in_window, show_about_dialog_on_workbench};
+pub(crate) use command_support::{
+    primary_window, prompt_open_folder_in_window, show_about_dialog_on_workbench,
+};
 pub(crate) use file_prompts::prompt_and_import_language_config_public;
 use file_prompts::{
     prompt_and_import_language_config, prompt_and_open_files, prompt_and_open_safe_source,
@@ -176,6 +179,7 @@ pub(crate) use recent::{
 };
 
 pub(crate) use cli_tool::{install_cli_tool, uninstall_cli_tool};
+use dispatch::dispatch_global_menu_action;
 #[cfg(test)]
 pub(crate) use dispatch::request_quit_application;
 pub(crate) use dispatch::{

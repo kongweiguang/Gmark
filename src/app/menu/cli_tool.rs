@@ -5,17 +5,35 @@
 use super::*;
 
 #[cfg(target_os = "macos")]
+/// 判断当前界面语言是否为简体中文，确保 macOS CLI 安装对话框跟随应用语言而非硬编码英文。
+fn is_chinese_ui(cx: &App) -> bool {
+    cx.global::<I18nManager>()
+        .current_language_id()
+        .to_ascii_lowercase()
+        .starts_with("zh")
+}
+
+#[cfg(target_os = "macos")]
 /// Install from an app bundle so the command points to the bundled executable.
+///
+/// 在后台线程执行 `osascript` 提权命令，避免等待管理员密码弹窗期间冻结 GPUI 主线程；
+/// 安装前先确保 `/usr/local/bin` 存在以兼容全新 Apple Silicon macOS 环境。
 pub(crate) fn install_cli_tool(cx: &mut App) {
     use std::process::Command;
 
-    let bin_link = "/usr/local/bin/gmark";
-    let strings = cx.global::<I18nManager>().strings();
+    const BIN_DIR: &str = "/usr/local/bin";
+    const BIN_LINK: &str = "/usr/local/bin/gmark";
 
+    let zh = is_chinese_ui(cx);
     let current_exe = match std::env::current_exe() {
         Ok(path) => path,
         Err(err) => {
-            show_install_cli_error(cx, &format!("Failed to get executable path: {err}"));
+            let detail = if zh {
+                format!("无法获取当前可执行文件路径：{err}")
+            } else {
+                format!("Failed to get executable path: {err}")
+            };
+            show_install_cli_error(cx, &detail);
             return;
         }
     };
@@ -25,120 +43,187 @@ pub(crate) fn install_cli_tool(cx: &mut App) {
         .to_string_lossy()
         .contains(".app/Contents/MacOS/")
     {
-        show_install_cli_error(
-            cx,
-            "Command-line tool installation requires running from an .app bundle.\n\n\
-             If the app was installed via the `.pkg` installer,\n\
-             the CLI command is configured automatically.",
-        );
+        let detail = if zh {
+            "安装命令行工具需要从 .app 应用包运行 Gmark。\n\n请先从 DMG 将 Gmark.app 拖入「应用程序」文件夹后打开再试。"
+        } else {
+            "Command-line tool installation requires running from a .app bundle.\n\n\
+             Please drag Gmark.app from the DMG into Applications and launch it from there."
+        };
+        show_install_cli_error(cx, detail);
         return;
     }
 
     let exe_path = applescript_string_literal(&current_exe.to_string_lossy());
-    let link_path = applescript_string_literal(bin_link);
+    let bin_dir = applescript_string_literal(BIN_DIR);
+    let link_path = applescript_string_literal(BIN_LINK);
     let script = format!(
         r#"set exePath to {exe_path}
+set binDir to {bin_dir}
 set linkPath to {link_path}
-do shell script "rm -f " & quoted form of linkPath & linefeed & "ln -s " & quoted form of exePath & space & quoted form of linkPath with administrator privileges"#
+do shell script "mkdir -p " & quoted form of binDir & " && rm -f " & quoted form of linkPath & " && ln -s " & quoted form of exePath & space & quoted form of linkPath with administrator privileges"#
     );
 
-    match Command::new("osascript").arg("-e").arg(&script).output() {
-        Ok(output) => {
-            if output.status.success() {
-                let title = "CLI Command Installed";
-                let detail = format!(
-                    "Successfully installed! You can now use 'gmark' from the terminal:\n\n\
-                     \x1b[1mgmark README.md\x1b[0m\n\
-                     \x1b[1mgmark file1.md file2.md\x1b[0m\n\n\
-                     Location: {bin_link}\n\n\
-                     Note: If you move or delete gmark.app,\n\
-                     the 'gmark' command will stop working\n\
-                     automatically (no cleanup needed)."
-                );
-                if let Some(window) = cx.active_window() {
-                    let ok = strings.info_dialog_ok.clone();
-                    let _ = window.update(cx, |_view, window, cx| {
-                        let _ = window.prompt(
-                            PromptLevel::Info,
-                            title,
-                            Some(&detail),
-                            &[ok.as_str()],
-                            cx,
-                        );
-                    });
+    let active_window = primary_window(cx);
+    cx.spawn(async move |cx| {
+        let output = cx
+            .background_spawn(async move { Command::new("osascript").arg("-e").arg(&script).output() })
+            .await;
+        cx.update(move |cx| {
+            let strings = cx.global::<I18nManager>().strings().clone();
+            match output {
+                Ok(output) if output.status.success() => {
+                    let (title, detail) = if zh {
+                        (
+                            "命令行工具已安装",
+                            format!(
+                                "安装成功！现在可以在终端中使用 `gmark` 命令：\n\n\
+                                 gmark README.md\n\
+                                 gmark file1.md file2.md\n\n\
+                                 链接位置：{BIN_LINK}\n\n\
+                                 提示：移动或删除 Gmark.app 后，可在此菜单重新安装或卸载链接。"
+                            ),
+                        )
+                    } else {
+                        (
+                            "CLI Command Installed",
+                            format!(
+                                "Successfully installed! You can now use 'gmark' from the terminal:\n\n\
+                                 gmark README.md\n\
+                                 gmark file1.md file2.md\n\n\
+                                 Location: {BIN_LINK}\n\n\
+                                 Note: If you move or delete Gmark.app, reinstall or uninstall the link from this menu."
+                            ),
+                        )
+                    };
+                    if let Some(window) = active_window.or_else(|| primary_window(cx)) {
+                        let ok = strings.info_dialog_ok.clone();
+                        let _ = window.update(cx, |_view, window, cx| {
+                            let _ = window.prompt(
+                                PromptLevel::Info,
+                                title,
+                                Some(&detail),
+                                &[ok.as_str()],
+                                cx,
+                            );
+                        });
+                    }
                 }
-            } else {
-                // User pressed Cancel on the admin password dialog
-                // or the link creation failed for another reason.
-                let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                let detail = if stderr.contains("User canceled") || stderr.contains("(-128)") {
-                    "Installation cancelled.".to_string()
-                } else {
-                    format!("Installation failed: {stderr}")
-                };
-                show_install_cli_error(cx, &detail);
+                Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                    let cancelled = stderr.contains("User canceled") || stderr.contains("(-128)");
+                    let detail = if cancelled {
+                        if zh {
+                            "已取消安装。".to_owned()
+                        } else {
+                            "Installation cancelled.".to_owned()
+                        }
+                    } else if zh {
+                        format!("安装失败：{stderr}")
+                    } else {
+                        format!("Installation failed: {stderr}")
+                    };
+                    show_install_cli_error(cx, &detail);
+                }
+                Err(err) => {
+                    let detail = if zh {
+                        format!("无法启动安装程序：{err}")
+                    } else {
+                        format!("Failed to run installer: {err}")
+                    };
+                    show_install_cli_error(cx, &detail);
+                }
             }
-        }
-        Err(err) => {
-            show_install_cli_error(cx, &format!("Failed to run installer: {err}"));
-        }
-    }
-    // Refresh menus so the label changes between Install -> Uninstall.
-    install_menus(cx);
+            install_menus(cx);
+        });
+    })
+    .detach();
 }
 
 #[cfg(target_os = "macos")]
-/// Remove the command only when the link belongs to the current app.
+/// Remove the command only when the link belongs to the current app (non-blocking).
 pub(crate) fn uninstall_cli_tool(cx: &mut App) {
     use std::process::Command;
 
-    let bin_link = "/usr/local/bin/gmark";
-    let strings = cx.global::<I18nManager>().strings();
+    const BIN_LINK: &str = "/usr/local/bin/gmark";
 
+    let zh = is_chinese_ui(cx);
     if !is_cli_symlink_current_app() {
-        show_install_cli_error(cx, "CLI command is not installed for this app.");
+        let detail = if zh {
+            "当前应用未安装命令行工具链接。"
+        } else {
+            "CLI command is not installed for this app."
+        };
+        show_install_cli_error(cx, detail);
         return;
     }
 
-    let link_path = applescript_string_literal(bin_link);
+    let link_path = applescript_string_literal(BIN_LINK);
     let script = format!(
         r#"set linkPath to {link_path}
 do shell script "rm -f " & quoted form of linkPath with administrator privileges"#
     );
 
-    match Command::new("osascript").arg("-e").arg(&script).output() {
-        Ok(output) => {
-            if output.status.success() {
-                let title = "CLI Command Uninstalled";
-                let detail = "CLI command has been removed successfully.".to_string();
-                if let Some(window) = cx.active_window() {
-                    let ok = strings.info_dialog_ok.clone();
-                    let _ = window.update(cx, |_view, window, cx| {
-                        let _ = window.prompt(
-                            PromptLevel::Info,
-                            title,
-                            Some(&detail),
-                            &[ok.as_str()],
-                            cx,
-                        );
-                    });
+    let active_window = primary_window(cx);
+    cx.spawn(async move |cx| {
+        let output = cx
+            .background_spawn(
+                async move { Command::new("osascript").arg("-e").arg(&script).output() },
+            )
+            .await;
+        cx.update(move |cx| {
+            let strings = cx.global::<I18nManager>().strings().clone();
+            match output {
+                Ok(output) if output.status.success() => {
+                    let (title, detail) = if zh {
+                        ("命令行工具已卸载", "已成功移除 `gmark` 命令行链接。")
+                    } else {
+                        (
+                            "CLI Command Uninstalled",
+                            "CLI command has been removed successfully.",
+                        )
+                    };
+                    if let Some(window) = active_window.or_else(|| primary_window(cx)) {
+                        let ok = strings.info_dialog_ok.clone();
+                        let _ = window.update(cx, |_view, window, cx| {
+                            let _ = window.prompt(
+                                PromptLevel::Info,
+                                title,
+                                Some(detail),
+                                &[ok.as_str()],
+                                cx,
+                            );
+                        });
+                    }
                 }
-            } else {
-                let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                let detail = if stderr.contains("User canceled") || stderr.contains("(-128)") {
-                    "Uninstall cancelled.".to_string()
-                } else {
-                    format!("Uninstall failed: {stderr}")
-                };
-                show_install_cli_error(cx, &detail);
+                Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                    let cancelled = stderr.contains("User canceled") || stderr.contains("(-128)");
+                    let detail = if cancelled {
+                        if zh {
+                            "已取消卸载。".to_owned()
+                        } else {
+                            "Uninstall cancelled.".to_owned()
+                        }
+                    } else if zh {
+                        format!("卸载失败：{stderr}")
+                    } else {
+                        format!("Uninstall failed: {stderr}")
+                    };
+                    show_install_cli_error(cx, &detail);
+                }
+                Err(err) => {
+                    let detail = if zh {
+                        format!("无法启动卸载程序：{err}")
+                    } else {
+                        format!("Failed to run uninstaller: {err}")
+                    };
+                    show_install_cli_error(cx, &detail);
+                }
             }
-        }
-        Err(err) => {
-            show_install_cli_error(cx, &format!("Failed to run uninstaller: {err}"));
-        }
-    }
-    // Refresh menus so the label changes between Install -> Uninstall.
-    install_menus(cx);
+            install_menus(cx);
+        });
+    })
+    .detach();
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -159,9 +244,18 @@ pub(crate) fn uninstall_cli_tool(cx: &mut App) {
 
 fn show_install_cli_error(cx: &mut App, detail: &str) {
     let strings = cx.global::<I18nManager>().strings();
-    let title = "Install Command-Line Tool Failed";
+    let zh = cx
+        .global::<I18nManager>()
+        .current_language_id()
+        .to_ascii_lowercase()
+        .starts_with("zh");
+    let title = if zh {
+        "命令行工具操作失败"
+    } else {
+        "Install Command-Line Tool Failed"
+    };
 
-    if let Some(window) = cx.active_window() {
+    if let Some(window) = primary_window(cx) {
         let ok = strings.info_dialog_ok.clone();
         let _ = window.update(cx, |_view, window, cx| {
             let _ = window.prompt(
