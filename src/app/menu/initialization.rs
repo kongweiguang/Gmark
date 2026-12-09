@@ -17,6 +17,9 @@ fn handle_window_closed(cx: &mut App, _window_id: gpui::WindowId) {
             cx.defer(crate::app_menu::continue_pending_quit);
         } else if cfg!(not(target_os = "macos")) {
             cx.quit();
+        } else {
+            // 最后一扇窗口关闭后立即同步原生顶栏，移除不再适用的动态格式菜单。
+            schedule_native_menu_sync(cx);
         }
     }
 }
@@ -123,6 +126,7 @@ pub(crate) fn init(cx: &mut App) {
     register_global_menu_action::<ClosePane>(cx);
     register_global_menu_action::<BalancePanes>(cx);
     register_global_menu_action::<ToggleViewMode>(cx);
+    register_global_menu_action::<DispatchFormatDocumentCommand>(cx);
     register_global_menu_action::<InstallCliTool>(cx);
     register_global_menu_action::<UninstallCliTool>(cx);
 

@@ -182,6 +182,9 @@ fn build_menus_uses_english_fallback_by_default() {
         "Find Previous"
     ));
 
+    assert!(file_menu.items.iter().all(
+        |item| !matches!(item, MenuItem::Submenu(submenu) if submenu.name.as_ref() == "Export" || submenu.name.as_ref() == "Line Endings")
+    ));
     #[cfg(target_os = "macos")]
     {
         assert!(action_named_has_type::<ShowAbout>(&menus[0], "About"));
@@ -194,7 +197,6 @@ fn build_menus_uses_english_fallback_by_default() {
             "Preferences"
         ));
         assert!(action_named_has_type::<QuitApplication>(&menus[0], "Quit"));
-        assert_eq!(submenu_named(file_menu, "Export").name.as_ref(), "Export");
         assert_eq!(menus[WINDOW_IDX].name.as_ref(), "Window");
     }
     #[cfg(not(target_os = "macos"))]
@@ -206,9 +208,6 @@ fn build_menus_uses_english_fallback_by_default() {
         ));
         assert!(action_named_has_type::<ShowAbout>(&menus[0], "About"));
         assert!(action_named_has_type::<QuitApplication>(&menus[0], "Quit"));
-        assert!(file_menu.items.iter().all(
-            |item| !matches!(item, MenuItem::Submenu(submenu) if submenu.name.as_ref() == "Export" || submenu.name.as_ref() == "Line Endings")
-        ));
     }
     let view_menu = &menus[VIEW_IDX];
     assert!(action_named_has_type::<ToggleWorkspace>(
@@ -288,12 +287,9 @@ fn build_menus_uses_chinese_language_when_selected() {
     #[cfg(not(target_os = "macos"))]
     assert_eq!(action_name(&menus[1].items[0]), "新建标签页");
     let file_menu = &menus[FILE_IDX];
-    #[cfg(not(target_os = "macos"))]
     assert!(file_menu.items.iter().all(
         |item| !matches!(item, MenuItem::Submenu(submenu) if submenu.name.as_ref() == "导出" || submenu.name.as_ref() == "换行符")
     ));
-    #[cfg(target_os = "macos")]
-    assert_eq!(submenu_named(file_menu, "导出").name.as_ref(), "导出");
     let view_menu = &menus[VIEW_IDX];
     assert!(action_named_has_type::<ToggleWorkspace>(
         view_menu,
@@ -516,6 +512,180 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
             "ShowAbout must open Info modal on the active workbench window"
         );
     });
+}
+
+#[test]
+fn native_format_menu_projects_all_formats_custom_contributions_and_disabled_guards() {
+    use super::{
+        ActiveNativeMenuContext, DispatchFormatDocumentCommand, build_native_format_menu,
+        decode_format_document_command,
+    };
+    use gmark_document_core::{DocumentCapabilities, FormatId};
+    use gmark_workbench::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
+    use std::collections::BTreeMap;
+
+    let i18n = I18nManager::default();
+    let strings = i18n.strings();
+    let overrides = BTreeMap::new();
+
+    // 1. Settings & None omit format menu completely.
+    assert!(
+        build_native_format_menu(&ActiveNativeMenuContext::default(), strings, &overrides)
+            .is_none()
+    );
+    let settings_ctx = ActiveNativeMenuContext {
+        format_id: Some(FormatId::SETTINGS),
+        ..ActiveNativeMenuContext::default()
+    };
+    assert!(build_native_format_menu(&settings_ctx, strings, &overrides).is_none());
+
+    // 2. Markdown exposes Export submenu, Focus/Typewriter Mode, and disables unavailable Export Selection with NoAction.
+    let md_ctx = ActiveNativeMenuContext {
+        format_id: Some(FormatId::MARKDOWN),
+        capabilities: DocumentCapabilities::markdown(),
+        ..ActiveNativeMenuContext::default()
+    };
+    let md_menu = build_native_format_menu(&md_ctx, strings, &overrides)
+        .expect("Markdown must build dynamic format menu");
+    assert_eq!(md_menu.name.as_ref(), "Markdown");
+    assert!(md_menu.items.iter().any(|item| matches!(
+        item,
+        MenuItem::Action { action, disabled: false, .. } if action.as_any().is::<crate::ui::actions::ToggleFocusMode>()
+    )));
+    assert!(md_menu.items.iter().any(|item| matches!(
+        item,
+        MenuItem::Submenu(sub) if sub.name.as_ref() == strings.menu_export.as_str()
+    )));
+    // Read-only Markdown disables Insert Resource using NoAction so AppKit validateMenuItem grays it out.
+    let mut readonly_md = md_ctx.clone();
+    readonly_md.capabilities.editable = false;
+    let readonly_menu = build_native_format_menu(&readonly_md, strings, &overrides)
+        .expect("read-only Markdown menu");
+    assert!(matches!(
+        &readonly_menu.items[0],
+        MenuItem::Action { action, disabled: true, .. } if action.as_any().is::<gpui::NoAction>()
+    ));
+
+    // 3. Typst, PDF, JSON, CSV, SVG each produce their exact format menu.
+    for (format_id, expected_name) in [
+        (FormatId::TYPST, "Typst"),
+        (FormatId::PDF, "PDF"),
+        (FormatId::JSON, "JSON"),
+        (FormatId::CSV, "CSV"),
+        (FormatId::SVG, "SVG"),
+    ] {
+        let ctx = ActiveNativeMenuContext {
+            format_id: Some(format_id),
+            capabilities: DocumentCapabilities::markdown(),
+            ..ActiveNativeMenuContext::default()
+        };
+        let menu = build_native_format_menu(&ctx, strings, &overrides)
+            .expect("format should produce native menu");
+        assert_eq!(menu.name.as_ref(), expected_name);
+    }
+
+    // 4. Plugin custom DocumentMenuContribution preserves checked/disabled and decodes parameterized commands.
+    let custom_ctx = ActiveNativeMenuContext {
+        format_id: Some(FormatId::TYPST),
+        custom_menu: Some(DocumentMenuContribution {
+            id: "menu.custom.typst".into(),
+            label: "Typst".into(),
+            items: vec![
+                DocumentMenuEntry::Action {
+                    id: "mode.split".into(),
+                    label: "Split".into(),
+                    shortcut: None,
+                    checked: true,
+                    command: DocumentCommand::SetViewMode("split".to_owned()),
+                    disabled: false,
+                },
+                DocumentMenuEntry::Action {
+                    id: "find.loading".into(),
+                    label: "Find".into(),
+                    shortcut: None,
+                    checked: false,
+                    command: DocumentCommand::Find,
+                    disabled: true,
+                },
+            ],
+        }),
+        ..ActiveNativeMenuContext::default()
+    };
+    let custom_menu = build_native_format_menu(&custom_ctx, strings, &overrides)
+        .expect("custom contribution should convert");
+    match &custom_menu.items[0] {
+        MenuItem::Action {
+            action,
+            checked,
+            disabled,
+            ..
+        } => {
+            assert!(*checked);
+            assert!(!*disabled);
+            let cmd = action
+                .as_any()
+                .downcast_ref::<DispatchFormatDocumentCommand>()
+                .expect("SetViewMode should map to DispatchFormatDocumentCommand");
+            assert_eq!(
+                decode_format_document_command(cmd),
+                Some(DocumentCommand::SetViewMode("split".to_owned()))
+            );
+        }
+        _ => panic!("expected action item"),
+    }
+    assert!(matches!(
+        &custom_menu.items[1],
+        MenuItem::Action { action, disabled: true, .. } if action.as_any().is::<gpui::NoAction>()
+    ));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn macos_native_menu_bar_inserts_dynamic_format_menu_between_view_and_window() {
+    use super::{ActiveNativeMenuContext, build_menus_with_context};
+    use gmark_document_core::{DocumentCapabilities, FormatId};
+    use std::collections::BTreeMap;
+
+    let theme_manager = ThemeManager::default();
+    let i18n_manager = I18nManager::default();
+    let md_ctx = ActiveNativeMenuContext {
+        format_id: Some(FormatId::MARKDOWN),
+        capabilities: DocumentCapabilities::markdown(),
+        workspace_sidebar_open: true,
+        document_sidebar_open: false,
+        ..ActiveNativeMenuContext::default()
+    };
+    let menus = build_menus_with_context(
+        &theme_manager,
+        &i18n_manager,
+        &[],
+        &md_ctx,
+        &BTreeMap::new(),
+    );
+    let names: Vec<&str> = menus.iter().map(|m| m.name.as_ref()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "Gmark", "File", "Edit", "View", "Markdown", "Window", "Help"
+        ]
+    );
+
+    let settings_ctx = ActiveNativeMenuContext {
+        format_id: Some(FormatId::SETTINGS),
+        ..ActiveNativeMenuContext::default()
+    };
+    let settings_menus = build_menus_with_context(
+        &theme_manager,
+        &i18n_manager,
+        &[],
+        &settings_ctx,
+        &BTreeMap::new(),
+    );
+    let settings_names: Vec<&str> = settings_menus.iter().map(|m| m.name.as_ref()).collect();
+    assert_eq!(
+        settings_names,
+        vec!["Gmark", "File", "Edit", "View", "Window", "Help"]
+    );
 }
 
 #[path = "app/menu/launch_inputs.rs"]

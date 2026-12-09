@@ -439,6 +439,23 @@ pub(super) fn install_window_observers(
         })
         .detach();
 
+    #[cfg(target_os = "macos")]
+    {
+        // macOS 原生顶栏动态同步：当焦点标签/格式/模式/侧栏态或活跃窗口变化时，
+        // 经单飞指纹去重按需刷新系统顶栏中的格式专属菜单（Markdown/Typst/PDF/JSON/CSV/SVG 等）。
+        window
+            .observe(workbench, cx, move |_, _, cx| {
+                crate::app_menu::schedule_native_menu_sync(cx);
+            })
+            .detach();
+        workbench.update(cx, |_, cx| {
+            cx.observe_window_activation(window, move |_, _, cx| {
+                crate::app_menu::schedule_native_menu_sync(cx);
+            })
+            .detach();
+        });
+    }
+
     let close_wb = workbench.clone();
     window.on_window_should_close(cx, move |window, cx| {
         accessibility_wiring::should_close_workbench_window(&close_wb, window, cx)
@@ -454,6 +471,7 @@ pub(super) fn install_window_observers(
                 persist_session_on_window_close(&wb, window, cx);
                 on_window_closed(cx);
                 window.remove_window();
+                crate::app_menu::schedule_native_menu_sync(cx);
                 if crate::app_menu::QuitCoordinator::is_pending(cx) {
                     crate::app_menu::continue_pending_quit(cx);
                 }
@@ -463,7 +481,10 @@ pub(super) fn install_window_observers(
                     crate::app_menu::abort_pending_quit(cx);
                 }
             }
-            WorkbenchEvent::FocusedPaneChanged(_) | WorkbenchEvent::Notice { .. } => {}
+            WorkbenchEvent::FocusedPaneChanged(_) => {
+                crate::app_menu::schedule_native_menu_sync(cx);
+            }
+            WorkbenchEvent::Notice { .. } => {}
         })
         .detach();
 }

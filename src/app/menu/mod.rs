@@ -20,22 +20,22 @@ use crate::theme::ThemeManager;
 use crate::ui::actions::{
     AddLanguageConfig, BalancePanes, BoldSelection, CancelFormatting, CheckForUpdates, ClosePane,
     CloseTab, CloseWindow, CodeSelection, CollapseAllFolds, CollapseFold, CommandPalette, Copy,
-    CopyAsMarkdown, Cut, DeleteLine, DuplicateLine, ExpandAllFolds, ExpandFold, ExportHtml,
-    ExportImage, ExportMarkdown, ExportPdf, ExportSelection, ExportSvg, ExportTypst,
-    FindInDocument, FindNext, FindPrevious, FocusStructuredColumns, FocusStructuredFilter,
-    FormatDocument, FormatSelection, GoToLine, HideApplication, HideOtherApplications,
-    HighlightSelection, InlineMathSelection, InsertResource, InstallCliTool, ItalicSelection,
-    LinkSelection, MinimizeWindow, MoveLineDown, MoveLineUp, NewTab, NewWindow, NoRecentFiles,
-    NormalizeLineEndingsCr, NormalizeLineEndingsCrLf, NormalizeLineEndingsLf, OpenCrashReports,
-    OpenFile, OpenFolder, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile, OpenSafeSource,
-    Paste, PasteAsPlainText, QuickOpen, QuitApplication, Redo, ReopenClosedTab, ReplaceInDocument,
-    SaveDocument, SaveDocumentAs, SelectAll, SelectLanguage, SetBulletedList, SetCodeBlock,
-    SetHeading1, SetHeading2, SetHeading3, SetHeading4, SetHeading5, SetHeading6, SetNumberedList,
-    SetParagraph, SetQuote, SetTaskList, ShowAbout, ShowAllApplications, ShowDocumentInfo,
-    ShowDocumentOutline, ShowStructureView, ShowStructuredInspector, SplitDown, SplitRight,
-    StrikethroughSelection, SubscriptSelection, SuperscriptSelection, ToggleDocumentSidebar,
-    ToggleFocusMode, ToggleFullScreen, ToggleTypewriterMode, ToggleViewMode, ToggleWorkspace,
-    UnderlineSelection, Undo, UninstallCliTool, ZoomWindow,
+    CopyAsMarkdown, Cut, DeleteLine, DispatchFormatDocumentCommand, DuplicateLine, ExpandAllFolds,
+    ExpandFold, ExportHtml, ExportImage, ExportMarkdown, ExportPdf, ExportSelection, ExportSvg,
+    ExportTypst, FindInDocument, FindNext, FindPrevious, FocusStructuredColumns,
+    FocusStructuredFilter, FormatDocument, FormatSelection, GoToLine, HideApplication,
+    HideOtherApplications, HighlightSelection, InlineMathSelection, InsertResource, InstallCliTool,
+    ItalicSelection, LinkSelection, MinimizeWindow, MoveLineDown, MoveLineUp, NewTab, NewWindow,
+    NoRecentFiles, NormalizeLineEndingsCr, NormalizeLineEndingsCrLf, NormalizeLineEndingsLf,
+    OpenCrashReports, OpenFile, OpenFolder, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile,
+    OpenSafeSource, Paste, PasteAsPlainText, QuickOpen, QuitApplication, Redo, ReopenClosedTab,
+    ReplaceInDocument, SaveDocument, SaveDocumentAs, SelectAll, SelectLanguage, SetBulletedList,
+    SetCodeBlock, SetHeading1, SetHeading2, SetHeading3, SetHeading4, SetHeading5, SetHeading6,
+    SetNumberedList, SetParagraph, SetQuote, SetTaskList, ShowAbout, ShowAllApplications,
+    ShowDocumentInfo, ShowDocumentOutline, ShowStructureView, ShowStructuredInspector, SplitDown,
+    SplitRight, StrikethroughSelection, SubscriptSelection, SuperscriptSelection,
+    ToggleDocumentSidebar, ToggleFocusMode, ToggleFullScreen, ToggleTypewriterMode, ToggleViewMode,
+    ToggleWorkspace, UnderlineSelection, Undo, UninstallCliTool, ZoomWindow,
 };
 #[cfg(test)]
 use crate::ui::actions::{NextTab, PreviousTab};
@@ -142,6 +142,12 @@ pub(crate) struct AppMenuState {
     window_closed_subscription: Option<Subscription>,
     /// Menu rebuilding consumes this snapshot so the UI thread never rereads history storage.
     pub(crate) recent_files: Vec<PathBuf>,
+    /// macOS 动态原生菜单最近一次已安装的指纹，避免无变化的重复 `set_menus`。
+    #[cfg(target_os = "macos")]
+    last_sync_fingerprint: Option<String>,
+    /// 单飞防抖标记：同帧多次 `Workbench` 通知合并为一次延迟原生菜单同步。
+    #[cfg(target_os = "macos")]
+    sync_scheduled: bool,
 }
 
 impl Global for AppMenuState {}
@@ -151,6 +157,7 @@ mod cli_tool;
 mod command_support;
 mod dispatch;
 mod file_prompts;
+mod format_menu;
 mod initialization;
 mod menu_build;
 mod quit;
@@ -186,8 +193,19 @@ pub(crate) use dispatch::{
     abort_pending_quit, continue_pending_quit, dispatch_menu_action,
     reopen_closed_tab_on_workbench, request_update_quit_application,
 };
+#[cfg(any(target_os = "macos", test))]
+use format_menu::build_native_format_menu;
+use format_menu::{ActiveNativeMenuContext, decode_format_document_command};
+#[cfg(target_os = "macos")]
+use format_menu::{
+    checked_menu_action, collect_active_native_menu_context, native_menu_sync_fingerprint,
+};
 pub(crate) use initialization::init;
-pub(crate) use menu_build::{install_menus, install_menus_with_recent_files};
+#[cfg(all(test, target_os = "macos"))]
+use menu_build::build_menus_with_context;
+pub(crate) use menu_build::{
+    install_menus, install_menus_with_recent_files, schedule_native_menu_sync,
+};
 #[cfg(test)]
 pub(crate) use quit::QuitPhase;
 pub(crate) use quit::{QuitCoordinator, QuitIntent, QuitRequestOutcome};

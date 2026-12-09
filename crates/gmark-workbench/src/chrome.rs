@@ -49,7 +49,9 @@ pub use menu_bar::{
     default_top_level_menus_localized, default_top_level_menus_with_recent,
     default_top_level_menus_with_state, menu_bar_surface_style,
 };
-pub use menu_bar_format::build_format_top_level_menu;
+pub use menu_bar_format::{
+    build_format_top_level_menu, build_format_top_level_menu_with_shortcuts,
+};
 pub use quick_open::{
     QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,
     filter_quick_open_candidates, quick_open_surface_style, route_quick_open_file,

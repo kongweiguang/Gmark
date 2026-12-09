@@ -2,13 +2,34 @@
 
 //! Native menu construction and installation (aligned with the redesigned workbench menu bar).
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// 原生菜单与自绘顶栏使用相同的品牌拼写，并保持各平台的命令语义。
+#[cfg(test)]
 pub(super) fn build_menus(
+    theme_manager: &ThemeManager,
+    i18n_manager: &I18nManager,
+    recent_files: &[PathBuf],
+) -> Vec<Menu> {
+    build_menus_with_context(
+        theme_manager,
+        i18n_manager,
+        recent_files,
+        &ActiveNativeMenuContext::default(),
+        &BTreeMap::new(),
+    )
+}
+
+/// 按当前焦点文档上下文构造原生系统菜单；macOS 在「视图」与「窗口」之间按需插入
+/// 与自绘顶栏共享单一事实源的动态格式专属菜单（Markdown/Typst/PDF/JSON/CSV/SVG 等）。
+pub(super) fn build_menus_with_context(
     _theme_manager: &ThemeManager,
     i18n_manager: &I18nManager,
     recent_files: &[PathBuf],
+    context: &ActiveNativeMenuContext,
+    shortcut_overrides: &BTreeMap<String, Vec<String>>,
 ) -> Vec<Menu> {
     let strings = i18n_manager.strings().clone();
     let folding_label = strings.shell.menu_folding.clone();
@@ -34,7 +55,7 @@ pub(super) fn build_menus(
         .to_ascii_lowercase()
         .starts_with("zh");
 
-    let mut file_items = vec![
+    let file_items = vec![
         MenuItem::action(strings.menu_new_tab.clone(), NewTab),
         MenuItem::action(strings.menu_new_window.clone(), NewWindow),
         MenuItem::separator(),
@@ -49,42 +70,11 @@ pub(super) fn build_menus(
         MenuItem::separator(),
         MenuItem::action(strings.menu_save.clone(), SaveDocument),
         MenuItem::action(strings.menu_save_as.clone(), SaveDocumentAs),
-    ];
-    #[cfg(target_os = "macos")]
-    {
-        // macOS 不渲染窗口内自绘格式菜单，在原生“文件”菜单提供统一导出入口，确保与 Windows/Linux 功能闭环。
-        let typst_label = if zh { "Typst (.typ)" } else { "Typst (.typ)" };
-        file_items.push(MenuItem::submenu(Menu {
-            name: strings.menu_export.clone().into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action(
-                    format!("{} {}", strings.menu_export, strings.menu_export_html),
-                    ExportHtml,
-                ),
-                MenuItem::action(
-                    format!("{} {}", strings.menu_export, strings.menu_export_pdf),
-                    ExportPdf,
-                ),
-                MenuItem::action(
-                    format!("{} {}", strings.menu_export, strings.menu_export_image),
-                    ExportImage,
-                ),
-                MenuItem::action(
-                    format!("{} {typst_label}", strings.menu_export),
-                    ExportTypst,
-                ),
-                MenuItem::separator(),
-                MenuItem::action(strings.shell.menu_export_selection.clone(), ExportSelection),
-            ],
-        }));
-    }
-    file_items.extend([
         MenuItem::separator(),
         MenuItem::action(strings.menu_reopen_closed_tab.clone(), ReopenClosedTab),
         MenuItem::action(strings.menu_close_tab.clone(), CloseTab),
         MenuItem::action(strings.menu_close_window.clone(), CloseWindow),
-    ]);
+    ];
 
     #[cfg(target_os = "macos")]
     let app_menu = {
@@ -193,22 +183,13 @@ pub(super) fn build_menus(
         }),
     ]);
 
-    let mut view_items = vec![
+    #[cfg(target_os = "macos")]
+    let view_items = vec![
         MenuItem::action(strings.command_palette_title.clone(), CommandPalette),
         MenuItem::action(
             strings.preferences_shortcut_toggle_view_mode.clone(),
             ToggleViewMode,
         ),
-    ];
-    #[cfg(target_os = "macos")]
-    view_items.extend([
-        MenuItem::action(strings.menu_toggle_focus_mode.clone(), ToggleFocusMode),
-        MenuItem::action(
-            strings.menu_toggle_typewriter_mode.clone(),
-            ToggleTypewriterMode,
-        ),
-    ]);
-    view_items.extend([
         MenuItem::separator(),
         MenuItem::action(strings.preferences_shortcut_split_right.clone(), SplitRight),
         MenuItem::action(strings.preferences_shortcut_split_down.clone(), SplitDown),
@@ -218,18 +199,46 @@ pub(super) fn build_menus(
             BalancePanes,
         ),
         MenuItem::separator(),
-        MenuItem::action(strings.menu_toggle_workspace.clone(), ToggleWorkspace),
-        MenuItem::action(
+        checked_menu_action(
+            strings.menu_toggle_workspace.clone(),
+            ToggleWorkspace,
+            context.workspace_sidebar_open,
+        ),
+        checked_menu_action(
             strings.menu_toggle_document_sidebar.clone(),
             ToggleDocumentSidebar,
+            context.document_sidebar_open,
         ),
-    ]);
-    #[cfg(target_os = "macos")]
-    view_items.push(MenuItem::action(
-        strings.document_sidebar_info.clone(),
-        ShowDocumentInfo,
-    ));
+    ];
 
+    #[cfg(not(target_os = "macos"))]
+    let view_items = {
+        let _ = (context, shortcut_overrides);
+        vec![
+            MenuItem::action(strings.command_palette_title.clone(), CommandPalette),
+            MenuItem::action(
+                strings.preferences_shortcut_toggle_view_mode.clone(),
+                ToggleViewMode,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(strings.preferences_shortcut_split_right.clone(), SplitRight),
+            MenuItem::action(strings.preferences_shortcut_split_down.clone(), SplitDown),
+            MenuItem::action(strings.preferences_shortcut_close_pane.clone(), ClosePane),
+            MenuItem::action(
+                strings.preferences_shortcut_balance_panes.clone(),
+                BalancePanes,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(strings.menu_toggle_workspace.clone(), ToggleWorkspace),
+            MenuItem::action(
+                strings.menu_toggle_document_sidebar.clone(),
+                ToggleDocumentSidebar,
+            ),
+        ]
+    };
+
+    #[cfg(target_os = "macos")]
+    let format_menu = build_native_format_menu(context, &strings, shortcut_overrides);
     #[cfg(target_os = "macos")]
     let mut menus = vec![
         app_menu,
@@ -251,6 +260,9 @@ pub(super) fn build_menus(
     ];
     #[cfg(target_os = "macos")]
     {
+        if let Some(format_menu) = format_menu {
+            menus.push(format_menu);
+        }
         let window_menu_name = if zh { "窗口" } else { "Window" };
         let minimize_label = if zh { "最小化" } else { "Minimize" };
         let zoom_label = if zh { "缩放" } else { "Zoom" };
@@ -312,10 +324,87 @@ pub(crate) fn install_menus_with_recent_files(cx: &mut App, recent_files: Vec<Pa
         cx.set_global(AppMenuState::default());
     }
     cx.global_mut::<AppMenuState>().recent_files = recent_files.clone();
-    let menus = build_menus(
+    #[cfg(target_os = "macos")]
+    {
+        sync_native_menus_inner(cx, &recent_files, true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let menus = build_menus_with_context(
+            cx.global::<ThemeManager>(),
+            cx.global::<I18nManager>(),
+            &recent_files,
+            &ActiveNativeMenuContext::default(),
+            &BTreeMap::new(),
+        );
+        cx.set_menus(menus);
+    }
+}
+
+/// 在 macOS 上单飞防抖地安排原生顶栏菜单同步；同帧多次 `Workbench` 状态通知合并为一次延迟检查，
+/// 非 macOS 平台为空操作。
+pub(crate) fn schedule_native_menu_sync(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    {
+        if cx.try_global::<AppMenuState>().is_none() {
+            return;
+        }
+        let state = cx.global_mut::<AppMenuState>();
+        if state.sync_scheduled {
+            return;
+        }
+        state.sync_scheduled = true;
+        cx.defer(|cx| {
+            if cx.try_global::<AppMenuState>().is_some() {
+                cx.global_mut::<AppMenuState>().sync_scheduled = false;
+            }
+            if cx.try_global::<ThemeManager>().is_none() || cx.try_global::<I18nManager>().is_none()
+            {
+                return;
+            }
+            let recent_files = cx
+                .try_global::<AppMenuState>()
+                .map(|state| state.recent_files.clone())
+                .unwrap_or_default();
+            sync_native_menus_inner(cx, &recent_files, false);
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = cx;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn sync_native_menus_inner(cx: &mut App, recent_files: &[PathBuf], force: bool) {
+    let context = collect_active_native_menu_context(cx);
+    let shortcut_overrides = gmark_ui::actions::active_shortcut_overrides(cx);
+    let fingerprint = {
+        let i18n = cx.global::<I18nManager>();
+        let strings = i18n.strings();
+        let format_menu = build_native_format_menu(&context, strings, &shortcut_overrides);
+        native_menu_sync_fingerprint(
+            i18n.current_language_id(),
+            is_cli_symlink_current_app(),
+            recent_files,
+            &shortcut_overrides,
+            &context,
+            format_menu.as_ref(),
+        )
+    };
+    if !force
+        && cx.global::<AppMenuState>().last_sync_fingerprint.as_deref()
+            == Some(fingerprint.as_str())
+    {
+        return;
+    }
+    cx.global_mut::<AppMenuState>().last_sync_fingerprint = Some(fingerprint);
+    let menus = build_menus_with_context(
         cx.global::<ThemeManager>(),
         cx.global::<I18nManager>(),
-        &recent_files,
+        recent_files,
+        &context,
+        &shortcut_overrides,
     );
     cx.set_menus(menus);
 }

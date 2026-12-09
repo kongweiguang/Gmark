@@ -196,6 +196,17 @@ pub struct OpenRecentFile {
     pub path: String,
 }
 
+/// 承载动态格式原生菜单中参数化或插件自定义文档命令的通用动作（`set_view_mode` / `normalize_line_endings` / `custom`）。
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, gpui::Action)]
+#[action(namespace = gmark)]
+#[serde(deny_unknown_fields)]
+pub struct DispatchFormatDocumentCommand {
+    /// 命令类别：`set_view_mode`、`normalize_line_endings` 或 `custom`。
+    pub kind: String,
+    /// 具体命令参数或插件自定义命令标识。
+    pub arg: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShortcutCategory {
     File,

@@ -64,11 +64,30 @@ pub(super) fn with_active_workbench<R>(
     window.update(cx, update).ok()
 }
 
+/// 侧栏开关经全局动作或原生菜单切换后，必须同步清除紧凑抽屉收起态并通知对应 `Workbench` 重绘，
+/// 否则窗口布局与 macOS 原生「视图」菜单勾选态会滞后到下一次无关刷新。
+fn notify_workbench_sidebar_change(window_id: WindowId, cx: &mut App) {
+    if let Some(window) = cx
+        .windows()
+        .into_iter()
+        .find(|window| window.window_id() == window_id)
+        .and_then(|window| window.downcast::<Workbench>())
+    {
+        let _ = window.update(cx, |workbench, _window, cx| {
+            workbench.clear_compact_drawer_dismissal(cx);
+            cx.notify();
+        });
+    }
+    #[cfg(target_os = "macos")]
+    super::schedule_native_menu_sync(cx);
+}
+
 pub(super) fn toggle_workspace_sidebar_for_window(window_id: WindowId, cx: &mut App) {
     if let Some(slots) = DesktopComposition::window_slots(window_id, cx) {
         let _ = slots.workspace_sidebar.update(cx, |sidebar, cx| {
             sidebar.set_open(!sidebar.is_open(), cx);
         });
+        notify_workbench_sidebar_change(window_id, cx);
     }
 }
 
@@ -76,6 +95,7 @@ pub(super) fn toggle_document_sidebar_for_window(window_id: WindowId, cx: &mut A
     if let Some(slots) = DesktopComposition::window_slots(window_id, cx) {
         let prev = slots.document_sidebar_open.load(Ordering::Acquire);
         slots.document_sidebar_open.store(!prev, Ordering::Release);
+        notify_workbench_sidebar_change(window_id, cx);
     }
 }
 
@@ -308,6 +328,8 @@ pub(super) fn action_to_document_command(action: &dyn Action) -> Option<Document
         Some(DocumentCommand::ExpandAllFolds)
     } else if any.is::<ToggleViewMode>() {
         Some(DocumentCommand::ToggleViewMode)
+    } else if let Some(format_cmd) = any.downcast_ref::<DispatchFormatDocumentCommand>() {
+        decode_format_document_command(format_cmd)
     } else {
         block_kind_custom_command(action)
     }
