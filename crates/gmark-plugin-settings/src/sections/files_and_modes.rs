@@ -82,7 +82,7 @@ pub(crate) fn render(
         query,
         &[
             &i18n.text("group_default_modes_overview"),
-            "default mode open 默认模式 默认打开方式",
+            "default mode default open mode open 默认模式 默认打开方式 默认打开模式",
         ],
     );
     for (format, id, label_key, desc_key, keywords, current, icon) in entries {

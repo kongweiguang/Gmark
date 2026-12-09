@@ -128,7 +128,7 @@ fn render_document_preview_rows(
         ));
     }
 
-    // 3. Preview default fit
+    // 2. Preview default fit
     let fit_label = i18n.text("label_typst_preview_fit");
     let fit_desc = i18n.text("desc_typst_preview_fit");
     let opt_fit_width = i18n.text("opt_typst_fit_width");
@@ -184,7 +184,7 @@ fn render_document_preview_rows(
         ));
     }
 
-    // 4. Preview paper appearance (Follow Theme by default; PDF/PNG/SVG exports always keep original colors)
+    // 3. Preview paper appearance (Follow Theme by default; PDF/PNG/SVG exports always keep original colors)
     let tone_label = i18n.text("label_typst_preview_appearance");
     let tone_desc = i18n.text("desc_typst_preview_appearance");
     let opt_follow_theme = i18n.text("opt_typst_preview_follow_theme");
