@@ -22,8 +22,8 @@ mod source_line_nav;
 mod source_line_quads;
 
 pub use ime::{
-    ImeComposition, ImeCompositionOwner, ImeCompositionState, ImeEndOutcome, ImeFinishRequest,
-    ImeOriginalSelection, ImePreeditRequest, ImeStageOutcome, clamp_ime_range,
+    ImeCommitOutcome, ImeComposition, ImeCompositionOwner, ImeCompositionState, ImeEndOutcome,
+    ImeFinishRequest, ImeOriginalSelection, ImePreeditRequest, ImeStageOutcome, clamp_ime_range,
     clamp_ime_range_preserving_direction, sanitize_single_line_text, utf8_range_to_utf16,
     utf8_to_utf16, utf16_range_to_utf8, utf16_to_utf8,
 };

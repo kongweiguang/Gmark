@@ -48,6 +48,7 @@ impl Block {
             marked_range: None,
             ime_composition: None,
             ime_awaiting_end: false,
+            ime_explicit_session: false,
             ime_reject_until_end: false,
             ime_input_command_pending: 0,
             ime_unmanaged_input_commands: std::collections::VecDeque::new(),

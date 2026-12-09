@@ -25,8 +25,7 @@ impl Block {
         Some(BlockImeCompositionOwner::BlockText)
     }
 
-    /// Windows 候选回调即使在焦点移动后到达，也必须投递给已固定的输入所有者。
-    #[cfg(target_os = "windows")]
+    /// 跨平台候选回调即使在焦点移动后到达，也必须投递给已固定的输入所有者。
     pub(super) fn current_ime_owner(&self, window: &Window) -> Option<BlockImeCompositionOwner> {
         self.ime_composition_owner()
             .or_else(|| self.focused_ime_owner(window))

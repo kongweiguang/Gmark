@@ -24,8 +24,7 @@ impl Block {
         }
     }
 
-    /// Windows 候选预编辑复用共享的字素边界钳制，避免反向选区丢失方向。
-    #[cfg(target_os = "windows")]
+    /// 跨平台候选预编辑复用共享的字素边界钳制，避免反向选区丢失方向。
     pub(super) fn clamp_ime_range_preserving_direction(
         text: &str,
         range: Range<usize>,
@@ -66,14 +65,20 @@ impl Block {
         })
     }
 
-    /// Cancels stale staging locally and drops later native results until its terminal callback.
+    /// Cancels stale staging locally; explicit sessions drop later results until `composition_ended`,
+    /// whereas implicit sessions reset immediately so marked-text-only platforms never deadlock.
     pub(super) fn reject_stale_ime_composition(&mut self) {
         if let Some(composition) = self.ime_composition.take() {
             self.restore_ime_selection(&composition);
         }
         self.clear_ime_marked_ranges();
-        self.ime_reject_until_end = true;
-        self.ime_awaiting_end = true;
+        if self.ime_explicit_session || cfg!(target_os = "windows") {
+            self.ime_reject_until_end = true;
+            self.ime_awaiting_end = true;
+        } else {
+            self.ime_reject_until_end = false;
+            self.ime_awaiting_end = false;
+        }
     }
 
     /// Restores the directional selection for the original owner after cancellation.

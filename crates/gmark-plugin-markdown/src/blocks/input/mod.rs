@@ -405,9 +405,15 @@ impl EntityInputHandler for Block {
             .map(|range| self.range_to_utf16(range))
     }
 
-    /// Treats unmark as a visual hint only; explicit composition termination owns rollback.
-    fn unmark_text(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
-        if self.ime_composition.is_some() || self.ime_reject_until_end {
+    /// Treats unmark as a visual hint for explicit sessions, and cancels implicit macOS marked-text sessions cleanly.
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ime_reject_until_end {
+            return;
+        }
+        if self.ime_composition.is_some() {
+            if !self.ime_explicit_session && !cfg!(target_os = "windows") {
+                self.end_ime_composition(CompositionEnd::Cancelled, cx);
+            }
             return;
         }
 

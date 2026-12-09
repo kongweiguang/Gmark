@@ -272,3 +272,55 @@ async fn text_input_ime_committed_cancelled_and_finish_failed(cx: &mut TestAppCo
     assert!(recorded.contains(&TextInputEvent::ImeCompositionEnded { committed: false }));
     assert!(recorded.contains(&TextInputEvent::ImeCompositionEnded { committed: true }));
 }
+
+/// 验证 macOS / Wayland `NSTextInputClient` 隐式会话（无 `composition_started`/`composition_ended`）：
+/// 预编辑不污染底层文本，`insertText` 立即提交且不卡死，空预编辑与 `unmarkText` 干净取消并恢复选区。
+#[cfg(not(target_os = "windows"))]
+#[gpui::test]
+async fn implicit_marked_text_ime_commits_and_cancels_without_composition_ended(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        actions::init(cx);
+        ThemeManager::init_with_preference(cx, ThemeAppearance::Light, ThemePalette::Paper);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+    });
+
+    let (view, cx) = cx.add_window_view(|_window, cx| {
+        let input = cx.new(|cx| TextInput::new(cx, TextInputOptions::default()));
+        SingleTextInputHost { input }
+    });
+
+    view.update_in(cx, |view, window, cx| {
+        window.activate_window();
+        view.input.update(cx, |input, cx| {
+            input.set_text_silent("A B", cx);
+            input.set_selection(2..2, false, cx);
+
+            // 1. macOS Pinyin commit: setMarkedText -> insertText (never calls composition_started/ended).
+            input.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+            assert!(input.has_ime_composition());
+            assert_eq!(input.text(), "A B");
+            assert_eq!(input.marked_text_range(window, cx), Some(2..7));
+
+            input.replace_text_in_range(None, "你好", window, cx);
+            assert!(!input.has_ime_composition());
+            assert_eq!(input.text(), "A 你好B");
+            assert_eq!(input.marked_text_range(window, cx), None);
+
+            // 2. macOS Pinyin Escape cancel via setMarkedText("").
+            input.replace_and_mark_text_in_range(None, "ceshi", None, window, cx);
+            assert!(input.has_ime_composition());
+            input.replace_and_mark_text_in_range(None, "", None, window, cx);
+            assert!(!input.has_ime_composition());
+            assert_eq!(input.text(), "A 你好B");
+
+            // 3. macOS unmarkText cancel without prior insertText.
+            input.replace_and_mark_text_in_range(None, "wei", None, window, cx);
+            assert!(input.has_ime_composition());
+            input.unmark_text(window, cx);
+            assert!(!input.has_ime_composition());
+            assert_eq!(input.text(), "A 你好B");
+        });
+    });
+}

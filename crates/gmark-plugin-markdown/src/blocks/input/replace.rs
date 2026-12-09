@@ -190,22 +190,13 @@ impl Block {
         range_utf16: Option<Range<usize>>,
         new_text: &str,
         new_selected_range_utf16: Option<Range<usize>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.ime_reject_until_end {
             return;
         }
-        #[cfg(target_os = "windows")]
-        self.stage_ime_preedit(range_utf16, new_text, new_selected_range_utf16, _window, cx);
-        #[cfg(not(target_os = "windows"))]
-        self.replace_and_mark_text_compat(
-            range_utf16,
-            new_text,
-            new_selected_range_utf16,
-            _window,
-            cx,
-        );
+        self.stage_ime_preedit(range_utf16, new_text, new_selected_range_utf16, window, cx);
     }
 
     /// Delivers the terminal result first, then replays queued unmanaged commands after Changed listeners run.

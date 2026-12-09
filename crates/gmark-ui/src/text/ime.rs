@@ -74,14 +74,34 @@ pub struct ImePreeditRequest<'a> {
 }
 
 /// Result of attempting to stage a native preedit update.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImeStageOutcome {
     /// Preedit was staged and the surface should repaint.
     Staged,
+    /// Implicit platform preedit (e.g. macOS `setMarkedText("")`) was cancelled without mutating text.
+    CancelledImplicit {
+        restore_selection: Option<ImeOriginalSelection>,
+    },
     /// Composition baseline diverged and was rejected until the terminal callback.
     RejectedStale,
     /// Session is already rejecting events until `composition_ended`.
     Ignored,
+}
+
+/// Disposition returned by [`ImeCompositionState::commit_result`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImeCommitOutcome {
+    /// No active composition owns this insertion; caller should perform normal editing.
+    NotActive,
+    /// Explicit session (`composition_started`..`composition_ended`) buffered the confirmed text.
+    Buffered,
+    /// Implicit session (e.g. macOS `NSTextInputClient::insertText` after `setMarkedText`) must commit immediately.
+    CommitImmediately {
+        replacement_range: Range<usize>,
+        text: String,
+    },
+    /// Composition was stale or already rejected; drop the incoming text.
+    Rejected,
 }
 
 /// Terminal disposition returned by [`ImeCompositionState::end`].
@@ -118,6 +138,9 @@ pub struct ImeCompositionState {
     active: Option<ImeComposition>,
     awaiting_end: bool,
     reject_until_end: bool,
+    /// `true` when the host platform explicitly opened the session via `composition_started`
+    /// (Windows IMM / explicit lifecycle); `false` for marked-text-only platforms like macOS `NSTextInputClient`.
+    explicit_session: bool,
     compat_marked_range: Option<Range<usize>>,
 }
 
@@ -164,9 +187,11 @@ impl ImeCompositionState {
         }
         if let Some(active) = self.active.as_ref() {
             if active.owner == owner && baseline_matches(base_text, active) {
+                self.explicit_session = true;
                 self.awaiting_end = true;
                 return false;
             }
+            self.explicit_session = true;
             self.reject_stale();
             return true;
         }
@@ -175,6 +200,7 @@ impl ImeCompositionState {
             return false;
         };
         self.active = Some(session);
+        self.explicit_session = true;
         self.awaiting_end = true;
         true
     }
@@ -189,6 +215,16 @@ impl ImeCompositionState {
         } else {
             request.new_text.to_owned()
         };
+        if !self.explicit_session && !cfg!(target_os = "windows") && preedit.is_empty() {
+            let restore_selection = self.active.take().map(|session| session.original_selection);
+            self.awaiting_end = false;
+            self.compat_marked_range = None;
+            return if restore_selection.is_some() {
+                ImeStageOutcome::CancelledImplicit { restore_selection }
+            } else {
+                ImeStageOutcome::Ignored
+            };
+        }
         let selection_in_preedit = request
             .selected_range_utf16
             .as_ref()
@@ -215,6 +251,9 @@ impl ImeCompositionState {
                 return ImeStageOutcome::Ignored;
             };
             self.active = Some(session);
+            if cfg!(target_os = "windows") {
+                self.explicit_session = true;
+            }
         }
 
         if let Some(session) = self.active.as_mut() {
@@ -228,35 +267,48 @@ impl ImeCompositionState {
         ImeStageOutcome::Staged
     }
 
-    /// Appends a platform-confirmed result string to `committed_prefix` without publishing until `composition_ended`.
+    /// Appends a confirmed result in explicit sessions or finishes immediately for implicit sessions
+    /// (macOS `NSTextInputClient` commits via `insertText` without emitting `composition_ended`).
     pub fn commit_result(
         &mut self,
         base_text: &str,
         result_text: &str,
         sanitize_newlines: bool,
-    ) -> bool {
+    ) -> ImeCommitOutcome {
         let Some(active) = self.active.as_ref() else {
-            return false;
+            return ImeCommitOutcome::NotActive;
         };
         if self.reject_until_end || active.result_committed {
-            return true;
+            return ImeCommitOutcome::Rejected;
         }
         if !baseline_matches(base_text, active) {
             self.reject_stale();
-            return true;
+            return ImeCommitOutcome::Rejected;
         }
         let sanitized = if sanitize_newlines {
             sanitize_single_line_text(result_text)
         } else {
             result_text.to_owned()
         };
+        if !self.explicit_session && !cfg!(target_os = "windows") {
+            let Some(mut session) = self.active.take() else {
+                return ImeCommitOutcome::NotActive;
+            };
+            self.awaiting_end = false;
+            self.compat_marked_range = None;
+            session.committed_prefix.push_str(&sanitized);
+            return ImeCommitOutcome::CommitImmediately {
+                replacement_range: session.replacement_range,
+                text: session.committed_prefix,
+            };
+        }
         if let Some(session) = self.active.as_mut() {
             session.committed_prefix.push_str(&sanitized);
             session.has_confirmed_result = true;
             session.preedit.clear();
             session.selection_in_preedit = 0..0;
         }
-        true
+        ImeCommitOutcome::Buffered
     }
 
     /// Finalizes the active composition on `composition_ended(CompositionEnd)`.
@@ -269,6 +321,7 @@ impl ImeCompositionState {
         self.compat_marked_range = None;
         self.reject_until_end = false;
         self.awaiting_end = false;
+        self.explicit_session = false;
 
         if was_rejecting {
             return ImeEndOutcome::Rejected;
@@ -297,20 +350,39 @@ impl ImeCompositionState {
         }
     }
 
-    /// Rejects staged preedit locally and ignores remaining native callbacks until `composition_ended`.
+    /// Rejects staged preedit locally; explicit sessions ignore remaining callbacks until `composition_ended`,
+    /// whereas implicit sessions reset immediately so marked-text-only platforms never deadlock.
     pub fn reject_stale(&mut self) -> Option<ImeOriginalSelection> {
         let restore = self.active.take().map(|session| session.original_selection);
         self.compat_marked_range = None;
-        self.reject_until_end = true;
-        self.awaiting_end = true;
+        if self.explicit_session || cfg!(target_os = "windows") {
+            self.reject_until_end = true;
+            self.awaiting_end = true;
+        } else {
+            self.reject_until_end = false;
+            self.awaiting_end = false;
+        }
         restore
     }
 
-    /// Clears non-session compatibility marked range; active sessions only terminate on `composition_ended`.
-    pub fn unmark_compat(&mut self) {
-        if self.active.is_none() && !self.reject_until_end {
+    /// Clears non-session compatibility marked range or cancels an implicit marked-text session (macOS `unmarkText`);
+    /// explicit sessions still terminate strictly on `composition_ended`.
+    pub fn unmark_compat(&mut self) -> Option<ImeOriginalSelection> {
+        if self.reject_until_end {
+            return None;
+        }
+        if !self.explicit_session && !cfg!(target_os = "windows") {
+            self.compat_marked_range = None;
+            if let Some(session) = self.active.take() {
+                self.awaiting_end = false;
+                return Some(session.original_selection);
+            }
+            return None;
+        }
+        if self.active.is_none() {
             self.compat_marked_range = None;
         }
+        None
     }
 
     /// Requests native completion through [`Window::finish_ime_composition`] while enforcing terminal-state safety.

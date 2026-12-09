@@ -10,8 +10,9 @@ use gpui::{
 };
 
 use super::ime::{
-    ImeCompositionOwner, ImeEndOutcome, ImeFinishRequest, ImeOriginalSelection, ImePreeditRequest,
-    ImeStageOutcome, clamp_ime_range, utf8_range_to_utf16, utf8_to_utf16, utf16_range_to_utf8,
+    ImeCommitOutcome, ImeCompositionOwner, ImeEndOutcome, ImeFinishRequest, ImeOriginalSelection,
+    ImePreeditRequest, ImeStageOutcome, clamp_ime_range, utf8_range_to_utf16, utf8_to_utf16,
+    utf16_range_to_utf8,
 };
 use super::input::{TextInput, TextInputEvent};
 
@@ -97,13 +98,18 @@ impl EntityInputHandler for TextInput {
         self.ime.marked_text_range_utf16(&self.text)
     }
 
-    /// Clears compatibility marked state only; active sessions terminate strictly on `composition_ended`.
+    /// Clears compatibility marked state or cancels an implicit macOS marked-text session;
+    /// explicit sessions terminate strictly on `composition_ended`.
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.ime.unmark_compat();
+        if let Some(original) = self.ime.unmark_compat() {
+            self.selected_range = clamp_ime_range(&self.text, original.range);
+            self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+            cx.emit(TextInputEvent::ImeCompositionEnded { committed: false });
+        }
         cx.notify();
     }
 
-    /// Handles ordinary typing when idle or accumulates confirmed OS results during an active IME session.
+    /// Handles ordinary typing when idle, buffers explicit sessions, or commits implicit macOS IME sessions immediately.
     fn replace_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -114,12 +120,24 @@ impl EntityInputHandler for TextInput {
         if self.options.read_only || self.ime.is_rejecting_until_end() {
             return;
         }
-        if self
+        match self
             .ime
             .commit_result(&self.text, new_text, self.options.sanitize_newlines)
         {
-            cx.notify();
-            return;
+            ImeCommitOutcome::Buffered | ImeCommitOutcome::Rejected => {
+                cx.notify();
+                return;
+            }
+            ImeCommitOutcome::CommitImmediately {
+                replacement_range,
+                text,
+            } => {
+                let _ = self.replace_text_in_utf8_range(replacement_range, &text, true, cx);
+                cx.emit(TextInputEvent::ImeCompositionEnded { committed: true });
+                cx.notify();
+                return;
+            }
+            ImeCommitOutcome::NotActive => {}
         }
         let range = range_utf16
             .as_ref()
@@ -128,7 +146,7 @@ impl EntityInputHandler for TextInput {
         let _ = self.replace_text_in_utf8_range(range, new_text, true, cx);
     }
 
-    /// Stages unconfirmed IME candidate preedit without mutating committed text until `composition_ended`.
+    /// Stages unconfirmed IME candidate preedit without mutating committed text until commit or cancellation.
     fn replace_and_mark_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -150,8 +168,17 @@ impl EntityInputHandler for TextInput {
             selected_range_utf16: new_selected_range_utf16,
             sanitize_newlines: self.options.sanitize_newlines,
         });
-        if outcome != ImeStageOutcome::Ignored {
-            cx.notify();
+        match outcome {
+            ImeStageOutcome::CancelledImplicit { restore_selection } => {
+                if let Some(original) = restore_selection {
+                    self.selected_range = clamp_ime_range(&self.text, original.range);
+                    self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+                }
+                cx.emit(TextInputEvent::ImeCompositionEnded { committed: false });
+                cx.notify();
+            }
+            ImeStageOutcome::Staged | ImeStageOutcome::RejectedStale => cx.notify(),
+            ImeStageOutcome::Ignored => {}
         }
     }
 

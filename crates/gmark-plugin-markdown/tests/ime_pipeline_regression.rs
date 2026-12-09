@@ -399,3 +399,85 @@ fn block_shortcuts_support_full_width_ideographic_space() {
         Some((BlockKind::Separator, 3 + fw.len()))
     );
 }
+
+/// 验证 macOS `NSTextInputClient` 隐式 IME 会话在 Markdown 块中不污染撤销栈且提交后立即退出组合态。
+#[cfg(not(target_os = "windows"))]
+#[gpui::test]
+async fn macos_implicit_ime_session_commits_cleanly_and_cancel_preserves_undo(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, _wb, view, vcx) = open_markdown("Hello", cx);
+
+    vcx.update(|window, cx| {
+        window.activate_window();
+        let block = view.read(cx).tree().visible_blocks()[0].entity.clone();
+        block.update(cx, |blk, cx| {
+            blk.focus_handle.focus(window, cx);
+            let end = blk.display_text().len();
+            blk.selected_range = end..end;
+            blk.replace_text_in_range(None, "!", window, cx);
+            assert_eq!(blk.display_text(), "Hello!");
+
+            // 1. Cancel via setMarkedText("") leaves document and undo history clean.
+            blk.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+            assert!(blk.has_ime_composition());
+            assert_eq!(blk.display_text(), "Hello!");
+            blk.replace_and_mark_text_in_range(None, "", None, window, cx);
+            assert!(!blk.has_ime_composition());
+            assert_eq!(blk.display_text(), "Hello!");
+
+            // 2. Cancel via unmarkText leaves document and undo history clean.
+            blk.replace_and_mark_text_in_range(None, "wei", None, window, cx);
+            assert!(blk.has_ime_composition());
+            blk.unmark_text(window, cx);
+            assert!(!blk.has_ime_composition());
+            assert_eq!(blk.display_text(), "Hello!");
+        });
+    });
+    vcx.run_until_parked();
+
+    // Cancelled preedits must not create Undo entries: one Undo reverts "!" back to "Hello".
+    vcx.update(|window, cx| {
+        view.update(cx, |md, cx| {
+            assert_eq!(md.document().text(), "Hello!");
+            assert_eq!(
+                md.dispatch_document_command(DocumentCommand::Undo, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(md.document().text(), "Hello");
+            assert_eq!(
+                md.dispatch_document_command(DocumentCommand::Redo, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(md.document().text(), "Hello!");
+        });
+    });
+    vcx.run_until_parked();
+
+    // 3. Commit via insertText immediately writes text and exits implicit composition.
+    vcx.update(|window, cx| {
+        let block = view.read(cx).tree().visible_blocks()[0].entity.clone();
+        block.update(cx, |blk, cx| {
+            blk.focus_handle.focus(window, cx);
+            let end = blk.display_text().len();
+            blk.selected_range = end..end;
+            blk.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+            assert!(blk.has_ime_composition());
+            blk.replace_text_in_range(None, "你好", window, cx);
+            assert!(!blk.has_ime_composition());
+            assert_eq!(blk.display_text(), "Hello!你好");
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        view.update(cx, |md, cx| {
+            assert_eq!(md.document().text(), "Hello!你好");
+            assert_eq!(
+                md.dispatch_document_command(DocumentCommand::Undo, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(md.document().text(), "Hello!");
+        });
+    });
+}

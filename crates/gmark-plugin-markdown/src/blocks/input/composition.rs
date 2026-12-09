@@ -61,7 +61,13 @@ impl Block {
 
     /// Lets document hosts defer writes and navigation until staged preedit ends.
     pub fn has_ime_composition(&self) -> bool {
-        self.ime_awaiting_end || self.ime_composition.is_some() || self.ime_reject_until_end
+        self.ime_awaiting_end
+            || self.ime_composition.is_some()
+            || self.ime_reject_until_end
+            || self.marked_range.is_some()
+            || self.code_language_marked_range.is_some()
+            || self.math_marked_range.is_some()
+            || self.math_source_marked_range.is_some()
     }
 
     /// 为块内全部可编辑焦点句柄注册失焦收敛，避免切出块时残留未结束的原生 IME 组合。
@@ -108,9 +114,11 @@ impl Block {
         };
         if let Some(active) = self.ime_composition.as_ref() {
             if active.owner == owner && self.ime_baseline_matches(active) {
+                self.ime_explicit_session = true;
                 self.ime_awaiting_end = true;
                 return;
             }
+            self.ime_explicit_session = true;
             self.reject_stale_ime_composition();
             cx.notify();
             return;
@@ -134,13 +142,15 @@ impl Block {
             return;
         };
         self.ime_composition = Some(composition);
+        self.ime_explicit_session = true;
         self.ime_awaiting_end = true;
         cx.emit(BlockEvent::ImeCompositionStarted);
         cx.notify();
     }
 
-    /// Windows 候选预编辑先暂存而不写入文档，等待原生回调确认或取消。
-    #[cfg(target_os = "windows")]
+    /// 将未确认的 IME 预编辑暂存于虚拟视图而不写入正文或污染撤销栈：
+    /// - 显式会话（Windows IMM / `composition_started`）等待 `composition_ended` 终态；
+    /// - 隐式会话（macOS `NSTextInputClient`）在空预编辑时立即回滚并恢复选区。
     pub(super) fn stage_ime_preedit(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -158,6 +168,12 @@ impl Block {
         };
         let paint_started = crate::perf_bridge::start_input_to_gpui_paint();
         let preedit = Self::sanitize_ime_text(&owner, new_text);
+        if !self.ime_explicit_session && !cfg!(target_os = "windows") && preedit.is_empty() {
+            if self.ime_composition.is_some() {
+                self.end_ime_composition(CompositionEnd::Cancelled, cx);
+            }
+            return true;
+        }
         let selection_in_preedit = selected_range_utf16
             .as_ref()
             .map(|range| Self::utf16_range_to_utf8_in(&preedit, range))
@@ -195,6 +211,9 @@ impl Block {
                 return true;
             };
             self.ime_composition = Some(composition);
+            if cfg!(target_os = "windows") {
+                self.ime_explicit_session = true;
+            }
             cx.emit(BlockEvent::ImeCompositionStarted);
         }
 
@@ -253,6 +272,10 @@ impl Block {
         composition.paint_generation = crate::perf_bridge::next_input_paint_generation();
         let paint_surface = super::input_paint_surface_for_ime_owner(&composition.owner);
         self.ime_composition = Some(composition);
+        if !self.ime_explicit_session && !cfg!(target_os = "windows") {
+            self.end_ime_composition(CompositionEnd::Committed, cx);
+            return true;
+        }
         if let Some(surface) = paint_surface {
             self.finish_input_to_gpui_paint(
                 paint_started,
@@ -309,6 +332,7 @@ impl Block {
         self.clear_ime_marked_ranges();
         self.ime_reject_until_end = false;
         self.ime_awaiting_end = false;
+        self.ime_explicit_session = false;
         if let Some(surface) = committed_surface {
             self.finish_input_to_gpui_paint(
                 paint_started,

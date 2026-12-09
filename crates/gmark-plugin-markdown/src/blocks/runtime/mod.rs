@@ -203,6 +203,10 @@ pub struct Block {
     pub ime_reject_until_end: bool,
     /// 平台已收到预编辑后，即使结果文本先到，也要等终态再允许宿主卸载输入目标。
     pub ime_awaiting_end: bool,
+    /// `true` 表示当前 IME 会话由 `composition_started` 显式开启（Windows IMM 或测试生命周期），
+    /// 须严格等待 `composition_ended` 才落盘或取消；`false` 表示 macOS `NSTextInputClient` 等
+    /// 仅发送 `setMarkedText` / `insertText` / `unmarkText` 的隐式会话。
+    pub ime_explicit_session: bool,
     /// Retains one IME rebase map until every queued input command has replayed.
     pub ime_input_command_pending: usize,
     /// Independent input owners replay commands locally after Changed reaches their host.

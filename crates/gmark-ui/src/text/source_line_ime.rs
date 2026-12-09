@@ -10,8 +10,9 @@ use gpui::{
 };
 
 use super::ime::{
-    ImeCompositionOwner, ImeEndOutcome, ImeFinishRequest, ImeOriginalSelection, ImePreeditRequest,
-    ImeStageOutcome, clamp_ime_range, utf8_range_to_utf16, utf8_to_utf16, utf16_range_to_utf8,
+    ImeCommitOutcome, ImeCompositionOwner, ImeEndOutcome, ImeFinishRequest, ImeOriginalSelection,
+    ImePreeditRequest, ImeStageOutcome, clamp_ime_range, utf8_range_to_utf16, utf8_to_utf16,
+    utf16_range_to_utf8,
 };
 use super::source_geometry::{
     aligned_line_left, hard_line_ranges, range_bounds, wrapped_line_for_y,
@@ -99,13 +100,18 @@ impl EntityInputHandler for SourceLine {
         self.ime.marked_text_range_utf16(self.text.as_ref())
     }
 
-    /// Treats `unmark_text` as a visual hint; active sessions end strictly via `composition_ended`.
+    /// Clears compatibility marked state or cancels an implicit macOS marked-text session;
+    /// explicit sessions terminate strictly via `composition_ended`.
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.ime.unmark_compat();
+        if let Some(original) = self.ime.unmark_compat() {
+            self.selected_range = clamp_ime_range(self.text.as_ref(), original.range);
+            self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+            cx.emit(SourceLineEvent::ImeCompositionEnded { committed: false });
+        }
         cx.notify();
     }
 
-    /// Handles ordinary text typing when focused or accumulates confirmed OS results during IME.
+    /// Handles ordinary text typing when focused, buffers explicit sessions, or commits implicit macOS sessions immediately.
     fn replace_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -116,9 +122,30 @@ impl EntityInputHandler for SourceLine {
         if self.ime.is_rejecting_until_end() {
             return;
         }
-        if self.ime.commit_result(self.text.as_ref(), new_text, false) {
-            cx.notify();
-            return;
+        match self.ime.commit_result(self.text.as_ref(), new_text, false) {
+            ImeCommitOutcome::Buffered | ImeCommitOutcome::Rejected => {
+                cx.notify();
+                return;
+            }
+            ImeCommitOutcome::CommitImmediately {
+                replacement_range,
+                text,
+            } => {
+                if !self.read_only {
+                    self.replace_text_in_visible_range_with_origin(
+                        replacement_range,
+                        &text,
+                        None,
+                        true,
+                        true,
+                        cx,
+                    );
+                }
+                cx.emit(SourceLineEvent::ImeCompositionEnded { committed: true });
+                cx.notify();
+                return;
+            }
+            ImeCommitOutcome::NotActive => {}
         }
         if self.read_only || !self.is_input_focused(window) {
             return;
@@ -155,8 +182,17 @@ impl EntityInputHandler for SourceLine {
             selected_range_utf16: new_selected_range_utf16,
             sanitize_newlines: false,
         });
-        if outcome != ImeStageOutcome::Ignored {
-            cx.notify();
+        match outcome {
+            ImeStageOutcome::CancelledImplicit { restore_selection } => {
+                if let Some(original) = restore_selection {
+                    self.selected_range = clamp_ime_range(self.text.as_ref(), original.range);
+                    self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+                }
+                cx.emit(SourceLineEvent::ImeCompositionEnded { committed: false });
+                cx.notify();
+            }
+            ImeStageOutcome::Staged | ImeStageOutcome::RejectedStale => cx.notify(),
+            ImeStageOutcome::Ignored => {}
         }
     }
 
