@@ -51,8 +51,12 @@ fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
         }
     );
 
+    #[cfg(windows)]
+    let sample_repo_dir = PathBuf::from(r"C:\repo\gmark-docs");
+    #[cfg(not(windows))]
+    let sample_repo_dir = PathBuf::from("/repo/gmark-docs");
     assert_eq!(
-        folder_window_title(std::path::Path::new(r"C:\repo\gmark-docs")).as_ref(),
+        folder_window_title(&sample_repo_dir).as_ref(),
         "gmark-docs — Gmark"
     );
 

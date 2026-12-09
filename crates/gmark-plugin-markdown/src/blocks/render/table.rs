@@ -156,6 +156,7 @@ impl Block {
                 let right_block = divider_block.clone();
                 let home_block = divider_block.clone();
                 let end_block = divider_block.clone();
+                let key_block = divider_block.clone();
                 div()
                     .id(ElementId::Name(
                         format!("table-column-divider-{table_entity_id}-{boundary}").into(),
@@ -209,6 +210,21 @@ impl Block {
                         cx.stop_propagation();
                         let _ = end_block.update(cx, |block, cx| {
                             block.resize_table_column_by_delta(boundary, content_width, 32.0, cx);
+                        });
+                    })
+                    // macOS 默认将 Home/End 动作绑定到 Cmd+Left/Right，同时保留物理 Home/End 键（及 Fn+左右）的大步幅列宽调整。
+                    .on_key_down(move |event, _, cx| {
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let delta = match event.keystroke.key.as_str() {
+                            "home" => -32.0,
+                            "end" => 32.0,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        let _ = key_block.update(cx, |block, cx| {
+                            block.resize_table_column_by_delta(boundary, content_width, delta, cx);
                         });
                     })
                     .into_any_element()

@@ -90,9 +90,12 @@ fn strict_core_parser_rejects_unknown_progress_fields() {
 #[test]
 fn progress_transaction_must_match_its_directory() {
     let root = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let root_path = std::fs::canonicalize(root.path()).unwrap();
+    #[cfg(not(unix))]
+    let root_path = root.path().to_path_buf();
     let directory_id = Uuid::new_v4();
-    let path = root
-        .path()
+    let path = root_path
         .join("v0.2.0")
         .join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(directory_id.hyphenated().to_string())

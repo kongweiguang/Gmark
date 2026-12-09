@@ -37,14 +37,24 @@ fn assert_platform_defaults(command: ShortcutCommand, windows_linux: &[&str], ma
 
 #[test]
 fn shortcut_display_formatting_uses_ui_labels() {
-    assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "Ctrl+Alt+I");
     #[cfg(target_os = "macos")]
-    assert_eq!(format_shortcut_for_display("cmd-shift-s"), "⇧⌘S");
+    {
+        assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "⌃⌥I");
+        assert_eq!(format_shortcut_for_display("cmd-shift-s"), "⇧⌘S");
+        assert_eq!(format_shortcut_for_display("escape"), "⎋");
+    }
     #[cfg(target_os = "windows")]
-    assert_eq!(format_shortcut_for_display("cmd-shift-s"), "Shift+Win+S");
+    {
+        assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "Ctrl+Alt+I");
+        assert_eq!(format_shortcut_for_display("cmd-shift-s"), "Shift+Win+S");
+        assert_eq!(format_shortcut_for_display("escape"), "Esc");
+    }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    assert_eq!(format_shortcut_for_display("cmd-shift-s"), "Shift+Super+S");
-    assert_eq!(format_shortcut_for_display("escape"), "Esc");
+    {
+        assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "Ctrl+Alt+I");
+        assert_eq!(format_shortcut_for_display("cmd-shift-s"), "Shift+Super+S");
+        assert_eq!(format_shortcut_for_display("escape"), "Esc");
+    }
 }
 
 #[test]

@@ -129,7 +129,12 @@ impl PdfStrings {
     /// Floating toolbar tooltip for the interactive page-jump indicator.
     #[must_use]
     pub fn go_to_page_tooltip(&self) -> SharedString {
-        self.pick("跳转到页码 (Ctrl+G)", "Go to page (Ctrl+G)")
+        let key = gmark_ui::actions::format_shortcut_for_display("secondary-g");
+        if self.locale.is_zh() {
+            format!("跳转到页码 ({key})").into()
+        } else {
+            format!("Go to page ({key})").into()
+        }
     }
 
     /// Status bar tooltip for zoom percentage.
@@ -213,7 +218,12 @@ impl PdfStrings {
     /// Find button tooltip.
     #[must_use]
     pub fn find_label(&self) -> SharedString {
-        self.pick("查找 (Ctrl+F)", "Find (Ctrl+F)")
+        let key = gmark_ui::actions::format_shortcut_for_display("secondary-f");
+        if self.locale.is_zh() {
+            format!("查找 ({key})").into()
+        } else {
+            format!("Find ({key})").into()
+        }
     }
 
     /// Find bar input placeholder.
@@ -237,7 +247,12 @@ impl PdfStrings {
     /// Find bar close tooltip.
     #[must_use]
     pub fn close_find_tooltip(&self) -> SharedString {
-        self.pick("关闭查找 (Esc)", "Close find (Esc)")
+        let key = gmark_ui::actions::format_shortcut_for_display("escape");
+        if self.locale.is_zh() {
+            format!("关闭查找 ({key})").into()
+        } else {
+            format!("Close find ({key})").into()
+        }
     }
 
     /// Find bar status counter label.

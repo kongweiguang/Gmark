@@ -139,7 +139,10 @@ pub(crate) fn render(
     }
 
     let label_new_file_format = i18n.text("label_default_new_file_format");
-    let desc_new_file_format = i18n.text("desc_default_new_file_format");
+    let new_shortcut = gmark_ui::actions::format_shortcut_for_display("secondary-n");
+    let desc_new_file_format = i18n
+        .text("desc_default_new_file_format")
+        .replace("Ctrl+N", &new_shortcut);
     if matches_query(
         query,
         &[

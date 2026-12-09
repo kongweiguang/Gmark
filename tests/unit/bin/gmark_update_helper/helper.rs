@@ -5,6 +5,11 @@ use super::*;
 /// Builds a valid transaction layout so result/log tests exercise the same
 /// path validation that protects production helper persistence.
 fn persistence_plan(root: &Path) -> ApplyPlanV2 {
+    // 解析 macOS `/var` -> `/private/var` 等系统临时目录别名，确保测试覆盖事务内真实链接校验。
+    #[cfg(unix)]
+    let canonical = fs::canonicalize(root).expect("canonical temporary root");
+    #[cfg(unix)]
+    let root = canonical.as_path();
     let transaction_id = uuid::Uuid::new_v4();
     let transaction = root
         .join("v1.0.1")

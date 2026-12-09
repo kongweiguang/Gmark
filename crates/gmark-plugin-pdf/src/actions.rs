@@ -216,16 +216,17 @@ pub fn build_pdf_context_menu(
     strings: &PdfStrings,
 ) -> OverlayRequest {
     let entry =
-        |id: &str, label: SharedString, shortcut: Option<&str>, disabled: bool, cmd: &str| {
+        |id: &str, label: SharedString, shortcut: Option<String>, disabled: bool, cmd: &str| {
             OverlayMenuEntry {
                 id: id.to_owned().into(),
                 label,
-                shortcut: shortcut.map(|s| s.to_owned().into()),
+                shortcut: shortcut.map(Into::into),
                 disabled,
                 danger: false,
                 command: Some(DocumentCommand::Custom(cmd.to_owned())),
             }
         };
+    let shortcut = |raw: &str| Some(gmark_ui::actions::format_shortcut_for_display(raw));
     OverlayRequest::OpenContextMenu {
         title: Some(title),
         anchor_x,
@@ -234,28 +235,28 @@ pub fn build_pdf_context_menu(
             entry(
                 "pdf-ctx-copy",
                 strings.copy_selection_label(),
-                Some("Ctrl+C"),
+                shortcut("secondary-c"),
                 !has_selection,
                 "pdf.copy_selection",
             ),
             entry(
                 "pdf-ctx-fit-width",
                 strings.fit_width_label(),
-                Some("Ctrl+1"),
+                shortcut("secondary-1"),
                 false,
                 "pdf.fit_width",
             ),
             entry(
                 "pdf-ctx-fit-page",
                 strings.fit_page_label(),
-                Some("Ctrl+2"),
+                shortcut("secondary-2"),
                 false,
                 "pdf.fit_page",
             ),
             entry(
                 "pdf-ctx-actual",
                 strings.actual_size_label(),
-                Some("Ctrl+0"),
+                shortcut("secondary-0"),
                 false,
                 "pdf.zoom_reset",
             ),

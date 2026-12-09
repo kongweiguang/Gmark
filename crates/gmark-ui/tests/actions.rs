@@ -21,8 +21,16 @@ fn current_platform_keys(windows_linux: &[&str], macos: &[&str]) -> Vec<String> 
 
 #[test]
 fn shortcut_display_formatting_uses_ui_labels() {
-    assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "Ctrl+Alt+I");
-    assert_eq!(format_shortcut_for_display("escape"), "Esc");
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "⌃⌥I");
+        assert_eq!(format_shortcut_for_display("escape"), "⎋");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(format_shortcut_for_display("ctrl-alt-i"), "Ctrl+Alt+I");
+        assert_eq!(format_shortcut_for_display("escape"), "Esc");
+    }
     assert_eq!(format_shortcut_for_display(""), "");
     assert_eq!(
         format_shortcut_for_display("ctrl--shortcut"),

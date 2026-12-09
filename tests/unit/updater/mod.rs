@@ -463,9 +463,12 @@ fn v2_failure_keeps_copyable_detail_and_recovery_locations() {
 #[test]
 fn relaunched_transaction_restores_only_its_bound_terminal_result() {
     let root = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let root_path = std::fs::canonicalize(root.path()).unwrap();
+    #[cfg(not(unix))]
+    let root_path = root.path().to_path_buf();
     let transaction_id = uuid::Uuid::new_v4();
-    let transaction = root
-        .path()
+    let transaction = root_path
         .join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(transaction_id.hyphenated().to_string());
     std::fs::create_dir_all(&transaction).unwrap();
@@ -585,16 +588,18 @@ fn redownload_discards_only_the_verified_source_payload() {
 #[test]
 fn cleanup_preserves_nonterminal_and_locked_transactions() {
     let root = tempfile::tempdir().unwrap();
-    let version = root.path().join("v1.1.0");
+    #[cfg(unix)]
+    let root_path = std::fs::canonicalize(root.path()).unwrap();
+    #[cfg(not(unix))]
+    let root_path = root.path().to_path_buf();
+    let version = root_path.join("v1.1.0");
     std::fs::create_dir_all(version.join("transactions")).unwrap();
     let pending = version
         .join("transactions")
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&pending).unwrap();
-    let locked_plan = gmark_update_core::ApplyPlanV2::from_v1(
-        &v1_plan_fixture(root.path()),
-        uuid::Uuid::new_v4(),
-    );
+    let locked_plan =
+        gmark_update_core::ApplyPlanV2::from_v1(&v1_plan_fixture(&root_path), uuid::Uuid::new_v4());
     let locked = locked_plan.transaction_dir().unwrap();
     std::fs::create_dir_all(locked).unwrap();
     register_lifecycle_lock(&locked_plan).unwrap();
@@ -608,7 +613,7 @@ fn cleanup_preserves_nonterminal_and_locked_transactions() {
     );
     gmark_update_core::write_apply_result_v2(&locked_plan.result_path, &result).unwrap();
 
-    cleanup_update_cache(root.path());
+    cleanup_update_cache(&root_path);
     assert!(pending.is_dir());
     assert!(locked.is_dir());
     release_lifecycle_lock(locked_plan.transaction_id).unwrap();
