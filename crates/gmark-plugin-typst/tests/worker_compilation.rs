@@ -46,6 +46,7 @@ fn recv_compiled(rx: &mpsc::Receiver<TypstWorkerEvent>, timeout: Duration) -> Co
     }
 }
 
+/// 编译失败后同一页面请求也须重新绘制，避免旧代次结果被丢弃后预览空白。
 #[test]
 fn worker_compiles_renders_straight_bgra_and_keeps_doc_on_syntax_error() {
     let (tx, rx) = mpsc::channel();
@@ -102,6 +103,17 @@ fn worker_compiles_renders_straight_bgra_and_keeps_doc_on_syntax_error() {
             .iter()
             .any(|d| d.severity == TypstDiagnosticSeverity::Error)
     );
+
+    loop {
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(TypstWorkerEvent::PageRendered { content_hash, .. }) => {
+                assert_eq!(content_hash, first.pages[0].content_hash);
+                break;
+            }
+            Ok(_) => continue,
+            Err(err) => panic!("expected unchanged page request to render again: {err}"),
+        }
+    }
 
     // Re-requesting page 0 from the retained good document still renders cleanly.
     worker.set_wanted_pages(vec![PageRenderRequest {

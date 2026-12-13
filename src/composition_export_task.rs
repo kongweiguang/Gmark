@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gmark_config::{
@@ -380,6 +381,7 @@ pub(super) fn run_export_task_with_theme(
         target_path,
         options,
         cancelled,
+        None,
     )? {
         ExportTaskOutcome::Completed(_) => Ok(()),
         ExportTaskOutcome::NeedsSvgFanoutOverwrite { pages, .. } => {
@@ -388,7 +390,7 @@ pub(super) fn run_export_task_with_theme(
     }
 }
 
-/// 在后台线程执行导出渲染与落盘；多页 Typst SVG 若存在磁盘冲突则先返回 `NeedsSvgFanoutOverwrite` 由 UI 弹窗确认。
+/// 在后台线程渲染并落盘，共享联网取消令牌以保证策略变化及时生效。
 // 原因: 后台导出线程需要同时接收载荷、已解析导出主题、路径、导出选项与取消标志；移除条件: 收敛为单请求结构时清理。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_export_task_with_theme(
@@ -400,6 +402,7 @@ pub(super) fn execute_export_task_with_theme(
     target_path: &Path,
     options: &crate::adapters::export::ExportOptions,
     cancelled: &AtomicBool,
+    download_cancellation: Option<Arc<AtomicBool>>,
 ) -> anyhow::Result<ExportTaskOutcome> {
     if cancelled.load(Ordering::Acquire) {
         anyhow::bail!("export cancelled");
@@ -447,14 +450,14 @@ pub(super) fn execute_export_task_with_theme(
                     ]))
                 }
                 ExportKind::Pdf => {
-                    let pdf_bytes =
-                        gmark_infrastructure::export::render_typst_doc_pdf_with_shadows(
-                            source,
-                            effective_root,
-                            main_path,
-                            effective_shadows,
-                            cancelled,
-                        )?;
+                    let pdf_bytes = gmark_export::render_typst_doc_pdf_with_package_policy(
+                        source,
+                        effective_root,
+                        main_path,
+                        effective_shadows,
+                        download_cancellation,
+                        cancelled,
+                    )?;
                     if cancelled.load(Ordering::Acquire) {
                         anyhow::bail!("export cancelled");
                     }
@@ -464,14 +467,14 @@ pub(super) fn execute_export_task_with_theme(
                     ]))
                 }
                 ExportKind::Image => {
-                    let png_bytes =
-                        gmark_infrastructure::export::render_typst_doc_png_with_shadows(
-                            source,
-                            effective_root,
-                            main_path,
-                            effective_shadows,
-                            cancelled,
-                        )?;
+                    let png_bytes = gmark_export::render_typst_doc_png_with_package_policy(
+                        source,
+                        effective_root,
+                        main_path,
+                        effective_shadows,
+                        download_cancellation,
+                        cancelled,
+                    )?;
                     if cancelled.load(Ordering::Acquire) {
                         anyhow::bail!("export cancelled");
                     }
@@ -481,11 +484,12 @@ pub(super) fn execute_export_task_with_theme(
                     ]))
                 }
                 ExportKind::Svg => {
-                    let pages = gmark_infrastructure::export::render_typst_doc_svg_with_shadows(
+                    let pages = gmark_export::render_typst_doc_svg_with_package_policy(
                         source,
                         effective_root,
                         main_path,
                         effective_shadows,
+                        download_cancellation,
                         cancelled,
                     )?;
                     if cancelled.load(Ordering::Acquire) {

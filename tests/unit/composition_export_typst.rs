@@ -195,6 +195,7 @@ fn workspace_allowed_root_inlines_parent_relative_images_and_paper_size_propagat
     assert!(typ.contains("paper: \"us-letter\""), "typ={typ}");
 }
 
+/// 多页导出在确认覆盖之前不得写入页面，离线测试不授予下载权限。
 #[test]
 fn overwrite_guards_multipage_svg_fanout_cleanup_and_notice_formatting() {
     use gmark_config::TypstSandboxMode;
@@ -244,6 +245,7 @@ fn overwrite_guards_multipage_svg_fanout_cleanup_and_notice_formatting() {
         &target,
         &ExportOptions::default(),
         &cancel,
+        None,
     )
     .expect("compile multipage svg");
     match outcome {

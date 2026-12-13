@@ -175,7 +175,7 @@ async fn confirm_export_overwrite(
     }
 }
 
-/// 导出回调在工作台租约结束后执行，因而可直接回写通知、维护单飞取消并保留原始文档目标。
+/// 导出回调保留原始文档目标，并在策略收紧时撤销仍在运行的联网导出。
 pub(super) fn build_export_command_handler(
     workbench: WeakEntity<Workbench>,
 ) -> ExportCommandHandler {
@@ -277,37 +277,6 @@ pub(super) fn build_export_command_handler(
             );
             export_options.paper_size = typst_paper_size_from_config(typst_prefs.paper_size);
 
-            let mut typst_shadows = std::collections::HashMap::new();
-            let extracted = match extracted {
-                ExportPayload::Typst {
-                    source,
-                    main_path,
-                    root_dir,
-                } => {
-                    let effective_root = resolve_typst_export_root(
-                        main_path.as_deref(),
-                        root_dir.as_deref(),
-                        workspace_root.as_deref(),
-                        typst_prefs.sandbox_mode,
-                    );
-                    if effective_root.is_some()
-                        && let Some(doc_service) =
-                            cx.try_global::<crate::composition::DocumentService>()
-                    {
-                        typst_shadows = doc_service
-                            .inner()
-                            .registry_arc()
-                            .dirty_resident_sources_with_extension("typ");
-                    }
-                    ExportPayload::Typst {
-                        source,
-                        main_path,
-                        root_dir: effective_root,
-                    }
-                }
-                other => other,
-            };
-
             let wb = workbench.clone();
             let window_handle = window.window_handle();
             let active_slot = Arc::clone(&active_export);
@@ -353,7 +322,87 @@ pub(super) fn build_export_command_handler(
                     }
                 }
 
+                let Ok((typst_prefs, effective_root, typst_shadows)) =
+                    window_handle.update(cx, |_, window, cx| {
+                        let prefs = crate::config::EditorSettings::typst(cx);
+                        let effective_root = if let ExportPayload::Typst {
+                            main_path,
+                            root_dir,
+                            ..
+                        } = &extracted
+                        {
+                            let workspace = active_workspace_root(window, cx);
+                            resolve_typst_export_root(
+                                main_path.as_deref(),
+                                root_dir.as_deref(),
+                                workspace.as_deref(),
+                                prefs.sandbox_mode,
+                            )
+                        } else {
+                            None
+                        };
+                        let shadows = effective_root
+                            .as_ref()
+                            .and_then(|_| {
+                                cx.try_global::<crate::composition::DocumentService>().map(
+                                    |service| {
+                                        service
+                                            .inner()
+                                            .registry_arc()
+                                            .dirty_resident_sources_with_extension("typ")
+                                    },
+                                )
+                            })
+                            .unwrap_or_default();
+                        (prefs, effective_root, shadows)
+                    })
+                else {
+                    return;
+                };
+                let extracted = match extracted {
+                    ExportPayload::Typst {
+                        source,
+                        main_path,
+                        root_dir: _,
+                    } => ExportPayload::Typst {
+                        source,
+                        main_path,
+                        root_dir: effective_root,
+                    },
+                    other => other,
+                };
                 let cancel_flag = Arc::new(AtomicBool::new(false));
+                let download_cancellation = (typst_prefs.allow_package_downloads
+                    && matches!(kind, ExportKind::Pdf | ExportKind::Image | ExportKind::Svg)
+                    && matches!(
+                        &extracted,
+                        ExportPayload::Typst {
+                            main_path: Some(_),
+                            root_dir: Some(_),
+                            ..
+                        }
+                    ))
+                .then(|| Arc::clone(&cancel_flag));
+                let policy_observer = if let Some(cancel) = download_cancellation.as_ref() {
+                    let cancel = Arc::clone(cancel);
+                    let Ok(observer) = window_handle.update(cx, |_, _, cx| {
+                        cx.observe_global::<gmark_plugin_typst::TypstEditorSettings>(move |cx| {
+                            if let Some(prefs) =
+                                gmark_plugin_typst::TypstEditorSettings::try_current(cx)
+                                && (!prefs.allow_package_downloads
+                                    || prefs.sandbox
+                                        == gmark_plugin_typst::TypstSandboxPolicy::CurrentFileOnly)
+                            {
+                                cancel.store(true, Ordering::Release);
+                            }
+                        })
+                    }) else {
+                        return;
+                    };
+                    Some(observer)
+                } else {
+                    None
+                };
                 if let Ok(mut guard) = active_slot.lock()
                     && let Some(prev) = guard.replace(Arc::clone(&cancel_flag))
                 {
@@ -398,9 +447,11 @@ pub(super) fn build_export_command_handler(
                             &worker_path,
                             &worker_options,
                             &worker_cancel,
+                            download_cancellation,
                         )
                     })
                     .await;
+                drop(policy_observer);
 
                 let final_result: anyhow::Result<Vec<PathBuf>> = match initial_result {
                     Ok(ExportTaskOutcome::Completed(paths)) => Ok(paths),

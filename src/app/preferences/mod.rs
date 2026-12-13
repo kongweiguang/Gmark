@@ -67,6 +67,7 @@ pub(crate) fn typst_runtime_preferences_from_config(
         compile_cadence,
         default_fit,
         sandbox,
+        allow_package_downloads: preferences.allow_package_downloads,
         preview_appearance,
     }
 }

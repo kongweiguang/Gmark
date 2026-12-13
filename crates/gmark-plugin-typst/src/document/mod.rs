@@ -378,7 +378,13 @@ impl TypstDocumentView {
         }
 
         if self.can_preview(cx) {
-            if prefs.sandbox != prev.sandbox {
+            if prefs.sandbox != prev.sandbox
+                || prefs.allow_package_downloads != prev.allow_package_downloads
+            {
+                if prefs.sandbox != prev.sandbox {
+                    self.preview
+                        .update(cx, |preview, cx| preview.clear_previous_document(cx));
+                }
                 self.submit_source_to_preview_with_options(true, true, cx);
             } else if prev.compile_cadence == TypstCompileCadence::OnSave
                 && prefs.compile_cadence != TypstCompileCadence::OnSave
@@ -552,6 +558,9 @@ impl TypstDocumentView {
         };
         self.last_compiled_revision = Some(revision);
         self.preview.update(cx, |prev, cx| {
+            prev.set_allow_package_downloads(
+                self.hooks.runtime_preferences.allow_package_downloads,
+            );
             if immediate {
                 prev.compile_now_with_options(
                     revision,

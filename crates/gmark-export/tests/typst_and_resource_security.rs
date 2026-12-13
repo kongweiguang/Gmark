@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use gmark_export::{
@@ -13,6 +14,55 @@ use gmark_export::{
     render_typst_doc_pdf, render_typst_doc_png, render_typst_doc_svg, render_typst_source,
 };
 use uuid::Uuid;
+
+/// 即使启用了下载，未保存和严格沙箱文档也不能因导出而触发包访问。
+#[test]
+fn typst_export_download_permission_does_not_relax_isolated_documents() {
+    let source = "#import \"@preview/gmark-isolation-test:0.0.1\": *";
+    let shadows = std::collections::HashMap::new();
+    let cancelled = AtomicBool::new(false);
+    let dir = TempDir::new("package-isolation");
+    let saved = dir.path().join("main.typ");
+    fs::write(&saved, "").expect("save main document");
+    for (root, main) in [(None, Some(saved.as_path())), (Some(dir.path()), None)] {
+        let results = [
+            gmark_export::render_typst_doc_pdf_with_package_policy(
+                source,
+                root,
+                main,
+                &shadows,
+                Some(Arc::new(AtomicBool::new(false))),
+                &cancelled,
+            )
+            .map(|_| ()),
+            gmark_export::render_typst_doc_png_with_package_policy(
+                source,
+                root,
+                main,
+                &shadows,
+                Some(Arc::new(AtomicBool::new(false))),
+                &cancelled,
+            )
+            .map(|_| ()),
+            gmark_export::render_typst_doc_svg_with_package_policy(
+                source,
+                root,
+                main,
+                &shadows,
+                Some(Arc::new(AtomicBool::new(false))),
+                &cancelled,
+            )
+            .map(|_| ()),
+        ];
+        for result in results {
+            let error = result.expect_err("isolated document must reject package imports");
+            assert!(
+                format!("{error:#}").contains("Save the document and use Workspace sandbox"),
+                "unexpected error: {error:#}"
+            );
+        }
+    }
+}
 
 struct TempDir {
     path: PathBuf,

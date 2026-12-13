@@ -67,8 +67,11 @@ pub use theme::{
 };
 pub use typst_backend::{
     TypstExportBackend, render_typst_doc_markdown, render_typst_doc_pdf,
-    render_typst_doc_pdf_with_shadows, render_typst_doc_png, render_typst_doc_png_with_shadows,
-    render_typst_doc_svg, render_typst_doc_svg_with_shadows, render_typst_source,
+    render_typst_doc_pdf_with_package_policy, render_typst_doc_pdf_with_shadows,
+    render_typst_doc_png, render_typst_doc_png_with_package_policy,
+    render_typst_doc_png_with_shadows, render_typst_doc_svg,
+    render_typst_doc_svg_with_package_policy, render_typst_doc_svg_with_shadows,
+    render_typst_source,
 };
 
 /// Small cancellation boundary shared by synchronous resource work and

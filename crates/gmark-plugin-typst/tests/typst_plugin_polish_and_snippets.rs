@@ -299,6 +299,7 @@ fn polish_regressions_empty_state_doc_info_snippets_multifile_and_live_events(
                     compile_cadence: TypstCompileCadence::Balanced,
                     default_fit: TypstDefaultFit::FitPage,
                     sandbox: TypstSandboxPolicy::CurrentFileOnly,
+                    allow_package_downloads: false,
                     preview_appearance:
                         gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::OriginalPaper,
                 },

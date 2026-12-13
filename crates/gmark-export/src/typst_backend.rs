@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, atomic::AtomicBool};
 
 use anyhow::{anyhow, bail};
 use gmark_markdown::{ResourceLocation, StandardMediaKind};
@@ -143,9 +144,22 @@ pub fn render_typst_doc_pdf_with_shadows(
     shadows: &HashMap<PathBuf, String>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
+    render_typst_doc_pdf_with_package_policy(source, root_dir, main_path, shadows, None, cancelled)
+}
+
+/// 导出时显式传递包下载权限，避免绕过桌面设置或修改旧调用的离线默认值。
+pub fn render_typst_doc_pdf_with_package_policy(
+    source: &str,
+    root_dir: Option<&Path>,
+    main_path: Option<&Path>,
+    shadows: &HashMap<PathBuf, String>,
+    download_cancellation: Option<Arc<AtomicBool>>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let doc = compile_typst_doc_for_export(source, root_dir, main_path, shadows)?;
+    let doc =
+        compile_typst_doc_for_export(source, root_dir, main_path, shadows, download_cancellation)?;
     check_cancelled(cancelled)?;
     export_pdf_cancellable(&doc, &cancel_bridge)
         .map_err(|err| anyhow!("failed to export Typst PDF: {err}"))
@@ -170,9 +184,22 @@ pub fn render_typst_doc_png_with_shadows(
     shadows: &HashMap<PathBuf, String>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<u8>> {
+    render_typst_doc_png_with_package_policy(source, root_dir, main_path, shadows, None, cancelled)
+}
+
+/// 所有原生图片导出共用预览的包权限和沙箱边界。
+pub fn render_typst_doc_png_with_package_policy(
+    source: &str,
+    root_dir: Option<&Path>,
+    main_path: Option<&Path>,
+    shadows: &HashMap<PathBuf, String>,
+    download_cancellation: Option<Arc<AtomicBool>>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<u8>> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let doc = compile_typst_doc_for_export(source, root_dir, main_path, shadows)?;
+    let doc =
+        compile_typst_doc_for_export(source, root_dir, main_path, shadows, download_cancellation)?;
     check_cancelled(cancelled)?;
     let png = export_long_png(&doc, &PngExportOptions::default(), &cancel_bridge)
         .map_err(|err| anyhow!("failed to export Typst PNG: {err}"))?;
@@ -198,31 +225,49 @@ pub fn render_typst_doc_svg_with_shadows(
     shadows: &HashMap<PathBuf, String>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<Vec<String>> {
+    render_typst_doc_svg_with_package_policy(source, root_dir, main_path, shadows, None, cancelled)
+}
+
+/// SVG 导出使用同一编译策略，保证与 PDF、PNG 和预览一致。
+pub fn render_typst_doc_svg_with_package_policy(
+    source: &str,
+    root_dir: Option<&Path>,
+    main_path: Option<&Path>,
+    shadows: &HashMap<PathBuf, String>,
+    download_cancellation: Option<Arc<AtomicBool>>,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<Vec<String>> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let doc = compile_typst_doc_for_export(source, root_dir, main_path, shadows)?;
+    let doc =
+        compile_typst_doc_for_export(source, root_dir, main_path, shadows, download_cancellation)?;
     check_cancelled(cancelled)?;
     export_svg_pages_cancellable(&doc, &cancel_bridge)
         .map_err(|err| anyhow!("failed to export Typst SVG: {err}"))
 }
 
+/// 保持单个编译入口，使所有导出格式共享路径、影子文件和联网策略。
 fn compile_typst_doc_for_export(
     source: &str,
     root_dir: Option<&Path>,
     main_path: Option<&Path>,
     shadows: &HashMap<PathBuf, String>,
+    download_cancellation: Option<Arc<AtomicBool>>,
 ) -> anyhow::Result<gmark_typst::CompiledTypstDoc> {
     let mode = TypstWorldMode::WorkspaceFile {
         root_dir: root_dir.map(Path::to_path_buf),
         main_path: main_path.map(Path::to_path_buf),
     };
-    let compiled = if root_dir.is_some() && !shadows.is_empty() {
-        let session = TypstCompilerSession::new(source, mode);
-        session.set_shadow_files(shadows);
-        session.compile()
-    } else {
-        compile_document(source, mode)
+    let session = match download_cancellation {
+        Some(cancelled) => {
+            TypstCompilerSession::new_with_package_cancellation(source, mode, cancelled)
+        }
+        None => TypstCompilerSession::new(source, mode),
     };
+    if root_dir.is_some() && !shadows.is_empty() {
+        session.set_shadow_files(shadows);
+    }
+    let compiled = session.compile();
     unwrap_compiled_doc(compiled)
 }
 

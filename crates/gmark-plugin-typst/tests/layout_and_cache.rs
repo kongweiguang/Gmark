@@ -328,6 +328,7 @@ fn host_hooks_root_dir_resolution_respects_untitled_and_workspace_root() {
             compile_cadence: TypstCompileCadence::Balanced,
             default_fit: TypstDefaultFit::FitPage,
             sandbox: TypstSandboxPolicy::CurrentFileOnly,
+            allow_package_downloads: false,
             preview_appearance:
                 gmark_plugin_typst::hooks::TypstPreviewAppearancePolicy::FollowTheme,
         },

@@ -107,6 +107,20 @@ pub struct TypstPreviewView {
 }
 
 impl TypstPreviewView {
+    /// 收紧沙箱时移除旧预览，避免继续展示已禁止读取的内容。
+    pub(crate) fn clear_previous_document(&mut self, cx: &mut Context<Self>) {
+        self.compiled_doc = None;
+        self.outline.clear();
+        self.diagnostics.clear();
+        self.layout.set_pages(Vec::new());
+        self.cache.clear();
+        self.worker.set_wanted_pages(Vec::new());
+        cx.notify();
+    }
+    /// 下载权限随任务传递，切换设置后不复用旧编译会话。
+    pub fn set_allow_package_downloads(&self, allow: bool) {
+        self.worker.set_allow_package_downloads(allow);
+    }
     /// Creates a new `TypstPreviewView` with default runtime preferences.
     pub fn new(
         initial_state: Option<&WorkspaceSessionPaneViewState>,
@@ -153,11 +167,13 @@ impl TypstPreviewView {
             .compile_cadence
             .debounce_ms()
             .unwrap_or(TYPST_COMPILE_DEBOUNCE_MS);
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<TypstWorkerEvent>();
-        let worker =
-            TypstWorker::spawn_with_debounce(Duration::from_millis(debounce_ms), move |e| {
-                let _ = tx.unbounded_send(e);
-            });
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<(u64, TypstWorkerEvent)>();
+        let worker = TypstWorker::spawn_with_tagged_events(
+            Duration::from_millis(debounce_ms),
+            move |generation, event| {
+                let _ = tx.unbounded_send((generation, event));
+            },
+        );
 
         let event_task = cx.spawn(async move |weak, cx| {
             while let Some(first) = rx.next().await {
@@ -166,7 +182,16 @@ impl TypstPreviewView {
                     batch.push(next);
                 }
                 if weak
-                    .update(cx, |this, cx| this.apply_worker_events(batch, cx))
+                    .update(cx, |this, cx| {
+                        let generation = this.worker.generation();
+                        let events = batch
+                            .into_iter()
+                            .filter_map(|(event_generation, event)| {
+                                (event_generation == generation).then_some(event)
+                            })
+                            .collect();
+                        this.apply_worker_events(events, cx);
+                    })
                     .is_err()
                 {
                     break;
