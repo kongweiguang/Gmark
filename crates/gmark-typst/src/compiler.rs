@@ -159,13 +159,11 @@ impl TypstDiagnostic {
             .and_then(|message| message.strip_suffix("))"))
         {
             (spec, TypstPackageRecovery::DownloadsDisabled)
-        } else if let Some(spec) = self.message
-            .strip_prefix("failed to load package (Save the document and use Workspace sandbox to load ")
-            .and_then(|message| message.strip_suffix(')'))
-        {
-            (spec, TypstPackageRecovery::IsolatedDocument)
         } else {
-            return None;
+            let spec = self.message
+                .strip_prefix("failed to load package (Save the document and use Workspace sandbox to load ")?
+                .strip_suffix(')')?;
+            (spec, TypstPackageRecovery::IsolatedDocument)
         };
         spec.parse::<typst::syntax::package::PackageSpec>()
             .ok()
