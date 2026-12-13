@@ -64,6 +64,8 @@ Markdown 当前支持：
 
 ## 原生 Typst 排版与离线导出
 
+在**工作区目录**模式下，已保存的 `.typ` 文件优先使用本机安装的包，其次读取 Typst 官方缓存。要使用 `@preview/shadowed:0.4.0` 等尚未安装的包，请打开**设置 → Typst → 下载缺失的包**。此开关默认关闭，开启后仅从 Typst Universe 获取缺失的 `@preview` 包。缓存后，关闭开关也能离线预览和导出 PDF、PNG、SVG。未保存的文档和**仅当前文件**模式均不加载外部包。
+
 Gmark 内置纯 Rust **Typst 0.15.1** 排版引擎，无需安装外部 CLI 或拉取网络包即可在本地完成写作、实时预览与导出。下图展示离线双语 [Typst 排版示例](gmark-docs/typst/showcase.typ) 的分屏视图（随页面深/浅主题自动切换护眼暗色或白纸预览）：
 
 <div align="center">

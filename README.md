@@ -64,6 +64,8 @@ Markdown currently supports:
 
 ## Native Typst Editing & Offline Export
 
+Saved `.typ` files in **Workspace Folder** mode use locally installed packages first, then the standard Typst cache. To fetch missing `@preview` packages such as `@preview/shadowed:0.4.0` from Typst Universe, enable **Settings → Typst → Download Missing Packages**. Downloads are off by default. Cached versions remain available offline for preview and PDF, PNG, and SVG export. Untitled files and **Current File Only** mode cannot load external packages.
+
 Gmark bundles pure-Rust **Typst 0.15.1** directly inside the desktop app with zero external CLI required. The screenshot below shows the offline bilingual [Typst showcase](gmark-docs/typst/showcase.typ) in Split view (automatically adapting to GitHub's light and dark theme):
 
 <div align="center">
