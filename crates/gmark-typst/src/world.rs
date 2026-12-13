@@ -92,7 +92,7 @@ impl DiskStamp {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CacheOrigin {
-    Disk(DiskStamp),
+    Disk(DiskStamp, PathBuf),
     Shadow(u64),
     Offline,
 }
@@ -374,28 +374,13 @@ impl GmarkTypstWorld {
                 ))));
             };
             let root = packages.obtain(spec).map_err(FileError::Package)?;
-            let (path, stamp) = resolve_sandboxed_workspace_path_with_meta(&root, id.vpath())?;
-            if let Some(cached) = self
-                .file_cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get(&id)
-                && cached.origin == CacheOrigin::Disk(stamp)
-            {
-                return Ok((CacheOrigin::Disk(stamp), cached.bytes.clone()));
-            }
-            let bytes = read_bounded_regular_file(&path)?;
-            self.file_cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(
-                    id,
-                    CachedFileEntry {
-                        origin: CacheOrigin::Disk(stamp),
-                        bytes: bytes.clone(),
-                    },
-                );
-            return Ok((CacheOrigin::Disk(stamp), bytes));
+            return self.load_disk_file(id, &root).map_err(|error| match error {
+                FileError::NotFound(_) => FileError::Other(Some(eco_format!(
+                    "Package file missing for {spec}; move the damaged version at {} and recompile",
+                    root.display()
+                ))),
+                other => other,
+            });
         }
 
         if let Some((rev, text)) = self.lookup_shadow(id) {
@@ -421,32 +406,37 @@ impl GmarkTypstWorld {
                         "filesystem reads are disabled for unsaved Typst documents"
                     ))));
                 };
-                let (resolved, stamp) =
-                    resolve_sandboxed_workspace_path_with_meta(root, id.vpath())?;
-                if let Some(cached) = self
-                    .file_cache
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get(&id)
-                    && cached.origin == CacheOrigin::Disk(stamp)
-                {
-                    return Ok((CacheOrigin::Disk(stamp), cached.bytes.clone()));
-                }
-                let bytes = read_bounded_regular_file(&resolved)?;
-                self.auxiliary_disk_reads.fetch_add(1, Ordering::Relaxed);
-                self.file_cache
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(
-                        id,
-                        CachedFileEntry {
-                            origin: CacheOrigin::Disk(stamp),
-                            bytes: bytes.clone(),
-                        },
-                    );
-                Ok((CacheOrigin::Disk(stamp), bytes))
+                self.load_disk_file(id, root)
             }
         }
+    }
+
+    /// 把已验证的完整路径纳入缓存身份，防止包优先级变化时复用其他根目录的内容。
+    fn load_disk_file(&self, id: FileId, root: &Path) -> FileResult<(CacheOrigin, Bytes)> {
+        let (path, stamp) = resolve_sandboxed_workspace_path_with_meta(root, id.vpath())?;
+        let origin = CacheOrigin::Disk(stamp, path.clone());
+        if let Some(cached) = self
+            .file_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&id)
+            && cached.origin == origin
+        {
+            return Ok((origin, cached.bytes.clone()));
+        }
+        let bytes = read_bounded_regular_file(&path)?;
+        self.auxiliary_disk_reads.fetch_add(1, Ordering::Relaxed);
+        self.file_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                id,
+                CachedFileEntry {
+                    origin: origin.clone(),
+                    bytes: bytes.clone(),
+                },
+            );
+        Ok((origin, bytes))
     }
 }
 

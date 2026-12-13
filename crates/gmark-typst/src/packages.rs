@@ -66,7 +66,7 @@ impl Packages {
         }
         self.check_permission()?;
         prepare_cache_parent(cache.path(), spec)?;
-        let bytes = download(spec)?;
+        let bytes = download(spec, &self.allow_download)?;
         cache.store(spec, |directory| {
             unpack(&bytes, directory)?;
             validate_manifest(directory, spec)?;
@@ -81,30 +81,14 @@ impl Packages {
 
     /// 排队、下载与发布之间再次检查，撤销设置后不提交新的下载结果。
     fn check_permission(&self) -> PackageResult<()> {
-        if self.allow_download.load(Ordering::Acquire) {
-            Ok(())
-        } else {
-            Err(PackageError::Other(Some(eco_format!(
-                "Package downloads disabled in Settings > Typst"
-            ))))
-        }
+        check_download_permission(&self.allow_download)
     }
     /// 相同名称优先使用手工安装包，缓存不会覆盖用户维护的数据目录。
     fn find_local(&self, spec: &PackageSpec) -> PackageResult<Option<PathBuf>> {
-        for (packages, is_cache) in [(&self.data, false), (&self.cache, true)] {
-            let Some(packages) = packages else {
-                continue;
-            };
-            let Some(root) = checked_package_root(packages.path(), spec)? else {
-                continue;
-            };
-            if is_cache && let Err(error) = validate_manifest(&root, spec) {
-                return Err(PackageError::Other(Some(eco_format!(
-                    "Invalid cache at {}; move this version directory and recompile: {error}",
-                    root.display()
-                ))));
+        for packages in [&self.data, &self.cache].into_iter().flatten() {
+            if let Some(root) = checked_package_root(packages.path(), spec)? {
+                return Ok(Some(root));
             }
-            return Ok(Some(root));
         }
         Ok(None)
     }
@@ -212,7 +196,7 @@ fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> 
     Ok(())
 }
 /// 控制连接、总耗时与传输大小，避免坏网络长时间占用预览工作线程。
-fn download(spec: &PackageSpec) -> PackageResult<Vec<u8>> {
+fn download(spec: &PackageSpec, allowed: &AtomicBool) -> PackageResult<Vec<u8>> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(20))
@@ -223,6 +207,7 @@ fn download(spec: &PackageSpec) -> PackageResult<Vec<u8>> {
         "https://packages.typst.org/preview/{}-{}.tar.gz",
         spec.name, spec.version
     );
+    check_download_permission(allowed)?;
     let response = client.get(url).send().map_err(network_error)?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(PackageError::NotFound(spec.clone()));
@@ -241,17 +226,38 @@ fn download(spec: &PackageSpec) -> PackageResult<Vec<u8>> {
             "package archive exceeds size limit"
         ))));
     }
+    read_download(response, allowed)
+}
+
+/// 读取数据时观察撤销令牌，避免继续接收不再允许的下载。
+fn read_download(mut response: impl Read, allowed: &AtomicBool) -> PackageResult<Vec<u8>> {
     let mut bytes = Vec::new();
-    response
-        .take(MAX_ARCHIVE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(network_error)?;
-    if bytes.len() as u64 > MAX_ARCHIVE_BYTES {
-        return Err(PackageError::NetworkFailed(Some(eco_format!(
-            "package archive exceeds size limit"
-        ))));
+    let mut buffer = [0u8; 16384];
+    loop {
+        check_download_permission(allowed)?;
+        let count = response.read(&mut buffer).map_err(network_error)?;
+        check_download_permission(allowed)?;
+        if count == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len().saturating_add(count) as u64 > MAX_ARCHIVE_BYTES {
+            return Err(PackageError::NetworkFailed(Some(eco_format!(
+                "package archive exceeds size limit"
+            ))));
+        }
+        bytes.extend_from_slice(&buffer[..count]);
     }
-    Ok(bytes)
+}
+
+/// 把多个下载阶段的授权判断统一在同一条错误路径。
+fn check_download_permission(allowed: &AtomicBool) -> PackageResult<()> {
+    if allowed.load(Ordering::Acquire) {
+        Ok(())
+    } else {
+        Err(PackageError::Other(Some(eco_format!(
+            "Package downloads disabled in Settings > Typst"
+        ))))
+    }
 }
 
 /// 限制解压总量和条目数，并拒绝链接及异常路径后才发布临时包目录。
@@ -263,7 +269,6 @@ fn unpack(bytes: &[u8], directory: &Path) -> PackageResult<()> {
 fn unpack_with_limit(bytes: &[u8], directory: &Path, limit: u64) -> PackageResult<()> {
     let decoder = GzDecoder::new(Cursor::new(bytes)).take(limit.saturating_add(1));
     let mut archive = tar::Archive::new(decoder);
-    let mut total = 0u64;
     let entries = archive.entries().map_err(archive_error)?;
     for (index, entry) in entries.enumerate() {
         if index >= MAX_ENTRIES {
@@ -278,12 +283,9 @@ fn unpack_with_limit(bytes: &[u8], directory: &Path, limit: u64) -> PackageResul
                 "archive links and special files are not allowed"
             ))));
         }
-        total = total.checked_add(entry.size()).ok_or_else(|| {
-            PackageError::MalformedArchive(Some(eco_format!("archive size overflow")))
-        })?;
-        if total > limit || entry.size() > super::MAX_WORKSPACE_FILE_BYTES {
+        if entry.size() > super::MAX_WORKSPACE_FILE_BYTES {
             return Err(PackageError::MalformedArchive(Some(eco_format!(
-                "package exceeds extraction size limit"
+                "package file exceeds size limit"
             ))));
         }
         let path = entry.path().map_err(archive_error)?;
@@ -305,21 +307,8 @@ fn unpack_with_limit(bytes: &[u8], directory: &Path, limit: u64) -> PackageResul
             ))));
         }
     }
-    let mut tail = [0u8; 8192];
     let mut decoder = archive.into_inner();
-    let mut trailing = 0u64;
-    loop {
-        let read = decoder.read(&mut tail).map_err(archive_error)?;
-        if read == 0 {
-            break;
-        }
-        trailing = trailing.saturating_add(read as u64);
-        if trailing > limit {
-            return Err(PackageError::MalformedArchive(Some(eco_format!(
-                "archive trailer exceeds size limit"
-            ))));
-        }
-    }
+    std::io::copy(&mut decoder, &mut std::io::sink()).map_err(archive_error)?;
     if decoder.limit() == 0 {
         return Err(PackageError::MalformedArchive(Some(eco_format!(
             "package exceeds extraction size limit"
@@ -454,6 +443,134 @@ mod tests {
         assert!(packages.check_permission().is_ok());
         allow.store(false, Ordering::Release);
         assert!(packages.check_permission().is_err());
+    }
+    /// 同一个包 ID 切换包根目录时，缓存不能跨目录返回旧文件。
+    #[test]
+    fn disk_cache_tracks_the_resolved_root() {
+        use super::super::{GmarkTypstWorld, TypstWorldMode};
+        use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
+        let temp = tempfile::tempdir().expect("temp");
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        for root in [&first, &second] {
+            fs::create_dir(root).expect("directory");
+        }
+        fs::write(first.join("lib.typ"), "first").expect("first");
+        fs::write(second.join("lib.typ"), "other").expect("second");
+        let first = fs::canonicalize(first).expect("canonical");
+        let second = fs::canonicalize(second).expect("canonical");
+        let spec: PackageSpec = "@preview/example:1.0.0".parse().expect("spec");
+        let id = RootedPath::new(
+            VirtualRoot::Package(spec),
+            VirtualPath::new("lib.typ").expect("path"),
+        )
+        .intern();
+        let world = GmarkTypstWorld::new("", TypstWorldMode::offline_empty());
+        let (first_origin, first_bytes) = world.load_disk_file(id, &first).expect("first");
+        let (second_origin, second_bytes) = world.load_disk_file(id, &second).expect("second");
+        assert_ne!(first_origin, second_origin);
+        assert_eq!(first_bytes.as_slice(), b"first");
+        assert_eq!(second_bytes.as_slice(), b"other");
+    }
+    /// 缓存缺少源码时提供恢复路径，用户修复后同一会话可立即重试。
+    #[test]
+    fn missing_cache_entry_reports_recovery_and_retries() {
+        use super::super::{GmarkTypstWorld, TypstWorldMode};
+        use typst_layout::PagedDocument;
+        let temp = tempfile::tempdir().expect("temp");
+        let workspace = temp.path().join("workspace");
+        let cache = temp.path().join("cache");
+        let package = cache.join("preview/example/1.0.0");
+        fs::create_dir_all(&workspace).expect("workspace");
+        fs::create_dir_all(&package).expect("cache");
+        let main = workspace.join("main.typ");
+        fs::write(&main, "").expect("main");
+        fs::write(
+            package.join("typst.toml"),
+            "[package]\nname = \"example\"\nversion = \"1.0.0\"\nentrypoint = \"lib.typ\"\n",
+        )
+        .expect("manifest");
+        let mut world = GmarkTypstWorld::new(
+            "#import \"@preview/example:1.0.0\": value\n#value",
+            TypstWorldMode::WorkspaceFile {
+                root_dir: Some(workspace),
+                main_path: Some(main),
+            },
+        );
+        world.packages = Some(Packages {
+            data: None,
+            cache: Some(FsPackages::new(cache)),
+            allow_download: Arc::new(AtomicBool::new(false)),
+        });
+        let result = typst::compile::<PagedDocument>(&world);
+        assert!(format!("{:?}", result.output.err()).contains("move the damaged version"));
+        fs::write(package.join("lib.typ"), "#let value = 42").expect("repair");
+        assert!(typst::compile::<PagedDocument>(&world).output.is_ok());
+    }
+
+    /// 解压包不得包含符号链接，避免安装包穿透临时目录。
+    #[test]
+    fn archive_symlinks_are_rejected() {
+        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_mode(0o777);
+        header.set_size(0);
+        header.set_link_name("outside").expect("link");
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "link", std::io::empty())
+            .expect("archive");
+        let bytes = builder.into_inner().expect("tar").finish().expect("gzip");
+        let temp = tempfile::tempdir().expect("temp");
+        assert!(unpack(&bytes, temp.path()).is_err());
+    }
+
+    /// 缓存目录的符号链接或联接不能被当作已安装包。
+    #[test]
+    fn linked_cache_root_is_rejected() {
+        let temp = tempfile::tempdir().expect("temp");
+        let target = temp.path().join("target");
+        let link = temp.path().join("link");
+        fs::create_dir(&target).expect("target");
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_dir(&target, &link).is_ok()
+            || std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&target)
+                .output()
+                .is_ok_and(|output| output.status.success());
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if !created {
+            return;
+        }
+        let spec: PackageSpec = "@preview/example:1.0.0".parse().expect("spec");
+        assert!(checked_package_root(&link, &spec).is_err());
+        assert!(prepare_cache_parent(&link, &spec).is_err());
+    }
+
+    /// 流处理中撤销授权立即停止接收，重新授权后可以重新读取。
+    #[test]
+    fn download_read_observes_revocation_and_retry() {
+        struct RevokingReader(Arc<AtomicBool>);
+        impl Read for RevokingReader {
+            /// 模拟响应块到达时撤销授权，以覆盖下载中途的竞争窗口。
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                buffer[0] = 1;
+                self.0.store(false, Ordering::Release);
+                Ok(1)
+            }
+        }
+        let allowed = Arc::new(AtomicBool::new(true));
+        assert!(read_download(RevokingReader(allowed.clone()), &allowed).is_err());
+        allowed.store(true, Ordering::Release);
+        assert_eq!(
+            read_download(Cursor::new(b"ok"), &allowed).expect("retry"),
+            b"ok"
+        );
     }
     /// 真实网络验证隔离在临时缓存，且离线模式可以复用相同缓存。
     #[test]
