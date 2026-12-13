@@ -7,7 +7,7 @@
 //! all compiler hints, keyboard navigation (`Tab` + `Enter`/`Space`), and safe jump-to-source
 //! navigation restricted to the active main file.
 
-use gmark_typst::{TypstDiagnostic, TypstDiagnosticSeverity};
+use gmark_typst::{TypstDiagnostic, TypstDiagnosticSeverity, compiler::TypstPackageRecovery};
 use gmark_ui::{
     controls::ui_tooltip,
     theme::{SurfaceKind, Theme},
@@ -20,6 +20,76 @@ use crate::i18n::TypstStrings;
 
 /// Collapsed height of the bottom diagnostic bar in logical pixels.
 pub const DIAGNOSTIC_BAR_HEIGHT: f32 = 32.0;
+
+#[cfg(test)]
+mod package_guidance_tests {
+    use super::*;
+    use gmark_typst::{TypstWorldMode, compile_document};
+
+    /// 真实编译的隔离与缺包诊断必须分流，普通语法错误不能误判。
+    #[::core::prelude::v1::test]
+    fn recognizes_actual_package_failures_and_ignores_syntax_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.typ");
+        std::fs::write(&path, "").unwrap();
+        let source = "#import \"@preview/gmark-guidance-test-unique:0.0.1\": *";
+        let offline = compile_document(
+            source,
+            TypstWorldMode::WorkspaceFile {
+                root_dir: Some(dir.path().to_path_buf()),
+                main_path: Some(path.clone()),
+            },
+        );
+        assert_eq!(
+            package_guidance(&offline.diagnostics, true),
+            Some(PackageGuidance::EnableDownloads),
+            "{:?}",
+            offline.diagnostics
+        );
+        let strict = compile_document(
+            source,
+            TypstWorldMode::WorkspaceFile {
+                root_dir: None,
+                main_path: Some(path),
+            },
+        );
+        assert_eq!(
+            package_guidance(&strict.diagnostics, true),
+            Some(PackageGuidance::WorkspaceSandbox),
+            "{:?}",
+            strict.diagnostics
+        );
+        let untitled = compile_document(source, TypstWorldMode::untitled_workspace());
+        assert_eq!(
+            package_guidance(&untitled.diagnostics, false),
+            Some(PackageGuidance::SaveDocument)
+        );
+        let syntax = compile_document("#let x = (", TypstWorldMode::untitled_workspace());
+        assert_eq!(package_guidance(&syntax.diagnostics, false), None);
+    }
+}
+
+/// 根据诊断和文档路径选择可执行的恢复动作，不推断源文档内容。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PackageGuidance {
+    EnableDownloads,
+    SaveDocument,
+    WorkspaceSandbox,
+}
+
+/// 仅对项目定义的包错误提供引导，避免覆盖其他诊断。
+pub(super) fn package_guidance(
+    diagnostics: &[TypstDiagnostic],
+    saved: bool,
+) -> Option<PackageGuidance> {
+    diagnostics
+        .iter()
+        .find_map(|diagnostic| match diagnostic.package_recovery()? {
+            TypstPackageRecovery::DownloadsDisabled => Some(PackageGuidance::EnableDownloads),
+            TypstPackageRecovery::IsolatedDocument if !saved => Some(PackageGuidance::SaveDocument),
+            TypstPackageRecovery::IsolatedDocument => Some(PackageGuidance::WorkspaceSandbox),
+        })
+}
 
 /// Counts `(errors, warnings)` across a slice of Typst diagnostics.
 #[must_use]
@@ -35,7 +105,7 @@ pub fn count_diagnostics(diagnostics: &[TypstDiagnostic]) -> (usize, usize) {
     (errors, warnings)
 }
 
-/// Renders the bottom-anchored collapsible diagnostic bar when `preview.diagnostics()` is non-empty.
+/// 摘要使用简短恢复提示，展开后保留编译器原文以便排查。
 pub fn render_diagnostic_bar(
     preview: &TypstPreviewView,
     weak: WeakEntity<TypstPreviewView>,
@@ -54,11 +124,16 @@ pub fn render_diagnostic_bar(
     let strings = TypstStrings::for_app(cx);
     let (errors, warnings) = count_diagnostics(diagnostics);
     let accent_color = if errors > 0 { wb.danger } else { wb.warning };
-    let first_message: SharedString = diagnostics
-        .first()
-        .map(|d| d.message.clone())
-        .unwrap_or_default()
-        .into();
+    let first_message: SharedString =
+        package_guidance(diagnostics, preview.active_main_path.is_some())
+            .map(|guidance| strings.package_guidance(guidance))
+            .unwrap_or_else(|| {
+                diagnostics
+                    .first()
+                    .map(|d| d.message.clone())
+                    .unwrap_or_default()
+                    .into()
+            });
     let badge_text = strings.error_count_badge(errors, warnings);
     let toggle_tooltip = strings.diagnostics_tooltip();
     let chevron_icon = if expanded {

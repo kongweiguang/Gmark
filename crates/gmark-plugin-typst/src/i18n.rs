@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::preview::diagnostics::PackageGuidance;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{App, SharedString};
 
@@ -23,7 +24,80 @@ pub struct TypstStrings {
     zh: bool,
 }
 
+#[cfg(test)]
+mod package_guidance_tests {
+    use super::*;
+
+    /// 两种语言均提供可执行且相互区分的恢复说明。
+    #[test]
+    fn package_guidance_is_localized() {
+        let zh = TypstStrings {
+            base: Arc::new(I18nStrings::zh_cn()),
+            zh: true,
+        };
+        let en = TypstStrings {
+            base: Arc::new(I18nStrings::en_us()),
+            zh: false,
+        };
+        assert_eq!(zh.package_error_title().as_ref(), "缺少 Typst 包");
+        assert!(
+            zh.package_guidance(PackageGuidance::EnableDownloads)
+                .contains("下载缺失的包")
+        );
+        assert!(
+            zh.package_guidance(PackageGuidance::SaveDocument)
+                .contains("保存")
+        );
+        assert!(
+            zh.package_guidance(PackageGuidance::WorkspaceSandbox)
+                .contains("工作区")
+        );
+        assert_eq!(
+            en.package_error_title().as_ref(),
+            "Typst package unavailable"
+        );
+        assert!(
+            en.package_guidance(PackageGuidance::EnableDownloads)
+                .contains("Download Missing Packages")
+        );
+        assert!(
+            en.package_guidance(PackageGuidance::SaveDocument)
+                .contains("Save")
+        );
+        assert!(
+            en.package_guidance(PackageGuidance::WorkspaceSandbox)
+                .contains("Workspace Folder")
+        );
+    }
+}
+
 impl TypstStrings {
+    /// 保持恢复步骤简短，让窄预览也能展示完整操作路径。
+    pub(crate) fn package_guidance(&self, guidance: PackageGuidance) -> SharedString {
+        match (self.zh, guidance) {
+            (true, PackageGuidance::EnableDownloads) => "在设置 → Typst 中打开“下载缺失的包”",
+            (false, PackageGuidance::EnableDownloads) => {
+                "Enable “Download Missing Packages” in Settings → Typst"
+            }
+            (true, PackageGuidance::SaveDocument) => "请先保存文档",
+            (false, PackageGuidance::SaveDocument) => "Save the document first",
+            (true, PackageGuidance::WorkspaceSandbox) => "在设置 → Typst 中选择“工作区目录”",
+            (false, PackageGuidance::WorkspaceSandbox) => {
+                "Select “Workspace Folder” in Settings → Typst"
+            }
+        }
+        .into()
+    }
+
+    /// 区分包错误与一般编译错误，避免误导用户。
+    pub(crate) fn package_error_title(&self) -> SharedString {
+        if self.zh {
+            "缺少 Typst 包"
+        } else {
+            "Typst package unavailable"
+        }
+        .into()
+    }
     /// Resolves localized Typst strings from the current GPUI `App` locale.
     #[must_use]
     pub fn for_app(cx: &App) -> Self {

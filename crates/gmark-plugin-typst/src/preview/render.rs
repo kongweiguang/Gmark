@@ -98,16 +98,29 @@ impl TypstPreviewView {
         self.worker.set_wanted_pages(wanted);
     }
 
+    /// 无预览时展示明确恢复步骤，并在窄窗保持居中换行。
     fn render_empty_state(&self, theme: &Theme, strings: &TypstStrings) -> AnyElement {
         let wb = &theme.colors.workbench;
         let is_error = !self.compiling && !self.diagnostics.is_empty();
         let is_blank_guide = !self.compiling && self.diagnostics.is_empty();
+        let guidance = is_error
+            .then(|| {
+                super::diagnostics::package_guidance(
+                    &self.diagnostics,
+                    self.active_main_path.is_some(),
+                )
+            })
+            .flatten();
         let (icon, message) = if self.compiling {
             ("icon/ui/refresh.svg", strings.compiling_label())
         } else if is_error {
             (
                 "icon/ui/triangle-alert.svg",
-                strings.compile_error_empty_label(),
+                if guidance.is_some() {
+                    strings.package_error_title()
+                } else {
+                    strings.compile_error_empty_label()
+                },
             )
         } else {
             ("icon/ui/type.svg", strings.empty_preview_label())
@@ -145,11 +158,23 @@ impl TypstPreviewView {
             .child(svg().path(icon).size(px(26.0)).text_color(icon_color))
             .child(
                 div()
+                    .w_full()
+                    .text_center()
                     .text_size(px(13.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(wb.text_primary)
                     .child(message),
             )
+            .when_some(guidance, |el, guidance| {
+                el.child(
+                    div()
+                        .w_full()
+                        .text_center()
+                        .text_size(px(12.0))
+                        .text_color(wb.text_tertiary)
+                        .child(strings.package_guidance(guidance)),
+                )
+            })
             .when(is_blank_guide, |el| {
                 el.child(
                     div()

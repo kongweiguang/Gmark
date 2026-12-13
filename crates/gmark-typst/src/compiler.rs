@@ -140,6 +140,39 @@ pub struct TypstDiagnostic {
     pub span_range: Option<Range<usize>>,
 }
 
+/// 仅表示项目自身可提供明确恢复操作的包诊断。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypstPackageRecovery {
+    DownloadsDisabled,
+    IsolatedDocument,
+}
+
+impl TypstDiagnostic {
+    /// 严格校验项目定义的完整消息与包标识，避免将普通编译错误误识别为包错误。
+    #[must_use]
+    pub fn package_recovery(&self) -> Option<TypstPackageRecovery> {
+        if self.severity != TypstDiagnosticSeverity::Error {
+            return None;
+        }
+        let (spec, recovery) = if let Some(spec) = self.message
+            .strip_prefix("failed to load package (Enable Settings > Typst > Download missing packages (offline: ")
+            .and_then(|message| message.strip_suffix("))"))
+        {
+            (spec, TypstPackageRecovery::DownloadsDisabled)
+        } else if let Some(spec) = self.message
+            .strip_prefix("failed to load package (Save the document and use Workspace sandbox to load ")
+            .and_then(|message| message.strip_suffix(')'))
+        {
+            (spec, TypstPackageRecovery::IsolatedDocument)
+        } else {
+            return None;
+        };
+        spec.parse::<typst::syntax::package::PackageSpec>()
+            .ok()
+            .map(|_| recovery)
+    }
+}
+
 /// Complete output of compiling a Typst document.
 #[derive(Debug)]
 pub struct TypstCompileResult {
