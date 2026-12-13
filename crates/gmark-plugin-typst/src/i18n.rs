@@ -24,53 +24,6 @@ pub struct TypstStrings {
     zh: bool,
 }
 
-#[cfg(test)]
-mod package_guidance_tests {
-    use super::*;
-
-    /// 两种语言均提供可执行且相互区分的恢复说明。
-    #[test]
-    fn package_guidance_is_localized() {
-        let zh = TypstStrings {
-            base: Arc::new(I18nStrings::zh_cn()),
-            zh: true,
-        };
-        let en = TypstStrings {
-            base: Arc::new(I18nStrings::en_us()),
-            zh: false,
-        };
-        assert_eq!(zh.package_error_title().as_ref(), "缺少 Typst 包");
-        assert!(
-            zh.package_guidance(PackageGuidance::EnableDownloads)
-                .contains("下载缺失的包")
-        );
-        assert!(
-            zh.package_guidance(PackageGuidance::SaveDocument)
-                .contains("保存")
-        );
-        assert!(
-            zh.package_guidance(PackageGuidance::WorkspaceSandbox)
-                .contains("工作区")
-        );
-        assert_eq!(
-            en.package_error_title().as_ref(),
-            "Typst package unavailable"
-        );
-        assert!(
-            en.package_guidance(PackageGuidance::EnableDownloads)
-                .contains("Download Missing Packages")
-        );
-        assert!(
-            en.package_guidance(PackageGuidance::SaveDocument)
-                .contains("Save")
-        );
-        assert!(
-            en.package_guidance(PackageGuidance::WorkspaceSandbox)
-                .contains("Workspace Folder")
-        );
-    }
-}
-
 impl TypstStrings {
     /// 保持恢复步骤简短，让窄预览也能展示完整操作路径。
     pub(crate) fn package_guidance(&self, guidance: PackageGuidance) -> SharedString {
@@ -89,12 +42,13 @@ impl TypstStrings {
         .into()
     }
 
-    /// 区分包错误与一般编译错误，避免误导用户。
-    pub(crate) fn package_error_title(&self) -> SharedString {
-        if self.zh {
-            "缺少 Typst 包"
-        } else {
-            "Typst package unavailable"
+    /// 将缺包与访问受限区分开，并复用于空态标题和底部摘要。
+    pub(crate) fn package_error_title(&self, guidance: PackageGuidance) -> SharedString {
+        match (self.zh, guidance) {
+            (true, PackageGuidance::EnableDownloads) => "缺少 Typst 包",
+            (false, PackageGuidance::EnableDownloads) => "Missing Typst package",
+            (true, _) => "无法加载 Typst 包",
+            (false, _) => "Typst package unavailable",
         }
         .into()
     }
@@ -556,5 +510,77 @@ impl TypstStrings {
         } else {
             format!("Pages: {count}")
         }
+    }
+}
+
+#[cfg(test)]
+mod package_guidance_tests {
+    use super::*;
+
+    /// 两种语言均提供可执行且相互区分的恢复说明。
+    #[test]
+    fn package_guidance_is_localized() {
+        let zh = TypstStrings {
+            base: Arc::new(I18nStrings::zh_cn()),
+            zh: true,
+        };
+        let en = TypstStrings {
+            base: Arc::new(I18nStrings::en_us()),
+            zh: false,
+        };
+        assert_eq!(
+            zh.package_error_title(PackageGuidance::EnableDownloads)
+                .as_ref(),
+            "缺少 Typst 包"
+        );
+        assert_eq!(
+            zh.package_error_title(PackageGuidance::SaveDocument)
+                .as_ref(),
+            "无法加载 Typst 包"
+        );
+        assert_eq!(
+            zh.package_error_title(PackageGuidance::WorkspaceSandbox)
+                .as_ref(),
+            "无法加载 Typst 包"
+        );
+        assert!(
+            zh.package_guidance(PackageGuidance::EnableDownloads)
+                .contains("下载缺失的包")
+        );
+        assert!(
+            zh.package_guidance(PackageGuidance::SaveDocument)
+                .contains("保存")
+        );
+        assert!(
+            zh.package_guidance(PackageGuidance::WorkspaceSandbox)
+                .contains("工作区")
+        );
+        assert_eq!(
+            en.package_error_title(PackageGuidance::EnableDownloads)
+                .as_ref(),
+            "Missing Typst package"
+        );
+        assert_eq!(
+            en.package_error_title(PackageGuidance::SaveDocument)
+                .as_ref(),
+            "Typst package unavailable"
+        );
+        assert_eq!(
+            en.package_error_title(PackageGuidance::WorkspaceSandbox)
+                .as_ref(),
+            "Typst package unavailable"
+        );
+        assert!(
+            en.package_guidance(PackageGuidance::EnableDownloads)
+                .contains("Download Missing Packages")
+        );
+        assert!(
+            en.package_guidance(PackageGuidance::SaveDocument)
+                .contains("Save")
+        );
+        assert!(
+            en.package_guidance(PackageGuidance::WorkspaceSandbox)
+                .contains("Workspace Folder")
+        );
     }
 }

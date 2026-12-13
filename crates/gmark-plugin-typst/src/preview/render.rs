@@ -116,8 +116,8 @@ impl TypstPreviewView {
         } else if is_error {
             (
                 "icon/ui/triangle-alert.svg",
-                if guidance.is_some() {
-                    strings.package_error_title()
+                if let Some(guidance) = guidance {
+                    strings.package_error_title(guidance)
                 } else {
                     strings.compile_error_empty_label()
                 },

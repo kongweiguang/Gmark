@@ -21,54 +21,6 @@ use crate::i18n::TypstStrings;
 /// Collapsed height of the bottom diagnostic bar in logical pixels.
 pub const DIAGNOSTIC_BAR_HEIGHT: f32 = 32.0;
 
-#[cfg(test)]
-mod package_guidance_tests {
-    use super::*;
-    use gmark_typst::{TypstWorldMode, compile_document};
-
-    /// 真实编译的隔离与缺包诊断必须分流，普通语法错误不能误判。
-    #[::core::prelude::v1::test]
-    fn recognizes_actual_package_failures_and_ignores_syntax_errors() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("main.typ");
-        std::fs::write(&path, "").unwrap();
-        let source = "#import \"@preview/gmark-guidance-test-unique:0.0.1\": *";
-        let offline = compile_document(
-            source,
-            TypstWorldMode::WorkspaceFile {
-                root_dir: Some(dir.path().to_path_buf()),
-                main_path: Some(path.clone()),
-            },
-        );
-        assert_eq!(
-            package_guidance(&offline.diagnostics, true),
-            Some(PackageGuidance::EnableDownloads),
-            "{:?}",
-            offline.diagnostics
-        );
-        let strict = compile_document(
-            source,
-            TypstWorldMode::WorkspaceFile {
-                root_dir: None,
-                main_path: Some(path),
-            },
-        );
-        assert_eq!(
-            package_guidance(&strict.diagnostics, true),
-            Some(PackageGuidance::WorkspaceSandbox),
-            "{:?}",
-            strict.diagnostics
-        );
-        let untitled = compile_document(source, TypstWorldMode::untitled_workspace());
-        assert_eq!(
-            package_guidance(&untitled.diagnostics, false),
-            Some(PackageGuidance::SaveDocument)
-        );
-        let syntax = compile_document("#let x = (", TypstWorldMode::untitled_workspace());
-        assert_eq!(package_guidance(&syntax.diagnostics, false), None);
-    }
-}
-
 /// 根据诊断和文档路径选择可执行的恢复动作，不推断源文档内容。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PackageGuidance {
@@ -126,7 +78,7 @@ pub fn render_diagnostic_bar(
     let accent_color = if errors > 0 { wb.danger } else { wb.warning };
     let first_message: SharedString =
         package_guidance(diagnostics, preview.active_main_path.is_some())
-            .map(|guidance| strings.package_guidance(guidance))
+            .map(|guidance| strings.package_error_title(guidance))
             .unwrap_or_else(|| {
                 diagnostics
                     .first()
@@ -416,4 +368,52 @@ fn render_diagnostic_row(
             .children(hint_elements),
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod package_guidance_tests {
+    use super::*;
+    use gmark_typst::{TypstWorldMode, compile_document};
+
+    /// 真实编译的隔离与缺包诊断必须分流，普通语法错误不能误判。
+    #[::core::prelude::v1::test]
+    fn recognizes_actual_package_failures_and_ignores_syntax_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.typ");
+        std::fs::write(&path, "").unwrap();
+        let source = "#import \"@preview/gmark-guidance-test-unique:0.0.1\": *";
+        let offline = compile_document(
+            source,
+            TypstWorldMode::WorkspaceFile {
+                root_dir: Some(dir.path().to_path_buf()),
+                main_path: Some(path.clone()),
+            },
+        );
+        assert_eq!(
+            package_guidance(&offline.diagnostics, true),
+            Some(PackageGuidance::EnableDownloads),
+            "{:?}",
+            offline.diagnostics
+        );
+        let strict = compile_document(
+            source,
+            TypstWorldMode::WorkspaceFile {
+                root_dir: None,
+                main_path: Some(path),
+            },
+        );
+        assert_eq!(
+            package_guidance(&strict.diagnostics, true),
+            Some(PackageGuidance::WorkspaceSandbox),
+            "{:?}",
+            strict.diagnostics
+        );
+        let untitled = compile_document(source, TypstWorldMode::untitled_workspace());
+        assert_eq!(
+            package_guidance(&untitled.diagnostics, false),
+            Some(PackageGuidance::SaveDocument)
+        );
+        let syntax = compile_document("#let x = (", TypstWorldMode::untitled_workspace());
+        assert_eq!(package_guidance(&syntax.diagnostics, false), None);
+    }
 }
