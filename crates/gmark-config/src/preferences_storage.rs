@@ -252,7 +252,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
     }
 }
 
-/// 读取 `[typst]` 节，缺失或非法字段各自独立回退默认值以兼容老版本 `config.toml`。
+/// 独立回退非法或缺失字段，确保旧配置不会意外启用网络访问。
 fn typst_from_toml(value: &toml::Value) -> TypstPreferences {
     let defaults = TypstPreferences::default();
     TypstPreferences {
@@ -271,6 +271,8 @@ fn typst_from_toml(value: &toml::Value) -> TypstPreferences {
         sandbox_mode: string_value(value, "typst", "sandbox_mode")
             .and_then(TypstSandboxMode::parse)
             .unwrap_or(defaults.sandbox_mode),
+        allow_package_downloads: bool_value(value, "typst", "allow_package_downloads")
+            .unwrap_or(defaults.allow_package_downloads),
     }
 }
 

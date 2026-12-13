@@ -55,6 +55,7 @@ fn config_paths_preserve_the_existing_contract() -> Result<()> {
     Ok(())
 }
 
+/// 保证新旧偏好使用稳定磁盘字段往返，避免升级时丢失用户选择。
 #[test]
 fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
@@ -116,6 +117,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         },
         typst: TypstPreferences {
             paper_size: TypstPaperSize::Letter,
+            allow_package_downloads: true,
             preview_fit_mode: TypstPreviewFitPreference::FitPage,
             compile_mode: TypstCompileMode::Balanced,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
@@ -620,6 +622,7 @@ fn export_preferences_defaults_legacy_compat_and_independent_fallback() -> Resul
     Ok(())
 }
 
+/// 确保旧版及损坏配置不会意外开启网络，并验证选择可持久化。
 #[test]
 fn typst_preferences_defaults_legacy_compat_and_independent_fallback() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
@@ -627,6 +630,7 @@ fn typst_preferences_defaults_legacy_compat_and_independent_fallback() -> Result
 
     // 1. 默认值与枚举元信息符合契约。
     let defaults = AppPreferences::default().typst;
+    assert!(!defaults.allow_package_downloads);
     assert_eq!(defaults.paper_size, TypstPaperSize::A4);
     assert_eq!(
         defaults.preview_fit_mode,
@@ -656,9 +660,11 @@ preview_fit_mode = "unknown_fit"
 compile_mode = "on_save"
 sandbox_mode = "invalid_sandbox"
 preview_appearance = "invalid_tone"
+allow_package_downloads = "true"
 "#,
     )?;
     let partial = read_app_preferences_with_dirs(&dirs)?;
+    assert!(!partial.typst.allow_package_downloads);
     assert_eq!(partial.typst.paper_size, TypstPaperSize::A5);
     assert_eq!(
         partial.typst.preview_fit_mode,
@@ -676,6 +682,7 @@ preview_appearance = "invalid_tone"
         typst: TypstPreferences {
             paper_size: TypstPaperSize::A5,
             preview_fit_mode: TypstPreviewFitPreference::ActualSize,
+            allow_package_downloads: true,
             compile_mode: TypstCompileMode::OnSave,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
             preview_appearance: TypstPreviewAppearance::OriginalPaper,

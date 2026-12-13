@@ -21,8 +21,11 @@ use gpui::*;
 
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
+use crate::search_index::TYPST_PACKAGE_SEARCH_TERMS;
 use crate::state::SettingsView;
-use crate::ui::{SegmentedOption, segmented_selector, settings_block, settings_row};
+use crate::ui::{
+    SegmentedOption, segmented_selector, settings_block, settings_row, settings_switch_row,
+};
 
 /// 渲染「Typst」设置分区。
 pub(crate) fn render(
@@ -236,6 +239,7 @@ fn render_document_preview_rows(
     rows
 }
 
+/// 将联网授权与编译沙箱放在同组，保留已有设置页的交互和持久化路径。
 fn render_compile_sandbox_rows(
     view: &SettingsView,
     query: &str,
@@ -349,6 +353,35 @@ fn render_compile_sandbox_rows(
                 theme,
                 visual_prefs,
             ),
+            theme,
+        ));
+    }
+
+    let package_label = i18n.text("label_typst_package_downloads");
+    let package_desc = i18n.text("desc_typst_package_downloads");
+    if matches_query(
+        query,
+        &[
+            &group_title,
+            &package_label,
+            &package_desc,
+            TYPST_PACKAGE_SEARCH_TERMS,
+        ],
+    ) {
+        rows.push(settings_switch_row(
+            "settings-typst-package-downloads",
+            Some("icon/ui/arrow-down.svg"),
+            package_label,
+            package_desc,
+            typst.allow_package_downloads,
+            cx.listener(|this, _, _, cx| {
+                this.mutate_preferences(
+                    |prefs| {
+                        prefs.typst.allow_package_downloads = !prefs.typst.allow_package_downloads
+                    },
+                    cx,
+                );
+            }),
             theme,
         ));
     }

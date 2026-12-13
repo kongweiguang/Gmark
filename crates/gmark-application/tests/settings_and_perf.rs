@@ -141,6 +141,7 @@ fn editor_settings_propagate_media_display_style_id_and_resource_insert_behavior
     assert_eq!(fallback_state.typst, TypstPreferences::default());
 }
 
+/// 确保应用设置镜像包含网络授权，并保持既有格式默认值回退。
 #[test]
 fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() {
     let prefs = AppPreferences {
@@ -150,6 +151,7 @@ fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() 
         },
         typst: TypstPreferences {
             paper_size: TypstPaperSize::Letter,
+            allow_package_downloads: true,
             preview_fit_mode: TypstPreviewFitPreference::ActualSize,
             compile_mode: TypstCompileMode::OnSave,
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,

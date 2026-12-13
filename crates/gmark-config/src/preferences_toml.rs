@@ -129,9 +129,11 @@ struct TypstPreferencesFile {
     preview_appearance: String,
     compile_mode: String,
     sandbox_mode: String,
+    allow_package_downloads: bool,
 }
 
 impl From<&AppPreferences> for PreferencesFile {
+    /// 显式映射磁盘格式，确保新的网络权限可持久化且不改变其他偏好。
     fn from(value: &AppPreferences) -> Self {
         Self {
             startup: StartupPreferencesFile {
@@ -213,6 +215,7 @@ impl From<&AppPreferences> for PreferencesFile {
                 preview_appearance: value.typst.preview_appearance.as_str().into(),
                 compile_mode: value.typst.compile_mode.as_str().into(),
                 sandbox_mode: value.typst.sandbox_mode.as_str().into(),
+                allow_package_downloads: value.typst.allow_package_downloads,
             },
             keybindings: value.keybindings.clone(),
         }

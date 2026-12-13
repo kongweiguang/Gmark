@@ -283,4 +283,6 @@ pub struct TypstPreferences {
     pub compile_mode: TypstCompileMode,
     /// 外部文件引用沙箱边界（默认 `Workspace`）。
     pub sandbox_mode: TypstSandboxMode,
+    /// 仅在用户明确允许时下载缺失的 Typst Universe 包。
+    pub allow_package_downloads: bool,
 }

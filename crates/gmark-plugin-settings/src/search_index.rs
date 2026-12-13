@@ -7,6 +7,8 @@
 
 use crate::model::SettingsSection;
 
+pub(crate) const TYPST_PACKAGE_SEARCH_TERMS: &str = "typst.allow_package_downloads typst download packages external dependency universe online cache 下载 缺失 包 依赖 联网 在线 缓存";
+
 /// 单条静态设置项搜索索引描述符。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SearchIndexSpec {
@@ -234,6 +236,13 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         label_key: "label_typst_sandbox_mode",
         desc_key: "desc_typst_sandbox_mode",
         keywords: "typst sandbox security external file reference workspace folder offline safe current file only 沙箱 安全 外部文件 引用 工作区 离线 仅当前文件",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Typst,
+        item_id: "typst.allow_package_downloads",
+        label_key: "label_typst_package_downloads",
+        desc_key: "desc_typst_package_downloads",
+        keywords: TYPST_PACKAGE_SEARCH_TERMS,
     },
     // 文件与打开方式
     SearchIndexSpec {

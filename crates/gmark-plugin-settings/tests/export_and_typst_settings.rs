@@ -267,6 +267,7 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
         .expect("verify English typst plugin description");
 }
 
+/// 包下载授权必须通过设置行即时生效并能通过搜索找到，避免用户误以为设置未保存。
 #[gpui::test]
 async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -346,6 +347,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         "settings-row-typst-sandbox-mode",
         "settings-typst-sandbox-mode-workspace",
         "settings-typst-sandbox-mode-current-file-only",
+        "settings-typst-package-downloads",
     ] {
         assert!(
             visual.debug_bounds(selector).is_some(),
@@ -403,6 +405,12 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         ("120ms", "settings-row-typst-compile-mode"),
         ("沙箱", "settings-row-typst-sandbox-mode"),
         ("sandbox", "settings-typst-sandbox-mode-workspace"),
+        ("下载缺失的包", "settings-typst-package-downloads"),
+        ("download packages", "settings-typst-package-downloads"),
+        (
+            "allow_package_downloads",
+            "settings-typst-package-downloads",
+        ),
     ] {
         handle
             .update(&mut visual, |view, _, cx| {
@@ -421,6 +429,16 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
             "searching '{query}' must render '{expected_selector}'"
         );
     }
+
+    let toggle = visual
+        .debug_bounds("settings-typst-package-downloads")
+        .expect("package toggle");
+    visual.simulate_click(toggle.center(), gpui::Modifiers::none());
+    handle
+        .update(&mut visual, |view, _, _| {
+            assert!(view.preferences().typst.allow_package_downloads)
+        })
+        .expect("package toggle applied");
 
     // 3. 验证修改默认打开方式与 TypstPreferences 即时应用、与 FilesAndModes 同步并防抖落盘。
     handle
@@ -447,8 +465,9 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         compile_mode: TypstCompileMode::OnSave,
         sandbox_mode: TypstSandboxMode::CurrentFileOnly,
         preview_appearance: TypstPreviewAppearance::OriginalPaper,
+        allow_package_downloads: true,
     };
-    assert_eq!(applied.lock().expect("lock applied").len(), 2);
+    assert_eq!(applied.lock().expect("lock applied").len(), 3);
     assert_eq!(
         applied.lock().expect("lock applied").last(),
         Some(&(expected_typst, "source".to_owned()))

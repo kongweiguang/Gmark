@@ -252,7 +252,7 @@
         "plugin_name_typst": "Typst",
         "plugin_desc_typst": "Built-in Typst editor and live vector preview supporting Split, Source, and Preview modes.",
         "nav_typst": "Typst",
-        "page_desc_typst": "Paper size, preview scaling, paper appearance, live compilation cadence, and file access sandbox.",
+        "page_desc_typst": "Paper, preview, compilation, file access, and packages.",
         "group_typst_document_preview": "Document & Preview",
         "group_typst_compile_sandbox": "Compilation & Sandbox",
         "label_typst_paper_size": "Default Paper Size",
@@ -276,8 +276,10 @@
         "opt_typst_compile_on_save": "On Save",
         "label_typst_sandbox_mode": "External File Reference Sandbox",
         "desc_typst_sandbox_mode": "Restricts which local paths Typst imports, images, and read() calls may access.",
-        "opt_typst_sandbox_workspace": "Workspace Folder (Offline Safe)",
-        "opt_typst_sandbox_current_file": "Current File Only"
+        "opt_typst_sandbox_workspace": "Workspace Folder",
+        "opt_typst_sandbox_current_file": "Current File Only",
+        "label_typst_package_downloads": "Download Missing Packages",
+        "desc_typst_package_downloads": "For saved files in workspace mode, download missing @preview packages. Cached packages work offline."
       }
     },
     "zh-CN": {
@@ -531,7 +533,7 @@
         "plugin_name_typst": "Typst 排版",
         "plugin_desc_typst": "内置 Typst 源码编辑与实时矢量预览插件，支持分屏、源码与预览 3 种视图模式。",
         "nav_typst": "Typst",
-        "page_desc_typst": "纸张规格、预览缩放、纸面外观、实时编译频率与文件引用沙箱。",
+        "page_desc_typst": "纸张、预览、编译、文件访问与包下载。",
         "group_typst_document_preview": "文档与预览",
         "group_typst_compile_sandbox": "编译与安全沙箱",
         "label_typst_paper_size": "默认纸张尺寸",
@@ -555,8 +557,10 @@
         "opt_typst_compile_on_save": "仅保存时",
         "label_typst_sandbox_mode": "外部文件引用沙箱",
         "desc_typst_sandbox_mode": "限制 Typst 文档中的导入、图片与本地文件读取可访问的路径边界。",
-        "opt_typst_sandbox_workspace": "工作区目录（离线安全）",
-        "opt_typst_sandbox_current_file": "仅当前文件"
+        "opt_typst_sandbox_workspace": "工作区目录",
+        "opt_typst_sandbox_current_file": "仅当前文件",
+        "label_typst_package_downloads": "下载缺失的包",
+        "desc_typst_package_downloads": "工作区模式下为已保存文档下载缺失的 @preview 包，缓存后可离线使用。"
       }
     }
   }
