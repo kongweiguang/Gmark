@@ -226,6 +226,21 @@ impl TypstCompilerSession {
         }
     }
 
+    /// 导出已获得联网授权，但取消后不能开始或继续下载并发布新包。
+    #[must_use]
+    pub fn new_with_package_cancellation(
+        initial_source: &str,
+        mode: TypstWorldMode,
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self {
+            world: Arc::new(GmarkTypstWorld::new_with_package_cancellation(
+                initial_source,
+                mode,
+                cancelled,
+            )),
+        }
+    }
     /// Updates the in-memory shadow overlay for unsaved sibling `.typ` files inside the active
     /// workspace sandbox (no-op for untitled, `CurrentFileOnly`, or offline worlds).
     pub fn set_shadow_files(&self, shadows: &HashMap<PathBuf, String>) {

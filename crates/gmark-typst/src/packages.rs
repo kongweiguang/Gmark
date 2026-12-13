@@ -23,15 +23,37 @@ const MAX_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 static DOWNLOAD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
+/// 预览使用允许标志，导出使用取消标志；两者共享相同下载检查路径。
+pub(crate) enum PackagePermission {
+    Allowed(Arc<AtomicBool>),
+    UntilCancelled(Arc<AtomicBool>),
+}
+
+impl PackagePermission {
+    /// 在每个下载阶段读取当前状态，使取消和授权撤回都及时生效。
+    fn check(&self) -> PackageResult<()> {
+        match self {
+            Self::Allowed(value) if !value.load(Ordering::Acquire) => {
+                Err(PackageError::Other(Some(eco_format!(
+                    "Package downloads disabled in Settings > Typst"
+                ))))
+            }
+            Self::UntilCancelled(value) if value.load(Ordering::Acquire) => Err(
+                PackageError::Other(Some(eco_format!("Package download cancelled"))),
+            ),
+            _ => Ok(()),
+        }
+    }
+}
 pub(super) struct Packages {
     data: Option<FsPackages>,
     cache: Option<FsPackages>,
-    allow_download: Arc<AtomicBool>,
+    allow_download: PackagePermission,
 }
 
 impl Packages {
     /// 使用与 Typst CLI 一致的目录，以便复用已有包和缓存。
-    pub(super) fn system(allow_download: Arc<AtomicBool>) -> Self {
+    pub(super) fn system(allow_download: PackagePermission) -> Self {
         Self {
             data: FsPackages::system_data(),
             cache: FsPackages::system_cache(),
@@ -47,10 +69,13 @@ impl Packages {
         if spec.namespace != "preview" {
             return Err(PackageError::NotFound(spec.clone()));
         }
-        if !self.allow_download.load(Ordering::Acquire) {
-            return Err(PackageError::Other(Some(eco_format!(
-                "Enable Settings > Typst > Download missing packages (offline: {spec})"
-            ))));
+        if let Err(error) = self.allow_download.check() {
+            return match &self.allow_download {
+                PackagePermission::Allowed(_) => Err(PackageError::Other(Some(eco_format!(
+                    "Enable Settings > Typst > Download missing packages (offline: {spec})"
+                )))),
+                PackagePermission::UntilCancelled(_) => Err(error),
+            };
         }
         let cache = self.cache.as_ref().ok_or_else(|| {
             PackageError::Other(Some(eco_format!(
@@ -81,7 +106,7 @@ impl Packages {
 
     /// 排队、下载与发布之间再次检查，撤销设置后不提交新的下载结果。
     fn check_permission(&self) -> PackageResult<()> {
-        check_download_permission(&self.allow_download)
+        self.allow_download.check()
     }
     /// 相同名称优先使用手工安装包，缓存不会覆盖用户维护的数据目录。
     fn find_local(&self, spec: &PackageSpec) -> PackageResult<Option<PathBuf>> {
@@ -196,7 +221,7 @@ fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> 
     Ok(())
 }
 /// 控制连接、总耗时与传输大小，避免坏网络长时间占用预览工作线程。
-fn download(spec: &PackageSpec, allowed: &AtomicBool) -> PackageResult<Vec<u8>> {
+fn download(spec: &PackageSpec, allowed: &PackagePermission) -> PackageResult<Vec<u8>> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(20))
@@ -207,7 +232,7 @@ fn download(spec: &PackageSpec, allowed: &AtomicBool) -> PackageResult<Vec<u8>> 
         "https://packages.typst.org/preview/{}-{}.tar.gz",
         spec.name, spec.version
     );
-    check_download_permission(allowed)?;
+    allowed.check()?;
     let response = client.get(url).send().map_err(network_error)?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(PackageError::NotFound(spec.clone()));
@@ -230,13 +255,13 @@ fn download(spec: &PackageSpec, allowed: &AtomicBool) -> PackageResult<Vec<u8>> 
 }
 
 /// 读取数据时观察撤销令牌，避免继续接收不再允许的下载。
-fn read_download(mut response: impl Read, allowed: &AtomicBool) -> PackageResult<Vec<u8>> {
+fn read_download(mut response: impl Read, allowed: &PackagePermission) -> PackageResult<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 16384];
     loop {
-        check_download_permission(allowed)?;
+        allowed.check()?;
         let count = response.read(&mut buffer).map_err(network_error)?;
-        check_download_permission(allowed)?;
+        allowed.check()?;
         if count == 0 {
             return Ok(bytes);
         }
@@ -246,17 +271,6 @@ fn read_download(mut response: impl Read, allowed: &AtomicBool) -> PackageResult
             ))));
         }
         bytes.extend_from_slice(&buffer[..count]);
-    }
-}
-
-/// 把多个下载阶段的授权判断统一在同一条错误路径。
-fn check_download_permission(allowed: &AtomicBool) -> PackageResult<()> {
-    if allowed.load(Ordering::Acquire) {
-        Ok(())
-    } else {
-        Err(PackageError::Other(Some(eco_format!(
-            "Package downloads disabled in Settings > Typst"
-        ))))
     }
 }
 
@@ -347,7 +361,7 @@ mod tests {
         let packages = Packages {
             data: Some(FsPackages::new(&data)),
             cache: Some(FsPackages::new(&cache)),
-            allow_download: Arc::new(AtomicBool::new(false)),
+            allow_download: PackagePermission::Allowed(Arc::new(AtomicBool::new(false))),
         };
         assert_eq!(
             packages.obtain(&spec).expect("local"),
@@ -397,7 +411,7 @@ mod tests {
         world.packages = Some(Packages {
             data: Some(FsPackages::new(data)),
             cache: None,
-            allow_download: Arc::new(AtomicBool::new(false)),
+            allow_download: PackagePermission::Allowed(Arc::new(AtomicBool::new(false))),
         });
         assert!(typst::compile::<PagedDocument>(&world).output.is_ok());
         fs::write(package.join("nested.typ"), "#let value = 1 + false").expect("changed");
@@ -438,7 +452,7 @@ mod tests {
         let packages = Packages {
             data: None,
             cache: None,
-            allow_download: allow.clone(),
+            allow_download: PackagePermission::Allowed(allow.clone()),
         };
         assert!(packages.check_permission().is_ok());
         allow.store(false, Ordering::Release);
@@ -500,7 +514,7 @@ mod tests {
         world.packages = Some(Packages {
             data: None,
             cache: Some(FsPackages::new(cache)),
-            allow_download: Arc::new(AtomicBool::new(false)),
+            allow_download: PackagePermission::Allowed(Arc::new(AtomicBool::new(false))),
         });
         let result = typst::compile::<PagedDocument>(&world);
         assert!(format!("{:?}", result.output.err()).contains("move the damaged version"));
@@ -565,11 +579,57 @@ mod tests {
             }
         }
         let allowed = Arc::new(AtomicBool::new(true));
-        assert!(read_download(RevokingReader(allowed.clone()), &allowed).is_err());
+        assert!(
+            read_download(
+                RevokingReader(allowed.clone()),
+                &PackagePermission::Allowed(allowed.clone())
+            )
+            .is_err()
+        );
         allowed.store(true, Ordering::Release);
         assert_eq!(
-            read_download(Cursor::new(b"ok"), &allowed).expect("retry"),
+            read_download(
+                Cursor::new(b"ok"),
+                &PackagePermission::Allowed(allowed.clone())
+            )
+            .expect("retry"),
             b"ok"
+        );
+    }
+    /// 导出使用反向取消标志，取消前可下载，取消后各检查点都拒绝联网。
+    #[test]
+    fn export_cancellation_blocks_and_interrupts_downloads() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let permission = PackagePermission::UntilCancelled(cancelled.clone());
+        assert!(permission.check().is_ok());
+        cancelled.store(true, Ordering::Release);
+        assert!(
+            permission
+                .check()
+                .expect_err("cancelled")
+                .to_string()
+                .contains("cancelled")
+        );
+        assert!(read_download(Cursor::new(b"data"), &permission).is_err());
+        let temp = tempfile::tempdir().expect("temp");
+        let main = temp.path().join("main.typ");
+        fs::write(&main, "").expect("main");
+        let mode = super::super::TypstWorldMode::WorkspaceFile {
+            root_dir: Some(temp.path().to_owned()),
+            main_path: Some(main),
+        };
+        let session = crate::TypstCompilerSession::new_with_package_cancellation(
+            "#import \"@preview/gmark-cancellation-test-absent:0.0.0\": x",
+            mode,
+            cancelled,
+        );
+        let result = session.compile();
+        assert!(result.document.is_none());
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("cancelled"))
         );
     }
     /// 真实网络验证隔离在临时缓存，且离线模式可以复用相同缓存。
@@ -582,14 +642,14 @@ mod tests {
         let online = Packages {
             data: None,
             cache: cache.clone(),
-            allow_download: Arc::new(AtomicBool::new(true)),
+            allow_download: PackagePermission::Allowed(Arc::new(AtomicBool::new(true))),
         };
         let first = online.obtain(&spec).expect("download");
         assert!(first.join("typst.toml").is_file());
         let offline = Packages {
             data: None,
             cache,
-            allow_download: Arc::new(AtomicBool::new(false)),
+            allow_download: PackagePermission::Allowed(Arc::new(AtomicBool::new(false))),
         };
         assert_eq!(offline.obtain(&spec).expect("offline"), first);
         let workspace = temp.path().join("workspace");

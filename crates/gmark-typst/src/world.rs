@@ -4,6 +4,7 @@
 
 #[path = "packages.rs"]
 mod packages;
+pub(crate) use packages::PackagePermission;
 #[path = "world_sandbox.rs"]
 mod sandbox;
 
@@ -155,6 +156,32 @@ impl GmarkTypstWorld {
         source_text: &str,
         mode: TypstWorldMode,
         allow_package_downloads: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self::new_with_package_policy(
+            source_text,
+            mode,
+            PackagePermission::Allowed(allow_package_downloads),
+        )
+    }
+
+    /// 将取消信号传入同一下载门禁，避免导出取消后继续提交新包。
+    pub(crate) fn new_with_package_cancellation(
+        source_text: &str,
+        mode: TypstWorldMode,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self::new_with_package_policy(
+            source_text,
+            mode,
+            PackagePermission::UntilCancelled(cancelled),
+        )
+    }
+
+    /// 只有工作区内的已保存文档可启用标准包位置，授权策略独立于文件沙箱。
+    fn new_with_package_policy(
+        source_text: &str,
+        mode: TypstWorldMode,
+        allow_package_downloads: PackagePermission,
     ) -> Self {
         let packages_enabled = match &mode {
             TypstWorldMode::WorkspaceFile {
