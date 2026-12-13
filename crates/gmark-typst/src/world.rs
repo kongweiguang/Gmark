@@ -402,10 +402,11 @@ impl GmarkTypstWorld {
             };
             let root = packages.obtain(spec).map_err(FileError::Package)?;
             return self.load_disk_file(id, &root).map_err(|error| match error {
-                FileError::NotFound(_) => FileError::Other(Some(eco_format!(
-                    "Package file missing for {spec}; move the damaged version at {} and recompile",
-                    root.display()
-                ))),
+                FileError::NotFound(_) => FileError::Other(Some(
+                    packages
+                        .missing_file_message(spec, &root, id.vpath())
+                        .into(),
+                )),
                 other => other,
             });
         }

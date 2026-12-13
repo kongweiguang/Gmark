@@ -104,6 +104,38 @@ impl Packages {
         })
     }
 
+    /// 仅在缓存清单或声明的入口缺失时给出移走缓存的恢复建议，普通资源和手工包只报告实际缺失。
+    pub(super) fn missing_file_message(
+        &self,
+        spec: &PackageSpec,
+        root: &Path,
+        path: &typst::syntax::VirtualPath,
+    ) -> String {
+        let relative = path.get_without_slash();
+        let is_data = self
+            .data
+            .as_ref()
+            .and_then(|base| checked_package_root(base.path(), spec).ok().flatten())
+            .is_some_and(|candidate| candidate == root);
+        let is_cache = !is_data
+            && self
+                .cache
+                .as_ref()
+                .and_then(|base| checked_package_root(base.path(), spec).ok().flatten())
+                .is_some_and(|candidate| candidate == root);
+        let is_manifest = relative == "typst.toml";
+        let is_entry = is_cache
+            && !is_manifest
+            && manifest_entry(root, spec).is_some_and(|entry| entry == relative);
+        if is_cache && (is_manifest || is_entry) {
+            format!(
+                "Package {spec} missing {relative}; move the damaged version at {} and recompile",
+                root.display()
+            )
+        } else {
+            format!("Package {spec} file not found: {relative}")
+        }
+    }
     /// 排队、下载与发布之间再次检查，撤销设置后不提交新的下载结果。
     fn check_permission(&self) -> PackageResult<()> {
         self.allow_download.check()
@@ -189,6 +221,16 @@ fn checked_package_root(base: &Path, spec: &PackageSpec) -> PackageResult<Option
         }
     }
     fs::canonicalize(&paths[3]).map(Some).map_err(package_io)
+}
+/// 只在缺失文件时安全读取清单，以区分包入口与普通资源。
+fn manifest_entry(root: &Path, spec: &PackageSpec) -> Option<String> {
+    let path = typst::syntax::VirtualPath::new("typst.toml").ok()?;
+    let (path, _) = resolve_sandboxed_workspace_path_with_meta(root, &path).ok()?;
+    let content = read_bounded_regular_file(&path).ok()?;
+    let manifest: PackageManifest =
+        toml::from_str(std::str::from_utf8(content.as_slice()).ok()?).ok()?;
+    (manifest.package.name == spec.name && manifest.package.version == spec.version)
+        .then(|| manifest.package.entrypoint.to_string())
 }
 /// 安装前验证清单及入口，拒绝残缺包进入永久缓存。
 fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> {
@@ -631,6 +673,72 @@ mod tests {
                 .iter()
                 .any(|diagnostic| diagnostic.message.contains("cancelled"))
         );
+    }
+    /// 本地包和缓存包的普通缺失资源应准确报告包名和路径，不能建议移走用户目录。
+    #[test]
+    fn missing_package_resources_do_not_imply_corrupt_cache() {
+        use super::super::{GmarkTypstWorld, TypstWorldMode};
+        use typst::World;
+        use typst::syntax::{RootedPath, VirtualPath, VirtualRoot};
+        for (namespace, is_cache) in [("local", false), ("preview", true)] {
+            let temp = tempfile::tempdir().expect("temp");
+            let base = temp.path().join("packages");
+            let package = base.join(namespace).join("example/1.0.0");
+            fs::create_dir_all(&package).expect("package");
+            fs::write(
+                package.join("typst.toml"),
+                "[package]\nname = \"example\"\nversion = \"1.0.0\"\nentrypoint = \"lib.typ\"\n",
+            )
+            .expect("manifest");
+            fs::write(package.join("lib.typ"), "#let example = 1").expect("entry");
+            let mut world = GmarkTypstWorld::new("", TypstWorldMode::offline_empty());
+            world.packages = Some(Packages {
+                data: (!is_cache).then(|| FsPackages::new(&base)),
+                cache: is_cache.then(|| FsPackages::new(&base)),
+                allow_download: PackagePermission::Allowed(Arc::new(AtomicBool::new(false))),
+            });
+            let spec: PackageSpec = format!("@{namespace}/example:1.0.0").parse().expect("spec");
+            let id = RootedPath::new(
+                VirtualRoot::Package(spec),
+                VirtualPath::new("images/missing.svg").expect("path"),
+            )
+            .intern();
+            let message = world.file(id).expect_err("missing").to_string();
+            assert!(
+                message.contains(&format!("@{namespace}/example:1.0.0")),
+                "{message}"
+            );
+            assert!(message.contains("images/missing.svg"), "{message}");
+            assert!(!message.contains("move"), "{message}");
+            fs::remove_file(package.join("lib.typ")).expect("remove entry");
+            let spec: PackageSpec = format!("@{namespace}/example:1.0.0").parse().expect("spec");
+            let id = RootedPath::new(
+                VirtualRoot::Package(spec),
+                VirtualPath::new("lib.typ").expect("path"),
+            )
+            .intern();
+            let message = world.file(id).expect_err("missing entry").to_string();
+            assert_eq!(
+                message.contains("move the damaged version"),
+                is_cache,
+                "{message}"
+            );
+            assert!(message.contains("lib.typ"), "{message}");
+            fs::remove_file(package.join("typst.toml")).expect("remove manifest");
+            let spec: PackageSpec = format!("@{namespace}/example:1.0.0").parse().expect("spec");
+            let id = RootedPath::new(
+                VirtualRoot::Package(spec),
+                VirtualPath::new("typst.toml").expect("path"),
+            )
+            .intern();
+            let message = world.file(id).expect_err("missing manifest").to_string();
+            assert_eq!(
+                message.contains("move the damaged version"),
+                is_cache,
+                "{message}"
+            );
+            assert!(message.contains("typst.toml"), "{message}");
+        }
     }
     /// 真实网络验证隔离在临时缓存，且离线模式可以复用相同缓存。
     #[test]
