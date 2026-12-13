@@ -2,6 +2,67 @@
 
 use super::*;
 
+/// 用真实的偏好同步入口模拟另一个窗口撤权，避免依赖网络速度或保存对话框的时序。
+#[gpui::test]
+fn typst_export_revocation_keeps_existing_output_and_allows_retry(cx: &mut TestAppContext) {
+    use gmark_config::TypstSandboxMode;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let dir = tempfile::tempdir().expect("workspace");
+    let main = dir.path().join("main.typ");
+    let output = dir.path().join("report.pdf");
+    std::fs::write(&main, "= Report").expect("main");
+    std::fs::write(&output, b"original").expect("existing export");
+    let theme =
+        crate::theme::resolve_export_theme(&crate::theme::Theme::gmark_light(), false, None);
+    let render = |cancel: &Arc<AtomicBool>| {
+        execute_export_task_with_theme(
+            ExportKind::Pdf,
+            ExportContent::Typst {
+                source: "= Report",
+                main_path: Some(&main),
+                root_dir: Some(dir.path()),
+                shadows: None,
+            },
+            &theme,
+            "Report",
+            None,
+            &output,
+            &ExportOptions::default(),
+            cancel,
+            Some(Arc::clone(cancel)),
+        )
+    };
+    let mut prefs = AppPreferences::default();
+    prefs.typst.allow_package_downloads = true;
+    cx.update(|cx| EditorSettings::init_from_preferences(cx, &prefs));
+    for strict in [false, true] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let _observer =
+            cx.update(|cx| super::super::observe_typst_export_policy(cx, Arc::clone(&cancel)));
+        prefs.editor_font_size += 1;
+        cx.update(|cx| EditorSettings::sync_from_preferences(cx, &prefs));
+        assert!(!cancel.load(Ordering::Acquire));
+        if strict {
+            prefs.typst.sandbox_mode = TypstSandboxMode::CurrentFileOnly;
+        } else {
+            prefs.typst.allow_package_downloads = false;
+        }
+        cx.update(|cx| EditorSettings::sync_from_preferences(cx, &prefs));
+        prefs.typst.sandbox_mode = TypstSandboxMode::Workspace;
+        prefs.typst.allow_package_downloads = true;
+        cx.update(|cx| EditorSettings::sync_from_preferences(cx, &prefs));
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(render(&cancel).is_err());
+        assert_eq!(std::fs::read(&output).expect("original"), b"original");
+    }
+    render(&Arc::new(AtomicBool::new(false))).expect("fresh export");
+    assert!(std::fs::read(output).expect("pdf").starts_with(b"%PDF-"));
+}
+
 #[test]
 fn typst_export_routes_markdown_to_typ_and_native_typst_to_pdf_png_svg() {
     let dir = tempfile::tempdir().expect("create tempdir");

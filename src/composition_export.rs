@@ -175,6 +175,20 @@ async fn confirm_export_overwrite(
     }
 }
 
+/// 订阅只在本次联网导出期间存活，恢复权限不能重新启动已经取消的任务。
+fn observe_typst_export_policy(cx: &mut App, cancel: Arc<AtomicBool>) -> gpui::Subscription {
+    use gmark_plugin_typst::{TypstEditorSettings, TypstSandboxPolicy};
+
+    cx.observe_global::<TypstEditorSettings>(move |cx| {
+        if let Some(prefs) = TypstEditorSettings::try_current(cx)
+            && (!prefs.allow_package_downloads
+                || prefs.sandbox == TypstSandboxPolicy::CurrentFileOnly)
+        {
+            cancel.store(true, Ordering::Release);
+        }
+    })
+}
+
 /// 导出回调保留原始文档目标，并在策略收紧时撤销仍在运行的联网导出。
 pub(super) fn build_export_command_handler(
     workbench: WeakEntity<Workbench>,
@@ -384,18 +398,8 @@ pub(super) fn build_export_command_handler(
                     ))
                 .then(|| Arc::clone(&cancel_flag));
                 let policy_observer = if let Some(cancel) = download_cancellation.as_ref() {
-                    let cancel = Arc::clone(cancel);
                     let Ok(observer) = window_handle.update(cx, |_, _, cx| {
-                        cx.observe_global::<gmark_plugin_typst::TypstEditorSettings>(move |cx| {
-                            if let Some(prefs) =
-                                gmark_plugin_typst::TypstEditorSettings::try_current(cx)
-                                && (!prefs.allow_package_downloads
-                                    || prefs.sandbox
-                                        == gmark_plugin_typst::TypstSandboxPolicy::CurrentFileOnly)
-                            {
-                                cancel.store(true, Ordering::Release);
-                            }
-                        })
+                        observe_typst_export_policy(cx, Arc::clone(cancel))
                     }) else {
                         return;
                     };
