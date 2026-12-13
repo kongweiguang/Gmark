@@ -212,7 +212,8 @@ pub(super) fn read_bounded_regular_file(path: &Path) -> FileResult<Bytes> {
     Ok(Bytes::new(bytes))
 }
 
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+/// 统一识别目录联接等 Windows 重解析点，包缓存与工作区使用相同边界。
+pub(super) fn is_reparse_point(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;

@@ -2,6 +2,8 @@
 
 //! Sandboxed `typst::World` implementation for offline export and workspace `.typ` files.
 
+#[path = "packages.rs"]
+mod packages;
 #[path = "world_sandbox.rs"]
 mod sandbox;
 
@@ -12,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use typst::diag::{FileError, FileResult, PackageError, eco_format};
+use typst::diag::{FileError, FileResult, eco_format};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
@@ -39,7 +41,7 @@ pub enum TypstWorldMode {
         virtual_assets: HashMap<String, Vec<u8>>,
     },
     /// Workspace document mode: allows relative `#include` / `#import` / images strictly
-    /// inside `root_dir`, rejecting `..` escapes, symlinks/reparse points, and network packages.
+    /// inside `root_dir`, rejecting `..` escapes and symlinks/reparse points. Saved documents can use packages.
     /// When `root_dir` is `None` (untitled document), all disk reads are forbidden.
     WorkspaceFile {
         /// Canonical project root boundary. `None` disables all filesystem reads.
@@ -126,10 +128,46 @@ pub(crate) struct GmarkTypstWorld {
     source_cache: Mutex<HashMap<FileId, CachedSourceEntry>>,
     file_cache: Mutex<HashMap<FileId, CachedFileEntry>>,
     auxiliary_disk_reads: AtomicU64,
+    packages: Option<packages::Packages>,
 }
 
 impl GmarkTypstWorld {
+    /// 保留旧调用方的离线默认值，避免隐式引入网络访问。
     pub(crate) fn new(source_text: &str, mode: TypstWorldMode) -> Self {
+        Self::new_with_package_downloads(source_text, mode, false)
+    }
+
+    /// 已保存工作区才允许访问标准包目录，避免扩大隔离文档的权限。
+    pub(crate) fn new_with_package_downloads(
+        source_text: &str,
+        mode: TypstWorldMode,
+        allow_package_downloads: bool,
+    ) -> Self {
+        Self::new_with_package_permission(
+            source_text,
+            mode,
+            Arc::new(std::sync::atomic::AtomicBool::new(allow_package_downloads)),
+        )
+    }
+
+    /// 共享授权令牌，禁止异步编译使用已经撤回的下载许可。
+    pub(crate) fn new_with_package_permission(
+        source_text: &str,
+        mode: TypstWorldMode,
+        allow_package_downloads: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        let packages_enabled = match &mode {
+            TypstWorldMode::WorkspaceFile {
+                root_dir: Some(root),
+                main_path: Some(main),
+            } => fs::canonicalize(root)
+                .ok()
+                .zip(fs::canonicalize(main).ok())
+                .is_some_and(|(root, main)| {
+                    root.is_dir() && main.is_file() && main.starts_with(root)
+                }),
+            _ => false,
+        };
         let shared = shared_fonts();
         let (resolved_mode, main_id, main_display_path) = build_mode_and_main_id(mode);
         let fonts = match &resolved_mode {
@@ -151,6 +189,7 @@ impl GmarkTypstWorld {
             source_cache: Mutex::new(HashMap::new()),
             file_cache: Mutex::new(HashMap::new()),
             auxiliary_disk_reads: AtomicU64::new(0),
+            packages: packages_enabled.then(|| packages::Packages::system(allow_package_downloads)),
         }
     }
 
@@ -315,6 +354,7 @@ impl GmarkTypstWorld {
         format_relative_display_path(id, self.main_id, &self.main_display_path)
     }
 
+    /// 包和工作区文件共用有界读取与时间戳缓存，避免重复解析扩大权限。
     fn load_file_with_origin(&self, id: FileId) -> FileResult<(CacheOrigin, Bytes)> {
         if id == self.main_id {
             let guard = self
@@ -328,9 +368,34 @@ impl GmarkTypstWorld {
         }
 
         if let VirtualRoot::Package(spec) = id.root() {
-            return Err(FileError::Package(PackageError::Other(Some(eco_format!(
-                "external Typst package {spec} is unavailable in offline mode; network downloads are disabled"
-            )))));
+            let Some(packages) = &self.packages else {
+                return Err(FileError::Package(typst::diag::PackageError::Other(Some(
+                    eco_format!("Save the document and use Workspace sandbox to load {spec}"),
+                ))));
+            };
+            let root = packages.obtain(spec).map_err(FileError::Package)?;
+            let (path, stamp) = resolve_sandboxed_workspace_path_with_meta(&root, id.vpath())?;
+            if let Some(cached) = self
+                .file_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&id)
+                && cached.origin == CacheOrigin::Disk(stamp)
+            {
+                return Ok((CacheOrigin::Disk(stamp), cached.bytes.clone()));
+            }
+            let bytes = read_bounded_regular_file(&path)?;
+            self.file_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(
+                    id,
+                    CachedFileEntry {
+                        origin: CacheOrigin::Disk(stamp),
+                        bytes: bytes.clone(),
+                    },
+                );
+            return Ok((CacheOrigin::Disk(stamp), bytes));
         }
 
         if let Some((rev, text)) = self.lookup_shadow(id) {

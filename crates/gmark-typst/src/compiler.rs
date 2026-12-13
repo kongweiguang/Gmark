@@ -190,11 +190,39 @@ impl std::fmt::Debug for TypstCompilerSession {
 }
 
 impl TypstCompilerSession {
-    /// Creates a new incremental session initialized with `initial_source` and `mode`.
+    /// 旧调用入口默认禁止下载，保持调用方既有的离线语义。
     #[must_use]
     pub fn new(initial_source: &str, mode: TypstWorldMode) -> Self {
+        Self::new_with_package_downloads(initial_source, mode, false)
+    }
+
+    /// 由调用方显式授权下载，既保持旧入口离线，又使预览与导出共用同一策略。
+    #[must_use]
+    pub fn new_with_package_downloads(
+        initial_source: &str,
+        mode: TypstWorldMode,
+        allow_package_downloads: bool,
+    ) -> Self {
+        Self::new_with_package_permission(
+            initial_source,
+            mode,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(allow_package_downloads)),
+        )
+    }
+
+    /// 使用共享令牌使撤销授权能被正在排队或下载中的编译会话观察。
+    #[must_use]
+    pub fn new_with_package_permission(
+        initial_source: &str,
+        mode: TypstWorldMode,
+        allowed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
         Self {
-            world: Arc::new(GmarkTypstWorld::new(initial_source, mode)),
+            world: Arc::new(GmarkTypstWorld::new_with_package_permission(
+                initial_source,
+                mode,
+                allowed,
+            )),
         }
     }
 

@@ -116,7 +116,7 @@ tree-sitter-typescript = "0.23"
 tree-sitter-yaml = "0.7"
 typst = "0.15.1"
 typst-ide = "0.15.1"
-typst-kit = { version = "0.15.1", default-features = false, features = ["scan-fonts", "embedded-fonts"] }
+typst-kit = { version = "0.15.1", default-features = false, features = ["scan-fonts", "embedded-fonts", "system-packages"] }
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
 typst-render = "0.15.1"

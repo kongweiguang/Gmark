@@ -15,12 +15,16 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+flate2 = "1"
 gmark-markdown = { path = "../gmark-markdown", default-features = false }
 png.workspace = true
 pulldown-cmark.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+toml.workspace = true
+tar = "0.4"
 typst.workspace = true
 typst-ide.workspace = true
 typst-kit.workspace = true
