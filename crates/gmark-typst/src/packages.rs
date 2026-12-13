@@ -15,7 +15,8 @@ use typst::syntax::package::{PackageManifest, PackageSpec};
 use typst_kit::packages::FsPackages;
 
 use super::sandbox::{
-    is_reparse_point, read_bounded_regular_file, resolve_sandboxed_workspace_path_with_meta,
+    is_reparse_point, is_safe_virtual_segments, read_bounded_regular_file,
+    resolve_sandboxed_workspace_path_with_meta,
 };
 
 const MAX_ARCHIVE_BYTES: u64 = 16 * 1024 * 1024;
@@ -126,7 +127,7 @@ impl Packages {
         let is_manifest = relative == "typst.toml";
         let is_entry = is_cache
             && !is_manifest
-            && manifest_entry(root, spec).is_some_and(|entry| entry == relative);
+            && manifest_entry(root, spec).is_ok_and(|entry| entry.get_without_slash() == relative);
         if is_cache && (is_manifest || is_entry) {
             format!(
                 "Package {spec} missing {relative}; move the damaged version at {} and recompile",
@@ -222,24 +223,12 @@ fn checked_package_root(base: &Path, spec: &PackageSpec) -> PackageResult<Option
     }
     fs::canonicalize(&paths[3]).map(Some).map_err(package_io)
 }
-/// 只在缺失文件时安全读取清单，以区分包入口与普通资源。
-fn manifest_entry(root: &Path, spec: &PackageSpec) -> Option<String> {
-    let path = typst::syntax::VirtualPath::new("typst.toml").ok()?;
-    let (path, _) = resolve_sandboxed_workspace_path_with_meta(root, &path).ok()?;
-    let content = read_bounded_regular_file(&path).ok()?;
-    let manifest: PackageManifest =
-        toml::from_str(std::str::from_utf8(content.as_slice()).ok()?).ok()?;
-    (manifest.package.name == spec.name && manifest.package.version == spec.version)
-        .then(|| manifest.package.entrypoint.to_string())
-}
-/// 安装前验证清单及入口，拒绝残缺包进入永久缓存。
-fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> {
-    let canonical_directory = fs::canonicalize(directory).map_err(archive_error)?;
-    let directory = canonical_directory.as_path();
-    let manifest_path = typst::syntax::VirtualPath::new("typst.toml").map_err(archive_error)?;
-    let (manifest_path, _) = resolve_sandboxed_workspace_path_with_meta(directory, &manifest_path)
-        .map_err(archive_error)?;
-    let content = read_bounded_regular_file(&manifest_path).map_err(archive_error)?;
+/// 统一按 Typst 虚拟路径解析入口，避免安装校验和缓存恢复提示产生分歧。
+fn manifest_entry(root: &Path, spec: &PackageSpec) -> PackageResult<typst::syntax::VirtualPath> {
+    let path = typst::syntax::VirtualPath::new("typst.toml").map_err(archive_error)?;
+    let (path, _) =
+        resolve_sandboxed_workspace_path_with_meta(root, &path).map_err(archive_error)?;
+    let content = read_bounded_regular_file(&path).map_err(archive_error)?;
     let content = std::str::from_utf8(content.as_slice()).map_err(archive_error)?;
     let manifest: PackageManifest = toml::from_str(content).map_err(archive_error)?;
     if manifest.package.name != spec.name || manifest.package.version != spec.version {
@@ -247,19 +236,23 @@ fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> 
             "package manifest does not match {spec}"
         ))));
     }
-    let entry = Path::new(manifest.package.entrypoint.as_str());
-    if entry
-        .components()
-        .any(|part| !matches!(part, Component::Normal(_)))
-        || entry.to_string_lossy().contains(['\\', ':'])
-    {
-        return Err(PackageError::MalformedArchive(Some(eco_format!(
-            "invalid or missing package entrypoint"
-        ))));
+    let raw = manifest.package.entrypoint.as_str();
+    if raw.contains(['\\', ':']) {
+        return Err(archive_error("invalid package entrypoint"));
     }
-    let virtual_entry = typst::syntax::VirtualPath::new(manifest.package.entrypoint.as_str())
-        .map_err(archive_error)?;
-    resolve_sandboxed_workspace_path_with_meta(directory, &virtual_entry).map_err(archive_error)?;
+    let entry = typst::syntax::VirtualPath::new(raw).map_err(archive_error)?;
+    if !is_safe_virtual_segments(entry.get_without_slash()) {
+        return Err(archive_error("invalid package entrypoint"));
+    }
+    entry.realize(root).map_err(archive_error)?;
+    Ok(entry)
+}
+/// 安装前验证清单及入口，拒绝残缺包进入永久缓存。
+fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> {
+    let canonical_directory = fs::canonicalize(directory).map_err(archive_error)?;
+    let directory = canonical_directory.as_path();
+    let entry = manifest_entry(directory, spec)?;
+    resolve_sandboxed_workspace_path_with_meta(directory, &entry).map_err(archive_error)?;
     Ok(())
 }
 /// 控制连接、总耗时与传输大小，避免坏网络长时间占用预览工作线程。
@@ -390,6 +383,65 @@ fn archive_error(error: impl std::fmt::Display) -> PackageError {
 mod tests {
     use super::*;
 
+    /// 清单入口应按 Typst 虚拟路径规范化，同时缺失入口时保留准确的缓存恢复提示。
+    #[test]
+    fn normalized_manifest_entry_is_validated_and_reported() {
+        let temp = tempfile::tempdir().expect("temp");
+        let cache = temp.path().join("cache");
+        let package = cache.join("preview/example/1.0.0");
+        fs::create_dir_all(&package).expect("package");
+        let root = fs::canonicalize(&package).expect("canonical package");
+        let spec: PackageSpec = "@preview/example:1.0.0".parse().expect("spec");
+        let packages = Packages {
+            data: None,
+            cache: Some(FsPackages::new(cache)),
+            allow_download: PackagePermission::Allowed(Arc::new(AtomicBool::new(false))),
+        };
+        let entry = typst::syntax::VirtualPath::new("lib.typ").expect("entry");
+        for value in ["lib.typ", "./lib.typ", "/lib.typ", "folder/../lib.typ"] {
+            fs::write(
+                package.join("typst.toml"),
+                format!(
+                    "[package]\nname = \"example\"\nversion = \"1.0.0\"\nentrypoint = \"{value}\"\n"
+                ),
+            )
+            .expect("manifest");
+            fs::write(package.join("lib.typ"), "source").expect("entry");
+            assert!(validate_manifest(&package, &spec).is_ok(), "{value}");
+            fs::remove_file(package.join("lib.typ")).expect("remove entry");
+            assert!(
+                packages
+                    .missing_file_message(&spec, &root, &entry)
+                    .contains("move the damaged version"),
+                "{value}"
+            );
+        }
+    }
+    /// 路径规范化不能让包清单穿越根目录或将 Windows 宿主路径当成虚拟路径。
+    #[test]
+    fn manifest_entry_rejects_unsafe_paths() {
+        let temp = tempfile::tempdir().expect("temp");
+        let package = temp.path().join("package");
+        fs::create_dir_all(&package).expect("package");
+        fs::write(temp.path().join("outside.typ"), "outside").expect("outside");
+        let spec: PackageSpec = "@preview/example:1.0.0".parse().expect("spec");
+        for value in [
+            "../outside.typ",
+            "/../../outside.typ",
+            "C:/outside.typ",
+            "..\\outside.typ",
+            "",
+        ] {
+            fs::write(
+                package.join("typst.toml"),
+                format!(
+                    "[package]\nname = \"example\"\nversion = \"1.0.0\"\nentrypoint = {value:?}\n"
+                ),
+            )
+            .expect("manifest");
+            assert!(validate_manifest(&package, &spec).is_err(), "{value}");
+        }
+    }
     /// 验证关闭下载时仍能读取本机包，数据目录优先于缓存。
     #[test]
     fn local_packages_work_offline_and_data_has_priority() {
