@@ -347,6 +347,10 @@ impl Block {
             runtime.asset_state = state.clone();
         }
         let strings = cx.global::<I18nManager>().strings_arc();
+        let retry_target = node
+            .id
+            .map(ImageRetryTarget::HtmlNode)
+            .unwrap_or(ImageRetryTarget::Standalone);
         let content = self.render_image_content(
             runtime,
             ImageBoxLayout {
@@ -363,6 +367,7 @@ impl Block {
                 theme,
                 strings: &strings,
             },
+            retry_target,
             cx,
         );
         if let Some(bg) = node_style.background {

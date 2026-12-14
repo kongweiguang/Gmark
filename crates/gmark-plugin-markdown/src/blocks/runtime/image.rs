@@ -54,6 +54,14 @@ pub struct InlineImageAssetRequest {
     pub path: PathBuf,
 }
 
+/// 具体到图片槽位的失败重试目标；避免块内一个失败图的重试把同块其他独立资源一起重跑。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ImageRetryTarget {
+    Standalone,
+    HtmlNode(gmark_markdown::HtmlNodeId),
+    InlineImage(PathBuf),
+}
+
 impl Block {
     /// 收集当前块内所有需要通过 `AssetManager` 解码的行内本地图片/SVG 路径（已去重）。
     /// 独立成行图片由 `image_runtime` 独占调度，此处跳过以避免同一资源被重复解码。
@@ -334,6 +342,7 @@ impl Block {
             self.image_expand_requested = false;
             if !self.has_managed_image_assets() {
                 self.image_retry_requested = false;
+                self.image_retry_targets.clear();
             }
         }
     }
@@ -347,8 +356,51 @@ impl Block {
         }
     }
 
+    /// 公开的独立图片重试入口：只重新排队目标槽位，不连带块内其他图片。
+    pub fn request_standalone_image_retry(&mut self, cx: &mut Context<Self>) {
+        self.request_targeted_image_retry(ImageRetryTarget::Standalone, cx);
+    }
+
+    /// 公开的安全 HTML 图片重试入口：按稳定节点 ID 定位目标槽位。
+    pub fn request_html_image_retry(
+        &mut self,
+        node_id: gmark_markdown::HtmlNodeId,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_targeted_image_retry(ImageRetryTarget::HtmlNode(node_id), cx);
+    }
+
+    /// 公开的行内图片重试入口：同一块重复路径共享同一资源键，按解析后的路径锁定目标。
+    pub fn request_inline_image_retry(&mut self, path: impl Into<PathBuf>, cx: &mut Context<Self>) {
+        self.request_targeted_image_retry(ImageRetryTarget::InlineImage(path.into()), cx);
+    }
+
+    /// 目标请求去重并立即通知视图；异常/权限失败同样只由用户显式触发，不在这里自动循环。
+    pub(crate) fn request_targeted_image_retry(
+        &mut self,
+        target: ImageRetryTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.has_managed_image_assets() {
+            return;
+        }
+        if !self.image_retry_targets.contains(&target) {
+            self.image_retry_targets.push(target);
+        }
+        cx.emit(BlockEvent::RequestImageRetry);
+        cx.notify();
+    }
+
     pub fn take_image_retry_request(&mut self) -> bool {
         std::mem::take(&mut self.image_retry_requested)
+    }
+
+    pub(crate) fn take_image_retry_targets(&mut self) -> Vec<ImageRetryTarget> {
+        std::mem::take(&mut self.image_retry_targets)
+    }
+
+    pub(crate) fn has_pending_image_retry(&self) -> bool {
+        self.image_retry_requested || !self.image_retry_targets.is_empty()
     }
 
     /// 当解码并发槽位已满导致本帧延迟调度时恢复重试标志，确保下次同步继续执行重试。
@@ -396,7 +448,7 @@ impl Block {
     /// 同步独立图片焦点态；若块内仍有行内/HTML 图片资产，不得提前清空 `image_retry_requested`。
     pub fn sync_image_focus_state(&mut self, focused: bool) -> bool {
         if self.image_runtime.is_none() {
-            let clear_retry = self.image_retry_requested && !self.has_managed_image_assets();
+            let clear_retry = self.has_pending_image_retry() && !self.has_managed_image_assets();
             let had_image_state = self.image_edit_expanded
                 || self.image_expand_requested
                 || clear_retry
@@ -408,6 +460,7 @@ impl Block {
                 self.image_expand_requested = false;
                 if clear_retry {
                     self.image_retry_requested = false;
+                    self.image_retry_targets.clear();
                 }
                 self.image_selected = false;
                 self.image_resize_session = None;

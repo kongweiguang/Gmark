@@ -134,6 +134,7 @@ impl Block {
                                             allow_resize: true,
                                         },
                                         env,
+                                        ImageRetryTarget::Standalone,
                                         cx,
                                     ))
                             } else {
@@ -222,6 +223,7 @@ impl Block {
                                         allow_resize: true,
                                     },
                                     env,
+                                    ImageRetryTarget::Standalone,
                                     cx,
                                 ))
                         } else {

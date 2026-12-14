@@ -236,6 +236,7 @@ impl Block {
                             theme: &theme,
                             strings: &strings,
                         },
+                        ImageRetryTarget::Standalone,
                         cx,
                     ))
                     .into_any_element();
@@ -412,6 +413,7 @@ impl Block {
                             allow_resize: true,
                         },
                         env,
+                        ImageRetryTarget::Standalone,
                         cx,
                     ))
                     .into_any_element();

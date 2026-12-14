@@ -46,10 +46,14 @@ pub(super) fn render_image_placeholder_with_retry(
     theme: &Theme,
     strings: &I18nStrings,
     block: WeakEntity<Block>,
+    retry_target: ImageRetryTarget,
 ) -> AnyElement {
     render_image_placeholder(runtime, width, height, theme, strings)
         .on_click(move |_event, _window, cx| {
-            let _ = block.update(cx, |block, cx| block.request_image_retry(cx));
+            let target = retry_target.clone();
+            let _ = block.update(cx, |block, cx| {
+                block.request_targeted_image_retry(target, cx);
+            });
         })
         .into_any_element()
 }

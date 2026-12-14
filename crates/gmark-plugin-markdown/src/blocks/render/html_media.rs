@@ -78,6 +78,7 @@ impl Block {
         runtime: ImageRuntime,
         layout: ImageBoxLayout,
         env: BlockRenderEnv<'_>,
+        retry_target: ImageRetryTarget,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match crate::settings::MarkdownEditorSettings::media_display(cx).image_mode {
@@ -160,6 +161,7 @@ impl Block {
                     &placeholder_theme,
                     &placeholder_strings,
                     retry_block,
+                    retry_target,
                 )
             } else {
                 frame_width = Some(max_width);
@@ -185,6 +187,7 @@ impl Block {
                         &placeholder_theme,
                         &placeholder_strings,
                         retry_block.clone(),
+                        retry_target.clone(),
                     )
                 })
                 .with_loading(move || {

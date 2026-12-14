@@ -160,6 +160,7 @@ impl Block {
             image_edit_expanded: false,
             image_expand_requested: false,
             image_retry_requested: false,
+            image_retry_targets: Vec::new(),
             image_selected: false,
             image_resize_session: None,
             image_preview_width_percent: None,

@@ -29,7 +29,7 @@ use crate::assets::{
     ResourceTargetId, ResourceTaskToken, SharedRenderAssetManager, decode_local_image,
     decode_local_svg, target_pixel_size,
 };
-use crate::blocks::runtime::CodeHighlightFingerprint;
+use crate::blocks::runtime::{CodeHighlightFingerprint, ImageRetryTarget};
 use crate::blocks::{
     Block, BlockKind, CodeHighlightResult, ImageResolvedSource, MermaidViewMode,
     highlight_code_block,
@@ -151,6 +151,18 @@ enum BlockImageAssetTarget {
     Standalone,
     HtmlNode(gmark_markdown::HtmlNodeId),
     InlineImage(PathBuf),
+}
+
+impl BlockImageAssetTarget {
+    /// 重试请求只匹配同一槽位；同一块内其他失败图片保持原终态，不被一次点击连带重排。
+    fn matches_retry_target(&self, target: &ImageRetryTarget) -> bool {
+        match (self, target) {
+            (Self::Standalone, ImageRetryTarget::Standalone) => true,
+            (Self::HtmlNode(a), ImageRetryTarget::HtmlNode(b)) => a == b,
+            (Self::InlineImage(a), ImageRetryTarget::InlineImage(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// 扩展名只决定解码器分支，资源身份仍由内容版本与像素桶决定。
@@ -1261,7 +1273,7 @@ fn collect_block_demands(
     window: &Window,
     cx: &mut Context<MarkdownView>,
 ) {
-    let (retry_requested, image_requests, math_demand, mermaid_demand, code_demand) = {
+    let (retry_pending, image_requests, math_demand, mermaid_demand, code_demand) = {
         let block = entity.read(cx);
         let kind = block.kind();
         let requests = collect_image_requests(block, scale_factor, theme);
@@ -1275,15 +1287,23 @@ fn collect_block_demands(
             .flatten()
             .map(|fingerprint| code_request(&fingerprint));
         (
-            block.image_retry_requested,
+            block.has_pending_image_retry(),
             requests,
             math_demand,
             mermaid_demand,
             code_demand,
         )
     };
-    let retry_requested =
-        retry_requested && entity.update(cx, |block, _| block.take_image_retry_request());
+    let (retry_all, retry_targets) = if retry_pending {
+        entity.update(cx, |block, _| {
+            (
+                block.take_image_retry_request(),
+                block.take_image_retry_targets(),
+            )
+        })
+    } else {
+        (false, Vec::new())
+    };
     if image_requests.is_empty()
         && math_demand.is_none()
         && mermaid_demand.is_none()
@@ -1293,13 +1313,11 @@ fn collect_block_demands(
     }
 
     for request in image_requests {
-        let resource = request.into_demand(
-            entity.read(cx),
-            scope_id,
-            row,
-            visible_order,
-            retry_requested,
-        );
+        let retry = retry_all
+            || retry_targets
+                .iter()
+                .any(|target| request.target.matches_retry_target(target));
+        let resource = request.into_demand(entity.read(cx), scope_id, row, visible_order, retry);
         prepared.push(PreparedDemand {
             entity: entity.clone(),
             demand: resource.0,

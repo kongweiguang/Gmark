@@ -14,6 +14,7 @@ use gpui::*;
 pub(super) const BLOCK_EDITOR_CONTEXT: &str = "BlockEditor";
 
 use super::element::{BlockTextElement, CodeLanguageInputElement};
+use super::runtime::ImageRetryTarget;
 use super::{
     Block, BlockDragPayload, BlockDropPlacement, BlockEvent, BlockKind, ImageResolvedSource,
     ImageRuntime, MermaidViewMode,

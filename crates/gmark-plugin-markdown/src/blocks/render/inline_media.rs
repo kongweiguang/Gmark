@@ -1,5 +1,7 @@
 // @author kongweiguang
 
+use std::path::PathBuf;
+
 use super::inline_runs::{InlineRunRenderCtx, InlineTextSegmentOpts};
 use super::*;
 use crate::render::block::LinkFollowCursor;
@@ -46,7 +48,7 @@ fn render_compact_inline_image_placeholder(
     loading: bool,
     theme: &Theme,
     strings: &I18nStrings,
-    retry: Option<(ElementId, WeakEntity<Block>)>,
+    retry: Option<(ElementId, WeakEntity<Block>, PathBuf)>,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let ms = &theme.markdown_style;
@@ -99,7 +101,7 @@ fn render_compact_inline_image_placeholder(
                 .child(label),
         );
 
-    if let Some((retry_id, block)) = retry {
+    if let Some((retry_id, block, path)) = retry {
         pill.id(retry_id)
             .cursor_pointer()
             .hover(|this| this.bg(wb.control_hover))
@@ -108,7 +110,10 @@ fn render_compact_inline_image_placeholder(
             })
             .on_click(move |_event, _window, cx| {
                 cx.stop_propagation();
-                let _ = block.update(cx, |block, cx| block.request_image_retry(cx));
+                let path = path.clone();
+                let _ = block.update(cx, |block, cx| {
+                    block.request_inline_image_retry(path, cx);
+                });
             })
             .into_any_element()
     } else {
@@ -332,7 +337,14 @@ impl Block {
                     false,
                     &placeholder_theme,
                     &placeholder_strings,
-                    Some((retry_id.clone(), retry_block.clone())),
+                    Some((
+                        retry_id.clone(),
+                        retry_block.clone(),
+                        match &runtime.resolved_source {
+                            ImageResolvedSource::Local(path) => path.clone(),
+                            ImageResolvedSource::Remote(_) => PathBuf::new(),
+                        },
+                    )),
                 )
             } else {
                 render_compact_inline_image_placeholder(

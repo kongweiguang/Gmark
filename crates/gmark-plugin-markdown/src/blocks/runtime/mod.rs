@@ -16,6 +16,7 @@ mod code;
 mod construction;
 mod image;
 mod layout_cache;
+pub(crate) use image::ImageRetryTarget;
 pub(crate) use image::pending_local_image_asset_key;
 pub use image::{ImageResizeSession, ImageRuntime, InlineImageAssetRequest};
 mod mermaid;
@@ -408,6 +409,8 @@ pub struct Block {
     /// Set by a failed-image placeholder's Retry action and consumed by the
     /// editor-level asset scheduler on the next render pass.
     pub image_retry_requested: bool,
+    /// 按槽位记录的失败重试请求；与上面的全块兼容标志分开，保证重试只作用于目标图片。
+    pub(crate) image_retry_targets: Vec<ImageRetryTarget>,
     pub image_selected: bool,
     pub image_resize_session: Option<ImageResizeSession>,
     pub image_preview_width_percent: Option<u8>,
