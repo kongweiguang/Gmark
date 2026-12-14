@@ -13,7 +13,7 @@ mod common;
 
 use std::io::Write as _;
 
-use gmark_document_core::FormatId;
+use gmark_document_core::{FormatId, SourceSelection};
 use gmark_plugin_source::surface::{
     compute_cross_line_drag_range, compute_edge_autoscroll_delta,
     extract_cross_line_edit_replacement,
@@ -574,4 +574,24 @@ async fn read_only_and_paged_large_file_cross_line_selection_and_copy(cx: &mut T
         assert_eq!(v.selected_text_chars(), paged_clip.len());
         assert!(!v.is_pointer_drag_active());
     });
+}
+
+/// Source 粘贴必须把剪贴板中的 CRLF 与孤立 CR 统一为文档 LF 真值，并保持单次撤销。
+#[gpui::test]
+async fn source_paste_normalizes_isolated_cr_to_lf_with_single_undo(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let (view, cx) = open_untitled(cx, "start");
+    view.update(cx, |v, _| {
+        let len = v.document().len();
+        let _ = v
+            .document()
+            .set_selection(SourceSelection::from_range(len..len, false));
+    });
+    cx.write_to_clipboard(ClipboardItem::new_string("A\rB\r\nC\rD".to_owned()));
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.paste_from_clipboard(window, cx));
+    });
+    assert_eq!(full_doc_text(&view, cx), "startA\nB\nC\nD");
+    view.update(cx, |v, cx| assert!(v.perform_undo(cx)));
+    assert_eq!(full_doc_text(&view, cx), "start");
 }

@@ -108,16 +108,26 @@ impl Block {
                 UndoCaptureKind::CoalescibleText,
                 cx,
             ),
-            "v" if modifiers.platform || modifiers.control => cx
-                .read_from_clipboard()
-                .and_then(|item| item.text())
-                .is_some_and(|text| {
-                    self.execute_math_command_live(
-                        gmark_math_edit::MathEditCommand::InsertText(text),
-                        UndoCaptureKind::NonCoalescible,
-                        cx,
-                    )
-                }),
+            // 公式二维面板粘贴复用受限剪贴板快照入口，确保 CRLF/孤立 CR 先归一为 LF
+            // 并沿用 64 MiB 上限与 IME 门控，避免原始 CR 进入公式源码后提交到权威正文。
+            "v" if modifiers.platform || modifiers.control => {
+                match crate::blocks::interactions::deletion_clipboard::read_bounded_plain_text_clipboard(cx) {
+                    crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Text(text) => {
+                        self.execute_math_command_live(
+                            gmark_math_edit::MathEditCommand::InsertText(text),
+                            UndoCaptureKind::NonCoalescible,
+                            cx,
+                        )
+                    }
+                    crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Oversized => {
+                        cx.emit(BlockEvent::RequestPasteTooLarge);
+                        false
+                    }
+                    crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Empty => {
+                        false
+                    }
+                }
+            }
             "/" if !modifiers.control && !modifiers.platform && !modifiers.alt => self
                 .execute_math_palette_command(gmark_math_edit::MathEditCommand::InsertFraction, cx),
             "^" if !modifiers.control && !modifiers.platform && !modifiers.alt => self

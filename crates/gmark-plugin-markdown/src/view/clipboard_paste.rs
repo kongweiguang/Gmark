@@ -13,14 +13,14 @@ use gmark_config::ResourceInsertBehavior;
 use gmark_infrastructure::resource_io::{
     markdown_target, resource_candidate_path, resource_markdown_for_path,
 };
-use gmark_markdown::format_standard_markdown_link;
+use gmark_markdown::{format_standard_markdown_link, percent_decode_link_component};
 use gmark_plugin_sdk::{CommandDispatchResult, NoticeLevel};
 use gpui::{App, Context, Entity, EntityId, Image, WeakEntity, Window};
 
 use crate::blocks::interactions::deletion_clipboard::read_paste_clipboard;
 use crate::blocks::interactions::deletion_clipboard::smart_paste::{
     MAX_PASTE_INPUT_BYTES, PasteBlockReason, PasteContext, PasteDecision, PasteIntent, PasteKind,
-    PasteSurface, decide,
+    PasteSurface, decide, normalize_pasted_line_endings,
 };
 use crate::blocks::{Block, PastedImageSource, UndoCaptureKind};
 use crate::markdown::inline::InlineTextTree;
@@ -63,17 +63,49 @@ impl PastedImageFingerprint {
     }
 }
 
-struct PastedImageFile {
+pub(crate) struct PastedImageFile {
     path: PathBuf,
     created: bool,
     fingerprint: Option<PastedImageFingerprint>,
+    reference: String,
+    destination: String,
+}
+
+/// 归一 Markdown 引用文本与文件基名：处理反斜杠转义、Percent 编码、路径分隔符
+/// 与大小写差异，让 `./a.png`、`a.png`、`PASTED-IMAGE.PNG` 等等价写法都保守命中
+/// 同一资源，避免待恢复清理阶段误删仍被正文或备份链接的文件。
+fn normalize_reference_identity(text: &str) -> String {
+    let mut unescaped = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.peek().copied() {
+                Some(next) if next.is_ascii_punctuation() => {
+                    if let Some(escaped) = chars.next() {
+                        unescaped.push(escaped);
+                    }
+                }
+                _ => unescaped.push('/'),
+            }
+        } else {
+            unescaped.push(ch);
+        }
+    }
+    percent_decode_link_component(&unescaped)
+        .replace('\\', "/")
+        .to_lowercase()
+}
+
+/// 提取目标最后一个非空路径段，供等价相对路径/目录写法按文件名保守匹配。
+fn reference_basename(target: &str) -> Option<&str> {
+    target.rsplit(['/', '\\']).find(|part| !part.is_empty())
 }
 
 impl PastedImageFile {
     /// Captures the created file's identity so Drop can verify the file was neither modified nor
     /// replaced before deleting an unused paste result; if fingerprinting fails we conservatively
     /// keep the file instead of risking deletion of user data.
-    fn track(path: PathBuf, created: bool) -> Self {
+    pub(crate) fn track(path: PathBuf, created: bool) -> Self {
         let fingerprint = if created {
             PastedImageFingerprint::read(&path)
         } else {
@@ -83,15 +115,50 @@ impl PastedImageFile {
             path,
             created: created && fingerprint.is_some(),
             fingerprint,
+            reference: String::new(),
+            destination: String::new(),
         }
     }
 
-    /// Marks the resource as owned by the visible document or pending recovery so Drop no longer
-    /// removes it; commit success and failed commits entering pending recovery both keep the image
-    /// available for retry and clipboard backup until the user resolves the pending state.
-    fn disarm(&mut self) {
+    /// 记录本次粘贴生成的 Markdown 片段与链接目标，供清理时判断资源是否仍被
+    /// 当前权威正文或恢复备份引用，避免只按文件存在与否误删仍有效链接。
+    pub(crate) fn set_references(&mut self, reference: String, destination: String) {
+        self.reference = reference;
+        self.destination = destination;
+    }
+
+    /// 无条件保留文件：提交成功或仍由备份/正文引用的资源不再参与自动清理。
+    pub(crate) fn disarm(&mut self) {
         self.created = false;
         self.fingerprint = None;
+    }
+
+    /// 同时匹配完整 Markdown 片段、链接目标与规范化文件基名，覆盖仅修改替代文本、
+    /// `./` 前缀、大小写或转义差异的等价引用；匹配偏保守，宁可保留文件也不误删用户资源。
+    pub(crate) fn is_referenced_by(&self, text: &str) -> bool {
+        if (!self.reference.is_empty() && text.contains(&self.reference))
+            || (!self.destination.is_empty() && text.contains(&self.destination))
+        {
+            return true;
+        }
+        let normalized_text = normalize_reference_identity(text);
+        let path_name = self.path.file_name().and_then(|name| name.to_str());
+        let destination_name = reference_basename(&self.destination);
+        [path_name, destination_name]
+            .into_iter()
+            .flatten()
+            .any(|name| {
+                let candidate = normalize_reference_identity(name);
+                !candidate.is_empty() && normalized_text.contains(&candidate)
+            })
+    }
+
+    /// 仅当给定文本仍引用该资源时解除清理守卫，否则保持 armed，由 Drop 在
+    /// “本任务新建且字节未变”边界内安全删除。
+    pub(crate) fn retain_if_referenced_by(&mut self, text: &str) {
+        if self.is_referenced_by(text) {
+            self.disarm();
+        }
     }
 }
 
@@ -252,7 +319,7 @@ fn materialize_clipboard_image(
             "unable to allocate pasted image file path after {MAX_PASTE_IMAGE_NAME_ATTEMPTS} attempts"
         ));
     };
-    let file = PastedImageFile::track(target.clone(), true);
+    let mut file = PastedImageFile::track(target.clone(), true);
     let link_target = match behavior {
         ResourceInsertBehavior::None => markdown_target(None, &target)?,
         ResourceInsertBehavior::CopyToDocumentFolder
@@ -261,8 +328,10 @@ fn materialize_clipboard_image(
             markdown_target(Some(doc_path), &target)?
         }
     };
+    let snippet = format_standard_markdown_link("image", &link_target, None, true);
+    file.set_references(snippet.clone(), link_target);
     Ok(PastedImagePayload {
-        snippet: format_standard_markdown_link("image", &link_target, None, true),
+        snippet,
         file: Some(file),
     })
 }
@@ -284,12 +353,13 @@ fn materialize_pasted_image(request: PastedImageRequest) -> anyhow::Result<Paste
         } => {
             let (snippet, materialized) =
                 resource_markdown_for_path("", &source, doc_path.as_deref(), behavior, None)?;
+            let destination =
+                markdown_target(doc_path.as_deref(), &materialized.path).unwrap_or_default();
+            let mut file = PastedImageFile::track(materialized.path, materialized.created);
+            file.set_references(snippet.clone(), destination);
             Ok(PastedImagePayload {
                 snippet,
-                file: Some(PastedImageFile::track(
-                    materialized.path,
-                    materialized.created,
-                )),
+                file: Some(file),
             })
         }
     }
@@ -443,6 +513,7 @@ impl MarkdownView {
                 kind,
                 text: resolved,
             } => {
+                let resolved = normalize_pasted_line_endings(resolved);
                 if resolved.len() > MAX_PASTE_INPUT_BYTES {
                     self.report_paste_blocked(PasteBlockReason::InputTooLarge, cx);
                     return CommandDispatchResult::Ignored;
@@ -512,8 +583,7 @@ impl MarkdownView {
                         return CommandDispatchResult::Handled;
                     }
                     let (leading, trailing) = block.read(cx).paste_resource_split();
-                    let normalized = resolved.replace("\r\n", "\n").replace('\r', "\n");
-                    let lines = normalized
+                    let lines = resolved
                         .split('\n')
                         .map(ToOwned::to_owned)
                         .collect::<Vec<_>>();
@@ -788,10 +858,10 @@ impl MarkdownView {
                         }
                     }
                     CrossBlockReplaceOutcome::CommitFailed => {
-                        // 主目录已保留可见粘贴树和待恢复载荷；保持图片文件供重试/复制备份，
-                        // 不把提交失败误报成目标取消，也不删仍被可见树引用的新文件。
-                        if let Some(file) = payload.file.as_mut() {
-                            file.disarm();
+                        // 主目录已保留可见粘贴树和待恢复载荷；把新建图片交给待恢复状态，
+                        // 重试成功保留引用，取消或复制恢复再按实际引用安全清理。
+                        if let Some(file) = payload.file.take() {
+                            self.retain_pending_recovery_image(file);
                         }
                         self.sync_live_cursor_and_selection(cx);
                     }
@@ -866,10 +936,10 @@ impl MarkdownView {
                 self.document
                     .record_undo_capture_kind(UndoCaptureKind::NonCoalescible);
                 if !self.commit_paste_tree(cx) {
-                    // 提交失败后保留可见输入与待恢复载荷，不删除本次新建图片；
-                    // 主目录待恢复横幅负责重试/复制备份闭环，绝不回滚或丢图。
-                    if let Some(file) = payload.file.as_mut() {
-                        file.disarm();
+                    // 提交失败后保留可见输入与待恢复载荷，并把新建图片交给待恢复状态；
+                    // 重试成功保留引用，取消或复制恢复再按实际引用安全清理。
+                    if let Some(file) = payload.file.take() {
+                        self.retain_pending_recovery_image(file);
                     }
                     block.update(cx, |blk, cx| {
                         blk.move_to_with_preferred_x(caret, None, cx);
@@ -1026,5 +1096,86 @@ mod tests {
         drop(payload);
         assert!(!created.exists());
         assert!(existing.exists());
+    }
+
+    /// 备份或权威正文仍包含图片链接时清理守卫必须保留文件；未引用但已被用户
+    /// 修改的文件也必须由指纹校验保留，避免误删用户数据。
+    #[test]
+    fn clipboard_image_cleanup_respects_references_and_user_edits() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let doc_path = dir.path().join("doc.md");
+        std::fs::write(&doc_path, "").expect("write doc");
+        let mut referenced = materialize_clipboard_image(
+            b"referenced-image",
+            "png",
+            &doc_path,
+            ResourceInsertBehavior::CopyToDocumentFolder,
+        )
+        .expect("materialize referenced image");
+        let snippet = referenced.snippet.clone();
+        let referenced_path = referenced
+            .file
+            .as_ref()
+            .expect("referenced guard")
+            .path
+            .clone();
+        referenced
+            .file
+            .as_mut()
+            .expect("referenced guard")
+            .retain_if_referenced_by(&format!("before {snippet} after"));
+        drop(referenced);
+        assert!(referenced_path.is_file(), "referenced image must be kept");
+
+        let modified = materialize_clipboard_image(
+            b"modified-image",
+            "png",
+            &doc_path,
+            ResourceInsertBehavior::CopyToDocumentFolder,
+        )
+        .expect("materialize modified image");
+        let modified_path = modified.file.as_ref().expect("modified guard").path.clone();
+        std::fs::write(&modified_path, b"user-edited").expect("user edit");
+        drop(modified);
+        assert!(modified_path.is_file(), "user-edited image must be kept");
+
+        let mut equivalent = materialize_clipboard_image(
+            b"equivalent-image",
+            "png",
+            &doc_path,
+            ResourceInsertBehavior::CopyToDocumentFolder,
+        )
+        .expect("materialize equivalent image");
+        let equivalent_path = equivalent
+            .file
+            .as_ref()
+            .expect("equivalent guard")
+            .path
+            .clone();
+        let alternate_spelling = equivalent.snippet.replace("./", "").to_ascii_uppercase();
+        equivalent
+            .file
+            .as_mut()
+            .expect("equivalent guard")
+            .retain_if_referenced_by(&format!("backup {alternate_spelling}"));
+        drop(equivalent);
+        assert!(
+            equivalent_path.is_file(),
+            "equivalent relative path and case spelling must keep image"
+        );
+
+        let escaped_path = dir.path().join("a(1).png");
+        std::fs::write(&escaped_path, b"escaped-image").expect("write escaped image");
+        let mut escaped = PastedImageFile::track(escaped_path.clone(), true);
+        escaped.set_references(
+            "![image](./a\\(1\\).png)".to_owned(),
+            "./a\\(1\\).png".to_owned(),
+        );
+        escaped.retain_if_referenced_by("backup ![image](./a(1).png)");
+        drop(escaped);
+        assert!(
+            escaped_path.is_file(),
+            "markdown escaped target spelling must keep image"
+        );
     }
 }

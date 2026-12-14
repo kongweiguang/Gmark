@@ -23,6 +23,7 @@ use crate::tree::live_range::{
     plan_root_edits, plan_structural_edits, root_update_unchanged,
 };
 
+use super::context_menu::clipboard_paste::PastedImageFile;
 use super::{MarkdownView, MarkdownViewEvent};
 
 /// 旧修订内容提交时把基线范围沿连续 mutation 链映射到当前快照读取原文。
@@ -46,6 +47,36 @@ pub(crate) struct PendingLiveRecovery {
     pub reason: String,
     pub edits: Vec<LiveEditPlan>,
     pub visible_markdown: String,
+    /// 本次图片粘贴提交失败后由待恢复状态代持的新建文件守卫；重试成功保留引用，
+    /// 取消或复制恢复时按权威正文/备份文本的实际引用或指纹边界安全清理。
+    pub owned_images: Vec<PastedImageFile>,
+}
+
+impl PendingLiveRecovery {
+    /// 提交成功后可见树已成为权威正文，资源引用应保留，因此解除全部图片清理守卫。
+    fn release_owned_images(&mut self) {
+        for file in &mut self.owned_images {
+            file.disarm();
+        }
+    }
+
+    /// 仅解除仍被给定文本引用的图片守卫；未引用者保持 armed，由 Drop 在确认
+    /// “本任务新建且字节未变”后删除，避免误删备份链接或用户修改的文件。
+    fn retain_referenced_images(&mut self, text: &str) {
+        for file in &mut self.owned_images {
+            file.retain_if_referenced_by(text);
+        }
+    }
+
+    /// 整树回退重试前暂存图片守卫，避免清空待恢复字段时过早清理仍可能提交的文件。
+    fn take_owned_images(&mut self) -> Vec<PastedImageFile> {
+        std::mem::take(&mut self.owned_images)
+    }
+
+    /// 整树回退重试再次失败时把原图片守卫挂回新的待恢复输入。
+    fn restore_owned_images(&mut self, images: Vec<PastedImageFile>) {
+        self.owned_images = images;
+    }
 }
 
 impl MarkdownView {
@@ -121,7 +152,7 @@ impl MarkdownView {
             cx.notify();
             return false;
         }
-        self.clear_pending_live_recovery_fields();
+        self.clear_pending_live_recovery_after_backup(&backup);
         self.last_observed_revision = self.document.revision();
         self.sync_source_surface_from_shared(cx);
         self.rebuild_projection_from_document(cx);
@@ -148,9 +179,22 @@ impl MarkdownView {
             if self.document.revision() != base_revision {
                 return false;
             }
-            self.clear_pending_live_recovery_fields();
+            let owned_images = self
+                .pending_live_recovery
+                .as_mut()
+                .map(PendingLiveRecovery::take_owned_images)
+                .unwrap_or_default();
+            // 先清空待恢复字段让整树回退可以重建并提交；图片守卫暂存本地，失败时挂回。
+            self.reset_pending_live_recovery_state();
             self.commit_live_tree_change(cx);
-            return self.pending_live_recovery.is_none();
+            if let Some(pending) = self.pending_live_recovery.as_mut() {
+                pending.restore_owned_images(owned_images);
+                return false;
+            }
+            for mut file in owned_images {
+                file.disarm();
+            }
+            return true;
         }
         match self.document.commit_live_edits(base_revision, &edits, true) {
             Ok(Some((revision, _))) => {
@@ -189,11 +233,17 @@ impl MarkdownView {
             self.cancel_projection_tasks();
             let visible_markdown =
                 DocumentTree::markdown_text_for_roots(self.tree.root_blocks(), cx);
+            let owned_images = self
+                .pending_live_recovery
+                .as_mut()
+                .map(PendingLiveRecovery::take_owned_images)
+                .unwrap_or_default();
             self.pending_live_recovery = Some(PendingLiveRecovery {
                 base_revision,
                 reason: reason.to_owned(),
                 edits: Vec::new(),
                 visible_markdown,
+                owned_images,
             });
             self.document.mark_live_recovery_pending(reason.to_owned());
             self.error = Some(SharedString::from(reason));
@@ -496,7 +546,7 @@ impl MarkdownView {
         }
         if edits.is_empty() {
             if pending {
-                self.clear_pending_live_recovery_fields();
+                self.clear_pending_live_recovery_after_abandon();
                 cx.notify();
             }
             return;
@@ -839,7 +889,11 @@ impl MarkdownView {
     ) {
         self.cancel_projection_tasks();
         let visible_markdown = self.tree.markdown_text(cx);
-        let previous = self.pending_live_recovery.take();
+        let mut previous = self.pending_live_recovery.take();
+        let owned_images = previous
+            .as_mut()
+            .map(PendingLiveRecovery::take_owned_images)
+            .unwrap_or_default();
         let edits = if edits.is_empty() {
             previous.map(|pending| pending.edits).unwrap_or_default()
         } else {
@@ -850,6 +904,7 @@ impl MarkdownView {
             reason: reason.clone(),
             edits,
             visible_markdown,
+            owned_images,
         });
         self.document.mark_live_recovery_pending(reason.clone());
         self.error = Some(SharedString::from(reason));
@@ -867,7 +922,50 @@ impl MarkdownView {
         cx.notify();
     }
 
+    /// 待恢复图片提交失败后把守卫移交给当前待恢复状态代持；若未进入待恢复则保守保留
+    /// 文件，避免破坏仍留在可见树中的图片引用。
+    pub(super) fn retain_pending_recovery_image(&mut self, mut file: PastedImageFile) {
+        if let Some(pending) = self.pending_live_recovery.as_mut() {
+            pending.owned_images.push(file);
+        } else {
+            file.disarm();
+        }
+    }
+
+    /// 复制备份已回读一致时清理待恢复状态：仍被备份文本（包含权威全文、可见全文与
+    /// 待应用编辑）引用的新建图片保留，确保用户之后粘贴备份时图片链接仍有效；
+    /// 未引用者保持 armed，随状态释放按新建且字节未变的指纹边界清理。
+    fn clear_pending_live_recovery_after_backup(&mut self, backup: &str) {
+        if let Some(pending) = self.pending_live_recovery.as_mut() {
+            pending.retain_referenced_images(backup);
+        }
+        self.reset_pending_live_recovery_state();
+    }
+
+    /// 视图关闭或待恢复载荷被放弃时清理：仅保留权威正文仍引用的新建图片，
+    /// 其余交给守卫按任务新建、字节未变边界自动删除，不触碰用户文件或有效引用。
+    pub(super) fn clear_pending_live_recovery_after_abandon(&mut self) {
+        let has_owned_images = self
+            .pending_live_recovery
+            .as_ref()
+            .is_some_and(|pending| !pending.owned_images.is_empty());
+        if has_owned_images {
+            let authority = self.document.text();
+            if let Some(pending) = self.pending_live_recovery.as_mut() {
+                pending.retain_referenced_images(&authority);
+            }
+        }
+        self.reset_pending_live_recovery_state();
+    }
+
     fn clear_pending_live_recovery_fields(&mut self) {
+        if let Some(pending) = self.pending_live_recovery.as_mut() {
+            pending.release_owned_images();
+        }
+        self.reset_pending_live_recovery_state();
+    }
+
+    fn reset_pending_live_recovery_state(&mut self) {
         self.pending_live_recovery = None;
         self.document.clear_live_recovery_pending();
         self.error = None;

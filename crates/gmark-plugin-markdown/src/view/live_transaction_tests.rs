@@ -2,24 +2,32 @@
 
 //! Live 范围事务、DocumentMutationMap 重定位、原始源码保护、待恢复输入、恢复 UI 与 IME 提交回归测试。
 
+use std::path::Path;
+
 use crate::{
     BlockEvent, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownViewConfig, MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
 };
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document_core::{FormatId, SourceSelection};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gmark_workbench::{DocumentOpenRequest, SaveMode};
 use gpui::{
-    App, CompositionEnd, Context, Entity, EntityInputHandler as _, IntoElement, ParentElement as _,
-    Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    App, ClipboardItem, CompositionEnd, Context, Entity, EntityInputHandler as _, IntoElement,
+    KeyDownEvent, Keystroke, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div,
 };
 use tempfile::TempDir;
 
+use super::context_menu::clipboard_paste::PastedImageFile;
+use super::live_transaction::PendingLiveRecovery;
+use crate::blocks::BlockKind;
 use crate::blocks::InlineTextTree;
-use crate::view::MarkdownView;
+use crate::blocks::interactions::deletion_clipboard::smart_paste::PasteIntent;
+use crate::tree::live_range::LiveEditPlan;
+use crate::view::{CrossBlockSelection, MarkdownView};
 
 fn init_test_globals(cx: &mut App) {
     cx.set_global(ThemeManager::default());
@@ -774,6 +782,420 @@ fn local_structural_merge_preserves_untouched_source_and_rebinds_suffix(cx: &mut
     vcx.read(|cx| {
         let view_ref = view.read(cx);
         assert_eq!(view_ref.document().text(), "Keep2\n\nAlphaBeta\n");
+        assert!(!view_ref.has_pending_recovery_input());
+    });
+}
+
+/// 显式纯文本与 Live 智能粘贴都必须把孤立 CR 归一为 LF，且整次粘贴只占一条撤销记录。
+#[gpui::test]
+fn isolated_cr_paste_normalizes_in_live_and_explicit_plain_text(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("Start\n", cx);
+    let block = block_entity_by_text(&view, "Start", vcx);
+    vcx.update(|_window, cx| {
+        block.update(cx, |blk, cx| {
+            blk.selected_range = 0..5;
+            blk.selection_reversed = false;
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("Name\tAge\rAlice\t30".to_owned()));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.handle_block_paste_request(block.entity_id(), PasteIntent::PlainText, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let text = view_ref.document().text();
+        assert!(
+            !text.contains('\r'),
+            "isolated CR reached LF document: {text:?}"
+        );
+        assert!(text.contains("Name\tAge"));
+        assert!(text.contains("Alice\t30"));
+        assert!(
+            !text.contains("| ---"),
+            "plain text paste must not convert TSV"
+        );
+        assert_eq!(
+            view_ref.document().revision(),
+            1,
+            "one paste is one transaction"
+        );
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.document().undo().expect("undo paste"));
+            assert!(view.sync_from_shared_document(cx));
+        });
+    });
+    vcx.read(|cx| assert_eq!(view.read(cx).document().text(), "Start\n"));
+
+    let block = block_entity_by_text(&view, "Start", vcx);
+    vcx.update(|_window, cx| {
+        block.update(cx, |blk, cx| {
+            blk.selected_range = 0..5;
+            blk.selection_reversed = false;
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("Alpha\rBeta".to_owned()));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.handle_block_paste_request(block.entity_id(), PasteIntent::Smart, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        assert!(
+            !text.contains('\r'),
+            "isolated CR reached LF document: {text:?}"
+        );
+        assert!(text.contains("Alpha") && text.contains("Beta"));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.document().undo().expect("undo smart paste"));
+            assert!(view.sync_from_shared_document(cx));
+        });
+    });
+    vcx.read(|cx| assert_eq!(view.read(cx).document().text(), "Start\n"));
+}
+
+/// 跨块粘贴在进入共享文档前归一孤立 CR，并保持单次撤销。
+#[gpui::test]
+fn isolated_cr_paste_normalizes_in_cross_block(cx: &mut TestAppContext) {
+    let source = "First\n\nSecond\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let (first_id, last_id, last_len) = vcx.read(|cx| {
+        let visible = view.read(cx).tree().visible_blocks().to_vec();
+        let first = visible.first().expect("first block").entity.entity_id();
+        let last = visible.last().expect("last block").entity.clone();
+        let last_len = last.read(cx).display_text().len();
+        (first, last.entity_id(), last_len)
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_cross_block_selection(
+                Some(CrossBlockSelection {
+                    anchor_block: first_id,
+                    anchor_offset: 0,
+                    head_block: last_id,
+                    head_offset: last_len,
+                }),
+                cx,
+            );
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("A\rB".to_owned()));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.handle_block_paste_request(first_id, PasteIntent::Smart, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        assert!(
+            !text.contains('\r'),
+            "isolated CR reached LF document: {text:?}"
+        );
+        assert!(text.contains('A') && text.contains('B'));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.document().undo().expect("undo cross-block paste"));
+            assert!(view.sync_from_shared_document(cx));
+        });
+    });
+    vcx.read(|cx| assert_eq!(view.read(cx).document().text(), source));
+}
+
+/// Markdown Source 路径同样在进入共享文档前归一孤立 CR 并保持单次撤销。
+#[gpui::test]
+fn isolated_cr_paste_normalizes_in_markdown_source_context(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("Start\n", cx);
+    let block_id = vcx.read(|cx| view.read(cx).tree().visible_blocks()[0].entity.entity_id());
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_view_mode(MarkdownViewMode::Source, cx);
+            let len = view.document().len();
+            let _ = view
+                .document()
+                .set_selection(SourceSelection::from_range(0..len, false));
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("A\rB".to_owned()));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.handle_block_paste_request(block_id, PasteIntent::Smart, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        assert!(
+            !text.contains('\r'),
+            "isolated CR reached LF document: {text:?}"
+        );
+        assert_eq!(text, "A\nB");
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.document().undo().expect("undo markdown source paste"));
+            let _ = view.sync_from_shared_document(cx);
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(view.read(cx).document().text(), "Start\n");
+    });
+}
+
+/// 把新建图片守卫装入待恢复状态，用于验证重试/备份/放弃三条解析路径。
+#[allow(clippy::too_many_arguments)]
+fn install_pending_image(
+    view: &Entity<MarkdownView>,
+    vcx: &mut VisualTestContext,
+    file_path: &Path,
+    snippet: &str,
+    destination: &str,
+    base_revision: u64,
+    edits: Vec<LiveEditPlan>,
+    visible_markdown: String,
+) {
+    std::fs::write(file_path, b"pasted-image-bytes").expect("write pasted image");
+    let mut file = PastedImageFile::track(file_path.to_path_buf(), true);
+    file.set_references(snippet.to_owned(), destination.to_owned());
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.pending_live_recovery = Some(PendingLiveRecovery {
+                base_revision,
+                reason: "test pending image commit".to_owned(),
+                edits,
+                visible_markdown,
+                owned_images: vec![file],
+            });
+            view.document
+                .mark_live_recovery_pending("test pending image commit".to_owned());
+            cx.notify();
+        });
+    });
+}
+
+/// 图片提交失败进入待恢复后，重试成功必须保留文档引用与新建文件。
+#[gpui::test]
+fn pending_recovery_image_retry_keeps_reference_and_file(cx: &mut TestAppContext) {
+    let (dir, view, vcx) = open_view("Target\n", cx);
+    let file_path = dir.path().join("pasted-image.png");
+    let snippet = "![image](./pasted-image.png)";
+    let edit = LiveEditPlan {
+        root_block_id: 0,
+        root_range: 0..6,
+        root_expected_source: "Target".to_owned(),
+        edit_range: 0..6,
+        expected_source: "Target".to_owned(),
+        replacement: snippet.to_owned(),
+    };
+    install_pending_image(
+        &view,
+        vcx,
+        &file_path,
+        snippet,
+        "./pasted-image.png",
+        0,
+        vec![edit],
+        format!("{snippet}\n"),
+    );
+    let retried = vcx
+        .update(|_window, cx| view.update(cx, |view, cx| view.retry_pending_recovery_commit(cx)));
+    assert!(retried, "pending edit should commit on retry");
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert!(view_ref.document().text().contains(snippet));
+    });
+    assert!(
+        file_path.is_file(),
+        "successful retry must keep referenced image"
+    );
+}
+
+/// 复制备份清空待恢复时必须保留备份文本仍链接的图片，只清理真正无引用的新建文件。
+#[gpui::test]
+fn pending_recovery_backup_keeps_linked_image_and_cleans_unreferenced(cx: &mut TestAppContext) {
+    let (dir, view, vcx) = open_view("Target\n", cx);
+    let linked_path = dir.path().join("pasted-image.png");
+    let snippet = "![image](./pasted-image.png)";
+    install_pending_image(
+        &view,
+        vcx,
+        &linked_path,
+        snippet,
+        "./pasted-image.png",
+        0,
+        Vec::new(),
+        format!("{snippet}\n"),
+    );
+    let backed_up = vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| view.backup_pending_recovery_to_clipboard(cx))
+    });
+    assert!(backed_up);
+    assert!(
+        linked_path.is_file(),
+        "copy recovery backup link must stay resolvable"
+    );
+    vcx.read(|cx| {
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert!(
+            clipboard
+                .as_deref()
+                .is_some_and(|text| text.contains(snippet))
+        );
+        assert!(!view.read(cx).has_pending_recovery_input());
+    });
+
+    let orphan_path = dir.path().join("orphan-image.png");
+    let orphan_snippet = "![orphan](./orphan-image.png)";
+    install_pending_image(
+        &view,
+        vcx,
+        &orphan_path,
+        orphan_snippet,
+        "./orphan-image.png",
+        0,
+        Vec::new(),
+        "No image reference here\n".to_owned(),
+    );
+    let orphan_backed_up = vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| view.backup_pending_recovery_to_clipboard(cx))
+    });
+    assert!(orphan_backed_up);
+    assert!(
+        !orphan_path.exists(),
+        "unreferenced task-created image should be cleaned on backup clear"
+    );
+}
+
+/// 放弃待恢复时只清理任务新建且未被权威正文引用的未修改文件，保留用户改动和有效引用。
+#[gpui::test]
+fn pending_recovery_abandon_cleans_only_safe_unreferenced_images(cx: &mut TestAppContext) {
+    let (dir, view, vcx) = open_view("Target\n", cx);
+    let orphan_path = dir.path().join("orphan.png");
+    install_pending_image(
+        &view,
+        vcx,
+        &orphan_path,
+        "![orphan](./orphan.png)",
+        "./orphan.png",
+        0,
+        Vec::new(),
+        "![orphan](./orphan.png)\n".to_owned(),
+    );
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _cx| {
+            view.clear_pending_live_recovery_after_abandon()
+        });
+    });
+    assert!(
+        !orphan_path.exists(),
+        "unreferenced unchanged image should be cleaned"
+    );
+
+    let modified_path = dir.path().join("modified.png");
+    install_pending_image(
+        &view,
+        vcx,
+        &modified_path,
+        "![modified](./modified.png)",
+        "./modified.png",
+        0,
+        Vec::new(),
+        "![modified](./modified.png)\n".to_owned(),
+    );
+    std::fs::write(&modified_path, b"user-edited-image").expect("user edit");
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _cx| {
+            view.clear_pending_live_recovery_after_abandon()
+        });
+    });
+    assert!(
+        modified_path.is_file(),
+        "user-edited image must not be deleted"
+    );
+
+    let referenced_path = dir.path().join("referenced.png");
+    let referenced_snippet = "![referenced](./referenced.png)";
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _cx| {
+            let len = view.document().len();
+            view.document()
+                .replace_range(0..len, format!("{referenced_snippet}\n"))
+                .expect("reference image in authority");
+        });
+    });
+    install_pending_image(
+        &view,
+        vcx,
+        &referenced_path,
+        referenced_snippet,
+        "./referenced.png",
+        1,
+        Vec::new(),
+        format!("{referenced_snippet}\n"),
+    );
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _cx| {
+            view.clear_pending_live_recovery_after_abandon()
+        });
+    });
+    assert!(
+        referenced_path.is_file(),
+        "authority-referenced image must not be deleted"
+    );
+}
+
+/// 公式二维结构面板 Ctrl+V 必须与源码/正文共用归一入口：孤立 CR 先转 LF，
+/// 不把原始 CR 写入公式标题后提交到权威文档，并保持公式内容可继续提交。
+#[gpui::test]
+fn math_palette_paste_normalizes_isolated_cr_before_live_commit(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("$$\n\\frac{a}{b}\n$$\n", cx);
+    let math = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| visible.entity.read(cx).kind() == BlockKind::MathBlock)
+            .expect("math block")
+            .entity
+            .clone()
+    });
+    vcx.update(|window, cx| {
+        math.update(cx, |block, cx| {
+            block.sync_math_edit_focus(true, window, cx);
+        });
+        assert!(
+            math.read(cx).math_edit_session.is_some(),
+            "MathBlock must enter 2D session for paste shortcut"
+        );
+    });
+    let paste_event = KeyDownEvent {
+        keystroke: Keystroke::parse("ctrl-v").expect("paste keystroke"),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    vcx.update(|window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("A\rB".to_owned()));
+        math.update(cx, |block, cx| {
+            block.on_math_structure_key_down(&paste_event, window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let text = view_ref.document().text();
+        assert!(
+            !text.contains('\r'),
+            "isolated CR reached formula document: {text:?}"
+        );
+        assert!(text.contains('A') && text.contains('B'));
         assert!(!view_ref.has_pending_recovery_input());
     });
 }

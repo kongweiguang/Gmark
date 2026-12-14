@@ -120,7 +120,10 @@ fn build_snapshot(
             .iter()
             .any(|entry| matches!(entry, ClipboardEntry::Image(_)))
     });
-    let plain_text = item.as_ref().and_then(ClipboardItem::text);
+    let plain_text = item
+        .as_ref()
+        .and_then(ClipboardItem::text)
+        .map(smart_paste::normalize_pasted_line_endings);
     let has_text = plain_text.as_deref().is_some_and(|text| !text.is_empty());
     if !has_text && html_fragment.is_none() && !has_image {
         return None;
@@ -168,11 +171,7 @@ fn decode_utf16_text(bytes: &[u8], max_bytes: usize) -> Result<Option<String>, (
     if text.is_empty() {
         return Ok(None);
     }
-    let text = if text.contains('\r') {
-        text.replace("\r\n", "\n")
-    } else {
-        text
-    };
+    let text = smart_paste::normalize_pasted_line_endings(text);
     if text.len() > max_bytes {
         return Err(());
     }
@@ -525,6 +524,18 @@ mod tests {
         assert_eq!(decode_utf16_text(&bytes, 4), Ok(Some("Hi".to_owned())));
         assert_eq!(decode_utf16_text(&bytes, 1), Err(()));
         assert_eq!(decode_utf16_text(&[0, 0], 8), Ok(None));
+        let cr_bytes = [b'A', 0, b'\r', 0, b'B', 0, b'\r', 0, b'\n', 0, b'C', 0];
+        assert_eq!(
+            decode_utf16_text(&cr_bytes, 16),
+            Ok(Some("A\nB\nC".to_owned()))
+        );
+    }
+
+    #[test]
+    fn test_snapshot_build_normalizes_isolated_cr_to_lf() {
+        let item = ClipboardItem::new_string("A\rB\r\nC".to_owned());
+        let snapshot = build_snapshot(Some(item), None).expect("snapshot");
+        assert_eq!(snapshot.plain_text.as_deref(), Some("A\nB\nC"));
     }
 
     #[test]

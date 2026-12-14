@@ -701,8 +701,7 @@ impl Drop for MarkdownView {
             self.document.projection_coordinator.clear_all();
         }
         let had_pending = self.pending_live_recovery.is_some();
-        self.pending_live_recovery = None;
-        self.document.clear_live_recovery_pending();
+        self.clear_pending_live_recovery_after_abandon();
         self.recovery_debounce_task = None;
         if had_pending
             || self.document.recovery_state().is_discarded()

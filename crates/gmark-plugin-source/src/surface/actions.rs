@@ -36,6 +36,18 @@ fn accept_native_clipboard_write(cx: &App, text: &str) -> bool {
         .is_ok()
 }
 
+/// 将剪贴板文本中的 CRLF 与孤立 CR 统一为文档 LF 真值。
+///
+/// 与 Markdown 剪贴板入口共享同一边界：仅替换 CRLF 会让孤立 CR 直接进入
+/// Resident 正文，导致行索引与重开解析结果不一致；LF 输入保持零分配。
+fn normalize_clipboard_line_endings(text: String) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text
+    }
+}
+
 #[cfg(target_os = "windows")]
 /// Decodes UTF-16LE clipboard text only up to `max_bytes`; an embedded NUL
 /// terminates the Win32 string, while overflow returns Err before retention.
@@ -57,11 +69,7 @@ fn decode_bounded_utf16(bytes: &[u8], max_bytes: usize) -> Result<Option<String>
     if text.is_empty() {
         return Ok(None);
     }
-    let text = if text.contains('\r') {
-        text.replace("\r\n", "\n")
-    } else {
-        text
-    };
+    let text = normalize_clipboard_line_endings(text);
     if text.len() > max_bytes {
         return Err(());
     }
@@ -313,6 +321,7 @@ impl SourceSurfaceView {
         }
         match read_bounded_clipboard_text(cx) {
             BoundedSourceClipboard::Text(text) => {
+                let text = normalize_clipboard_line_endings(text);
                 let range = self.document.selection().range();
                 let _ = self.replace_document_range(range, &text, cx);
             }
