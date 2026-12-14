@@ -232,6 +232,8 @@ pub struct DocumentController {
     redo_transactions: Vec<TransactionRuntimeRecord>,
     active_typing_group: Option<ActiveTypingGroup>,
     next_transaction_id: u64,
+    /// Document-wide recovery gate shared by Markdown, Source, and controller save requests.
+    save_blocked_reason: Option<String>,
 }
 
 const MAX_EVENT_LOG: usize = 4_096;
@@ -375,7 +377,8 @@ pub struct DocumentStateSnapshot {
 /// 订阅游标只会读取创建时序号之后的事件；Controller 的 event log 不在
 /// 订阅者之间 drain，因此 snapshot 与首个事件在同一把 mutex 下无丢失窗口。
 pub struct DocumentEventSubscription {
-    handle: DocumentHandle,
+    /// 弱持文档句柄：订阅可作为 shared_extension 挂回 handle 而不形成强环。
+    handle: WeakDocumentHandle,
     next_sequence: u64,
 }
 
@@ -427,6 +430,10 @@ pub enum ControllerError {
         expected: Option<DocumentRevision>,
         actual: DocumentRevision,
     },
+    #[error("save is blocked until recovery input is resolved: {0}")]
+    SaveBlocked(String),
+    #[error("document handle has been released")]
+    DocumentReleased,
 }
 
 impl ControllerError {

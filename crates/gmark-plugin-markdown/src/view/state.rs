@@ -6,12 +6,9 @@ use std::path::{Path, PathBuf};
 
 use gmark_document_core::{DocumentCapabilities, TextEncoding};
 use gmark_document_runtime::DocumentId;
-use gmark_plugin_sdk::{
-    DetachGuard, OutlineContribution, OutlineEntryContribution, StatusBarContribution,
-};
+use gmark_plugin_sdk::{DetachGuard, OutlineContribution, StatusBarContribution};
 use gpui::{App, Context, EntityId, SharedString};
 
-use crate::blocks::BlockKind;
 use crate::find_replace::MarkdownFindState;
 use crate::link_completion::WorkspaceLinkCompletionState;
 use crate::table::TableCellRectangle;
@@ -82,9 +79,9 @@ impl MarkdownView {
         self.view_mode
     }
 
-    /// 切换模式前结束表格手势，避免隐藏表格错过鼠标释放后恢复旧拖拽。
+    /// 切换模式前结束表格手势，避免隐藏表格错过鼠标释放后恢复旧拖拽；待恢复输入未备份前冻结模式切换。
     pub fn set_view_mode(&mut self, mode: MarkdownViewMode, cx: &mut Context<Self>) {
-        if self.view_mode == mode {
+        if self.view_mode == mode || self.has_pending_recovery_input() {
             return;
         }
         for entry in self.tree.visible_blocks() {
@@ -310,6 +307,11 @@ impl MarkdownView {
         if self.reloading {
             return DetachGuard::Reloading;
         }
+        if self.has_pending_recovery_input() {
+            // SDK 尚无独立恢复变体；复用 Saving 阻止所有关闭/移动/自动保存入口，
+            // 具体原因由视图顶部恢复条与 pending_recovery_error 展示。
+            return DetachGuard::Saving;
+        }
         if self.has_active_ime_composition(cx) {
             return DetachGuard::ActiveIme;
         }
@@ -359,7 +361,7 @@ impl MarkdownView {
             self.live_selection_chars
                 .or_else(|| self.source_selection_character_count())
         };
-        let word_count = self.cached_character_count();
+        let word_count = self.derived_character_count();
         // `Workbench` 状态栏左侧已展示本地化的“共享文档 · N 个视图”，右侧不再重复输出英文 `Shared (N)`。
         let custom_segments = Vec::new();
         StatusBarContribution {
@@ -398,59 +400,9 @@ impl MarkdownView {
         self.typewriter_mode
     }
 
-    /// 由 `DocumentTree` 标题投影生成文档大纲，支持 `JumpToOutline` 精准跳转。
+    /// 由缓存的大纲投影生成当前贡献；标题未变化时不再扫描全文行或整树。
     #[must_use]
     pub fn outline_contribution(&self, cx: &App) -> OutlineContribution {
-        let mut entries = Vec::new();
-        let mut active_entry_id = None;
-        let raw_lines: Vec<&str> = self
-            .prepared_projection
-            .as_ref()
-            .map(|proj| proj.lines.iter().map(String::as_str).collect())
-            .unwrap_or_default();
-        let mut line_search_cursor = 0usize;
-
-        for (index, visible) in self.tree.visible_blocks().iter().enumerate() {
-            let block = visible.entity.read(cx);
-            let BlockKind::Heading { level } = block.kind() else {
-                continue;
-            };
-            let title = block.display_text().trim().to_owned();
-            let entry_id: SharedString = block
-                .presentation_fold_key
-                .clone()
-                .unwrap_or_else(|| SharedString::from(format!("heading:{level}:{index}")));
-            let source_line = find_heading_source_line(&raw_lines, &title, line_search_cursor)
-                .unwrap_or(index + 1);
-            line_search_cursor = source_line;
-            if self.active_block_id == Some(visible.entity.entity_id()) {
-                active_entry_id = Some(entry_id.clone());
-            }
-            entries.push(OutlineEntryContribution {
-                id: entry_id,
-                title: SharedString::from(title),
-                level,
-                source_line,
-            });
-        }
-
-        OutlineContribution {
-            entries,
-            active_entry_id,
-        }
+        self.derived_outline_contribution(cx)
     }
-}
-
-fn find_heading_source_line(lines: &[&str], title: &str, start_from_line: usize) -> Option<usize> {
-    let needle = title.trim();
-    if needle.is_empty() {
-        return None;
-    }
-    for (idx, line) in lines.iter().enumerate().skip(start_from_line) {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') && trimmed.contains(needle) {
-            return Some(idx + 1);
-        }
-    }
-    None
 }

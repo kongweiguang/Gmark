@@ -4,8 +4,10 @@
 //!
 //! 约束：严禁使用 `_ => {}` 静默吞事件；所有 `BlockEvent` 变体均须显式匹配并完成业务闭环。
 
+use std::collections::HashSet;
+
 use gmark_plugin_sdk::NoticeLevel;
-use gpui::{AppContext as _, Context, Entity, EntityId, Window};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, Window};
 
 use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
 use crate::markdown::table::TableAxisKind;
@@ -14,10 +16,19 @@ use crate::view_state::SharedMarkdownViewState;
 use super::MarkdownView;
 use super::overlays::build_table_axis_context_menu_request;
 
+/// 递归收集根块及全部子块，供增量订阅与局部运行时上下文刷新使用。
+fn collect_block_subtree(entity: &Entity<Block>, cx: &App, out: &mut Vec<Entity<Block>>) {
+    out.push(entity.clone());
+    let children = entity.read(cx).children.clone();
+    for child in &children {
+        collect_block_subtree(child, cx, out);
+    }
+}
+
 impl MarkdownView {
-    /// 为 `DocumentTree` 中所有可见块与表格单元格重新建立 `BlockEvent` 订阅。
+    /// 为 `DocumentTree` 中所有可见块与表格单元格增量同步 `BlockEvent` 订阅：
+    /// 复用实体保留原订阅，仅移除已卸载实体并订阅新增实体，避免外部同步逐项重建。
     pub(super) fn resubscribe_blocks(&mut self, cx: &mut Context<Self>) {
-        self.block_subscriptions.clear();
         let mut blocks: Vec<Entity<Block>> = self
             .tree
             .visible_blocks()
@@ -29,12 +40,52 @@ impl MarkdownView {
                 .values()
                 .map(|binding| binding.cell.clone()),
         );
+        let current_ids: std::collections::HashSet<EntityId> =
+            blocks.iter().map(Entity::entity_id).collect();
+        self.block_subscriptions
+            .retain(|entity_id, _| current_ids.contains(entity_id));
         for block in blocks {
             let entity_id = block.entity_id();
+            if self.block_subscriptions.contains_key(&entity_id) {
+                continue;
+            }
             let sub = cx.subscribe(&block, move |this, block, event, cx| {
                 this.handle_block_event(entity_id, block, event, cx);
             });
-            self.block_subscriptions.push(sub);
+            self.block_subscriptions.insert(entity_id, sub);
+        }
+    }
+
+    /// 只移除被替换/删除实体的订阅并为新增或变更根子树增量订阅，避免每次安装扫描全树。
+    pub(super) fn resubscribe_blocks_incremental(
+        &mut self,
+        removed_entities: &[EntityId],
+        changed_roots: &[Entity<Block>],
+        cx: &mut Context<Self>,
+    ) {
+        for entity_id in removed_entities {
+            self.block_subscriptions.remove(entity_id);
+        }
+        let mut blocks = Vec::new();
+        let mut changed_root_ids = HashSet::new();
+        for root in changed_roots {
+            changed_root_ids.insert(root.entity_id());
+            collect_block_subtree(root, cx, &mut blocks);
+        }
+        for binding in self.table_cells.values() {
+            if changed_root_ids.contains(&binding.table_block.entity_id()) {
+                blocks.push(binding.cell.clone());
+            }
+        }
+        for block in blocks {
+            let entity_id = block.entity_id();
+            if self.block_subscriptions.contains_key(&entity_id) {
+                continue;
+            }
+            let sub = cx.subscribe(&block, move |this, block, event, cx| {
+                this.handle_block_event(entity_id, block, event, cx);
+            });
+            self.block_subscriptions.insert(entity_id, sub);
         }
     }
 
@@ -60,7 +111,7 @@ impl MarkdownView {
                 self.refresh_workspace_link_completion(&block, cx);
                 self.commit_tree_to_shared_document(cx);
                 self.sync_live_cursor_and_selection(cx);
-                self.sync_spellcheck_state(cx);
+                self.sync_spellcheck_after_block_change(cx);
                 self.request_typewriter_scroll();
             }
             BlockEvent::SelectionChanged => {
@@ -70,7 +121,7 @@ impl MarkdownView {
                 }
                 self.refresh_workspace_link_completion(&block, cx);
                 self.sync_live_cursor_and_selection(cx);
-                self.sync_spellcheck_state(cx);
+                self.sync_spellcheck_after_block_change(cx);
                 self.request_typewriter_scroll();
                 self.bump_accessibility_revision();
                 cx.notify();

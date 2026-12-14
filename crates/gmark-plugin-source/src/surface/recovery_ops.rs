@@ -49,14 +49,60 @@ impl SourceSurfaceView {
     }
 
     /// Seals the recovery worker into `Discarded` and synchronously deletes the journal on disk.
+    /// 多视图关闭会按文档逐视图调用；进入终态后其余视图必须幂等成功。
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
-        if self.recovery_dir.is_none() && !self.document.recovery_state().has_active_journal() {
+        let recovery = self.document.recovery_state();
+        if recovery.is_discarded()
+            || (self.recovery_dir.is_none() && !recovery.has_active_journal())
+        {
             return Ok(());
         }
-        self.document
-            .recovery_state()
+        recovery
             .discard_and_flush(RECOVERY_FLUSH_TIMEOUT)
             .map_err(|error| anyhow::anyhow!(error))
+    }
+
+    /// 最后一个持有者关闭脏 Source 时补交不可变最终快照（Resident），再排入 Flush ACK；
+    /// Paged 已按事务顺序入队，不能把快照伪装成命令。
+    pub(super) fn enqueue_close_snapshot_and_flush(&mut self) -> Result<()> {
+        let recovery = self.document.recovery_state();
+        if !recovery.has_active_journal() {
+            return Ok(());
+        }
+        let snapshot = self.document.save_snapshot()?;
+        if snapshot.source_format.is_some() {
+            let revision = snapshot.revision;
+            let record = RecoveryRecord {
+                action: RecoveryAction::Transaction(Transaction::new(revision, Vec::new())),
+                selection: Some(self.document.selection()),
+                view_id: DocumentViewId::source(),
+            };
+            recovery
+                .enqueue(RecoveryJob::Record {
+                    revision,
+                    snapshot,
+                    record,
+                })
+                .map_err(|error| anyhow::anyhow!(error))?;
+        }
+        recovery
+            .request_flush_async()
+            .map_err(|error| anyhow::anyhow!(error))
+    }
+
+    /// 将格式/行尾等非事务正文变更作为最新不可变快照排入同一恢复队列；
+    /// 若撤销回到 clean 则由 `enqueue_recovery_action` 转为 clean checkpoint。
+    pub(super) fn enqueue_recovery_snapshot(
+        &mut self,
+        selection: Option<SourceSelection>,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = DocumentRevision(self.document.revision());
+        self.enqueue_recovery_action(
+            RecoveryAction::Transaction(Transaction::new(revision, Vec::new())),
+            selection,
+            cx,
+        );
     }
 
     pub(super) fn enqueue_recovery_edit(

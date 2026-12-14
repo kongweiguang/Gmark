@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{ControllerError, DocumentId};
 use gmark_paged_document::ExternalChange;
 use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEvent};
 use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
@@ -65,20 +65,30 @@ impl SourceSurfaceView {
         let soft_wrap = self.soft_wrap;
 
         if let Some(existing) = self.row_lines.get(&line).cloned() {
-            let needs_text_sync = existing.read(cx).text() != window_row.text.as_ref()
-                && !existing.read(cx).has_ime_composition();
+            // 同行文档内容变化与活跃 IME 组合态冲突时必须先拒绝组合，避免旧组合文本
+            // 在提交时按新行窗口反向 diff 覆盖兄弟视图刚写入的内容；拒绝后仍同步行文本。
+            let had_ime_conflict = {
+                let source_line = existing.read(cx);
+                source_line.text() != window_row.text.as_ref() && source_line.has_ime_composition()
+            };
+            let window_text = window_row.text.clone();
             self.suppress_line_edit_sync = true;
             existing.update(cx, |source_line, cx| {
+                if had_ime_conflict {
+                    source_line.reject_ime_conflict(cx);
+                }
                 source_line.set_layout_identity(identity);
                 source_line.set_read_only(read_only);
                 source_line.set_soft_wrap(soft_wrap, cx);
                 source_line.set_syntax_highlight(lang_key, syntax_ctx, syntax_spans, cx);
+                let needs_text_sync = source_line.text() != window_text.as_ref()
+                    && (had_ime_conflict || !source_line.has_ime_composition());
                 if needs_text_sync {
                     let old_len = source_line.text().len();
                     let cur = source_line.selected_range();
                     source_line.replace_text_in_visible_range(
                         0..old_len,
-                        window_row.text.as_ref(),
+                        window_text.as_ref(),
                         Some(cur),
                         false,
                         cx,
@@ -140,6 +150,32 @@ impl SourceSurfaceView {
         self.row_subscriptions.retain(|line, _| keep.contains(line));
     }
 
+    /// 校验行窗口仍对应当前文档的同一行与原文；修订漂移但原文未变时需由调用方
+    /// 先确认行范围未移动，内容或边界失配则拒绝把本地 diff 写回共享正文。
+    pub(super) fn row_window_matches_document(
+        &self,
+        line: usize,
+        row_win: &BoundedLineWindow,
+    ) -> bool {
+        let Some(line_range) = self.document.line_range(line as u64) else {
+            return false;
+        };
+        if !row_win.leading_truncated && row_win.content_range.start != line_range.start {
+            return false;
+        }
+        if !row_win.trailing_truncated && row_win.replace_range.end != line_range.end {
+            return false;
+        }
+        if row_win.content_range.start > row_win.content_range.end
+            || row_win.content_range.end > self.document.len()
+        {
+            return false;
+        }
+        self.document
+            .read_range(row_win.content_range.clone())
+            .is_ok_and(|bytes| bytes == row_win.text.as_bytes())
+    }
+
     /// Pulls peer controller updates immediately (also invoked by background event polling).
     pub fn sync_from_shared_document(&mut self, cx: &mut Context<Self>) {
         let current_revision = self.document.revision();
@@ -160,6 +196,7 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
+    /// Polls shared controller events; on a lagging cursor atomically resubscribes and syncs body.
     pub(super) fn poll_shared_document_events(
         &mut self,
         document_id: DocumentId,
@@ -170,6 +207,15 @@ impl SourceSurfaceView {
         };
         let events = match subscription.poll() {
             Ok(events) => events,
+            Err(ControllerError::SubscriptionLagged { .. }) => {
+                let Ok(snapshot) = subscription.resubscribe() else {
+                    return true;
+                };
+                if snapshot.dirty || snapshot.revision.0 != self.last_observed_revision {
+                    self.sync_from_shared_document(cx);
+                }
+                return false;
+            }
             Err(_) => return true,
         };
         if events.is_empty() {

@@ -10,25 +10,36 @@
 mod asset_sync;
 mod block_actions;
 mod block_commands;
+#[allow(dead_code)]
+mod block_contract;
 mod block_events;
 mod block_ops;
 mod commands;
 mod context_menu;
 mod cross_block_selection;
 mod custom_commands;
+mod derived_info;
 mod find_ops;
 mod focus_modes;
 mod footnote_sync;
 mod io;
 mod link_ops;
+mod live_transaction;
+#[cfg(test)]
+mod live_transaction_tests;
 mod menu;
 mod mode;
 mod overlays;
+mod projection_coordinator;
+mod projection_runtime;
+#[cfg(test)]
+mod projection_runtime_tests;
 mod projection_sync;
 mod render;
 mod render_rows;
 mod session_and_a11y;
 mod shared_doc;
+mod shared_doc_live;
 mod shared_doc_ops;
 mod source_host;
 mod spellcheck;
@@ -36,6 +47,9 @@ mod state;
 mod status_metrics;
 mod table_ops;
 mod table_runtime;
+
+#[allow(unused_imports)]
+pub(crate) use block_contract::{SourceLineDescriptor, StableBlockIdentity};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -60,13 +74,14 @@ use crate::blocks::{Block, BlockImeInteraction};
 use crate::find_replace::MarkdownFindState;
 use crate::link_completion::{WorkspaceLinkCompletionState, WorkspaceMarkdownProvider};
 use crate::markdown::footnote::FootnoteRegistry;
-use crate::projection::PreparedSplitProjection;
+use crate::projection::PreparedProjection;
 use crate::table::{TableCellBinding, TableCellRectangle};
 use crate::tree::DocumentTree;
 use crate::view_state::{MarkdownTabIdentity, MarkdownViewState, SharedMarkdownViewState};
 use table_runtime::TableAxisSelection;
 
 pub use context_menu::build_editor_context_menu_items;
+pub use derived_info::DerivedInfoMetrics;
 pub use focus_modes::{
     TYPEWRITER_MIN_TOP_PADDING, TYPEWRITER_VIEWPORT_RATIO, editor_bottom_padding,
     editor_top_padding, focus_row_opacity, typewriter_target_y,
@@ -124,8 +139,9 @@ pub struct MarkdownView {
     pub(super) footnote_registry: Arc<FootnoteRegistry>,
     pub(super) render_assets: SharedRenderAssetManager,
     pub(super) render_asset_tasks: HashMap<AssetKey, (Task<()>, AssetLoadToken)>,
-    pub(super) prepared_projection: Option<PreparedSplitProjection>,
-    pub(super) block_subscriptions: Vec<Subscription>,
+    pub(super) prepared_projection: Option<PreparedProjection>,
+    pub(super) projection_runtime: projection_runtime::ProjectionRuntime,
+    pub(super) block_subscriptions: HashMap<EntityId, Subscription>,
     pub(super) active_block_id: Option<EntityId>,
     pub(super) active_source_line: usize,
     pub(super) live_cursor_position: Option<(usize, usize)>,
@@ -140,6 +156,9 @@ pub struct MarkdownView {
     pub(super) table_axis_selection: Option<TableAxisSelection>,
     pub(super) table_selection: Option<(EntityId, TableCellRectangle)>,
     pub(super) find_state: MarkdownFindState,
+    pub(super) find_matches_revision: u64,
+    pub(super) live_mutation_resync_epoch: u64,
+    pub(super) derived: derived_info::DerivedViewState,
     pub(super) go_to_visible: bool,
     pub(super) go_to_input: Entity<TextInput>,
     pub(super) link_completion: Option<WorkspaceLinkCompletionState>,
@@ -156,10 +175,12 @@ pub struct MarkdownView {
     pub(super) status_message: Option<SharedString>,
     pub(super) error: Option<SharedString>,
     pub(super) recovery_dir: Option<PathBuf>,
-    pub(super) recovery_base_source: String,
+    pub(super) pending_live_recovery: Option<live_transaction::PendingLiveRecovery>,
+    pub(super) live_observed_table_cell_count: usize,
     pub(super) recovery_debounce_task: Option<Task<()>>,
     pub(super) spellcheck_task: Option<Task<()>>,
     pub(super) last_spell_check_enabled: bool,
+    pub(super) spellcheck_diagnostics_active: bool,
     pub(super) event_sink: Option<PaneItemEventSink>,
     pub(super) _source_subscription: Subscription,
     pub(super) _find_subscriptions: Vec<Subscription>,
@@ -200,7 +221,13 @@ impl MarkdownView {
         let initial_view_state =
             Self::register_process_view_state(file_path.as_deref(), tab_state_id, cx);
         let last_observed_revision = document.revision();
-        let recovery_base_source = document.text();
+        if let Some(recovery_dir) = config.recovery_dir.as_deref()
+            && let Err(error) = document
+                .recovery_state()
+                .configure_worker_started_current(recovery_dir, file_path.as_deref())
+        {
+            eprintln!("gmark-plugin-markdown: failed to configure shared recovery worker: {error}");
+        }
         let clamped_ratio = clamp_split_ratio(config.split_ratio);
         let source_surface = source_host::build_embedded_source_surface(
             &mut document,
@@ -213,6 +240,9 @@ impl MarkdownView {
         let source_subscription =
             source_host::subscribe_embedded_source_surface(&source_surface, cx);
         let find_state = MarkdownFindState::new(cx);
+        let live_mutation_resync_epoch = document.mutation_resync_epoch();
+        let derived = derived_info::DerivedViewState::new(&document);
+        let (initial_char_revision, initial_char_count) = derived.initial_character_count();
         let go_to_placeholder =
             SharedString::from(crate::i18n::markdown_strings(cx).go_to_line_placeholder);
         let go_to_input = cx.new(|cx| {
@@ -255,14 +285,15 @@ impl MarkdownView {
             render_assets: SharedRenderAssetManager::default(),
             render_asset_tasks: HashMap::new(),
             prepared_projection: None,
-            block_subscriptions: Vec::new(),
+            projection_runtime: projection_runtime::ProjectionRuntime::default(),
+            block_subscriptions: HashMap::new(),
             active_block_id: None,
             active_source_line: 0,
             live_cursor_position: None,
             live_selection_chars: None,
-            cached_char_count_revision: AtomicU64::new(u64::MAX),
-            cached_char_count_value: AtomicUsize::new(0),
-            cached_char_count_recomputes: AtomicU64::new(0),
+            cached_char_count_revision: AtomicU64::new(initial_char_revision),
+            cached_char_count_value: AtomicUsize::new(initial_char_count),
+            cached_char_count_recomputes: AtomicU64::new(1),
             cross_block_selection: None,
             pointer_block_drag: None,
             table_cells: HashMap::new(),
@@ -270,6 +301,9 @@ impl MarkdownView {
             table_axis_selection: None,
             table_selection: None,
             find_state,
+            find_matches_revision: 0,
+            live_mutation_resync_epoch,
+            derived,
             go_to_visible: false,
             go_to_input,
             link_completion: None,
@@ -286,10 +320,12 @@ impl MarkdownView {
             status_message: None,
             error: None,
             recovery_dir: config.recovery_dir,
-            recovery_base_source,
+            pending_live_recovery: None,
+            live_observed_table_cell_count: 0,
             recovery_debounce_task: None,
             spellcheck_task: None,
             last_spell_check_enabled: crate::settings::MarkdownEditorSettings::spell_check(cx),
+            spellcheck_diagnostics_active: false,
             event_sink: config.event_sink,
             _source_subscription: source_subscription,
             _find_subscriptions: Vec::new(),
@@ -336,27 +372,53 @@ impl MarkdownView {
         self.document.recovery_state().is_recovered_from_crash()
     }
 
-    /// 供兄弟视图编辑后手动或由后台轮询触发同步，将共享文档最新修订投影到当前视图。
+    /// 同步共享文档最新修订到当前视图：小改动同步增量安装，大改动/预算回退后台执行。
     pub fn sync_from_shared_document(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.pending_live_recovery.is_some() {
+            return false;
+        }
         let current_rev = self.document.revision();
         if current_rev == self.last_observed_revision {
+            if self.projection_runtime.pending_install.is_some() {
+                let completed = self.poll_staged_projection_install(cx);
+                if completed && self.prepared_projection_revision() == Some(current_rev) {
+                    self.finish_projection_sync_ui(cx);
+                    return true;
+                }
+                return false;
+            }
+            let before = self.prepared_projection_revision();
+            self.poll_shared_projection_result(cx);
+            if self.prepared_projection_revision() != before {
+                if self.prepared_projection_revision() == Some(current_rev)
+                    && self.projection_runtime.pending_install.is_none()
+                {
+                    self.finish_projection_sync_ui(cx);
+                }
+                return true;
+            }
+            return false;
+        }
+        self.encoding_read_only_locked =
+            EncodingConversionGate::requires_confirmation(&self.document.encoding());
+        let accepted = self.refresh_projection_from_shared(false, cx);
+        if !accepted {
             return false;
         }
         self.last_observed_revision = current_rev;
-        self.encoding_read_only_locked =
-            EncodingConversionGate::requires_confirmation(&self.document.encoding());
-        self.sync_source_surface_from_shared(cx);
-        self.rebuild_projection_from_document(cx);
-        self.recompute_find_highlights(cx);
-        self.schedule_recovery_persist(cx);
-        self.bump_accessibility_revision();
-        cx.emit(MarkdownViewEvent::ContentChanged {
-            revision: current_rev,
-            dirty: self.document.is_dirty(),
-        });
-        cx.notify();
+        if self.prepared_projection_revision() == Some(current_rev) {
+            self.finish_projection_sync_ui(cx);
+        } else {
+            // 投影仍需后台/分帧安装时，先恢复共享恢复日志的防抖调度，
+            // 避免大文档外部修改在安装完成前没有恢复快照。
+            self.schedule_recovery_persist(cx);
+            cx.notify();
+        }
         true
     }
+
+    /// 主线程局部投影同步软预算（毫秒），供回归与外围诊断共享真值。
+    pub const PROJECTION_SYNC_BUDGET_MS: u64 = projection_runtime::PROJECTION_SYNC_BUDGET_MS;
 
     fn register_process_view_state(
         file_path: Option<&std::path::Path>,
@@ -377,7 +439,7 @@ impl MarkdownView {
         let query_input = self.find_state.query_input.clone();
         let query_sub = cx.subscribe(&query_input, |this, _, event, cx| match event {
             TextInputEvent::Changed(_) => {
-                this.recompute_find_highlights(cx);
+                this.refresh_find_matches_async(cx);
                 cx.notify();
             }
             TextInputEvent::Submitted(_) => {
@@ -432,23 +494,89 @@ impl MarkdownView {
                 cx.background_executor()
                     .timer(Duration::from_millis(SHARED_SYNC_POLL_MS))
                     .await;
-                let Ok(events) = subscription.poll() else {
-                    break;
+                let events = match subscription.poll() {
+                    Ok(events) => events,
+                    Err(gmark_document_runtime::ControllerError::SubscriptionLagged { .. }) => {
+                        let Ok(snapshot) = subscription.resubscribe() else {
+                            break;
+                        };
+                        if snapshot.document_id != document_id {
+                            break;
+                        }
+                        let alive = weak
+                            .update(cx, |this, cx| {
+                                this.resync_after_subscription_lag(snapshot.revision.0, cx);
+                            })
+                            .is_ok();
+                        if !alive {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(_) => break,
                 };
                 if events.is_empty() {
+                    let alive = weak
+                        .update(cx, |this, cx| {
+                            this.poll_live_mutation_resync(cx);
+                            let before = this.prepared_projection_revision();
+                            let staged_completed = this.poll_staged_projection_install(cx);
+                            this.poll_shared_projection_result(cx);
+                            let installed = staged_completed
+                                || (this.projection_runtime.pending_install.is_none()
+                                    && this.prepared_projection_revision() != before);
+                            if installed
+                                && this.prepared_projection_revision()
+                                    == Some(this.document.revision())
+                            {
+                                this.finish_projection_sync_ui(cx);
+                            }
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
                     continue;
                 }
                 let changed = events_include_body_change(&events, document_id);
                 let external_conflict = events_include_external_conflict(&events, document_id);
                 let alive = weak
                     .update(cx, |this, cx| {
+                        this.poll_live_mutation_resync(cx);
                         if external_conflict {
                             this.notify_external_conflict(cx);
                         }
                         if changed {
-                            let _ = this.sync_from_shared_document(cx);
-                        } else if !external_conflict {
-                            cx.notify();
+                            let synced = this.sync_from_shared_document(cx);
+                            if !synced
+                                && this.prepared_projection_revision()
+                                    == Some(this.document.revision())
+                            {
+                                this.sync_derived_state(cx);
+                                // 直接命令改写或自身事件已更新 last_observed_revision 时，
+                                // 仍需为滞后查找结果补做快照刷新；复杂正则已有在途任务时
+                                // 由 refresh 内部按修订/代次校验等待或替换。
+                                if this.find_state.visible
+                                    && this.find_matches_revision != this.document.revision()
+                                {
+                                    this.refresh_find_after_document_change(cx);
+                                }
+                            }
+                        } else {
+                            let before = this.prepared_projection_revision();
+                            let staged_completed = this.poll_staged_projection_install(cx);
+                            this.poll_shared_projection_result(cx);
+                            let installed = staged_completed
+                                || (this.projection_runtime.pending_install.is_none()
+                                    && this.prepared_projection_revision() != before);
+                            if installed
+                                && this.prepared_projection_revision()
+                                    == Some(this.document.revision())
+                            {
+                                this.finish_projection_sync_ui(cx);
+                            } else if !external_conflict {
+                                cx.notify();
+                            }
                         }
                     })
                     .is_ok();
@@ -478,19 +606,39 @@ impl MarkdownView {
 }
 
 impl Drop for MarkdownView {
+    /// 最后一个持有者关闭时只异步提交只读快照与 Flush/Checkpoint 屏障，
+    /// 不在 Drop 中等待磁盘 ACK 或 join worker，避免退出/关标签阻塞 UI。
     fn drop(&mut self) {
-        self.recovery_debounce_task = None;
-        if !self.document.is_dirty()
-            && self.document.lease_count() <= 1
-            && !self.document.recovery_state().is_discarded()
-            && self.document.recovery_state().has_active_journal()
-            && let Err(error) = self.document.recovery_state().checkpoint_and_clear(
-                self.document.revision(),
-                self.file_path.as_deref(),
-                self.document.text(),
-            )
-        {
-            eprintln!("markdown view drop recovery cleanup failed: {error}");
+        self.find_state.cancel_background_search();
+        self.cancel_projection_tasks();
+        if self.document.lease_count() <= 1 {
+            self.document.projection_coordinator.clear_all();
         }
+        let had_pending = self.pending_live_recovery.is_some();
+        self.pending_live_recovery = None;
+        self.document.clear_live_recovery_pending();
+        self.recovery_debounce_task = None;
+        if had_pending
+            || self.document.recovery_state().is_discarded()
+            || self.document.lease_count() > 1
+        {
+            return;
+        }
+        let snapshot = match self.document.handle().lock() {
+            Ok(controller) => controller.save_snapshot(),
+            Err(error) => {
+                eprintln!("markdown view drop could not capture recovery snapshot: {error}");
+                return;
+            }
+        };
+        let dirty = self.document.is_dirty();
+        let selection = Some(self.document.selection());
+        let view_mode = self.view_mode.as_session_str();
+        self.document.recovery_state().enqueue_close_barrier(
+            snapshot,
+            dirty,
+            selection,
+            Some(view_mode),
+        );
     }
 }

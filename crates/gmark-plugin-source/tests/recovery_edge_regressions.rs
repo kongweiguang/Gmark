@@ -21,7 +21,10 @@ use gmark_paged_document::{
 };
 use gmark_plugin_sdk::DocumentOpenRequest;
 use gmark_plugin_source::recovery::RecoveryJob;
-use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory, SourceSurfaceView};
+use gmark_plugin_source::{
+    SourceOpenOptions, SourcePluginFactory, SourceSurfaceView, retired_recovery_journal_path,
+    suppression_marker_path,
+};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -348,4 +351,201 @@ fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
         ResidentRecoveryReadStatus::Complete
     );
     assert_eq!(recovered[0].source, "AFTER v1\n");
+}
+
+fn add_cleanup_blockers(journal: &std::path::Path) -> (Vec<u8>, PathBuf, PathBuf) {
+    let bytes = fs::read(journal).expect("read real journal bytes");
+    fs::remove_file(journal).expect("remove journal file");
+    fs::create_dir(journal).expect("replace journal with non-empty directory");
+    fs::write(journal.join("busy"), b"lock").expect("write journal dir child");
+    let retired = retired_recovery_journal_path(journal);
+    fs::create_dir_all(&retired).expect("create retired blocker dir");
+    fs::write(retired.join("busy"), b"lock").expect("write retired blocker child");
+    let marker = suppression_marker_path(journal);
+    fs::write(&marker, b"invalid suppression marker").expect("write invalid marker blocker");
+    (bytes, retired, marker)
+}
+
+fn restore_cleanup_blockers(
+    journal: &std::path::Path,
+    bytes: Vec<u8>,
+    retired: &std::path::Path,
+    marker: &std::path::Path,
+) {
+    let _ = fs::remove_dir_all(journal);
+    fs::write(journal, bytes).expect("restore real journal file");
+    let _ = fs::remove_dir_all(retired);
+    let _ = fs::remove_file(marker);
+}
+
+/// Checkpoint 在删除旧日志与降级抑制都失败时必须保留准确命令且不推进 barrier；
+/// 错误重复读取保持粘滞，目录修复后同修订重试才能清理旧日志而不复活。
+#[gpui::test]
+fn checkpoint_cleanup_failure_retains_command_until_same_revision_retry_succeeds(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("resident-checkpoint-failure.txt");
+    let recovery_dir = dir.path().join("recovery");
+    fs::write(&path, "clean v1\n").expect("write");
+    let factory = SourcePluginFactory::new(SourceOpenOptions {
+        recovery_dir: Some(recovery_dir.clone()),
+        ..SourceOpenOptions::default()
+    });
+    let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let handle = visual.update(|_window, cx| {
+        factory
+            .create_source_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open resident")
+    });
+    let surface = handle.surface().clone();
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..5, "EDIT1", cx));
+        });
+    });
+    let old_journal = flush_resident_edit(&surface, visual, &None);
+    let snapshot = surface
+        .read_with(visual, |view, _| view.document().save_snapshot())
+        .expect("checkpoint snapshot");
+    let recovery = surface.read_with(visual, |view, _| view.document().recovery_state());
+    let (journal_bytes, retired, marker) = add_cleanup_blockers(&old_journal);
+
+    assert!(
+        recovery
+            .checkpoint_and_flush(
+                snapshot.revision,
+                snapshot.clone(),
+                None,
+                Some(Duration::from_secs(2)),
+            )
+            .is_err(),
+        "blocked cleanup must report failure"
+    );
+    assert!(recovery.has_failed_commands());
+    assert!(
+        old_journal.exists(),
+        "failed checkpoint must keep old journal"
+    );
+    assert!(
+        recovery.retry_failed(Duration::from_secs(2)).is_err(),
+        "sticky failure must not be forgotten after first read"
+    );
+    assert!(
+        recovery.retry_failed(Duration::from_secs(2)).is_err(),
+        "sticky failure must persist until cleanup actually succeeds"
+    );
+    assert!(old_journal.exists());
+
+    restore_cleanup_blockers(&old_journal, journal_bytes, &retired, &marker);
+    recovery
+        .checkpoint_and_flush(
+            snapshot.revision,
+            snapshot.clone(),
+            None,
+            Some(Duration::from_secs(2)),
+        )
+        .expect("same-revision checkpoint retry after repair");
+    assert!(!recovery.has_failed_commands());
+    assert!(
+        !old_journal.exists(),
+        "retried checkpoint must delete old journal"
+    );
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan after repair")
+            .is_empty(),
+        "retried checkpoint must not resurrect old log"
+    );
+}
+
+/// Discard 删除与抑制都失败时不得提前标记 Discarded 或吞掉命令；修复目录后
+/// 通过既有重试入口成功清理，之后重复 Discard 才幂等成功。
+#[gpui::test]
+fn discard_cleanup_failure_keeps_command_retryable_until_repaired(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("resident-discard-failure.txt");
+    let recovery_dir = dir.path().join("recovery");
+    fs::write(&path, "alpha\n").expect("write");
+    let factory = SourcePluginFactory::new(SourceOpenOptions {
+        recovery_dir: Some(recovery_dir.clone()),
+        ..SourceOpenOptions::default()
+    });
+    let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let handle = visual.update(|_window, cx| {
+        factory
+            .create_source_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open resident")
+    });
+    let surface = handle.surface().clone();
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..5, "ONE", cx));
+        });
+    });
+    let old_journal = flush_resident_edit(&surface, visual, &None);
+    let recovery = surface.read_with(visual, |view, _| view.document().recovery_state());
+    let (journal_bytes, retired, marker) = add_cleanup_blockers(&old_journal);
+
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, _| {
+            let outcome = view.discard_unsaved(1).expect("discard unsaved session");
+            assert!(matches!(
+                outcome,
+                gmark_plugin_sdk::DiscardOutcome::Discarded { .. }
+            ));
+            assert!(
+                view.checkpoint_discarded_recovery().is_err(),
+                "failed cleanup must not be reported as discarded"
+            );
+            assert!(!view.document().recovery_state().is_discarded());
+            assert!(view.document().recovery_state().has_failed_commands());
+            assert!(
+                view.checkpoint_discarded_recovery().is_err(),
+                "repeating discard while still blocked must fail, not silently succeed"
+            );
+            assert!(!view.document().recovery_state().is_discarded());
+        });
+    });
+    assert!(old_journal.exists());
+
+    restore_cleanup_blockers(&old_journal, journal_bytes, &retired, &marker);
+    recovery
+        .retry_failed(Duration::from_secs(2))
+        .expect("retained discard command must clean after repair");
+    assert!(recovery.is_discarded());
+    assert!(!recovery.has_failed_commands());
+    assert!(recovery.journal_path().is_none());
+    assert!(
+        !old_journal.exists(),
+        "retried discard must delete old journal"
+    );
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan after repair")
+            .is_empty(),
+        "retried discard must not resurrect discarded content"
+    );
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, _| {
+            view.checkpoint_discarded_recovery()
+                .expect("discard after confirmed cleanup must be idempotent");
+        });
+    });
 }

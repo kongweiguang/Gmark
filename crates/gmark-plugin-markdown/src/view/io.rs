@@ -36,6 +36,10 @@ pub enum MarkdownSaveMode {
 impl MarkdownView {
     /// 内容变脏后启动防抖后台写入；撤销/删空回干净态时立即清理残留 `.journal`。
     pub(super) fn schedule_recovery_persist(&mut self, cx: &mut Context<Self>) {
+        if self.has_pending_recovery_input() {
+            self.recovery_debounce_task = None;
+            return;
+        }
         if self.recovery_dir.is_none() || self.document.recovery_state().is_discarded() {
             self.recovery_debounce_task = None;
             return;
@@ -60,8 +64,8 @@ impl MarkdownView {
                 .timer(Duration::from_millis(RECOVERY_DEBOUNCE_MS))
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                if let Err(error) = this.flush_recovery_checkpoint_now(cx) {
-                    eprintln!("markdown crash recovery write failed: {error}");
+                if let Err(error) = this.enqueue_recovery_checkpoint_now() {
+                    eprintln!("markdown crash recovery enqueue failed: {error}");
                     let ui = markdown_strings(cx);
                     this.queue_notice(
                         NoticeLevel::Warning,
@@ -74,8 +78,11 @@ impl MarkdownView {
         self.recovery_debounce_task = Some(task);
     }
 
-    /// 立即将当前脏文档内容写入 `recovery_dir` 磁盘恢复日志，返回是否写入了新记录。
-    pub fn flush_recovery_checkpoint_now(&mut self, cx: &mut Context<Self>) -> Result<bool> {
+    /// 防抖后台任务只非阻塞排入共享 worker，不在 UI 线程等待磁盘 ACK。
+    fn enqueue_recovery_checkpoint_now(&mut self) -> Result<bool> {
+        if self.has_pending_recovery_input() {
+            return Ok(false);
+        }
         let Some(recovery_dir) = self.recovery_dir.clone() else {
             return Ok(false);
         };
@@ -88,34 +95,79 @@ impl MarkdownView {
             }
             return Ok(false);
         }
-        let current_source = self.document.text();
         let selection = self.document.selection();
         let view_mode = self.view_mode.as_session_str();
-        let written = self.document.recovery_state().record_dirty_snapshot(
-            &recovery_dir,
-            self.file_path.clone(),
-            &self.recovery_base_source,
-            &current_source,
-            selection,
-            view_mode,
-        )?;
+        self.document
+            .recovery_state()
+            .enqueue_dirty_current_snapshot(
+                &recovery_dir,
+                self.file_path.clone(),
+                selection,
+                view_mode,
+            )?;
+        Ok(true)
+    }
+
+    /// 显式重试共享 worker 中保留的失败写命令，并保持失败提示可见。
+    pub fn retry_recovery_failed(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        if let Err(error) = self
+            .document
+            .recovery_state()
+            .retry_failed(Duration::from_secs(2))
+        {
+            let ui = markdown_strings(cx);
+            self.queue_notice(
+                NoticeLevel::Warning,
+                format!("{}{error}", ui.recovery_write_failed_prefix),
+                cx,
+            );
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// 立即将当前脏文档内容写入 `recovery_dir` 磁盘恢复日志，返回是否写入了新记录。
+    pub fn flush_recovery_checkpoint_now(&mut self, cx: &mut Context<Self>) -> Result<bool> {
+        if self.has_pending_recovery_input() {
+            return Ok(false);
+        }
+        let Some(recovery_dir) = self.recovery_dir.clone() else {
+            return Ok(false);
+        };
+        if self.document.recovery_state().is_discarded() {
+            return Ok(false);
+        }
+        if !self.document.is_dirty() {
+            if self.document.recovery_state().has_active_journal() {
+                self.checkpoint_clean_recovery()?;
+            }
+            return Ok(false);
+        }
+        let selection = self.document.selection();
+        let view_mode = self.view_mode.as_session_str();
+        let written = self
+            .document
+            .recovery_state()
+            .record_dirty_current_snapshot(
+                &recovery_dir,
+                self.file_path.clone(),
+                selection,
+                view_mode,
+            )?;
         let _ = cx;
         Ok(written)
     }
 
     fn checkpoint_clean_recovery(&mut self) -> Result<()> {
-        let revision = self.document.revision();
-        let clean_source = self.document.text();
-        self.recovery_base_source = clean_source.clone();
-        self.document.recovery_state().checkpoint_and_clear(
-            revision,
-            self.file_path.as_deref(),
-            clean_source,
-        )
+        self.document.ensure_no_pending_live_recovery()?;
+        self.document
+            .recovery_state()
+            .checkpoint_current_and_clear(self.file_path.as_deref())
     }
 
     /// 显式将非 UTF-8 文档转为 UTF-8 并解除只读保护门禁，同时刷新所有已挂载块与统一源码表面。
     pub fn unlock_encoding_convert_to_utf8(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        self.document.ensure_no_pending_live_recovery()?;
         let target = TextEncoding::Utf8 { bom: false };
         self.source_surface
             .update(cx, |source, cx| source.unlock_encoding_convert_to_utf8(cx))?;
@@ -141,6 +193,9 @@ impl MarkdownView {
 
     /// 解除非 UTF-8 编码只读门禁同时保留原始编码。
     pub fn unlock_encoding_keep_original(&mut self, cx: &mut Context<Self>) {
+        if self.has_pending_recovery_input() {
+            return;
+        }
         self.source_surface
             .update(cx, |source, cx| source.unlock_encoding_keep_original(cx));
         self.encoding_read_only_locked = false;
@@ -153,6 +208,14 @@ impl MarkdownView {
 
     /// 评估保存前置门禁（未命名另存为、非 UTF-8 编码确认、磁盘外部冲突与干净跳过）。
     pub fn prepare_save(&self, mode: SaveMode) -> Result<PreparedSave> {
+        if self.has_pending_recovery_input() || self.document.has_pending_recovery_input() {
+            let reason = self
+                .pending_recovery_error()
+                .unwrap_or_else(|| "pending live recovery input".to_owned());
+            return Ok(PreparedSave::Unsupported(format!(
+                "Live recovery input must be retried or backed up before saving: {reason}"
+            )));
+        }
         let encoding = self.document.encoding();
         let dirty = self.document.is_dirty();
         let (target_path, explicit_utf8, is_save_as) = match mode {
@@ -219,6 +282,7 @@ impl MarkdownView {
         save_mode: MarkdownSaveMode,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.document.ensure_no_pending_live_recovery()?;
         if self.has_active_ime_composition(cx) {
             bail!("cannot save while IME composition is active");
         }
@@ -294,8 +358,6 @@ impl MarkdownView {
             source.set_external_conflict(false, cx);
             source.sync_from_shared_document(cx);
         });
-        let clean_source = self.document.text();
-        self.recovery_base_source = clean_source.clone();
         self.recovery_debounce_task = None;
         if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
             let _ = shared.rekey_tab(
@@ -303,11 +365,11 @@ impl MarkdownView {
                 MarkdownTabIdentity::saved(target_path, self.tab_state_id),
             );
         }
-        if let Err(error) = self.document.recovery_state().checkpoint_and_clear(
-            self.last_observed_revision,
-            Some(target_path),
-            clean_source,
-        ) {
+        if let Err(error) = self
+            .document
+            .recovery_state()
+            .checkpoint_current_and_clear(Some(target_path))
+        {
             eprintln!("markdown crash recovery checkpoint cleanup failed: {error}");
             let ui = markdown_strings(cx);
             self.queue_notice(
@@ -403,6 +465,9 @@ impl MarkdownView {
 
     /// 按预期租约数安全丢弃未保存修改；租约数不匹配时拒绝丢弃，防止误清兄弟窗格修改。
     pub fn discard_unsaved(&mut self, expected_owned_leases: usize) -> Result<DiscardOutcome> {
+        if self.has_pending_recovery_input() {
+            bail!("pending live recovery input blocks discarding changes");
+        }
         if !self.document.is_dirty() {
             return Ok(DiscardOutcome::NotDirty);
         }
@@ -427,16 +492,11 @@ impl MarkdownView {
 
     /// 封锁后续恢复写入进入 `Discarded` 终态，取消防抖任务并同步删除磁盘恢复日志。
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
-        self.document.recovery_state().mark_discarded();
+        self.document.ensure_no_pending_live_recovery()?;
         self.recovery_debounce_task = None;
-        let revision = self.document.revision();
-        let clean_source = self.document.text();
-        self.recovery_base_source = clean_source.clone();
-        self.document.recovery_state().discard_and_clear(
-            revision,
-            self.file_path.as_deref(),
-            clean_source,
-        )
+        self.document
+            .recovery_state()
+            .discard_current_and_clear(self.file_path.as_deref())
     }
 
     /// 主动检测磁盘文件是否相对基线发生外部修改，并更新 `has_external_conflict` 标志。
@@ -457,6 +517,7 @@ impl MarkdownView {
 
     /// 从磁盘重新加载 Markdown 文件，重建投影树与编码只读门禁。
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        self.document.ensure_no_pending_live_recovery()?;
         let Some(path) = self.file_path.clone() else {
             bail!("cannot reload untitled markdown document");
         };
@@ -489,19 +550,18 @@ impl MarkdownView {
             self.encoding_read_only_locked =
                 EncodingConversionGate::requires_confirmation(&self.document.encoding());
             self.last_observed_revision = self.document.revision();
-            let reloaded_text = self.document.text();
-            self.recovery_base_source = reloaded_text.clone();
             self.recovery_debounce_task = None;
-            if let Err(error) = self.document.recovery_state().checkpoint_and_clear(
-                self.last_observed_revision,
-                Some(&path),
-                reloaded_text,
-            ) {
+            if let Err(error) = self
+                .document
+                .recovery_state()
+                .checkpoint_current_and_clear(Some(&path))
+            {
                 eprintln!("markdown crash recovery cleanup after reload failed: {error}");
             }
             self.sync_source_surface_from_shared(cx);
             self.rebuild_projection_from_document(cx);
-            self.recompute_find_highlights(cx);
+            self.refresh_footnote_registry(cx);
+            self.sync_derived_after_tree_ready(cx);
             self.bump_accessibility_revision();
             Ok(())
         })();

@@ -187,11 +187,14 @@ pub(crate) use recent::{
 
 pub(crate) use cli_tool::{install_cli_tool, uninstall_cli_tool};
 use dispatch::dispatch_global_menu_action;
-#[cfg(test)]
 pub(crate) use dispatch::request_quit_application;
 pub(crate) use dispatch::{
     abort_pending_quit, continue_pending_quit, dispatch_menu_action,
     reopen_closed_tab_on_workbench, request_update_quit_application,
+};
+#[cfg(test)]
+pub(crate) use dispatch::{
+    set_recovery_exit_barrier_test_error, set_recovery_join_exit_barrier_test_error,
 };
 #[cfg(any(target_os = "macos", test))]
 use format_menu::build_native_format_menu;

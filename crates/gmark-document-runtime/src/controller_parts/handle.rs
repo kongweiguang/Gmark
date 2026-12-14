@@ -188,6 +188,17 @@ impl DocumentHandle {
         self.lock()?.request_save_snapshot()
     }
 
+    /// 更新共享保存门禁，供 Markdown 共享文档向所有 Source/Save 入口同步待恢复状态。
+    pub fn set_save_blocked_reason(&self, reason: Option<String>) -> Result<(), ControllerError> {
+        self.lock()?.set_save_blocked_reason(reason);
+        Ok(())
+    }
+
+    /// 读取文档级保存门禁原因，供 Source 在 prepare 阶段先返回可见拒绝。
+    pub fn save_blocked_reason(&self) -> Result<Option<String>, ControllerError> {
+        Ok(self.lock()?.save_blocked_reason().map(str::to_owned))
+    }
+
     pub fn complete_save(
         &self,
         revision: DocumentRevision,

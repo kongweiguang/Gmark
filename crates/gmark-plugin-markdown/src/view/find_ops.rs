@@ -4,12 +4,13 @@
 
 use std::collections::HashMap;
 
-use gmark_document::Revision;
 use gmark_document_core::{SourceAffinity, SourceSelection};
 use gpui::{App, Context, EntityId, Focusable as _, SharedString, Window};
 
-use crate::find_replace::{MarkdownFindOptions, apply_replace_all, apply_replace_single};
-use crate::projection::ProjectionRegionKind;
+use crate::find_replace::{
+    FindSearchJob, MarkdownFindOptions, apply_replace_all, apply_replace_single,
+    is_complex_regex_search,
+};
 
 use super::mode::MarkdownNavigationEntry;
 use super::{CrossBlockSelection, MarkdownView, MarkdownViewEvent};
@@ -28,7 +29,7 @@ impl MarkdownView {
         }
         let focus = self.find_state.query_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        self.recompute_find_highlights(cx);
+        self.refresh_find_matches_async(cx);
         self.bump_accessibility_revision();
         cx.notify();
     }
@@ -49,8 +50,100 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         mutate(&mut self.find_state.options);
-        self.recompute_find_highlights(cx);
+        self.refresh_find_matches_async(cx);
         cx.notify();
+    }
+
+    /// 重新计算查找：关闭时跳过；普通查询同步完成，复杂正则只保留单飞后台任务。
+    pub(super) fn refresh_find_matches_async(&mut self, cx: &mut Context<Self>) {
+        if !self.find_state.visible {
+            self.find_state.cancel_background_search();
+            return;
+        }
+        let query = self.find_state.query(cx);
+        let options = self.find_state.options;
+        let snapshot = self.document.resident_snapshot();
+        let text_len = snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.len())
+            .unwrap_or_else(|| self.document.len() as usize);
+        if query.is_empty() || !is_complex_regex_search(&query, options, text_len) {
+            self.recompute_find_highlights(cx);
+            return;
+        }
+        let Some(snapshot) = snapshot else {
+            self.recompute_find_highlights(cx);
+            return;
+        };
+        let revision = snapshot.revision().get();
+        let Some(job) = self
+            .find_state
+            .begin_background_search(&query, options, revision, cx)
+        else {
+            self.sync_find_highlights_to_surfaces(cx);
+            cx.notify();
+            return;
+        };
+        let worker_job: FindSearchJob = job.clone();
+        let task = cx.spawn(async move |weak_view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let text = snapshot.text();
+                    crate::find_replace::compute_find_matches(
+                        &text,
+                        &worker_job.query,
+                        worker_job.options,
+                    )
+                })
+                .await;
+            let _ = weak_view.update(cx, |this, cx| {
+                let current_revision = this.document.revision();
+                if this
+                    .find_state
+                    .complete_background_search(&job, result, current_revision, cx)
+                {
+                    this.find_matches_revision = current_revision;
+                    this.sync_find_highlights_to_surfaces(cx);
+                    cx.notify();
+                }
+            });
+        });
+        self.find_state.background_task = Some(task);
+        self.sync_find_highlights_to_surfaces(cx);
+        cx.notify();
+    }
+
+    /// 派生状态确认修订变化后，仅在复杂正则查询可见时启动/替换单飞后台任务。
+    pub(super) fn schedule_pending_find_background(&mut self, cx: &mut Context<Self>) {
+        if !self.find_state.visible {
+            return;
+        }
+        let query = self.find_state.query(cx);
+        if query.is_empty() {
+            return;
+        }
+        let snapshot = self.document.resident_snapshot();
+        let text_len = snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.len())
+            .unwrap_or_else(|| self.document.len() as usize);
+        if is_complex_regex_search(&query, self.find_state.options, text_len) {
+            self.refresh_find_matches_async(cx);
+        }
+    }
+
+    /// 文档变化后的查找刷新：关闭时不做全文物化，复杂正则交给单飞后台任务。
+    pub(super) fn refresh_find_after_document_change(&mut self, cx: &mut Context<Self>) {
+        if !self.find_state.visible {
+            return;
+        }
+        if self.find_state.background_search_pending() {
+            self.sync_find_highlights_to_surfaces(cx);
+            return;
+        }
+        self.recompute_find_highlights(cx);
+        self.schedule_pending_find_background(cx);
     }
 
     /// 跳转到下一条或上一条查找命中，同步更新共享文档选区与高亮。
@@ -74,10 +167,20 @@ impl MarkdownView {
 
     /// 替换当前激活查找命中并同步共享文档与兄弟窗格。
     pub fn replace_current_match(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.is_editing_blocked() {
+        if self.is_editing_blocked() || self.has_pending_recovery_input() {
             return false;
         }
-        let text = self.document.text();
+        if self.document.revision() != self.find_matches_revision {
+            self.recompute_find_highlights(cx);
+            return false;
+        }
+        let Some((text, revision)) = self.text_snapshot_with_revision() else {
+            return false;
+        };
+        if revision != self.find_matches_revision {
+            self.recompute_find_highlights(cx);
+            return false;
+        }
         let replacement = self.find_state.replacement(cx);
         let Some((updated, caret)) = apply_replace_single(
             &text,
@@ -87,22 +190,32 @@ impl MarkdownView {
         ) else {
             return false;
         };
-        self.commit_replaced_text(&updated, caret, cx)
+        self.commit_replaced_text_at(revision, &updated, caret, cx)
     }
 
     /// 一次性替换全部查找命中，返回替换次数。
     pub fn replace_all_matches(&mut self, cx: &mut Context<Self>) -> usize {
-        if self.is_editing_blocked() {
+        if self.is_editing_blocked() || self.has_pending_recovery_input() {
             return 0;
         }
-        let text = self.document.text();
+        if self.document.revision() != self.find_matches_revision {
+            self.recompute_find_highlights(cx);
+            return 0;
+        }
+        let Some((text, revision)) = self.text_snapshot_with_revision() else {
+            return 0;
+        };
+        if revision != self.find_matches_revision {
+            self.recompute_find_highlights(cx);
+            return 0;
+        }
         let replacement = self.find_state.replacement(cx);
         let Some((updated, count)) =
             apply_replace_all(&text, &self.find_state.matches, &replacement)
         else {
             return 0;
         };
-        if self.commit_replaced_text(&updated, 0, cx) {
+        if self.commit_replaced_text_at(revision, &updated, 0, cx) {
             count
         } else {
             0
@@ -189,60 +302,21 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 将 0-based 源码行号解析到所属 `DocumentTree` 块实体，优先使用当前修订的 `PreparedSplitProjection`
-    /// 区域行区间，缺失或过期时回退至块首行二分扫描。
+    /// 将 0-based 源码行号解析到所属 `DocumentTree` 块实体，优先用当前修订 `PreparedProjection`
+    /// 的按行定位接口，缺失或过期时回退至块首行扫描。
     pub(super) fn block_entity_for_source_line(
         &self,
         zero_based_line: usize,
         cx: &App,
     ) -> Option<EntityId> {
-        if let Some(projection) = self.prepared_projection.as_ref()
-            && projection.revision == Revision::from_u64(self.document.revision())
+        if self
+            .prepared_projection
+            .as_ref()
+            .is_some_and(|projection| projection.revision().get() == self.document.revision())
+            && let Some(descriptor) = self.source_line_descriptor(zero_based_line)
+            && let Some(entity_id) = descriptor.entity_id
         {
-            let roots = self.tree.root_blocks();
-            let mut root_cursor = 0usize;
-            let mut best_root: Option<EntityId> = None;
-            for (region, slot) in projection.regions.iter().zip(projection.nodes.iter()) {
-                let produced = if let Some(nodes) = slot {
-                    nodes.len()
-                } else if region.kind != ProjectionRegionKind::Blank {
-                    1
-                } else {
-                    0
-                };
-                if produced == 0 {
-                    continue;
-                }
-                let range_end = (root_cursor + produced).min(roots.len());
-                if root_cursor < range_end {
-                    let first_entity = roots[root_cursor].entity_id();
-                    if region.lines.start <= zero_based_line && zero_based_line < region.lines.end {
-                        if produced > 1 {
-                            let span = region.lines.end.saturating_sub(region.lines.start).max(1);
-                            let rel = zero_based_line.saturating_sub(region.lines.start);
-                            let offset = (rel * produced / span).min(produced - 1);
-                            return roots
-                                .get(root_cursor + offset)
-                                .map(|entity| entity.entity_id())
-                                .or(Some(first_entity));
-                        }
-                        return Some(first_entity);
-                    }
-                    if region.lines.start <= zero_based_line {
-                        best_root = roots
-                            .get(range_end.saturating_sub(1))
-                            .map(|entity| entity.entity_id());
-                    } else if best_root.is_none() {
-                        return Some(first_entity);
-                    } else {
-                        break;
-                    }
-                }
-                root_cursor += produced;
-            }
-            if best_root.is_some() {
-                return best_root;
-            }
+            return Some(entity_id);
         }
 
         let visible = self.tree.visible_blocks();
@@ -307,7 +381,9 @@ impl MarkdownView {
             lines.push(format!("| {cells} |"));
         }
         let table_md = lines.join("\n");
-        let current = self.document.text();
+        let Some((current, revision)) = self.text_snapshot_with_revision() else {
+            return false;
+        };
         let next = if current.trim().is_empty() {
             format!("{table_md}\n")
         } else if current.ends_with("\n\n") {
@@ -317,16 +393,39 @@ impl MarkdownView {
         } else {
             format!("{current}\n\n{table_md}\n")
         };
-        self.commit_replaced_text(&next, next.len(), cx)
+        self.commit_replaced_text_at(revision, &next, next.len(), cx)
     }
 
+    /// 测试辅助：以当前修订提交整文替换，保留待恢复拒绝与查找命中刷新语义。
+    #[cfg(test)]
     pub(super) fn commit_replaced_text(
         &mut self,
         updated: &str,
         caret: usize,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Ok(Some((revision, _))) = self.document.commit_minimal_text_change(updated) else {
+        let revision = self.document.revision();
+        self.commit_replaced_text_at(revision, updated, caret, cx)
+    }
+
+    /// 以调用方读取正文时的 revision 提交整树替换；修订前进或待恢复时拒绝写入并刷新查找命中。
+    pub(super) fn commit_replaced_text_at(
+        &mut self,
+        expected_revision: u64,
+        updated: &str,
+        caret: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.has_pending_recovery_input() {
+            return false;
+        }
+        let Ok(Some((revision, _))) = self
+            .document
+            .commit_minimal_text_change_at(expected_revision, updated)
+        else {
+            if self.document.revision() != expected_revision {
+                self.recompute_find_highlights(cx);
+            }
             return false;
         };
         self.last_observed_revision = revision.0;
@@ -334,7 +433,8 @@ impl MarkdownView {
         let _ = self.document.set_selection(selection);
         self.sync_source_surface_from_shared(cx);
         self.rebuild_projection_from_document(cx);
-        self.recompute_find_highlights(cx);
+        self.refresh_footnote_registry(cx);
+        self.sync_derived_after_tree_ready(cx);
         self.schedule_recovery_persist(cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::ContentChanged {

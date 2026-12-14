@@ -154,6 +154,8 @@ pub enum MathPalettePage {
 /// the parent editor via `BlockEvent` emissions.
 pub struct Block {
     pub record: BlockRecord,
+    /// 每次内容缓存同步递增；供树结构重建时 O(1) 判断根块 Markdown 缓存是否可复用。
+    pub content_epoch: u64,
     pub render_cache: InlineRenderCache,
     code_highlight: Option<CodeHighlightResult>,
     pub last_successful_math_render: Option<crate::render::latex::LatexSvgRender>,

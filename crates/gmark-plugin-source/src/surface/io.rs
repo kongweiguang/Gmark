@@ -9,7 +9,8 @@ use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_document::LineEnding;
 use gmark_document_core::{
-    DocumentBackendKind, DocumentRevision, LoadingPolicy, OpenPolicyResolver, TextEncoding,
+    DocumentBackendKind, DocumentRevision, LoadingPolicy, OpenPolicyResolver, RecoveryAction,
+    TextEncoding,
 };
 use gmark_document_runtime::{ControllerError, FileIdentity, SaveFailureCode};
 use gmark_paged_document::{OpenStrategy, ProbeOptions, SearchCancellation, probe_file};
@@ -71,6 +72,11 @@ impl SourceSurfaceView {
 
     /// Evaluates save readiness with explicit non-UTF-8 encoding and external conflict gates.
     pub fn prepare_save(&self, mode: SaveMode) -> Result<PreparedSave> {
+        if let Some(reason) = self.document.save_blocked_reason() {
+            return Ok(PreparedSave::Unsupported(format!(
+                "Live recovery input must be retried or backed up before saving: {reason}"
+            )));
+        }
         let encoding = self.document.encoding();
         let dirty = self.document.is_dirty();
         let (target_path, explicit_utf8, is_save_as) = match mode {
@@ -133,6 +139,9 @@ impl SourceSurfaceView {
         save_mode: SourceSaveMode,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if let Some(reason) = self.document.save_blocked_reason() {
+            bail!("cannot save while pending live recovery input exists: {reason}");
+        }
         if self.has_active_ime_composition(cx) {
             bail!("cannot save while IME composition is active");
         }
@@ -154,7 +163,7 @@ impl SourceSurfaceView {
             && !parent.as_os_str().is_empty()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
-            self.rollback_format_before_save(formatted_before_save);
+            self.rollback_format_before_save(formatted_before_save, cx);
             return Err(error.into());
         }
 
@@ -163,12 +172,12 @@ impl SourceSurfaceView {
             Ok(Some(snap)) => snap,
             Ok(None) => {
                 self.saving = false;
-                self.rollback_format_before_save(formatted_before_save);
+                self.rollback_format_before_save(formatted_before_save, cx);
                 bail!("a save operation is already in flight");
             }
             Err(error) => {
                 self.saving = false;
-                self.rollback_format_before_save(formatted_before_save);
+                self.rollback_format_before_save(formatted_before_save, cx);
                 self.error = Some(error.to_string().into());
                 cx.notify();
                 return Err(error);
@@ -188,7 +197,7 @@ impl SourceSurfaceView {
                     .document
                     .fail_save(snapshot.revision, SaveFailureCode::Other);
                 self.saving = false;
-                self.rollback_format_before_save(formatted_before_save);
+                self.rollback_format_before_save(formatted_before_save, cx);
                 self.error = Some(error.to_string().into());
                 cx.notify();
                 return Err(anyhow::anyhow!(error.to_string()));
@@ -249,11 +258,14 @@ impl SourceSurfaceView {
     }
 
     /// Reverts the temporary pre-save format edit when snapshot acquisition or disk I/O fails.
-    fn rollback_format_before_save(&mut self, formatted_before_save: bool) {
-        if formatted_before_save {
-            let _ = self.document.undo();
+    /// The rollback is itself an ordered recovery action so the journal never keeps the
+    /// formatted-but-not-saved body after a failed save.
+    fn rollback_format_before_save(&mut self, formatted_before_save: bool, cx: &mut Context<Self>) {
+        if formatted_before_save && let Ok(true) = self.document.undo() {
+            let selection = self.document.selection();
             self.last_observed_revision = self.document.revision();
             self.invalidate_row_cache();
+            self.enqueue_recovery_action(RecoveryAction::Undo, Some(selection), cx);
         }
     }
 
@@ -464,9 +476,11 @@ impl SourceSurfaceView {
         if let Ok(true) = self.document.normalize_line_endings(ending) {
             let revision = self.document.revision();
             let dirty = self.document.is_dirty();
+            let selection = self.document.selection();
             self.last_observed_revision = revision;
             self.invalidate_row_cache();
             self.prune_row_lines_except_ime(cx);
+            self.enqueue_recovery_snapshot(Some(selection), cx);
             self.queue_pane_event(PaneItemEvent::DirtyChanged {
                 item_id: self.item_id,
                 dirty,

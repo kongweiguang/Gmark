@@ -69,6 +69,7 @@ impl DocumentController {
             redo_transactions: Vec::new(),
             active_typing_group: None,
             next_transaction_id: 1,
+            save_blocked_reason: None,
         }
     }
 
@@ -104,10 +105,24 @@ impl DocumentController {
     }
 
     /// 请求保存最新 revision，并在队列空闲时把快照交给调用方执行 IO。
+    /// 门禁位于共享控制器而非单一视图，任何嵌入入口（Source/命令路由）都不能绕过。
     pub fn request_save_snapshot(
         &mut self,
     ) -> Result<Option<DocumentSaveSnapshot>, ControllerError> {
+        if let Some(reason) = self.save_blocked_reason.clone() {
+            return Err(ControllerError::SaveBlocked(reason));
+        }
         Ok(self.save_queue.request(self.session.save_snapshot()))
+    }
+
+    /// 登记或解除文档级待恢复输入保存门禁；由共享 Live 恢复注册表保持唯一真值。
+    pub fn set_save_blocked_reason(&mut self, reason: Option<String>) {
+        self.save_blocked_reason = reason;
+    }
+
+    #[must_use]
+    pub fn save_blocked_reason(&self) -> Option<&str> {
+        self.save_blocked_reason.as_deref()
     }
 
     /// 提交保存结果并更新 dirty/identity 事件；返回已排队的下一份快照供调用方继续写入。

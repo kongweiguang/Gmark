@@ -1,0 +1,757 @@
+// @author kongweiguang
+
+//! Live 范围事务、DocumentMutationMap 重定位、原始源码保护、待恢复输入、恢复 UI 与 IME 提交回归测试。
+
+use crate::{
+    BlockEvent, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
+    MarkdownViewConfig, MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
+};
+use gmark_application::OpenEntryPoint;
+use gmark_document_core::FormatId;
+use gmark_ui::i18n::I18nManager;
+use gmark_ui::theme::ThemeManager;
+use gmark_ui::visual_preferences::VisualPreferencesManager;
+use gmark_workbench::{DocumentOpenRequest, SaveMode};
+use gpui::{
+    App, CompositionEnd, Context, Entity, EntityInputHandler as _, IntoElement, ParentElement as _,
+    Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+};
+use tempfile::TempDir;
+
+use crate::blocks::InlineTextTree;
+use crate::view::MarkdownView;
+
+fn init_test_globals(cx: &mut App) {
+    cx.set_global(ThemeManager::default());
+    cx.set_global(I18nManager::default());
+    VisualPreferencesManager::init(cx, Default::default());
+    cx.set_global(MarkdownEditorSettings::default());
+    cx.set_global(SharedRenderAssetManager::default());
+    cx.set_global(SharedMarkdownViewState::default());
+}
+
+struct MarkdownViewHost(Entity<MarkdownView>);
+
+impl Render for MarkdownViewHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+fn open_view<'a>(
+    content: &str,
+    cx: &'a mut TestAppContext,
+) -> (TempDir, Entity<MarkdownView>, &'a mut VisualTestContext) {
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("live-transaction.md");
+    std::fs::write(&path, content).expect("write markdown fixture");
+    cx.update(init_test_globals);
+    let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
+    let view = cx.update(|cx| {
+        let handle = factory
+            .create_markdown_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    path,
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open markdown view");
+        handle.markdown_view().clone()
+    });
+    let host_view = view.clone();
+    let (_, vcx) = cx.add_window_view(move |_, _| MarkdownViewHost(host_view));
+    vcx.run_until_parked();
+    (dir, view, vcx)
+}
+
+fn block_entity_by_text(
+    view: &Entity<MarkdownView>,
+    text: &str,
+    vcx: &mut VisualTestContext,
+) -> Entity<crate::Block> {
+    vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| visible.entity.read(cx).display_text() == text)
+            .expect("target block")
+            .entity
+            .clone()
+    })
+}
+
+fn emit_block_text_change(
+    block: &Entity<crate::Block>,
+    updated: &str,
+    vcx: &mut VisualTestContext,
+) {
+    let updated = updated.to_owned();
+    vcx.update(|_window, cx| {
+        block.update(cx, |block, cx| {
+            block.record.set_title(InlineTextTree::plain(updated));
+            block.sync_render_cache();
+            cx.emit(BlockEvent::Changed);
+        });
+    });
+}
+
+fn replace_block_text(
+    view: &Entity<MarkdownView>,
+    original: &str,
+    updated: &str,
+    vcx: &mut VisualTestContext,
+) {
+    let block = block_entity_by_text(view, original, vcx);
+    emit_block_text_change(&block, updated, vcx);
+}
+
+#[gpui::test]
+fn live_range_commit_preserves_unedited_source_and_rebinds_offsets(cx: &mut TestAppContext) {
+    let source = "*  保留原标记\n\nAlpha\n\n尾部保持\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let baseline = vcx.read(|cx| view.read(cx).tree().live_root_bindings().to_vec());
+    assert_eq!(baseline.len(), 3);
+    let original_revision = vcx.read(|cx| view.read(cx).document().revision());
+
+    replace_block_text(&view, "Alpha", "Alpha2", vcx);
+
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.document().text(),
+            "*  保留原标记\n\nAlpha2\n\n尾部保持\n",
+            "未编辑根块的原始列表标记、空行与文末换行必须保持原样"
+        );
+        assert_eq!(view_ref.document().revision(), original_revision + 1);
+        assert!(!view_ref.has_pending_recovery_input());
+        let after = view_ref.tree().live_root_bindings();
+        assert_eq!(after[0].source_text, "*  保留原标记");
+        assert_eq!(after[0].range, baseline[0].range);
+        assert_eq!(after[1].source_text, "Alpha2");
+        assert_eq!(after[2].source_text, "尾部保持");
+        assert_eq!(
+            view_ref
+                .tree()
+                .live_root_range_at(2)
+                .expect("suffix range")
+                .start,
+            baseline[2].range.start + 1
+        );
+    });
+
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.document().undo().expect("shared undo"));
+            assert!(view.sync_from_shared_document(cx));
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(
+            view.read(cx).document().text(),
+            source,
+            "一次撤销恢复编辑前原始源码"
+        );
+    });
+}
+
+#[gpui::test]
+fn stale_live_commit_keeps_pending_input_blocks_save_and_backup_restores_authority(
+    cx: &mut TestAppContext,
+) {
+    let (dir, view, vcx) = open_view("First\n\nSecond\n", cx);
+
+    // 兄弟视图在同一根块尾部继续输入：mutation map 与受保护根块交叠，拒绝覆盖。
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(13..13, "X")
+            .expect("sibling edit");
+    });
+    replace_block_text(&view, "Second", "Second2", vcx);
+
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "First\n\nSecondX\n");
+        assert!(
+            view_ref.document().request_save_snapshot().is_err(),
+            "待恢复输入未处理前禁止保存"
+        );
+        assert!(
+            view_ref
+                .source_surface()
+                .read(cx)
+                .document()
+                .request_save_snapshot()
+                .is_err(),
+            "嵌入 Source 必须共享同一保存门禁，不能绕过 Markdown 写出旧正文"
+        );
+        assert!(matches!(
+            view_ref
+                .source_surface()
+                .read(cx)
+                .prepare_save(SaveMode::Save),
+            Ok(gmark_workbench::PreparedSave::Unsupported(_))
+        ));
+        assert!(matches!(
+            view_ref.prepare_save(SaveMode::Save),
+            Ok(gmark_workbench::PreparedSave::Unsupported(_))
+        ));
+        assert!(
+            !view_ref.can_detach(cx).is_allowed(),
+            "待恢复输入必须阻止分离/关闭"
+        );
+        assert!(
+            !view_ref.document().undo().expect("undo while pending"),
+            "待恢复文字未备份前撤销不能覆盖可见内容"
+        );
+        assert!(
+            view_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .any(|visible| visible.entity.read(cx).display_text() == "Second2"),
+            "可见树必须保留用户输入"
+        );
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(
+                !view.sync_from_shared_document(cx),
+                "待恢复期间不得用权威投影覆盖可见树"
+            );
+            assert!(
+                !view.commit_replaced_text("First\n\nSecond2\n", 0, cx),
+                "待恢复期间整树/查找替换路径同样必须拒绝写入"
+            );
+            view.set_view_mode(MarkdownViewMode::Source, cx);
+            assert_eq!(view.view_mode(), MarkdownViewMode::Live);
+            assert!(
+                view.document()
+                    .normalize_line_endings(gmark_document::LineEnding::Lf)
+                    .is_err()
+            );
+            assert!(view.discard_unsaved(1).is_err());
+            assert!(view.reload_from_disk(cx).is_err());
+            view.rebuild_projection_from_document(cx);
+            assert!(
+                view.tree().visible_blocks().iter().any(|visible| visible
+                    .entity
+                    .read(cx)
+                    .display_text()
+                    == "Second2"),
+                "待恢复期间强制定向重建不得覆盖可见树"
+            );
+            let save_path = view.file_path().expect("file path");
+            assert!(
+                view.execute_save(&save_path, false, cx).is_err(),
+                "执行保存入口必须在置位 saving 前拒绝"
+            );
+            assert!(!view.has_active_ime_composition(cx));
+        });
+    });
+    vcx.read(|cx| assert_eq!(view.read(cx).document().text(), "First\n\nSecondX\n"));
+
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("markdown-live-recovery-banner").is_some());
+    assert!(vcx.debug_bounds("markdown-live-recovery-retry").is_some());
+    let copy_bounds = vcx
+        .debug_bounds("markdown-live-recovery-copy")
+        .expect("recovery copy button bounds");
+
+    let backup_text = vcx.read(|cx| {
+        view.read(cx)
+            .pending_recovery_backup_text()
+            .expect("pending backup")
+    });
+    assert!(backup_text.contains("SecondX"));
+    assert!(backup_text.contains("Second2"));
+    vcx.simulate_click(copy_bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(clipboard.as_deref(), Some(backup_text.as_str()));
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert_eq!(
+            view_ref.document().text(),
+            "First\n\nSecondX\n",
+            "备份只读恢复权威投影，不把未提交文字写入共享历史"
+        );
+        assert!(
+            view_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .any(|visible| visible.entity.read(cx).display_text() == "SecondX")
+        );
+    });
+    let _ = dir;
+}
+
+#[gpui::test]
+fn pending_live_recovery_retry_rejects_overlapping_chain_and_keeps_pending(
+    cx: &mut TestAppContext,
+) {
+    let source = "First\n\nSecond\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(7..13, "Changed")
+            .expect("sibling edit");
+    });
+    replace_block_text(&view, "Second", "Second2", vcx);
+    vcx.read(|cx| assert!(view.read(cx).has_pending_recovery_input()));
+
+    // 即使之后把权威正文改回原文本，mutation 链仍证明目标根块被交叠改写，重试必须继续拒绝。
+    vcx.update(|_window, cx| {
+        let doc = view.read(cx).document();
+        let len = doc.len();
+        doc.replace_range(0..len, source)
+            .expect("restore authority");
+    });
+    let retried = vcx
+        .update(|_window, cx| view.update(cx, |view, cx| view.retry_pending_recovery_commit(cx)));
+    assert!(!retried, "交叠链不得被重试绕过");
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), source);
+        assert!(
+            view_ref
+                .pending_recovery_backup_text()
+                .expect("backup")
+                .contains("Second2")
+        );
+    });
+}
+
+#[gpui::test]
+fn missing_mutation_chain_rejects_stale_edit_and_keeps_pending(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("Before\n\nTarget\n", cx);
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(0..0, "PRE ")
+            .expect("sibling edit");
+        view.read(cx)
+            .document()
+            .forget_live_mutation_chain_for_test();
+    });
+    replace_block_text(&view, "Target", "Target2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "PRE Before\n\nTarget\n");
+        assert!(
+            view_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .any(|visible| visible.entity.read(cx).display_text() == "Target2")
+        );
+    });
+    let retried = vcx
+        .update(|_window, cx| view.update(cx, |view, cx| view.retry_pending_recovery_commit(cx)));
+    assert!(!retried, "无 mutation 链时重试仍然拒绝");
+}
+
+#[gpui::test]
+fn stale_revision_relocates_verified_root_and_preserves_sibling_edit(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("First\n\nSecond\n", cx);
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(0..0, "PRE ")
+            .expect("sibling edit before target root");
+    });
+    replace_block_text(&view, "Second", "Second2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "PRE First\n\nSecond2\n");
+        assert!(
+            view_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .any(|visible| visible.entity.read(cx).display_text() == "PRE First")
+        );
+        assert!(
+            view_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .any(|visible| visible.entity.read(cx).display_text() == "Second2")
+        );
+    });
+}
+
+#[gpui::test]
+fn duplicate_paragraph_edit_uses_mutation_chain_to_target_correct_root(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("Same\n\nSame\n", cx);
+    let second = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .get(1)
+            .expect("second duplicate paragraph")
+            .entity
+            .clone()
+    });
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(0..4, "First")
+            .expect("sibling changes first duplicate paragraph");
+    });
+    emit_block_text_change(&second, "Same2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "First\n\nSame2\n");
+    });
+}
+
+#[gpui::test]
+fn duplicate_paragraph_conflict_rejects_wrong_sibling_target(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("Same\n\nSame\n", cx);
+    let second = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .get(1)
+            .expect("second duplicate paragraph")
+            .entity
+            .clone()
+    });
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(6..10, "Other")
+            .expect("sibling changes the same target root");
+    });
+    emit_block_text_change(&second, "Same2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "Same\n\nOther\n");
+        assert!(
+            view_ref
+                .pending_recovery_backup_text()
+                .expect("backup")
+                .contains("Same2")
+        );
+    });
+}
+
+#[gpui::test]
+fn delete_then_reinsert_same_text_is_rejected_by_mutation_overlap(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("Keep\n\nTarget\n", cx);
+    vcx.update(|_window, cx| {
+        let doc = view.read(cx).document();
+        doc.replace_range(6..12, "Other")
+            .expect("sibling deletes target text");
+        doc.replace_range(6..11, "Target")
+            .expect("sibling reinserts same text");
+    });
+    replace_block_text(&view, "Target", "Target2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "Keep\n\nTarget\n");
+        assert!(
+            view_ref
+                .pending_recovery_backup_text()
+                .expect("backup")
+                .contains("Target2")
+        );
+    });
+}
+
+#[gpui::test]
+fn interleaved_edits_across_two_views_map_through_mutation_chain(cx: &mut TestAppContext) {
+    let (_dir, view_a, vcx) = open_view("Alpha\n\nBeta\n\nGamma\n", cx);
+    let view_b = vcx.update(|_window, cx| {
+        MarkdownView::fork_from_existing(&view_a, MarkdownViewConfig::default(), cx)
+            .expect("fork second view")
+    });
+    replace_block_text(&view_a, "Alpha", "Alpha2", vcx);
+    replace_block_text(&view_b, "Beta", "Beta2", vcx);
+    vcx.update(|_window, cx| {
+        view_a.update(cx, |view, cx| {
+            assert!(view.sync_from_shared_document(cx));
+        });
+    });
+    replace_block_text(&view_a, "Gamma", "Gamma2", vcx);
+    vcx.update(|_window, cx| {
+        view_b.update(cx, |view, cx| {
+            assert!(view.sync_from_shared_document(cx));
+        });
+    });
+    vcx.read(|cx| {
+        let expected = "Alpha2\n\nBeta2\n\nGamma2\n";
+        assert_eq!(view_a.read(cx).document().text(), expected);
+        assert_eq!(view_b.read(cx).document().text(), expected);
+        assert!(!view_a.read(cx).has_pending_recovery_input());
+        assert!(!view_b.read(cx).has_pending_recovery_input());
+    });
+}
+
+/// 双窗格交错提交使 view_a 的派生修订一次跳过两级：字数必须按共享 mutation 链折叠增量，
+/// 不在 UI 线程全文读取或回退同步全文计数。
+#[gpui::test]
+fn cross_revision_derived_count_folds_mutation_chain_without_ui_full_read(cx: &mut TestAppContext) {
+    let (_dir, view_a, vcx) = open_view("Alpha\n\nBeta\n\nGamma\n", cx);
+    let view_b = vcx.update(|_window, cx| {
+        MarkdownView::fork_from_existing(&view_a, MarkdownViewConfig::default(), cx)
+            .expect("fork second view")
+    });
+    replace_block_text(&view_b, "Beta", "Beta2", vcx);
+    replace_block_text(&view_b, "Gamma", "Gamma2", vcx);
+    vcx.update(|_window, cx| {
+        view_a.update(cx, |view, cx| {
+            assert!(view.sync_from_shared_document(cx));
+        });
+    });
+    vcx.read(|cx| {
+        let expected_text = "Alpha\n\nBeta2\n\nGamma2\n";
+        let view_ref = view_a.read(cx);
+        assert_eq!(view_ref.document().text(), expected_text);
+        assert_eq!(
+            view_ref.derived_character_count(),
+            crate::count_characters(expected_text)
+        );
+        let metrics = view_ref.derived_info_metrics();
+        assert!(
+            metrics.incremental_char_updates >= 1,
+            "cross-revision count must fold the mutation chain incrementally"
+        );
+        assert_eq!(metrics.full_char_recomputes, 0, "UI 线程不得做全文计数回退");
+        assert_eq!(metrics.background_char_recomputes, 0);
+        assert_eq!(metrics.mutation_fallbacks, 0);
+        assert_eq!(
+            view_ref.cached_character_count(),
+            crate::count_characters(expected_text)
+        );
+    });
+}
+
+/// 跨修订 mutation 链不可用时，字数计数必须转到后台并按最新修订校验安装；
+/// UI 线程读取旧缓存且全程不进行同步全文重算。
+#[gpui::test]
+fn missing_cross_revision_chain_counts_in_background_and_validates_revision(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, view_a, vcx) = open_view("Alpha\n\nBeta\n\nGamma\n", cx);
+    let view_b = vcx.update(|_window, cx| {
+        MarkdownView::fork_from_existing(&view_a, MarkdownViewConfig::default(), cx)
+            .expect("fork second view")
+    });
+    replace_block_text(&view_b, "Beta", "Beta2", vcx);
+    replace_block_text(&view_b, "Gamma", "Gamma2", vcx);
+    let stale_count = vcx.read(|cx| view_a.read(cx).derived_character_count());
+    vcx.update(|_window, cx| {
+        view_a.update(cx, |view, cx| {
+            view.document().forget_live_mutation_chain_for_test();
+            assert!(view.sync_from_shared_document(cx));
+            assert_eq!(
+                view.derived_character_count(),
+                stale_count,
+                "后台计数完成前 UI 线程只返回缓存值，不物化全文"
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|_window, cx| {
+        view_a.update(cx, |view, _cx| {
+            let expected_text = "Alpha\n\nBeta2\n\nGamma2\n";
+            assert_eq!(
+                view.derived_character_count(),
+                crate::count_characters(expected_text)
+            );
+            let metrics = view.derived_info_metrics();
+            assert_eq!(metrics.full_char_recomputes, 0);
+            assert!(
+                metrics.background_char_recomputes >= 1,
+                "missing chain must recompute in background"
+            );
+            assert_eq!(metrics.mutation_fallbacks, 1);
+            assert_eq!(
+                view.cached_character_count(),
+                crate::count_characters(expected_text)
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn secondary_input_during_recovery_is_preserved_in_backup_payload(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("One\n\nTwo\n", cx);
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(8..8, "X")
+            .expect("sibling edit on target root");
+    });
+    replace_block_text(&view, "Two", "Two2", vcx);
+    vcx.read(|cx| assert!(view.read(cx).has_pending_recovery_input()));
+    // 恢复期间继续编辑另一根块：不得写入权威正文，但必须并入待恢复载荷与备份。
+    replace_block_text(&view, "One", "One2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "One\n\nTwoX\n");
+        let backup = view_ref.pending_recovery_backup_text().expect("backup");
+        assert!(backup.contains("One2"));
+        assert!(backup.contains("Two2"));
+        assert!(backup.contains("TwoX"));
+    });
+}
+
+#[gpui::test]
+fn stale_find_matches_are_rejected_until_recomputed(cx: &mut TestAppContext) {
+    let source = "Alpha\n\nBeta";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let (query_input, replace_input) = vcx.read(|cx| {
+        let state = &view.read(cx).find_state;
+        (state.query_input.clone(), state.replace_input.clone())
+    });
+    vcx.update(|_window, cx| {
+        query_input.update(cx, |input, cx| input.set_text("Alpha", cx));
+        replace_input.update(cx, |input, cx| input.set_text("New", cx));
+        view.update(cx, |view, _cx| view.find_state.open(false));
+    });
+    vcx.run_until_parked();
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.recompute_find_highlights(cx);
+            assert_eq!(view.find_state.matches.len(), 1);
+        });
+        view.read(cx)
+            .document()
+            .replace_range(source.len() as u64..source.len() as u64, "X")
+            .expect("sibling edit after matches computed");
+    });
+    let first =
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.replace_current_match(cx)));
+    assert!(!first, "旧 revision 的查找命中必须先拒绝并重算");
+    vcx.read(|cx| assert_eq!(view.read(cx).document().text(), "Alpha\n\nBetaX"));
+    let second =
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.replace_current_match(cx)));
+    assert!(second, "重算后的命中有新 revision 时可正常替换");
+    vcx.read(|cx| assert_eq!(view.read(cx).document().text(), "New\n\nBetaX"));
+}
+
+#[gpui::test]
+fn structural_live_commit_preserves_untouched_source_and_supports_followup_edit(
+    cx: &mut TestAppContext,
+) {
+    let source = "*  保留原标记\n\nAlpha\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let alpha = block_entity_by_text(&view, "Alpha", vcx);
+    vcx.update(|_window, cx| {
+        alpha.update(cx, |_block, cx| {
+            cx.emit(BlockEvent::RequestNewline {
+                trailing: InlineTextTree::plain("Beta"),
+                source_already_mutated: false,
+                insert_before: false,
+            });
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(
+            view.read(cx).document().text(),
+            "*  保留原标记\n\nAlpha\n\nBeta\n"
+        );
+        assert!(!view.read(cx).has_pending_recovery_input());
+    });
+
+    replace_block_text(&view, "Beta", "Beta2", vcx);
+    vcx.read(|cx| {
+        assert_eq!(
+            view.read(cx).document().text(),
+            "*  保留原标记\n\nAlpha\n\nBeta2\n"
+        );
+    });
+}
+
+#[gpui::test]
+fn ime_preedit_does_not_write_document_until_final_commit(cx: &mut TestAppContext) {
+    let source = "Before\n\nTail\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let block = vcx.read(|cx| view.read(cx).tree().visible_blocks()[0].entity.clone());
+
+    vcx.update(|window, cx| {
+        window.activate_window();
+        block.update(cx, |block, cx| {
+            block.focus_handle.focus(window, cx);
+            block.composition_started(window, cx);
+            block.replace_and_mark_text_in_range(None, "zhong", None, window, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(view_ref.document().text(), source);
+        assert_eq!(view_ref.document().revision(), 0);
+        assert!(!view_ref.document().is_dirty());
+    });
+
+    vcx.update(|window, cx| {
+        block.update(cx, |block, cx| {
+            block.composition_ended(CompositionEnd::Cancelled, window, cx);
+        });
+    });
+    vcx.read(|cx| assert_eq!(view.read(cx).document().text(), source));
+
+    vcx.update(|window, cx| {
+        block.update(cx, |block, cx| {
+            block.composition_started(window, cx);
+            block.replace_text_in_range(None, "中文", window, cx);
+            block.composition_ended(CompositionEnd::Committed, window, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(
+            view_ref.document().text().contains("中文"),
+            "IME 终态应进入权威正文: {}",
+            view_ref.document().text()
+        );
+        assert!(view_ref.document().text().ends_with("\n\nTail\n"));
+        assert!(!view_ref.has_pending_recovery_input());
+    });
+}
+
+/// 退格合段按局部根块与邻接分隔符生成编辑，未触及前缀保持原字节且后续输入仍走可信偏移。
+#[gpui::test]
+fn local_structural_merge_preserves_untouched_source_and_rebinds_suffix(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_view("Keep\n\nAlpha\n\nBeta\n", cx);
+    let beta = block_entity_by_text(&view, "Beta", vcx);
+    vcx.update(|_window, cx| {
+        beta.update(cx, |_block, cx| {
+            cx.emit(BlockEvent::RequestMergeIntoPrev {
+                content: InlineTextTree::plain("Beta"),
+            });
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(view_ref.document().text(), "Keep\n\nAlphaBeta\n");
+        assert!(!view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.tree().live_root_bindings().len(), 2);
+    });
+    replace_block_text(&view, "Keep", "Keep2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(view_ref.document().text(), "Keep2\n\nAlphaBeta\n");
+        assert!(!view_ref.has_pending_recovery_input());
+    });
+}

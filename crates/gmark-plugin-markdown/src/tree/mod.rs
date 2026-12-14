@@ -32,6 +32,8 @@ pub struct VisibleTreeSnapshot {
     visible: Vec<VisibleBlock>,
     visible_index_by_entity: HashMap<EntityId, usize>,
     location_by_entity: HashMap<EntityId, BlockLocation>,
+    stable_record_id_by_entity: HashMap<EntityId, uuid::Uuid>,
+    entity_by_stable_record_id: HashMap<uuid::Uuid, EntityId>,
 }
 
 impl VisibleTreeSnapshot {
@@ -39,6 +41,8 @@ impl VisibleTreeSnapshot {
         self.visible.clear();
         self.visible_index_by_entity.clear();
         self.location_by_entity.clear();
+        self.stable_record_id_by_entity.clear();
+        self.entity_by_stable_record_id.clear();
     }
 }
 
@@ -53,12 +57,24 @@ pub struct DocumentTree {
     snapshot: VisibleTreeSnapshot,
     /// 根块级 Markdown 缓存；普通输入只重建所属根块，结构事务才全量重建。
     root_markdown_cache: Vec<RootMarkdownCache>,
+    /// 顶层根块在权威快照中的源码归属，用于范围事务校验与提交后原地重定位。
+    live_root_bindings: Vec<live_range::LiveRootBaseline>,
+    /// 源码归属对应的基础修订号。
+    live_baseline_revision: Option<u64>,
+    /// 元数据是否在最近一次基线安装后重建过，用于结构命令后一次性定位受影响根块。
+    live_metadata_rebuilt: bool,
+    /// 根块长度增量的 Fenwick 树：普通输入只更新所属根块 O(log N)，不扫描后续全部根。
+    live_root_deltas: Vec<i64>,
 }
 
 pub(crate) struct RootMarkdownCache {
     lines: Vec<String>,
     is_empty_paragraph: bool,
     is_list_item: bool,
+    content_epoch: u64,
+    record_kind: BlockKind,
+    child_ids: Vec<EntityId>,
+    is_numbered_list_item: bool,
 }
 
 impl DocumentTree {
@@ -68,6 +84,10 @@ impl DocumentTree {
             roots,
             snapshot: VisibleTreeSnapshot::default(),
             root_markdown_cache: Vec::new(),
+            live_root_bindings: Vec::new(),
+            live_baseline_revision: None,
+            live_metadata_rebuilt: false,
+            live_root_deltas: Vec::new(),
         }
     }
 
@@ -96,6 +116,21 @@ impl DocumentTree {
             .map(|visible| visible.entity.clone())
     }
 
+    /// 2.1-2.5 稳定块身份契约：`BlockRecord.id` 是语义块 UUID，跨实体复用保持；
+    /// `EntityId` 是 GPUI 实体生命周期身份。二者均在实体复用更新时保持，禁止用根序号或内容哈希替代。
+    pub fn stable_block_record_id(&self, entity_id: EntityId) -> Option<uuid::Uuid> {
+        self.snapshot
+            .stable_record_id_by_entity
+            .get(&entity_id)
+            .copied()
+    }
+
+    /// 按稳定块 UUID 直接反查当前可见实体，供阅读锚点/资源映射/排版缓存键 O(1) 重绑定。
+    pub fn block_entity_by_record_id(&self, record_id: uuid::Uuid) -> Option<Entity<Block>> {
+        let entity_id = self.snapshot.entity_by_stable_record_id.get(&record_id)?;
+        self.block_entity_by_id(*entity_id)
+    }
+
     pub fn find_block_location(&self, entity_id: EntityId) -> Option<BlockLocation> {
         self.snapshot.location_by_entity.get(&entity_id).cloned()
     }
@@ -111,9 +146,10 @@ impl DocumentTree {
         }
     }
 
-    /// 根序列替换后同步重建可见快照与根块元数据。
+    /// 根序列替换后同步重建可见快照与根块元数据；旧源码归属立即失效，等待投影安装新基线。
     pub fn replace_roots(&mut self, roots: Vec<Entity<Block>>, cx: &mut App) {
         self.roots = roots;
+        self.clear_live_root_bindings();
         self.rebuild_metadata_and_snapshot(cx);
     }
 
@@ -128,5 +164,7 @@ impl DocumentTree {
     }
 }
 
+pub(crate) mod live_bindings;
+pub(crate) mod live_range;
 mod model;
 mod serialize;

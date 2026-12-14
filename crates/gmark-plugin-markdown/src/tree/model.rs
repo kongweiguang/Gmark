@@ -1,5 +1,7 @@
 // @author kongweiguang
 
+use std::collections::{HashMap, HashSet};
+
 use super::*;
 
 impl DocumentTree {
@@ -44,6 +46,13 @@ impl DocumentTree {
     /// UUIDs, child UUID lists, render depth, numbered-list ordinals, and the
     /// visible snapshot.
     pub fn rebuild_metadata_and_snapshot(&mut self, cx: &mut App) {
+        self.live_metadata_rebuilt = true;
+        let mut previous_cache: HashMap<EntityId, RootMarkdownCache> = self
+            .roots
+            .iter()
+            .map(Entity::entity_id)
+            .zip(std::mem::take(&mut self.root_markdown_cache))
+            .collect();
         Self::normalize_block_list(&mut self.roots, cx);
         self.snapshot.clear();
         Self::sync_block_list(
@@ -52,7 +61,67 @@ impl DocumentTree {
             cx,
             &mut self.snapshot,
         );
-        self.rebuild_root_markdown_cache(cx);
+        self.root_markdown_cache = self
+            .roots
+            .iter()
+            .map(|root| {
+                let block = root.read(cx);
+                let child_ids: Vec<EntityId> =
+                    block.children.iter().map(Entity::entity_id).collect();
+                let kind = block.kind();
+                if let Some(cache) = previous_cache.remove(&root.entity_id())
+                    && cache.content_epoch == block.content_epoch
+                    && cache.record_kind == kind
+                    && cache.child_ids == child_ids
+                    && !cache.is_numbered_list_item
+                {
+                    return cache;
+                }
+                Self::build_root_markdown_cache(block, cx)
+            })
+            .collect();
+    }
+
+    /// 替换根序列并保留未变根块的 Markdown 缓存，避免外部同步/大结果安装重复序列化全部根文本。
+    pub(crate) fn replace_roots_preserving_cache(
+        &mut self,
+        roots: Vec<Entity<Block>>,
+        preserve_ids: &HashSet<EntityId>,
+        cx: &mut App,
+    ) {
+        self.live_metadata_rebuilt = true;
+        let previous_roots = std::mem::replace(&mut self.roots, roots);
+        let previous_cache = std::mem::take(&mut self.root_markdown_cache);
+        let mut preserved: HashMap<EntityId, RootMarkdownCache> = previous_roots
+            .into_iter()
+            .zip(previous_cache)
+            .filter(|(root, _)| preserve_ids.contains(&root.entity_id()))
+            .map(|(root, cache)| (root.entity_id(), cache))
+            .collect();
+        self.clear_live_root_bindings();
+        Self::normalize_block_list(&mut self.roots, cx);
+        self.snapshot.clear();
+        Self::sync_block_list(
+            &self.roots.clone(),
+            SyncBlockListContext::root(),
+            cx,
+            &mut self.snapshot,
+        );
+        self.root_markdown_cache = self
+            .roots
+            .iter()
+            .map(|root| {
+                let entity_id = root.entity_id();
+                let numbered_list_item = root.read(cx).kind().is_numbered_list_item();
+                if preserve_ids.contains(&entity_id)
+                    && !numbered_list_item
+                    && let Some(cache) = preserved.remove(&entity_id)
+                {
+                    return cache;
+                }
+                Self::build_root_markdown_cache(root.read(cx), cx)
+            })
+            .collect();
     }
 
     pub fn root_index_for_entity(&self, entity_id: EntityId) -> Option<usize> {
@@ -66,12 +135,16 @@ impl DocumentTree {
         }
     }
 
-    /// 返回缓存规范 Markdown 中根块首字节；缓存过期时交由调用方走完整映射。
+    /// 返回当前源码中根块首字节；优先使用 live binding + Fenwick 前缀 O(log N)，
+    /// 仅在投影尚未建立源码归属时回退到缓存前缀扫描。
     pub fn cached_root_source_start(&self, target_index: usize) -> Option<usize> {
         if target_index >= self.root_markdown_cache.len()
             || self.root_markdown_cache.len() != self.roots.len()
         {
             return None;
+        }
+        if let Some(range) = self.live_root_range_at(target_index) {
+            return usize::try_from(range.start).ok();
         }
 
         let mut bytes = 0usize;
@@ -139,6 +212,10 @@ impl DocumentTree {
             lines,
             is_empty_paragraph,
             is_list_item: block.kind().is_list_item(),
+            content_epoch: block.content_epoch,
+            record_kind: block.kind(),
+            child_ids: block.children.iter().map(Entity::entity_id).collect(),
+            is_numbered_list_item: block.kind().is_numbered_list_item(),
         }
     }
 
@@ -292,6 +369,13 @@ impl DocumentTree {
                         && block_ref.children.is_empty(),
                 )
             };
+            snapshot
+                .stable_record_id_by_entity
+                .insert(entity_id, block_id);
+            snapshot
+                .entity_by_stable_record_id
+                .entry(block_id)
+                .or_insert(entity_id);
             let parent_is_list_item = parent_entity
                 .as_ref()
                 .is_some_and(|parent| parent.read(cx).kind().is_list_item());

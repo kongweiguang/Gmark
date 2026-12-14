@@ -388,6 +388,28 @@ impl SourceSurfaceView {
                 if row_win.text.as_ref() == text.as_str() {
                     return;
                 }
+                let line_entity = self.row_lines.get(&line).cloned();
+                let base_revision = line_entity.as_ref().and_then(|entity| {
+                    entity
+                        .read(cx)
+                        .layout_identity()
+                        .map(|identity| identity.document_revision)
+                });
+                let base_matches = base_revision == Some(self.document.revision())
+                    && self.row_window_matches_document(line, &row_win);
+                if !base_matches {
+                    // 行基线修订或原文已被兄弟视图改变：拒绝按旧行窗口计算的 diff，
+                    // 中止 IME 组合并把行实体重新同步到当前权威正文，绝不覆盖兄弟改动。
+                    if let Some(entity) = line_entity {
+                        entity.update(cx, |source_line, cx| source_line.reject_ime_conflict(cx));
+                    }
+                    self.invalidate_row_cache();
+                    let _ = self.ensure_row_line(line, cx);
+                    self.error =
+                        Some("source row changed in another view; stale edit rejected".into());
+                    cx.notify();
+                    return;
+                }
                 if self.has_cross_line_selection() {
                     let doc_range = self.document.selection().range();
                     let projected = self

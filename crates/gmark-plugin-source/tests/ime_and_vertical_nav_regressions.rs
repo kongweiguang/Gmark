@@ -217,3 +217,101 @@ async fn source_surface_guards_undo_during_active_ime_composition(cx: &mut TestA
         assert_eq!(read_doc(surface), "base");
     });
 }
+
+/// 同行 IME 组合期间兄弟视图改写同一行并通过共享同步刷新行窗口时，必须拒绝组合并同步新正文，
+/// 后续提交不得用旧组合文本反向覆盖兄弟修改。
+#[gpui::test]
+async fn source_ime_conflict_on_same_line_sync_rejects_composition_without_overwrite(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let (view, visual) = cx.add_window_view(|_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "base",
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .unwrap_or_else(|err| panic!("failed to create SourceSurfaceView: {err}"))
+    });
+    visual.run_until_parked();
+    view.update_in(visual, |surface, window, cx| {
+        window.activate_window();
+        surface.focus_line_at(0, 4, window, cx);
+        let mounted = surface.mounted_line(0).expect("mounted row 0");
+        mounted.update(cx, |src, cx| {
+            src.composition_started(window, cx);
+            src.replace_and_mark_text_in_range(None, "zhong", None, window, cx);
+            assert!(src.has_ime_composition());
+        });
+        surface
+            .document()
+            .replace_range(0..4, "sibling")
+            .expect("sibling same-line edit");
+        surface.sync_from_shared_document(cx);
+        mounted.update(cx, |src, cx| {
+            assert_eq!(src.text(), "sibling");
+            src.replace_text_in_range(None, "中", window, cx);
+            src.composition_ended(CompositionEnd::Committed, window, cx);
+            assert!(!src.has_ime_composition());
+        });
+    });
+    visual.run_until_parked();
+    view.read_with(visual, |surface, cx| {
+        let bytes = surface
+            .document()
+            .read_range(0..surface.document().len())
+            .unwrap_or_default();
+        assert_eq!(String::from_utf8(bytes).unwrap_or_default(), "sibling");
+        let mounted = surface.mounted_line(0).expect("mounted row 0");
+        assert_eq!(mounted.read(cx).text(), "sibling");
+    });
+}
+
+/// 同行 IME 提交在共享同步补入前到达时，提交前基础修订/原文校验必须拒绝旧行 diff，
+/// 保留兄弟视图的同一行修改并把行实体回读为权威正文。
+#[gpui::test]
+async fn source_ime_conflict_before_sync_rejects_stale_commit_without_overwrite(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let (view, visual) = cx.add_window_view(|_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "base",
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .unwrap_or_else(|err| panic!("failed to create SourceSurfaceView: {err}"))
+    });
+    visual.run_until_parked();
+    view.update_in(visual, |surface, window, cx| {
+        window.activate_window();
+        surface.focus_line_at(0, 4, window, cx);
+        let mounted = surface.mounted_line(0).expect("mounted row 0");
+        mounted.update(cx, |src, cx| {
+            src.composition_started(window, cx);
+            src.replace_and_mark_text_in_range(None, "zhong", None, window, cx);
+            assert!(src.has_ime_composition());
+        });
+        surface
+            .document()
+            .replace_range(0..4, "sibling")
+            .expect("sibling same-line edit");
+        // 不调用 sync_from_shared_document：让提交事件带着旧行窗口与旧基础修订到达。
+        mounted.update(cx, |src, cx| {
+            src.replace_text_in_range(None, "中", window, cx);
+            src.composition_ended(CompositionEnd::Committed, window, cx);
+        });
+    });
+    visual.run_until_parked();
+    view.read_with(visual, |surface, cx| {
+        let bytes = surface
+            .document()
+            .read_range(0..surface.document().len())
+            .unwrap_or_default();
+        assert_eq!(String::from_utf8(bytes).unwrap_or_default(), "sibling");
+        let mounted = surface.mounted_line(0).expect("mounted row 0");
+        assert_eq!(mounted.read(cx).text(), "sibling");
+    });
+}

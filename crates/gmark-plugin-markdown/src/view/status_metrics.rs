@@ -36,20 +36,15 @@ pub(super) fn clamp_char_boundary(text: &str, byte_offset: usize) -> usize {
 }
 
 impl MarkdownView {
-    /// 按 `document.revision()` 返回缓存的全文 Unicode 字符总数，同修订号下稳态帧零分配。
+    /// 按 `document.revision()` 返回缓存的全文 Unicode 字符总数；修订未命中时也不在 UI
+    /// 线程物化全文，等待增量/后台任务校验修订后推进缓存，避免跨修订编辑触发全文读取。
     #[must_use]
     pub fn cached_character_count(&self) -> usize {
         let rev = self.document.revision();
         if self.cached_char_count_revision.load(Ordering::Acquire) == rev {
             return self.cached_char_count_value.load(Ordering::Relaxed);
         }
-        let count = count_characters(&self.document.text());
-        self.cached_char_count_value.store(count, Ordering::Relaxed);
-        self.cached_char_count_recomputes
-            .fetch_add(1, Ordering::Relaxed);
-        self.cached_char_count_revision
-            .store(rev, Ordering::Release);
-        count
+        self.cached_char_count_value.load(Ordering::Relaxed)
     }
 
     /// 返回累计字符数重算次数（供回归测试验证同 revision 稳态帧零重复克隆）。

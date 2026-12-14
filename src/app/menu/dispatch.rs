@@ -4,6 +4,8 @@
 
 use super::*;
 
+use std::time::Duration;
+
 use gmark_application::OpenEntryPoint;
 use gmark_document_runtime::DocumentId;
 use gmark_workbench::{
@@ -143,7 +145,7 @@ fn request_close_current_workbench_window(cx: &mut App) {
     let candidates = current_window_candidates(cx);
     if candidates.is_empty() {
         #[cfg(not(target_os = "macos"))]
-        cx.quit();
+        let _ = request_quit_application(cx);
         return;
     }
 
@@ -188,6 +190,8 @@ enum WindowQuitCheck {
     Approved,
     Vetoed(Vec<DocumentId>),
     AbortedExternalConflict,
+    /// 关闭被保存/IME/待恢复门禁阻塞且无弹窗可继续；整次退出回到 Idle 以便稍后重试。
+    AbortedBlocked,
 }
 
 /// 在单扇 `Workbench` 窗口上检查退出前置条件：
@@ -245,12 +249,69 @@ fn check_workbench_for_quit(
                 }
                 CloseRequestOutcome::Blocked(_) => {
                     window.activate_window();
-                    WindowQuitCheck::Vetoed(Vec::new())
+                    WindowQuitCheck::AbortedBlocked
                 }
                 CloseRequestOutcome::NotFound => WindowQuitCheck::Approved,
             }
         })
         .ok()
+}
+
+const RECOVERY_EXIT_BARRIER_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[cfg(test)]
+thread_local! {
+    static RECOVERY_EXIT_BARRIER_TEST_ERROR: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None::<String>) };
+    static RECOVERY_JOIN_EXIT_BARRIER_TEST_ERROR: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None::<String>) };
+}
+
+/// 测试辅助：注入下一次恢复退出屏障失败，并在读取后自动清空，避免跨测试污染。
+#[cfg(test)]
+pub(crate) fn set_recovery_exit_barrier_test_error(error: Option<String>) {
+    RECOVERY_EXIT_BARRIER_TEST_ERROR.with(|slot| {
+        *slot.borrow_mut() = error;
+    });
+}
+
+/// 测试辅助：仅向 join=true 的退出清理阶段注入一次失败，便于区分 flush 与最终 join 门禁顺序。
+#[cfg(test)]
+pub(crate) fn set_recovery_join_exit_barrier_test_error(error: Option<String>) {
+    RECOVERY_JOIN_EXIT_BARRIER_TEST_ERROR.with(|slot| {
+        *slot.borrow_mut() = error;
+    });
+}
+
+/// 根应用退出前必须确认所有共享恢复 worker 已排空；失败时保持 worker/journal
+/// 原状并取消退出，绝不能把未确认写入伪装成成功退出。
+fn abort_quit_for_recovery_failure(cx: &mut App, error: &str) {
+    eprintln!("recovery exit barrier failed; quit cancelled: {error}");
+    let message = format!("Crash recovery write failed; quit cancelled: {error}");
+    let _ = with_active_workbench(cx, |workbench, _window, cx| {
+        workbench.show_notice(NoticeLevel::Error, message.clone(), cx);
+    });
+    QuitCoordinator::abort(cx);
+}
+
+/// Exit gate bridge: flush now, or flush and join only after the quit/handoff decision.
+fn confirm_recovery_before_quit(join_workers: bool) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(error) = RECOVERY_EXIT_BARRIER_TEST_ERROR.with(|slot| slot.borrow_mut().take()) {
+        return Err(error);
+    }
+    #[cfg(test)]
+    if join_workers
+        && let Some(error) =
+            RECOVERY_JOIN_EXIT_BARRIER_TEST_ERROR.with(|slot| slot.borrow_mut().take())
+    {
+        return Err(error);
+    }
+    if join_workers {
+        gmark_plugin_source::recovery::shutdown_recovery_workers(RECOVERY_EXIT_BARRIER_TIMEOUT)
+    } else {
+        gmark_plugin_source::recovery::flush_recovery_workers(RECOVERY_EXIT_BARRIER_TIMEOUT)
+    }
 }
 
 fn evaluate_quit_application(cx: &mut App) {
@@ -265,7 +326,7 @@ fn evaluate_quit_application(cx: &mut App) {
         };
         match check_workbench_for_quit(window, cx) {
             Some(WindowQuitCheck::Approved) | None => {}
-            Some(WindowQuitCheck::AbortedExternalConflict) => {
+            Some(WindowQuitCheck::AbortedExternalConflict | WindowQuitCheck::AbortedBlocked) => {
                 QuitCoordinator::abort(cx);
                 return;
             }
@@ -286,10 +347,20 @@ fn evaluate_quit_application(cx: &mut App) {
 
     match intent {
         QuitIntent::UserQuit => {
+            if let Err(error) = confirm_recovery_before_quit(true) {
+                abort_quit_for_recovery_failure(cx, &error);
+                return;
+            }
             QuitCoordinator::complete(cx);
             cx.quit();
         }
         QuitIntent::ApplyUpdate => {
+            // 恢复屏障必须在启动安装等待器之前完成全部可失败校验；交接成功后
+            // 不再保留会拒绝退出的门禁，避免不可撤销的等待器与普通退出/重试叠加。
+            if let Err(error) = confirm_recovery_before_quit(false) {
+                abort_quit_for_recovery_failure(cx, &error);
+                return;
+            }
             QuitCoordinator::mark_handoff(cx);
             if crate::updater::UpdateCoordinator::handoff_install_after_quit_approval(cx) {
                 QuitCoordinator::complete(cx);

@@ -3,120 +3,44 @@
 //! `SharedMarkdownDocument` 与 `DocumentTree` / `SourceSurfaceView` 之间的双向同步、折叠可见性与查找高亮投影。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
-use gmark_document::Revision;
 use gmark_document_core::SourceSelection;
-use gpui::{App, AppContext as _, Context, Entity, SharedString};
+use gpui::{App, Context, Entity, SharedString};
 
 use crate::blocks::{Block, BlockKind};
-use crate::markdown::image::parse_image_reference_definitions;
-use crate::markdown::link::parse_link_reference_definitions;
 use crate::markdown::table::TableColumnLayout;
-use crate::projection::{PreparedBlockNode, PreparedSplitProjection, ProjectionRegionKind};
+use crate::projection::PreparedProjection;
 use crate::tree::VisibleBlock;
 use crate::view_state::{callout_view_key, heading_view_key, table_view_key};
 
-use super::table_runtime::TableCellRuntimeContext;
-use super::{MarkdownView, MarkdownViewEvent};
+use super::MarkdownView;
 
 impl MarkdownView {
-    /// 从当前共享文档重建（或增量复用）`PreparedSplitProjection` 与 `DocumentTree`。
+    /// 从当前共享文档强制同步重建投影与块树（初始打开、重载及显式恢复路径）。
+    ///
+    /// 安装阶段按旧实体对齐复用未变块；待恢复输入未备份前冻结权威投影重建。
     pub(super) fn rebuild_projection_from_document(&mut self, cx: &mut Context<Self>) {
+        if self.pending_live_recovery.is_some() {
+            return;
+        }
+        let Some(document_id) = self.document.document_id() else {
+            return;
+        };
         let Some(snapshot) = self.document.resident_snapshot() else {
             return;
         };
-        let next_projection = match self.prepared_projection.as_ref() {
-            Some(prev) => PreparedSplitProjection::from_snapshot_incremental(snapshot, prev),
-            None => PreparedSplitProjection::from_snapshot(snapshot),
-        };
-        let raw_text = next_projection.source.clone();
-        let image_defs = Arc::new(parse_image_reference_definitions(&raw_text));
-        let link_defs = Arc::new(parse_link_reference_definitions(&raw_text));
-        let base_dir = self
-            .file_path
-            .as_ref()
-            .and_then(|path| path.parent())
-            .map(std::path::Path::to_path_buf);
-        let read_only = self.is_rendered_read_only();
-        let revision = Revision::from_u64(self.document.revision());
-
-        let mut roots = Vec::new();
-        for (region, slot) in next_projection
-            .regions
-            .iter()
-            .zip(next_projection.nodes.iter())
+        self.cancel_projection_tasks();
+        let target_revision = snapshot.revision().get();
+        if let Some(outcome) = self
+            .document
+            .projection_coordinator
+            .cached_for_revision(document_id, target_revision)
         {
-            if let Some(nodes) = slot {
-                for node in nodes.iter() {
-                    roots.push(materialize_prepared_node(node, read_only, revision, cx));
-                }
-            } else if region.kind != ProjectionRegionKind::Blank
-                && let Some(region_lines) = next_projection.lines.get(region.lines.clone())
-            {
-                // 兜底保护：任何非空区域都不允许静默丢弃正文。
-                let fallback = PreparedBlockNode::leaf(crate::blocks::BlockRecord::raw_markdown(
-                    region_lines.join("\n"),
-                ));
-                roots.push(materialize_prepared_node(
-                    &fallback, read_only, revision, cx,
-                ));
-            }
+            let _ = self.install_cached_projection_outcome(outcome, true, cx);
+            return;
         }
-        if roots.is_empty() {
-            roots.push(cx.new(|cx| {
-                let mut block = Block::with_record(cx, crate::blocks::BlockRecord::paragraph(""));
-                block.set_read_only(read_only);
-                block.set_document_revision(revision);
-                block
-            }));
-        }
-
-        self.tree.replace_roots(roots, cx);
-        self.rebuild_table_runtimes(cx);
-        let footnote_registry = super::footnote_sync::build_footnote_registry(&self.tree, cx);
-        self.footnote_registry = Arc::clone(&footnote_registry);
-        for visible in self.tree.visible_blocks() {
-            visible.entity.update(cx, |block, cx| {
-                block.set_read_only(read_only);
-                block.set_document_revision(revision);
-                block.set_runtime_context_with_probe(
-                    base_dir.clone(),
-                    Arc::clone(&image_defs),
-                    Arc::clone(&link_defs),
-                    Arc::clone(&footnote_registry),
-                    cx,
-                );
-            });
-        }
-        self.sync_table_cell_runtime_contexts(
-            TableCellRuntimeContext {
-                base_dir: base_dir.as_ref(),
-                image_defs: &image_defs,
-                link_defs: &link_defs,
-                footnote_registry: &footnote_registry,
-                read_only,
-                revision,
-            },
-            cx,
-        );
-
-        if self
-            .active_block_id
-            .is_none_or(|id| self.tree.block_entity_by_id(id).is_none())
-        {
-            self.active_block_id = self
-                .tree
-                .visible_blocks()
-                .first()
-                .map(|block| block.entity.entity_id());
-        }
-
-        self.prepared_projection = Some(next_projection);
-        self.apply_presentation_state_to_blocks(cx);
-        self.resubscribe_blocks(cx);
-        self.sync_live_cursor_and_selection(cx);
-        self.sync_spellcheck_state(cx);
+        let projection = PreparedProjection::from_snapshot(document_id, snapshot);
+        self.install_projection_result(projection, None, None, true, cx);
     }
 
     /// 将进程局部 `MarkdownViewState`（标题/Callout 折叠与表格列宽）同步应用到所有块。
@@ -258,32 +182,27 @@ impl MarkdownView {
         out
     }
 
-    /// 将块树中发生的编辑通过最小差分提交回 `SharedMarkdownDocument`，触发同文档兄弟窗格实时同步。
+    /// 将块树中发生的编辑提交回 `SharedMarkdownDocument`；普通输入走范围事务，失败保留待恢复输入。
     pub(super) fn commit_tree_to_shared_document(&mut self, cx: &mut Context<Self>) {
-        if self.is_read_only() {
-            return;
-        }
-        self.tree.rebuild_metadata_and_snapshot(cx);
-        self.refresh_footnote_registry(cx);
-        let serialized = self.tree.markdown_text(cx);
-        if let Ok(Some((revision, _))) = self.document.commit_minimal_text_change(&serialized) {
-            self.last_observed_revision = revision.0;
-            self.sync_source_surface_from_shared(cx);
-            self.recompute_find_highlights(cx);
-            self.schedule_recovery_persist(cx);
-            self.bump_accessibility_revision();
-            cx.emit(MarkdownViewEvent::ContentChanged {
-                revision: revision.0,
-                dirty: self.document.is_dirty(),
-            });
-            cx.notify();
-        }
+        self.commit_live_tree_change(cx);
     }
 
     /// 重新计算查找命中并投影到全部可见 `Block::find_match_ranges` 与内嵌 `SourceSurfaceView`。
+    /// 查找关闭时直接返回，避免为无效高亮物化全文或触发复杂正则计算。
     pub(super) fn recompute_find_highlights(&mut self, cx: &mut Context<Self>) {
-        let text = self.document.text();
-        self.find_state.recompute(&text, cx);
+        if !self.find_state.visible {
+            return;
+        }
+        if let Some(snapshot) = self.document.resident_snapshot() {
+            let revision = snapshot.revision().get();
+            let text = snapshot.text();
+            self.find_state.recompute(&text, cx);
+            self.find_matches_revision = revision;
+        } else {
+            let text = self.document.text();
+            self.find_state.recompute(&text, cx);
+            self.find_matches_revision = self.document.revision();
+        }
         self.sync_find_highlights_to_surfaces(cx);
     }
 
@@ -433,24 +352,4 @@ impl MarkdownView {
         let _ = self.document.set_selection(selection);
         Some(entity)
     }
-}
-
-fn materialize_prepared_node(
-    node: &PreparedBlockNode,
-    read_only: bool,
-    revision: Revision,
-    cx: &mut App,
-) -> Entity<Block> {
-    let children = node
-        .children
-        .iter()
-        .map(|child| materialize_prepared_node(child, read_only, revision, cx))
-        .collect::<Vec<_>>();
-    cx.new(|cx| {
-        let mut block = Block::with_record(cx, node.record.clone());
-        block.children = children;
-        block.set_read_only(read_only);
-        block.set_document_revision(revision);
-        block
-    })
 }

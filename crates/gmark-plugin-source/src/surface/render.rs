@@ -164,7 +164,12 @@ impl Render for SourceSurfaceView {
                 cx.listener(|this, _: &GoToLine, window, cx| this.open_go_to_line(window, cx)),
             )
             .on_action(cx.listener(|this, _: &SaveDocument, window, cx| {
-                this.handle_save_command(window, cx)
+                // 嵌入源码列没有独立的保存身份与冲突状态机，交还宿主 Markdown/结构化视图处理。
+                if this.embedded_in_split {
+                    cx.propagate();
+                } else {
+                    this.handle_save_command(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Undo, _window, cx| {
                 let _ = this.perform_undo(cx);

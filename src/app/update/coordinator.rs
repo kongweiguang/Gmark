@@ -8,6 +8,12 @@ use super::*;
 
 pub(crate) struct UpdateCoordinator(Entity<UpdateService>);
 
+#[cfg(test)]
+thread_local! {
+    static HANDOFF_TEST_RESULT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static HANDOFF_TEST_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Global for UpdateCoordinator {}
 
 impl UpdateCoordinator {
@@ -206,6 +212,11 @@ impl UpdateCoordinator {
     /// Commits the Velopack wait handoff after the quit coordinator has approved every editor
     /// window; keeping this adapter narrow prevents the quit lifecycle from owning updater state.
     pub(crate) fn handoff_install_after_quit_approval(cx: &mut App) -> bool {
+        #[cfg(test)]
+        if let Some(result) = HANDOFF_TEST_RESULT.with(std::cell::Cell::take) {
+            HANDOFF_TEST_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+            return result;
+        }
         let Some(entity) = cx
             .try_global::<Self>()
             .map(|coordinator| coordinator.0.clone())
@@ -215,6 +226,19 @@ impl UpdateCoordinator {
         entity.update(cx, |service, cx| {
             service.handoff_install_after_quit_approval(cx)
         })
+    }
+
+    /// 测试辅助：为下一次交接设置结果并清零调用计数；Some(true/false) 时不会触碰真实更新器。
+    #[cfg(test)]
+    pub(crate) fn set_handoff_test_result(result: Option<bool>) {
+        HANDOFF_TEST_CALLS.with(|calls| calls.set(0));
+        HANDOFF_TEST_RESULT.with(|slot| slot.set(result));
+    }
+
+    /// 测试辅助：读取测试交接钩子的调用次数。
+    #[cfg(test)]
+    pub(crate) fn handoff_test_calls() -> usize {
+        HANDOFF_TEST_CALLS.with(std::cell::Cell::get)
     }
 
     /// 取消仍在后台进行的本地 staging；已 Staged 的包保留，供下一次退出审批重试。

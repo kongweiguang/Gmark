@@ -92,6 +92,7 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        self.active_block_id = Some(table_block.entity_id());
         self.append_table_row(table_block, cx);
         let Some(runtime) = table_block.read(cx).table_runtime.clone() else {
             return;
@@ -296,6 +297,7 @@ impl MarkdownView {
             return false;
         };
         let table_id = table_block.entity_id();
+        self.active_block_id = Some(table_id);
         self.table_axis_selection = None;
         self.table_axis_preview = None;
         if self.tree.root_count() > 1 {
@@ -371,6 +373,7 @@ impl MarkdownView {
         let Some(table_block) = self.target_table_block(cx) else {
             return false;
         };
+        self.active_block_id = Some(table_block.entity_id());
         self.sync_table_record_from_runtime(&table_block, cx);
         let Some(mut table) = table_block.read(cx).record.table.clone() else {
             return false;
@@ -389,11 +392,13 @@ impl MarkdownView {
         if self.is_editing_blocked() {
             return false;
         }
-        let current = self.document.text();
+        let Some((current, revision)) = self.text_snapshot_with_revision() else {
+            return false;
+        };
         let Some(merged) = merge_markdown_table_fragments(&current) else {
             return false;
         };
-        self.commit_replaced_text(&merged, merged.len(), cx)
+        self.commit_replaced_text_at(revision, &merged, merged.len(), cx)
     }
 
     /// 插入带指定标题的资源 Markdown 链接（对应模态确认命令 `markdown:insert_resource_with_title:<title>`）。
@@ -416,8 +421,12 @@ impl MarkdownView {
             match resource_markdown_for_path(label, path, self.file_path.as_deref(), behavior, None)
             {
                 Ok((snippet, materialized)) => {
-                    let next = append_markdown_snippet(&self.document.text(), &snippet);
-                    if self.commit_replaced_text(&next, next.len(), cx) {
+                    let Some((current, revision)) = self.text_snapshot_with_revision() else {
+                        materialized.cleanup_if_created();
+                        return false;
+                    };
+                    let next = append_markdown_snippet(&current, &snippet);
+                    if self.commit_replaced_text_at(revision, &next, next.len(), cx) {
                         return true;
                     }
                     materialized.cleanup_if_created();
@@ -437,8 +446,11 @@ impl MarkdownView {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("./{label}"));
         let snippet = format!("[{label}]({target})");
-        let next = append_markdown_snippet(&self.document.text(), &snippet);
-        self.commit_replaced_text(&next, next.len(), cx)
+        let Some((current, revision)) = self.text_snapshot_with_revision() else {
+            return false;
+        };
+        let next = append_markdown_snippet(&current, &snippet);
+        self.commit_replaced_text_at(revision, &next, next.len(), cx)
     }
 
     /// 响应窗口级外部图片拖放命令（`markdown:insert_dropped_image:<path>`）：
@@ -466,8 +478,12 @@ impl MarkdownView {
                 return false;
             }
         };
-        let next = append_markdown_snippet(&self.document.text(), &snippet);
-        if self.commit_replaced_text(&next, next.len(), cx) {
+        let Some((current, revision)) = self.text_snapshot_with_revision() else {
+            materialized.cleanup_if_created();
+            return false;
+        };
+        let next = append_markdown_snippet(&current, &snippet);
+        if self.commit_replaced_text_at(revision, &next, next.len(), cx) {
             true
         } else {
             materialized.cleanup_if_created();

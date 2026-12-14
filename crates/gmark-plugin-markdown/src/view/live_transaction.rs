@@ -1,0 +1,680 @@
+// @author kongweiguang
+
+//! Live 块树提交编排：普通输入走根块范围事务，结构变化走分组替换，失败进入待恢复输入。
+//!
+//! 视图只序列化受影响的顶层根块；根块源码范围与修订号来自完整投影安装的基线。
+//! 旧修订或无法证明归属时不改写权威正文，保留可见树与待恢复载荷，直到重试成功或
+//! 复制备份回读一致后才恢复权威投影。
+
+use gpui::{ClipboardItem, Context, SharedString};
+
+use crate::tree::DocumentTree;
+use crate::tree::live_range::{
+    LiveEditPlan, LiveRootBaseline, LiveRootUpdate, plan_root_edits, plan_structural_edits,
+};
+
+use super::{MarkdownView, MarkdownViewEvent};
+
+/// 单个视图尚未进入权威正文的待恢复输入。
+pub(crate) struct PendingLiveRecovery {
+    pub base_revision: u64,
+    pub reason: String,
+    pub edits: Vec<LiveEditPlan>,
+    pub visible_markdown: String,
+}
+
+impl MarkdownView {
+    /// 返回当前视图是否存在尚未提交或备份的 Live 待恢复输入。
+    #[must_use]
+    pub fn has_pending_recovery_input(&self) -> bool {
+        self.pending_live_recovery.is_some()
+            || self
+                .document
+                .live_recovery
+                .view_is_pending(self.document.view_id())
+    }
+
+    /// 返回待恢复原因（共享文档范围内任意视图待恢复时同样可见）。
+    #[must_use]
+    pub fn pending_recovery_error(&self) -> Option<String> {
+        self.pending_live_recovery
+            .as_ref()
+            .map(|pending| pending.reason.clone())
+            .or_else(|| {
+                self.document
+                    .live_recovery
+                    .view_reason(self.document.view_id())
+            })
+            .or_else(|| self.document.live_recovery.any_reason())
+    }
+
+    /// 生成恢复复制载荷：权威全文在前，未提交的可见 Live 内容与待应用编辑在后。
+    ///
+    /// 先完整保留权威正文，避免用户只拿到局部片段而无法人工核对；载荷只用于剪贴板备份，
+    /// 不写回共享历史，也不作为派生投影的输入。
+    #[must_use]
+    pub fn pending_recovery_backup_text(&self) -> Option<String> {
+        let pending = self.pending_live_recovery.as_ref()?;
+        let authoritative = self.document.text();
+        let edits = if pending.edits.is_empty() {
+            String::from("<!-- no verified range edits: structural mapping could not be proven -->")
+        } else {
+            pending
+                .edits
+                .iter()
+                .map(|edit| {
+                    format!(
+                        "<!-- edit {}..{} -->\n{}",
+                        edit.edit_range.start, edit.edit_range.end, edit.replacement
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        Some(format!(
+            "<!-- GMark Live recovery backup -->\n<!-- authoritative document -->\n{authoritative}\n<!-- uncommitted visible content -->\n{}\n<!-- pending edits -->\n{edits}\n",
+            pending.visible_markdown
+        ))
+    }
+
+    /// 同一动作内复制备份到剪贴板并回读校验；只有回读一致才清理待恢复状态并恢复权威投影。
+    ///
+    /// 回读失败时保留待恢复状态，避免用户失去尚未进入共享历史的文字。
+    pub fn backup_pending_recovery_to_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(backup) = self.pending_recovery_backup_text() else {
+            return false;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(backup.clone()));
+        let readback = cx.read_from_clipboard().and_then(|item| item.text());
+        if readback.as_deref() != Some(backup.as_str()) {
+            let reason = "clipboard backup readback mismatch; pending live input kept".to_owned();
+            if let Some(pending) = self.pending_live_recovery.as_mut() {
+                pending.reason = reason.clone();
+            }
+            self.document.mark_live_recovery_pending(reason.clone());
+            self.error = Some(SharedString::from(reason));
+            cx.notify();
+            return false;
+        }
+        self.clear_pending_live_recovery_fields();
+        self.last_observed_revision = self.document.revision();
+        self.sync_source_surface_from_shared(cx);
+        self.rebuild_projection_from_document(cx);
+        self.refresh_footnote_registry(cx);
+        self.sync_derived_after_tree_ready(cx);
+        self.bump_accessibility_revision();
+        cx.notify();
+        true
+    }
+
+    /// 兼容入口：与 [`Self::backup_pending_recovery_to_clipboard`] 相同的复制备份语义。
+    pub fn copy_pending_recovery_backup(&mut self, cx: &mut Context<Self>) -> bool {
+        self.backup_pending_recovery_to_clipboard(cx)
+    }
+
+    /// 重试尚未提交的 Live 载荷；只有当前快照可验证或可唯一重定位时才写入权威正文与历史。
+    pub fn retry_pending_recovery_commit(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(pending) = self.pending_live_recovery.as_ref() else {
+            return false;
+        };
+        let base_revision = pending.base_revision;
+        let edits = pending.edits.clone();
+        if edits.is_empty() {
+            if self.document.revision() != base_revision {
+                return false;
+            }
+            self.clear_pending_live_recovery_fields();
+            self.commit_live_tree_change(cx);
+            return self.pending_live_recovery.is_none();
+        }
+        match self.document.commit_live_edits(base_revision, &edits, true) {
+            Ok(Some((revision, _))) => {
+                self.clear_pending_live_recovery_fields();
+                self.finish_live_commit_rebuilt(revision.0, cx);
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.refresh_pending_failure_reason(error.to_string(), cx);
+                false
+            }
+        }
+    }
+
+    /// 将当前块树变更提交到共享文档；普通内容编辑只处理受影响的根块范围。
+    pub(super) fn commit_live_tree_change(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() {
+            return;
+        }
+        let Some(base_revision) = self.tree.live_baseline_revision() else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        let root_count = self.tree.root_count();
+        let baseline_len = self.tree.live_root_bindings().len();
+        if baseline_len == 0 {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        }
+        let metadata_dirty = self.tree.metadata_rebuilt_since_binding();
+        let identities_match = if !metadata_dirty && baseline_len == root_count {
+            true
+        } else {
+            baseline_len == root_count
+                && self
+                    .tree
+                    .root_blocks()
+                    .iter()
+                    .zip(self.tree.live_root_bindings().iter())
+                    .all(|(root, binding)| root.read(cx).record.id.as_u128() == binding.block_id)
+        };
+        if identities_match {
+            self.commit_selected_root_changes(base_revision, cx);
+        } else {
+            self.commit_structural_root_changes(base_revision, cx);
+        }
+    }
+
+    /// 根身份序列未变时只刷新并序列化活动根块；不克隆基线列表也不扫描全部根文本。
+    fn commit_selected_root_changes(&mut self, base_revision: u64, cx: &mut Context<Self>) {
+        let pending = self.pending_live_recovery.is_some();
+        let mut indices = Vec::new();
+        if pending {
+            // 已处于待恢复状态时以完整可见树为准刷新确认载荷，恢复路径允许全根扫描。
+            indices.extend(0..self.tree.root_count());
+        } else if let Some(index) = self.active_root_index(cx) {
+            indices.push(index);
+        }
+        if indices.is_empty() {
+            indices.extend(0..self.tree.root_count());
+        }
+        indices.sort_unstable();
+        indices.dedup();
+
+        let mut baselines = Vec::with_capacity(indices.len());
+        let mut updates = Vec::with_capacity(indices.len());
+        for &index in &indices {
+            let Some(baseline) = self.tree.live_root_baseline_at_current(index) else {
+                self.enter_pending_live_recovery(
+                    base_revision,
+                    "live root mapping could not be verified".to_owned(),
+                    Vec::new(),
+                    cx,
+                );
+                return;
+            };
+            let Some(update) = self.tree.refresh_root_update_at(index, cx) else {
+                self.enter_pending_live_recovery(
+                    base_revision,
+                    "live root update could not be refreshed".to_owned(),
+                    Vec::new(),
+                    cx,
+                );
+                return;
+            };
+            baselines.push(baseline);
+            updates.push(update);
+        }
+        let mut edits = match plan_root_edits(&baselines, &updates) {
+            Ok(edits) => edits,
+            Err(()) => {
+                self.enter_pending_live_recovery(
+                    base_revision,
+                    "live root mapping could not be verified".to_owned(),
+                    Vec::new(),
+                    cx,
+                );
+                return;
+            }
+        };
+        // 结构命令可能不更新 active_block_id；只在元数据重建或表格单元数变化时，
+        // 用 O(1) 元数据指纹筛选候选根块，普通输入不扫描全部根文本。
+        if edits.is_empty() && self.pending_live_recovery.is_none() {
+            let metadata_probe = self.tree.metadata_rebuilt_since_binding()
+                || self.table_cells.len() != self.live_observed_table_cell_count;
+            if metadata_probe {
+                let mut probe_indices = Vec::new();
+                for index in 0..self.tree.root_count() {
+                    let Some(baseline_tag) = self.tree.live_root_meta_tag_at(index) else {
+                        continue;
+                    };
+                    let Some(current_tag) = self.tree.root_meta_tag_at(index, cx) else {
+                        continue;
+                    };
+                    if baseline_tag != current_tag {
+                        probe_indices.push(index);
+                    }
+                }
+                if !probe_indices.is_empty() {
+                    indices = probe_indices;
+                    baselines.clear();
+                    updates.clear();
+                    for &index in &indices {
+                        let Some(baseline) = self.tree.live_root_baseline_at_current(index) else {
+                            self.enter_pending_live_recovery(
+                                base_revision,
+                                "live root mapping could not be verified".to_owned(),
+                                Vec::new(),
+                                cx,
+                            );
+                            return;
+                        };
+                        let Some(update) = self.tree.refresh_root_update_at(index, cx) else {
+                            continue;
+                        };
+                        baselines.push(baseline);
+                        updates.push(update);
+                    }
+                    match plan_root_edits(&baselines, &updates) {
+                        Ok(found) => edits = found,
+                        Err(()) => {
+                            self.enter_pending_live_recovery(
+                                base_revision,
+                                "live root mapping could not be verified".to_owned(),
+                                Vec::new(),
+                                cx,
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+            self.tree.clear_live_metadata_rebuilt();
+            self.live_observed_table_cell_count = self.table_cells.len();
+        }
+        if edits.is_empty() {
+            if pending {
+                self.clear_pending_live_recovery_fields();
+                cx.notify();
+            }
+            return;
+        }
+        match self.document.commit_live_edits(base_revision, &edits, true) {
+            Ok(Some((revision, _))) => {
+                let relocated = revision.0 != base_revision.saturating_add(1);
+                self.clear_pending_live_recovery_fields();
+                if relocated {
+                    // 旧修订重定位成功后权威正文可能包含兄弟视图的其他编辑，必须重建投影校正
+                    // 所有根块归属，不能继续沿用旧基线平移后的范围。
+                    self.finish_live_commit_rebuilt(revision.0, cx);
+                } else {
+                    if !self
+                        .tree
+                        .apply_live_root_edits_incremental(&indices, &updates, &edits, revision.0)
+                    {
+                        self.tree.clear_live_root_bindings();
+                    }
+                    self.finish_live_commit_success(revision.0, cx);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.enter_pending_live_recovery(base_revision, error.to_string(), edits, cx);
+            }
+        }
+    }
+
+    /// 根身份序列变化时只为本地区间构造合成快照规划编辑；未变根块不克隆、不序列化，
+    /// 提交成功后原位替换绑定并用总字节偏移平移后续范围。
+    fn commit_structural_root_changes(&mut self, base_revision: u64, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.document.resident_snapshot() else {
+            self.enter_pending_live_recovery(
+                base_revision,
+                "structural live edit requires a resident snapshot".to_owned(),
+                Vec::new(),
+                cx,
+            );
+            return;
+        };
+        if snapshot.revision().get() != base_revision {
+            self.enter_pending_live_recovery(
+                base_revision,
+                "stale revision while applying structural live edit".to_owned(),
+                Vec::new(),
+                cx,
+            );
+            return;
+        }
+        if !self.tree.metadata_rebuilt_since_binding() {
+            self.tree.rebuild_metadata_and_snapshot(cx);
+        }
+        let old_len = self.tree.live_root_bindings().len();
+        if old_len == 0 || self.tree.live_baseline_revision() != Some(base_revision) {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        }
+        let new_roots = self.tree.root_blocks().to_vec();
+        let new_len = new_roots.len();
+        let old_ids: Vec<u128> = self
+            .tree
+            .live_root_bindings()
+            .iter()
+            .map(|binding| binding.block_id)
+            .collect();
+        let new_ids: Vec<u128> = new_roots
+            .iter()
+            .map(|root| root.read(cx).record.id.as_u128())
+            .collect();
+        let mut prefix = 0usize;
+        while prefix < old_len && prefix < new_len && old_ids[prefix] == new_ids[prefix] {
+            prefix += 1;
+        }
+        let mut suffix = 0usize;
+        while suffix < old_len.saturating_sub(prefix)
+            && suffix < new_len.saturating_sub(prefix)
+            && old_ids[old_len - 1 - suffix] == new_ids[new_len - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        let mut old_start = prefix;
+        let mut old_end = old_len - suffix;
+        let mut new_start = prefix;
+        let mut new_end = new_len - suffix;
+        let mut left_update: Option<LiveRootUpdate> = None;
+        let mut right_update: Option<LiveRootUpdate> = None;
+        // 邻接根可能随结构操作改内容（如回车拆分/退格合并），将其纳入局部区间，
+        // 两侧保持真正未变锚点，保证分隔符编辑只落在极小区间。
+        while old_start > 0 && new_start > 0 {
+            let update = DocumentTree::live_root_update_for_entity(&new_roots[new_start - 1], cx);
+            let old = self.tree.live_root_bindings().get(old_start - 1);
+            if old.is_some_and(|old| {
+                old.block_id == update.block_id && old.baseline_serialized == update.serialized
+            }) {
+                left_update = Some(update);
+                break;
+            }
+            old_start -= 1;
+            new_start -= 1;
+        }
+        while old_end < old_len && new_end < new_len {
+            let update = DocumentTree::live_root_update_for_entity(&new_roots[new_end], cx);
+            let old = self.tree.live_root_bindings().get(old_end);
+            if old.is_some_and(|old| {
+                old.block_id == update.block_id && old.baseline_serialized == update.serialized
+            }) {
+                right_update = Some(update);
+                break;
+            }
+            old_end += 1;
+            new_end += 1;
+        }
+        let left_anchor = if old_start > 0 && new_start > 0 { 1 } else { 0 };
+        let right_anchor = if old_end < old_len && new_end < new_len {
+            1
+        } else {
+            0
+        };
+        let syn_old_start = old_start.saturating_sub(left_anchor);
+        let syn_old_end = old_end.saturating_add(right_anchor).min(old_len);
+        let syn_new_start = new_start.saturating_sub(left_anchor);
+        let syn_new_end = new_end.saturating_add(right_anchor).min(new_len);
+        let mut old_baselines = Vec::new();
+        for index in syn_old_start..syn_old_end {
+            let Some(baseline) = self.tree.live_root_baseline_at_current(index) else {
+                self.commit_live_tree_full_fallback(cx);
+                return;
+            };
+            old_baselines.push(baseline);
+        }
+        let (Some(first), Some(last)) = (old_baselines.first(), old_baselines.last()) else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        let origin = first.range.start;
+        let end_byte = last.range.end;
+        if end_byte < origin {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        }
+        let Ok(start_usize) = usize::try_from(origin) else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        let Ok(end_usize) = usize::try_from(end_byte) else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        if end_usize.saturating_sub(start_usize) > 256 * 1024 {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        }
+        let Ok(old_slice) = snapshot.text_for_range(start_usize..end_usize) else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        let synthetic_baseline: Vec<LiveRootBaseline> = old_baselines
+            .into_iter()
+            .map(|mut baseline| {
+                baseline.range = baseline.range.start.saturating_sub(origin)
+                    ..baseline.range.end.saturating_sub(origin);
+                baseline
+            })
+            .collect();
+        let mut synthetic_updates = Vec::with_capacity(syn_new_end - syn_new_start);
+        for (offset, root) in new_roots[syn_new_start..syn_new_end].iter().enumerate() {
+            let index = syn_new_start + offset;
+            let update = if left_anchor == 1 && index + 1 == new_start {
+                left_update
+                    .clone()
+                    .unwrap_or_else(|| DocumentTree::live_root_update_for_entity(root, cx))
+            } else if right_anchor == 1 && index == new_end {
+                right_update
+                    .clone()
+                    .unwrap_or_else(|| DocumentTree::live_root_update_for_entity(root, cx))
+            } else {
+                DocumentTree::live_root_update_for_entity(root, cx)
+            };
+            synthetic_updates.push(update);
+        }
+        // 仅为局部区间生成规划；若锚点区间以外有根块变化则保守回退完整规划。
+        let Some(mut plan) =
+            plan_structural_edits(&old_slice, &synthetic_baseline, &synthetic_updates)
+        else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        if plan.new_bindings.len() != syn_new_end - syn_new_start {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        }
+        let middle_len = new_end - new_start;
+        let available = plan.new_bindings.len().saturating_sub(left_anchor);
+        let Some(drain_end) = left_anchor.checked_add(middle_len) else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        if drain_end > plan.new_bindings.len() || middle_len > available {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        }
+        let mut middle_bindings: Vec<LiveRootBaseline> =
+            plan.new_bindings.drain(left_anchor..drain_end).collect();
+        if middle_bindings.len() != middle_len {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        }
+        for binding in &mut middle_bindings {
+            binding.range = binding.range.start.saturating_add(origin)
+                ..binding.range.end.saturating_add(origin);
+        }
+        for edit in &mut plan.edits {
+            edit.root_range = edit.root_range.start.saturating_add(origin)
+                ..edit.root_range.end.saturating_add(origin);
+            edit.edit_range = edit.edit_range.start.saturating_add(origin)
+                ..edit.edit_range.end.saturating_add(origin);
+        }
+        let total_delta: i128 = plan.edits.iter().fold(0i128, |total, edit| {
+            total + edit.replacement.len() as i128
+                - (edit.edit_range.end - edit.edit_range.start) as i128
+        });
+        let Ok(suffix_delta) = i64::try_from(total_delta) else {
+            self.commit_live_tree_full_fallback(cx);
+            return;
+        };
+        if plan.edits.is_empty() {
+            let _ = self.tree.apply_local_structural_root_plan(
+                old_start,
+                old_end,
+                middle_bindings,
+                suffix_delta,
+                base_revision,
+            );
+            self.refresh_footnote_registry(cx);
+            return;
+        }
+        match self
+            .document
+            .commit_live_edits(base_revision, &plan.edits, false)
+        {
+            Ok(Some((revision, _))) => {
+                self.clear_pending_live_recovery_fields();
+                let applied = self.tree.apply_local_structural_root_plan(
+                    old_start,
+                    old_end,
+                    middle_bindings,
+                    suffix_delta,
+                    revision.0,
+                );
+                if !applied || revision.0 != base_revision.saturating_add(1) {
+                    self.tree.clear_live_root_bindings();
+                    self.finish_live_commit_rebuilt(revision.0, cx);
+                } else {
+                    self.finish_live_commit_success(revision.0, cx);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.enter_pending_live_recovery(base_revision, error.to_string(), plan.edits, cx);
+            }
+        }
+    }
+
+    /// 源码归属缺失或结构无法规划时回退整树最小差分；失败同样进入待恢复门禁，绝不丢字。
+    fn commit_live_tree_full_fallback(&mut self, cx: &mut Context<Self>) {
+        if self.pending_live_recovery.is_some() {
+            let visible_markdown = self.tree.markdown_text(cx);
+            if let Some(pending) = self.pending_live_recovery.as_mut() {
+                pending.visible_markdown = visible_markdown;
+            }
+            return;
+        }
+        let base_revision = self.document.revision();
+        self.tree.rebuild_metadata_and_snapshot(cx);
+        self.refresh_footnote_registry(cx);
+        let serialized = self.tree.markdown_text(cx);
+        match self.document.commit_minimal_text_change(&serialized) {
+            Ok(Some((revision, _))) => {
+                self.clear_pending_live_recovery_fields();
+                // 完整回退后同步安装新投影与源码绑定，避免下一次普通输入再次落入整树回退；
+                // 保留旧基线供对齐复用实体，仅在新绑定安装失败时保守清空。
+                self.rebuild_projection_from_document_synchronously(cx);
+                if self.tree.live_baseline_revision() != Some(revision.0) {
+                    self.tree.clear_live_root_bindings();
+                }
+                self.finish_live_commit_success(revision.0, cx);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.enter_pending_live_recovery(base_revision, error.to_string(), Vec::new(), cx);
+            }
+        }
+    }
+
+    /// 权威正文可能含其它视图编辑时同步重建投影与根块归属，避免留下新的分帧待办
+    /// 让连续输入继续落到旧树基线而进入待恢复；随后仍走统一提交收尾。
+    fn finish_live_commit_rebuilt(&mut self, revision: u64, cx: &mut Context<Self>) {
+        self.last_observed_revision = revision;
+        self.live_observed_table_cell_count = self.table_cells.len();
+        self.sync_source_surface_from_shared(cx);
+        self.rebuild_projection_from_document_synchronously(cx);
+        self.refresh_footnote_registry(cx);
+        self.sync_derived_after_tree_ready(cx);
+        self.schedule_recovery_persist(cx);
+        self.bump_accessibility_revision();
+        cx.emit(MarkdownViewEvent::ContentChanged {
+            revision,
+            dirty: self.document.is_dirty(),
+        });
+        cx.notify();
+    }
+
+    /// 成功提交后的统一收尾：选区/查找/恢复/事件与无障碍修订保持既有契约。
+    fn finish_live_commit_success(&mut self, revision: u64, cx: &mut Context<Self>) {
+        self.last_observed_revision = revision;
+        self.live_observed_table_cell_count = self.table_cells.len();
+        self.error = None;
+        self.update_prepared_projection_after_local_commit(cx);
+        self.refresh_footnote_registry(cx);
+        self.sync_derived_state(cx);
+        self.sync_source_surface_from_shared(cx);
+        self.refresh_find_after_document_change(cx);
+        self.schedule_recovery_persist(cx);
+        self.bump_accessibility_revision();
+        cx.emit(MarkdownViewEvent::ContentChanged {
+            revision,
+            dirty: self.document.is_dirty(),
+        });
+        cx.notify();
+    }
+
+    /// 记录待恢复输入并登记到共享文档门禁；保留最新可见树供复制与重试。
+    fn enter_pending_live_recovery(
+        &mut self,
+        base_revision: u64,
+        reason: String,
+        edits: Vec<LiveEditPlan>,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_projection_tasks();
+        let visible_markdown = self.tree.markdown_text(cx);
+        let previous = self.pending_live_recovery.take();
+        let edits = if edits.is_empty() {
+            previous.map(|pending| pending.edits).unwrap_or_default()
+        } else {
+            edits
+        };
+        self.pending_live_recovery = Some(PendingLiveRecovery {
+            base_revision,
+            reason: reason.clone(),
+            edits,
+            visible_markdown,
+        });
+        self.document.mark_live_recovery_pending(reason.clone());
+        self.error = Some(SharedString::from(reason));
+        cx.notify();
+    }
+
+    fn refresh_pending_failure_reason(&mut self, reason: String, cx: &mut Context<Self>) {
+        let visible_markdown = self.tree.markdown_text(cx);
+        if let Some(pending) = self.pending_live_recovery.as_mut() {
+            pending.reason = reason.clone();
+            pending.visible_markdown = visible_markdown;
+        }
+        self.document.mark_live_recovery_pending(reason.clone());
+        self.error = Some(SharedString::from(reason));
+        cx.notify();
+    }
+
+    fn clear_pending_live_recovery_fields(&mut self) {
+        self.pending_live_recovery = None;
+        self.document.clear_live_recovery_pending();
+        self.error = None;
+    }
+
+    /// 原子捕获当前常驻正文快照文本与 revision，供整树命令提交前校验基础修订。
+    pub(super) fn text_snapshot_with_revision(&self) -> Option<(String, u64)> {
+        let snapshot = self.document.resident_snapshot()?;
+        let revision = snapshot.revision().get();
+        Some((snapshot.text(), revision))
+    }
+
+    fn active_root_index(&self, _cx: &gpui::App) -> Option<usize> {
+        let active_id = self.active_block_id?;
+        if let Some(index) = self.tree.root_index_for_entity(active_id) {
+            return Some(index);
+        }
+        let binding = self.table_cells.get(&active_id)?;
+        self.tree
+            .root_index_for_entity(binding.table_block.entity_id())
+    }
+}

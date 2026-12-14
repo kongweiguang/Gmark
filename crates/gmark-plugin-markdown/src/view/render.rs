@@ -125,6 +125,96 @@ impl MarkdownView {
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
         let ui = crate::i18n::markdown_strings(cx);
+        if let Some(pending) = self.pending_live_recovery.as_ref() {
+            let detail = pending.reason.clone();
+            let title = ui.live_recovery_title;
+            let retry_label = ui.live_recovery_retry;
+            let copy_label = ui.live_recovery_copy;
+            let copy_success = ui.live_recovery_copy_success;
+            let copy_failed = ui.live_recovery_copy_failed;
+            let retry_failed = ui.live_recovery_retry_failed;
+            return Some(
+                div()
+                    .id("markdown-live-recovery-banner")
+                    .debug_selector(|| "markdown-live-recovery-banner".to_owned())
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .bg(wb.elevated_surface)
+                    .border_b(px(1.0))
+                    .border_color(wb.warning)
+                    .text_size(px(12.0))
+                    .text_color(wb.text_primary)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(format!("{title}: {detail}")),
+                    )
+                    .child(
+                        div()
+                            .id("markdown-live-recovery-retry")
+                            .debug_selector(|| "markdown-live-recovery-retry".to_owned())
+                            .flex_none()
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(4.0))
+                            .bg(wb.accent)
+                            .text_color(wb.text_inverse)
+                            .cursor_pointer()
+                            .child(retry_label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if this.retry_pending_recovery_commit(cx) {
+                                    this.emit_dirty_changed(window, cx);
+                                } else {
+                                    this.emit_notice_deferred(
+                                        NoticeLevel::Warning,
+                                        retry_failed,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("markdown-live-recovery-copy")
+                            .debug_selector(|| "markdown-live-recovery-copy".to_owned())
+                            .flex_none()
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(4.0))
+                            .bg(wb.solid_surface)
+                            .border(px(1.0))
+                            .border_color(wb.border_subtle)
+                            .text_color(wb.text_primary)
+                            .cursor_pointer()
+                            .child(copy_label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if this.backup_pending_recovery_to_clipboard(cx) {
+                                    this.emit_notice_deferred(
+                                        NoticeLevel::Info,
+                                        copy_success,
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    this.emit_notice_deferred(
+                                        NoticeLevel::Warning,
+                                        copy_failed,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
         if self.encoding_read_only_locked {
             let label = markdown_encoding_label(&self.encoding());
             return Some(

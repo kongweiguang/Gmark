@@ -152,8 +152,13 @@ fn collect_block_footnote_occurrences(
 }
 
 impl MarkdownView {
-    /// 重建文档级脚注注册表并把最新序号与回跳元数据同步到所有可见块与表格单元格。
-    pub(super) fn refresh_footnote_registry(&mut self, cx: &mut Context<Self>) {
+    /// 本地提交前的预刷新入口只登记依赖待检，由提交后的派生同步按 `[^` 触达决定是否重建。
+    pub(super) fn refresh_footnote_registry(&mut self, _cx: &mut Context<Self>) {
+        self.derived.request_footnote_refresh();
+    }
+
+    /// 依赖触达或完整回退时重建脚注注册表并把最新序号与回跳元数据同步到所有块。
+    pub(super) fn rebuild_footnote_registry_now(&mut self, cx: &mut Context<Self>) {
         let next_registry = build_footnote_registry(&self.tree, cx);
         if self.footnote_registry == next_registry {
             return;
@@ -188,6 +193,7 @@ impl MarkdownView {
 
     /// 跳转到指定脚注标识对应的定义块；若定义存在则返回 `true`。
     pub(super) fn jump_to_footnote_definition(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        self.sync_derived_state(cx);
         let Some(target) = self
             .footnote_registry
             .binding(id)
@@ -200,6 +206,7 @@ impl MarkdownView {
 
     /// 从脚注定义块跳回其在文档中的首个引用位置；若引用存在则返回 `true`。
     pub(super) fn jump_to_footnote_backref(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        self.sync_derived_state(cx);
         let Some(target) = self
             .footnote_registry
             .binding(id)

@@ -16,7 +16,7 @@ fn handle_window_closed(cx: &mut App, _window_id: gpui::WindowId) {
             // the update handoff (or normal quit) instead of exiting early.
             cx.defer(crate::app_menu::continue_pending_quit);
         } else if cfg!(not(target_os = "macos")) {
-            cx.quit();
+            let _ = crate::app_menu::request_quit_application(cx);
         } else {
             // 最后一扇窗口关闭后立即同步原生顶栏，移除不再适用的动态格式菜单。
             schedule_native_menu_sync(cx);

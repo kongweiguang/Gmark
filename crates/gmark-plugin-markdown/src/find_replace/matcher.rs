@@ -7,11 +7,51 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 
 use super::{MarkdownFindMatch, MarkdownFindOptions};
 
 const MAX_FIND_MATCHES: usize = 50_000;
+const COMPLEX_REGEX_TEXT_BYTES: usize = 16 * 1024;
+const COMPLEX_REGEX_QUERY_BYTES: usize = 64;
+
+/// 判断是否需要把正则检索转交后台：长文本或含多重量词/交替的复杂模式走限流后台。
+#[must_use]
+pub fn is_complex_regex_search(query: &str, options: MarkdownFindOptions, text_len: usize) -> bool {
+    if !options.regex || query.is_empty() {
+        return false;
+    }
+    let pattern = regex_pattern(query, options);
+    text_len >= COMPLEX_REGEX_TEXT_BYTES
+        || pattern.len() >= COMPLEX_REGEX_QUERY_BYTES
+        || pattern.matches("*)").count() + pattern.matches("+)").count() >= 2
+        || pattern.matches('|').count() >= 4
+}
+
+/// 在派发后台检索前同步校验正则语法，保证非法模式立即显示本地化错误。
+pub fn validate_regex_pattern(query: &str, options: MarkdownFindOptions) -> Result<(), String> {
+    if !options.regex {
+        return Ok(());
+    }
+    build_regex(query, options).map(|_| ())
+}
+
+fn regex_pattern(query: &str, options: MarkdownFindOptions) -> String {
+    if options.whole_word {
+        format!(r"\b(?:{query})\b")
+    } else {
+        query.to_owned()
+    }
+}
+
+fn build_regex(query: &str, options: MarkdownFindOptions) -> Result<Regex, String> {
+    RegexBuilder::new(&regex_pattern(query, options))
+        .case_insensitive(!options.case_sensitive)
+        .multi_line(true)
+        .size_limit(4 * 1024 * 1024)
+        .build()
+        .map_err(|err| err.to_string())
+}
 
 /// 在规范 LF 文本 `text` 中执行查找并返回按字节偏移升序排列的命中集合。
 ///
@@ -156,17 +196,7 @@ fn find_regex_ranges(
     query: &str,
     options: MarkdownFindOptions,
 ) -> Result<Vec<Range<usize>>, String> {
-    let pattern = if options.whole_word {
-        format!(r"\b(?:{query})\b")
-    } else {
-        query.to_owned()
-    };
-    let regex = RegexBuilder::new(&pattern)
-        .case_insensitive(!options.case_sensitive)
-        .multi_line(true)
-        .size_limit(4 * 1024 * 1024)
-        .build()
-        .map_err(|err| err.to_string())?;
+    let regex = build_regex(query, options)?;
     Ok(regex
         .find_iter(text)
         .take(MAX_FIND_MATCHES)
@@ -238,4 +268,48 @@ fn next_char_boundary(text: &str, index: usize) -> usize {
         .next()
         .map(|ch| index + ch.len_utf8())
         .unwrap_or_else(|| text.len().saturating_add(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complex_regex_requires_regex_enabled_and_limits_match() {
+        let literal = MarkdownFindOptions::default();
+        let regex = MarkdownFindOptions {
+            regex: true,
+            ..MarkdownFindOptions::default()
+        };
+        assert!(!is_complex_regex_search("abc", literal, 1024 * 1024));
+        assert!(!is_complex_regex_search("abc", regex, 128));
+        assert!(is_complex_regex_search(
+            "abc",
+            regex,
+            COMPLEX_REGEX_TEXT_BYTES
+        ));
+        assert!(is_complex_regex_search(
+            &"a".repeat(COMPLEX_REGEX_QUERY_BYTES),
+            regex,
+            16
+        ));
+        assert!(is_complex_regex_search("(a+)+|(b+)+|c|d", regex, 16));
+    }
+
+    #[test]
+    fn invalid_regex_is_reported_synchronously_before_background_dispatch() {
+        let regex = MarkdownFindOptions {
+            regex: true,
+            ..MarkdownFindOptions::default()
+        };
+        assert!(validate_regex_pattern("[unclosed", regex).is_err());
+        assert!(validate_regex_pattern("abc+", regex).is_ok());
+        assert!(validate_regex_pattern("[unclosed", MarkdownFindOptions::default()).is_ok());
+        assert!(
+            compute_find_matches("abc abc", "abc", regex)
+                .expect("simple regex")
+                .len()
+                == 2
+        );
+    }
 }

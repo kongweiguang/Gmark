@@ -23,6 +23,7 @@ use gpui::{
 use crate::app_menu::{
     QuitCoordinator, QuitIntent, QuitPhase, QuitRequestOutcome, dispatch_menu_action,
     request_quit_application, request_update_quit_application,
+    set_recovery_exit_barrier_test_error,
 };
 use crate::composition::DesktopComposition;
 use crate::i18n::I18nManager;
@@ -60,6 +61,7 @@ struct QuitTestPaneItem {
     document_id: DocumentId,
     title: SharedString,
     dirty: Arc<AtomicBool>,
+    detach_blocked: Arc<AtomicBool>,
     view: Entity<StubPaneView>,
 }
 
@@ -71,6 +73,7 @@ impl QuitTestPaneItem {
             document_id: DocumentId::new(),
             title: SharedString::from(title.to_owned()),
             dirty: Arc::new(AtomicBool::new(dirty)),
+            detach_blocked: Arc::new(AtomicBool::new(false)),
             view,
         }
     }
@@ -115,7 +118,11 @@ impl PaneItemHandle for QuitTestPaneItem {
     }
 
     fn can_detach(&self, _cx: &App) -> DetachGuard {
-        DetachGuard::Allowed
+        if self.detach_blocked.load(Ordering::Acquire) {
+            DetachGuard::ActiveIme
+        } else {
+            DetachGuard::Allowed
+        }
     }
 
     fn detach_state(&self, _cx: &App) -> DetachedPaneState {
@@ -305,6 +312,33 @@ async fn quit_application_allows_clean_workbench_windows_to_quit(cx: &mut TestAp
     assert_eq!(outcome, Some(QuitRequestOutcome::Approved));
 }
 
+/// 根退出屏障必须等待共享恢复 worker；写入失败时取消退出并保留可重试状态，
+/// 不能先关闭进程或把 Flush 失败伪装成退出成功。
+#[gpui::test]
+async fn quit_application_aborts_when_recovery_flush_is_not_confirmed(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+    let (workbench, _) = cx.add_window_view(|_window, cx| {
+        let mut wb = Workbench::new(cx);
+        let item = AnyPaneItem::new(QuitTestPaneItem::new("clean.md", false, cx));
+        wb.open_item_in_focused_pane(item, cx).unwrap();
+        wb
+    });
+    set_recovery_exit_barrier_test_error(Some("simulated recovery flush failure".to_owned()));
+    cx.update(|cx| {
+        dispatch_menu_action(&QuitApplication, cx);
+    });
+    cx.run_until_parked();
+    set_recovery_exit_barrier_test_error(None);
+
+    assert_eq!(cx.update(|cx| QuitCoordinator::phase(cx)), QuitPhase::Idle);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Aborted)
+    );
+    assert_eq!(cx.windows().len(), 1);
+    workbench.read_with(cx, |wb, _cx| assert!(wb.overlays().modal().is_none()));
+}
+
 #[gpui::test]
 async fn quit_application_prompts_dirty_workbench_without_quitting(cx: &mut TestAppContext) {
     init_workbench_quit_test_app(cx);
@@ -490,5 +524,43 @@ async fn quit_application_cancelled_or_escaped_resets_coordinator_to_idle(cx: &m
     assert_eq!(
         cx.update(|cx| QuitCoordinator::last_outcome(cx)),
         Some(QuitRequestOutcome::Aborted)
+    );
+}
+
+/// 退出被恢复/IME/保存门禁阻塞且没有弹窗可继续时，必须回到 Idle 而不是卡在
+/// AwaitingUser；阻塞解除后再次触发退出必须能够正常批准。
+#[gpui::test]
+async fn blocked_quit_aborts_to_idle_and_allows_retry_after_unblock(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+    let blocked = Arc::new(AtomicBool::new(true));
+    let blocked_for_view = blocked.clone();
+    let (workbench, _) = cx.add_window_view(|_window, cx| {
+        let mut item = QuitTestPaneItem::new("blocked.md", false, cx);
+        item.detach_blocked = blocked_for_view;
+        let mut wb = Workbench::new(cx);
+        wb.open_item_in_focused_pane(AnyPaneItem::new(item), cx)
+            .unwrap();
+        wb
+    });
+    cx.update(|cx| {
+        dispatch_menu_action(&QuitApplication, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(cx.update(|cx| QuitCoordinator::phase(cx)), QuitPhase::Idle);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Aborted)
+    );
+    workbench.read_with(cx, |wb, _cx| assert!(wb.overlays().modal().is_none()));
+
+    blocked.store(false, Ordering::Release);
+    cx.update(|cx| {
+        assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Approved)
     );
 }

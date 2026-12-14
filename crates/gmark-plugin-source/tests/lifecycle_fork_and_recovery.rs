@@ -231,6 +231,10 @@ fn fork_view_shares_controller_syncs_edits_and_checkpoints_discarded_recovery(
         orig_handle
             .checkpoint_discarded_recovery(cx)
             .expect("checkpoint recovery");
+        // 第二个共享视图关闭时同一文档已进入 Discarded，重复清理必须幂等成功。
+        forked_item
+            .checkpoint_discarded_recovery(cx)
+            .expect("second view discard must be idempotent");
         assert!(
             orig_handle
                 .surface()

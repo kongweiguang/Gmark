@@ -28,22 +28,22 @@ use crate::blocks::UndoCaptureKind;
 
 use super::shared_doc::SharedMarkdownDocument;
 
-const TYPING_COALESCE_WINDOW: Duration = Duration::from_millis(600);
+pub(super) const TYPING_COALESCE_WINDOW: Duration = Duration::from_millis(600);
 
 #[derive(Clone, Copy, Debug)]
-struct TypingGroupState {
-    group_id: TypingGroupId,
-    last_edit_at: Instant,
-    last_caret: u64,
+pub(super) struct TypingGroupState {
+    pub(super) group_id: TypingGroupId,
+    pub(super) last_edit_at: Instant,
+    pub(super) last_caret: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct TypingCoalesceState {
-    active: Option<TypingGroupState>,
-    pending_capture_kind: Option<UndoCaptureKind>,
+    pub(super) active: Option<TypingGroupState>,
+    pub(super) pending_capture_kind: Option<UndoCaptureKind>,
 }
 
-fn is_single_char_typing_insertion(range: &Range<u64>, replacement: &str) -> bool {
+pub(super) fn is_single_char_typing_insertion(range: &Range<u64>, replacement: &str) -> bool {
     range.is_empty()
         && !replacement.is_empty()
         && !replacement.contains('\n')
@@ -227,22 +227,30 @@ impl SharedMarkdownDocument {
 
     /// 使用最小差分编辑把整篇规范化文本提交到共享控制器，避免整文替换破坏兄弟视图选区，
     /// 并对连续单行文本输入自动启用 600ms 窗口撤销合并。
+    ///
+    /// 实现改为在同一把控制器锁内读取快照并派发，防止并发编辑在半途插入后被整篇覆盖；
+    /// 存在待恢复输入时拒绝整树写入，错误由调用方向用户呈现。
     pub fn commit_minimal_text_change(
         &self,
         updated: &str,
     ) -> Result<Option<(DocumentRevision, SourceSelection)>> {
-        let current = self.text();
-        let Some(edit) = crate::source_mapping::minimal_projection_edit(&current, updated) else {
-            return Ok(None);
-        };
-        let edit_range = edit.range();
-        let range = (edit_range.start as u64)..(edit_range.end as u64);
-        self.replace_range_coalesced(range, edit.replacement().to_owned())
-            .map(Some)
+        self.commit_minimal_text_change_internal(None, updated)
+    }
+
+    /// 以明确的基础修订提交整篇替换，修订失配时拒绝写入而不是把旧文本重新套到新正文上。
+    pub fn commit_minimal_text_change_at(
+        &self,
+        expected_revision: u64,
+        updated: &str,
+    ) -> Result<Option<(DocumentRevision, SourceSelection)>> {
+        self.commit_minimal_text_change_internal(Some(expected_revision), updated)
     }
 
     /// 执行共享控制器 Undo，返回是否实际改变文档修订号。
     pub fn undo(&self) -> Result<bool> {
+        if self.live_recovery.has_pending() {
+            return Ok(false);
+        }
         self.clear_typing_group();
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
@@ -262,6 +270,9 @@ impl SharedMarkdownDocument {
 
     /// 执行共享控制器 Redo，返回是否实际改变文档修订号。
     pub fn redo(&self) -> Result<bool> {
+        if self.live_recovery.has_pending() {
+            return Ok(false);
+        }
         self.clear_typing_group();
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
@@ -279,28 +290,42 @@ impl SharedMarkdownDocument {
         Ok(self.revision() != before)
     }
 
-    /// 规范化常驻文档换行符。
+    /// 规范化常驻文档换行符；作为共享无坐标事务广播，确保兄弟视图与恢复日志同步。
     pub fn normalize_line_endings(&self, ending: LineEnding) -> Result<bool> {
+        self.ensure_no_pending_live_recovery()?;
+        self.clear_typing_group();
+        let before = self.revision();
+        let selection = self.selection();
+        let transaction_id = self.next_transaction_id()?;
         let mut controller = self
             .handle
             .lock()
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         controller
-            .session_mut()
-            .normalize_line_endings(ending)
-            .map_err(|error| anyhow::anyhow!(error.to_string()))
+            .dispatch(RuntimeCommand::NormalizeLineEndings {
+                view_id: self.view_id,
+                transaction_id,
+                ending,
+                selection_before: selection,
+                selection_after: selection,
+            })
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        drop(controller);
+        Ok(self.revision() != before)
     }
 
     /// 显式切换文档编码（例如将非 UTF-8 转为 UTF-8 解锁编辑）。
     pub fn set_encoding(&self, encoding: TextEncoding) -> Result<DocumentRevision> {
+        self.ensure_no_pending_live_recovery()?;
         let transaction_id = self.next_transaction_id()?;
         self.handle
             .set_encoding(self.view_id, transaction_id, encoding)
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// 入队并获取不可变保存快照。
+    /// 入队并获取不可变保存快照；待恢复的 Live 输入尚未进入权威正文时禁止保存。
     pub fn request_save_snapshot(&self) -> Result<Option<DocumentSaveSnapshot>> {
+        self.ensure_no_pending_live_recovery()?;
         self.handle
             .request_save_snapshot()
             .map_err(|error| anyhow::anyhow!(error.to_string()))
@@ -322,11 +347,16 @@ impl SharedMarkdownDocument {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// 在核对预期持有租约数后丢弃当前未保存修改。
+    /// 在核对预期持有租约数后丢弃当前未保存修改；待恢复输入会阻止丢弃以免静默丢字。
     pub fn discard_for_owned_leases(
         &self,
         expected_owned_leases: usize,
     ) -> Result<bool, Box<ControllerError>> {
+        if self.live_recovery.has_pending() {
+            return Err(Box::new(ControllerError::Mutation(
+                "pending live recovery input blocks discarding changes".to_owned(),
+            )));
+        }
         self.handle
             .discard_current_changes_for_owned_leases(expected_owned_leases)
             .map_err(Box::new)
@@ -339,6 +369,7 @@ impl SharedMarkdownDocument {
         expected_identity: FileIdentity,
         prepared: DocumentSession,
     ) -> Result<()> {
+        self.ensure_no_pending_live_recovery()?;
         let mut controller = self
             .handle
             .lock()

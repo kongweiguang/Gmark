@@ -102,6 +102,12 @@ pub struct MarkdownUiStrings {
     pub typewriter_mode_disabled: &'static str,
     pub source_scroll_left_tip: &'static str,
     pub source_scroll_right_tip: &'static str,
+    pub live_recovery_title: &'static str,
+    pub live_recovery_retry: &'static str,
+    pub live_recovery_copy: &'static str,
+    pub live_recovery_copy_success: &'static str,
+    pub live_recovery_copy_failed: &'static str,
+    pub live_recovery_retry_failed: &'static str,
 }
 
 impl MarkdownUiStrings {
@@ -299,6 +305,12 @@ fn markdown_strings_with_optional_base(
             typewriter_mode_disabled: "已关闭打字机模式",
             source_scroll_left_tip: "向左滚动源码",
             source_scroll_right_tip: "向右滚动源码",
+            live_recovery_title: "待恢复输入尚未提交",
+            live_recovery_retry: "重试",
+            live_recovery_copy: "复制恢复备份",
+            live_recovery_copy_success: "已复制恢复备份并恢复权威投影",
+            live_recovery_copy_failed: "复制备份回读校验失败，待恢复输入已保留",
+            live_recovery_retry_failed: "当前仍无法安全重试，已保留待恢复输入",
         }
     } else {
         MarkdownUiStrings {
@@ -407,6 +419,12 @@ fn markdown_strings_with_optional_base(
             typewriter_mode_disabled: "Typewriter mode disabled",
             source_scroll_left_tip: "Scroll source left",
             source_scroll_right_tip: "Scroll source right",
+            live_recovery_title: "Pending input not committed",
+            live_recovery_retry: "Retry",
+            live_recovery_copy: "Copy recovery backup",
+            live_recovery_copy_success: "Recovery backup copied and authoritative projection restored",
+            live_recovery_copy_failed: "Clipboard backup readback failed; pending input kept",
+            live_recovery_retry_failed: "Pending input still cannot be retried safely",
         }
     }
 }

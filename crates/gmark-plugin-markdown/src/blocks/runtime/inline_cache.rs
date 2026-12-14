@@ -74,6 +74,7 @@ impl Block {
     }
 
     pub fn sync_render_cache(&mut self) {
+        self.content_epoch = self.content_epoch.wrapping_add(1).max(1);
         let clean_selected = self.current_to_clean_range(self.selected_range.clone());
         let clean_marked = self
             .marked_range

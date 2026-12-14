@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use gmark_document::LineEnding;
 use gmark_document_core::{
     DocumentBackendKind, DocumentRevision, DocumentSnapshot, LoadingPolicy, OpenPolicyResolver,
@@ -25,6 +25,20 @@ use gmark_paged_document::{
 use super::SharedSourceDocument;
 
 impl SharedSourceDocument {
+    /// 返回文档级保存门禁原因；所有 Source Save 入口在准备/落盘前共享同一判定。
+    #[must_use]
+    pub fn save_blocked_reason(&self) -> Option<String> {
+        self.handle.save_blocked_reason().ok().flatten()
+    }
+
+    /// 共享保存门禁也应冻结与保存/恢复语义耦合的写入口，避免绕过 Markdown 待恢复状态。
+    fn ensure_not_save_blocked(&self) -> Result<()> {
+        if let Some(reason) = self.save_blocked_reason() {
+            bail!("pending live recovery input blocks this operation until resolved: {reason}");
+        }
+        Ok(())
+    }
+
     /// Returns this view's independent selection tracked on the shared controller.
     #[must_use]
     pub fn selection(&self) -> SourceSelection {
@@ -116,6 +130,9 @@ impl SharedSourceDocument {
 
     /// Executes controller Undo and returns `true` if document revision changed.
     pub fn undo(&self) -> Result<bool> {
+        if self.save_blocked_reason().is_some() {
+            return Ok(false);
+        }
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
         let mut controller = self
@@ -134,6 +151,9 @@ impl SharedSourceDocument {
 
     /// Executes controller Redo and returns `true` if document revision changed.
     pub fn redo(&self) -> Result<bool> {
+        if self.save_blocked_reason().is_some() {
+            return Ok(false);
+        }
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
         let mut controller = self
@@ -150,20 +170,34 @@ impl SharedSourceDocument {
         Ok(self.revision() != before)
     }
 
-    /// Normalizes line endings on Resident documents.
+    /// Normalizes line endings on Resident documents as a shared revision event.
     pub fn normalize_line_endings(&self, ending: LineEnding) -> Result<bool> {
+        if self.save_blocked_reason().is_some() {
+            return Ok(false);
+        }
+        let before = self.revision();
+        let selection = self.selection();
+        let transaction_id = self.next_transaction_id()?;
         let mut controller = self
             .handle
             .lock()
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         controller
-            .session_mut()
-            .normalize_line_endings(ending)
-            .map_err(|error| anyhow::anyhow!(error.to_string()))
+            .dispatch(RuntimeCommand::NormalizeLineEndings {
+                view_id: self.view_id,
+                transaction_id,
+                ending,
+                selection_before: selection,
+                selection_after: selection,
+            })
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        drop(controller);
+        Ok(self.revision() != before)
     }
 
     /// Updates document encoding metadata (e.g., explicit conversion to UTF-8).
     pub fn set_encoding(&self, encoding: TextEncoding) -> Result<DocumentRevision> {
+        self.ensure_not_save_blocked()?;
         let transaction_id = self.next_transaction_id()?;
         self.handle
             .set_encoding(self.view_id, transaction_id, encoding)
@@ -212,6 +246,9 @@ impl SharedSourceDocument {
         &self,
         expected_owned_leases: usize,
     ) -> Result<bool, Box<ControllerError>> {
+        if let Some(reason) = self.save_blocked_reason() {
+            return Err(Box::new(ControllerError::SaveBlocked(reason)));
+        }
         self.handle
             .discard_current_changes_for_owned_leases(expected_owned_leases)
             .map_err(Box::new)
@@ -224,6 +261,7 @@ impl SharedSourceDocument {
         expected_identity: FileIdentity,
         prepared: DocumentSession,
     ) -> Result<()> {
+        self.ensure_not_save_blocked()?;
         let mut controller = self
             .handle
             .lock()

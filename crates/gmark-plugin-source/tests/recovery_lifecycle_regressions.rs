@@ -150,8 +150,23 @@ fn paged_recovery_rebind_and_discard_removes_original_journal_without_resurrecti
         });
     });
     let original_journal = wait_for_journal_file(handle.surface(), visual);
-    // Drop handle while dirty to simulate process crash (Drop only checkpoints when !is_dirty).
+    let recovery = handle
+        .surface()
+        .read_with(visual, |view, _| view.document().recovery_state());
+    let completed_before = recovery.completed_flushes();
+    // Drop while dirty schedules the async close Flush barrier without blocking Drop;
+    // wait on the queryable exit-gate state before replaying the journal.
     drop(handle);
+    // GPUI 在效果刷新时回收最后一个实体槽并执行 SourceSurfaceView::drop。
+    visual.update(|_window, _cx| {});
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if recovery.pending_flushes() == 0 && recovery.completed_flushes() > completed_before {
+            break;
+        }
+        assert!(Instant::now() < deadline, "close barrier not confirmed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     // 2. Simulate startup replay and rebind original `recovered.journal`.
     let journals = list_paged_recovery_journals(&recovery_dir).expect("list journals");

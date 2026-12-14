@@ -30,7 +30,8 @@ pub use plugin::{
 };
 pub use recovery::{
     RecoveryJob, RetiredRecoveryJournal, SharedRecoveryState, SourceRecoveryJournal,
-    retired_recovery_journal_path, retry_retired_recovery_artifacts, suppression_marker_path,
+    flush_recovery_workers, retired_recovery_journal_path, retry_retired_recovery_artifacts,
+    shutdown_recovery_workers, suppression_marker_path,
 };
 pub use shared_doc::{SharedSourceDocument, build_session_for_path};
 pub use surface::{

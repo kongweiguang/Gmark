@@ -9,6 +9,7 @@ impl Block {
         let render_cache = record.title.render_cache();
         let mut block = Self {
             record,
+            content_epoch: 0,
             render_cache,
             code_highlight: None,
             last_successful_math_render: None,

@@ -11,6 +11,7 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use gmark_document_core::{RecoveryBackend as _, RecoveryRecord};
 use gmark_document_runtime::{DocumentId, DocumentSaveSnapshot, ResidentRecoveryJournal};
@@ -22,6 +23,69 @@ const RECOVERY_SUPPRESSION_MARKER: &[u8] = b"gmark-recovery-suppressed-v1\n";
 
 static RECOVERED_SESSION_GUARDS: OnceLock<Mutex<HashMap<DocumentId, Weak<AtomicBool>>>> =
     OnceLock::new();
+static LIVE_RECOVERY_STATES: OnceLock<Mutex<Vec<Weak<SharedRecoveryState>>>> = OnceLock::new();
+
+/// Registers a started recovery worker for the application exit barrier. Weak storage
+/// prevents this process-wide registry from extending any document's lifetime.
+pub(super) fn register_recovery_state(state: &Arc<SharedRecoveryState>) {
+    let states = LIVE_RECOVERY_STATES.get_or_init(|| Mutex::new(Vec::new()));
+    let Ok(mut states) = states.lock() else {
+        return;
+    };
+    states.retain(|candidate| candidate.strong_count() > 0);
+    let weak = Arc::downgrade(state);
+    if !states
+        .iter()
+        .any(|candidate| Weak::ptr_eq(candidate, &weak))
+    {
+        states.push(weak);
+    }
+}
+
+/// Copies live workers while holding the registry lock only for Weak validation.
+fn live_recovery_states() -> Vec<Arc<SharedRecoveryState>> {
+    let Some(states) = LIVE_RECOVERY_STATES.get() else {
+        return Vec::new();
+    };
+    let Ok(mut states) = states.lock() else {
+        return Vec::new();
+    };
+    states.retain(|candidate| candidate.strong_count() > 0);
+    states.iter().filter_map(Weak::upgrade).collect()
+}
+
+/// Confirms every active recovery worker has processed its ordered queue before exit.
+/// Failure leaves all workers and journals intact so the caller can abort quit and retry.
+pub fn flush_recovery_workers(timeout: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    worker::wait_for_detached_recovery_shutdowns(
+        deadline.saturating_duration_since(Instant::now()),
+    )?;
+    worker::retry_detached_recovery_shutdowns(deadline.saturating_duration_since(Instant::now()))?;
+    for state in live_recovery_states() {
+        if !state.has_active_worker() {
+            continue;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("timed out before recovery exit barrier".to_owned());
+        }
+        state.flush_and_confirm(remaining)?;
+    }
+    Ok(())
+}
+
+/// Flushes and then joins every active worker. Only successful queues are closed so a
+/// failed command remains visible/retryable instead of being silently discarded at exit.
+pub fn shutdown_recovery_workers(timeout: Duration) -> Result<(), String> {
+    flush_recovery_workers(timeout)?;
+    for state in live_recovery_states() {
+        if state.has_active_worker() {
+            state.shutdown_and_join()?;
+        }
+    }
+    Ok(())
+}
 
 /// Registers the live crash-recovery flag for `document_id` so shell auto-save queries it
 /// solely via `PaneItemHandle::shared_document_id` without downcasting concrete plugin views.

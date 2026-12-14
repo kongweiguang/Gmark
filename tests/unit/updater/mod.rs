@@ -745,3 +745,57 @@ fn v1_plan_fixture(root: &std::path::Path) -> ApplyPlanV1 {
         helper_log_path: transaction.join("last-helper.log"),
     }
 }
+
+/// 更新退出必须先通过 flush 屏障再启动交接；交接一旦成功不得再被后续 join 门禁
+/// 拒绝或触发第二次交接，避免不可撤销等待器叠加普通退出。
+#[gpui::test]
+async fn update_quit_recovery_failure_aborts_before_handoff_without_late_exit_gate(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::app_menu::{
+        QuitCoordinator, QuitPhase, QuitRequestOutcome, request_update_quit_application,
+        set_recovery_exit_barrier_test_error, set_recovery_join_exit_barrier_test_error,
+    };
+
+    cx.update(QuitCoordinator::ensure);
+
+    // 1. flush 阶段失败：必须在 handoff 启动前中止，且回到 Idle 允许再看更新状态。
+    set_recovery_exit_barrier_test_error(Some("simulated flush failure".to_owned()));
+    UpdateCoordinator::set_handoff_test_result(Some(true));
+    cx.update(|cx| {
+        assert_eq!(
+            request_update_quit_application(cx),
+            QuitRequestOutcome::Scheduled
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(UpdateCoordinator::handoff_test_calls(), 0);
+    assert_eq!(cx.update(|cx| QuitCoordinator::phase(cx)), QuitPhase::Idle);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Aborted)
+    );
+
+    // 2. flush 成功但 join 钩子失败：新流程在 handoff 前不再有可失败的 join 门禁，
+    // 因此交接只调用一次后直接完成，而不会被后置门禁 abort 或重复交接。
+    set_recovery_join_exit_barrier_test_error(Some("simulated join failure".to_owned()));
+    UpdateCoordinator::set_handoff_test_result(Some(true));
+    cx.update(|cx| {
+        assert_eq!(
+            request_update_quit_application(cx),
+            QuitRequestOutcome::Scheduled
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(UpdateCoordinator::handoff_test_calls(), 1);
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::phase(cx)),
+        QuitPhase::Completed
+    );
+    assert_eq!(
+        cx.update(|cx| QuitCoordinator::last_outcome(cx)),
+        Some(QuitRequestOutcome::Approved)
+    );
+    set_recovery_join_exit_barrier_test_error(None);
+    UpdateCoordinator::set_handoff_test_result(None);
+}

@@ -31,7 +31,7 @@ impl DocumentHandle {
         Ok((
             snapshot,
             DocumentEventSubscription {
-                handle: self.clone(),
+                handle: self.downgrade(),
                 next_sequence,
             },
         ))
@@ -39,9 +39,27 @@ impl DocumentHandle {
 }
 
 impl DocumentEventSubscription {
+    /// 把弱句柄升级为当前文档句柄；文档已释放时返回 typed error 而非让订阅延长生命周期。
+    fn handle(&self) -> Result<DocumentHandle, ControllerError> {
+        self.handle
+            .upgrade()
+            .ok_or(ControllerError::DocumentReleased)
+    }
+
+    /// 日志已回收或订阅者需要重新建立一致性时，在同一把 Controller 锁内同时捕获最新
+    /// 不可变快照并把游标推进到该快照之后；这样旧事件不会被误标为最新修订。
+    pub fn resubscribe(&mut self) -> Result<DocumentStateSnapshot, ControllerError> {
+        let handle = self.handle()?;
+        let controller = handle.lock()?;
+        let snapshot = controller.state_snapshot();
+        self.next_sequence = snapshot.sequence.saturating_add(1);
+        Ok(snapshot)
+    }
+
     /// 按 sequence 读取保留事件；日志已回收时返回 typed lag，调用方需重新订阅。
     pub fn poll(&mut self) -> Result<Vec<DocumentEvent>, ControllerError> {
-        let controller = self.handle.lock()?;
+        let handle = self.handle()?;
+        let controller = handle.lock()?;
         let oldest = controller.events.front().map(DocumentEvent::sequence);
         if let Some(oldest) = oldest
             && self.next_sequence < oldest
@@ -65,7 +83,8 @@ impl DocumentEventSubscription {
 
     /// 只探测游标后是否已有事件，不推进游标，避免空闲视图被无效重绘。
     pub fn has_pending(&self) -> Result<bool, ControllerError> {
-        let controller = self.handle.lock()?;
+        let handle = self.handle()?;
+        let controller = handle.lock()?;
         let oldest = controller.events.front().map(DocumentEvent::sequence);
         if let Some(oldest) = oldest
             && self.next_sequence < oldest

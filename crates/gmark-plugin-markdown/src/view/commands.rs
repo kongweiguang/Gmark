@@ -115,6 +115,9 @@ impl MarkdownView {
                 }
             }
             DocumentCommand::ToggleViewMode => {
+                if self.has_pending_recovery_input() {
+                    return CommandDispatchResult::Ignored;
+                }
                 let next = self.view_mode.next_toggle();
                 self.set_view_mode(next, cx);
                 self.restore_focus_for_view_mode(next, window, cx);
@@ -122,6 +125,9 @@ impl MarkdownView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::SetViewMode(raw) => {
+                if self.has_pending_recovery_input() {
+                    return CommandDispatchResult::Ignored;
+                }
                 let Some(mode) = MarkdownViewMode::from_mode_str(&raw) else {
                     return CommandDispatchResult::Unsupported(format!(
                         "unsupported markdown view mode: {raw}"
@@ -213,9 +219,13 @@ impl MarkdownView {
                     }
                 };
                 match self.document.normalize_line_endings(ending) {
-                    Ok(_) => {
-                        self.last_observed_revision = self.document.revision();
-                        self.sync_source_surface_from_shared(cx);
+                    Ok(changed) => {
+                        if changed {
+                            // 从共享事件与快照重同步投影/派生/恢复，避免只改会话格式留下旧恢复日志。
+                            let _ = self.sync_from_shared_document(cx);
+                            self.sync_source_surface_from_shared(cx);
+                            self.schedule_recovery_persist(cx);
+                        }
                         self.emit_dirty_changed(window, cx);
                         cx.notify();
                         CommandDispatchResult::Handled
