@@ -57,6 +57,8 @@ pub struct DocumentTree {
     snapshot: VisibleTreeSnapshot,
     /// 根块级 Markdown 缓存；普通输入只重建所属根块，结构事务才全量重建。
     root_markdown_cache: Vec<RootMarkdownCache>,
+    /// 与 root_markdown_cache 同步的根块首字节偏移数组；供定位/选区状态 O(1) 查询。
+    root_source_starts: Vec<usize>,
     /// 顶层根块在权威快照中的源码归属，用于范围事务校验与提交后原地重定位。
     live_root_bindings: Vec<live_range::LiveRootBaseline>,
     /// 源码归属对应的基础修订号。
@@ -65,6 +67,10 @@ pub struct DocumentTree {
     live_metadata_rebuilt: bool,
     /// 根块长度增量的 Fenwick 树：普通输入只更新所属根块 O(log N)，不扫描后续全部根。
     live_root_deltas: Vec<i64>,
+    /// 结构/根序列重建代次；仅可见实体顺序真正变化时递增，供视图缓存 O(1) 比较。
+    structure_generation: u64,
+    /// 上次重建后的可见实体顺序哈希；用于避免仅正文修改却刷新整树可见缓存。
+    structure_hash: u64,
 }
 
 pub(crate) struct RootMarkdownCache {
@@ -84,10 +90,13 @@ impl DocumentTree {
             roots,
             snapshot: VisibleTreeSnapshot::default(),
             root_markdown_cache: Vec::new(),
+            root_source_starts: Vec::new(),
             live_root_bindings: Vec::new(),
             live_baseline_revision: None,
             live_metadata_rebuilt: false,
             live_root_deltas: Vec::new(),
+            structure_generation: 0,
+            structure_hash: 0,
         }
     }
 
@@ -97,6 +106,11 @@ impl DocumentTree {
 
     pub fn root_count(&self) -> usize {
         self.roots.len()
+    }
+
+    /// 当前可见快照的结构代次；可见实体顺序真实变化时递增，供视图缓存 O(1) 比较。
+    pub fn structure_generation(&self) -> u64 {
+        self.structure_generation
     }
 
     pub fn visible_blocks(&self) -> &[VisibleBlock] {

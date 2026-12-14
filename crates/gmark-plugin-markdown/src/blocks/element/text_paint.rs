@@ -44,7 +44,27 @@ pub(super) fn paint_block_text(
     }
 
     let is_read_only = element.input.read(cx).is_read_only();
-    if focus_handle.is_focused(window) && !is_read_only {
+    let focused = focus_handle.is_focused(window);
+    if element.line_slice.is_none() {
+        element.input.update(cx, |input, _cx| {
+            input.input_slice_geometry = None;
+        });
+    } else if focused && !is_read_only && prepaint.handles_input {
+        if let Some(geometry) = element
+            .slice_hit_geometry
+            .as_ref()
+            .and_then(|geometry| geometry.borrow().clone())
+        {
+            element.input.update(cx, |input, _cx| {
+                input.input_slice_geometry = Some(geometry);
+            });
+        }
+    } else if !focused && element.line_slice.is_some() {
+        element.input.update(cx, |input, _cx| {
+            input.input_slice_geometry = None;
+        });
+    }
+    if focused && !is_read_only && prepaint.handles_input {
         let text_bounds = prepaint.text_bounds;
         window.handle_input(
             &focus_handle,
@@ -126,9 +146,35 @@ pub(super) fn paint_block_text(
         window.paint_quad(cursor);
     }
 
-    element.input.update(cx, |input, _cx| {
-        input.last_layout = Some(lines);
-        input.last_bounds = Some(text_bounds);
-        input.last_line_height = line_height;
-    });
+    // 静态代码切片只为点击几何服务，不能覆盖完整 Block 的 last_layout/last_bounds；
+    // 否则同一实体多段渲染时，最后一次切片会污染下一次全量光标与选区定位。
+    if element.line_slice.is_none() {
+        element.input.update(cx, |input, _cx| {
+            input.last_layout = Some(lines);
+            input.last_bounds = Some(text_bounds);
+            input.virtual_slice_bounds = None;
+            input.virtual_text_slice = None;
+            input.input_slice_geometry = None;
+            input.last_line_height = line_height;
+        });
+    } else {
+        // 代码切片只记录当前可见段的阅读边界，优先保留视口内更靠上的段；
+        // 不触碰完整布局，保证下一次聚焦全量渲染的光标/选区坐标准确。
+        let viewport = window.content_mask().bounds;
+        if text_bounds.bottom() > viewport.top() && text_bounds.top() < viewport.bottom() {
+            let geometry = element
+                .slice_hit_geometry
+                .as_ref()
+                .and_then(|geometry| geometry.borrow().clone());
+            element.input.update(cx, |input, _cx| {
+                let keep_existing = input.virtual_slice_bounds.is_some_and(|old| {
+                    old.bottom() > viewport.top() && old.top() < text_bounds.top()
+                });
+                if !keep_existing {
+                    input.virtual_slice_bounds = Some(text_bounds);
+                    input.virtual_text_slice = geometry;
+                }
+            });
+        }
+    }
 }

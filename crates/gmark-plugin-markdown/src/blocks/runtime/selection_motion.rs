@@ -385,15 +385,52 @@ impl Block {
     }
 
     pub fn active_range_or_cursor_bounds(&self) -> Option<Bounds<Pixels>> {
-        let bounds = self.last_bounds?;
-        let lines = self.last_layout.as_ref()?;
-        let line_height = self.last_line_height;
-        let text = self.display_text();
         let active_range = self
             .editor_selection_range
             .clone()
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
+        if let Some(geometry) = self.input_slice_geometry.as_ref() {
+            let text = geometry.text.as_ref();
+            let slice_start = geometry.byte_start;
+            let slice_end = slice_start.saturating_add(text.len());
+            if active_range.is_empty() {
+                let local = self
+                    .input_cursor_byte_offset()
+                    .clamp(slice_start, slice_end)
+                    .saturating_sub(slice_start)
+                    .min(text.len());
+                return super::element::cursor_bounds_for_offset(
+                    &geometry.lines,
+                    geometry.text_bounds,
+                    geometry.line_height,
+                    text,
+                    local,
+                    geometry.align,
+                    px(1.0),
+                );
+            }
+            let local_start = active_range
+                .start
+                .clamp(slice_start, slice_end)
+                .saturating_sub(slice_start);
+            let local_end = active_range
+                .end
+                .clamp(slice_start, slice_end)
+                .saturating_sub(slice_start);
+            return super::element::range_bounds(
+                &geometry.lines,
+                geometry.text_bounds,
+                geometry.line_height,
+                text,
+                local_start.min(local_end)..local_start.max(local_end),
+                geometry.align,
+            );
+        }
+        let bounds = self.last_bounds?;
+        let lines = self.last_layout.as_ref()?;
+        let line_height = self.last_line_height;
+        let text = self.display_text();
 
         if active_range.is_empty() {
             return super::element::cursor_bounds_for_offset(

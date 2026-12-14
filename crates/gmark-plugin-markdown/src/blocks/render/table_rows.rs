@@ -10,6 +10,14 @@ use crate::markdown::table::{TableColumnLayout, TableRuntime};
 pub(super) struct TableRowsRenderSpec<'a> {
     pub(super) weak_table_block: &'a WeakEntity<Block>,
     pub(super) table_entity_id: uuid::Uuid,
+    /// 虚拟切片键：行探针把该段顶边写入控件存储，胶囊只在本段内相对定位。
+    pub(super) chunk_key: usize,
+    /// 当前段覆盖的表体行（0-based，不含表头）。
+    pub(super) body_rows: std::ops::Range<usize>,
+    /// 全表表体行数，用于网格线是否延续到下一段。
+    pub(super) body_row_count: usize,
+    /// 表头只随首段渲染，后续段只承载表体行。
+    pub(super) include_header: bool,
 }
 
 /// 按归一化列宽比例与确定像素总宽计算每列的稳定像素宽度，避免 `overflow_x_scroll` 内
@@ -40,19 +48,28 @@ impl Block {
     /// 内部线覆盖绘制在单元格包装内，外框由表面独占，避免改变行列和编辑命中尺寸。
     pub(super) fn render_table_header_and_body_rows(
         &self,
-        runtime: TableRuntime,
+        runtime: &TableRuntime,
         column_widths: &[f32],
         table_width: f32,
         spec: TableRowsRenderSpec<'_>,
         theme: &Theme,
         cx: &App,
-    ) -> (AnyElement, Vec<AnyElement>) {
+    ) -> (Option<AnyElement>, Vec<AnyElement>) {
         let TableRowsRenderSpec {
             weak_table_block,
             table_entity_id,
+            chunk_key,
+            body_rows,
+            body_row_count,
+            include_header,
         } = spec;
         let column_count = runtime.header.len();
-        let row_count = runtime.rows.len() + 1;
+        let table_geometry_id = weak_table_block.entity_id();
+        let row_count = body_row_count + 1;
+        let body_start = body_rows.start.min(runtime.rows.len());
+        let body_end = body_rows.end.min(runtime.rows.len()).max(body_start);
+        let header = runtime.header.as_slice();
+        let rows = runtime.rows.as_slice();
         let fallback_col_width = table_width / column_count.max(1) as f32;
         let border_width = px(theme.markdown_style.blocks.table_border_width);
         let col_width = |column: usize| -> f32 {
@@ -64,10 +81,24 @@ impl Block {
         };
         let row_probe = |visual_row: usize| {
             let notify_block = weak_table_block.clone();
+            let chunk_first = if include_header {
+                visual_row == 0
+            } else {
+                visual_row == body_start + 1
+            };
             canvas(
                 move |bounds, window, cx| {
+                    if chunk_first {
+                        TableUiOverlayStore::record_chunk_top(
+                            table_geometry_id,
+                            chunk_key,
+                            f32::from(bounds.top()),
+                            cx,
+                        );
+                    }
                     let changed = TableUiOverlayStore::record_row_bounds(
-                        table_entity_id,
+                        table_geometry_id,
+                        chunk_key,
                         visual_row,
                         f32::from(bounds.top()),
                         f32::from(bounds.size.height),
@@ -140,25 +171,28 @@ impl Block {
         };
 
         // 表头格内不再叠放顶部热区遮挡，首击表头即可直接进入文本编辑。
-        let header_row = div()
-            .relative()
-            .w(px(table_width))
-            .flex()
-            .gap(px(0.0))
-            .child(row_probe(0))
-            .children(
-                runtime
-                    .header
-                    .into_iter()
-                    .enumerate()
-                    .map(|(column, cell)| wrap_cell(0, column, cell)),
-            )
-            .into_any_element();
+        let header_row = include_header.then(|| {
+            div()
+                .relative()
+                .w(px(table_width))
+                .flex()
+                .gap(px(0.0))
+                .child(row_probe(0))
+                .children(
+                    header
+                        .iter()
+                        .cloned()
+                        .enumerate()
+                        .map(|(column, cell)| wrap_cell(0, column, cell)),
+                )
+                .into_any_element()
+        });
 
-        let body_rows = runtime
-            .rows
-            .into_iter()
+        let body_rows = rows
+            .iter()
             .enumerate()
+            .skip(body_start)
+            .take(body_end.saturating_sub(body_start))
             .map(|(body_row_index, row)| {
                 let visual_row = body_row_index + 1;
                 div()
@@ -168,7 +202,8 @@ impl Block {
                     .gap(px(0.0))
                     .child(row_probe(visual_row))
                     .children(
-                        row.into_iter()
+                        row.iter()
+                            .cloned()
                             .enumerate()
                             .map(|(column, cell)| wrap_cell(visual_row, column, cell)),
                     )

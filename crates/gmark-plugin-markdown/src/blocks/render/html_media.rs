@@ -113,8 +113,7 @@ impl Block {
         let runtime_for_loading = runtime.clone();
         let retry_block = cx.entity().downgrade();
 
-        let managed_local = matches!(source, ImageResolvedSource::Local(_))
-            && runtime.local_asset_state().is_some();
+        let managed_local = matches!(source, ImageResolvedSource::Local(_));
         let mut frame_width: Option<Length> = explicit_width.then_some(max_width);
         let image = if managed_local {
             if let Some(asset) = runtime.asset_state.last_good()
@@ -172,35 +171,41 @@ impl Block {
                     &loading_strings,
                 )
             }
+        } else if let ImageResolvedSource::Remote(uri) = source {
+            img(uri)
+                .when(explicit_width, |el| el.w_full())
+                .max_w(Length::Definite(relative(1.0)))
+                .max_h(max_height)
+                .object_fit(ObjectFit::Contain)
+                .with_fallback(move || {
+                    render_image_placeholder_with_retry(
+                        &runtime_for_fallback,
+                        Length::Definite(relative(1.0)),
+                        placeholder_height,
+                        &placeholder_theme,
+                        &placeholder_strings,
+                        retry_block.clone(),
+                    )
+                })
+                .with_loading(move || {
+                    render_loading_placeholder(
+                        &runtime_for_loading,
+                        Length::Definite(relative(1.0)),
+                        placeholder_height,
+                        &loading_theme,
+                        &loading_strings,
+                    )
+                })
+                .into_any_element()
         } else {
-            match source {
-                ImageResolvedSource::Local(path) => img(path),
-                ImageResolvedSource::Remote(uri) => img(uri),
-            }
-            .when(explicit_width, |el| el.w_full())
-            .max_w(Length::Definite(relative(1.0)))
-            .max_h(max_height)
-            .object_fit(ObjectFit::Contain)
-            .with_fallback(move || {
-                render_image_placeholder_with_retry(
-                    &runtime_for_fallback,
-                    Length::Definite(relative(1.0)),
-                    placeholder_height,
-                    &placeholder_theme,
-                    &placeholder_strings,
-                    retry_block.clone(),
-                )
-            })
-            .with_loading(move || {
-                render_loading_placeholder(
-                    &runtime_for_loading,
-                    Length::Definite(relative(1.0)),
-                    placeholder_height,
-                    &loading_theme,
-                    &loading_strings,
-                )
-            })
-            .into_any_element()
+            // 本地图片即便尚未绑定资产也禁止裸 `img(path)` 绕过尺寸/缓存/并发限制。
+            render_loading_placeholder(
+                &runtime,
+                Length::Definite(relative(1.0)),
+                placeholder_height,
+                &loading_theme,
+                &loading_strings,
+            )
         };
 
         let selected = allow_resize && self.image_selected && !self.is_read_only();

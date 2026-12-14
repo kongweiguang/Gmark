@@ -20,6 +20,8 @@ impl MarkdownView {
     ///
     /// 安装阶段按旧实体对齐复用未变块；待恢复输入未备份前冻结权威投影重建。
     pub(super) fn rebuild_projection_from_document(&mut self, cx: &mut Context<Self>) {
+        self.rendered_plan_dirty = true;
+        self.visible_render_cache_dirty = true;
         if self.pending_live_recovery.is_some() {
             return;
         }
@@ -45,6 +47,8 @@ impl MarkdownView {
 
     /// 将进程局部 `MarkdownViewState`（标题/Callout 折叠与表格列宽）同步应用到所有块。
     pub(super) fn apply_presentation_state_to_blocks(&mut self, cx: &mut Context<Self>) {
+        self.rendered_plan_dirty = true;
+        self.visible_render_cache_dirty = true;
         let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
         let mut callout_counts: HashMap<(String, String), usize> = HashMap::new();
         let mut table_counts: HashMap<String, usize> = HashMap::new();

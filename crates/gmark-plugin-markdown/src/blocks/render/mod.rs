@@ -234,6 +234,29 @@ pub(super) fn mermaid_preview_canvas_height(
 }
 
 pub(super) const MERMAID_NARROW_BREAKPOINT: f32 = 640.0;
+
+/// 渲染器与资源调度器共用的 Mermaid 预览宽度：Split 宽窗取半宽、窄窗与预览取完整列宽。
+/// 两侧必须使用同一公式，否则预览键会在调度器与渲染器之间反复翻转并重复启动任务。
+pub(crate) fn mermaid_preview_available_width(
+    block: &Block,
+    viewport_width: f32,
+    dimensions: &ThemeDimensions,
+) -> f32 {
+    let available_width =
+        helpers::effective_image_width(block, viewport_width, dimensions).max(1.0);
+    let read_only = block.is_read_only();
+    let mode = if read_only {
+        MermaidViewMode::Preview
+    } else {
+        block.mermaid_view_mode()
+    };
+    match mode {
+        MermaidViewMode::Split if viewport_width >= MERMAID_NARROW_BREAKPOINT => {
+            ((available_width - 1.0) / 2.0).max(1.0)
+        }
+        _ => available_width,
+    }
+}
 /// 预览与源码模式的紧凑下限：避免横向子图、Git 图或旅程图被撑出大面积空白黑框。
 pub(super) const MERMAID_CONTENT_MIN_HEIGHT: f32 = 120.0;
 pub(super) const MERMAID_SPLIT_WIDE_MIN_HEIGHT: f32 = 260.0;
@@ -361,6 +384,56 @@ mod view_content;
 pub(super) struct BlockRenderEnv<'a> {
     pub(super) theme: &'a Theme,
     pub(super) strings: &'a I18nStrings,
+}
+
+/// 虚拟列表切片在完整外壳中的首尾边界；只影响圆角、上下内边距与外边框，不改变内容列。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SliceEdges {
+    pub(crate) first: bool,
+    pub(crate) last: bool,
+}
+
+impl SliceEdges {
+    pub(crate) const fn only() -> Self {
+        Self {
+            first: true,
+            last: true,
+        }
+    }
+}
+
+impl VirtualBlockSlice {
+    pub(crate) fn edges(&self) -> SliceEdges {
+        match self {
+            Self::Table { edges, .. } | Self::Code { edges, .. } => *edges,
+        }
+    }
+
+    /// 同一稳定块的多段切片必须使用不同 ElementId，避免同一父级下状态元素冲突。
+    pub(crate) fn element_id_suffix(&self) -> String {
+        match self {
+            Self::Table { body_rows, .. } => {
+                format!("-table-{}-{}", body_rows.start, body_rows.end)
+            }
+            Self::Code { lines, .. } => format!("-code-{}-{}", lines.start, lines.end),
+        }
+    }
+}
+
+/// 2.2 行计划传给 `Block::render_virtual_slice` 的有界切片；同一实体可分多段渲染但模型/选区/IME 保持完整。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum VirtualBlockSlice {
+    Table {
+        body_rows: std::ops::Range<usize>,
+        body_row_count: usize,
+        include_header: bool,
+        edges: SliceEdges,
+    },
+    Code {
+        lines: std::ops::Range<usize>,
+        line_count: usize,
+        edges: SliceEdges,
+    },
 }
 
 /// 行内视觉分段共享的基础字色、字号与字重。

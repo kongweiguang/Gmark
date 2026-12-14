@@ -272,8 +272,7 @@ impl Block {
             .into(),
         );
 
-        let managed_local = matches!(source, ImageResolvedSource::Local(_))
-            && runtime.local_asset_state().is_some();
+        let managed_local = matches!(source, ImageResolvedSource::Local(_));
         let image = if managed_local {
             if let Some(asset) = runtime.asset_state.last_good()
                 && let Some(render_image) = asset.render_image()
@@ -345,37 +344,42 @@ impl Block {
                     None,
                 )
             }
+        } else if let ImageResolvedSource::Remote(uri) = source {
+            img(uri)
+                .max_w(Length::Definite(relative(1.0)))
+                .max_h(max_height)
+                .object_fit(ObjectFit::Contain)
+                .with_fallback(move || {
+                    render_compact_inline_image_placeholder(
+                        &runtime_for_fallback,
+                        placeholder_height_px,
+                        false,
+                        &placeholder_theme,
+                        &placeholder_strings,
+                        None,
+                    )
+                })
+                .with_loading(move || {
+                    render_compact_inline_image_placeholder(
+                        &runtime_for_loading,
+                        placeholder_height_px,
+                        true,
+                        &loading_theme,
+                        &loading_strings,
+                        None,
+                    )
+                })
+                .into_any_element()
         } else {
-            let is_local = matches!(source, ImageResolvedSource::Local(_));
-            let fallback_retry = is_local.then(|| (retry_id.clone(), retry_block.clone()));
-            match source {
-                ImageResolvedSource::Local(path) => img(path),
-                ImageResolvedSource::Remote(uri) => img(uri),
-            }
-            .max_w(Length::Definite(relative(1.0)))
-            .max_h(max_height)
-            .object_fit(ObjectFit::Contain)
-            .with_fallback(move || {
-                render_compact_inline_image_placeholder(
-                    &runtime_for_fallback,
-                    placeholder_height_px,
-                    false,
-                    &placeholder_theme,
-                    &placeholder_strings,
-                    fallback_retry.clone(),
-                )
-            })
-            .with_loading(move || {
-                render_compact_inline_image_placeholder(
-                    &runtime_for_loading,
-                    placeholder_height_px,
-                    true,
-                    &loading_theme,
-                    &loading_strings,
-                    None,
-                )
-            })
-            .into_any_element()
+            // 本地图片未绑定调度器前只显示占位，避免首帧走无限制路径加载器。
+            render_compact_inline_image_placeholder(
+                runtime,
+                placeholder_height_px,
+                true,
+                &loading_theme,
+                &loading_strings,
+                None,
+            )
         };
 
         div()
@@ -390,6 +394,9 @@ impl Block {
             .into_any_element()
     }
 
+    /// 渲染块交互外壳；参数覆盖布局、只读、交互与焦点路由多类契约，保留显式参数
+    /// 便于所有块渲染路径共用同一外壳而不隐式依赖上下文状态。
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_shell(
         &self,
         block_id: ElementId,
@@ -397,6 +404,7 @@ impl Block {
         cursor_style: CursorStyle,
         padding_x: (f32, f32),
         dimensions: &ThemeDimensions,
+        interactive: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (padding_left, padding_right) = padding_x;
@@ -410,6 +418,11 @@ impl Block {
             .pl(px(padding_left))
             .pr(px(padding_right))
             .cursor(cursor_style);
+
+        if !interactive {
+            // 巨型代码的非活动切片只负责视觉/选区绘制，避免多个切片同时注册焦点与键盘动作。
+            return base;
+        }
 
         if self.is_read_only() {
             return base

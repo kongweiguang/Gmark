@@ -189,7 +189,7 @@ pub fn push_table_mappings(
     let Some(table) = block.read(cx).record.table.clone() else {
         return 0;
     };
-    let Some(runtime) = block.read(cx).table_runtime.clone() else {
+    let Some(runtime) = block.read(cx).shared_table_runtime() else {
         return 0;
     };
 

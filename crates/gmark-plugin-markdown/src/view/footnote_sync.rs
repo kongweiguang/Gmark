@@ -76,11 +76,11 @@ pub(super) fn build_footnote_registry(tree: &DocumentTree, cx: &App) -> Arc<Foot
             cx,
         );
         if visible_block.entity.read(cx).kind() == BlockKind::Table
-            && let Some(runtime) = visible_block.entity.read(cx).table_runtime.clone()
+            && let Some(runtime) = visible_block.entity.read(cx).shared_table_runtime()
         {
-            for cell in runtime.header {
+            for cell in &runtime.header {
                 collect_block_footnote_occurrences(
-                    &cell,
+                    cell,
                     &mut bindings,
                     &mut next_ordinal,
                     &mut occurrence_index,
@@ -88,10 +88,10 @@ pub(super) fn build_footnote_registry(tree: &DocumentTree, cx: &App) -> Arc<Foot
                     cx,
                 );
             }
-            for row in runtime.rows {
+            for row in &runtime.rows {
                 for cell in row {
                     collect_block_footnote_occurrences(
-                        &cell,
+                        cell,
                         &mut bindings,
                         &mut next_ordinal,
                         &mut occurrence_index,
@@ -171,15 +171,15 @@ impl MarkdownView {
                 cx.notify();
             });
             if visible.entity.read(cx).kind() == BlockKind::Table
-                && let Some(runtime) = visible.entity.read(cx).table_runtime.clone()
+                && let Some(runtime) = visible.entity.read(cx).shared_table_runtime()
             {
-                for cell in runtime.header {
+                for cell in &runtime.header {
                     cell.update(cx, |block, cx| {
                         block.sync_footnote_registry(Arc::clone(&registry));
                         cx.notify();
                     });
                 }
-                for row in runtime.rows {
+                for row in &runtime.rows {
                     for cell in row {
                         cell.update(cx, |block, cx| {
                             block.sync_footnote_registry(Arc::clone(&registry));
@@ -219,23 +219,14 @@ impl MarkdownView {
     }
 
     fn focus_rendered_block_target(&mut self, target: EntityId, cx: &mut Context<Self>) -> bool {
-        let Some(entity) = self.tree.block_entity_by_id(target).or_else(|| {
-            self.table_cells
-                .get(&target)
-                .map(|binding| binding.cell.clone())
-        }) else {
+        if self.tree.block_entity_by_id(target).is_none() && !self.table_cells.contains_key(&target)
+        {
             return false;
-        };
-        self.active_block_id = Some(target);
-        if let Some(bounds) = entity.read(cx).last_bounds {
-            let current_y = -f32::from(self.rendered_scroll_handle.offset().y);
-            let viewport_top = f32::from(self.rendered_scroll_handle.bounds().origin.y);
-            let next_y = (current_y + f32::from(bounds.origin.y) - viewport_top - 48.0).max(0.0);
-            self.rendered_scroll_handle
-                .set_offset(gpui::point(gpui::px(0.0), gpui::px(-next_y)));
-        } else {
-            self.pending_rendered_scroll_target = Some(target);
         }
+        self.active_block_id = Some(target);
+        // 虚拟列表以行计划定位；统一交给渲染入口滚动，避免旧块 bounds 在滚动后过期。
+        self.pending_rendered_scroll_target = Some(target);
+        self.pending_rendered_scroll_source_line = None;
         self.bump_accessibility_revision();
         cx.notify();
         true

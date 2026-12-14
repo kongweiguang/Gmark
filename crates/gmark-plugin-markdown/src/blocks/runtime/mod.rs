@@ -15,6 +15,8 @@ mod auto_pair;
 mod code;
 mod construction;
 mod image;
+mod layout_cache;
+pub(crate) use image::pending_local_image_asset_key;
 pub use image::{ImageResizeSession, ImageRuntime, InlineImageAssetRequest};
 mod mermaid;
 mod projection;
@@ -26,12 +28,12 @@ use self::projection::{
     ProjectedLinkSelectionSnapshot,
 };
 use self::resource::ResourceRuntime;
+use super::CodeHighlightResult;
 use super::element;
 use super::{
     BlockEvent, BlockHostAction, BlockKind, BlockRecord, CalloutVariant, CodeFenceOpening,
     EditingCommandId, FootnoteRegistry, SlashMenuState, UndoCaptureKind,
 };
-use super::{CodeHighlightResult, highlight_code_block};
 use super::{
     ImageReferenceDefinitions, ImageResolvedSource, ImageSyntax, LinkReferenceDefinitions,
     parse_standalone_image, resolve_image_source, rewrite_standalone_image_width,
@@ -44,6 +46,7 @@ use crate::markdown::table::{
     TableAxisHighlight, TableAxisMarker, TableCellPosition, TableColumnAlignment,
     TableColumnLayout, TableRuntime,
 };
+use crate::render::layout_cache::LayoutView;
 
 /// Inline formatting command issued by editor actions.
 #[derive(Clone, Copy)]
@@ -144,6 +147,31 @@ pub enum MathPalettePage {
     Structures,
 }
 
+/// 代码块当前语言与正文的内容指纹，用于去重、异步回写校验与离屏释放。
+///
+/// 这里故意不在每次渲染时重算：指纹只在 `Block` 内容缓存变化时由
+/// `sync_code_highlight` 更新，避免大代码块在每帧做全文哈希。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CodeHighlightFingerprint {
+    pub(crate) language: Option<String>,
+    pub(crate) hash_hi: u64,
+    pub(crate) hash_lo: u64,
+    pub(crate) len: usize,
+}
+
+impl CodeHighlightFingerprint {
+    /// 作为资源键版本和同内容块去重键；包含语言、长度与双哈希。
+    pub(crate) fn key_version(&self) -> String {
+        format!(
+            "{:016x}{:016x}:{}:{}",
+            self.hash_hi,
+            self.hash_lo,
+            self.len,
+            self.language.as_deref().unwrap_or_default()
+        )
+    }
+}
+
 /// A single editable block in the document tree.
 ///
 /// Each block holds a [`BlockRecord`] containing the persistent data (kind,
@@ -158,6 +186,8 @@ pub struct Block {
     pub content_epoch: u64,
     pub render_cache: InlineRenderCache,
     code_highlight: Option<CodeHighlightResult>,
+    /// 当前高亮结果对应的语言与内容指纹；资源调度器仅在该指纹仍匹配时回写。
+    pub(crate) code_highlight_fingerprint: Option<CodeHighlightFingerprint>,
     pub last_successful_math_render: Option<crate::render::latex::LatexSvgRender>,
     pub last_successful_mermaid_render: Option<crate::render::mermaid::MermaidSvgRender>,
     pub math_render_error: Option<String>,
@@ -187,6 +217,8 @@ pub struct Block {
     pub code_language_drag_state: Option<gmark_ui::text_editing::MultiClickDragState>,
     pub code_language_menu_open: bool,
     pub code_language_menu_selected: usize,
+    /// 代码块水平滚动位置跨切片共享；虚拟列表只限制排版行数，不拆散同一实体的横向视口。
+    pub code_horizontal_scroll_handle: ScrollHandle,
     /// Dedicated keyboard focus target for the copy action so activating it
     /// never steals the code or language editor's input focus semantics.
     pub code_copy_focus_handle: FocusHandle,
@@ -218,6 +250,26 @@ pub struct Block {
     pub spelling_diagnostics: Arc<[gmark_application::SpellingDiagnostic]>,
     pub last_layout: Option<Arc<Vec<WrappedLine>>>,
     pub last_bounds: Option<Bounds<Pixels>>,
+    /// 静态虚拟切片（代码硬行窗口）当前可见部分的绘制边界；仅服务阅读锚点定位，
+    /// 不覆盖完整实体的 `last_bounds`，避免污染光标/选区几何。
+    pub(crate) virtual_slice_bounds: Option<Bounds<Pixels>>,
+    /// 排版内容指纹：只在可见文本实际变化时重算，避免每帧哈希整段正文；
+    /// 内容相同的不同视图可安全复用同一几何键，内容不同则不会仅因版本号相同误命中。
+    pub(crate) layout_content_fingerprint: u64,
+    /// 本实体所属窗格的真实视图模式；由视图帧写入，避免共享投影的多窗格用同一全局视图。
+    pub(crate) layout_view: LayoutView,
+    /// 代码块硬行起始字节缓存；正文变化时清空，虚拟切片按需只读复用。
+    pub(crate) cached_line_offsets: Option<Arc<Vec<usize>>>,
+    /// 2.2 虚拟列表临时切片；仅在一次渲染调用内生效，不进入持久文档或撤销历史。
+    pub(crate) virtual_slice: Option<crate::blocks::render::VirtualBlockSlice>,
+    /// 当前可见代码切片的排版几何；供阅读锚点按代码行捕获/恢复，不污染完整布局。
+    pub(crate) virtual_text_slice: Option<crate::blocks::element::TextSliceHitGeometry>,
+    /// 当前实体正以代码虚拟切片渲染；为真时阅读定位只读切片几何，
+    /// 不回退到聚焦展开时遗留的完整 last_layout/last_bounds。
+    pub(crate) virtual_slice_active: bool,
+    /// 当前焦点代码切片（含光标/IME 的光标所在段）的排版几何，供原生输入处理器
+    /// 将全局 UTF-16 范围/坐标映射到当前段窗口；不覆盖完整布局字段。
+    pub(crate) input_slice_geometry: Option<crate::blocks::element::TextSliceHitGeometry>,
     /// 块内浮层所属的真实滚动视口，坐标包含当前窗格的原点。
     pub selection_toolbar_viewport: Option<Bounds<Pixels>>,
     /// 最近一次同步到表格 cell 的视口，避免大表格每帧更新所有实体。
@@ -275,7 +327,11 @@ pub struct Block {
     pub edit_mode: EditMode,
     /// 只读投影禁止输入、选择和结构编辑，但仍允许链接与脚注导航。
     read_only: bool,
+    /// 主目录第一阶段投影安装/测试消费的按值表格运行时；保持该类型契约不变。
     pub table_runtime: Option<TableRuntime>,
+    /// 第二阶段虚拟表格切片共享句柄，避免每个可见切片逐帧克隆整张表实体列表；
+    /// 由 `set_table_runtime`/`clear_table_runtime` 与 `table_runtime` 同步维护。
+    pub(crate) table_runtime_shared: Option<std::sync::Arc<TableRuntime>>,
     pub table_cell_position: Option<TableCellPosition>,
     pub table_cell_alignment: Option<TableColumnAlignment>,
     pub table_axis_preview: Option<TableAxisMarker>,
@@ -301,6 +357,12 @@ pub struct Block {
     /// Table width fractions are view state and are deliberately separate
     /// from the editable table model and its undo history.
     pub table_column_layout: Option<TableColumnLayout>,
+    /// 自动列宽测量缓存：按内容宽度/列数/字体签名复用，避免每个虚拟切片重排全表。
+    pub(crate) table_layout_measure_cache: Option<(u32, usize, u64, TableColumnLayout)>,
+    /// 无断词内容检测与固有宽度缓存；表格内容重建或上下文改变时失效。
+    pub(crate) table_intrinsic_cache: Option<(u64, bool, f32)>,
+    /// 真正执行全表单元格测量（自动列宽/固有宽度）的次数，供回归校验复用。
+    pub(crate) table_full_measure_count: u64,
     pub table_view_key: Option<SharedString>,
     pub table_column_resize_session: Option<TableColumnResizeSession>,
     pub table_column_resize_focus_handles: Vec<FocusHandle>,

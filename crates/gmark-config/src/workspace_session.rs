@@ -310,6 +310,61 @@ impl WorkspaceSessionDocumentRef {
 /// Markdown 折叠状态的稳定、宿主无关 JSON 值。
 pub type WorkspaceSessionMarkdownFold = serde_json::Value;
 
+/// 单个视图表面的阅读锚点：源码坐标、块内相对位置与视口位移。
+///
+/// 可选保存上下文片段供外部修改后做有界定位；所有数值在归一化时校验，
+/// 旧会话没有本结构时由宿主回退到 `scroll_x`/`scroll_y` 像素位置。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceSessionReadingPosition {
+    /// 当前修订规范化 LF 源码中的 UTF-8 字节偏移。
+    #[serde(default)]
+    pub source_offset: u64,
+    /// 稳定块身份（`BlockRecord.id`），新解析无法匹配时仅依赖源码与上下文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<uuid::Uuid>,
+    /// 块内相对源码字节偏移。
+    #[serde(default)]
+    pub block_offset: u64,
+    /// 块内纵向相对位置（0..=1），用于图片/公式/表格高度或宽度重排后保持块内内容。
+    #[serde(default)]
+    pub block_progress: f32,
+    /// 阅读点相对视口顶部的像素位移。
+    #[serde(default)]
+    pub viewport_offset: f32,
+    /// 有界上下文片段，供无变更链的外部修改/重开定位。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    /// 锚点在上下文片段中的字节偏移。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_anchor_offset: Option<u32>,
+    /// 水平滚动偏移（源码表面复用既有像素/分页字节窗口语义）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_offset: Option<f32>,
+    /// 巨型代码切片：0-based 代码内容硬行；旧会话缺失时按源码偏移/首段兼容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_line: Option<u32>,
+    /// 巨型表格切片：0-based 视觉行（0 表头，1+ 表体）；旧会话缺失时兼容首段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_row: Option<u32>,
+}
+
+/// 一个窗格的阅读锚点快照；同时记录渲染列与源码列，覆盖 Split 双侧。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceSessionReadingAnchor {
+    /// 生成锚点时的视图模式（live/source/preview/split）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_mode: Option<String>,
+    /// 生成锚点时的文档修订号。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+    /// 渲染列（Live / Preview / Split 右侧）阅读位置。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered: Option<WorkspaceSessionReadingPosition>,
+    /// 源码列（Source / Split 左侧）阅读位置。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<WorkspaceSessionReadingPosition>,
+}
+
 /// 表格布局状态的稳定、宿主无关 JSON 值。
 pub type WorkspaceSessionTableLayout = serde_json::Value;
 
@@ -349,6 +404,9 @@ pub struct WorkspaceSessionPaneViewState {
     /// 后退历史栈，写入时最多保留 32 项。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<WorkspaceSessionHistoryEntry>,
+    /// 可选阅读锚点；旧会话无此字段时宿主按像素滚动位置兼容恢复。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading_anchor: Option<WorkspaceSessionReadingAnchor>,
 }
 
 impl WorkspaceSessionPaneViewState {}

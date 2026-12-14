@@ -431,6 +431,7 @@ fn normalize_view_state(state: &mut WorkspaceSessionPaneViewState) -> Result<()>
     if let Some(value) = state.table_layout.as_ref() {
         validate_opaque(value, 0, "table_layout")?;
     }
+    normalize_reading_anchor(state);
     for value in &state.forward {
         validate_opaque(value, 0, "forward")?;
     }
@@ -438,6 +439,84 @@ fn normalize_view_state(state: &mut WorkspaceSessionPaneViewState) -> Result<()>
         validate_opaque(value, 0, "back")?;
     }
     Ok(())
+}
+
+const MAX_READING_CONTEXT_BYTES: usize = 256;
+
+/// 归一化可选的阅读锚点：裁剪上下文、清掉非有限值并把进度/位移夹到安全范围。
+/// 损坏的可选锚点被折叠为 `None`，不会阻止旧会话恢复正文和像素滚动位置。
+fn normalize_reading_anchor(state: &mut WorkspaceSessionPaneViewState) {
+    let Some(anchor) = state.reading_anchor.as_mut() else {
+        return;
+    };
+    anchor.view_mode = anchor
+        .view_mode
+        .take()
+        .filter(|mode| matches!(mode.as_str(), "live" | "source" | "preview" | "split"));
+    for position in [anchor.rendered.as_mut(), anchor.source.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        if position.block_id.is_some_and(|id| id.is_nil()) {
+            position.block_id = None;
+        }
+        position.block_progress = finite_or_zero(position.block_progress).clamp(0.0, 1.0);
+        position.viewport_offset =
+            finite_or_zero(position.viewport_offset).clamp(-10_000_000.0, 10_000_000.0);
+        position.horizontal_offset = position
+            .horizontal_offset
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(0.0, 10_000_000.0));
+        if position.code_line.is_some() {
+            position.table_row = None;
+        }
+        if let Some(context) = position.context.take() {
+            let bounded = truncate_utf8(&context, MAX_READING_CONTEXT_BYTES);
+            if bounded.is_empty() {
+                position.context = None;
+                position.context_anchor_offset = None;
+            } else {
+                let anchor_offset = position
+                    .context_anchor_offset
+                    .unwrap_or_default()
+                    .min(bounded.len() as u32) as usize;
+                let anchor_offset = floor_char_boundary(&bounded, anchor_offset);
+                position.context = Some(bounded);
+                position.context_anchor_offset = Some(anchor_offset as u32);
+            }
+        } else {
+            position.context_anchor_offset = None;
+        }
+    }
+    if anchor.rendered.is_none() && anchor.source.is_none() {
+        state.reading_anchor = None;
+    }
+}
+
+/// 会话边界不接收 NaN/Inf；非法浮点按 0 继续归一化，不阻断旧文件恢复。
+fn finite_or_zero(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
+/// 按字节上限截断上下文且保留 UTF-8 字符边界，避免重定位片段被截成非法编码。
+fn truncate_utf8(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
+}
+
+/// 把外部上下文锚点偏移回退到最近字符边界，保证后续字节切片安全。
+fn floor_char_boundary(value: &str, offset: usize) -> usize {
+    let mut offset = offset.min(value.len());
+    while offset > 0 && !value.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
 }
 
 fn clamp_history(history: &mut Vec<serde_json::Value>) {

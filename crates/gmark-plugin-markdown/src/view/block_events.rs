@@ -29,6 +29,8 @@ impl MarkdownView {
     /// 为 `DocumentTree` 中所有可见块与表格单元格增量同步 `BlockEvent` 订阅：
     /// 复用实体保留原订阅，仅移除已卸载实体并订阅新增实体，避免外部同步逐项重建。
     pub(super) fn resubscribe_blocks(&mut self, cx: &mut Context<Self>) {
+        self.rendered_plan_dirty = true;
+        self.visible_render_cache_dirty = true;
         let mut blocks: Vec<Entity<Block>> = self
             .tree
             .visible_blocks()
@@ -56,13 +58,16 @@ impl MarkdownView {
         }
     }
 
-    /// 只移除被替换/删除实体的订阅并为新增或变更根子树增量订阅，避免每次安装扫描全树。
+    /// 只移除被替换/删除实体的订阅并为新增或变更根子树增量订阅，避免每次安装扫描全树；
+    /// 同步标记虚拟行计划与可见缓存为脏，确保第二阶段视口在投影安装后重新对齐。
     pub(super) fn resubscribe_blocks_incremental(
         &mut self,
         removed_entities: &[EntityId],
         changed_roots: &[Entity<Block>],
         cx: &mut Context<Self>,
     ) {
+        self.rendered_plan_dirty = true;
+        self.visible_render_cache_dirty = true;
         for entity_id in removed_entities {
             self.block_subscriptions.remove(entity_id);
         }
@@ -105,6 +110,38 @@ impl MarkdownView {
             }
             BlockEvent::Changed => {
                 self.active_block_id = Some(entity_id);
+                let block_kind = block.read(cx).kind();
+                let block_is_empty = block.read(cx).display_text().is_empty();
+                let plan_has_block = self
+                    .rendered_virtual
+                    .plan()
+                    .row_index_for_entity(entity_id.as_u64())
+                    .is_some();
+                let is_table_cell = self.table_cells.contains_key(&entity_id);
+                let code_line_count_changed =
+                    if !is_table_cell && matches!(block_kind, BlockKind::CodeBlock { .. }) {
+                        let plan_count = {
+                            let block_ref = block.read(cx);
+                            let block_id = super::virtual_rows::RowBlockId::new(
+                                block_ref.record.id.as_u128(),
+                                entity_id.as_u64(),
+                            );
+                            self.rendered_virtual.plan().code_line_count(block_id)
+                        };
+                        // 首次输入后刷新硬行偏移缓存，后续切片定位与读取 O(log n) 而非每帧全文扫描。
+                        let current_count = block.update(cx, |blk, _cx| blk.code_line_count());
+                        plan_count.is_some_and(|count| count != current_count)
+                    } else {
+                        false
+                    };
+                if !is_table_cell
+                    && (matches!(block_kind, BlockKind::Table)
+                        || code_line_count_changed
+                        || block_is_empty
+                        || !plan_has_block)
+                {
+                    self.rendered_plan_dirty = true;
+                }
                 if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
                     self.sync_table_record_from_runtime(&binding.table_block, cx);
                 }
@@ -112,6 +149,8 @@ impl MarkdownView {
                 self.commit_tree_to_shared_document(cx);
                 self.sync_live_cursor_and_selection(cx);
                 self.sync_spellcheck_after_block_change(cx);
+                self.invalidate_layout_block_entity(entity_id, cx);
+                self.remeasure_rendered_entity(entity_id, cx);
                 self.request_typewriter_scroll();
             }
             BlockEvent::SelectionChanged => {
@@ -121,7 +160,8 @@ impl MarkdownView {
                 }
                 self.refresh_workspace_link_completion(&block, cx);
                 self.sync_live_cursor_and_selection(cx);
-                self.sync_spellcheck_after_block_change(cx);
+                // 选区只改变绘制与聚焦行保活；不重测行高度、不重扫拼写目标。
+                // 文档变化后的派生状态由提交收尾与共享同步入口推进，选区本身不触发扫描。
                 self.request_typewriter_scroll();
                 self.bump_accessibility_revision();
                 cx.notify();
@@ -134,6 +174,11 @@ impl MarkdownView {
                 self.sync_spellcheck_state(cx);
                 self.request_typewriter_scroll();
                 self.bump_accessibility_revision();
+                cx.notify();
+            }
+            BlockEvent::LayoutChanged => {
+                self.invalidate_layout_block_entity(entity_id, cx);
+                self.remeasure_rendered_block(entity_id);
                 cx.notify();
             }
             BlockEvent::RequestImageRetry => {
@@ -155,6 +200,7 @@ impl MarkdownView {
             }
             BlockEvent::ImeCompositionStarted => {
                 self.active_block_id = Some(entity_id);
+                self.remeasure_rendered_entity(entity_id, cx);
                 self.bump_accessibility_revision();
                 cx.notify();
             }
@@ -164,9 +210,9 @@ impl MarkdownView {
                         self.sync_table_record_from_runtime(&binding.table_block, cx);
                     }
                     self.commit_tree_to_shared_document(cx);
-                } else {
-                    cx.notify();
                 }
+                self.remeasure_rendered_entity(entity_id, cx);
+                cx.notify();
             }
             BlockEvent::ImeCompositionFinishFailed => {
                 cx.notify();
@@ -192,6 +238,8 @@ impl MarkdownView {
                 if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
                     shared.set_table_layout(self.tab_state_id, key.clone(), fractions.clone());
                 }
+                self.invalidate_layout_block_entity(entity_id, cx);
+                self.remeasure_rendered_entity(entity_id, cx);
                 cx.notify();
             }
             BlockEvent::ResetTableColumnLayout { key } => {
@@ -200,6 +248,8 @@ impl MarkdownView {
                     shared.remove_table_layout(self.tab_state_id, key);
                 }
                 self.apply_presentation_state_to_blocks(cx);
+                self.invalidate_layout_block_entity(entity_id, cx);
+                self.remeasure_rendered_entity(entity_id, cx);
                 cx.notify();
             }
             BlockEvent::RequestNewline {

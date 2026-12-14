@@ -213,7 +213,7 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
-        let Some(runtime) = table_block.read(cx).table_runtime.clone() else {
+        let Some(runtime) = table_block.read(cx).shared_table_runtime() else {
             return;
         };
         let alignments = table_block
@@ -243,6 +243,7 @@ impl MarkdownView {
                 rows,
                 alignments,
             });
+            block.invalidate_table_measure_cache();
         });
     }
 
@@ -370,7 +371,7 @@ impl MarkdownView {
                 if block.kind() != BlockKind::Table {
                     continue;
                 }
-                block.table_runtime.clone()
+                block.shared_table_runtime()
             };
             let table_preview = preview
                 .filter(|item| item.table_block_id == table_id)
@@ -431,13 +432,14 @@ impl MarkdownView {
         seen_block_hits: &mut usize,
         cx: &mut Context<Self>,
     ) {
-        let Some(runtime) = table_block.read(cx).table_runtime.clone() else {
+        let Some(runtime) = table_block.read(cx).shared_table_runtime() else {
             return;
         };
         for cell in runtime
             .header
-            .into_iter()
-            .chain(runtime.rows.into_iter().flatten())
+            .iter()
+            .cloned()
+            .chain(runtime.rows.iter().flatten().cloned())
         {
             let display_text = cell.read(cx).display_text().to_owned();
             let cell_matches =

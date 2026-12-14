@@ -7,8 +7,9 @@ use gmark_config::{
     AppDirs, SessionSelection, WORKSPACE_SESSION_VERSION, WorkspaceSession,
     WorkspaceSessionAffinity, WorkspaceSessionDocumentRef, WorkspaceSessionPane,
     WorkspaceSessionPaneId, WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState,
-    WorkspaceSessionSelection, WorkspaceSessionSplitAxis, WorkspaceSessionStore,
-    WorkspaceSessionTab, WorkspaceSessionWindow, WorkspaceSessionWindowState,
+    WorkspaceSessionReadingAnchor, WorkspaceSessionReadingPosition, WorkspaceSessionSelection,
+    WorkspaceSessionSplitAxis, WorkspaceSessionStore, WorkspaceSessionTab, WorkspaceSessionWindow,
+    WorkspaceSessionWindowState,
 };
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -452,6 +453,23 @@ fn v10_round_trips_recursive_panes_references_and_view_state() -> Result<()> {
         table_layout: Some(serde_json::json!({"columns": [0.4, 0.6]})),
         forward: (0..40).map(|value| serde_json::json!(value)).collect(),
         back: (0..40).map(|value| serde_json::json!(value)).collect(),
+        reading_anchor: Some(WorkspaceSessionReadingAnchor {
+            view_mode: Some("split".to_owned()),
+            revision: Some(7),
+            rendered: Some(WorkspaceSessionReadingPosition {
+                source_offset: 42,
+                block_id: Some(Uuid::new_v4()),
+                block_offset: 3,
+                block_progress: 0.25,
+                viewport_offset: -12.0,
+                context: Some("目标上下文".to_owned()),
+                context_anchor_offset: Some(6),
+                horizontal_offset: Some(0.0),
+                code_line: Some(12),
+                table_row: None,
+            }),
+            source: None,
+        }),
     };
     let recovery = WorkspaceSessionTab::recovery(recovery_id, false);
     let mut session = session_with_tabs(first_id, vec![first], 0, None);
@@ -497,6 +515,18 @@ fn v10_round_trips_recursive_panes_references_and_view_state() -> Result<()> {
     assert_eq!(state.forward.len(), 32);
     assert_eq!(state.back.len(), 32);
     assert_eq!(state.split_ratio, Some(0.25));
+    let reading = state
+        .reading_anchor
+        .as_ref()
+        .expect("reading anchor roundtrip");
+    assert_eq!(reading.revision, Some(7));
+    let rendered = reading.rendered.as_ref().expect("rendered anchor");
+    assert_eq!(rendered.source_offset, 42);
+    assert_eq!(rendered.block_offset, 3);
+    assert!((rendered.block_progress - 0.25).abs() < f32::EPSILON);
+    assert_eq!(rendered.context.as_deref(), Some("目标上下文"));
+    assert_eq!(rendered.code_line, Some(12));
+    assert_eq!(rendered.table_row, None);
     assert_eq!(
         state
             .selection
@@ -620,6 +650,80 @@ fn malformed_v10_view_ids_fail_closed() -> Result<()> {
     )?;
     assert!(store.read().is_err());
     Ok(())
+}
+
+#[test]
+fn reading_anchor_is_optional_normalized_and_legacy_sessions_keep_pixel_scroll() -> Result<()> {
+    let (_temporary, store) = temporary_store()?;
+    let mut cell = tab("reading.md", false);
+    cell.state.scroll_y = Some(-120.0);
+    cell.state.reading_anchor = Some(WorkspaceSessionReadingAnchor {
+        view_mode: Some("unsupported".to_owned()),
+        revision: Some(9),
+        rendered: Some(WorkspaceSessionReadingPosition {
+            source_offset: 88,
+            block_id: Some(Uuid::nil()),
+            block_offset: 4,
+            block_progress: 7.0,
+            viewport_offset: f32::INFINITY,
+            context: Some("长".repeat(400)),
+            context_anchor_offset: Some(4),
+            horizontal_offset: Some(f32::NAN),
+            code_line: Some(12),
+            table_row: Some(3),
+        }),
+        source: None,
+    });
+    let session = session_with_tabs(Uuid::new_v4(), vec![cell], 0, None);
+    store.upsert(&session)?;
+
+    let restored = store.read()?;
+    let state = &restored[0].focused().expect("pane").tabs[0].state;
+    let anchor = state
+        .reading_anchor
+        .as_ref()
+        .expect("reading anchor remains optional but present");
+    assert!(anchor.view_mode.is_none());
+    let rendered = anchor.rendered.as_ref().expect("rendered position");
+    assert_eq!(rendered.block_id, None);
+    assert_eq!(rendered.block_progress, 1.0);
+    assert_eq!(rendered.viewport_offset, 0.0);
+    assert!(
+        rendered
+            .context
+            .as_ref()
+            .is_some_and(|value| value.len() <= 256)
+    );
+    assert_eq!(rendered.horizontal_offset, None);
+    assert_eq!(rendered.code_line, Some(12));
+    assert_eq!(rendered.table_row, None);
+
+    // 删除可选字段后模拟旧会话：解码仍成功，像素滚动位置作为回退保留。
+    let file = store.dirs().workspace_session_file();
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+    assert!(remove_key_recursive(&mut json, "reading_anchor"));
+    fs::write(&file, serde_json::to_vec(&json)?)?;
+    let legacy = store.read()?;
+    let state = &legacy[0].focused().expect("pane").tabs[0].state;
+    assert!(state.reading_anchor.is_none());
+    assert_eq!(state.scroll_y, Some(-120.0));
+    Ok(())
+}
+
+fn remove_key_recursive(value: &mut serde_json::Value, key: &str) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.remove(key).is_some() {
+                return true;
+            }
+            map.values_mut()
+                .any(|value| remove_key_recursive(value, key))
+        }
+        serde_json::Value::Array(values) => values
+            .iter_mut()
+            .any(|value| remove_key_recursive(value, key)),
+        _ => false,
+    }
 }
 
 #[test]

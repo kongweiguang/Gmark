@@ -6,7 +6,7 @@ use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gmark_ui::accessibility::{
     AccessibilityFoldTarget, PaneAccessibilityAction, PaneAccessibilitySnapshot,
 };
-use gpui::{App, Context, Entity, Window, point, px};
+use gpui::{App, Context, Entity, Window};
 
 use crate::accessibility::{
     MarkdownAccessibilityContext, accessibility_math_command,
@@ -194,8 +194,9 @@ impl MarkdownView {
 
     /// 序列化 100% 兼容 `WorkspaceSession` v1–v10 的强类型视图状态。
     #[must_use]
-    pub fn serialize_view_state(&self, _cx: &App) -> WorkspaceSessionPaneViewState {
+    pub fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState {
         let selection = WorkspaceSessionSelection::from_source_selection(self.document.selection());
+        let reading_anchor = self.serialize_reading_anchor(cx);
         let offset = self.rendered_scroll_handle.offset();
         let scroll_x = Some(f32::from(offset.x));
         let scroll_y = Some(f32::from(offset.y));
@@ -254,6 +255,7 @@ impl MarkdownView {
             table_layout,
             forward,
             back,
+            reading_anchor,
         }
     }
 
@@ -285,12 +287,6 @@ impl MarkdownView {
                 .line_for_offset(restored.head.byte_offset)
                 .unwrap_or(0) as usize;
         }
-        if state.scroll_x.is_some() || state.scroll_y.is_some() {
-            let x = state.scroll_x.unwrap_or(0.0);
-            let y = state.scroll_y.unwrap_or(0.0);
-            self.rendered_scroll_handle.set_offset(point(px(x), px(y)));
-        }
-
         self.view_state.collapsed_headings.clear();
         self.view_state.collapsed_callouts.clear();
         for fold in state
@@ -345,6 +341,8 @@ impl MarkdownView {
         let read_only = self.is_rendered_read_only();
         self.set_all_blocks_read_only(read_only, cx);
         self.apply_presentation_state_to_blocks(cx);
+        // 折叠、列宽与选择先就绪，再在首轮真实布局后应用阅读锚点或旧会话像素回退。
+        self.apply_restored_reading_state(state, cx);
         self.bump_accessibility_revision();
         cx.notify();
     }

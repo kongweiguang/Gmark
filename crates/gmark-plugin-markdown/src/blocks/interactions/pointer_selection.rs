@@ -278,6 +278,71 @@ impl Block {
         }
     }
 
+    /// 代码切片命中：用切片同帧几何把窗口坐标还原为完整正文偏移，再复用正常聚焦/选区路径。
+    ///
+    /// 编辑态巨型代码仍保持切片；光标、IME 与选区始终使用全局字节坐标，
+    /// 当前切片只负责把全局范围投影到本段窗口。
+    pub fn on_virtual_code_slice_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::blocks::dismiss_all_transient_block_menus(cx) {
+            cx.refresh_windows();
+        }
+        let was_focused = self.focus_handle.is_focused(window);
+        let clean_offset = self.pointer_clean_offset(offset);
+        if !was_focused && event.click_count == 1 && !event.modifiers.shift {
+            self.last_unfocused_click = Some((Instant::now(), event.position, clean_offset));
+        } else {
+            self.last_unfocused_click = None;
+        }
+        self.begin_text_pointer_selection_at_clean_offset(event, clean_offset, window, cx);
+        if !was_focused {
+            self.focus_handle.focus(window, cx);
+            window.refresh();
+            cx.emit(BlockEvent::RequestFocus);
+        }
+    }
+
+    /// 切片内拖拽选区：指针所在切片把坐标还原为全局字节偏移后复用同一选区状态机，
+    /// 跨切片拖拽也能连续扩展并保持完整正文偏移。
+    pub fn on_virtual_code_slice_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        offset: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_selecting {
+            return;
+        }
+        if !event.dragging() {
+            self.finish_virtual_code_slice_selection(cx);
+            return;
+        }
+        let previous_range = self.selected_range.clone();
+        let previous_direction = self.selection_reversed;
+        if !self.extend_pointer_selection(offset, cx) {
+            self.select_to(offset, cx);
+        }
+        if self.selected_range != previous_range || self.selection_reversed != previous_direction {
+            self.begin_selection_input_trace(cx);
+        }
+        cx.notify();
+    }
+
+    /// 结束切片指针拖拽；释放或跨出切片时清除会话并仅请求重绘。
+    pub fn finish_virtual_code_slice_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.is_selecting && self.pointer_selection.is_none() {
+            return;
+        }
+        self.is_selecting = false;
+        self.pointer_selection = None;
+        cx.notify();
+    }
+
     /// 只读选择沿用文字粒度；原生表格容器必须让独立 cell 保持焦点，不能冒泡后抢回空父块。
     pub fn on_read_only_mouse_down(
         &mut self,

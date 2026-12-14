@@ -84,12 +84,14 @@ impl MarkdownView {
         if self.view_mode == mode || self.has_pending_recovery_input() {
             return;
         }
+        self.before_reading_mode_change(cx);
         for entry in self.tree.visible_blocks() {
             entry.entity.update(cx, |block, cx| {
                 block.finish_table_column_resize(cx);
             });
         }
         self.view_mode = mode;
+        self.rendered_plan_dirty = true;
         if mode.is_read_only_projection() {
             self.find_state.replace_visible = false;
         }
@@ -106,6 +108,7 @@ impl MarkdownView {
         self.set_all_blocks_read_only(read_only, cx);
         self.sync_live_cursor_and_selection(cx);
         self.sync_spellcheck_state(cx);
+        self.after_reading_mode_change(mode, cx);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::ViewModeChanged(mode));
         cx.notify();

@@ -7,6 +7,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{AssetError, AssetValue, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE};
+
+/// 保留系统权限边界的 IO 错误映射：权限拒绝独立暴露，不能伪装成可无限重试的解码失败。
+fn io_decode_error(error: std::io::Error) -> AssetError {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        AssetError::PermissionDenied(error.to_string())
+    } else {
+        AssetError::Decode(error.to_string())
+    }
+}
+
 /// Decode a local image under strict dimensions/allocation limits and scale it
 /// to the requested pixel bucket. The returned PNG bytes and decoded
 /// RenderImage are adapter-owned last-good payloads; all expensive/corrupt
@@ -15,15 +25,14 @@ pub fn decode_local_image(
     path: &Path,
     target_pixels: (u32, u32),
 ) -> Result<AssetValue, AssetError> {
-    let metadata =
-        std::fs::metadata(path).map_err(|error| AssetError::Decode(error.to_string()))?;
+    let metadata = std::fs::metadata(path).map_err(io_decode_error)?;
     if metadata.len() > MAX_IMAGE_BYTES as u64 {
         return Err(AssetError::TooLarge {
             bytes: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
             limit: MAX_IMAGE_BYTES,
         });
     }
-    let file = std::fs::File::open(path).map_err(|error| AssetError::Decode(error.to_string()))?;
+    let file = std::fs::File::open(path).map_err(io_decode_error)?;
     let mut bytes = Vec::with_capacity(
         usize::try_from(metadata.len())
             .unwrap_or(MAX_IMAGE_BYTES)
@@ -31,7 +40,7 @@ pub fn decode_local_image(
     );
     file.take((MAX_IMAGE_BYTES as u64).saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|error| AssetError::Decode(error.to_string()))?;
+        .map_err(io_decode_error)?;
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(AssetError::TooLarge {
             bytes: bytes.len(),
@@ -90,15 +99,14 @@ pub fn decode_local_image(
 /// crate used by [`decode_local_image`] ships no SVG decoder, so without this
 /// path markdown-embedded `![](…svg)` images would always fail to render.
 pub fn decode_local_svg(path: &Path, target_pixels: (u32, u32)) -> Result<AssetValue, AssetError> {
-    let metadata =
-        std::fs::metadata(path).map_err(|error| AssetError::Decode(error.to_string()))?;
+    let metadata = std::fs::metadata(path).map_err(io_decode_error)?;
     if metadata.len() > super::svg_raster::MAX_SVG_SOURCE_BYTES as u64 {
         return Err(AssetError::TooLarge {
             bytes: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
             limit: super::svg_raster::MAX_SVG_SOURCE_BYTES,
         });
     }
-    let file = std::fs::File::open(path).map_err(|error| AssetError::Decode(error.to_string()))?;
+    let file = std::fs::File::open(path).map_err(io_decode_error)?;
     let mut bytes = Vec::with_capacity(
         usize::try_from(metadata.len())
             .unwrap_or(super::svg_raster::MAX_SVG_SOURCE_BYTES)
@@ -106,7 +114,7 @@ pub fn decode_local_svg(path: &Path, target_pixels: (u32, u32)) -> Result<AssetV
     );
     file.take((super::svg_raster::MAX_SVG_SOURCE_BYTES as u64).saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|error| AssetError::Decode(error.to_string()))?;
+        .map_err(io_decode_error)?;
     if bytes.len() > super::svg_raster::MAX_SVG_SOURCE_BYTES {
         return Err(AssetError::TooLarge {
             bytes: bytes.len(),

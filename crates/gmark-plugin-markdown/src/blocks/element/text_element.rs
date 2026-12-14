@@ -1,6 +1,10 @@
 // @author kongweiguang
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use super::*;
+use crate::render::layout_cache::LayoutView;
 
 impl Element for BlockTextElement {
     type RequestLayoutState = BlockTextRequestLayoutState;
@@ -25,11 +29,26 @@ impl Element for BlockTextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let theme = cx.global::<ThemeManager>().current_arc();
         let input = self.input.read(cx);
-        let shared_text = input.display_text_with_ime();
+        let full_text = input.display_text_with_ime();
+        let line_slice = self.line_slice.clone();
+        let shared_text = if let Some(slice) = &line_slice {
+            SharedString::from(
+                full_text
+                    .as_ref()
+                    .get(slice.byte_range.clone())
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        } else {
+            full_text
+        };
         let is_placeholder = self.is_placeholder && shared_text.is_empty();
         let show_inline_code_backgrounds = !input.is_source_raw_mode();
         let show_source_line_numbers = input.kind().is_code_block();
-        let source_line_count = source_line_count(shared_text.as_ref());
+        let source_line_count = line_slice
+            .as_ref()
+            .map(|slice| slice.total_lines)
+            .unwrap_or_else(|| source_line_count(shared_text.as_ref()));
         let style = window.text_style();
 
         let (display_text, text_color): (SharedString, Hsla) = if is_placeholder {
@@ -44,9 +63,10 @@ impl Element for BlockTextElement {
             (shared_text, style.color)
         };
 
+        let base_font = style.font();
         let run = TextRun {
             len: display_text.len(),
-            font: style.font(),
+            font: base_font.clone(),
             color: text_color,
             background_color: None,
             underline: None,
@@ -85,52 +105,99 @@ impl Element for BlockTextElement {
                         .unwrap_or(px(1.0)),
                 );
 
-                let input = input_entity.read(cx);
-                let runs = if !is_placeholder {
-                    if input.kind().is_code_block() || input.code_highlight_result().is_some() {
-                        build_code_text_runs(
-                            input,
-                            &display_text,
-                            &run,
-                            px(theme.dimensions.underline_thickness),
-                            &theme.colors,
-                        )
+                let (
+                    runs,
+                    block_id,
+                    effective_view,
+                    resource_version,
+                    content_fingerprint,
+                    ime_active,
+                ) = {
+                    let input = input_entity.read(cx);
+                    let runs = if !is_placeholder {
+                        if input.kind().is_code_block() || input.code_highlight_result().is_some() {
+                            if let Some(slice) = &line_slice {
+                                build_code_text_runs_window(
+                                    input,
+                                    &display_text,
+                                    slice.byte_range.start,
+                                    slice.byte_range.end,
+                                    &run,
+                                    px(theme.dimensions.underline_thickness),
+                                    &theme.colors,
+                                )
+                            } else {
+                                build_code_text_runs(
+                                    input,
+                                    &display_text,
+                                    &run,
+                                    px(theme.dimensions.underline_thickness),
+                                    &theme.colors,
+                                )
+                            }
+                        } else {
+                            build_text_runs(
+                                input,
+                                &display_text,
+                                &run,
+                                px(theme.dimensions.underline_thickness),
+                                &theme.colors,
+                                theme.markdown_style.typography.code_font_family.as_deref(),
+                                show_inline_code_backgrounds,
+                            )
+                        }
                     } else {
-                        build_text_runs(
-                            input,
-                            &display_text,
-                            &run,
-                            px(theme.dimensions.underline_thickness),
-                            &theme.colors,
-                            theme.markdown_style.typography.code_font_family.as_deref(),
-                            show_inline_code_backgrounds,
-                        )
-                    }
-                } else {
-                    vec![run.clone()]
-                };
-                let shaped = window
-                    .text_system()
-                    .shape_text(
-                        display_text.clone(),
-                        font_size,
-                        &runs,
-                        text_wrap_width,
-                        None,
+                        vec![run.clone()]
+                    };
+                    let effective_view =
+                        if input.layout_view == LayoutView::Live && input.is_read_only() {
+                            LayoutView::Preview
+                        } else {
+                            input.layout_view
+                        };
+                    (
+                        runs,
+                        input.layout_block_id(),
+                        effective_view,
+                        input.layout_resource_signature(),
+                        input.layout_content_fingerprint(),
+                        input.has_ime_composition(),
                     )
-                    .map(|lines| lines.into_vec());
-                match shaped {
-                    Ok(lines) => {
-                        let total_size = measured_text_size(
-                            &lines,
-                            line_height,
-                            source_line_number_gutter_width,
-                        );
-                        *shared_lines_clone.borrow_mut() = Some(Arc::new(lines));
-                        total_size
-                    }
-                    Err(_) => Size::default(),
+                };
+                let view = effective_view;
+                let mut content_version = super::text_layout_cache::content_version(
+                    content_fingerprint,
+                    ime_active || is_placeholder,
+                    display_text.as_ref(),
+                    &runs,
+                );
+                // 代码虚拟切片共享同一稳定块 UUID；把切片字节范围混入内容版本，
+                // 避免不同硬行区间拥有相同 run 长度时误命中彼此的排版缓存。
+                if let Some(slice) = &line_slice {
+                    let mut hasher = DefaultHasher::new();
+                    content_version.hash(&mut hasher);
+                    slice.byte_range.start.hash(&mut hasher);
+                    slice.byte_range.end.hash(&mut hasher);
+                    content_version = hasher.finish();
                 }
+                let lines = super::text_layout_cache::shape_block_text_cached(
+                    block_id,
+                    content_version,
+                    &display_text,
+                    &runs,
+                    &base_font,
+                    view,
+                    resource_version,
+                    font_size,
+                    line_height,
+                    text_wrap_width,
+                    window,
+                    cx,
+                );
+                let total_size =
+                    measured_text_size(&lines[..], line_height, source_line_number_gutter_width);
+                *shared_lines_clone.borrow_mut() = Some(lines);
+                total_size
             },
         );
 

@@ -1,6 +1,8 @@
 // @author kongweiguang
 
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gmark_ui::theme::workbench::SurfaceKind;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
@@ -54,6 +56,24 @@ impl Block {
         let language_focused =
             !self.is_read_only() && self.code_language_focus_handle.is_focused(window);
         let block_id = self.record.id;
+        let code_slice = match self.virtual_slice.as_ref() {
+            Some(VirtualBlockSlice::Code {
+                lines,
+                line_count,
+                edges,
+            }) => Some((lines.clone(), *line_count, *edges)),
+            _ => None,
+        };
+        let show_toolbar = code_slice.as_ref().is_none_or(|(_, _, edges)| edges.first);
+        let (body_pad_top, body_pad_bottom) = code_slice
+            .as_ref()
+            .map(|(_, _, edges)| (edges.first, edges.last))
+            .unwrap_or((true, true));
+        let slice_suffix = self
+            .virtual_slice
+            .as_ref()
+            .map(|slice| slice.element_id_suffix())
+            .unwrap_or_default();
         let wrapped = CodeBlockWrapStore::is_wrapped(block_id, cx);
         let zh = crate::i18n::is_chinese(cx);
         let code_font: SharedString = typo
@@ -330,6 +350,7 @@ impl Block {
             })
             .on_click(cx.listener(move |_block, _event, _window, cx| {
                 CodeBlockWrapStore::toggle(block_id, cx);
+                cx.emit(BlockEvent::LayoutChanged);
                 cx.notify();
             }))
             .child(if zh { "换行" } else { "Wrap" });
@@ -360,31 +381,108 @@ impl Block {
                     .child(copy_button),
             );
         // 交互 shell 负责左侧“+”预留；可见 surface 必须从正文内容边界开始。
-        let code_body = div()
-            .id(SharedString::from(format!("code-block-body-{block_id}")))
+        let slice_geometry = Rc::new(RefCell::new(None));
+        let slice_element = code_slice.map(|(lines, line_count, _)| {
+            let byte_range = self.code_line_byte_range(lines.clone());
+            let element = BlockTextElement::new(cx.entity(), is_placeholder).with_code_slice(
+                byte_range,
+                lines.start,
+                line_count,
+                Rc::clone(&slice_geometry),
+            );
+            (element, cx.entity().downgrade())
+        });
+        let mut code_body = div()
+            .id(SharedString::from(format!(
+                "code-block-body-{block_id}{slice_suffix}"
+            )))
             .min_w(px(0.0))
             .w_full()
             .px(px(blocks.code_block_padding_x))
-            .py(px(blocks.code_block_padding_y))
+            .when(body_pad_top, |body| {
+                body.pt(px(blocks.code_block_padding_y))
+            })
+            .when(body_pad_bottom, |body| {
+                body.pb(px(blocks.code_block_padding_y))
+            })
             .font_family(code_font)
             .when(!wrapped, |body| {
-                body.overflow_x_scroll().whitespace_nowrap()
-            })
-            .child(BlockTextElement::new(cx.entity(), is_placeholder));
+                body.overflow_x_scroll()
+                    .whitespace_nowrap()
+                    .track_scroll(&self.code_horizontal_scroll_handle)
+            });
+        if let Some((element, weak_block)) = slice_element {
+            let move_geometry = Rc::clone(&slice_geometry);
+            let move_block = weak_block.clone();
+            let up_block = weak_block.clone();
+            let out_block = weak_block.clone();
+            code_body = code_body
+                .child(element)
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    let Some(geometry) = slice_geometry.borrow().clone() else {
+                        return;
+                    };
+                    let Some(offset) = geometry.offset_for_position(event.position) else {
+                        return;
+                    };
+                    if weak_block
+                        .update(cx, |block, cx| {
+                            block.on_virtual_code_slice_mouse_down(event, offset, window, cx);
+                        })
+                        .is_ok()
+                    {
+                        cx.stop_propagation();
+                    }
+                })
+                .on_mouse_move(move |event, _window, cx| {
+                    let Some(geometry) = move_geometry.borrow().clone() else {
+                        return;
+                    };
+                    let Some(offset) = geometry.offset_for_position(event.position) else {
+                        return;
+                    };
+                    let _ = move_block.update(cx, |block, cx| {
+                        block.on_virtual_code_slice_mouse_move(event, offset, cx);
+                    });
+                    cx.stop_propagation();
+                })
+                .on_mouse_up(MouseButton::Left, move |_event, _window, cx| {
+                    let _ = up_block.update(cx, |block, cx| {
+                        block.finish_virtual_code_slice_selection(cx)
+                    });
+                    cx.stop_propagation();
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_event, _window, cx| {
+                    let _ = out_block.update(cx, |block, cx| {
+                        block.finish_virtual_code_slice_selection(cx)
+                    });
+                    cx.stop_propagation();
+                });
+        } else {
+            code_body = code_body.child(BlockTextElement::new(cx.entity(), is_placeholder));
+        }
         let code_surface = div()
             .debug_selector(|| "code-block-surface".to_owned())
             .w_full()
             .min_w(px(0.0))
             .bg(c.code_bg)
-            .border(px(1.0))
+            .border_l(px(1.0))
+            .border_r(px(1.0))
+            .when(body_pad_top, |surface| surface.border_t(px(1.0)))
+            .when(body_pad_bottom, |surface| surface.border_b(px(1.0)))
             .border_color(wb.border_subtle)
-            .rounded(px(blocks.code_block_radius))
+            .when(body_pad_top, |surface| {
+                surface.rounded_t(px(blocks.code_block_radius))
+            })
+            .when(body_pad_bottom, |surface| {
+                surface.rounded_b(px(blocks.code_block_radius))
+            })
             .flex()
             .flex_col()
             .text_size(px(typo.code_size))
             .text_color(c.code_text)
             .line_height(relative(blocks.code_block_line_height))
-            .child(toolbar)
+            .children(show_toolbar.then_some(toolbar))
             .child(code_body);
         focused_base.child(code_surface).into_any_element()
     }

@@ -126,7 +126,7 @@ impl MarkdownView {
         let active_bounds = block.read_with(cx, |blk, _| {
             blk.active_range_or_cursor_bounds().or(blk.last_bounds)
         });
-        let viewport = self.rendered_scroll_handle.bounds();
+        let viewport = self.rendered_virtual.viewport_bounds();
         let viewport_height = f32::from(viewport.size.height);
         if viewport_height <= 1.0 {
             return false;
@@ -143,11 +143,13 @@ impl MarkdownView {
         if f32::from(delta).abs() <= 0.5 {
             return false;
         }
-        let mut offset = self.rendered_scroll_handle.offset();
-        offset.y += delta;
-        let max_offset_y = self.rendered_scroll_handle.max_offset().y.max(px(0.0));
-        offset.y = offset.y.min(px(0.0)).max(-max_offset_y);
-        self.rendered_scroll_handle.set_offset(offset);
+        let current_offset = self.rendered_virtual.scroll_offset_y();
+        let max_offset_y = self.rendered_virtual.max_scroll_offset_y().max(0.0);
+        let next_offset = (current_offset + f32::from(delta))
+            .min(0.0)
+            .max(-max_offset_y);
+        self.rendered_virtual
+            .scroll_by_px(current_offset - next_offset);
         true
     }
 }

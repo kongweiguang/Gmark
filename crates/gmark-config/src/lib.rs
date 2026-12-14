@@ -59,8 +59,9 @@ pub use workspace_session::{
     WorkspaceSessionAffinity, WorkspaceSessionDocumentRef, WorkspaceSessionHistoryEntry,
     WorkspaceSessionMarkdownFold, WorkspaceSessionPane, WorkspaceSessionPaneId,
     WorkspaceSessionPaneNode, WorkspaceSessionPaneTree, WorkspaceSessionPaneViewState,
-    WorkspaceSessionSelection, WorkspaceSessionSplitAxis, WorkspaceSessionStore,
-    WorkspaceSessionTab, WorkspaceSessionTableLayout, WorkspaceSessionWindow,
-    WorkspaceSessionWindowState, read_workspace_sessions, remove_paths_from_workspace_sessions,
-    remove_workspace_session, upsert_workspace_session,
+    WorkspaceSessionReadingAnchor, WorkspaceSessionReadingPosition, WorkspaceSessionSelection,
+    WorkspaceSessionSplitAxis, WorkspaceSessionStore, WorkspaceSessionTab,
+    WorkspaceSessionTableLayout, WorkspaceSessionWindow, WorkspaceSessionWindowState,
+    read_workspace_sessions, remove_paths_from_workspace_sessions, remove_workspace_session,
+    upsert_workspace_session,
 };

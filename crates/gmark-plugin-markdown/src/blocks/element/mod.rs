@@ -80,7 +80,7 @@ pub(super) fn visible_hard_lines(
     visible
 }
 
-use text_styles::{build_code_text_runs, build_text_runs};
+use text_styles::{build_code_text_runs, build_code_text_runs_window, build_text_runs};
 
 /// Compute byte ranges of each hard-line (`\n`-separated) segment in the
 /// visible text.  Index `i` in the returned Vec corresponds to the `i`-th
@@ -213,6 +213,7 @@ mod code_language_input;
 mod geometry;
 mod text;
 mod text_element;
+mod text_layout_cache;
 mod text_paint;
 mod text_prepaint;
 mod text_styles;
@@ -223,4 +224,11 @@ pub use geometry::{
     range_bounds, range_segment_bounds,
 };
 pub use text::BlockTextElement;
+pub(crate) use text::TextSliceHitGeometry;
 pub(crate) use text::{BlockTextRequestLayoutState, PrepaintState, measured_text_size};
+pub(crate) use text_layout_cache::{
+    TextLayoutCacheStore, advance_layout_generation, invalidate_layout_cache_for_mutation,
+    prune_stale_layout_blocks, record_layout_deferred_processed, record_layout_refresh_plan,
+    remove_block_layout_cache, set_text_layout_cache_budget, text_layout_cache_budget,
+    text_layout_cache_stats,
+};

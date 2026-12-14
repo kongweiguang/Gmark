@@ -398,6 +398,10 @@ impl MarkdownView {
             cx.notify();
         });
         self.tree.rebuild_metadata_and_snapshot(cx);
+        self.rendered_plan_dirty = true;
+        self.visible_render_cache_dirty = true;
+        self.invalidate_layout_block_entity(block.entity_id(), cx);
+        self.remeasure_rendered_block(block.entity_id());
         self.commit_tree_to_shared_document(cx);
     }
 
@@ -415,6 +419,10 @@ impl MarkdownView {
             cx.notify();
         });
         self.tree.rebuild_metadata_and_snapshot(cx);
+        self.rendered_plan_dirty = true;
+        self.visible_render_cache_dirty = true;
+        self.invalidate_layout_block_entity(block.entity_id(), cx);
+        self.remeasure_rendered_block(block.entity_id());
         self.commit_tree_to_shared_document(cx);
     }
 }

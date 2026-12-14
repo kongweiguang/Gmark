@@ -65,6 +65,8 @@ pub struct MarkdownViewState {
     pub collapsed_headings: HashMap<String, bool>,
     pub collapsed_callouts: HashMap<String, bool>,
     pub table_column_widths: HashMap<String, Vec<f32>>,
+    /// 进程内同路径重开/复制标签复用的最后阅读锚点；不写入 Markdown 源码。
+    pub reading_anchor: Option<gmark_config::WorkspaceSessionReadingAnchor>,
 }
 
 /// Bounded process-local view-state manager.

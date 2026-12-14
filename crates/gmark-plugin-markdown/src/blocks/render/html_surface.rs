@@ -337,6 +337,9 @@ impl Block {
             asset_key: None,
             asset_state: crate::assets::AssetState::Idle,
         };
+        if let crate::markdown::image::ImageResolvedSource::Local(path) = &runtime.resolved_source {
+            runtime.asset_key = Some(crate::blocks::runtime::pending_local_image_asset_key(path));
+        }
         if let Some(node_id) = node.id
             && let Some((key, state)) = self.html_image_asset_state(node_id)
         {

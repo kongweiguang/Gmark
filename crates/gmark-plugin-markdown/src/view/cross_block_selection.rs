@@ -318,8 +318,21 @@ impl MarkdownView {
         cx: &App,
     ) -> Option<(usize, Entity<Block>, usize)> {
         let visible = self.visible_blocks_after_folds(cx);
+        let rendered_rows = self.rendered_virtual.rendered_row_indices();
+        let filter_rendered = !rendered_rows.is_empty();
         let mut bounded = Vec::with_capacity(visible.len());
         for (idx, item) in visible.iter().enumerate() {
+            if filter_rendered {
+                let rendered = self
+                    .rendered_virtual
+                    .plan()
+                    .row_indices_for_entity(item.entity.entity_id().as_u64())
+                    .iter()
+                    .any(|row| self.rendered_virtual.is_row_rendered(*row));
+                if !rendered {
+                    continue;
+                }
+            }
             if let Some(bounds) = item.entity.read(cx).visual_bounds() {
                 bounded.push((idx, item.entity.clone(), bounds));
             }

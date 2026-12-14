@@ -4,4 +4,5 @@
 
 pub mod block;
 pub mod latex;
+pub mod layout_cache;
 pub mod mermaid;

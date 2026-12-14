@@ -230,6 +230,8 @@ pub enum AssetError {
     },
     /// The adapter returned an empty error message.
     EmptyFailure,
+    /// 本地文件存在但当前进程没有读取权限；不得用缓存或重试绕过系统权限。
+    PermissionDenied(String),
     /// Local image bytes could not be decoded or encoded safely.
     Decode(String),
 }
@@ -262,6 +264,9 @@ impl fmt::Display for AssetError {
                 )
             }
             Self::EmptyFailure => formatter.write_str("asset provider returned an empty failure"),
+            Self::PermissionDenied(error) => {
+                write!(formatter, "asset permission denied: {error}")
+            }
             Self::Decode(error) => write!(formatter, "image decode failed: {error}"),
         }
     }
@@ -270,10 +275,17 @@ impl std::error::Error for AssetError {}
 
 pub mod decode;
 pub mod manager;
+pub mod scheduler;
 pub mod svg_raster;
 
 pub use decode::{decode_local_image, decode_local_svg};
 pub use manager::{AssetScopeGeneration, RenderAssetManager, SharedRenderAssetManager};
+pub use scheduler::{
+    DEFAULT_CACHE_BUDGET_BYTES, DEFAULT_OFFSCREEN_CACHE_BUDGET_BYTES, DEFAULT_TASK_TIMEOUT_MS,
+    DemandOutcome, ResourceAccess, ResourceDemand, ResourceEvent, ResourceEventKind, ResourceKey,
+    ResourceKind, ResourcePolicy, ResourceScheduler, ResourceSchedulerError, ResourceScope,
+    ResourceTargetId, ResourceTaskToken, ResourceVisibleState, ScheduledTask,
+};
 /// Computes the bounded local-image decode dimensions.
 pub fn target_pixel_size(logical_width: f32, logical_height: f32, scale_factor: f32) -> (u32, u32) {
     let width = (logical_width.max(1.0) * scale_factor.max(0.1)).ceil() as u32;

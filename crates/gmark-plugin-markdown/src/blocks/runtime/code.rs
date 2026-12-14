@@ -2,7 +2,36 @@
 
 //! Code-block runtime cache management.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use super::*;
+
+/// 生成语言与正文的双哈希指纹；仅在内容/语言变化时调用，避免每帧重算大代码块。
+fn code_highlight_fingerprint(
+    language: Option<&str>,
+    source: &str,
+) -> Option<CodeHighlightFingerprint> {
+    let language = language
+        .map(str::trim)
+        .filter(|language| !language.is_empty())?;
+    // 未知语言或纯文本别名不需要后台高亮，保持无高亮渲染即可。
+    crate::markdown::code_highlight::resolve_code_language_key(Some(language))?;
+    let mut hi = DefaultHasher::new();
+    "gmark-code-hi".hash(&mut hi);
+    language.hash(&mut hi);
+    source.hash(&mut hi);
+    let mut lo = DefaultHasher::new();
+    "gmark-code-lo".hash(&mut lo);
+    language.len().hash(&mut lo);
+    source.hash(&mut lo);
+    Some(CodeHighlightFingerprint {
+        language: Some(language.to_owned()),
+        hash_hi: hi.finish(),
+        hash_lo: lo.finish(),
+        len: source.len(),
+    })
+}
 
 fn normalize_code_language_input(text: &str) -> String {
     text.replace("\r\n", " ")
@@ -143,15 +172,60 @@ impl Block {
         self.code_highlight.as_ref()
     }
 
-    /// 同步围栏代码块的语法高亮缓存；非代码块无需维护语法着色结果。
+    /// 同步围栏代码块的高亮指纹；高亮计算交给视图资源调度器后台执行，
+    /// 这里只做 O(1) 比较并在语言/正文变化时清掉索引已失效的旧 spans。
     pub(super) fn sync_code_highlight(&mut self) {
-        let visible_text = self.render_cache.visible_text();
-        self.code_highlight = match &self.record.kind {
+        let next = match &self.record.kind {
             BlockKind::CodeBlock { language } => {
-                highlight_code_block(language.as_deref(), visible_text)
+                code_highlight_fingerprint(language.as_deref(), self.render_cache.visible_text())
             }
             _ => None,
         };
+        if self.code_highlight_fingerprint != next {
+            self.code_highlight = None;
+            self.code_highlight_fingerprint = next;
+        }
+    }
+
+    /// 视图调度器读取当前代码高亮请求指纹；无语言/未知语言时返回 `None`。
+    pub(crate) fn code_highlight_fingerprint(&self) -> Option<&CodeHighlightFingerprint> {
+        self.code_highlight_fingerprint.as_ref()
+    }
+
+    /// 仅在提交后台任务前克隆正文，避免每帧复制大代码块。
+    pub(crate) fn code_highlight_source(&self) -> String {
+        self.render_cache.visible_text().to_owned()
+    }
+
+    /// 后台高亮结果回写；只有语言与正文指纹未变时才接受，防止迟到覆盖新编辑。
+    pub(crate) fn apply_scheduled_code_highlight(
+        &mut self,
+        expected: &CodeHighlightFingerprint,
+        result: Option<CodeHighlightResult>,
+    ) -> bool {
+        if self.code_highlight_fingerprint.as_ref() != Some(expected) {
+            return false;
+        }
+        if self.code_highlight == result {
+            return false;
+        }
+        self.code_highlight = result;
+        true
+    }
+
+    /// 失败、取消、超时或离屏释放时清理目标占位高亮，保持文本可读且不保留失效结果。
+    pub(crate) fn clear_scheduled_code_highlight(
+        &mut self,
+        expected: &CodeHighlightFingerprint,
+    ) -> bool {
+        if self.code_highlight_fingerprint.as_ref() != Some(expected) {
+            return false;
+        }
+        if self.code_highlight.is_none() {
+            return false;
+        }
+        self.code_highlight = None;
+        true
     }
 
     pub fn code_language_text(&self) -> &str {

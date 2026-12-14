@@ -11,7 +11,7 @@ use std::sync::Arc;
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
-    MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
+    BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
 };
 use gmark_ui::i18n::I18nManager;
@@ -457,17 +457,69 @@ fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
     let strip_sel: &'static str =
         Box::leak(format!("wb-pane-tabs-{}", pane_id.as_uuid()).into_boxed_str());
     let strip = vcx.debug_bounds(strip_sel).expect("tab strip");
+    assert!(strip.size.width >= px(1279.0), "strip={strip:?}");
+
+    // 视口虚拟化后首帧只物化视口附近行；按稳定块 UUID 依次把表格、代码块与
+    // Mermaid 滚入视口后再核验真实 1280px 全宽和按钮不重叠，保留原有物理边界断言。
+    let md_view = vcx.update(|_window, cx| {
+        wb.update(cx, |this, _cx| {
+            this.focused_item()
+                .expect("focused markdown")
+                .view()
+                .downcast::<MarkdownView>()
+                .expect("downcast markdown")
+        })
+    });
+    let (table_id, code_id, mermaid_id) = vcx.read(|cx| {
+        let view = md_view.read(cx);
+        let (mut table_id, mut code_id, mut mermaid_id) = (None, None, None);
+        for visible in view.tree().visible_blocks() {
+            let block = visible.entity.read(cx);
+            match block.kind() {
+                BlockKind::Table if table_id.is_none() => table_id = Some(block.record.id),
+                BlockKind::CodeBlock { .. } if code_id.is_none() => code_id = Some(block.record.id),
+                BlockKind::MermaidBlock if mermaid_id.is_none() => {
+                    mermaid_id = Some(block.record.id)
+                }
+                _ => {}
+            }
+        }
+        (
+            table_id.expect("showcase table"),
+            code_id.expect("showcase code"),
+            mermaid_id.expect("showcase mermaid"),
+        )
+    });
+    let scroll_and_draw = |vcx: &mut gpui::VisualTestContext, record_id: uuid::Uuid| {
+        assert!(
+            vcx.read(|cx| md_view.read(cx).scroll_to_rendered_root(record_id)),
+            "showcase root {record_id} must exist in virtual plan"
+        );
+        for _ in 0..3 {
+            vcx.update(|window, cx| {
+                md_view.update(cx, |_, cx| cx.notify());
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    };
+
+    scroll_and_draw(&mut vcx, table_id);
     let table = vcx.debug_bounds("table-surface").expect("table surface");
+    assert!(table.size.width >= px(1050.0), "table collapsed: {table:?}");
+
+    scroll_and_draw(&mut vcx, code_id);
     let code = vcx.debug_bounds("code-block-surface").expect("code block");
+    assert!(code.size.width >= px(1050.0), "code collapsed: {code:?}");
+
+    scroll_and_draw(&mut vcx, mermaid_id);
     let mermaid = vcx.debug_bounds("mermaid-workbench-frame").unwrap();
     let mode_sw = vcx.debug_bounds("mermaid-view-mode-switch").unwrap();
     let actions = vcx.debug_bounds("mermaid-toolbar-actions").unwrap();
-    assert!(strip.size.width >= px(1279.0), "strip={strip:?}");
     assert!(
-        table.size.width >= px(1050.0)
-            && code.size.width >= px(1050.0)
-            && mermaid.size.width >= px(1050.0),
-        "live blocks collapsed: table={table:?} code={code:?} mermaid={mermaid:?}"
+        mermaid.size.width >= px(1050.0),
+        "mermaid collapsed: {mermaid:?}"
     );
     assert!(
         mode_sw.right() + px(100.0) < actions.left(),
@@ -485,7 +537,9 @@ fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
         });
         window.draw(cx).clear(cx);
     });
+    scroll_and_draw(&mut vcx, code_id);
     let split_code = vcx.debug_bounds("code-block-surface").expect("split code");
+    scroll_and_draw(&mut vcx, mermaid_id);
     let split_mermaid = vcx.debug_bounds("mermaid-workbench-frame").unwrap();
     assert!(
         split_code.size.width >= px(480.0) && split_mermaid.size.width >= px(480.0),

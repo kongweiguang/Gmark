@@ -41,13 +41,37 @@ impl Block {
     }
 
     /// 替换 cell 实体后标记视口待同步，确保新实体拿到所属正文的裁剪范围。
+    ///
+    /// 主目录第一阶段契约直接持有 `Option<TableRuntime>`，因此此处保留值的副本；
+    /// 同时维护共享 `Arc` 供第二阶段虚拟表格切片逐帧借用，避免切片渲染复制整张表行表。
     pub fn set_table_runtime(&mut self, runtime: TableRuntime) {
         self.table_cells_toolbar_viewport_dirty = true;
+        self.table_runtime_shared = Some(std::sync::Arc::new(runtime.clone()));
         self.table_runtime = Some(runtime);
+        self.table_layout_measure_cache = None;
+        self.table_intrinsic_cache = None;
+    }
+
+    /// 返回第二阶段渲染使用的共享表格运行时快照；未设置运行时时返回 `None`。
+    ///
+    /// 该入口仅供虚拟切片渲染与锚点/资源读取，不替代主目录按值字段的交易读取语义。
+    pub(crate) fn shared_table_runtime(&self) -> Option<std::sync::Arc<TableRuntime>> {
+        self.table_runtime_shared.clone()
+    }
+
+    /// 表格结构或单元格内容变化后清空自动测量缓存，避免复用旧列宽与固有宽度。
+    pub(crate) fn invalidate_table_measure_cache(&mut self) {
+        self.table_layout_measure_cache = None;
+        self.table_intrinsic_cache = None;
     }
 
     pub fn set_table_column_layout(&mut self, layout: Option<TableColumnLayout>) {
         self.table_column_layout = layout;
+    }
+
+    /// 读取全表单元格测量实际执行次数；供回归验证切片/帧复用缓存。
+    pub fn table_full_measure_count(&self) -> u64 {
+        self.table_full_measure_count
     }
 
     /// 拖拽只保存本次起点与实际内容宽度；焦点由所属分隔线独立持有。
@@ -185,6 +209,8 @@ impl Block {
     /// 解除表格运行时关联时同时释放瞬态拖拽，避免旧文档状态泄漏。
     pub fn clear_table_runtime(&mut self) {
         self.table_runtime = None;
+        self.table_runtime_shared = None;
+        self.invalidate_table_measure_cache();
         self.table_axis_preview = None;
         self.table_axis_selection = None;
         self.table_axis_highlight = TableAxisHighlight::None;

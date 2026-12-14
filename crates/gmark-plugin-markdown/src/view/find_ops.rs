@@ -2,8 +2,6 @@
 
 //! `MarkdownView` 查找替换操作、Go-To-Line 跳转、大纲导航历史与 GFM 表格插入。
 
-use std::collections::HashMap;
-
 use gmark_document_core::{SourceAffinity, SourceSelection};
 use gpui::{App, Context, EntityId, Focusable as _, SharedString, Window};
 
@@ -289,10 +287,15 @@ impl MarkdownView {
                 self.live_selection_chars = None;
             }
             self.pending_rendered_scroll_target = Some(entity_id);
+            self.pending_rendered_scroll_source_line = Some(clamped_line);
+            // 显式 GoToLine 请求取代旧的行级 settle，防止旧目标残留到下一次渲染。
+            self.pending_rendered_scroll_line_settle = None;
         } else {
             self.live_cursor_position = None;
             self.live_selection_chars = None;
             self.pending_rendered_scroll_target = None;
+            self.pending_rendered_scroll_source_line = None;
+            self.pending_rendered_scroll_line_settle = None;
         }
         self.source_surface.update(cx, |source, cx| {
             source.navigate_to_line_and_column(clamped_line, 0, cx);
@@ -331,31 +334,6 @@ impl MarkdownView {
             }
         }
         best.or_else(|| visible.first().map(|item| item.entity.entity_id()))
-    }
-
-    /// 将目标块实体解析为当前帧 `render_grouped_document_rows` 中的真实可见行索引；
-    /// 若目标位于折叠区或被省略的空段落代理内，则回退到最近的上游可见父/邻近行以保持折叠不变量。
-    pub(super) fn resolve_rendered_row_index(
-        &self,
-        target_entity: EntityId,
-        row_index_by_entity: &HashMap<EntityId, usize>,
-    ) -> Option<usize> {
-        if let Some(&row_index) = row_index_by_entity.get(&target_entity) {
-            return Some(row_index);
-        }
-        let all_blocks = self.tree.visible_blocks();
-        let target_pos = self.tree.visible_index_for_entity_id(target_entity)?;
-        for item in all_blocks[..target_pos].iter().rev() {
-            if let Some(&row_index) = row_index_by_entity.get(&item.entity.entity_id()) {
-                return Some(row_index);
-            }
-        }
-        for item in &all_blocks[target_pos + 1..] {
-            if let Some(&row_index) = row_index_by_entity.get(&item.entity.entity_id()) {
-                return Some(row_index);
-            }
-        }
-        None
     }
 
     /// 在文档末尾插入指定行列数的 GFM 表格并提交到共享文档。

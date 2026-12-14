@@ -7,21 +7,26 @@
 //! - 零自绘全屏弹窗：所有模态与上下文浮层由 `overlays.rs` 经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 承载；
 //! - 全部 `svg()` 显式 `.text_color(...)`；单行输入全部使用 `gmark_ui::text::TextInput` + `text_input_host`。
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use crate::blocks::render::quote_edges::QuoteGroupEdgeStore;
+use crate::find_replace::{FindReplaceBarCallbacks, render_find_replace_bar};
 use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::actions::{Copy, CopyAsMarkdown, Cut, DismissTransientUi, SelectAll};
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled, Window,
-    div, prelude::*, px, relative,
+    AnyElement, Context, Focusable as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Styled, Window, div, prelude::*, px, relative,
 };
 
-use crate::find_replace::{FindReplaceBarCallbacks, render_find_replace_bar};
-
+use super::layout_cache_wiring::layout_view_for_mode;
+use super::render_virtual::{VirtualRowRenderContext, render_virtual_row};
 use super::shared_doc::markdown_encoding_label;
+use super::virtual_rows::RowBlockId;
 use super::{MarkdownView, MarkdownViewMode};
 
 impl MarkdownView {
@@ -41,12 +46,13 @@ impl MarkdownView {
         {
             self.sync_spellcheck_state(cx);
         }
-        if matches!(
+        if !matches!(
             self.view_mode,
             MarkdownViewMode::Live | MarkdownViewMode::Preview | MarkdownViewMode::Split
         ) {
-            self.sync_render_asset_lifecycle(window, cx);
+            self.suspend_render_assets(cx);
         }
+        self.sync_reading_surfaces_before_render(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
 
@@ -402,37 +408,149 @@ impl MarkdownView {
         )
     }
 
+    /// 渲染 Live / Preview / Split 右侧的虚拟化文档列。
+    ///
+    /// 行计划只在结构/折叠/聚焦空段落/代码展开状态变化时重建；普通滚动和输入只让
+    /// `ListState` 构建视口附近行，并对目标块所在行调用 `remeasure_items`。
     pub(super) fn render_rendered_column(
         &mut self,
         id: &'static str,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.global::<ThemeManager>().current_arc();
         let ms_layout = &theme.markdown_style.layout;
         let ms_typo = &theme.markdown_style.typography;
-        let visible_blocks = self.visible_blocks_after_folds(cx);
-        let max_width = (!theme.dimensions.content_width_unlimited)
-            .then(|| ms_layout.content_max_width.max(360.0));
+        let visible_cache = self.cached_visible_render_cache(cx);
+        let visible_blocks = &visible_cache.blocks;
         let is_preview = self.is_rendered_read_only();
-        let focused_entity_id = visible_blocks
-            .iter()
-            .find(|visible| visible.entity.read(cx).focus_handle.is_focused(window))
-            .map(|visible| visible.entity.entity_id());
+        let focused_entity_id = self.active_block_id.filter(|id| {
+            self.tree
+                .block_entity_by_id(*id)
+                .is_some_and(|block| block.read(cx).focus_handle.is_focused(window))
+                || self
+                    .table_cells
+                    .get(id)
+                    .is_some_and(|binding| binding.cell.read(cx).focus_handle.is_focused(window))
+        });
+        // 直接 `focus_handle.focus()` 的测试/外部入口不一定先更新 active_block_id；只在
+        // 焦点不属于查找/跳转/源码等辅助输入时才回退扫描，避免查找输入每个按键都遍历全文。
+        let focused_entity_id = focused_entity_id.or_else(|| {
+            let auxiliary_focus = self
+                .find_state
+                .query_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+                || self
+                    .find_state
+                    .replace_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                || self
+                    .go_to_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                || self
+                    .source_surface
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window);
+            if auxiliary_focus {
+                return None;
+            }
+            let materialized = self.rendered_materialized_blocks(cx);
+            materialized.iter().find_map(|visible| {
+                visible
+                    .entity
+                    .read(cx)
+                    .focus_handle
+                    .is_focused(window)
+                    .then_some(visible.entity.entity_id())
+            })
+        });
         let active_entity_id = focused_entity_id.or(self.active_block_id);
-        let scroll_bounds = self.rendered_scroll_handle.bounds();
-        let toolbar_viewport = (f32::from(scroll_bounds.size.width) > 1.0
-            && f32::from(scroll_bounds.size.height) > 1.0)
-            .then_some(scroll_bounds);
-        for visible in &visible_blocks {
-            if visible.entity.read(cx).selection_toolbar_viewport != toolbar_viewport {
-                visible.entity.update(cx, |block, _| {
-                    block.set_selection_toolbar_viewport(toolbar_viewport);
+        let focused_key = focused_entity_id
+            .and_then(|id| self.tree.block_entity_by_id(id))
+            .map(|block| {
+                RowBlockId::new(
+                    block.read(cx).record.id.as_u128(),
+                    block.entity_id().as_u64(),
+                )
+            });
+        let expanded_code = None;
+        if self.virtual_plan_needs_rebuild(
+            focused_key,
+            expanded_code,
+            is_preview,
+            visible_blocks.len(),
+        ) {
+            let plan = self.build_virtual_row_plan(
+                visible_blocks,
+                focused_key,
+                expanded_code,
+                is_preview,
+                cx,
+            );
+            let quote_edges: HashMap<uuid::Uuid, (bool, bool)> = plan
+                .quote_edges()
+                .iter()
+                .map(|(record_id, edges)| (uuid::Uuid::from_u128(*record_id), *edges))
+                .collect();
+            QuoteGroupEdgeStore::replace_all(quote_edges, cx);
+            let focused_row = self.focused_virtual_row(&plan, focused_entity_id, cx);
+            let focused_handle = focused_row.and_then(|(row, _)| {
+                self.focused_virtual_row_handle(&plan, row, focused_entity_id, cx)
+            });
+            self.rendered_virtual
+                .reconcile(plan, focused_row, |_| focused_handle.clone());
+        } else {
+            let focused_row =
+                self.focused_virtual_row(self.rendered_virtual.plan(), focused_entity_id, cx);
+            if focused_row != self.rendered_virtual.focused() {
+                let focused_handle = focused_row.and_then(|(row, _)| {
+                    self.focused_virtual_row_handle(
+                        self.rendered_virtual.plan(),
+                        row,
+                        focused_entity_id,
+                        cx,
+                    )
                 });
+                self.rendered_virtual
+                    .update_focused_row(focused_row, |_| focused_handle.clone());
             }
         }
-        let viewport_height = if f32::from(scroll_bounds.size.height) > 1.0 {
-            f32::from(scroll_bounds.size.height)
+
+        let scroll_mirror = self.rendered_scroll_handle.clone();
+        self.rendered_virtual.sync_scroll_mirror(&scroll_mirror);
+
+        // J：仅对视口实际物化/保活块同步排版缓存与真实稳定块 UUID 视口提示，
+        // 不把离屏块作为每帧扫描对象；新进入视口的块在 render_virtual 中更新真实视图。
+        let materialized = self.rendered_materialized_blocks(cx);
+        let materialized_ids: Vec<u128> = materialized
+            .iter()
+            .map(|visible| visible.entity.read(cx).record.id.as_u128())
+            .collect();
+        self.sync_layout_cache_frame_with_viewport(
+            &materialized,
+            (!materialized_ids.is_empty()).then_some(materialized_ids.as_slice()),
+            window,
+            cx,
+        );
+        // 几何/宽度整体变化后按小批次清理离屏旧排版键并计入处理统计；真正排版仍在
+        // 行进入视口时由 BlockTextElement 完成，避免一次拖拽宽度重排全文。
+        drop(self.take_deferred_layout_blocks(4, cx));
+        // K：在同一已物化视口集合上绑定资源需求，完成只回写反向索引目标并重测目标行。
+        self.sync_render_asset_lifecycle(window, cx);
+
+        let list_bounds = self.rendered_virtual.viewport_bounds();
+        let toolbar_viewport = (f32::from(list_bounds.size.width) > 1.0
+            && f32::from(list_bounds.size.height) > 1.0)
+            .then_some(list_bounds);
+        let viewport_height = if f32::from(list_bounds.size.height) > 1.0 {
+            f32::from(list_bounds.size.height)
         } else {
             f32::from(window.viewport_size().height)
         };
@@ -448,33 +566,109 @@ impl MarkdownView {
                     .filter(|family| !family.is_empty())
                     .map(|family| gpui::SharedString::from(family.to_owned()))
             });
-        let rendered = super::render_rows::render_grouped_document_rows(
-            &visible_blocks,
-            &super::render_rows::RenderedRowsLayout {
-                is_preview,
-                focus_mode: self.focus_mode,
-                focused_entity_id,
-                active_entity_id,
-                max_width,
-                theme: &theme,
-            },
-            cx,
-        );
-        crate::blocks::render::quote_edges::QuoteGroupEdgeStore::replace_all(
-            super::render_rows::compute_quote_group_edges(&visible_blocks, cx),
-            cx,
-        );
-        if let Some(target_entity) = self.pending_rendered_scroll_target.take()
-            && let Some(row_index) =
-                self.resolve_rendered_row_index(target_entity, &rendered.row_index_by_entity)
-        {
-            if row_index == 0 {
-                self.rendered_scroll_handle
-                    .set_offset(gpui::point(px(0.0), px(0.0)));
-            } else {
-                self.rendered_scroll_handle.scroll_to_top_of_item(row_index);
+
+        let mut had_explicit_scroll_target = self.pending_rendered_scroll_target.is_some()
+            || self.pending_rendered_scroll_line_settle.is_some();
+        if let Some(target_entity) = self.pending_rendered_scroll_target.take() {
+            // 新跳转目标覆盖上一轮尚未完成的行级 settle，避免旧目标在下一帧把视口拉回。
+            self.pending_rendered_scroll_line_settle = None;
+            let target_line = self.pending_rendered_scroll_source_line.take();
+            let target_row = target_line
+                .and_then(|line| self.rendered_slice_row_for_source_line(target_entity, line, cx))
+                .or_else(|| {
+                    self.rendered_virtual.plan().locate_entity_row_with_order(
+                        target_entity.as_u64(),
+                        &visible_cache.visible_order,
+                    )
+                })
+                .or_else(|| {
+                    self.focused_virtual_row(self.rendered_virtual.plan(), Some(target_entity), cx)
+                        .map(|(row, _)| row)
+                });
+            if let Some(target_row) = target_row {
+                self.rendered_virtual.scroll_to_row(target_row);
+                self.sync_rendered_scroll_after_programmatic_scroll(cx);
+            }
+            if let Some(line) = target_line {
+                let settle_entity = self.rendered_slice_target_entity(target_entity, line, cx);
+                self.pending_rendered_scroll_line_settle = Some((settle_entity, line, 3));
             }
         }
+        if let Some((target_entity, source_line, remaining)) =
+            self.pending_rendered_scroll_line_settle.take()
+        {
+            let target_row =
+                self.rendered_slice_row_for_source_line(target_entity, source_line, cx);
+            if let Some(target_row) = target_row {
+                if self.rendered_row_is_materialized(target_row) {
+                    if let Some(target_y) =
+                        self.rendered_slice_y_for_source_line(target_entity, source_line, cx)
+                    {
+                        let bounds = self.reading_viewport_bounds();
+                        let viewport_top = f32::from(bounds.top());
+                        let actual_y = self.reading_scroll_offset_y();
+                        let max_scroll = self.reading_max_scroll_y().max(0.0);
+                        let new_y = (actual_y + viewport_top - target_y).clamp(-max_scroll, 0.0);
+                        if (new_y - actual_y).abs() > 0.5 {
+                            self.set_reading_scroll_y(new_y);
+                        }
+                        had_explicit_scroll_target = true;
+                    } else if remaining > 1 {
+                        self.pending_rendered_scroll_line_settle =
+                            Some((target_entity, source_line, remaining - 1));
+                    }
+                } else if remaining > 1 {
+                    self.pending_rendered_scroll_line_settle =
+                        Some((target_entity, source_line, remaining - 1));
+                }
+            } else {
+                had_explicit_scroll_target = true;
+            }
+        }
+        had_explicit_scroll_target |= self.pending_rendered_scroll_line_settle.is_some();
+
+        let active_table_chunks = self.rendered_virtual.active_table_chunks_handle();
+        self.rendered_virtual.prune_table_reading_metrics(cx);
+
+        // L：在真实 ListState 视口与已物化/保活块映射上恢复或校正阅读锚点。
+        let reading_blocks = self.rendered_reading_blocks(cx);
+        let reading_row_map = self.rendered_reading_row_map();
+        self.finish_rendered_reading_layout(
+            &reading_blocks,
+            &reading_row_map,
+            had_explicit_scroll_target,
+            cx,
+        );
+
+        let max_width = (!theme.dimensions.content_width_unlimited)
+            .then(|| ms_layout.content_max_width.max(360.0));
+        let render_context = Rc::new(VirtualRowRenderContext {
+            theme: Arc::clone(&theme),
+            max_width,
+            focus_mode: self.focus_mode,
+            active_entity_id: active_entity_id.map(|id| id.as_u64()),
+            toolbar_viewport,
+            layout_view: layout_view_for_mode(self.view_mode),
+            entities: Rc::clone(&visible_cache.entities),
+            active_table_chunks: Rc::clone(&active_table_chunks),
+        });
+        let plan = self.rendered_virtual.plan_arc();
+        let rendered_rows = self.rendered_virtual.begin_frame();
+        let list_state = self.rendered_virtual.list_state().clone();
+        let list = gpui::list(list_state, move |row_index, window, cx| {
+            rendered_rows.borrow_mut().insert(row_index);
+            let Some(row) = plan.as_ref().rows().get(row_index) else {
+                return div().w_full().into_any_element();
+            };
+            render_virtual_row(row, render_context.as_ref(), window, cx)
+        })
+        .size_full()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .px(px(40.0))
+        .pt(px(top_padding))
+        .pb(px(bottom_padding))
+        .when_some(editor_font, |this, family| this.font_family(family));
 
         div()
             .id(id)
@@ -482,16 +676,12 @@ impl MarkdownView {
             .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .overflow_y_scroll()
-            .track_scroll(&self.rendered_scroll_handle)
-            .px(px(40.0))
-            .pt(px(top_padding))
-            .pb(px(bottom_padding))
+            .overflow_hidden()
+            .relative()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(0.0))
-            .when_some(editor_font, |this, family| this.font_family(family))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
                 if this.cross_block_selection.is_some() {
                     let _ = this.execute_context_copy(cx);
@@ -571,7 +761,7 @@ impl MarkdownView {
                     );
                 }),
             )
-            .children(rendered.rows)
+            .child(list)
             .into_any_element()
     }
 }

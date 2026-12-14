@@ -17,23 +17,84 @@ pub(super) fn prepaint_block_text(
     let theme = cx.global::<ThemeManager>().current_arc();
     let wb = &theme.colors.workbench;
     let input = element.input.read(cx);
-    let display_text = input.display_text_with_ime();
+    let full_text = input.display_text_with_ime();
+    let line_slice = element.line_slice.clone();
+    let owner = super::BlockImeCompositionOwner::BlockText;
+    // 切片字节区间基于干净正文；IME 候选文本长度不同，必须先把切片边界映射到候选可见坐标，
+    // 否则组合输入落在切片尾部时会被截断或误判为不在光标切片。
+    let visible_slice_range = line_slice
+        .as_ref()
+        .map(|slice| input.ime_visible_range(&owner, slice.byte_range.clone()));
+    let window_text: SharedString = if let Some(visible_range) = &visible_slice_range {
+        SharedString::from(
+            full_text
+                .get(visible_range.clone())
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    } else {
+        full_text.clone()
+    };
+    let window_start = visible_slice_range
+        .as_ref()
+        .map(|range| range.start)
+        .unwrap_or(0);
+    let window_end = visible_slice_range
+        .as_ref()
+        .map(|range| range.end)
+        .unwrap_or(window_text.len());
+    let to_visible_local = |range: std::ops::Range<usize>| -> Option<std::ops::Range<usize>> {
+        if range.end <= window_start || range.start >= window_end {
+            return None;
+        }
+        Some(
+            range.start.max(window_start).saturating_sub(window_start)
+                ..range.end.min(window_end).saturating_sub(window_start),
+        )
+    };
+    let to_local = |range: std::ops::Range<usize>| -> Option<std::ops::Range<usize>> {
+        let visible = if line_slice.is_some() {
+            input.ime_visible_range(&owner, range)
+        } else {
+            range
+        };
+        to_visible_local(visible)
+    };
+    let display_text = window_text;
     let is_placeholder = element.is_placeholder && display_text.is_empty();
     let editor_selection_range = input
         .editor_selection_range
         .as_ref()
         .filter(|range| !range.is_empty())
-        .cloned();
-    let ime_selection = input.ime_render_selection(&super::BlockImeCompositionOwner::BlockText);
+        .and_then(|range| to_local(range.clone()));
+    let ime_selection_full = input.ime_render_selection(&owner);
+    let full_cursor = ime_selection_full
+        .as_ref()
+        .map(|(range, reversed)| if *reversed { range.start } else { range.end })
+        .unwrap_or_else(|| {
+            let cursor = input.cursor_offset();
+            if line_slice.is_some() {
+                input.ime_visible_range(&owner, cursor..cursor).end
+            } else {
+                cursor
+            }
+        });
+    // 编辑态切片只让包含光标的段注册输入处理器/绘制光标；其他可见段仍可绘制选区交集。
+    let cursor_in_slice =
+        line_slice.is_none() || (full_cursor >= window_start && full_cursor <= window_end);
+    let ime_selection = ime_selection_full
+        .and_then(|(range, reversed)| to_visible_local(range).map(|range| (range, reversed)));
     let selected_range = ime_selection
         .as_ref()
         .map(|(range, _)| range.clone())
         .or_else(|| editor_selection_range.clone())
-        .unwrap_or_else(|| input.selected_range.clone());
-    let cursor = ime_selection
-        .as_ref()
-        .map(|(range, reversed)| if *reversed { range.start } else { range.end })
-        .unwrap_or_else(|| input.cursor_offset());
+        .or_else(|| to_local(input.selected_range.clone()))
+        .unwrap_or(0..0);
+    let cursor = if cursor_in_slice {
+        full_cursor.saturating_sub(window_start)
+    } else {
+        0
+    };
     let line_height = window.line_height();
     let focused = input.text_input_focus_handle().is_focused(window);
     let read_only = input.is_read_only();
@@ -45,7 +106,11 @@ pub(super) fn prepaint_block_text(
     let lines = request_layout.lines.borrow_mut().take().unwrap_or_default();
     let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
     let source_line_number_gutter_width = if show_source_line_numbers {
-        source_line_number_gutter_width(lines.len().max(1), font_size)
+        let total_lines = line_slice
+            .as_ref()
+            .map(|slice| slice.total_lines)
+            .unwrap_or_else(|| source_line_count(display_text.as_ref()));
+        source_line_number_gutter_width(total_lines, font_size)
     } else {
         px(0.0)
     };
@@ -61,11 +126,15 @@ pub(super) fn prepaint_block_text(
     );
     let source_line_numbers = if show_source_line_numbers {
         let run_color = theme.colors.code_syntax_comment;
+        let line_offset = line_slice
+            .as_ref()
+            .map(|slice| slice.line_start)
+            .unwrap_or(0);
         visible_lines
             .iter()
             .filter(|line| line.number_visible)
             .map(|line| {
-                let label = (line.index + 1).to_string();
+                let label = (line_offset + line.index + 1).to_string();
                 let shaped = window.text_system().shape_line(
                     SharedString::from(label.clone()),
                     font_size,
@@ -106,31 +175,29 @@ pub(super) fn prepaint_block_text(
     let cursor_width = theme.dimensions.cursor_width;
     let selection_color = wb.selection;
     let text_align = input.text_align();
-    let caret_bounds = (!read_only && (focused || editor_selection_range.is_some()))
-        .then(|| {
-            if !is_placeholder && (selected_range.is_empty() || input.is_source_raw_mode()) {
-                cursor_bounds_for_offset(
-                    &lines,
-                    text_bounds,
-                    line_height,
-                    display_text.as_ref(),
-                    cursor,
-                    text_align,
-                    px(cursor_width),
-                )
-            } else {
-                None
-            }
-        })
-        .flatten();
+    let caret_bounds =
+        (cursor_in_slice && !read_only && (focused || editor_selection_range.is_some()))
+            .then(|| {
+                if !is_placeholder && (selected_range.is_empty() || input.is_source_raw_mode()) {
+                    cursor_bounds_for_offset(
+                        &lines,
+                        text_bounds,
+                        line_height,
+                        display_text.as_ref(),
+                        cursor,
+                        text_align,
+                        px(cursor_width),
+                    )
+                } else {
+                    None
+                }
+            })
+            .flatten();
 
     // 如果当前选区与活跃查找命中完全一致，优先展示清晰的查找命中高亮，避免蓝橙半透明叠加发灰。
     let selection_matches_active_find = !selected_range.is_empty()
         && input.find_match_ranges.iter().any(|(range, is_active)| {
-            *is_active
-                && input
-                    .ime_visible_range(&super::BlockImeCompositionOwner::BlockText, range.clone())
-                    == selected_range
+            *is_active && to_local(range.clone()).as_ref() == Some(&selected_range)
         });
 
     let show_selection_or_caret =
@@ -138,7 +205,7 @@ pub(super) fn prepaint_block_text(
     let (selection_quads, cursor_quad) = if show_selection_or_caret && !lines.is_empty() {
         if is_placeholder {
             // 只读 Preview 严禁绘制可编辑闪烁光标（RC7）。
-            let caret = (!read_only && focused).then(|| {
+            let caret = (!read_only && focused && cursor_in_slice).then(|| {
                 let layout = &lines[0];
                 let origin_x = aligned_line_left(layout, text_bounds, text_align);
                 let cursor_pos = layout
@@ -155,7 +222,7 @@ pub(super) fn prepaint_block_text(
             (vec![], caret)
         } else if selected_range.is_empty() {
             // 无选区时：可编辑态画光标，只读 Preview 态保持零闪烁光标。
-            let caret = (!read_only && focused)
+            let caret = (!read_only && focused && cursor_in_slice)
                 .then(|| caret_bounds.map(|bounds| fill(bounds, cursor_color)))
                 .flatten();
             (vec![], caret)
@@ -191,8 +258,9 @@ pub(super) fn prepaint_block_text(
             if range.is_empty() {
                 continue;
             }
-            let visible_range =
-                input.ime_visible_range(&super::BlockImeCompositionOwner::BlockText, range.clone());
+            let Some(visible_range) = to_local(range.clone()) else {
+                continue;
+            };
             if visible_range.is_empty() {
                 continue;
             }
@@ -290,6 +358,18 @@ pub(super) fn prepaint_block_text(
         }
     }
 
+    if let (Some(slice), Some(hit_geometry)) = (&line_slice, &element.slice_hit_geometry) {
+        *hit_geometry.borrow_mut() = Some(super::TextSliceHitGeometry {
+            text_bounds,
+            lines: Arc::clone(&lines),
+            text: SharedString::from(display_text.as_ref().to_owned()),
+            line_height,
+            byte_start: slice.byte_range.start,
+            line_start: slice.line_start,
+            align: text_align,
+        });
+    }
+
     PrepaintState {
         lines,
         text_bounds,
@@ -303,5 +383,6 @@ pub(super) fn prepaint_block_text(
         code_backgrounds: code_quads,
         line_height,
         hitbox,
+        handles_input: cursor_in_slice,
     }
 }

@@ -2,8 +2,9 @@
 
 //! 零抖动表格外挂控件层（顶部列 `⋯`、左侧行 `⋯`、右侧与底部 `+` 细条）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use gpui::{EntityId, ScrollHandle};
 use uuid::Uuid;
 
 use super::table_axis_menu::{AxisPopoverArgs, render_axis_popover};
@@ -19,14 +20,25 @@ const MORE_HORIZONTAL_ICON: &str = "icon/ui/more-horizontal.svg";
 pub(super) struct TableUiEntry {
     pub(super) hovered_cell: Option<(usize, usize)>,
     pub(super) zone_hovered: bool,
-    pub(super) table_top_y: Option<f32>,
-    pub(super) row_metrics: HashMap<usize, (f32, f32)>,
     pub(super) open_menu: Option<(TableAxisKind, usize)>,
+}
+
+/// 单视图内的表格行/分块窗口坐标；按块实体身份隔离，避免同文档多窗格互相覆盖。
+#[derive(Clone, Default)]
+struct TableGeometryEntry {
+    table_top_y: Option<f32>,
+    chunk_tops: HashMap<usize, f32>,
+    row_metrics: HashMap<usize, (f32, f32)>,
 }
 
 #[derive(Default)]
 pub struct TableUiOverlayStore {
     entries: HashMap<Uuid, TableUiEntry>,
+    /// 表格探针几何按实体身份（每个视图独立实体）保存；读锚点与控件层只读取
+    /// 当前视图上次绘制的行坐标，不能用稳定 UUID 共享不同窗格的绝对坐标。
+    geometry: HashMap<EntityId, TableGeometryEntry>,
+    /// 分块表格共用同一水平滚动句柄，滚动任意段后其余段下一帧保持相同列偏移。
+    horizontal_scroll: HashMap<Uuid, ScrollHandle>,
 }
 
 impl Global for TableUiOverlayStore {}
@@ -54,6 +66,145 @@ impl TableUiOverlayStore {
         })
     }
 
+    /// 按视图同步表格几何：保留上一帧实际渲染的实体/分块，清理该视图上一轮遗留的
+    /// 离屏实体与分块；只操作当前视图记录的实体键，不触碰其他窗格的几何。
+    pub(crate) fn sync_active_table_geometry(
+        previously_retained: &HashMap<EntityId, HashSet<usize>>,
+        active: &HashMap<EntityId, HashSet<usize>>,
+        cx: &mut App,
+    ) {
+        if cx.try_global::<Self>().is_none() {
+            return;
+        }
+        let store = cx.global_mut::<Self>();
+        for entity_id in previously_retained.keys() {
+            match active.get(entity_id) {
+                Some(chunks) => {
+                    if let Some(entry) = store.geometry.get_mut(entity_id) {
+                        Self::prune_geometry_chunks(entry, chunks);
+                    }
+                }
+                None => {
+                    store.geometry.remove(entity_id);
+                }
+            }
+        }
+        for (entity_id, chunks) in active {
+            if let Some(entry) = store.geometry.get_mut(entity_id) {
+                Self::prune_geometry_chunks(entry, chunks);
+            }
+        }
+    }
+
+    /// 行/分块探针按当前可见切片键裁剪，避免滚动后旧切片坐标仍参与锚点命中。
+    fn prune_geometry_chunks(entry: &mut TableGeometryEntry, chunks: &HashSet<usize>) {
+        if !chunks.contains(&0) {
+            entry.table_top_y = None;
+        }
+        entry.chunk_tops.retain(|chunk, _| chunks.contains(chunk));
+        entry.row_metrics.retain(|&visual_row, _| {
+            chunks.contains(&Self::table_chunk_key_for_visual_row(visual_row))
+        });
+    }
+
+    /// 清除单个块实体的几何条目；块实体释放时调用，防止反复重开累积。
+    pub(crate) fn remove_block_geometry(entity_id: EntityId, cx: &mut App) {
+        if cx.try_global::<Self>().is_some() {
+            cx.global_mut::<Self>().geometry.remove(&entity_id);
+        }
+    }
+
+    /// 表格切片按 `MAX_TABLE_BODY_ROWS_PER_ROW` 分段；由视觉行推导所属段键，
+    /// 使阅读锚点/跳转无需扫描全表即可查行几何与目标段。
+    pub(crate) fn table_chunk_key_for_visual_row(visual_row: usize) -> usize {
+        if visual_row == 0 {
+            0
+        } else {
+            let body_row = visual_row - 1;
+            let step = crate::view::MAX_TABLE_BODY_ROWS_PER_ROW.max(1);
+            (body_row / step) * step
+        }
+    }
+
+    /// 查询已绘制表格视觉行相对窗口的顶边与行高；仅返回本状态表上次绘制可见切片行，
+    /// 不遍历整张表运行时；调用方传入当前块实体身份以隔离多窗格坐标。
+    pub(crate) fn table_visual_row_window_bounds(
+        table_entity_id: EntityId,
+        visual_row: usize,
+        chunk_key: usize,
+        cx: &App,
+    ) -> Option<(f32, f32)> {
+        let store = cx.try_global::<Self>()?;
+        let entry = store.geometry.get(&table_entity_id)?;
+        let &(relative_top, height) = entry.row_metrics.get(&visual_row)?;
+        let chunk_top = entry
+            .chunk_tops
+            .get(&chunk_key)
+            .copied()
+            .or_else(|| (chunk_key == 0).then_some(entry.table_top_y).flatten())?;
+        Some((chunk_top + relative_top, height))
+    }
+
+    /// 由真实表格行探针几何反查视口顶部落入的视觉行；仅遍历当前视图已绘制行探针。
+    pub(crate) fn table_visual_row_at_window_y(
+        table_entity_id: EntityId,
+        window_y: f32,
+        cx: &App,
+    ) -> Option<(usize, f32, f32)> {
+        let store = cx.try_global::<Self>()?;
+        let entry = store.geometry.get(&table_entity_id)?;
+        let mut nearest_before: Option<(usize, f32, f32)> = None;
+        for (&visual_row, &(relative_top, height)) in &entry.row_metrics {
+            let chunk_key = Self::table_chunk_key_for_visual_row(visual_row);
+            let Some(chunk_top) = entry
+                .chunk_tops
+                .get(&chunk_key)
+                .copied()
+                .or_else(|| (chunk_key == 0).then_some(entry.table_top_y).flatten())
+            else {
+                continue;
+            };
+            let top = chunk_top + relative_top;
+            let bottom = top + height;
+            if top <= window_y + 0.5 && bottom > window_y {
+                return Some((visual_row, top, height));
+            }
+            if top <= window_y && nearest_before.is_none_or(|(_, best_top, _)| top > best_top) {
+                nearest_before = Some((visual_row, top, height));
+            }
+        }
+        if nearest_before.is_some() {
+            return nearest_before;
+        }
+        entry
+            .row_metrics
+            .iter()
+            .filter_map(|(&visual_row, &(relative_top, height))| {
+                let chunk_key = Self::table_chunk_key_for_visual_row(visual_row);
+                let chunk_top = entry
+                    .chunk_tops
+                    .get(&chunk_key)
+                    .copied()
+                    .or_else(|| (chunk_key == 0).then_some(entry.table_top_y).flatten())?;
+                Some((visual_row, chunk_top + relative_top, height))
+            })
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+    }
+
+    /// 读取目标视觉行在当前视图已绘制切片中的相对度量；无几何时由调用方给保守回退。
+    pub(super) fn row_metric(
+        table_entity_id: EntityId,
+        visual_row: usize,
+        cx: &App,
+    ) -> Option<(f32, f32)> {
+        cx.try_global::<Self>()?
+            .geometry
+            .get(&table_entity_id)?
+            .row_metrics
+            .get(&visual_row)
+            .copied()
+    }
+
     pub(super) fn set_hovered_cell(
         table_id: Uuid,
         cell: Option<(usize, usize)>,
@@ -70,19 +221,42 @@ impl TableUiOverlayStore {
         true
     }
 
-    pub(super) fn record_table_top(table_id: Uuid, top_y: f32, cx: &mut App) {
+    /// 记录某一表格切片顶边；按块实体身份隔离视图坐标并在段内使用相对定位。
+    pub(super) fn record_chunk_top(
+        table_entity_id: EntityId,
+        chunk_key: usize,
+        top_y: f32,
+        cx: &mut App,
+    ) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let entry = cx
+            .global_mut::<Self>()
+            .geometry
+            .entry(table_entity_id)
+            .or_default();
+        entry.chunk_tops.insert(chunk_key, top_y);
+        if chunk_key == 0 {
+            entry.table_top_y = Some(top_y);
+        }
+    }
+
+    /// 返回表格共享水平滚动句柄；实体释放时随 `remove_block` 一起清理，避免跨文档累计。
+    pub(super) fn horizontal_scroll_handle(table_id: Uuid, cx: &mut App) -> ScrollHandle {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
         cx.global_mut::<Self>()
-            .entries
+            .horizontal_scroll
             .entry(table_id)
             .or_default()
-            .table_top_y = Some(top_y);
+            .clone()
     }
 
     pub(super) fn record_row_bounds(
-        table_id: Uuid,
+        table_entity_id: EntityId,
+        chunk_key: usize,
         visual_row: usize,
         top_y: f32,
         height: f32,
@@ -91,11 +265,18 @@ impl TableUiOverlayStore {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
-        let entry = cx.global_mut::<Self>().entries.entry(table_id).or_default();
-        let rel_top = entry
-            .table_top_y
-            .map(|table_top| (top_y - table_top).max(0.0))
+        let entry = cx
+            .global_mut::<Self>()
+            .geometry
+            .entry(table_entity_id)
+            .or_default();
+        let chunk_top = entry
+            .chunk_tops
+            .get(&chunk_key)
+            .copied()
+            .or(entry.table_top_y)
             .unwrap_or(0.0);
+        let rel_top = (top_y - chunk_top).max(0.0);
         let next = (rel_top, height.max(1.0));
         let changed = entry
             .row_metrics
@@ -136,7 +317,9 @@ impl TableUiOverlayStore {
 
     pub fn remove_block(table_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
-            cx.global_mut::<Self>().entries.remove(&table_id);
+            let store = cx.global_mut::<Self>();
+            store.entries.remove(&table_id);
+            store.horizontal_scroll.remove(&table_id);
         }
     }
 
@@ -191,6 +374,9 @@ pub(super) struct TableExternalControlsArgs<'a> {
     pub(super) host_width: f32,
     pub(super) weak_table: WeakEntity<Block>,
     pub(super) env: BlockRenderEnv<'a>,
+    /// 当前虚拟切片的视觉行范围与首尾边界：只在本段渲染所属轴控件，避免同表多段重复元素。
+    pub(super) rendered_visual_rows: std::ops::Range<usize>,
+    pub(super) edges: SliceEdges,
 }
 
 /// 控件位于表面外层，列定位采用表面边框与内部列宽共同确定的坐标。
@@ -208,10 +394,13 @@ pub(super) fn render_table_external_controls(
         host_width,
         weak_table,
         env,
+        rendered_visual_rows,
+        edges,
     } = args;
     let theme = env.theme;
     let strings = env.strings;
     let wb = &theme.colors.workbench;
+    let geometry_id = cx.entity_id();
     let ui_entry = TableUiOverlayStore::entry(table_id, cx);
     let open_menu = ui_entry.open_menu;
     let active_col = open_menu
@@ -224,7 +413,8 @@ pub(super) fn render_table_external_controls(
     let mut controls = Vec::with_capacity(6);
     let visible_right_edge = table_visible_right_edge(table_width, host_width);
 
-    if let Some(col) = active_col
+    if edges.first
+        && let Some(col) = active_col
         && col < column_widths.len()
     {
         // 外挂控件相对表面定位，内容列起点需包含左侧表面边框。
@@ -337,13 +527,11 @@ pub(super) fn render_table_external_controls(
         }
     }
 
-    if let Some(row) = active_row
+    if rendered_visual_rows.contains(&active_row.unwrap_or(usize::MAX))
+        && let Some(row) = active_row
         && row < total_rows
     {
-        let (row_top, row_height) = ui_entry
-            .row_metrics
-            .get(&row)
-            .copied()
+        let (row_top, row_height) = TableUiOverlayStore::row_metric(geometry_id, row, cx)
             .unwrap_or((row as f32 * 36.0, 36.0));
         let pill_w = 14.0f32;
         let pill_h = 22.0f32;
@@ -442,85 +630,91 @@ pub(super) fn render_table_external_controls(
         }
     }
 
-    // 静止态保持表格极简纯粹，仅在悬停、聚焦单元格或轴菜单打开时淡显右侧与底部 `+` 细条。
-    if ui_entry.zone_hovered || active_cell.is_some() || open_menu.is_some() {
+    // 分块表格只在首段渲染列控件、末段渲染底部追加行，避免同一元素 ID 在相邻行重复。
+    if (ui_entry.zone_hovered || active_cell.is_some() || open_menu.is_some())
+        && (edges.first || edges.last)
+    {
         let append_col_tooltip: SharedString = strings.table_append_column.clone().into();
         let append_col_block = weak_table.clone();
-        controls.push(
-            div()
-                .id(ElementId::Name(
-                    format!("table-append-column-button-{table_id}").into(),
-                ))
-                .debug_selector(|| "table-append-column-button".to_owned())
-                .absolute()
-                .top(px(TABLE_SAFE_MARGIN_Y))
-                .bottom(px(TABLE_SAFE_MARGIN_Y))
-                .left(px(visible_right_edge + 3.0))
-                .w(px(13.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.0))
-                .bg(wb.control_surface.opacity(0.45))
-                .hover(|this| this.bg(wb.control_hover))
-                .cursor_pointer()
-                .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_col_tooltip.clone(), cx))
-                .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
-                .on_click(move |_e, _w, cx| {
-                    cx.stop_propagation();
-                    let _ = append_col_block.update(cx, |block, cx| {
-                        if !block.is_read_only() && block.kind() == BlockKind::Table {
-                            cx.emit(BlockEvent::RequestAppendTableColumn);
-                        }
-                    });
-                })
-                .child(
-                    svg()
-                        .path(PLUS_ICON)
-                        .size(px(10.0))
-                        .text_color(wb.text_tertiary),
-                )
-                .into_any_element(),
-        );
+        if edges.first {
+            controls.push(
+                div()
+                    .id(ElementId::Name(
+                        format!("table-append-column-button-{table_id}").into(),
+                    ))
+                    .debug_selector(|| "table-append-column-button".to_owned())
+                    .absolute()
+                    .top(px(TABLE_SAFE_MARGIN_Y))
+                    .bottom(px(TABLE_SAFE_MARGIN_Y))
+                    .left(px(visible_right_edge + 3.0))
+                    .w(px(13.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .bg(wb.control_surface.opacity(0.45))
+                    .hover(|this| this.bg(wb.control_hover))
+                    .cursor_pointer()
+                    .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_col_tooltip.clone(), cx))
+                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                    .on_click(move |_e, _w, cx| {
+                        cx.stop_propagation();
+                        let _ = append_col_block.update(cx, |block, cx| {
+                            if !block.is_read_only() && block.kind() == BlockKind::Table {
+                                cx.emit(BlockEvent::RequestAppendTableColumn);
+                            }
+                        });
+                    })
+                    .child(
+                        svg()
+                            .path(PLUS_ICON)
+                            .size(px(10.0))
+                            .text_color(wb.text_tertiary),
+                    )
+                    .into_any_element(),
+            );
+        }
 
         let append_row_tooltip: SharedString = strings.table_append_row.clone().into();
         let append_row_block = weak_table;
-        controls.push(
-            div()
-                .id(ElementId::Name(
-                    format!("table-append-row-button-{table_id}").into(),
-                ))
-                .debug_selector(|| "table-append-row-button".to_owned())
-                .absolute()
-                .left_0()
-                .w(px(visible_right_edge))
-                .bottom(px(0.0))
-                .h(px(11.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.0))
-                .bg(wb.control_surface.opacity(0.45))
-                .hover(|this| this.bg(wb.control_hover))
-                .cursor_pointer()
-                .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_row_tooltip.clone(), cx))
-                .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
-                .on_click(move |_e, _w, cx| {
-                    cx.stop_propagation();
-                    let _ = append_row_block.update(cx, |block, cx| {
-                        if !block.is_read_only() && block.kind() == BlockKind::Table {
-                            cx.emit(BlockEvent::RequestAppendTableRow);
-                        }
-                    });
-                })
-                .child(
-                    svg()
-                        .path(PLUS_ICON)
-                        .size(px(10.0))
-                        .text_color(wb.text_tertiary),
-                )
-                .into_any_element(),
-        );
+        if edges.last {
+            controls.push(
+                div()
+                    .id(ElementId::Name(
+                        format!("table-append-row-button-{table_id}").into(),
+                    ))
+                    .debug_selector(|| "table-append-row-button".to_owned())
+                    .absolute()
+                    .left_0()
+                    .w(px(visible_right_edge))
+                    .bottom(px(0.0))
+                    .h(px(11.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .bg(wb.control_surface.opacity(0.45))
+                    .hover(|this| this.bg(wb.control_hover))
+                    .cursor_pointer()
+                    .tooltip(move |_w, cx| gmark_ui::ui_tooltip(append_row_tooltip.clone(), cx))
+                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                    .on_click(move |_e, _w, cx| {
+                        cx.stop_propagation();
+                        let _ = append_row_block.update(cx, |block, cx| {
+                            if !block.is_read_only() && block.kind() == BlockKind::Table {
+                                cx.emit(BlockEvent::RequestAppendTableRow);
+                            }
+                        });
+                    })
+                    .child(
+                        svg()
+                            .path(PLUS_ICON)
+                            .size(px(10.0))
+                            .text_color(wb.text_tertiary),
+                    )
+                    .into_any_element(),
+            );
+        }
     }
 
     controls

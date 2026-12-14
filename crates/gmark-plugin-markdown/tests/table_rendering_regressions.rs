@@ -108,6 +108,37 @@ async fn showcase_gfm_table_renders_full_runtime_and_painted_bounds_across_views
     ] {
         let (view, vcx) = open_markdown_path_in_window(showcase_path.clone(), mode, cx);
         vcx.run_until_parked();
+        vcx.refresh().expect("refresh window");
+
+        // 视口虚拟化后，第 5 节表格默认在视口外；先按稳定块 UUID 滚入视口，
+        // 再核验真实 GPUI 绘制边界，同时完整保留表格运行时与行内样式断言。
+        let table_record_id = vcx.read(|cx| {
+            view.read(cx)
+                .tree()
+                .visible_blocks()
+                .iter()
+                .find(|v| {
+                    let b = v.entity.read(cx);
+                    b.kind() == BlockKind::Table
+                        && b.record.table.as_ref().is_some_and(|t| {
+                            t.header.first().is_some_and(|c| c.visible_text() == "特性")
+                        })
+                })
+                .expect("section 5 table block must exist")
+                .entity
+                .read(cx)
+                .record
+                .id
+        });
+        assert!(
+            vcx.read(|cx| view.read(cx).scroll_to_rendered_root(table_record_id)),
+            "section 5 table must be addressable in the virtual row plan in {mode:?}"
+        );
+        for _ in 0..3 {
+            vcx.update(|_window, cx| view.update(cx, |_, cx| cx.notify()));
+            vcx.refresh().expect("refresh window");
+            vcx.run_until_parked();
+        }
 
         // 触发真实绘制并检查表格语义结构、列宽对齐、行内样式与全部单元格实体。
         vcx.read(|cx| {

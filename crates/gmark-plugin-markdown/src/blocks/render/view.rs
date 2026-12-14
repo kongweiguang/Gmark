@@ -5,9 +5,13 @@ use super::*;
 /// - Kind-specific styling: headings get size/weight/border, list items get
 ///   a flex row with marker + content, everything else renders as plain text.
 /// - The [`BlockTextElement`] handles text layout, selection, and cursor.
-impl Render for Block {
-    /// 渲染焦点与原生输入共用句柄；浮层使用缓存句柄，避免提交时重入读取其实体。
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Block {
+    /// 渲染入口的实体内层；虚拟切片通过 `render_virtual_slice` 复用同一实体与同一套交互。
+    pub(crate) fn render_inner(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let math_structure_focused =
             !self.is_read_only() && self.math_structure_focus_handle.is_focused(window);
         let math_source_focused =
@@ -16,6 +20,23 @@ impl Render for Block {
             && (self.text_input_focus_handle().is_focused(window)
                 || math_structure_focused
                 || math_source_focused);
+        let raw_input_focused = self.text_input_focus_handle().is_focused(window)
+            || math_structure_focused
+            || math_source_focused;
+        let code_slice_contains_cursor = match &self.virtual_slice {
+            Some(VirtualBlockSlice::Code { lines, .. }) if self.kind().is_code_block() => {
+                let cursor = self.cursor_offset();
+                lines.contains(&self.code_line_for_byte_offset(cursor))
+            }
+            _ => true,
+        };
+        let shell_interactive = match &self.virtual_slice {
+            Some(VirtualBlockSlice::Code { .. }) if self.kind().is_code_block() => {
+                raw_input_focused && code_slice_contains_cursor
+            }
+            _ => true,
+        };
+        let slice_focused = focused && code_slice_contains_cursor;
         let code_language_focused =
             !self.is_read_only() && self.code_language_focus_handle.is_focused(window);
         let window_active = window.is_window_active();
@@ -23,7 +44,7 @@ impl Render for Block {
             .selection_toolbar_link_focus
             .as_ref()
             .is_some_and(|focus| focus.is_focused(window));
-        let contextual_editing_focused = focused || selection_link_focused;
+        let contextual_editing_focused = slice_focused || selection_link_focused;
         if self.sync_math_edit_focus(focused, window, cx) {
             // Cancellation emits Changed so the editor-level source projection
             // is brought back to the exact pre-edit formula bytes.
@@ -71,7 +92,26 @@ impl Render for Block {
             self.reset_code_language_input_layout();
         }
 
-        let block_id = ElementId::Name(format!("block-{}", self.record.id).into());
+        if self.virtual_slice.is_none() {
+            self.virtual_slice_active = false;
+            self.virtual_text_slice = None;
+            self.virtual_slice_bounds = None;
+        }
+        let block_id = ElementId::Name(
+            format!(
+                "block-{}{}",
+                self.record.id,
+                self.virtual_slice
+                    .as_ref()
+                    .map(|slice| slice.element_id_suffix())
+                    .unwrap_or_default()
+            )
+            .into(),
+        );
+        let slice_continuation = self
+            .virtual_slice
+            .as_ref()
+            .is_some_and(|slice| !slice.edges().first);
         let is_placeholder =
             self.display_text().is_empty() && self.marked_range.is_none() && focused;
 
@@ -136,6 +176,7 @@ impl Render for Block {
                     },
                     (0.0, 0.0),
                     d,
+                    true,
                     cx,
                 )
                 .w_full()
@@ -261,6 +302,7 @@ impl Render for Block {
                     CursorStyle::IBeam,
                     (d.block_padding_x, d.block_padding_x),
                     d,
+                    shell_interactive,
                     cx,
                 )
                 .font_family(source_font)
@@ -293,13 +335,23 @@ impl Render for Block {
                 },
                 (depth_padding, content_inset),
                 d,
+                shell_interactive,
                 cx,
             )
             // 分组外壳已经承担纵向留白，内部行保持编辑命中面积但不再撑出大块空白。
             .when(grouped_surface, |base| {
                 base.min_h(px(ms_typo.text_size * ms_typo.text_line_height + 2.0))
                     .py(px(1.0))
-            });
+            })
+            // 表格/代码续段只保留首尾外壳留白，中段零纵向内边距，保证分段拼接无断缝。
+            .when_some(
+                self.virtual_slice.as_ref().map(|slice| slice.edges()),
+                |base, edges| {
+                    base.min_h(px(0.0))
+                        .pt(px(if edges.first { d.block_padding_y } else { 0.0 }))
+                        .pb(px(if edges.last { d.block_padding_y } else { 0.0 }))
+                },
+            );
 
         if self.kind() == BlockKind::Paragraph
             && crate::markdown::toc::is_toc_marker(self.display_text())
@@ -405,16 +457,22 @@ impl Render for Block {
             &theme,
         );
         let viewport = window.viewport_size();
-        let selection_toolbar = contextual_editing_focused
+        let selection_toolbar = (contextual_editing_focused
+            && (!slice_continuation || slice_focused))
             .then(|| self.render_selection_toolbar(&theme, viewport, cx))
             .flatten();
-        let slash_menu = focused
+        let slash_menu = (slice_focused && (!slice_continuation || slice_focused))
             .then(|| self.render_slash_menu(&theme, &strings, viewport, cx))
             .flatten();
         let block_group: SharedString = format!("block-context-{}", self.record.id).into();
-        let block_gutter =
+        let mut block_gutter =
             self.render_block_gutter(focused, block_group.clone(), &theme, &strings, viewport, cx);
-        let block_highlight_overlay =
+        if slice_continuation {
+            block_gutter.clear();
+        }
+        let block_highlight_overlay = if slice_continuation {
+            None
+        } else {
             crate::blocks::slash_command::BlockActionMenuStore::render_block_highlight_overlay(
                 self.record.id,
                 self.is_read_only(),
@@ -423,7 +481,8 @@ impl Render for Block {
                 content_inset,
                 &theme,
                 cx,
-            );
+            )
+        };
         let drop_target = cx.entity().downgrade();
         let drop_border = wb.accent;
         let drop_placement = self.block_drop_placement;
@@ -474,5 +533,28 @@ impl Render for Block {
         } else {
             content
         }
+    }
+
+    /// 以临时切片渲染同一实体：调用返回前恢复原切片状态，切片不进入持久文档或事件订阅。
+    pub(crate) fn render_virtual_slice(
+        &mut self,
+        slice: crate::blocks::render::VirtualBlockSlice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let previous = self.virtual_slice.replace(slice);
+        self.virtual_slice_active = self.virtual_slice.as_ref().is_some_and(|slice| {
+            matches!(slice, crate::blocks::render::VirtualBlockSlice::Code { .. })
+        });
+        let element = self.render_inner(window, cx);
+        self.virtual_slice = previous;
+        element
+    }
+}
+
+impl Render for Block {
+    /// 普通块渲染直接走完整实体路径；只有虚拟列表切片显式调用 `render_virtual_slice`。
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_inner(window, cx)
     }
 }

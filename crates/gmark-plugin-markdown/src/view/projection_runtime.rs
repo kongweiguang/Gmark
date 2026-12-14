@@ -1199,6 +1199,13 @@ impl MarkdownView {
             if self.pending_rendered_scroll_target == Some(*old_id) {
                 self.pending_rendered_scroll_target = Some(*new_id);
             }
+            // 分帧影子替换会更换实体 ID；settle 标记仍挂旧实体时下一次行级校正
+            // 会找不到目标而静默退回普通行定位，这里与跳转目标同步重映射。
+            if let Some((settle_id, _, _)) = self.pending_rendered_scroll_line_settle.as_mut()
+                && *settle_id == *old_id
+            {
+                *settle_id = *new_id;
+            }
         }
         let projection = pending.outcome.projection.as_ref().clone();
         if !self.install_roots_into_tree(

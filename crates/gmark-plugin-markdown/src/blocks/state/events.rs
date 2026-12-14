@@ -164,6 +164,8 @@ pub enum BlockEvent {
     /// The block's content or kind changed; the editor should mark the
     /// document dirty and optionally scroll to keep the block visible.
     Changed,
+    /// 仅布局度量变化（代码自动换行等），正文与语义未变；虚拟列表只重测本块所在行。
+    LayoutChanged,
     /// Pointer or keyboard navigation changed the visible UTF-8 selection.
     /// Hosts with their own document model use this to translate the local
     /// block range into a stable source anchor without waiting for an edit.

@@ -27,7 +27,7 @@ impl Block {
         let ms = &theme.markdown_style;
         let t = &ms.typography;
         let ms_blocks = &ms.blocks;
-        let Some(runtime) = self.table_runtime.clone() else {
+        let Some(runtime) = self.shared_table_runtime() else {
             return focused_base
                 .text_size(px(t.text_size))
                 .text_color(c.text_default)
@@ -47,11 +47,31 @@ impl Block {
                 .into_any_element();
         };
 
-        if self.table_cells_toolbar_viewport_dirty
+        let table_slice_active = self
+            .virtual_slice
+            .as_ref()
+            .is_some_and(|slice| matches!(slice, VirtualBlockSlice::Table { .. }));
+        if table_slice_active
+            || self.table_cells_toolbar_viewport_dirty
             || self.table_cells_toolbar_viewport != self.selection_toolbar_viewport
         {
             let viewport = self.selection_toolbar_viewport;
-            for cell in runtime.header.iter().chain(runtime.rows.iter().flatten()) {
+            let (slice_body_rows, include_header) = match self.virtual_slice.as_ref() {
+                Some(VirtualBlockSlice::Table {
+                    body_rows,
+                    include_header,
+                    ..
+                }) => (body_rows.clone(), *include_header),
+                _ => (0..runtime.rows.len(), true),
+            };
+            let body_start = slice_body_rows.start.min(runtime.rows.len());
+            let body_end = slice_body_rows.end.min(runtime.rows.len()).max(body_start);
+            let header_cells = runtime.header.iter().take(if include_header {
+                runtime.header.len()
+            } else {
+                0
+            });
+            for cell in header_cells.chain(runtime.rows[body_start..body_end].iter().flatten()) {
                 cell.update(cx, |block, _cx| {
                     block.set_selection_toolbar_viewport(viewport);
                 });
@@ -60,7 +80,40 @@ impl Block {
             self.table_cells_toolbar_viewport_dirty = false;
         }
 
-        let focused_cell = focused_table_cell_position(&runtime, window, cx);
+        let (slice_body_rows, include_header, slice_edges, chunk_key, slice_suffix) =
+            match self.virtual_slice.as_ref() {
+                Some(VirtualBlockSlice::Table {
+                    body_rows,
+                    include_header,
+                    edges,
+                    ..
+                }) => (
+                    body_rows.clone(),
+                    *include_header,
+                    *edges,
+                    body_rows.start,
+                    format!("-slice-{}", body_rows.start),
+                ),
+                _ => (
+                    0..runtime.rows.len(),
+                    true,
+                    SliceEdges::only(),
+                    0,
+                    String::new(),
+                ),
+            };
+        let slice_body_rows = {
+            let start = slice_body_rows.start.min(runtime.rows.len());
+            let end = slice_body_rows.end.min(runtime.rows.len()).max(start);
+            start..end
+        };
+        let focused_cell = focused_table_cell_position(
+            runtime.as_ref(),
+            &slice_body_rows,
+            include_header,
+            window,
+            cx,
+        );
         let window_width = f32::from(window.viewport_size().width.max(px(1.0)));
         let docked_workspace = fallback_docked_workspace_width(window_width);
         let column_count = runtime.header.len().max(1);
@@ -80,51 +133,99 @@ impl Block {
                     .min(max_column_budget)
                     .max(min_table_width)
             });
-        let table_width = self
-            .record
-            .table
-            .as_ref()
-            .filter(|table| table_has_unbreakable_content(table))
-            .map(|table| host_width.max(TableColumnLayout::intrinsic_width(table, window, theme)))
-            .unwrap_or(host_width);
+        let measure_context = table_measure_context_key(window, theme);
+        let (unbreakable_content, intrinsic_width) = match self
+            .table_intrinsic_cache
+            .filter(|(key, _, _)| *key == measure_context)
+        {
+            Some((_, unbreakable, intrinsic)) => (unbreakable, intrinsic),
+            None => {
+                let unbreakable = self
+                    .record
+                    .table
+                    .as_ref()
+                    .is_some_and(table_has_unbreakable_content);
+                let intrinsic = if unbreakable {
+                    self.table_full_measure_count = self.table_full_measure_count.saturating_add(1);
+                    self.record
+                        .table
+                        .as_ref()
+                        .map(|table| TableColumnLayout::intrinsic_width(table, window, theme))
+                        .unwrap_or(120.0)
+                } else {
+                    0.0
+                };
+                self.table_intrinsic_cache = Some((measure_context, unbreakable, intrinsic));
+                (unbreakable, intrinsic)
+            }
+        };
+        let table_width = if unbreakable_content {
+            host_width.max(intrinsic_width)
+        } else {
+            host_width
+        };
         // 表面边框占用两侧宽度；行、列与拖拽都基于同一内部宽度，避免末格被裁切。
         let content_width = (table_width - 2.0 * ms_blocks.table_border_width).max(1.0);
-        let measured_layout = self
-            .record
-            .table
-            .as_ref()
-            .map(|table| TableColumnLayout::measure(table, content_width, window, theme))
-            .unwrap_or_else(|| TableColumnLayout::equal(runtime.header.len()));
+        let column_count = runtime.header.len();
         let column_layout = self
             .table_column_layout
             .clone()
-            .filter(|layout| layout.fractions().len() == runtime.header.len())
-            .unwrap_or_else(|| measured_layout.clone());
+            .filter(|layout| layout.fractions().len() == column_count)
+            .unwrap_or_else(|| {
+                let width_key = content_width.to_bits();
+                let cached = self.table_layout_measure_cache.as_ref().and_then(
+                    |(cached_width, cached_columns, cached_context, layout)| {
+                        (*cached_width == width_key
+                            && *cached_columns == column_count
+                            && *cached_context == measure_context)
+                            .then(|| layout.clone())
+                    },
+                );
+                if let Some(layout) = cached {
+                    return layout;
+                }
+                let measured = if let Some(table) = self.record.table.as_ref() {
+                    self.table_full_measure_count = self.table_full_measure_count.saturating_add(1);
+                    TableColumnLayout::measure(table, content_width, window, theme)
+                } else {
+                    TableColumnLayout::equal(column_count)
+                };
+                self.table_layout_measure_cache =
+                    Some((width_key, column_count, measure_context, measured.clone()));
+                measured
+            });
         if self.table_column_layout.is_none() {
-            self.table_column_layout = Some(measured_layout);
+            self.table_column_layout = Some(column_layout.clone());
         }
         let column_widths =
             table_rows::column_pixel_widths(&column_layout, column_count, content_width);
         let total_rows = 1 + runtime.rows.len();
         let weak_table_block = cx.entity().downgrade();
         let table_entity_id = self.record.id;
+        let table_geometry_id = cx.entity_id();
         let divider_hover = wb.control_hover;
         let divider_focus = wb.focus_ring;
 
         let (header_row, body_rows) = self.render_table_header_and_body_rows(
-            runtime,
+            runtime.as_ref(),
             &column_widths,
             content_width,
             table_rows::TableRowsRenderSpec {
                 weak_table_block: &weak_table_block,
                 table_entity_id,
+                chunk_key,
+                body_rows: slice_body_rows.clone(),
+                body_row_count: total_rows.saturating_sub(1),
+                include_header,
             },
             theme,
             cx,
         );
 
-        let mut rows = Vec::with_capacity(total_rows);
-        rows.push(header_row);
+        let mut rows = Vec::with_capacity(slice_body_rows.len() + usize::from(include_header));
+        if let Some(header_row) = header_row {
+            rows.push(header_row);
+        }
         rows.extend(body_rows);
 
         let mut divider_offset_px = 0.0f32;
@@ -137,11 +238,12 @@ impl Block {
             .truncate(divider_count);
         let divider_focus_handles = self.table_column_resize_focus_handles.clone();
         let divider_block = weak_table_block.clone();
+        let divider_slice_suffix = slice_suffix.clone();
         let dividers = column_widths
             .iter()
             .copied()
             .enumerate()
-            .take(if self.is_read_only() {
+            .take(if self.is_read_only() || !slice_edges.first {
                 0
             } else {
                 divider_count
@@ -159,7 +261,10 @@ impl Block {
                 let key_block = divider_block.clone();
                 div()
                     .id(ElementId::Name(
-                        format!("table-column-divider-{table_entity_id}-{boundary}").into(),
+                        format!(
+                            "table-column-divider-{table_entity_id}-{boundary}{divider_slice_suffix}"
+                        )
+                        .into(),
                     ))
                     .absolute()
                     .top_0()
@@ -233,7 +338,12 @@ impl Block {
 
         let table_top_probe = canvas(
             move |bounds, _window, cx| {
-                TableUiOverlayStore::record_table_top(table_entity_id, f32::from(bounds.top()), cx);
+                TableUiOverlayStore::record_chunk_top(
+                    table_geometry_id,
+                    chunk_key,
+                    f32::from(bounds.top()),
+                    cx,
+                );
             },
             |_, _, _, _| {},
         )
@@ -248,8 +358,20 @@ impl Block {
             .relative()
             .flex()
             .flex_col()
-            .rounded(px(ms_blocks.table_radius))
-            .border(px(ms_blocks.table_border_width))
+            .when(slice_edges.first, |surface| {
+                surface.rounded_t(px(ms_blocks.table_radius))
+            })
+            .when(slice_edges.last, |surface| {
+                surface.rounded_b(px(ms_blocks.table_radius))
+            })
+            .border_l(px(ms_blocks.table_border_width))
+            .border_r(px(ms_blocks.table_border_width))
+            .when(slice_edges.first, |surface| {
+                surface.border_t(px(ms_blocks.table_border_width))
+            })
+            .when(slice_edges.last, |surface| {
+                surface.border_b(px(ms_blocks.table_border_width))
+            })
             .border_color(c.table_border)
             .overflow_hidden()
             .gap(px(0.0))
@@ -268,7 +390,7 @@ impl Block {
 
         let mut horizontal_scroll = div()
             .id(SharedString::from(format!(
-                "table-horizontal-scroll-{table_entity_id}"
+                "table-horizontal-scroll-{table_entity_id}{slice_suffix}"
             )))
             .debug_selector(|| "table-horizontal-scroll".to_owned())
             .w_full()
@@ -276,7 +398,11 @@ impl Block {
             .overflow_x_scroll()
             .child(table_surface);
         horizontal_scroll.style().restrict_scroll_to_axis = Some(true);
+        let horizontal_scroll_handle =
+            TableUiOverlayStore::horizontal_scroll_handle(table_entity_id, cx);
+        horizontal_scroll = horizontal_scroll.track_scroll(&horizontal_scroll_handle);
 
+        let is_first_slice = slice_edges.first;
         let bounds_probe_block = weak_table_block.clone();
         let host_bounds_probe = canvas(
             move |bounds, window, cx| {
@@ -286,12 +412,28 @@ impl Block {
                 let clamped_width = f32::from(bounds.size.width).min(max_column_budget);
                 let mut clamped_bounds = bounds;
                 clamped_bounds.size.width = px(clamped_width);
+                let viewport = window.content_mask().bounds;
+                let intersects_viewport =
+                    bounds.bottom() > viewport.top() && bounds.top() < viewport.bottom();
                 let changed = bounds_probe_block
                     .update(cx, |block, _cx| {
-                        let changed = block.last_bounds.is_none_or(|prev| {
-                            (f32::from(prev.size.width) - clamped_width).abs() > 1.0
-                        });
-                        block.last_bounds = Some(clamped_bounds);
+                        let mut changed = false;
+                        if is_first_slice {
+                            let width_changed = block.last_bounds.is_none_or(|prev| {
+                                (f32::from(prev.size.width) - clamped_width).abs() > 1.0
+                            });
+                            block.last_bounds = Some(clamped_bounds);
+                            changed |= width_changed;
+                        }
+                        if intersects_viewport {
+                            let keep_existing = block.virtual_slice_bounds.is_some_and(|old| {
+                                old.bottom() > viewport.top() && old.top() < clamped_bounds.top()
+                            });
+                            if !keep_existing && block.virtual_slice_bounds != Some(clamped_bounds)
+                            {
+                                block.virtual_slice_bounds = Some(clamped_bounds);
+                            }
+                        }
                         changed
                     })
                     .unwrap_or(false);
@@ -329,6 +471,12 @@ impl Block {
                     host_width,
                     weak_table: weak_table_block.clone(),
                     env,
+                    rendered_visual_rows: if include_header {
+                        0..(slice_body_rows.end + 1)
+                    } else {
+                        (slice_body_rows.start + 1)..(slice_body_rows.end + 1)
+                    },
+                    edges: slice_edges,
                 },
                 cx,
             )
@@ -339,7 +487,7 @@ impl Block {
         // 零布局占位变动，避免鼠标左移至行句柄时触发离焦卸载或残留行高亮。
         let hover_zone = div()
             .id(SharedString::from(format!(
-                "table-hover-zone-{table_entity_id}"
+                "table-hover-zone-{table_entity_id}{slice_suffix}"
             )))
             .debug_selector(|| "table-hover-zone".to_owned())
             .absolute()
@@ -377,11 +525,14 @@ impl Block {
                 }
             });
         let host_wrapper = div()
-            .id(SharedString::from(format!("table-host-{table_entity_id}")))
+            .id(SharedString::from(format!(
+                "table-host-{table_entity_id}{slice_suffix}"
+            )))
             .relative()
             .w_full()
             .min_w(px(0.0))
-            .py(px(TABLE_SAFE_MARGIN_Y))
+            .when(slice_edges.first, |host| host.pt(px(TABLE_SAFE_MARGIN_Y)))
+            .when(slice_edges.last, |host| host.pb(px(TABLE_SAFE_MARGIN_Y)))
             .child(hover_zone)
             .child(host_bounds_probe)
             .child(horizontal_scroll)
@@ -390,17 +541,43 @@ impl Block {
     }
 }
 
+fn table_measure_context_key(window: &Window, theme: &Theme) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    window.scale_factor().to_bits().hash(&mut hasher);
+    window.text_style().font().hash(&mut hasher);
+    theme
+        .markdown_style
+        .typography
+        .text_size
+        .to_bits()
+        .hash(&mut hasher);
+    theme
+        .dimensions
+        .table_cell_padding_x
+        .to_bits()
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
 fn focused_table_cell_position(
     runtime: &crate::markdown::table::TableRuntime,
+    body_rows: &std::ops::Range<usize>,
+    include_header: bool,
     window: &Window,
     cx: &App,
 ) -> Option<(usize, usize)> {
-    for (col, cell) in runtime.header.iter().enumerate() {
-        if cell.read(cx).focus_handle.is_focused(window) {
-            return Some((0, col));
+    if include_header {
+        for (col, cell) in runtime.header.iter().enumerate() {
+            if cell.read(cx).focus_handle.is_focused(window) {
+                return Some((0, col));
+            }
         }
     }
-    for (row_idx, row) in runtime.rows.iter().enumerate() {
+    let start = body_rows.start.min(runtime.rows.len());
+    let end = body_rows.end.min(runtime.rows.len()).max(start);
+    for (row_idx, row) in runtime.rows.iter().enumerate().take(end).skip(start) {
         for (col, cell) in row.iter().enumerate() {
             if cell.read(cx).focus_handle.is_focused(window) {
                 return Some((row_idx + 1, col));

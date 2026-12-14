@@ -5,6 +5,7 @@ use super::*;
 impl Block {
     /// 每个投影实体独立持有选择与候选会话；这些状态不得随持久 record 共享。
     pub fn with_record(cx: &mut Context<Self>, record: BlockRecord) -> Self {
+        let block_entity_id = cx.entity_id();
         let edit_mode = EditMode::for_kind(&record.kind);
         let render_cache = record.title.render_cache();
         let mut block = Self {
@@ -12,6 +13,7 @@ impl Block {
             content_epoch: 0,
             render_cache,
             code_highlight: None,
+            code_highlight_fingerprint: None,
             last_successful_math_render: None,
             last_successful_mermaid_render: None,
             math_render_error: None,
@@ -38,6 +40,7 @@ impl Block {
             code_language_drag_state: None,
             code_language_menu_open: false,
             code_language_menu_selected: 0,
+            code_horizontal_scroll_handle: ScrollHandle::new(),
             code_copy_focus_handle: cx.focus_handle(),
             code_copy_feedback: false,
             code_copy_feedback_task: None,
@@ -57,6 +60,14 @@ impl Block {
             spelling_diagnostics: Arc::default(),
             last_layout: None,
             last_bounds: None,
+            virtual_slice_bounds: None,
+            layout_content_fingerprint: 0,
+            layout_view: crate::render::layout_cache::LayoutView::Live,
+            cached_line_offsets: None,
+            virtual_slice: None,
+            virtual_text_slice: None,
+            virtual_slice_active: false,
+            input_slice_geometry: None,
             selection_toolbar_viewport: None,
             table_cells_toolbar_viewport: None,
             table_cells_toolbar_viewport_dirty: true,
@@ -95,6 +106,7 @@ impl Block {
             edit_mode,
             read_only: false,
             table_runtime: None,
+            table_runtime_shared: None,
             table_cell_position: None,
             table_cell_alignment: None,
             table_axis_preview: None,
@@ -116,6 +128,9 @@ impl Block {
             presentation_fold_heading: false,
             fold_focus_handle: cx.focus_handle(),
             table_column_layout: None,
+            table_layout_measure_cache: None,
+            table_intrinsic_cache: None,
+            table_full_measure_count: 0,
             table_view_key: None,
             table_column_resize_session: None,
             table_column_resize_focus_handles: Vec::new(),
@@ -177,9 +192,11 @@ impl Block {
         block.sync_code_highlight();
         block.refresh_cached_display_text();
         // 块实体释放时同步清理全局瞬态 UI Store 中的对应条目，防止长期会话反复重载累积。
-        cx.on_release(|block, cx| {
+        cx.on_release(move |block, cx| {
             let block_id = block.record.id;
+            crate::blocks::element::remove_block_layout_cache(block_id.as_u128(), cx);
             crate::blocks::render::TableUiOverlayStore::remove_block(block_id, cx);
+            crate::blocks::render::TableUiOverlayStore::remove_block_geometry(block_entity_id, cx);
             crate::blocks::render::MathToolbarTabStore::remove_block(block_id, cx);
             crate::blocks::slash_command::BlockActionMenuStore::remove_block(block_id, cx);
             crate::blocks::render::CalloutVariantPickerStore::remove_block(block_id, cx);

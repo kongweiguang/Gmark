@@ -28,6 +28,17 @@ impl ImageRuntime {
     }
 }
 
+/// 本地图片构造即生成占位资产键，保证首帧不走 GPUI 无限制路径加载器；
+/// 视图调度器绑定真实作用域键后替换该占位键并进入受控解码。
+pub(crate) fn pending_local_image_asset_key(path: &Path) -> AssetKey {
+    AssetKey::new(
+        format!("pending-local:{}", path.to_string_lossy()),
+        "unbound",
+        0,
+        0,
+    )
+}
+
 /// A local `<img>` discovered inside the shared safe HTML tree.  The editor
 /// scheduler owns its decoded payload; the HTML renderer only consumes the
 /// projected key/state by node id.
@@ -115,7 +126,7 @@ impl Block {
             ImageResolvedSource::Local(path) => self
                 .inline_image_asset_state(path)
                 .map(|(key, state)| (Some(key.clone()), state.clone()))
-                .unwrap_or((None, AssetState::Idle)),
+                .unwrap_or_else(|| (Some(pending_local_image_asset_key(path)), AssetState::Idle)),
             ImageResolvedSource::Remote(_) => (None, AssetState::Idle),
         };
         Some(ImageRuntime {
@@ -269,14 +280,19 @@ impl Block {
         syntax: ImageSyntax,
     ) -> Option<ImageRuntime> {
         let resolved_target = syntax.resolve_target(&self.image_reference_definitions)?;
+        let resolved_source = resolve_image_source(&resolved_target.src, base_dir);
+        let asset_key = match &resolved_source {
+            ImageResolvedSource::Local(path) => Some(pending_local_image_asset_key(path)),
+            ImageResolvedSource::Remote(_) => None,
+        };
         self.can_present_as_image().then(|| ImageRuntime {
             alt: syntax.alt.clone(),
             src: resolved_target.src.clone(),
             title: resolved_target.title.clone(),
             width_percent: syntax.width_percent,
             has_explicit_width: syntax.has_explicit_width,
-            resolved_source: resolve_image_source(&resolved_target.src, base_dir),
-            asset_key: None,
+            resolved_source,
+            asset_key,
             asset_state: AssetState::Idle,
         })
     }

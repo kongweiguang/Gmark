@@ -560,6 +560,7 @@ impl MarkdownView {
             }
             self.sync_source_surface_from_shared(cx);
             self.rebuild_projection_from_document(cx);
+            self.schedule_reading_restore_after_reload(cx);
             self.refresh_footnote_registry(cx);
             self.sync_derived_after_tree_ready(cx);
             self.bump_accessibility_revision();

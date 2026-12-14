@@ -80,6 +80,8 @@ impl DocumentTree {
                 Self::build_root_markdown_cache(block, cx)
             })
             .collect();
+        self.root_source_starts = Self::root_source_starts_from_cache(&self.root_markdown_cache);
+        self.update_structure_generation();
     }
 
     /// 替换根序列并保留未变根块的 Markdown 缓存，避免外部同步/大结果安装重复序列化全部根文本。
@@ -122,6 +124,22 @@ impl DocumentTree {
                 Self::build_root_markdown_cache(root.read(cx), cx)
             })
             .collect();
+        self.root_source_starts = Self::root_source_starts_from_cache(&self.root_markdown_cache);
+        self.update_structure_generation();
+    }
+
+    /// 仅在可见实体顺序哈希变化时推进结构代次，避免仅正文修改却让视图整树缓存失效。
+    fn update_structure_generation(&mut self) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        for visible in &self.snapshot.visible {
+            visible.entity.entity_id().as_u64().hash(&mut hasher);
+        }
+        let next_hash = hasher.finish();
+        if next_hash != self.structure_hash {
+            self.structure_hash = next_hash;
+            self.structure_generation = self.structure_generation.wrapping_add(1);
+        }
     }
 
     pub fn root_index_for_entity(&self, entity_id: EntityId) -> Option<usize> {
@@ -136,7 +154,7 @@ impl DocumentTree {
     }
 
     /// 返回当前源码中根块首字节；优先使用 live binding + Fenwick 前缀 O(log N)，
-    /// 仅在投影尚未建立源码归属时回退到缓存前缀扫描。
+    /// 仅在投影尚未建立源码归属时回退到缓存的根起点数组 O(1) 查询。
     pub fn cached_root_source_start(&self, target_index: usize) -> Option<usize> {
         if target_index >= self.root_markdown_cache.len()
             || self.root_markdown_cache.len() != self.roots.len()
@@ -146,7 +164,31 @@ impl DocumentTree {
         if let Some(range) = self.live_root_range_at(target_index) {
             return usize::try_from(range.start).ok();
         }
+        self.root_source_starts.get(target_index).copied()
+    }
 
+    /// 一次返回全部根块首字节偏移；优先反映 live binding 当前权威坐标，
+    /// 未建立归属时回退到缓存起点数组，供虚拟行计划按源码行定位。
+    pub fn cached_root_source_starts(&self) -> Vec<usize> {
+        let live = self.live_root_ranges_at_current();
+        if !live.is_empty() && live.len() == self.roots.len() {
+            let starts: Vec<usize> = live
+                .into_iter()
+                .filter_map(|range| usize::try_from(range.start).ok())
+                .collect();
+            if starts.len() == self.roots.len() {
+                return starts;
+            }
+        }
+        if self.root_markdown_cache.len() != self.roots.len() {
+            return Vec::new();
+        }
+        self.root_source_starts.clone()
+    }
+
+    /// 从根块 Markdown 缓存计算首字节偏移数组，保持与旧逐根扫描完全一致的换行规则。
+    fn root_source_starts_from_cache(cache: &[RootMarkdownCache]) -> Vec<usize> {
+        let mut starts = Vec::with_capacity(cache.len());
         let mut bytes = 0usize;
         let mut line_count = 0usize;
         let mut pending_empty_roots = 0usize;
@@ -159,12 +201,9 @@ impl DocumentTree {
             *bytes += line.len();
             *line_count += 1;
         };
-
-        for (index, root) in self.root_markdown_cache.iter().enumerate() {
+        for root in cache {
             if root.is_empty_paragraph {
-                if index == target_index {
-                    return Some(bytes);
-                }
+                starts.push(bytes);
                 pending_empty_roots += 1;
                 continue;
             }
@@ -180,9 +219,7 @@ impl DocumentTree {
             for _ in 0..separator_count {
                 append_line(&mut bytes, &mut line_count, "");
             }
-            if index == target_index {
-                return Some(bytes + usize::from(line_count > 0));
-            }
+            starts.push(bytes + usize::from(line_count > 0));
             for line in &root.lines {
                 append_line(&mut bytes, &mut line_count, line);
             }
@@ -190,16 +227,17 @@ impl DocumentTree {
             pending_empty_roots = 0;
             previous_was_list_item = root.is_list_item;
         }
-        None
+        starts
     }
 
-    /// 重建根块级 Markdown 序列化缓存，供定位与状态指标查询复用。
+    /// 重建根块级 Markdown 序列化缓存与起点数组，供定位与状态指标查询复用。
     pub fn rebuild_root_markdown_cache(&mut self, cx: &App) {
         self.root_markdown_cache = self
             .roots
             .iter()
             .map(|root| Self::build_root_markdown_cache(root.read(cx), cx))
             .collect();
+        self.root_source_starts = Self::root_source_starts_from_cache(&self.root_markdown_cache);
     }
 
     pub(crate) fn build_root_markdown_cache(block: &Block, cx: &App) -> RootMarkdownCache {

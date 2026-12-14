@@ -23,6 +23,7 @@ mod find_ops;
 mod focus_modes;
 mod footnote_sync;
 mod io;
+mod layout_cache_wiring;
 mod link_ops;
 mod live_transaction;
 #[cfg(test)]
@@ -35,8 +36,11 @@ mod projection_runtime;
 #[cfg(test)]
 mod projection_runtime_tests;
 mod projection_sync;
+mod reading_anchor;
+mod reading_anchor_host;
 mod render;
 mod render_rows;
+mod render_virtual;
 mod session_and_a11y;
 mod shared_doc;
 mod shared_doc_live;
@@ -47,6 +51,8 @@ mod state;
 mod status_metrics;
 mod table_ops;
 mod table_runtime;
+mod virtual_list;
+mod virtual_rows;
 
 #[allow(unused_imports)]
 pub(crate) use block_contract::{SourceLineDescriptor, StableBlockIdentity};
@@ -69,7 +75,7 @@ use gpui::{
 };
 use uuid::Uuid;
 
-use crate::assets::{AssetKey, AssetLoadToken, SharedRenderAssetManager};
+use crate::assets::SharedRenderAssetManager;
 use crate::blocks::{Block, BlockImeInteraction};
 use crate::find_replace::MarkdownFindState;
 use crate::link_completion::{WorkspaceLinkCompletionState, WorkspaceMarkdownProvider};
@@ -98,6 +104,8 @@ pub use shared_doc::{
 };
 pub use status_metrics::count_characters;
 pub use table_ops::merge_markdown_table_fragments;
+pub use virtual_list::RenderedSourceAnchor;
+pub(crate) use virtual_rows::MAX_TABLE_BODY_ROWS_PER_ROW;
 
 const SHARED_SYNC_POLL_MS: u64 = 16;
 
@@ -133,14 +141,31 @@ pub struct MarkdownView {
     pub(super) typewriter_mode: bool,
     pub(super) pending_typewriter_scroll: bool,
     pub(super) pending_rendered_scroll_target: Option<EntityId>,
+    /// `pending_rendered_scroll_target` 对应的精确源码行；用于定位巨型表/代码目标切片。
+    pub(super) pending_rendered_scroll_source_line: Option<usize>,
+    /// 选中切片行后按真实行几何校正视口内位置的剩余等待帧。
+    pub(super) pending_rendered_scroll_line_settle: Option<(EntityId, usize, u8)>,
     pub(super) focus_handle: FocusHandle,
     pub(super) rendered_scroll_handle: ScrollHandle,
+    /// 2.5 阅读锚点宿主状态；与虚拟列表共享稳定块行映射和真实滚动视口。
+    pub(super) reading: reading_anchor_host::ReadingState,
+    /// 2.2 虚拟列表：真实滚动、行计划与视口保活由它持有，`rendered_scroll_handle` 仅作兼容镜像。
+    pub(super) rendered_virtual: virtual_list::RenderedVirtualState,
+    /// 树、折叠、模式或分组切片规则变化时置位；普通光标移动与文本输入只重测所属行。
+    pub(super) rendered_plan_dirty: bool,
+    /// 折叠可见块/实体索引缓存与对应树结构代次；仅脏或代次变化时重建。
+    pub(super) visible_render_cache: Option<(u64, std::rc::Rc<virtual_list::VisibleRenderCache>)>,
+    /// 折叠/可见成员变化脏位；仅正文输入或切片计划变化不重建整树缓存。
+    pub(super) visible_render_cache_dirty: bool,
+    /// 折叠/实体缓存实际重建次数；供回归确认普通帧不重建全量索引。
+    pub(super) visible_render_cache_rebuilds: u64,
     pub(super) tree: DocumentTree,
     pub(super) footnote_registry: Arc<FootnoteRegistry>,
     pub(super) render_assets: SharedRenderAssetManager,
-    pub(super) render_asset_tasks: HashMap<AssetKey, (Task<()>, AssetLoadToken)>,
+    pub(super) asset_sync_state: asset_sync::AssetSyncState,
     pub(super) prepared_projection: Option<PreparedProjection>,
     pub(super) projection_runtime: projection_runtime::ProjectionRuntime,
+    pub(super) layout_cache_state: layout_cache_wiring::ViewLayoutCacheState,
     pub(super) block_subscriptions: HashMap<EntityId, Subscription>,
     pub(super) active_block_id: Option<EntityId>,
     pub(super) active_source_line: usize,
@@ -278,14 +303,23 @@ impl MarkdownView {
             typewriter_mode: false,
             pending_typewriter_scroll: false,
             pending_rendered_scroll_target: None,
+            pending_rendered_scroll_source_line: None,
+            pending_rendered_scroll_line_settle: None,
             focus_handle: cx.focus_handle(),
             rendered_scroll_handle: ScrollHandle::new(),
+            reading: reading_anchor_host::ReadingState::default(),
+            rendered_virtual: virtual_list::RenderedVirtualState::new(),
+            rendered_plan_dirty: true,
+            visible_render_cache: None,
+            visible_render_cache_dirty: true,
+            visible_render_cache_rebuilds: 0,
             tree: DocumentTree::new(Vec::new()),
             footnote_registry: Arc::new(FootnoteRegistry::default()),
             render_assets: SharedRenderAssetManager::default(),
-            render_asset_tasks: HashMap::new(),
+            asset_sync_state: asset_sync::AssetSyncState::default(),
             prepared_projection: None,
             projection_runtime: projection_runtime::ProjectionRuntime::default(),
+            layout_cache_state: layout_cache_wiring::ViewLayoutCacheState::default(),
             block_subscriptions: HashMap::new(),
             active_block_id: None,
             active_source_line: 0,
@@ -333,7 +367,11 @@ impl MarkdownView {
         };
 
         view.subscribe_find_and_goto_inputs(cx);
+        view.init_reading_state();
         view.rebuild_projection_from_document(cx);
+        // 进程内同路径重开继承上次阅读位置；随后显式恢复会话可覆盖或清空该待恢复锚点。
+        let initial_reading_anchor = view.view_state.reading_anchor.clone();
+        view.seed_initial_reading_anchor(initial_reading_anchor, cx);
         view.start_shared_sync_poller(cx);
         view
     }
@@ -542,6 +580,7 @@ impl MarkdownView {
                 let external_conflict = events_include_external_conflict(&events, document_id);
                 let alive = weak
                     .update(cx, |this, cx| {
+                        this.invalidate_layout_cache_for_shared_events(&events, document_id, cx);
                         this.poll_live_mutation_resync(cx);
                         if external_conflict {
                             this.notify_external_conflict(cx);
@@ -609,6 +648,10 @@ impl Drop for MarkdownView {
     /// 最后一个持有者关闭时只异步提交只读快照与 Flush/Checkpoint 屏障，
     /// 不在 Drop 中等待磁盘 ACK 或 join worker，避免退出/关标签阻塞 UI。
     fn drop(&mut self) {
+        // 资源任务与解码缓存属于视图生命周期；先按文档作用域释放，避免反复开关累积。
+        let scope_id = self.item_id.as_uuid().as_u128() as u64;
+        self.asset_sync_state
+            .shutdown(&self.render_assets, scope_id);
         self.find_state.cancel_background_search();
         self.cancel_projection_tasks();
         if self.document.lease_count() <= 1 {

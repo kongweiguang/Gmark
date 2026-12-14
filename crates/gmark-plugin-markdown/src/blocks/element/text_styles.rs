@@ -283,6 +283,31 @@ pub(crate) fn build_code_text_runs(
     underline_thickness: Pixels,
     colors: &ThemeColors,
 ) -> Vec<TextRun> {
+    build_code_text_runs_window(
+        input,
+        display_text,
+        0,
+        display_text.len(),
+        base_run,
+        underline_thickness,
+        colors,
+    )
+}
+
+/// 为代码虚拟切片的窗口文本生成 run；片段仍按完整源码坐标裁剪后减去 `window_start`。
+///
+/// 切片只影响本次排版范围，语法高亮、IME 标记与主题色仍与完整代码块保持一致；
+/// 按有序高亮流推进游标，避免每个可见切片都线性扫描全部高亮片段。
+pub(crate) fn build_code_text_runs_window(
+    input: &Block,
+    display_text: &SharedString,
+    window_start: usize,
+    window_end: usize,
+    base_run: &TextRun,
+    underline_thickness: Pixels,
+    colors: &ThemeColors,
+) -> Vec<TextRun> {
+    let window_end = window_end.min(window_start.saturating_add(display_text.len()));
     let highlight_spans = input
         .code_highlight_result()
         .map(|result| {
@@ -302,15 +327,24 @@ pub(crate) fn build_code_text_runs(
         })
         .unwrap_or_default();
     let mut boundaries = vec![0, display_text.len()];
+    let push_clipped = |range: &std::ops::Range<usize>, boundaries: &mut Vec<usize>| {
+        if range.end <= window_start || range.start >= window_end {
+            return;
+        }
+        let start = range.start.max(window_start).saturating_sub(window_start);
+        let end = range.end.min(window_end).saturating_sub(window_start);
+        if start < end {
+            boundaries.push(start.min(display_text.len()));
+            boundaries.push(end.min(display_text.len()));
+        }
+    };
     for (range, _) in &highlight_spans {
-        boundaries.push(range.start);
-        boundaries.push(range.end);
+        push_clipped(range, &mut boundaries);
     }
     let ime_marked_range = input.ime_marked_range(&BlockImeCompositionOwner::BlockText);
     let marked_range = ime_marked_range.as_ref().or(input.marked_range.as_ref());
     if let Some(marked_range) = marked_range {
-        boundaries.push(marked_range.start);
-        boundaries.push(marked_range.end);
+        push_clipped(marked_range, &mut boundaries);
     }
     boundaries.retain(|offset| display_text.is_char_boundary(*offset));
     boundaries.sort_unstable();
@@ -324,16 +358,18 @@ pub(crate) fn build_code_text_runs(
         if start >= end {
             continue;
         }
-
+        let absolute_start = window_start.saturating_add(start);
+        let absolute_end = window_start.saturating_add(end);
         let is_marked = marked_range
-            .map(|range| start < range.end && range.start < end)
+            .map(|range| absolute_start < range.end && range.start < absolute_end)
             .unwrap_or(false);
-        while span_idx < highlight_spans.len() && highlight_spans[span_idx].0.end <= start {
+        while span_idx < highlight_spans.len() && highlight_spans[span_idx].0.end <= absolute_start
+        {
             span_idx += 1;
         }
         let run_color = highlight_spans
             .get(span_idx)
-            .filter(|(range, _)| range.start <= start && start < range.end)
+            .filter(|(range, _)| range.start <= absolute_start && absolute_start < range.end)
             .map(|(_, span)| *span)
             .map(|span| code_highlight_color(colors, span.class))
             .unwrap_or(base_run.color);

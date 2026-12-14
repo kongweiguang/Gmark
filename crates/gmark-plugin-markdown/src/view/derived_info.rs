@@ -647,15 +647,63 @@ impl MarkdownView {
         self.derived.metrics
     }
 
-    /// 读状态栏字数：命中缓存时直接返回；跨修订或后台待定期间先返回最近缓存值，
-    /// 绝不在 UI 线程物化全文，计数完成后由后台任务校验修订并刷新缓存。
+    /// 读状态栏字数：命中缓存时直接返回；跨修订时若当前快照与连续 mutation 链可证明，
+    /// 只按受影响行段增量折叠并发布计数（不物化全文），让状态栏及时反映修订；
+    /// 缺链/上下文超限仍保留缓存并等待后台校验，避免在 UI 线程回退全文。
     #[must_use]
     pub(super) fn derived_character_count(&self) -> usize {
         let revision = self.document.revision();
-        if self.cached_char_count_revision.load(Ordering::Acquire) == revision {
+        let cached_revision = self.cached_char_count_revision.load(Ordering::Acquire);
+        if cached_revision == revision {
             return self.cached_char_count_value.load(Ordering::Relaxed);
         }
+        if revision > cached_revision
+            && let Some(count) =
+                self.try_incremental_cached_character_count(cached_revision, revision)
+        {
+            self.cached_char_count_value.store(count, Ordering::Relaxed);
+            self.cached_char_count_revision
+                .store(revision, Ordering::Release);
+            self.cached_char_count_recomputes
+                .fetch_add(1, Ordering::Relaxed);
+            return count;
+        }
         self.cached_char_count_value.load(Ordering::Relaxed)
+    }
+
+    /// 用已缓存的旧快照与连续变更链做有界增量字数折叠；只读取受影响段，
+    /// 旧快照与缓存修订对不上、链缺失或预算失败时返回 None 交由后台校验。
+    fn try_incremental_cached_character_count(
+        &self,
+        cached_revision: u64,
+        current_revision: u64,
+    ) -> Option<usize> {
+        let old_snapshot = self
+            .derived
+            .last_snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.revision().get() == cached_revision)?;
+        let current_snapshot = self.document.resident_snapshot()?;
+        if current_snapshot.revision().get() != current_revision {
+            return None;
+        }
+        let old_count = self.cached_char_count_value.load(Ordering::Relaxed);
+        if cached_revision.checked_add(1) == Some(current_revision) {
+            let mutation = self.document.mutation_for_revision(current_revision)?;
+            return incremental_grapheme_count(
+                old_snapshot,
+                &current_snapshot,
+                old_count,
+                &mutation,
+            )
+            .ok();
+        }
+        let chain = self
+            .document
+            .mutation_chain_for_revisions(cached_revision, current_revision)?;
+        incremental_chain_update(old_snapshot, &current_snapshot, old_count, &chain)
+            .ok()
+            .map(|update| update.count)
     }
 
     /// 增量推进派生状态：单步/跨修订均优先折叠连续 mutation 链；链缺失或预算回退时

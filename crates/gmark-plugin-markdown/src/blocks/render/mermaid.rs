@@ -528,7 +528,7 @@ impl Block {
             }
         };
 
-        self.render_shell(block_id, true, CursorStyle::Arrow, (0.0, 0.0), d, cx)
+        self.render_shell(block_id, true, CursorStyle::Arrow, (0.0, 0.0), d, true, cx)
             .debug_selector(|| "mermaid-workbench".to_owned())
             .relative()
             .min_h(px(0.0))

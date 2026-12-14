@@ -162,6 +162,16 @@ impl SharedRenderAssetManager {
         self.lock().fail_for_scope(scope, key, token, error)
     }
 
+    /// 按单个资产键移除缓存条目；调度器淘汰/离屏释放时复用，避免管理器与调度账本双份驻留。
+    pub fn remove(&self, key: &AssetKey) {
+        self.lock().remove(key);
+    }
+
+    /// 返回当前常驻字节数，供调度器账本核对与诊断。
+    pub fn resident_bytes(&self) -> usize {
+        self.lock().resident_bytes()
+    }
+
     pub fn close_scope(&self, editor_scope: u64) {
         self.lock().close_scope(editor_scope);
     }

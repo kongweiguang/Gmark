@@ -240,6 +240,10 @@ impl Block {
         let owner = self
             .ime_composition_owner()
             .or_else(|| self.focused_ime_owner(_window));
+        let block_text_owner = matches!(
+            owner.as_ref(),
+            None | Some(BlockImeCompositionOwner::BlockText)
+        );
         if let Some(owner) = owner {
             match owner {
                 BlockImeCompositionOwner::MathSource => {
@@ -276,6 +280,32 @@ impl Block {
             ));
         }
 
+        if block_text_owner && let Some(geometry) = self.input_slice_geometry.as_ref() {
+            let full_text = self
+                .ime_visible_text(&BlockImeCompositionOwner::BlockText)
+                .unwrap_or_else(|| self.display_text().to_owned());
+            let global_range = Self::utf16_range_to_utf8_in(&full_text, &range_utf16);
+            let slice_start = geometry.byte_start;
+            let slice_end = slice_start.saturating_add(geometry.text.len());
+            let local_start = global_range
+                .start
+                .clamp(slice_start, slice_end)
+                .saturating_sub(slice_start);
+            let local_end = global_range
+                .end
+                .clamp(slice_start, slice_end)
+                .saturating_sub(slice_start);
+            let local_range = local_start.min(local_end)..local_start.max(local_end);
+            return element::range_bounds(
+                &geometry.lines,
+                geometry.text_bounds,
+                geometry.line_height,
+                geometry.text.as_ref(),
+                local_range,
+                geometry.align,
+            );
+        }
+
         let lines = self.last_layout.as_ref()?;
         let effective_bounds = self.last_bounds.unwrap_or(bounds);
         let line_height = self.last_line_height;
@@ -306,6 +336,10 @@ impl Block {
         let owner = self
             .ime_composition_owner()
             .or_else(|| self.focused_ime_owner(_window));
+        let block_text_owner = matches!(
+            owner.as_ref(),
+            None | Some(BlockImeCompositionOwner::BlockText)
+        );
         match owner {
             Some(BlockImeCompositionOwner::MathSource) => {
                 let text = self.ime_visible_text(&BlockImeCompositionOwner::MathSource)?;
@@ -355,6 +389,33 @@ impl Block {
                 ));
             }
             Some(BlockImeCompositionOwner::BlockText) | None => {}
+        }
+
+        if block_text_owner && let Some(geometry) = self.input_slice_geometry.as_ref() {
+            let full_text = self
+                .ime_visible_text(&BlockImeCompositionOwner::BlockText)
+                .unwrap_or_else(|| self.display_text().to_owned());
+            let text = geometry.text.as_ref();
+            let relative = Point {
+                x: pt.x - geometry.text_bounds.left(),
+                y: pt.y - geometry.text_bounds.top(),
+            };
+            let (line_idx, y_in_line) =
+                element::wrapped_line_for_y(&geometry.lines, geometry.line_height, relative.y)?;
+            let layout = geometry.lines.get(line_idx)?;
+            let ranges = element::hard_line_ranges(text);
+            let origin_x = element::aligned_line_left(layout, geometry.text_bounds, geometry.align);
+            let offset_in_line = match layout
+                .closest_index_for_position(point(pt.x - origin_x, y_in_line), geometry.line_height)
+            {
+                Ok(index) | Err(index) => index,
+            };
+            let global_index = geometry
+                .byte_start
+                .saturating_add(ranges.get(line_idx)?.start)
+                .saturating_add(offset_in_line)
+                .min(full_text.len());
+            return Some(Self::utf8_to_utf16_in(&full_text, global_index));
         }
 
         let bounds = self.last_bounds?;

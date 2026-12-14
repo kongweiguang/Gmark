@@ -153,8 +153,8 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
             "initial rendered scroll offset should be at top"
         );
         assert!(
-            view.rendered_scroll_handle().children_count() > 20,
-            "rendered_scroll_handle must track individual top-level rendered rows"
+            view.rendered_virtual_row_count() > 20 && !view.visible_root_ids().is_empty(),
+            "virtual row plan and stable visible root ids must be available after first paint"
         );
         let outline = view.outline_contribution(cx);
         let first = outline.entries.first().expect("first heading").clone();
@@ -188,7 +188,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
             scroll_y < -200.0,
             "Live outline jump must scroll rendered viewport down, got offset.y={scroll_y}"
         );
-        let viewport = view.rendered_scroll_handle().bounds();
+        let viewport = view.rendered_viewport_bounds();
         let active_id = view.active_block_id().expect("active heading block");
         let heading_bounds = view
             .tree()
