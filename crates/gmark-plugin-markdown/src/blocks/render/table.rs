@@ -2,7 +2,8 @@
 
 use super::table_controls::{
     TABLE_HOVER_BLEED_LEFT, TABLE_HOVER_BLEED_RIGHT, TABLE_SAFE_MARGIN_Y,
-    TableExternalControlsArgs, TableUiOverlayStore, render_table_external_controls,
+    TableExternalControlsArgs, TableUiOverlayStore, claim_table_horizontal_scroll_event,
+    render_table_external_controls,
 };
 use super::*;
 use crate::markdown::table::TableData;
@@ -400,7 +401,9 @@ impl Block {
         horizontal_scroll.style().restrict_scroll_to_axis = Some(true);
         let horizontal_scroll_handle =
             TableUiOverlayStore::horizontal_scroll_handle(table_entity_id, cx);
-        horizontal_scroll = horizontal_scroll.track_scroll(&horizontal_scroll_handle);
+        horizontal_scroll = horizontal_scroll
+            .track_scroll(&horizontal_scroll_handle)
+            .on_scroll(claim_table_horizontal_scroll_event);
 
         let is_first_slice = slice_edges.first;
         let bounds_probe_block = weak_table_block.clone();

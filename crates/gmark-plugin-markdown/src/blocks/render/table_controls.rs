@@ -16,6 +16,24 @@ pub(super) const TABLE_HOVER_BLEED_LEFT: f32 = 22.0;
 pub(super) const TABLE_HOVER_BLEED_RIGHT: f32 = 20.0;
 const MORE_HORIZONTAL_ICON: &str = "icon/ui/more-horizontal.svg";
 
+/// 表格横向容器声明纯横向事件归属：同元素上自定义 `on_scroll` 先注册、内置滚动处理器后注册，
+/// 冒泡反序使内置先按 restrict 轴应用偏移，随后本监听停止纯横向事件继续冒泡，
+/// 避免祖先容器把 x 再映射为 y；普通纵滚与双轴触控板事件仍继续冒泡。
+/// 判定只按事件轴，不依赖速度、步长或平台来源。
+pub(super) fn claim_table_horizontal_scroll_event(
+    event: &ScrollEvent,
+    _window: &mut Window,
+    cx: &mut App,
+) {
+    let horizontal_only = match event.delta {
+        ScrollDelta::Pixels(delta) => f32::from(delta.x) != 0.0 && f32::from(delta.y) == 0.0,
+        ScrollDelta::Lines(delta) => delta.x != 0.0 && delta.y == 0.0,
+    };
+    if horizontal_only {
+        cx.stop_propagation();
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TableUiEntry {
     pub(super) hovered_cell: Option<(usize, usize)>,

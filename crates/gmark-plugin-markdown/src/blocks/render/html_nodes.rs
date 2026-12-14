@@ -345,6 +345,7 @@ impl Block {
         }
     }
 
+    /// 将安全 HTML 表格按列数下限与节点样式渲染为原生表格，并由带事件归属声明的横向滚动容器承载溢出。
     pub(super) fn render_html_table(
         &self,
         node: &HtmlNode,
@@ -374,6 +375,7 @@ impl Block {
             .min(16);
         let min_width = (column_count as f32 * 112.0).clamp(240.0, 1_792.0);
         let mut table = div()
+            .debug_selector(|| "html-table-content".to_owned())
             .min_w(px(min_width))
             .border(px(1.0))
             .border_color(theme.colors.workbench.border_subtle)
@@ -388,9 +390,11 @@ impl Block {
                 "html-table-scroll-{}",
                 self.record.id
             )))
+            .debug_selector(|| "html-table-scroll".to_owned())
             .w_full()
             .min_w(px(0.0))
             .overflow_x_scroll()
+            .on_scroll(super::table_controls::claim_table_horizontal_scroll_event)
             .child(table);
         scroll.style().restrict_scroll_to_axis = Some(true);
         scroll.into_any_element()
