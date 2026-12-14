@@ -124,6 +124,18 @@ impl MarkdownView {
             };
             if let Some(desired_y) = desired_y {
                 let max_scroll = self.rendered_virtual.max_scroll_offset_y().max(0.0);
+                // 聚焦行切换会经 `ListState::splice_focusable` 临时清空该行高度，
+                // 此时 max_scroll 小于当前滚动偏移；若直接夹取会把视口错误推进到后续切片，
+                // 保留揭示请求等待下一次布局测量出真实行高后再最小滚动。
+                if actual_y < -max_scroll - 0.5 {
+                    if pending.attempts < TABLE_CELL_REVEAL_RETRY_LIMIT {
+                        pending.attempts = pending.attempts.saturating_add(1);
+                        self.pending_table_cell_reveal = Some(pending);
+                        cx.notify();
+                        return true;
+                    }
+                    return changed;
+                }
                 let desired_y = desired_y.clamp(-max_scroll, 0.0);
                 if (desired_y - actual_y).abs() > 0.5 {
                     self.set_reading_scroll_y(desired_y);

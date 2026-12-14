@@ -595,6 +595,11 @@ impl MarkdownView {
                 });
                 self.rendered_virtual
                     .update_focused_row(focused_row, |_| focused_handle.clone());
+                // 用户点击/聚焦切换优先于尚未完成的程序化行级 settle；否则旧目标
+                // 会在焦点句柄替换后的临时高度上夹取滚动，把视口拖离刚编辑的行。
+                if self.pending_rendered_scroll_target.is_none() {
+                    self.pending_rendered_scroll_line_settle = None;
+                }
             }
         }
 
@@ -698,13 +703,22 @@ impl MarkdownView {
                         let actual_y = self.reading_scroll_offset_y();
                         let max_scroll = self.reading_max_scroll_y().max(0.0);
                         let desired_y = actual_y + viewport_top - target_y;
-                        let new_y = desired_y.clamp(-max_scroll, 0.0);
-                        if (new_y - actual_y).abs() > 0.5 {
-                            self.set_reading_scroll_y(new_y);
-                        }
-                        if (new_y - desired_y).abs() > 0.5 && remaining > 1 {
-                            // 列表下方未物化切片尚按估算高度参与 max_scroll，
-                            // 首次校正会被夹在切片底部；下一帧新切片测量后再对齐目标行。
+                        // 聚焦行重挂焦点句柄时 ListState 会暂时清掉该行高度，使
+                        // max_scroll 小于当前偏移；该帧不能据此夹取，否则会跳到后续切片。
+                        if actual_y >= -max_scroll - 0.5 {
+                            let new_y = desired_y.clamp(-max_scroll, 0.0);
+                            if (new_y - actual_y).abs() > 0.5 {
+                                self.set_reading_scroll_y(new_y);
+                            }
+                            if (new_y - desired_y).abs() > 0.5 && remaining > 1 {
+                                // 列表下方未物化切片尚按估算高度参与 max_scroll，
+                                // 首次校正会被夹在切片底部；下一帧新切片测量后再对齐目标行。
+                                self.pending_rendered_scroll_line_settle =
+                                    Some((target_entity, source_line, remaining - 1));
+                                cx.notify();
+                            }
+                        } else if remaining > 1 {
+                            // 该帧总高尚未恢复，保留待校正请求等下一次布局后再计算。
                             self.pending_rendered_scroll_line_settle =
                                 Some((target_entity, source_line, remaining - 1));
                             cx.notify();

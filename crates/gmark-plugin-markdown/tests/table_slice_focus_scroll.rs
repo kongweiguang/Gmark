@@ -587,6 +587,59 @@ fn insert_cell_text_in_frames(
     }
 }
 
+/// 实机 D11 时序回归：GoToLine 后仅绘制一帧，行级 settle 尚未完成时立即点击并编辑
+/// 第 80 行末格；聚焦句柄替换不得让收缩后的 ListState 高度夹取滚动而跳到后续切片。
+#[gpui::test]
+fn boundary_row80_click_while_line_settle_pending_keeps_viewport(cx: &mut TestAppContext) {
+    let (source, row80_line) = boundary_table_source();
+    let (_dir, view, vcx) = open_markdown(&source, cx);
+    vcx.simulate_resize(size(px(1200.0), px(800.0)));
+    vcx.update(|window, _| {
+        window.activate_window();
+    });
+    render_frames(vcx, &view, 3);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(row80_line, None, cx);
+        });
+    });
+    // 只绘制一帧，刻意保留尚未完成的行级 settle，再模拟真实用户立即点击边界行。
+    render_frames(vcx, &view, 1);
+    let cell80 = vcx.read(|cx| table_cell(view.read(cx), 80, 5, cx));
+    let click_bounds = vcx
+        .read(|cx| cell80.read(cx).last_bounds)
+        .expect("row 80 cell must be laid out after GoToLine frame");
+    let offset_before_click = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+    vcx.simulate_click(click_bounds.center(), Modifiers::none());
+    render_frames(vcx, &view, 4);
+    assert_cell_focused(vcx, &cell80, "row 80 last cell click with pending settle");
+    assert_cell_visible_in_viewport(
+        vcx,
+        &view,
+        &cell80,
+        "after clicking row 80 with pending settle",
+    );
+    let offset_after_click = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+    assert!(
+        offset_after_click > offset_before_click - 120.0,
+        "clicking row 80 must not jump to a later slice: {offset_before_click} -> {offset_after_click}"
+    );
+
+    replace_cell_text(vcx, &cell80, "D8TAB80");
+    render_frames(vcx, &view, 4);
+    let text80 = vcx.read(|cx| cell80.read(cx).display_text().to_owned());
+    assert!(
+        text80.contains("D8TAB80"),
+        "row 80 marker must land in the clicked cell: {text80:?}"
+    );
+    assert_cell_visible_in_viewport(vcx, &view, &cell80, "after typing row 80 marker");
+    let offset_after_typing = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+    assert!(
+        (offset_after_typing - offset_after_click).abs() < 2.0,
+        "typing row 80 must keep its stable viewport anchor: {offset_after_click} -> {offset_after_typing}"
+    );
+}
+
 /// 实机 D9 同构回归：跳转第 87 行（第 80 行尾切片末格）后点击输入多帧，
 /// 视口在 Tab 前不得跳到后续切片，Tab 到第 81 行后目标仍须可见且数据正确。
 #[gpui::test]

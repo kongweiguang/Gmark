@@ -1753,7 +1753,11 @@ mod tests {
             callout_body_gap: 6.0,
         };
         let old_meta = table_meta(MAX_TABLE_BODY_ROWS_PER_ROW * 3);
-        let old_plan = build_row_plan(&[old_meta.clone()], RowPlanOptions::default(), gap);
+        let old_plan = build_row_plan(
+            std::slice::from_ref(&old_meta),
+            RowPlanOptions::default(),
+            gap,
+        );
         let same_plan = build_row_plan(&[old_meta], RowPlanOptions::default(), gap);
         let mut moved_meta = table_meta(MAX_TABLE_BODY_ROWS_PER_ROW * 3);
         moved_meta.source_line = 12;
