@@ -18,7 +18,7 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{
     RecoveredResidentDocument, ResidentFileFingerprint, ResidentRecoveryJournal,
-    ResidentRecoveryReadStatus, load_resident_recovery_journals,
+    ResidentRecoveryReadStatus, fingerprint_resident_file, load_resident_recovery_journals,
     replay_resident_recovery_journal_with_metadata,
 };
 use serde::{Deserialize, Serialize};
@@ -243,6 +243,23 @@ impl RecoveryBackend for RecoveryJournal {
 }
 
 impl RecoveredDocument {
+    /// Re-checks the recorded base fingerprint before trusting the original
+    /// file's encoding at recovery time. Recovery journals intentionally keep
+    /// their existing wire format, so encoding can only be proven while the
+    /// on-disk base file is still byte-identical to the journal baseline.
+    #[must_use]
+    pub fn original_file_matches_base(&self) -> bool {
+        let (Some(path), Some(expected)) =
+            (self.file_path.as_deref(), self.base_fingerprint.as_ref())
+        else {
+            return false;
+        };
+        fingerprint_resident_file(path)
+            .ok()
+            .map(FileFingerprint::from)
+            .is_some_and(|actual| &actual == expected)
+    }
+
     fn from_runtime(
         document: RecoveredResidentDocument,
         anchor_affinity: Option<SourceAffinity>,

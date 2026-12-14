@@ -10,12 +10,118 @@ use gmark_paged_document::{
 };
 use gmark_ui::text::SourceLineEvent;
 use gmark_ui::text_editing::clamp_grapheme_boundary;
-use gpui::{ClipboardItem, Context, Focusable as _, Pixels, ScrollStrategy, Window};
+use gpui::{App, ClipboardItem, Context, Focusable as _, Pixels, ScrollStrategy, Window};
 
 use crate::i18n;
 
 use super::selection::{SourceTextPoint, SourceTextRange, extract_cross_line_edit_replacement};
 use super::{SourceSurfaceEvent, SourceSurfaceView};
+
+/// Bounded clipboard result for Source paste; oversized must be reported rather
+/// than silently treated as an empty clipboard.
+enum BoundedSourceClipboard {
+    Empty,
+    Text(String),
+    Oversized,
+}
+
+/// Tests use the isolated GPUI clipboard; production first proves the native
+/// clipboard accepted the write before Cut is allowed to delete selected text.
+fn accept_native_clipboard_write(cx: &App, text: &str) -> bool {
+    if cx.is_test() {
+        return true;
+    }
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text.to_owned()))
+        .is_ok()
+}
+
+#[cfg(target_os = "windows")]
+/// Decodes UTF-16LE clipboard text only up to `max_bytes`; an embedded NUL
+/// terminates the Win32 string, while overflow returns Err before retention.
+fn decode_bounded_utf16(bytes: &[u8], max_bytes: usize) -> Result<Option<String>, ()> {
+    let mut text = String::new();
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|chunk| u16::from_le_bytes(*chunk))
+        .take_while(|unit| *unit != 0);
+    for decoded in char::decode_utf16(units) {
+        let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+        if text.len().saturating_add(character.len_utf8()) > max_bytes {
+            return Err(());
+        }
+        text.push(character);
+    }
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let text = if text.contains('\r') {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    };
+    if text.len() > max_bytes {
+        return Err(());
+    }
+    Ok(Some(text))
+}
+
+#[cfg(target_os = "windows")]
+/// Reads CF_UNICODETEXT from one native clipboard open after checking the
+/// declared global size, avoiding the unbounded allocation of a plain GPUI read.
+fn read_windows_clipboard_text() -> BoundedSourceClipboard {
+    const CF_UNICODETEXT: u32 = 13;
+    let Ok(_clipboard) = clipboard_win::Clipboard::new_attempts(3) else {
+        return BoundedSourceClipboard::Empty;
+    };
+    let max_bytes = usize::try_from(MAX_SYSTEM_CLIPBOARD_BYTES).unwrap_or(usize::MAX);
+    let max_raw = max_bytes.saturating_mul(2).saturating_add(2);
+    let Some(raw_size) = clipboard_win::raw::size(CF_UNICODETEXT).map(|size| size.get()) else {
+        return BoundedSourceClipboard::Empty;
+    };
+    if raw_size > max_raw {
+        return BoundedSourceClipboard::Oversized;
+    }
+    if raw_size == 0 {
+        return BoundedSourceClipboard::Empty;
+    }
+    let mut bytes = vec![0u8; raw_size];
+    let Ok(copied) = clipboard_win::raw::get(CF_UNICODETEXT, &mut bytes) else {
+        return BoundedSourceClipboard::Empty;
+    };
+    if copied != raw_size {
+        return BoundedSourceClipboard::Empty;
+    }
+    match decode_bounded_utf16(&bytes, max_bytes) {
+        Ok(Some(text)) => BoundedSourceClipboard::Text(text),
+        Ok(None) => BoundedSourceClipboard::Empty,
+        Err(()) => BoundedSourceClipboard::Oversized,
+    }
+}
+
+/// Reads bounded plain text via the native path on Windows and the GPUI
+/// clipboard in tests/non-Windows, keeping paste allocation bounded everywhere.
+fn read_bounded_clipboard_text(cx: &App) -> BoundedSourceClipboard {
+    #[cfg(target_os = "windows")]
+    {
+        if !cx.is_test() {
+            return read_windows_clipboard_text();
+        }
+    }
+    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        return BoundedSourceClipboard::Empty;
+    };
+    let max_bytes = usize::try_from(MAX_SYSTEM_CLIPBOARD_BYTES).unwrap_or(usize::MAX);
+    if text.len() > max_bytes {
+        BoundedSourceClipboard::Oversized
+    } else if text.is_empty() {
+        BoundedSourceClipboard::Empty
+    } else {
+        BoundedSourceClipboard::Text(text)
+    }
+}
 
 impl SourceSurfaceView {
     /// Commits a byte-range replacement on the shared document with read-only & reload guards.
@@ -156,6 +262,11 @@ impl SourceSurfaceView {
             return false;
         }
         if let Some(text) = self.read_bounded_selection_text(range, MAX_SYSTEM_CLIPBOARD_BYTES) {
+            if !accept_native_clipboard_write(cx, &text) {
+                self.error = Some(i18n::clipboard_copy_failed_error(cx));
+                cx.notify();
+                return false;
+            }
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.error = None;
             cx.notify();
@@ -178,21 +289,39 @@ impl SourceSurfaceView {
         }
     }
 
-    /// Pastes clipboard text into the active selection with oversized-payload protection.
-    pub fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
+    /// Defers paste behind an active native IME composition, then commits once
+    /// the terminal event arrives, sharing the same bounded snapshot path.
+    pub fn paste_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_read_only() {
             return;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        if u64::try_from(text.len()).map_or(true, |bytes| bytes > MAX_SYSTEM_CLIPBOARD_BYTES) {
-            self.error = Some(i18n::clipboard_paste_limit_error(cx));
+        if self.has_active_ime_composition(cx) {
+            if matches!(window.finish_ime_composition(), Ok(true)) {
+                self.pending_paste_after_ime = true;
+            }
             cx.notify();
             return;
         }
-        let range = self.document.selection().range();
-        let _ = self.replace_document_range(range, &text, cx);
+        self.paste_from_clipboard_now(cx);
+    }
+
+    /// Applies the bounded clipboard text to the active selection only after
+    /// the caller confirmed no IME composition owns the target.
+    fn paste_from_clipboard_now(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() {
+            return;
+        }
+        match read_bounded_clipboard_text(cx) {
+            BoundedSourceClipboard::Text(text) => {
+                let range = self.document.selection().range();
+                let _ = self.replace_document_range(range, &text, cx);
+            }
+            BoundedSourceClipboard::Oversized => {
+                self.error = Some(i18n::clipboard_paste_limit_error(cx));
+                cx.notify();
+            }
+            BoundedSourceClipboard::Empty => {}
+        }
     }
 
     /// Selects logical line range and projects highlights onto mounted `SourceLine` views.
@@ -482,6 +611,13 @@ impl SourceSurfaceView {
             }
             SourceLineEvent::ImeCompositionEnded { .. } => {
                 self.typing_group = None;
+                if self.pending_paste_after_ime
+                    && !self.is_read_only()
+                    && !self.has_active_ime_composition(cx)
+                {
+                    self.pending_paste_after_ime = false;
+                    self.paste_from_clipboard_now(cx);
+                }
                 cx.notify();
             }
             SourceLineEvent::ImeCompositionFinishFailed => {

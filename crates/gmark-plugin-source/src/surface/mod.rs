@@ -121,6 +121,8 @@ pub struct SourceSurfaceView {
     pub(super) source_row_height: f32,
     pub(super) document_epoch: u64,
     pub(super) last_observed_revision: u64,
+    /// 最近一次已完成后置清理的 `(revision, target_path)`；轮询 `Saved` 时据此幂等跳过。
+    pub(super) last_completed_save: Option<(u64, PathBuf)>,
     pub(super) row_cache: BTreeMap<usize, Arc<BoundedLineWindow>>,
     pub(super) row_lines: BTreeMap<usize, Entity<SourceLine>>,
     pub(super) row_subscriptions: BTreeMap<usize, Subscription>,
@@ -186,6 +188,8 @@ pub struct SourceSurfaceView {
     pub(super) pending_pane_events: Vec<PaneItemEvent>,
     pub(super) last_visible_lines: Range<usize>,
     pub(super) suppress_line_edit_sync: bool,
+    /// 粘贴请求等待活动 IME 终态后再提交，避免在组合中直接改写共享正文。
+    pub(super) pending_paste_after_ime: bool,
 }
 
 impl EventEmitter<SourceSurfaceEvent> for SourceSurfaceView {}
@@ -338,6 +342,7 @@ impl SourceSurfaceView {
             source_row_height: FALLBACK_SOURCE_ROW_HEIGHT,
             document_epoch: 1,
             last_observed_revision: initial_revision,
+            last_completed_save: None,
             row_cache: BTreeMap::new(),
             row_lines: BTreeMap::new(),
             row_subscriptions: BTreeMap::new(),
@@ -403,6 +408,7 @@ impl SourceSurfaceView {
             pending_pane_events: Vec::new(),
             last_visible_lines: 0..1,
             suppress_line_edit_sync: false,
+            pending_paste_after_ime: false,
         };
         if !view.is_paged() {
             view.ensure_recovery_started();

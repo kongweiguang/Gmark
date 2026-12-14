@@ -12,8 +12,9 @@ use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, ExternalConflictModal, ModalDialogState, OutlineContribution, PaneItemHandle,
-    PaneItemId, PreparedSave, SaveMode, StatusBarContribution, Workbench,
+    DocumentCommand, DocumentDiffModal, ExternalConflictModal, ModalDialogState,
+    OutlineContribution, PaneItemHandle, PaneItemId, PreparedSave, SaveMode, StatusBarContribution,
+    Workbench,
 };
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render,
@@ -441,6 +442,40 @@ async fn quit_application_update_aborts_on_unresolved_external_conflict(cx: &mut
                     document_id: DocumentId::new(),
                     target_path: PathBuf::from("conflicted.md"),
                     message: SharedString::from("changed on disk"),
+                }),
+                cx,
+            );
+            assert_eq!(
+                request_update_quit_application(cx),
+                QuitRequestOutcome::Scheduled
+            );
+        });
+    });
+
+    cx.run_until_parked();
+
+    let (phase, outcome) = cx.update(|cx| {
+        (
+            QuitCoordinator::phase(cx),
+            QuitCoordinator::last_outcome(cx),
+        )
+    });
+    assert_eq!(phase, QuitPhase::Idle);
+    assert_eq!(outcome, Some(QuitRequestOutcome::Aborted));
+}
+
+/// 普通文件对比弹窗同样属于未解决差异审阅，更新退出时必须中止而不是直接关窗。
+#[gpui::test]
+async fn quit_application_update_aborts_on_document_diff_modal(cx: &mut TestAppContext) {
+    init_workbench_quit_test_app(cx);
+
+    let (wb, visual) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual.update(|_window, cx| {
+        wb.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::DocumentDiff(DocumentDiffModal {
+                    left_path: PathBuf::from("left.md"),
+                    right_path: PathBuf::from("right.md"),
                 }),
                 cx,
             );

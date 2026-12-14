@@ -346,6 +346,30 @@ pub(super) fn parse_inline_image(
     Some(end_index + 1)
 }
 
+/// 从标签 token 构造保留逐字样式的临时树，避免规范化行内链接时丢失外层强调标记。
+fn inline_label_tree_from_tokens(tokens: &[CharToken]) -> InlineTextTree {
+    let mut fragments: Vec<InlineFragment> = Vec::new();
+    for token in tokens {
+        if let Some(last) = fragments.last_mut()
+            && last.style == token.style
+            && last.html_style == token.html_style
+        {
+            last.text.push(token.ch);
+        } else {
+            fragments.push(InlineFragment {
+                text: token.ch.to_string(),
+                style: token.style,
+                html_style: token.html_style,
+                link: None,
+                footnote: None,
+                math: None,
+                image: None,
+            });
+        }
+    }
+    InlineTextTree::from_fragments(fragments)
+}
+
 pub(super) fn parse_inline_link(
     tokens: &[CharToken],
     index: usize,
@@ -357,8 +381,7 @@ pub(super) fn parse_inline_link(
     let located = locate_inline_link(tokens, index, reference_definitions)?;
     let label_end = located.label_end;
     let label_tokens = &tokens[index + 1..label_end];
-    let label_markdown = tokens_to_string(label_tokens);
-    let mut label_result = InlineTextTree::plain(label_markdown)
+    let mut label_result = inline_label_tree_from_tokens(label_tokens)
         .normalize_inline_syntax_with_link_references(reference_definitions);
     apply_extra_style_to_fragments(
         &mut label_result.tree.fragments,

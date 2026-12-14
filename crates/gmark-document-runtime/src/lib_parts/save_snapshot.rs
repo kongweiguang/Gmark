@@ -93,8 +93,22 @@ impl DocumentSaveSnapshot {
     ) -> Result<FileIdentity, PagedDocumentError> {
         let path = path.as_ref();
         if let Some(plan) = &self.paged_save_plan {
-            let identity =
-                plan.save_snapshot_atomic_cancellable(self.snapshot.as_ref(), path, cancellation)?;
+            if plan.encoding() != &self.encoding {
+                return Err(PagedDocumentError::InvalidTransaction(
+                    "paged save plan encoding does not match the save snapshot".to_owned(),
+                ));
+            }
+            let expected = FileSource::open(path)?.identity()?;
+            let expected_runtime = FileIdentity::from(&expected);
+            if !runtime_identity_matches(&self.identity, &expected_runtime) {
+                return Err(PagedDocumentError::SourceChanged);
+            }
+            let identity = plan.save_snapshot_atomic_cancellable_with_identity(
+                self.snapshot.as_ref(),
+                path,
+                &expected,
+                cancellation,
+            )?;
             self.remember_paged_identity(identity.clone());
             return Ok(FileIdentity::from(&identity));
         }
@@ -144,6 +158,11 @@ impl DocumentSaveSnapshot {
     ) -> Result<FileIdentity, PagedDocumentError> {
         let path = path.as_ref();
         if let Some(plan) = &self.paged_save_plan {
+            if plan.encoding() != &self.encoding {
+                return Err(PagedDocumentError::InvalidTransaction(
+                    "paged save plan encoding does not match the save snapshot".to_owned(),
+                ));
+            }
             let identity = plan.save_snapshot_atomic_as_cancellable(
                 self.snapshot.as_ref(),
                 path,

@@ -53,11 +53,15 @@ gmark-source-tools = { path = "../gmark-source-tools", default-features = false 
 gmark-ui = { path = "../gmark-ui", default-features = false }
 gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gpui = { workspace = true }
+arboard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 unicode-segmentation.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = { version = "=5.4.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 gmark-workbench = { path = "../gmark-workbench" }

@@ -360,7 +360,7 @@ impl SourceSurfaceView {
             }
             SourceLineHostAction::Copy => self.copy_selection(cx),
             SourceLineHostAction::Cut => self.cut_selection(cx),
-            SourceLineHostAction::Paste => self.paste_from_clipboard(cx),
+            SourceLineHostAction::Paste => self.paste_from_clipboard(window, cx),
             SourceLineHostAction::Undo => {
                 if self.has_active_ime_composition(cx) {
                     let _ = window.finish_ime_composition();

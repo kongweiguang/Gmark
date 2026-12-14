@@ -28,6 +28,7 @@ use gpui::{App, Global};
 pub(crate) use gmark_application::DocumentServiceError;
 use gmark_application::{DocumentProbePort, FileWatchHandle, FileWatchSignal, FileWatcherPort};
 
+mod diff_host;
 #[path = "document_service_types.rs"]
 mod types;
 
@@ -85,6 +86,7 @@ impl DocumentProbePort for InfraDocumentProbePort {
 #[derive(Clone)]
 pub(crate) struct DocumentService {
     inner: gmark_application::DocumentService,
+    diff_state: Arc<diff_host::DiffHostState>,
 }
 
 impl Global for DocumentService {}
@@ -103,12 +105,28 @@ impl DocumentService {
                 Arc::new(InfraFileWatcherPort),
                 Arc::new(InfraDocumentProbePort),
             ),
+            diff_state: Arc::new(diff_host::DiffHostState::default()),
         }
     }
 
-    /// 在 GPUI 应用上下文中安装全局文档服务。
+    /// 在 GPUI 应用上下文中安装全局文档服务与差异桥接句柄，供工作台读写共享快照与事务。
     pub(crate) fn init(cx: &mut App) {
-        cx.set_global(Self::new());
+        let service = Self::new();
+        let host = diff_host::RootDocumentDiffHost::new(
+            service.inner.clone(),
+            Arc::clone(&service.diff_state),
+        );
+        cx.set_global(service);
+        cx.set_global(gmark_workbench::contracts::DocumentDiffHostHandle::new(
+            Arc::new(host),
+        ));
+    }
+
+    /// 记录恢复对比种子；共享包装层与 Paged 恢复窗口入口都经此登记原文件路径。
+    pub(crate) fn record_recovery_seed(&self, document_id: DocumentId, file_path: PathBuf) {
+        if let Err(error) = self.diff_state.record_recovery(document_id, file_path) {
+            eprintln!("failed to record recovery diff seed: {error}");
+        }
     }
 
     /// 返回底层纯应用层 `gmark_application::DocumentService`，供组合根与 `OpenRouter` 共享同一注册表与监视器。
@@ -232,15 +250,19 @@ impl DocumentService {
             .map(SharedResidentOpen::from_app)
     }
 
-    /// 委托纯应用层服务注册崩溃恢复文档。
+    /// 委托纯应用层服务注册崩溃恢复文档，并记录原文件路径供恢复对比 UI 捕获。
     pub(crate) fn open_recovery(
         &self,
         document_id: DocumentId,
         source: ResidentMarkdownSource,
     ) -> Result<SharedResidentOpen, gmark_application::DocumentServiceError> {
-        self.inner
+        let recovery_path = source.inner.file_identity.path.clone();
+        let opened = self
+            .inner
             .open_recovery(document_id, source.inner)
-            .map(SharedResidentOpen::from_app)
+            .map(SharedResidentOpen::from_app)?;
+        self.record_recovery_seed(document_id, recovery_path);
+        Ok(opened)
     }
 
     #[cfg(test)]

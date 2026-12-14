@@ -14,7 +14,9 @@ use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy, Task};
 
 use crate::highlight::{compute_highlight_batch, highlight_language_key};
 use crate::i18n;
-use crate::shared_doc::{events_include_body_change, events_include_external_conflict};
+use crate::shared_doc::{
+    events_include_body_change, events_latest_external_conflict_sequence, events_saved_identity,
+};
 use crate::window::{
     BoundedLineWindow, MAX_SOURCE_CACHED_ROWS, SOURCE_LIST_WINDOW_ROWS, read_bounded_line_window,
     source_list_origin_for_target,
@@ -224,7 +226,24 @@ impl SourceSurfaceView {
         if events_include_body_change(&events, document_id) {
             self.sync_from_shared_document(cx);
         }
-        if events_include_external_conflict(&events, document_id) {
+        let saved = events_saved_identity(&events, document_id);
+        let conflict_sequence = events_latest_external_conflict_sequence(&events, document_id);
+        let saved_sequence = saved.as_ref().map(|(sequence, _, _)| *sequence);
+        let conflict_active = conflict_sequence
+            .is_some_and(|sequence| saved_sequence.is_none_or(|saved| sequence > saved));
+        if let Some((_, revision, identity)) = saved {
+            let target_path = if identity.canonical_path.as_os_str().is_empty() {
+                self.file_path.clone()
+            } else {
+                Some(identity.canonical_path)
+            };
+            if let Some(target_path) = target_path
+                && !target_path.as_os_str().is_empty()
+            {
+                self.apply_save_completion(&target_path, revision, cx);
+            }
+        }
+        if conflict_active {
             self.handle_external_conflict_detected(cx);
         }
         false

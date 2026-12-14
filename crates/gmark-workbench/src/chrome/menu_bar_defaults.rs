@@ -329,6 +329,14 @@ pub(super) fn build_view_menu(strings: &I18nStrings, state: &MenuBarRuntimeState
                 key(ShortcutCommand::CommandPalette),
                 "shell:command_palette",
             ),
+            menu_shell_item(
+                "menu.view.compare_files",
+                crate::i18n::document_diff_compare_files_label(strings),
+                None,
+                false,
+                CommandCapabilityRequirement::Always,
+                ShellChromeAction::Custom("shell:compare_files".into()),
+            ),
             menu_doc_item(
                 "menu.view.toggle_mode",
                 strings.preferences_shortcut_toggle_view_mode.clone(),

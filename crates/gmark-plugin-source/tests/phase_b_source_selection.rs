@@ -430,9 +430,11 @@ async fn cross_line_editing_undo_select_all_and_grapheme_count(cx: &mut TestAppC
     cx.dispatch_action(Delete);
     cx.run_until_parked();
     assert_eq!(full_doc_text(&view, cx), "");
-    view.update(cx, |v, cx| {
+    view.update(cx, |_v, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string("pasted\nlines".to_owned()));
-        v.paste_from_clipboard(cx);
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.paste_from_clipboard(window, cx));
     });
     assert_eq!(full_doc_text(&view, cx), "pasted\nlines");
 }
@@ -499,9 +501,11 @@ async fn read_only_and_paged_large_file_cross_line_selection_and_copy(cx: &mut T
     cx.dispatch_action(DeleteBack);
     ro_view.update(cx, |v, cx| {
         v.cut_selection(cx);
-        v.paste_from_clipboard(cx);
         assert!(!v.replace_document_range(0..5, "MUT", cx));
         assert!(!v.is_dirty());
+    });
+    cx.update(|window, cx| {
+        ro_view.update(cx, |v, cx| v.paste_from_clipboard(window, cx));
     });
     assert_eq!(full_doc_text(&ro_view, cx), ro_text);
 

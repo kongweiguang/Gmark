@@ -99,7 +99,8 @@ pub use mode::{
 pub use overlays::build_table_axis_context_menu_request_with_strings;
 pub use shared_doc::{
     MarkdownRecoveryCheckpointState, SharedMarkdownDocument, build_markdown_session_for_path,
-    events_include_body_change, events_include_external_conflict, markdown_encoding_label,
+    events_include_body_change, events_include_external_conflict,
+    events_latest_external_conflict_sequence, events_saved_identity, markdown_encoding_label,
     markdown_format_id,
 };
 pub use status_metrics::count_characters;
@@ -168,7 +169,7 @@ pub struct MarkdownView {
     pub(super) prepared_projection: Option<PreparedProjection>,
     pub(super) projection_runtime: projection_runtime::ProjectionRuntime,
     pub(super) layout_cache_state: layout_cache_wiring::ViewLayoutCacheState,
-    pub(super) block_subscriptions: HashMap<EntityId, Subscription>,
+    pub(super) block_subscriptions: HashMap<EntityId, Vec<Subscription>>,
     pub(super) active_block_id: Option<EntityId>,
     pub(super) active_source_line: usize,
     pub(super) live_cursor_position: Option<(usize, usize)>,
@@ -189,6 +190,7 @@ pub struct MarkdownView {
     pub(super) go_to_visible: bool,
     pub(super) go_to_input: Entity<TextInput>,
     pub(super) link_completion: Option<WorkspaceLinkCompletionState>,
+    pub(super) image_paste_generations: context_menu::clipboard_paste::ImagePasteGenerationTracker,
     pub(super) workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
     pub(super) back_history: Vec<MarkdownNavigationEntry>,
     pub(super) forward_history: Vec<MarkdownNavigationEntry>,
@@ -198,6 +200,8 @@ pub struct MarkdownView {
     pub(super) saving: bool,
     pub(super) reloading: bool,
     pub(super) last_observed_revision: u64,
+    /// 最近一次已完成后置清理的 `(revision, target_path)`；轮询 `Saved` 时据此幂等跳过。
+    pub(super) last_completed_save: Option<(u64, PathBuf)>,
     pub(super) accessibility_revision: u64,
     pub(super) status_message: Option<SharedString>,
     pub(super) error: Option<SharedString>,
@@ -344,6 +348,8 @@ impl MarkdownView {
             go_to_visible: false,
             go_to_input,
             link_completion: None,
+            image_paste_generations:
+                context_menu::clipboard_paste::ImagePasteGenerationTracker::default(),
             workspace_markdown_provider: config.workspace_markdown_provider,
             back_history: Vec::new(),
             forward_history: Vec::new(),
@@ -353,6 +359,7 @@ impl MarkdownView {
             saving: false,
             reloading: false,
             last_observed_revision,
+            last_completed_save: None,
             accessibility_revision: 1,
             status_message: None,
             error: None,
@@ -580,14 +587,17 @@ impl MarkdownView {
                     continue;
                 }
                 let changed = events_include_body_change(&events, document_id);
-                let external_conflict = events_include_external_conflict(&events, document_id);
+                let saved = events_saved_identity(&events, document_id);
+                let conflict_sequence =
+                    events_latest_external_conflict_sequence(&events, document_id);
+                let saved_sequence = saved.as_ref().map(|(sequence, _, _)| *sequence);
+                let conflict_active = conflict_sequence
+                    .is_some_and(|sequence| saved_sequence.is_none_or(|saved| sequence > saved));
+                let saved_completion = saved.map(|(_, revision, identity)| (revision, identity));
                 let alive = weak
                     .update(cx, |this, cx| {
                         this.invalidate_layout_cache_for_shared_events(&events, document_id, cx);
                         this.poll_live_mutation_resync(cx);
-                        if external_conflict {
-                            this.notify_external_conflict(cx);
-                        }
                         if changed {
                             let synced = this.sync_from_shared_document(cx);
                             if !synced
@@ -616,9 +626,24 @@ impl MarkdownView {
                                     == Some(this.document.revision())
                             {
                                 this.finish_projection_sync_ui(cx);
-                            } else if !external_conflict {
+                            } else if !conflict_active && saved_completion.is_none() {
                                 cx.notify();
                             }
+                        }
+                        if let Some((revision, identity)) = saved_completion {
+                            let target_path = if identity.canonical_path.as_os_str().is_empty() {
+                                this.file_path.clone()
+                            } else {
+                                Some(identity.canonical_path)
+                            };
+                            if let Some(target_path) = target_path
+                                && !target_path.as_os_str().is_empty()
+                            {
+                                this.apply_save_completion(&target_path, revision, cx);
+                            }
+                        }
+                        if conflict_active {
+                            this.notify_external_conflict(cx);
                         }
                     })
                     .is_ok();

@@ -180,7 +180,9 @@ impl Render for SourceSurfaceView {
             .on_action(cx.listener(|this, _: &SelectAll, _window, cx| this.select_all_document(cx)))
             .on_action(cx.listener(|this, _: &Copy, _window, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &Cut, _window, cx| this.cut_selection(cx)))
-            .on_action(cx.listener(|this, _: &Paste, _window, cx| this.paste_from_clipboard(cx)))
+            .on_action(
+                cx.listener(|this, _: &Paste, window, cx| this.paste_from_clipboard(window, cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &FormatDocument, _window, cx| {
                     this.start_formatting(false, cx)

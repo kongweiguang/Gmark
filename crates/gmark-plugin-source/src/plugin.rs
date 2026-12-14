@@ -19,7 +19,7 @@ use gmark_document_core::{
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
+    DocumentCommand, DocumentEditBlock, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
     OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PreparedSave, SaveMode, StatusBarContribution,
 };
@@ -185,6 +185,21 @@ impl PaneItemHandle for SourcePaneItemHandle {
 
     fn can_detach(&self, cx: &App) -> DetachGuard {
         self.surface.read(cx).can_detach(cx)
+    }
+
+    fn edit_block(&self, cx: &App) -> Option<DocumentEditBlock> {
+        self.surface.read(cx).edit_block(cx)
+    }
+
+    fn acknowledge_bound_save(
+        &self,
+        target_path: &Path,
+        saved_revision: gmark_document_core::DocumentRevision,
+        cx: &mut App,
+    ) {
+        self.surface.update(cx, |view, cx| {
+            view.apply_save_completion(target_path, saved_revision, cx)
+        });
     }
 
     fn detach_state(&self, cx: &App) -> DetachedPaneState {

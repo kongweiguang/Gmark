@@ -5,23 +5,26 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
-use gmark_config::ResourceInsertBehavior;
-use gmark_infrastructure::resource_io::{
-    markdown_target, open_local_resource, resource_candidate_path, resource_markdown_for_path,
-};
+use gmark_document::Revision;
+use gmark_infrastructure::resource_io::open_local_resource;
 use gmark_markdown::{percent_decode_link_component, slugify};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gpui::{AppContext as _, Context, Entity, EntityId};
 
 use crate::blocks::{Block, BlockKind, BlockRecord, MermaidSvgExportRequest, PastedImageSource};
+use crate::markdown::image::ImageReferenceDefinitions;
 use crate::markdown::inline::InlineTextTree;
+use crate::markdown::link::LinkReferenceDefinitions;
+use crate::projection::PreparedBlockNode;
 use crate::render::mermaid::MermaidSvgRender;
 use crate::tree::DocumentTree;
 use crate::view_state::SharedMarkdownViewState;
 
 use super::MarkdownView;
 use super::overlays::build_mermaid_svg_overlay_request;
+use super::table_runtime::TableCellRuntimeContext;
 
 impl MarkdownView {
     /// 打开行内链接或资源链接：外链交系统浏览器、当前文档 `#锚点` 本地跳标题、其他本地文件经工作台事件应用内路由打开。
@@ -177,6 +180,19 @@ impl MarkdownView {
         if self.is_rendered_read_only() || lines.is_empty() {
             return;
         }
+        let structured_paste_candidate = lines.len() > 1
+            && leading.visible_text().is_empty()
+            && trailing.visible_text().is_empty()
+            && looks_like_structured_pasted_markdown(lines)
+            && (!split_physical_lines || lines.iter().any(|line| line.trim().is_empty()));
+        // 结构化粘贴需要按根路径重建元数据，虚拟树先显式完整物化，避免可见局部树
+        // 覆盖或丢失未物化的逻辑根；普通多行粘贴仍走下面的局部根事务。
+        if structured_paste_candidate
+            && self.tree.is_virtual()
+            && !self.ensure_full_tree_for_structural_command(cx)
+        {
+            return;
+        }
         if self.tree.is_virtual() {
             let root_ordinal = self
                 .tree
@@ -200,7 +216,7 @@ impl MarkdownView {
                         blk.sync_render_cache();
                         blk.move_to_with_preferred_x(caret, None, cx);
                     });
-                    self.commit_tree_to_shared_document(cx);
+                    self.commit_paste_tree(cx);
                     return;
                 }
                 block.update(cx, |blk, cx| {
@@ -252,12 +268,15 @@ impl MarkdownView {
                     })
                     .unwrap_or_default();
                 let relative = replacement.rfind(&last_md).unwrap_or(0);
-                let _ = self.commit_virtual_local_root_replacement(
+                let committed = self.commit_virtual_local_root_replacement(
                     ordinal..ordinal + 1,
                     &roots,
                     Some(old_start.saturating_add(relative as u64)),
                     cx,
                 );
+                if !committed {
+                    self.report_paste_commit_failure(cx);
+                }
                 return;
             }
         }
@@ -270,6 +289,10 @@ impl MarkdownView {
         let Some(location) = self.tree.find_block_location(entity_id) else {
             return;
         };
+        if structured_paste_candidate && self.paste_structured_markdown_lines(entity_id, lines, cx)
+        {
+            return;
+        }
 
         let first_line = &lines[0];
         let mut first_title = leading;
@@ -282,7 +305,7 @@ impl MarkdownView {
                 blk.sync_render_cache();
                 blk.move_to_with_preferred_x(caret, None, cx);
             });
-            self.commit_tree_to_shared_document(cx);
+            self.commit_paste_tree(cx);
             return;
         }
 
@@ -329,10 +352,10 @@ impl MarkdownView {
             .insert_blocks_at(location.parent, location.index + 1, new_blocks, cx);
         self.resubscribe_blocks(cx);
         self.focus_block_on_next_frame(last_id, cx);
-        self.commit_tree_to_shared_document(cx);
+        self.commit_paste_tree(cx);
     }
 
-    /// 粘贴剪贴板图片或本地资源：落盘至文档资源目录并插入标准 Markdown 图片/资源语法。
+    /// 粘贴剪贴板图片或本地资源：后台原子落盘，校验目标修订/身份后一次提交。
     pub(super) fn paste_image_into_block(
         &mut self,
         entity_id: EntityId,
@@ -341,82 +364,112 @@ impl MarkdownView {
         trailing: InlineTextTree,
         cx: &mut Context<Self>,
     ) {
-        if self.is_rendered_read_only() {
-            return;
-        }
-        let Some(block) = self.tree.block_entity_by_id(entity_id) else {
-            return;
-        };
-        let behavior = crate::settings::MarkdownEditorSettings::image_paste_behavior(cx);
-        let snippet_result = match source {
-            PastedImageSource::ClipboardImage(image) => {
-                self.save_clipboard_image_snippet(image, behavior, cx)
-            }
-            PastedImageSource::LocalPath(path) | PastedImageSource::LocalResource(path) => {
-                resource_markdown_for_path("", path, self.file_path.as_deref(), behavior, None)
-                    .map(|(snippet, _)| snippet)
-            }
-        };
-        match snippet_result {
-            Ok(snippet) => {
-                let mut next_title = leading;
-                next_title.append_tree(InlineTextTree::from_markdown(&snippet));
-                let caret = next_title.visible_text().len();
-                next_title.append_tree(trailing);
-                block.update(cx, |blk, cx| {
-                    blk.record.set_title(next_title);
-                    blk.sync_render_cache();
-                    blk.move_to_with_preferred_x(caret, None, cx);
-                });
-                self.focus_block_on_next_frame(entity_id, cx);
-                self.commit_tree_to_shared_document(cx);
-            }
-            Err(error) => {
-                let ui = crate::i18n::markdown_strings(cx);
-                self.queue_notice(
-                    NoticeLevel::Error,
-                    format!("{}{error}", ui.image_paste_failed_prefix),
-                    cx,
-                );
-            }
-        }
+        self.paste_image_into_block_async(entity_id, leading, source, trailing, cx);
     }
 
-    fn save_clipboard_image_snippet(
+    /// 把转换后的多行 Markdown 转交统一的结构化粘贴路径，保证空前缀/带前后缀
+    /// 选区都由同一事务实现处理。
+    pub(super) fn paste_structured_markdown_lines(
+        &mut self,
+        entity_id: EntityId,
+        lines: &[String],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if lines.is_empty() {
+            return false;
+        }
+        self.paste_structured_markdown_with_prefix_suffix(
+            Some(entity_id),
+            &lines.join("\n"),
+            true,
+            cx,
+        )
+    }
+
+    /// 从当前文档已验证的投影按需复用引用定义索引，避免粘贴收尾时再次物化并扫描全文；
+    /// 仅接受同 `DocumentId` 的投影，后台投影尚未安装到新修订时沿用上一版索引，
+    /// 安装完成后由投影安装路径继续刷新到最新定义。
+    fn pasted_reference_definitions(
         &self,
-        image: &gpui::Image,
-        behavior: ResourceInsertBehavior,
-        cx: &Context<Self>,
-    ) -> anyhow::Result<String> {
-        let Some(doc_path) = self.file_path.as_deref() else {
-            let ui = crate::i18n::markdown_strings(cx);
-            anyhow::bail!("{}", ui.image_paste_needs_save);
-        };
-        let target_dir = resolve_clipboard_image_target_dir(doc_path, behavior)?;
-        std::fs::create_dir_all(&target_dir)?;
-        let ext = match image.format() {
-            gpui::ImageFormat::Png => "png",
-            gpui::ImageFormat::Jpeg => "jpg",
-            gpui::ImageFormat::Webp => "webp",
-            gpui::ImageFormat::Gif => "gif",
-            gpui::ImageFormat::Svg => "svg",
-            _ => "png",
-        };
-        let preferred = format!("pasted-image.{ext}");
-        let target = (0..)
-            .map(|idx| resource_candidate_path(&target_dir, &preferred, idx))
-            .find(|candidate| !candidate.exists())
-            .ok_or_else(|| anyhow::anyhow!("unable to allocate pasted image file path"))?;
-        std::fs::write(&target, image.bytes())?;
-        let link_target = match behavior {
-            ResourceInsertBehavior::None => markdown_target(None, &target)?,
-            ResourceInsertBehavior::CopyToDocumentFolder
-            | ResourceInsertBehavior::CopyToAssetsFolder
-            | ResourceInsertBehavior::CopyToNamedAssetsFolder => {
-                markdown_target(Some(doc_path), &target)?
-            }
-        };
-        Ok(format!("![image]({link_target})"))
+    ) -> Option<(
+        Arc<ImageReferenceDefinitions>,
+        Arc<LinkReferenceDefinitions>,
+    )> {
+        let document_id = self.document.document_id()?;
+        let projection = self.prepared_projection.as_ref()?;
+        if projection.document_id() != document_id {
+            return None;
+        }
+        Some((
+            Arc::new(projection.image_reference_definitions().clone()),
+            Arc::new(projection.link_reference_definitions().clone()),
+        ))
+    }
+
+    /// 为结构化粘贴新建的块与表格单元格补齐资源目录、引用定义和脚注上下文，
+    /// 避免新块在后续整视图同步前丢失相对图片/链接解析；只更新当前视图树，不重建全文。
+    pub(super) fn sync_pasted_block_runtime_contexts(&mut self, cx: &mut Context<Self>) {
+        let (image_defs, link_defs) = self.pasted_reference_definitions().unwrap_or_else(|| {
+            (
+                Arc::new(ImageReferenceDefinitions::new()),
+                Arc::new(LinkReferenceDefinitions::new()),
+            )
+        });
+        let base_dir = self
+            .file_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(Path::to_path_buf);
+        let read_only = self.is_rendered_read_only();
+        let revision = Revision::from_u64(self.document.revision());
+        let footnote_registry = Arc::clone(&self.footnote_registry);
+        for visible in self.tree.visible_blocks() {
+            visible.entity.update(cx, |block, cx| {
+                block.set_read_only(read_only);
+                block.set_document_revision(revision);
+                block.set_runtime_context_with_probe(
+                    base_dir.clone(),
+                    Arc::clone(&image_defs),
+                    Arc::clone(&link_defs),
+                    Arc::clone(&footnote_registry),
+                    cx,
+                );
+            });
+        }
+        self.sync_table_cell_runtime_contexts(
+            TableCellRuntimeContext {
+                base_dir: base_dir.as_ref(),
+                image_defs: &image_defs,
+                link_defs: &link_defs,
+                footnote_registry: &footnote_registry,
+                read_only,
+                revision,
+            },
+            cx,
+        );
+    }
+
+    /// 递归物化投影节点为带只读与修订信息的块实体。
+    pub(super) fn materialize_pasted_node(
+        &mut self,
+        node: &PreparedBlockNode,
+        read_only: bool,
+        revision: Revision,
+        cx: &mut Context<Self>,
+    ) -> Entity<Block> {
+        let record = node.record.clone();
+        let children = node
+            .children
+            .iter()
+            .map(|child| self.materialize_pasted_node(child, read_only, revision, cx))
+            .collect::<Vec<_>>();
+        cx.new(move |cx| {
+            let mut block = Block::with_record(cx, record);
+            block.children = children;
+            block.set_read_only(read_only);
+            block.set_document_revision(revision);
+            block
+        })
     }
 
     /// 解析文档内相对或绝对链接路径：优先尝试 UTF-8 安全的百分号解码路径，存在则采用，否则回退原路径以兼容字面 `%`。
@@ -599,6 +652,34 @@ impl MarkdownView {
     }
 }
 
+/// 判断多行粘贴是否包含需要投影级解析的 Markdown 结构，避免普通多行文本
+/// 改变既有逐行拆块语义。
+pub(super) fn looks_like_structured_pasted_markdown(lines: &[String]) -> bool {
+    lines.iter().enumerate().any(|(index, line)| {
+        let trimmed = line.trim_start();
+        trimmed.is_empty()
+            || trimmed.starts_with('|')
+            || trimmed.starts_with("```")
+            || trimmed.starts_with("~~~")
+            || trimmed.starts_with('#')
+            || trimmed.starts_with('>')
+            || trimmed.starts_with("-")
+            || trimmed.starts_with('*')
+            || trimmed.starts_with('+')
+            || trimmed.starts_with("$$")
+            || (index > 0
+                && trimmed
+                    .bytes()
+                    .all(|byte| matches!(byte, b'-' | b':' | b'|' | b' '))
+                && trimmed.contains('-'))
+            || (index > 0
+                && line
+                    .trim_end()
+                    .bytes()
+                    .all(|byte| matches!(byte, b'=' | b'-' | b' ')))
+    })
+}
+
 /// 在目标父目录创建临时文件并 `sync_all` 后原子替换目标路径，避免半写文件或孤立临时文件残留。
 fn write_bytes_atomically(target: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = match target.parent() {
@@ -613,30 +694,6 @@ fn write_bytes_atomically(target: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     temp.as_file().sync_all()?;
     temp.persist(target).map_err(|err| err.error)?;
     Ok(())
-}
-
-/// 按 4 种 `ResourceInsertBehavior` 计算剪贴板图片应落盘的目标目录。
-fn resolve_clipboard_image_target_dir(
-    doc_path: &Path,
-    behavior: ResourceInsertBehavior,
-) -> anyhow::Result<PathBuf> {
-    let parent = doc_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("document path has no parent directory"))?;
-    Ok(match behavior {
-        ResourceInsertBehavior::None | ResourceInsertBehavior::CopyToDocumentFolder => {
-            parent.to_path_buf()
-        }
-        ResourceInsertBehavior::CopyToAssetsFolder => parent.join("assets"),
-        ResourceInsertBehavior::CopyToNamedAssetsFolder => {
-            let stem = doc_path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .filter(|stem| !stem.trim().is_empty())
-                .unwrap_or("untitled");
-            parent.join(format!("{stem}.assets"))
-        }
-    })
 }
 
 fn parse_single_pasted_line(line: &str) -> BlockRecord {

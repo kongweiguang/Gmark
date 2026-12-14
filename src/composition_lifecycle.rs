@@ -3,7 +3,7 @@
 //! 桌面窗口生命周期接线：外部拖放打开、延迟自动保存调度、工作区会话持久化与 `[[` 链接补全数据源。
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,7 +35,7 @@ use super::update_wiring::sync_update_panel;
 
 const SESSION_PERSIST_DEBOUNCE: Duration = Duration::from_millis(350);
 
-/// 窗口级工作区 Markdown 文件快照，供 `[[` 工作区链接补全零阻塞读取。
+/// 窗口级工作区文件快照，供 Wiki 与标准链接补全零阻塞读取；索引与 Markdown 过滤由视图按需派生。
 pub(super) type WorkspaceMarkdownSnapshot = Arc<Mutex<Option<(PathBuf, Vec<PathBuf>)>>>;
 
 /// 构造传给 `MarkdownPluginFactory` 的实时 `WorkspaceMarkdownProvider`。
@@ -57,7 +57,7 @@ pub(super) fn build_typst_workspace_root_provider(
     })
 }
 
-/// 将侧栏当前工作区根目录与已扫描的 Markdown 文件列表同步到共享快照。
+/// 将侧栏当前工作区根目录与已扫描全部文件列表同步到共享快照，供标准链接补全覆盖非 Markdown 文件。
 pub(super) fn sync_workspace_markdown_snapshot(
     sidebar: &Entity<WorkspaceSidebarView>,
     snapshot: &WorkspaceMarkdownSnapshot,
@@ -65,14 +65,9 @@ pub(super) fn sync_workspace_markdown_snapshot(
 ) {
     let view = sidebar.read(cx);
     let next = view.workspace_root().map(|root| {
-        let mut md_files: Vec<PathBuf> = view
-            .all_files()
-            .iter()
-            .filter(|path| is_markdown_path(path))
-            .cloned()
-            .collect();
-        md_files.sort();
-        (root, md_files)
+        let mut files: Vec<PathBuf> = view.all_files().to_vec();
+        files.sort();
+        (root, files)
     });
     if let Ok(mut guard) = snapshot.lock() {
         *guard = next;
@@ -505,10 +500,4 @@ fn capture_window_geometry(window: &Window, cx: &App) -> WorkspaceSessionWindow 
         state,
         display_uuid: window.display(cx).and_then(|display| display.uuid().ok()),
     }
-}
-
-fn is_markdown_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
 }

@@ -19,7 +19,7 @@ use gmark_document_core::{
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
+    DocumentCommand, DocumentEditBlock, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
     OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PreparedSave, SaveMode, StatusBarContribution,
 };
@@ -40,6 +40,7 @@ pub struct MarkdownOpenOptions {
     pub loading_policy: LoadingPolicy,
     pub recovery_dir: Option<PathBuf>,
     pub event_sink: Option<PaneItemEventSink>,
+    /// 工作区文件快照；Wiki 过滤 Markdown，标准链接覆盖文件/图片与标题目标。
     pub workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
 }
 
@@ -150,6 +151,21 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
 
     fn can_detach(&self, cx: &App) -> DetachGuard {
         self.view.read(cx).can_detach(cx)
+    }
+
+    fn edit_block(&self, cx: &App) -> Option<DocumentEditBlock> {
+        self.view.read(cx).edit_block(cx)
+    }
+
+    fn acknowledge_bound_save(
+        &self,
+        target_path: &Path,
+        saved_revision: gmark_document_core::DocumentRevision,
+        cx: &mut App,
+    ) {
+        self.view.update(cx, |view, cx| {
+            view.apply_save_completion(target_path, saved_revision, cx)
+        });
     }
 
     fn detach_state(&self, cx: &App) -> DetachedPaneState {

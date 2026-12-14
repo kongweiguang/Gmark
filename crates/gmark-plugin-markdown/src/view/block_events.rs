@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use gmark_plugin_sdk::NoticeLevel;
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Window};
 
+use crate::blocks::interactions::deletion_clipboard::smart_paste::PasteIntent;
 use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
 use crate::markdown::table::TableAxisKind;
 use crate::tree::DocumentTree;
@@ -77,7 +78,11 @@ impl MarkdownView {
             let sub = cx.subscribe(&block, move |this, block, event, cx| {
                 this.handle_block_event(entity_id, block, event, cx);
             });
-            self.block_subscriptions.insert(entity_id, sub);
+            let paste_sub = cx.subscribe(&block, move |this, _block, intent: &PasteIntent, cx| {
+                this.handle_block_paste_request(entity_id, *intent, cx);
+            });
+            self.block_subscriptions
+                .insert(entity_id, vec![sub, paste_sub]);
         }
     }
 
@@ -113,7 +118,11 @@ impl MarkdownView {
             let sub = cx.subscribe(&block, move |this, block, event, cx| {
                 this.handle_block_event(entity_id, block, event, cx);
             });
-            self.block_subscriptions.insert(entity_id, sub);
+            let paste_sub = cx.subscribe(&block, move |this, _block, intent: &PasteIntent, cx| {
+                this.handle_block_paste_request(entity_id, *intent, cx);
+            });
+            self.block_subscriptions
+                .insert(entity_id, vec![sub, paste_sub]);
         }
     }
 
@@ -177,8 +186,8 @@ impl MarkdownView {
                 if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
                     self.sync_table_record_from_runtime(&binding.table_block, cx);
                 }
-                self.refresh_workspace_link_completion(&block, cx);
                 self.commit_tree_to_shared_document(cx);
+                self.refresh_workspace_link_completion(&block, cx);
                 self.sync_live_cursor_and_selection(cx);
                 self.sync_spellcheck_after_block_change(cx);
                 self.invalidate_layout_block_entity(entity_id, cx);
@@ -230,8 +239,15 @@ impl MarkdownView {
                 };
                 self.queue_notice(NoticeLevel::Warning, msg, cx);
             }
+            BlockEvent::RequestPasteTooLarge => {
+                self.report_paste_blocked(
+                    crate::blocks::interactions::deletion_clipboard::smart_paste::PasteBlockReason::InputTooLarge,
+                    cx,
+                );
+            }
             BlockEvent::ImeCompositionStarted => {
                 self.active_block_id = Some(entity_id);
+                self.cancel_workspace_link_completion(cx);
                 self.remeasure_rendered_entity(entity_id, cx);
                 self.bump_accessibility_revision();
                 cx.notify();
@@ -243,6 +259,7 @@ impl MarkdownView {
                     }
                     self.commit_tree_to_shared_document(cx);
                 }
+                self.refresh_workspace_link_completion(&block, cx);
                 self.remeasure_rendered_entity(entity_id, cx);
                 cx.notify();
             }
@@ -330,6 +347,7 @@ impl MarkdownView {
                 source,
                 trailing,
             } => {
+                self.active_block_id = Some(entity_id);
                 self.paste_image_into_block(
                     entity_id,
                     leading.clone(),

@@ -209,7 +209,7 @@ impl SourceSurfaceView {
             return CommandDispatchResult::Handled;
         }
         if raw == SOURCE_PASTE_COMMAND {
-            self.paste_from_clipboard(cx);
+            self.paste_from_clipboard(window, cx);
             return CommandDispatchResult::Handled;
         }
         if raw == SOURCE_SELECT_ALL_COMMAND {

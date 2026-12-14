@@ -1,6 +1,7 @@
 // @author kongweiguang
 
 use super::Block;
+use crate::blocks::BlockEvent;
 use crate::blocks::BlockImeComposition;
 use crate::blocks::BlockImeCompositionOwner;
 use crate::blocks::BlockImeInteraction;
@@ -91,6 +92,42 @@ impl Block {
                     self.replay_inline_command(command, cx);
                 }
             }
+            BlockImeInteraction::CodeLanguagePaste => {
+                self.ime_input_command_pending = self.ime_input_command_pending.saturating_sub(1);
+                self.clear_ime_interaction_rebase_if_idle();
+                self.replay_code_language_paste(window, cx);
+            }
+            BlockImeInteraction::MathSourcePaste => {
+                self.ime_input_command_pending = self.ime_input_command_pending.saturating_sub(1);
+                self.clear_ime_interaction_rebase_if_idle();
+                self.replay_math_source_paste(window, cx);
+            }
+            BlockImeInteraction::CodeLanguageCut => {
+                self.ime_input_command_pending = self.ime_input_command_pending.saturating_sub(1);
+                self.clear_ime_interaction_rebase_if_idle();
+                self.replay_code_language_cut(window, cx);
+            }
+            BlockImeInteraction::MathSourceCut => {
+                self.ime_input_command_pending = self.ime_input_command_pending.saturating_sub(1);
+                self.clear_ime_interaction_rebase_if_idle();
+                self.replay_math_source_cut(window, cx);
+            }
+        }
+    }
+
+    /// Queues a subfield clipboard command behind the native IME terminal and asks the
+    /// platform to finish the active composition; replay uses the same bounded snapshot
+    /// path once `handle_composition_ended` runs.
+    pub(crate) fn defer_subfield_clipboard_command(
+        &mut self,
+        interaction: BlockImeInteraction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_input_command_pending = self.ime_input_command_pending.saturating_add(1);
+        self.ime_unmanaged_input_commands.push_back(interaction);
+        if !matches!(window.finish_ime_composition(), Ok(true)) {
+            cx.emit(BlockEvent::ImeCompositionFinishFailed);
         }
     }
 

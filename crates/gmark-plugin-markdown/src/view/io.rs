@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_document_core::{DocumentRevision, LoadingPolicy, TextEncoding};
-use gmark_document_runtime::{ControllerError, SaveFailureCode};
+use gmark_document_runtime::{ControllerError, SaveFailureCode, same_saved_target_path};
 use gmark_paged_document::{ExternalChange, ProbeOptions, SearchCancellation, probe_file};
 use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
 use gpui::{Context, Window};
@@ -349,39 +349,101 @@ impl MarkdownView {
             return Err(error);
         }
 
+        self.finish_saved_state(target_path, snapshot.revision, cx);
+        Ok(())
+    }
+
+    /// 应用共享保存完成到本视图：同步路径、清除外部冲突并清理恢复检查点。
+    ///
+    /// 宿主绑定写盘与常规保存共用该后置流程；传入的 `saved_revision` 必须在
+    /// `complete_save` 的同步链路上保持不变，轮询迟到事件也只能清理与保存修订
+    /// 完全一致时的恢复日志，避免保存后继续输入的新日志被误删。
+    pub(crate) fn apply_save_completion(
+        &mut self,
+        target_path: &Path,
+        saved_revision: DocumentRevision,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_saved_state(target_path, saved_revision, cx);
+    }
+
+    /// 执行保存后置状态迁移；只有当前 revision 仍等于保存 revision 且无待恢复输入时，
+    /// 才通过共享控制器不可变快照清理恢复日志，避免旧版全文物化与迟到事件误清。
+    fn finish_saved_state(
+        &mut self,
+        target_path: &Path,
+        saved_revision: DocumentRevision,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = self.document.revision();
+        let completed_key = (saved_revision.0, target_path.to_path_buf());
+        let save_already_completed =
+            self.last_completed_save
+                .as_ref()
+                .is_some_and(|(revision, path)| {
+                    *revision == saved_revision.0 && same_saved_target_path(path, target_path)
+                });
+        if save_already_completed
+            && !self.has_external_conflict
+            && !self.saving
+            && self
+                .file_path
+                .as_deref()
+                .is_some_and(|path| same_saved_target_path(path, target_path))
+        {
+            return;
+        }
+        let path_changed = self
+            .file_path
+            .as_deref()
+            .is_none_or(|path| !same_saved_target_path(path, target_path));
         self.saving = false;
         self.has_external_conflict = false;
         self.error = None;
         self.file_path = Some(target_path.to_path_buf());
-        self.last_observed_revision = self.document.revision();
-        self.source_surface.update(cx, |source, cx| {
-            source.set_external_conflict(false, cx);
-            source.sync_from_shared_document(cx);
-        });
-        self.recovery_debounce_task = None;
-        if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+        if path_changed && let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
             let _ = shared.rekey_tab(
                 self.tab_state_id,
                 MarkdownTabIdentity::saved(target_path, self.tab_state_id),
             );
         }
-        if let Err(error) = self
-            .document
-            .recovery_state()
-            .checkpoint_current_and_clear(Some(target_path))
-        {
-            eprintln!("markdown crash recovery checkpoint cleanup failed: {error}");
-            let ui = markdown_strings(cx);
-            self.queue_notice(
-                NoticeLevel::Warning,
-                format!("{}{error}", ui.recovery_write_failed_prefix),
-                cx,
-            );
+        self.source_surface.update(cx, |source, cx| {
+            source.apply_save_completion_silent(target_path, saved_revision, cx);
+            source.set_external_conflict(false, cx);
+            source.sync_from_shared_document(cx);
+        });
+        if self.last_observed_revision != revision {
+            let _ = self.sync_from_shared_document(cx);
+        } else {
+            self.last_observed_revision = revision;
         }
+        let current_revision = self.document.revision();
+        let pending_recovery =
+            self.has_pending_recovery_input() || self.document.has_pending_recovery_input();
+        if current_revision == saved_revision.0 && !pending_recovery {
+            self.recovery_debounce_task = None;
+            if let Err(error) = self
+                .document
+                .recovery_state()
+                .checkpoint_current_and_clear(Some(target_path))
+            {
+                eprintln!("markdown crash recovery checkpoint cleanup failed: {error}");
+                let ui = markdown_strings(cx);
+                self.queue_notice(
+                    NoticeLevel::Warning,
+                    format!("{}{error}", ui.recovery_write_failed_prefix),
+                    cx,
+                );
+            }
+        } else {
+            // 保存完成后又有新编辑或待恢复输入：保留原恢复日志并重新安排防抖，
+            // 不能用保存前的旧修订清理当前正文，也不能把脏文本伪装成干净基线。
+            self.schedule_recovery_persist(cx);
+        }
+        self.last_completed_save = Some(completed_key);
         self.bump_accessibility_revision();
         cx.emit(MarkdownViewEvent::Saved(target_path.to_path_buf()));
         cx.notify();
-        Ok(())
     }
 
     /// 处理由 `Workbench` 路由而来的 `DocumentCommand::Save`。

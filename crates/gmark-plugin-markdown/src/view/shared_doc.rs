@@ -38,7 +38,8 @@ use super::shared_doc_ops::TypingCoalesceState;
 
 pub use super::shared_doc_ops::{
     build_markdown_session_for_path, events_include_body_change, events_include_external_conflict,
-    markdown_encoding_label, markdown_format_id,
+    events_latest_external_conflict_sequence, events_saved_identity, markdown_encoding_label,
+    markdown_format_id,
 };
 
 const RECOVERY_CONFIRM_TIMEOUT: Duration = Duration::from_secs(2);

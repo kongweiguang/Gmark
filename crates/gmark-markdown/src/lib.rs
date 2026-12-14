@@ -24,6 +24,10 @@ pub use block::{
     MetadataKind,
 };
 pub use event::{MarkdownEvent, MarkdownEventKind, MarkdownTag, MarkdownTagEnd};
+pub use html::paste::{
+    HtmlPasteError, HtmlPasteLimits, escape_markdown_destination, escape_markdown_link_label,
+    html_fragment_to_markdown,
+};
 pub use html::{
     HtmlDiagnostic, HtmlDiagnosticKind, HtmlDocument, HtmlFallbackReason, HtmlFragment, HtmlNodeId,
     HtmlParserKind, HtmlRenderAttribute, HtmlRenderLimits, HtmlRenderNode, HtmlRenderNodeKind,

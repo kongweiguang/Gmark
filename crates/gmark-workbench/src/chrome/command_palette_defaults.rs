@@ -464,6 +464,18 @@ pub fn default_command_palette_catalog_with_shortcuts(
         ),
         build_cmd(
             CommandMeta {
+                id: "shell.compare_files",
+                label: crate::i18n::document_diff_compare_files_label(strings),
+                description: crate::i18n::document_diff_compare_files_description(strings),
+                keywords: "compare diff files markdown 对比 差异 文件",
+                shortcut: None,
+                icon: "icon/ui/files.svg",
+            },
+            CommandCapabilityRequirement::Always,
+            PaletteAction::Shell(ShellChromeAction::Custom("shell:compare_files".into())),
+        ),
+        build_cmd(
+            CommandMeta {
                 id: "shell.check_updates",
                 label: strings.menu_check_updates.clone(),
                 description: pick(

@@ -439,6 +439,16 @@ pub fn read_only_replace_error(cx: &App) -> SharedString {
     }
 }
 
+/// Localized error when the native clipboard refuses a cut/copy write.
+#[must_use]
+pub fn clipboard_copy_failed_error(cx: &App) -> SharedString {
+    if is_chinese(cx) {
+        SharedString::from("访问系统剪贴板失败，请重试。")
+    } else {
+        SharedString::from("System clipboard operation failed; please try again.")
+    }
+}
+
 /// Localized error when selection exceeds system clipboard limit.
 #[must_use]
 pub fn selection_clipboard_limit_error(cx: &App) -> SharedString {

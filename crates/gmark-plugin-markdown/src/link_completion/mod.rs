@@ -10,17 +10,40 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use gmark_document_runtime::{DocumentId, FileIdentity};
 use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, OverlayRequest};
 use gpui::{EntityId, SharedString};
 
 use crate::blocks::BlockKind;
 
+pub mod standard;
+pub use standard::*;
+
+/// 统一链接补全触发结果：优先保留既有 `[[` Wiki 形态，其余交给标准 Markdown 模型。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MarkdownLinkTrigger {
+    WorkspaceWiki { range: Range<usize>, query: String },
+    Standard(StandardLinkTrigger),
+}
+
+/// 检测当前光标处的链接补全触发；`[[` 始终遵循既有 Wiki 语义，标准语法在独立模型中扩展。
+#[must_use]
+pub fn detect_markdown_link_trigger(text: &str, caret: usize) -> Option<MarkdownLinkTrigger> {
+    if let Some((range, query)) = detect_workspace_link_trigger(text, caret) {
+        return Some(MarkdownLinkTrigger::WorkspaceWiki { range, query });
+    }
+    detect_standard_link_trigger(text, caret).map(MarkdownLinkTrigger::Standard)
+}
+
 /// 链接补全选中后通过 `DocumentCommand::Custom` 回调本视图的命令前缀。
 pub const LINK_COMPLETE_COMMAND_PREFIX: &str = "markdown:link_complete:";
 
+/// 当前键盘选中候选的菜单前缀，插件自身使用既有 OverlayStack 呈现选中态。
+const LINK_COMPLETION_SELECTED_MARKER: &str = "▸ ";
+
 const WORKSPACE_LINK_MAX_RESULTS: usize = 50;
 
-/// 为 `MarkdownView` 提供当前工作区 Markdown 文件快照的可插拔数据源。
+/// 为 `MarkdownView` 提供当前工作区文件快照的可插拔数据源；Wiki 补全按 Markdown 扩展名过滤。
 pub type WorkspaceMarkdownProvider = Arc<dyn Fn() -> Option<(PathBuf, Vec<PathBuf>)> + Send + Sync>;
 
 /// 单条工作区 Markdown 链接补全候选。
@@ -32,7 +55,20 @@ pub struct WorkspaceLinkCandidate {
     pub disambiguate: bool,
 }
 
-/// 绑定到具体块与文档修订号的活动链接补全会话。
+/// 标准链接补全会话快照：绑定触发文本、候选、索引代次与共享文档身份，供确认前逐项复核。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandardLinkCompletionSession {
+    pub trigger: StandardLinkTrigger,
+    pub candidates: Vec<StandardLinkCandidate>,
+    pub index_generation: u64,
+    pub document_id: Option<DocumentId>,
+    pub document_identity: Option<FileIdentity>,
+    pub current_file: PathBuf,
+    pub caret: usize,
+    pub target_document: Option<PathBuf>,
+}
+
+/// 绑定到具体块与文档修订号的活动链接补全会话；`standard` 为 `None` 时保留既有 Wiki 语义。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkCompletionState {
     pub block_id: EntityId,
@@ -40,16 +76,42 @@ pub struct WorkspaceLinkCompletionState {
     pub trigger_range: Range<usize>,
     pub selected: usize,
     pub candidates: Vec<WorkspaceLinkCandidate>,
+    pub standard: Option<StandardLinkCompletionSession>,
 }
 
 impl WorkspaceLinkCompletionState {
+    /// 标准补全浮层按输入类别生成中英文标题；Wiki 仍使用既有“工作区链接”标题。
+    pub(crate) fn standard_overlay_title(
+        kind: &StandardLinkCompletionKind,
+        is_image: bool,
+        chinese: bool,
+    ) -> &'static str {
+        if is_image || matches!(kind, StandardLinkCompletionKind::ImageResource) {
+            if chinese { "图片" } else { "Images" }
+        } else if matches!(
+            kind,
+            StandardLinkCompletionKind::CurrentDocumentHeading
+                | StandardLinkCompletionKind::TargetDocumentHeading { .. }
+        ) {
+            if chinese {
+                "文档标题"
+            } else {
+                "Document Headings"
+            }
+        } else if chinese {
+            "文件链接"
+        } else {
+            "File Links"
+        }
+    }
+
     /// 将当前补全会话转换为 `OverlayRequest::OpenContextMenu`，由 `Workbench` 唯一 `OverlayStack` 展示。
     #[must_use]
     pub fn to_overlay_request(&self, anchor_x: f32, anchor_y: f32) -> OverlayRequest {
         self.to_localized_overlay_request(anchor_x, anchor_y, false)
     }
 
-    /// 按当前界面语言生成工作区链接补全菜单载荷（中文为“工作区链接”，英文为 `Workspace Links`）。
+    /// 按当前界面语言生成补全菜单载荷；标准会话输出标准候选标签，Wiki 保持旧标题与条目 ID。
     #[must_use]
     pub fn to_localized_overlay_request(
         &self,
@@ -57,35 +119,79 @@ impl WorkspaceLinkCompletionState {
         anchor_y: f32,
         chinese: bool,
     ) -> OverlayRequest {
-        let items = self
-            .candidates
-            .iter()
-            .enumerate()
-            .map(|(index, candidate)| {
-                let label = if candidate.disambiguate {
-                    format!(
-                        "{} ({})",
-                        candidate.title, candidate.relative_workspace_path
-                    )
-                } else {
-                    candidate.title.clone()
-                };
-                OverlayMenuEntry {
-                    id: SharedString::from(format!("workspace-link-{index}")),
-                    label: SharedString::from(label),
-                    shortcut: None,
-                    disabled: false,
-                    danger: false,
-                    command: Some(DocumentCommand::Custom(format!(
-                        "{LINK_COMPLETE_COMMAND_PREFIX}{index}"
-                    ))),
-                }
-            })
-            .collect();
-        let title = if chinese {
-            "工作区链接"
+        let (items, title): (Vec<OverlayMenuEntry>, String) = if let Some(session) = &self.standard
+        {
+            let item_count = session.candidates.len();
+            let selected = self.selected.min(item_count.saturating_sub(1));
+            let items = session
+                .candidates
+                .iter()
+                .enumerate()
+                .map(|(index, candidate)| {
+                    let label = candidate.display_label();
+                    let label = if index == selected && item_count > 0 {
+                        format!("{LINK_COMPLETION_SELECTED_MARKER}{label}")
+                    } else {
+                        label
+                    };
+                    OverlayMenuEntry {
+                        id: SharedString::from(format!("link-completion-{index}")),
+                        label: SharedString::from(label),
+                        shortcut: None,
+                        disabled: false,
+                        danger: false,
+                        command: Some(DocumentCommand::Custom(format!(
+                            "{LINK_COMPLETE_COMMAND_PREFIX}{index}"
+                        ))),
+                    }
+                })
+                .collect();
+            let title = Self::standard_overlay_title(
+                &session.trigger.kind,
+                session.trigger.is_image,
+                chinese,
+            )
+            .to_owned();
+            (items, title)
         } else {
-            "Workspace Links"
+            let item_count = self.candidates.len();
+            let selected = self.selected.min(item_count.saturating_sub(1));
+            let items = self
+                .candidates
+                .iter()
+                .enumerate()
+                .map(|(index, candidate)| {
+                    let label = if candidate.disambiguate {
+                        format!(
+                            "{} ({})",
+                            candidate.title, candidate.relative_workspace_path
+                        )
+                    } else {
+                        candidate.title.clone()
+                    };
+                    let label = if index == selected && item_count > 0 {
+                        format!("{LINK_COMPLETION_SELECTED_MARKER}{label}")
+                    } else {
+                        label
+                    };
+                    OverlayMenuEntry {
+                        id: SharedString::from(format!("workspace-link-{index}")),
+                        label: SharedString::from(label),
+                        shortcut: None,
+                        disabled: false,
+                        danger: false,
+                        command: Some(DocumentCommand::Custom(format!(
+                            "{LINK_COMPLETE_COMMAND_PREFIX}{index}"
+                        ))),
+                    }
+                })
+                .collect();
+            let title = if chinese {
+                "工作区链接".to_owned()
+            } else {
+                "Workspace Links".to_owned()
+            };
+            (items, title)
         };
         OverlayRequest::OpenContextMenu {
             title: Some(SharedString::from(title)),
@@ -289,3 +395,6 @@ fn component_eq(left: Component<'_>, right: Component<'_>) -> bool {
         .to_string_lossy()
         .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy())
 }
+
+#[cfg(test)]
+mod wiki_tests;

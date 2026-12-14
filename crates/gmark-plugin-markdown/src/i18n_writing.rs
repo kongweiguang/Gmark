@@ -39,6 +39,10 @@ pub struct WritingUiStrings {
     pub slash_hint_mermaid: &'static str,
     pub slash_hint_footnote: &'static str,
     pub slash_hint_block_action: &'static str,
+    pub paste_limit_title: &'static str,
+    pub paste_too_large_message: &'static str,
+    pub paste_too_many_cells_message: &'static str,
+    pub paste_commit_failed_message: &'static str,
 }
 
 /// 按当前 GPUI 应用上下文语言返回写作体验双语文案。
@@ -81,6 +85,10 @@ pub fn writing_strings_for_locale(language_id: &str) -> WritingUiStrings {
             slash_hint_mermaid: "流程图与架构图",
             slash_hint_footnote: "文末脚注与引用",
             slash_hint_block_action: "重排、复制或删除当前块",
+            paste_limit_title: "无法粘贴",
+            paste_too_large_message: "粘贴内容超过 64 MiB 安全限制",
+            paste_too_many_cells_message: "表格粘贴超过 10,000 个单元格上限",
+            paste_commit_failed_message: "粘贴内容未能提交，已保留当前编辑；请重试或复制备份。",
         }
     } else {
         WritingUiStrings {
@@ -113,6 +121,10 @@ pub fn writing_strings_for_locale(language_id: &str) -> WritingUiStrings {
             slash_hint_mermaid: "Flowchart or diagram",
             slash_hint_footnote: "Footnote definition or ref",
             slash_hint_block_action: "Reorder, duplicate, or delete",
+            paste_limit_title: "Cannot Paste",
+            paste_too_large_message: "Pasted content exceeds the 64 MiB safety limit",
+            paste_too_many_cells_message: "Table paste exceeds the 10,000 cell limit",
+            paste_commit_failed_message: "Paste could not be committed; current edits are kept. Retry or copy a backup.",
         }
     }
 }

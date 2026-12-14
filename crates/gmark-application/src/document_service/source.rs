@@ -118,18 +118,40 @@ impl ResidentMarkdownSource {
         path: Option<PathBuf>,
         source_format: SourceFormatSnapshot,
     ) -> Result<Self, DocumentServiceError> {
+        Self::from_recovered_with_encoding(
+            text,
+            path,
+            source_format,
+            TextEncoding::Utf8 { bom: false },
+            None,
+        )
+    }
+
+    /// 构造带已证明原始编码的崩溃恢复载荷；调用方只能在原文件基线身份
+    /// 未变化且探测结果一致时传入非 UTF-8 编码，否则应降级为另存流程。
+    pub fn from_recovered_with_encoding(
+        text: impl AsRef<str>,
+        path: Option<PathBuf>,
+        source_format: SourceFormatSnapshot,
+        encoding: TextEncoding,
+        identity: Option<gmark_paged_document::FileIdentity>,
+    ) -> Result<Self, DocumentServiceError> {
         let mut source = SourceDocument::new(text.as_ref());
         if !source.restore_source_format(source_format) {
             return Err(DocumentServiceError::OpenFailed(
                 "recovery source format does not match recovered text".to_owned(),
             ));
         }
-        Ok(Self::from_source(
+        let mut payload = Self::from_source(
             source,
             path.unwrap_or_default(),
-            TextEncoding::Utf8 { bom: false },
+            encoding,
             LoadingPolicy::default().effective_limits(),
-        ))
+        );
+        if let Some(identity) = identity {
+            payload.file_identity = identity;
+        }
+        Ok(payload)
     }
 
     /// 使用显式画像与文件身份构造源码载荷。

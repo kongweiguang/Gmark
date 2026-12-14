@@ -8,7 +8,7 @@ use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gmark_document_core::{DocumentBackendKind, DocumentCapabilities, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_paged_document::SearchMatch;
-use gmark_plugin_sdk::{DetachGuard, DocumentCommand, StatusBarContribution};
+use gmark_plugin_sdk::{DetachGuard, DocumentCommand, DocumentEditBlock, StatusBarContribution};
 use gmark_source_tools::SourceLanguage;
 use gmark_ui::accessibility::{
     AccessibilityFold, AccessibilityFoldTarget, AccessibilityMode, PaneAccessibilityAction,
@@ -121,6 +121,30 @@ impl SourceSurfaceView {
         self.explicit_read_only || self.encoding_read_only_locked || self.reloading
     }
 
+    /// Returns the precise reason diff merge must be refused for this view.
+    /// 编码锁定优先于普通只读，壳层据此提示用户先确认编码策略；保存/重载与 IME 也单独区分。
+    #[must_use]
+    pub fn edit_block(&self, cx: &App) -> Option<DocumentEditBlock> {
+        if self.encoding_read_only_locked {
+            return Some(DocumentEditBlock::EncodingLocked);
+        }
+        if self.reloading {
+            return Some(DocumentEditBlock::Reloading);
+        }
+        if self.explicit_read_only {
+            return Some(DocumentEditBlock::ReadOnly);
+        }
+        if self.saving || self.document.save_blocked_reason().is_some() {
+            // 与 Markdown 的待恢复门禁保持一致：共享文档存在尚未备份的 Live 输入时
+            // 复用 Saving 拒绝差异合并/覆盖，避免绕过控制器保存门禁改写正文或磁盘。
+            return Some(DocumentEditBlock::Saving);
+        }
+        if self.has_active_ime_composition(cx) {
+            return Some(DocumentEditBlock::ActiveIme);
+        }
+        None
+    }
+
     /// Toggles explicit read-only mode (for Preview or read-only large files) while preserving
     /// selection, double-click word selection, cross-line drag, select-all, and copy.
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
@@ -175,10 +199,11 @@ impl SourceSurfaceView {
             .any(|line| line.read(cx).has_ime_composition())
     }
 
-    /// Evaluates the strict detach guard (`Saving` / `Reloading` / `ActiveIme` / `Allowed`).
+    /// Evaluates the strict detach guard (`Saving`/pending recovery, `Reloading`, `ActiveIme`, `Allowed`).
     #[must_use]
     pub fn can_detach(&self, cx: &App) -> DetachGuard {
-        if self.saving {
+        if self.saving || self.document.save_blocked_reason().is_some() {
+            // 共享文档待恢复输入未清理前禁止关闭/分离，与 Markdown 的关闭门禁一致。
             return DetachGuard::Saving;
         }
         if self.reloading {

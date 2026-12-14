@@ -171,6 +171,7 @@ pub struct MarkdownViewConfig {
     pub split_ratio: f32,
     pub recovery_dir: Option<PathBuf>,
     pub event_sink: Option<PaneItemEventSink>,
+    /// 工作区文件快照；Wiki 过滤 Markdown，标准链接覆盖文件/图片与标题目标。
     pub workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
 }
 

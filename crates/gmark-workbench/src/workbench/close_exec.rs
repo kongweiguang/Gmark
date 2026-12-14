@@ -8,10 +8,11 @@ use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{AnyPaneItem, DiscardOutcome, NoticeLevel};
 use crate::i18n::current_i18n;
-use crate::overlay::{EncodingConversionModal, ExternalConflictModal, ModalDialogState};
+use crate::overlay::{EncodingConversionModal, ModalDialogState};
 use crate::pane_tree::{PaneId, PaneTabEntry, TabId};
 
 use super::close::{ActiveCloseWorkflow, CloseStepOutcome};
+use super::document_diff_actions::CloseConflictOverwriteError;
 use super::{Workbench, WorkbenchEvent};
 
 impl Workbench {
@@ -43,27 +44,62 @@ impl Workbench {
                             cx,
                         );
                     };
-                    match item.execute_save(&target_path, convert_to_utf8, window, cx) {
-                        Ok(()) => match workflow.state.mark_current_saved() {
-                            Ok(next) => step = next,
-                            Err(error) => {
-                                return self.abort_close_modal(
-                                    is_window,
-                                    &error.to_string(),
-                                    window,
+                    let conflict_acknowledged = workflow
+                        .state
+                        .current_document()
+                        .is_some_and(|task| task.conflict_acknowledged);
+                    let use_bridge_overwrite = conflict_acknowledged
+                        && workflow.pending_diff_write.is_some()
+                        && cx
+                            .try_global::<crate::contracts::DocumentDiffHostHandle>()
+                            .is_some();
+                    let save_result = if use_bridge_overwrite {
+                        self.execute_close_conflict_overwrite(
+                            &item,
+                            document_id,
+                            &target_path,
+                            convert_to_utf8,
+                            &mut workflow,
+                            window,
+                            cx,
+                        )
+                    } else {
+                        item.execute_save(&target_path, convert_to_utf8, window, cx)
+                            .map_err(|error| CloseConflictOverwriteError::Failed(error.to_string()))
+                    };
+                    match save_result {
+                        Ok(()) => {
+                            workflow.pending_diff_write = None;
+                            match workflow.state.mark_current_saved() {
+                                Ok(next) => step = next,
+                                Err(error) => {
+                                    return self.abort_close_modal(
+                                        is_window,
+                                        &error.to_string(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            let (msg, stale) = match error {
+                                CloseConflictOverwriteError::Stale(msg) => (msg, true),
+                                CloseConflictOverwriteError::Failed(msg) => (msg, false),
+                            };
+                            let _ = workflow.state.mark_current_failed(&msg);
+                            let outcome = self.abort_close_modal(is_window, &msg, window, cx);
+                            if stale {
+                                self.push_notice(NoticeLevel::Warning, SharedString::from(msg), cx);
+                                self.reopen_conflict_after_stale(
+                                    document_id,
+                                    target_path.clone(),
                                     cx,
                                 );
+                            } else {
+                                self.push_notice(NoticeLevel::Error, SharedString::from(msg), cx);
                             }
-                        },
-                        Err(error) => {
-                            let msg = error.to_string();
-                            let _ = workflow.state.mark_current_failed(&msg);
-                            self.push_notice(
-                                NoticeLevel::Error,
-                                SharedString::from(msg.clone()),
-                                cx,
-                            );
-                            return self.abort_close_modal(is_window, &msg, window, cx);
+                            return outcome;
                         }
                     }
                 }
@@ -119,13 +155,16 @@ impl Workbench {
                         .shell
                         .external_change_disk_modified_template
                         .replace("{path}", &target_path.display().to_string());
+                    let target_item_id = self
+                        .find_representative_item(document_id, workflow.single_target, cx)
+                        .map(|item| item.item_id());
                     self.active_close = Some(workflow);
-                    self.open_modal(
-                        ModalDialogState::ExternalConflict(ExternalConflictModal {
-                            document_id,
-                            message: SharedString::from(message),
-                            target_path,
-                        }),
+                    self.open_external_conflict_with_diff(
+                        document_id,
+                        target_path,
+                        SharedString::from(message),
+                        true,
+                        target_item_id,
                         cx,
                     );
                     return CloseStepOutcome::AwaitingUserInput;
@@ -276,10 +315,21 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab_ids: Vec<TabId> = self
+        let (tab_ids, document_ids): (Vec<TabId>, Vec<DocumentId>) = self
             .pane_tree
             .pane(pane_id)
-            .map(|leaf| leaf.tabs().iter().map(|entry| entry.tab_id).collect())
+            .map(|leaf| {
+                let tab_ids = leaf.tabs().iter().map(|entry| entry.tab_id).collect();
+                let mut document_ids = Vec::new();
+                for entry in leaf.tabs() {
+                    if let Some(document_id) = entry.item.shared_document_id(cx)
+                        && !document_ids.contains(&document_id)
+                    {
+                        document_ids.push(document_id);
+                    }
+                }
+                (tab_ids, document_ids)
+            })
             .unwrap_or_default();
         if tab_ids.is_empty() {
             let _ = self.pane_tree.close_pane(pane_id);
@@ -289,6 +339,9 @@ impl Workbench {
                     self.record_closed_tab(pane_id, &removed, cx);
                 }
             }
+        }
+        for document_id in document_ids {
+            self.forget_diff_document_if_unmounted(document_id, cx);
         }
         self.restore_focus_after_tab_close(window, cx);
         cx.notify();
@@ -301,8 +354,15 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let document_id = self
+            .pane_tree
+            .tab(pane_id, tab_id)
+            .and_then(|entry| entry.item.shared_document_id(cx));
         if let Ok(removed) = self.pane_tree.close_tab_entry(pane_id, tab_id) {
             self.record_closed_tab(pane_id, &removed, cx);
+        }
+        if let Some(document_id) = document_id {
+            self.forget_diff_document_if_unmounted(document_id, cx);
         }
         self.restore_focus_after_tab_close(window, cx);
         cx.notify();

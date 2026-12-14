@@ -54,6 +54,59 @@ pub struct FileIdentity {
     pub platform_id: Option<Arc<str>>,
 }
 
+/// 判断保存事件与视图记录的目标路径是否指向同一磁盘位置。
+///
+/// Windows 保存身份可能带 canonical `\\?\` 前缀，而视图保留打开时的普通路径；
+/// 这里仅做 canonicalize / absolute 与 verbatim 前缀归一，供保存后置幂等清理使用，
+/// 避免同一保存经宿主确认与迟到 `Saved` 轮询被重复执行 checkpoint。
+pub fn same_saved_target_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    let normalize = |path: &Path| {
+        let resolved = std::fs::canonicalize(path)
+            .or_else(|_| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_path_buf());
+        strip_verbatim_prefix(resolved)
+    };
+    let left = normalize(left);
+    let right = normalize(right);
+    if cfg!(windows) {
+        left.to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
+    } else {
+        left == right
+    }
+}
+
+#[cfg(windows)]
+/// Windows 长路径与 canonical 身份可能仅在一侧带 `\\?\` 前缀；驱动器与 UNC 均归一。
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path;
+    };
+    let Some(stripped) = raw.strip_prefix(r"\\?\") else {
+        return path;
+    };
+    if let Some(unc) = stripped.strip_prefix("UNC\\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    let bytes = stripped.as_bytes();
+    let is_drive_path =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
+    if is_drive_path {
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
+#[cfg(not(windows))]
+/// 非 Windows 路径无需处理 verbatim 前缀。
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
+}
+
 impl From<&gmark_paged_document::FileIdentity> for FileIdentity {
     fn from(value: &gmark_paged_document::FileIdentity) -> Self {
         Self {

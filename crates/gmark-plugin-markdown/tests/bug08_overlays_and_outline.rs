@@ -118,6 +118,9 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
             let end = blk.display_text().len();
             blk.selected_range = end..end;
         });
+        window.activate_window();
+        let handle = first_block.read(cx).focus_handle.clone();
+        handle.focus(window, cx);
         md_view.update(cx, |view, cx| {
             view.refresh_workspace_link_completion(&first_block, cx);
             assert!(view.link_completion().is_some());

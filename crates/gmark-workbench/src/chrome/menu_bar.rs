@@ -411,6 +411,13 @@ impl MenuBarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(&action, ShellChromeAction::Custom(raw) if raw.as_ref() == "shell:compare_files")
+        {
+            let _ = self.workbench.update(cx, |wb, cx| {
+                wb.prompt_file_comparison(window, cx);
+            });
+            return;
+        }
         match &action {
             ShellChromeAction::SplitRight => {
                 let _ = self.workbench.update(cx, |wb, cx| {

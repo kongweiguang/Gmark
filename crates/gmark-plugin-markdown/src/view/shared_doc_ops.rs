@@ -454,6 +454,47 @@ pub fn events_include_external_conflict(events: &[DocumentEvent], document_id: D
     })
 }
 
+/// 取目标文档最近一次保存完成携带的修订、文件身份与事件序号。
+///
+/// 只匹配 `Saved` 而不匹配单独 `IdentityChanged`：后者也会由重载/外部接受产生。
+/// 保存后置清理必须同时拿到 `revision`，否则迟到事件会按当前更新的修订误清
+/// 保存期间继续输入产生的新恢复日志。
+#[must_use]
+pub fn events_saved_identity(
+    events: &[DocumentEvent],
+    document_id: DocumentId,
+) -> Option<(u64, DocumentRevision, FileIdentity)> {
+    events.iter().rev().find_map(|event| match event {
+        DocumentEvent::Saved {
+            sequence,
+            document_id: id,
+            revision,
+            identity,
+            ..
+        } if *id == document_id => Some((*sequence, *revision, identity.clone())),
+        _ => None,
+    })
+}
+
+/// 取目标文档最近一次外部冲突事件的序号，供轮询器与同批 `Saved` 比较先后。
+#[must_use]
+pub fn events_latest_external_conflict_sequence(
+    events: &[DocumentEvent],
+    document_id: DocumentId,
+) -> Option<u64> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DocumentEvent::ExternalConflict {
+                sequence,
+                document_id: id,
+                ..
+            } if *id == document_id => Some(*sequence),
+            _ => None,
+        })
+        .max()
+}
+
 /// 返回面向用户展示的编码名称标签。
 #[must_use]
 pub fn markdown_encoding_label(encoding: &TextEncoding) -> String {

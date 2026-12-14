@@ -13,9 +13,10 @@ use gmark_application::{EditorSettingsState, OpenEntryPoint};
 use gmark_config::ResourceInsertBehavior;
 use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
-    BlockEvent, InlineTextTree, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
-    MarkdownView, PastedImageSource, SharedMarkdownViewState, SharedRenderAssetManager,
-    TableAxisKind, build_editor_context_menu_items,
+    BlockEvent, BlockKind, CrossBlockSelection, InlineTextTree, MarkdownEditorSettings,
+    MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView, PastedImageSource,
+    SharedMarkdownViewState, SharedRenderAssetManager, TableAxisKind,
+    build_editor_context_menu_items,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -26,8 +27,8 @@ use gmark_workbench::{
     PluginFactoryRegistry, Workbench,
 };
 use gpui::{
-    App, ClipboardItem, Entity, Image, ImageFormat, Modifiers, MouseButton, TestAppContext,
-    VisualTestContext, point, px,
+    App, ClipboardItem, Entity, EntityInputHandler, Image, ImageFormat, Modifiers, MouseButton,
+    TestAppContext, VisualTestContext, point, px,
 };
 use tempfile::TempDir;
 
@@ -123,6 +124,7 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
                     });
                 });
             });
+            vcx.run_until_parked();
         };
 
     // 1. None：不复制文件到文档目录。
@@ -190,6 +192,7 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
             });
         });
     });
+    vcx.run_until_parked();
     assert!(
         dir.path()
             .join("notes.assets")
@@ -202,6 +205,614 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
             md.contains("![image](./notes.assets/pasted-image.png)"),
             "clipboard image must honor CopyToNamedAssetsFolder: {md}"
         );
+    });
+}
+
+#[gpui::test]
+fn async_image_paste_rejects_stale_focus_selection_and_ime_without_refocusing(
+    cx: &mut TestAppContext,
+) {
+    let ext_dir = TempDir::new().expect("external dir");
+    let stale_focus_src = ext_dir.path().join("stale-focus.png");
+    let stale_selection_src = ext_dir.path().join("stale-selection.png");
+    let stale_ime_src = ext_dir.path().join("stale-ime.png");
+    for path in [&stale_focus_src, &stale_selection_src, &stale_ime_src] {
+        std::fs::write(path, b"png-bytes").expect("write src image");
+    }
+    let (dir, workbench, md_view, vcx) =
+        open_markdown_in_workbench("stale-image.md", "First\n\nSecond", cx);
+    vcx.update(|_window, cx| {
+        MarkdownEditorSettings::set_image_paste_behavior(
+            ResourceInsertBehavior::CopyToDocumentFolder,
+            cx,
+        );
+    });
+    let blocks = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .map(|visible| visible.entity.clone())
+            .collect::<Vec<_>>()
+    });
+    let first = blocks[0].clone();
+    let second = blocks[1].clone();
+
+    // 焦点切到另一块后完成：旧图片任务不得改写首块，也不得抢回焦点。
+    vcx.update(|window, cx| {
+        let first_focus = first.read(cx).focus_handle.clone();
+        first_focus.focus(window, cx);
+        first.update(cx, |_, cx| cx.emit(BlockEvent::SelectionChanged));
+        first.update(cx, |_, cx| {
+            cx.emit(BlockEvent::RequestPasteImage {
+                leading: InlineTextTree::plain(""),
+                source: PastedImageSource::LocalPath(stale_focus_src.clone()),
+                trailing: InlineTextTree::plain(""),
+            });
+        });
+    });
+    vcx.update(|window, cx| {
+        second.update(cx, |_, cx| cx.emit(BlockEvent::SelectionChanged));
+        let second_focus = second.read(cx).focus_handle.clone();
+        second_focus.focus(window, cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        assert_eq!(
+            md_view.read(cx).active_block_id(),
+            Some(second.entity_id()),
+            "stale completion must not change active block"
+        );
+        assert!(
+            second.read(cx).focus_handle.is_focused(window),
+            "stale completion must not steal focus back"
+        );
+        assert_eq!(first.read(cx).record.title.visible_text(), "First");
+        assert!(matches!(
+            workbench.read(cx).last_notice(),
+            Some((gmark_plugin_sdk::NoticeLevel::Warning, _))
+        ));
+    });
+    assert!(!dir.path().join("stale-focus.png").exists());
+
+    // 目标选区在等待期间变化：拒绝旧内容并清理临时文件。
+    vcx.update(|window, cx| {
+        let first_focus = first.read(cx).focus_handle.clone();
+        first_focus.focus(window, cx);
+        first.update(cx, |_, cx| cx.emit(BlockEvent::SelectionChanged));
+        first.update(cx, |_, cx| {
+            cx.emit(BlockEvent::RequestPasteImage {
+                leading: InlineTextTree::plain(""),
+                source: PastedImageSource::LocalPath(stale_selection_src.clone()),
+                trailing: InlineTextTree::plain(""),
+            });
+        });
+    });
+    vcx.update(|_window, cx| {
+        first.update(cx, |blk, cx| {
+            blk.selected_range = 0..1;
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert_eq!(first.read(cx).record.title.visible_text(), "First");
+        assert!(matches!(
+            workbench.read(cx).last_notice(),
+            Some((gmark_plugin_sdk::NoticeLevel::Warning, _))
+        ));
+    });
+    assert!(!dir.path().join("stale-selection.png").exists());
+
+    // 活动 IME 组合期间完成：不得写入旧块，组合状态保持不变。
+    vcx.update(|window, cx| {
+        first.update(cx, |blk, _| {
+            blk.selected_range = 0..0;
+            blk.selection_reversed = false;
+        });
+        let first_focus = first.read(cx).focus_handle.clone();
+        first_focus.focus(window, cx);
+        first.update(cx, |blk, cx| {
+            blk.composition_started(window, cx);
+            cx.emit(BlockEvent::RequestPasteImage {
+                leading: InlineTextTree::plain(""),
+                source: PastedImageSource::LocalPath(stale_ime_src.clone()),
+                trailing: InlineTextTree::plain(""),
+            });
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        assert_eq!(first.read(cx).record.title.visible_text(), "First");
+        assert!(first.read(cx).has_ime_composition());
+        assert!(matches!(
+            workbench.read(cx).last_notice(),
+            Some((gmark_plugin_sdk::NoticeLevel::Warning, _))
+        ));
+        first.update(cx, |blk, cx| {
+            blk.composition_ended(gpui::CompositionEnd::Cancelled, window, cx);
+        });
+    });
+    assert!(!dir.path().join("stale-ime.png").exists());
+}
+
+#[gpui::test]
+fn consecutive_image_pastes_do_not_drop_second_request_or_mutate_old_block(
+    cx: &mut TestAppContext,
+) {
+    let ext_dir = TempDir::new().expect("external dir");
+    let first_src = ext_dir.path().join("first.png");
+    let second_src = ext_dir.path().join("second.png");
+    std::fs::write(&first_src, b"first-png").expect("write first image");
+    std::fs::write(&second_src, b"second-png").expect("write second image");
+    let (dir, workbench, md_view, vcx) =
+        open_markdown_in_workbench("two-images.md", "First\n\nSecond", cx);
+    vcx.update(|_window, cx| {
+        MarkdownEditorSettings::set_image_paste_behavior(
+            ResourceInsertBehavior::CopyToDocumentFolder,
+            cx,
+        );
+    });
+    let blocks = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .map(|visible| visible.entity.clone())
+            .collect::<Vec<_>>()
+    });
+    let first = blocks[0].clone();
+    let second = blocks[1].clone();
+    vcx.update(|window, cx| {
+        first.update(cx, |_, cx| {
+            cx.emit(BlockEvent::RequestPasteImage {
+                leading: InlineTextTree::plain(""),
+                source: PastedImageSource::LocalPath(first_src.clone()),
+                trailing: InlineTextTree::plain(""),
+            });
+        });
+        // 首张尚在后台保存时切到第二块并发出第二次粘贴请求。
+        second.update(cx, |_, cx| cx.emit(BlockEvent::SelectionChanged));
+        let second_focus = second.read(cx).focus_handle.clone();
+        second_focus.focus(window, cx);
+        second.update(cx, |_, cx| {
+            cx.emit(BlockEvent::RequestPasteImage {
+                leading: InlineTextTree::plain(""),
+                source: PastedImageSource::LocalPath(second_src.clone()),
+                trailing: InlineTextTree::plain(""),
+            });
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let md = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            md.contains("![second.png](./second.png)"),
+            "second image paste was dropped by stale global revision: {md}"
+        );
+        assert!(
+            !md.contains("first.png"),
+            "stale first paste must not mutate the old block: {md}"
+        );
+        assert!(matches!(
+            workbench.read(cx).last_notice(),
+            Some((gmark_plugin_sdk::NoticeLevel::Warning, _))
+        ));
+    });
+    assert!(!dir.path().join("first.png").exists());
+    assert!(dir.path().join("second.png").is_file());
+}
+
+#[gpui::test]
+fn smart_context_paste_wraps_selected_text_with_url_label(cx: &mut TestAppContext) {
+    let (_dir, workbench, md_view, vcx) = open_markdown_in_workbench("smart-url.md", "Label", cx);
+    let block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
+    vcx.update(|window, cx| {
+        block.update(cx, |blk, cx| {
+            blk.selected_range = 0..5;
+            blk.selection_reversed = false;
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            "https://example.com/pic.png".to_owned(),
+        ));
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:context:paste".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let md = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            md.contains("[Label](https://example.com/pic.png)"),
+            "selected text must become the URL label: {md}"
+        );
+    });
+}
+
+#[gpui::test]
+fn smart_context_paste_converts_tsv_to_native_table(cx: &mut TestAppContext) {
+    let (_table_dir, table_workbench, table_view, table_vcx) =
+        open_markdown_in_workbench("smart-table.md", "", cx);
+    table_vcx.update(|window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("Name\tAge\nAlice\t30".to_owned()));
+        table_workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:context:paste".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    table_vcx.run_until_parked();
+    table_vcx.read(|cx| {
+        let md = table_view.read(cx).markdown_source_snapshot(cx);
+        assert!(md.contains("| Name | Age |"), "TSV header missing: {md}");
+        assert!(md.contains("| Alice | 30 |"), "TSV row missing: {md}");
+        assert!(
+            table_view
+                .read(cx)
+                .tree()
+                .visible_blocks()
+                .iter()
+                .any(|block| block.entity.read(cx).kind() == BlockKind::Table),
+            "TSV paste must materialize a native table block"
+        );
+    });
+    table_vcx.update(|window, cx| {
+        table_workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(DocumentCommand::Undo, window, cx),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    table_vcx.run_until_parked();
+    table_vcx.read(|cx| {
+        let md = table_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            md.trim().is_empty(),
+            "one undo must revert the whole smart table paste: {md}"
+        );
+    });
+}
+
+#[gpui::test]
+fn smart_context_paste_preserves_affix_text_around_structured_table(cx: &mut TestAppContext) {
+    let (_dir, workbench, md_view, vcx) =
+        open_markdown_in_workbench("smart-affix.md", "Before Target After", cx);
+    let block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
+    vcx.update(|_window, cx| {
+        block.update(cx, |blk, cx| {
+            blk.selected_range = 7..13;
+            blk.selection_reversed = false;
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    vcx.update(|window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("Name\tAge\nAlice\t30".to_owned()));
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:context:paste".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let view = md_view.read(cx);
+        let md = view.markdown_source_snapshot(cx);
+        assert!(md.contains("Before"), "prefix text must be preserved: {md}");
+        assert!(md.contains("| Name | Age |"), "table header missing: {md}");
+        assert!(md.contains("| Alice | 30 |"), "table row missing: {md}");
+        assert!(md.contains("After"), "suffix text must be preserved: {md}");
+        assert!(
+            !md.contains("Target"),
+            "selected text must be replaced: {md}"
+        );
+        assert!(
+            view.tree()
+                .visible_blocks()
+                .iter()
+                .any(|item| item.entity.read(cx).kind() == BlockKind::Table),
+            "structured paste must still materialize a native table"
+        );
+    });
+}
+
+#[gpui::test]
+fn smart_context_paste_replaces_cross_block_selection_with_native_table(cx: &mut TestAppContext) {
+    let (_dir, workbench, md_view, vcx) =
+        open_markdown_in_workbench("smart-cross.md", "First\n\nSecond", cx);
+    vcx.update(|window, cx| {
+        let (first_id, last_id, last_len) = {
+            let view = md_view.read(cx);
+            let visible = view.tree().visible_blocks();
+            let first = visible.first().expect("first block").entity.entity_id();
+            let last_block = visible.last().expect("last block").entity.clone();
+            let last_len = last_block.read(cx).display_text().len();
+            (first, last_block.entity_id(), last_len)
+        };
+        md_view.update(cx, |view, cx| {
+            view.set_cross_block_selection(
+                Some(CrossBlockSelection {
+                    anchor_block: first_id,
+                    anchor_offset: 0,
+                    head_block: last_id,
+                    head_offset: last_len,
+                }),
+                cx,
+            );
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("Name\tAge\nAlice\t30".to_owned()));
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:context:paste".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let view = md_view.read(cx);
+        let md = view.markdown_source_snapshot(cx);
+        assert!(
+            md.contains("| Name | Age |"),
+            "cross TSV header missing: {md}"
+        );
+        assert!(md.contains("| Alice | 30 |"), "cross TSV row missing: {md}");
+        assert!(
+            !md.contains("First"),
+            "cross-block prefix must be replaced: {md}"
+        );
+        assert!(
+            !md.contains("Second"),
+            "cross-block suffix must be replaced: {md}"
+        );
+        assert!(
+            view.tree()
+                .visible_blocks()
+                .iter()
+                .any(|block| block.entity.read(cx).kind() == BlockKind::Table),
+            "cross-block TSV paste must materialize a native table block"
+        );
+    });
+}
+
+#[gpui::test]
+fn smart_context_paste_replaces_cross_block_selection_with_clipboard_image(
+    cx: &mut TestAppContext,
+) {
+    let (dir, workbench, md_view, vcx) =
+        open_markdown_in_workbench("smart-cross-image.md", "First\n\nSecond", cx);
+    vcx.update(|window, cx| {
+        let (first_id, last_id, last_len) = {
+            let view = md_view.read(cx);
+            let visible = view.tree().visible_blocks();
+            let first = visible.first().expect("first block").entity.entity_id();
+            let last_block = visible.last().expect("last block").entity.clone();
+            let last_len = last_block.read(cx).display_text().len();
+            (first, last_block.entity_id(), last_len)
+        };
+        md_view.update(cx, |view, cx| {
+            view.set_cross_block_selection(
+                Some(CrossBlockSelection {
+                    anchor_block: first_id,
+                    anchor_offset: 0,
+                    head_block: last_id,
+                    head_offset: last_len,
+                }),
+                cx,
+            );
+        });
+        MarkdownEditorSettings::set_image_paste_behavior(
+            ResourceInsertBehavior::CopyToDocumentFolder,
+            cx,
+        );
+        let item = ClipboardItem {
+            entries: vec![gpui::ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                b"cross-block-png".to_vec(),
+            ))],
+        };
+        cx.write_to_clipboard(item);
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:context:paste".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let md = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            md.contains("![image]"),
+            "cross-block image link missing: {md}"
+        );
+        assert!(
+            !md.contains("First"),
+            "cross-block prefix must be replaced: {md}"
+        );
+        assert!(
+            !md.contains("Second"),
+            "cross-block suffix must be replaced: {md}"
+        );
+    });
+    assert!(dir.path().join("pasted-image.png").is_file());
+}
+
+#[gpui::test]
+fn cross_block_plain_replacement_removes_folded_hidden_roots_without_reordering(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, workbench, md_view, vcx) = open_markdown_in_workbench(
+        "folded-plain.md",
+        "Before\n\n# Folded\n\nhidden one\n\nhidden two\n\n# Tail\n\nafter",
+        cx,
+    );
+    vcx.update(|window, cx| {
+        let (fold_key, before_id, before_len, tail_id) = {
+            let view = md_view.read(cx);
+            let blocks = view.tree().visible_blocks();
+            let fold_key = blocks[1]
+                .entity
+                .read(cx)
+                .presentation_fold_key
+                .as_ref()
+                .expect("folded heading key")
+                .to_string();
+            (
+                fold_key,
+                blocks[0].entity.entity_id(),
+                blocks[0].entity.read(cx).selectable_clean_text().len(),
+                blocks[4].entity.entity_id(),
+            )
+        };
+        md_view.update(cx, |view, cx| {
+            assert!(view.toggle_rendered_collapse(&fold_key, true, cx));
+        });
+        md_view.update(cx, |view, cx| {
+            view.set_cross_block_selection(
+                Some(CrossBlockSelection {
+                    anchor_block: before_id,
+                    anchor_offset: before_len,
+                    head_block: tail_id,
+                    head_offset: 0,
+                }),
+                cx,
+            );
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("X".to_owned()));
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:context:paste".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let md = md_view.read(cx).markdown_source_snapshot(cx);
+        assert_eq!(md.trim(), "BeforeXTail\n\nafter", "source={md}");
+        assert!(!md.contains("hidden one"));
+        assert!(!md.contains("hidden two"));
+        assert_eq!(md_view.read(cx).tree().visible_blocks().len(), 2);
+    });
+}
+
+#[gpui::test]
+fn cross_block_structured_paste_removes_folded_hidden_roots_without_reordering(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, workbench, md_view, vcx) = open_markdown_in_workbench(
+        "folded-structured.md",
+        "Before\n\n# Folded\n\nhidden one\n\nhidden two\n\n# Tail\n\nafter",
+        cx,
+    );
+    vcx.update(|window, cx| {
+        let (fold_key, before_id, before_len, tail_id) = {
+            let view = md_view.read(cx);
+            let blocks = view.tree().visible_blocks();
+            let fold_key = blocks[1]
+                .entity
+                .read(cx)
+                .presentation_fold_key
+                .as_ref()
+                .expect("folded heading key")
+                .to_string();
+            (
+                fold_key,
+                blocks[0].entity.entity_id(),
+                blocks[0].entity.read(cx).selectable_clean_text().len(),
+                blocks[4].entity.entity_id(),
+            )
+        };
+        md_view.update(cx, |view, cx| {
+            assert!(view.toggle_rendered_collapse(&fold_key, true, cx));
+        });
+        md_view.update(cx, |view, cx| {
+            view.set_cross_block_selection(
+                Some(CrossBlockSelection {
+                    anchor_block: before_id,
+                    anchor_offset: before_len,
+                    head_block: tail_id,
+                    head_offset: 0,
+                }),
+                cx,
+            );
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("Name\tAge\nAlice\t30".to_owned()));
+        workbench.update(cx, |wb, cx| {
+            assert_eq!(
+                wb.dispatch_document_command(
+                    DocumentCommand::Custom("markdown:context:paste".to_owned()),
+                    window,
+                    cx,
+                ),
+                CommandDispatchResult::Handled
+            );
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let md = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(!md.contains("hidden one"), "source={md}");
+        assert!(!md.contains("hidden two"), "source={md}");
+        assert!(!md.contains("Folded"), "source={md}");
+        let before = md.find("Before").expect("prefix preserved");
+        let table = md.find("| Name | Age |").expect("table inserted");
+        let tail = md.find("Tail").expect("suffix preserved");
+        let after = md.find("after").expect("following block preserved");
+        assert!(
+            before < table && table < tail && tail < after,
+            "unexpected order: {md}"
+        );
+        assert!(md.contains("| Alice | 30 |"));
     });
 }
 

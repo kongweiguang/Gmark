@@ -12,7 +12,9 @@ use gmark_document_core::{
     DocumentBackendKind, DocumentRevision, LoadingPolicy, OpenPolicyResolver, RecoveryAction,
     TextEncoding,
 };
-use gmark_document_runtime::{ControllerError, FileIdentity, SaveFailureCode};
+use gmark_document_runtime::{
+    ControllerError, DocumentSaveSnapshot, FileIdentity, SaveFailureCode, same_saved_target_path,
+};
 use gmark_paged_document::{OpenStrategy, ProbeOptions, SearchCancellation, probe_file};
 use gmark_plugin_sdk::{
     DiscardOutcome, NoticeLevel, OverlayRequest, PaneItemEvent, PreparedSave, SaveMode,
@@ -217,6 +219,64 @@ impl SourceSurfaceView {
             return Err(error);
         }
 
+        let saved_revision = snapshot.revision;
+        self.finish_save_completion(target_path, Some(snapshot), true, saved_revision, cx);
+        Ok(())
+    }
+
+    /// 应用共享保存完成到本视图：同步路径、清除外部冲突并完成恢复检查点后置流程。
+    ///
+    /// 宿主绑定写盘、常规保存与事件轮询统一复用此入口；必须使用保存完成事件
+    /// 携带的修订，只有与当前修订一致时才清理恢复日志，避免迟到事件误删新编辑。
+    pub fn apply_save_completion(
+        &mut self,
+        target_path: &Path,
+        saved_revision: DocumentRevision,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_save_completion(target_path, None, true, saved_revision, cx);
+    }
+
+    /// 供嵌入式 Markdown 视图同步保存后置状态但不重复广播 `Saved`，避免父视图更新期间重入订阅。
+    pub fn apply_save_completion_silent(
+        &mut self,
+        target_path: &Path,
+        saved_revision: DocumentRevision,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_save_completion(target_path, None, false, saved_revision, cx);
+    }
+
+    /// 执行保存后置状态迁移；`fallback_snapshot` 保留常规保存无法重建快照时的既有基线。
+    fn finish_save_completion(
+        &mut self,
+        target_path: &Path,
+        fallback_snapshot: Option<DocumentSaveSnapshot>,
+        emit_saved_event: bool,
+        saved_revision: DocumentRevision,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = self.document.revision();
+        let completed_key = (saved_revision.0, target_path.to_path_buf());
+        let save_already_completed =
+            self.last_completed_save
+                .as_ref()
+                .is_some_and(|(revision, path)| {
+                    *revision == saved_revision.0 && same_saved_target_path(path, target_path)
+                });
+        if save_already_completed
+            && !self.has_external_conflict
+            && !self.saving
+            && self
+                .file_path
+                .as_deref()
+                .is_some_and(|path| same_saved_target_path(path, target_path))
+        {
+            return;
+        }
+        if self.last_observed_revision != revision {
+            self.sync_from_shared_document(cx);
+        }
         self.saving = false;
         self.has_external_conflict = false;
         self.error = None;
@@ -227,34 +287,49 @@ impl SourceSurfaceView {
             self.fold_snapshot_revision = None;
             self.highlight.invalidate();
         }
-        self.last_observed_revision = self.document.revision();
+        self.last_observed_revision = revision;
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.invalidate_row_cache();
-
-        self.document.recovery_state().clear_recovered_from_crash();
-        if self.recovery_dir.is_some() && self.document.recovery_state().has_active_journal() {
-            let mut post_save_snapshot = self.document.save_snapshot().unwrap_or(snapshot);
-            if post_save_snapshot
-                .identity
-                .canonical_path
-                .as_os_str()
-                .is_empty()
-            {
-                post_save_snapshot.identity.canonical_path = target_path.to_path_buf();
+        let current_revision = self.document.revision();
+        let save_blocked = self.document.save_blocked_reason().is_some();
+        if current_revision == saved_revision.0 && !save_blocked {
+            self.document.recovery_state().clear_recovered_from_crash();
+            if self.recovery_dir.is_some() && self.document.recovery_state().has_active_journal() {
+                let post_save_snapshot = self.document.save_snapshot().ok().or(fallback_snapshot);
+                if let Some(mut post_save_snapshot) = post_save_snapshot {
+                    if post_save_snapshot
+                        .identity
+                        .canonical_path
+                        .as_os_str()
+                        .is_empty()
+                    {
+                        post_save_snapshot.identity.canonical_path = target_path.to_path_buf();
+                    }
+                    if let Err(error) = self.document.recovery_state().checkpoint_and_flush(
+                        post_save_snapshot.revision,
+                        post_save_snapshot,
+                        None,
+                        Some(Duration::from_millis(2_000)),
+                    ) {
+                        eprintln!(
+                            "gmark-plugin-source: failed to checkpoint recovery after save: {error}"
+                        );
+                        self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(
+                            cx, &error,
+                        ));
+                    }
+                }
             }
-            if let Err(error) = self.document.recovery_state().checkpoint_and_flush(
-                post_save_snapshot.revision,
-                post_save_snapshot,
-                None,
-                Some(Duration::from_millis(2_000)),
-            ) {
-                eprintln!("gmark-plugin-source: failed to checkpoint recovery after save: {error}");
-                self.report_recovery_warning(i18n::recovery_checkpoint_failed_message(cx, &error));
-            }
+        } else {
+            // 保存后继续编辑时，恢复 worker 必须保留旧日志并继续记录当前修订；
+            // 此处不能清 recovered 标记，也不能用当前脏快照把保存基线向前推进。
+            self.document_epoch = self.document_epoch.wrapping_add(1);
         }
-        cx.emit(SourceSurfaceEvent::Saved(target_path.to_path_buf()));
+        self.last_completed_save = Some(completed_key);
+        if emit_saved_event {
+            cx.emit(SourceSurfaceEvent::Saved(target_path.to_path_buf()));
+        }
         cx.notify();
-        Ok(())
     }
 
     /// Reverts the temporary pre-save format edit when snapshot acquisition or disk I/O fails.

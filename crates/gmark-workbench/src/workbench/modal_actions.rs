@@ -12,8 +12,8 @@ use gpui::{App, AppContext as _, Context, SharedString, Window};
 use crate::contracts::{CommandDispatchResult, DocumentCommand, NoticeLevel};
 use crate::i18n::current_i18n;
 use crate::overlay::{
-    CustomModal, EncodingConversionModal, ExternalConflictModal, ModalDialogState,
-    ResourceTitleModal, TableFragmentMergeModal, TableInsertModal,
+    CustomModal, DocumentDiffAction, EncodingConversionModal, ExternalConflictModal,
+    ModalDialogState, ResourceTitleModal, TableFragmentMergeModal, TableInsertModal,
 };
 
 use super::Workbench;
@@ -170,6 +170,10 @@ impl Workbench {
 
     /// 外部文件冲突弹窗：「从磁盘重载」。
     pub fn handle_external_conflict_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_aux.document_diff.is_some() {
+            self.handle_document_diff_action(DocumentDiffAction::Reload, window, cx);
+            return;
+        }
         let was_close = self.active_close.is_some();
         if was_close {
             self.cancel_close_workflow(window, cx);
@@ -199,6 +203,14 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.modal_aux.document_diff.is_some() {
+            self.handle_document_diff_action(DocumentDiffAction::Overwrite, window, cx);
+            return;
+        }
+        if Self::document_diff_host(cx).is_some() {
+            self.reject_unverified_overwrite(cx);
+            return;
+        }
         if self.active_close.is_some() {
             let _ = self.resolve_close_external_conflict(
                 ExternalConflictDecision::OverwriteDisk,
@@ -235,6 +247,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.modal_aux.document_diff.is_some() {
+            self.handle_document_diff_action(DocumentDiffAction::SaveAs, window, cx);
+            return;
+        }
         if self.active_close.is_some() {
             let _ = self.resolve_close_external_conflict(
                 ExternalConflictDecision::SaveAsCopy,
@@ -243,8 +259,12 @@ impl Workbench {
             );
             return;
         }
+        let document_id = match self.overlays.modal() {
+            Some(ModalDialogState::ExternalConflict(data)) => Some(data.document_id),
+            _ => None,
+        };
         self.close_modal_and_cleanup(window, cx);
-        let _ = self.dispatch_document_command(DocumentCommand::SaveAs, window, cx);
+        self.request_conflict_save_as(document_id, window, cx);
     }
 
     /// 非 UTF-8 编码转换弹窗：「转为 UTF-8 并保存」。
@@ -464,6 +484,9 @@ impl Workbench {
             (M::DropReplace(_), 2) => self.handle_drop_replace_choice(true, window, cx),
             (M::ExternalConflict(_), 1) => self.handle_external_conflict_reload(window, cx),
             (M::ExternalConflict(_), 2) => self.handle_external_conflict_overwrite(window, cx),
+            (M::DocumentDiff(_), 1) => {
+                self.handle_document_diff_action(DocumentDiffAction::SaveAs, window, cx)
+            }
             (M::EncodingConversion(_), 1) => self.handle_encoding_keep_original(window, cx),
             (M::EncodingConversion(_), 2) => self.handle_encoding_convert_utf8(window, cx),
             (M::ExportProgress(_), 0) if cancellable => self.cancel_active_export(window, cx),
@@ -472,6 +495,7 @@ impl Workbench {
             (M::ResourceTitle(_), 1) => self.confirm_resource_title(window, cx),
             (
                 M::DropReplace(_)
+                | M::DocumentDiff(_)
                 | M::TableInsert(_)
                 | M::TableFragmentMerge(_)
                 | M::ResourceTitle(_)

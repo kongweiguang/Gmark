@@ -149,6 +149,14 @@ pub enum BlockImeInteraction {
         reversed: bool,
         base_revision: gmark_document::Revision,
     },
+    /// Replay a bounded clipboard paste into the code-language field once IME ends.
+    CodeLanguagePaste,
+    /// Replay a bounded clipboard paste into the math-source field once IME ends.
+    MathSourcePaste,
+    /// Replay the code-language cut only after its native clipboard precondition succeeds.
+    CodeLanguageCut,
+    /// Replay the math-source cut only after its native clipboard precondition succeeds.
+    MathSourceCut,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +182,8 @@ pub enum BlockEvent {
     RequestImeInteraction { interaction: BlockImeInteraction },
     /// Native clipboard rejection is reported before Cut mutates the selection or document.
     RequestClipboardFailure,
+    /// A subfield paste was rejected before allocation because it exceeded the 64 MiB limit.
+    RequestPasteTooLarge,
     /// 平台终态只唤醒等待中的视图操作；预编辑和取消不得进入正文事务。
     ImeCompositionEnded { committed: bool },
     /// Lets a host pin the input target's source selection before any shared-view mutation arrives.

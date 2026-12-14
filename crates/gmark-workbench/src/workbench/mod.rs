@@ -13,6 +13,7 @@
 mod client_window_decoration;
 mod close;
 mod close_exec;
+mod document_diff_actions;
 mod empty_state;
 mod events;
 mod hooks;
@@ -217,11 +218,16 @@ impl Workbench {
         activate: bool,
         cx: &mut Context<Self>,
     ) -> Result<TabId, PaneError> {
+        let recovery_document_id = item.shared_document_id(cx);
+        let recovery_path = item.file_path(cx);
         let entry = PaneTabEntry::from_item(item);
         let tab_id = self.pane_tree.insert_tab(pane_id, entry, activate)?;
         if activate {
             self.scroll_active_tab_into_view(pane_id);
             cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
+        }
+        if let Some(document_id) = recovery_document_id {
+            self.maybe_begin_recovery_diff(document_id, recovery_path, cx);
         }
         cx.notify();
         Ok(tab_id)

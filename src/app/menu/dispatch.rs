@@ -206,7 +206,7 @@ fn check_workbench_for_quit(
         .update(cx, |workbench, window, cx| {
             if matches!(
                 workbench.overlays().modal(),
-                Some(ModalDialogState::ExternalConflict(_))
+                Some(ModalDialogState::ExternalConflict(_) | ModalDialogState::DocumentDiff(_))
             ) {
                 return WindowQuitCheck::AbortedExternalConflict;
             }

@@ -12,7 +12,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
-    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
+    DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
+    TextEncoding,
 };
 use gmark_document_runtime::DocumentId;
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
@@ -21,7 +22,7 @@ use gpui::{AnyView, App, FocusHandle, SharedString, Window};
 use crate::ids::PaneItemId;
 use crate::types::{
     CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome, DocumentCommand,
-    DocumentMenuContribution, ExportPayload, OutlineContribution, PaneItemEvent,
+    DocumentEditBlock, DocumentMenuContribution, ExportPayload, OutlineContribution, PaneItemEvent,
     PanePersistencePolicy, PreparedSave, SaveMode, StatusBarContribution,
 };
 
@@ -89,6 +90,23 @@ pub trait PaneItemHandle: Send + Sync {
 
     /// 评估当前是否允许卸载、移动或关闭该视图。
     fn can_detach(&self, cx: &App) -> DetachGuard;
+
+    /// 返回当前视图拒绝差异合并的精确原因；默认允许，插件须覆盖只读/编码锁定/IME 等门禁。
+    fn edit_block(&self, _cx: &App) -> Option<DocumentEditBlock> {
+        None
+    }
+
+    /// 宿主以绑定快照完成共享文档写盘后同步通知视图执行冲突清理、路径同步与恢复检查点。
+    ///
+    /// `saved_revision` 是绑定写盘快照的修订；只有当前会话仍停在该修订时才可清理恢复日志，
+    /// 防止写盘期间继续输入的新恢复日志被迟到确认误删。默认无操作以兼容工具项。
+    fn acknowledge_bound_save(
+        &self,
+        _target_path: &Path,
+        _saved_revision: DocumentRevision,
+        _cx: &mut App,
+    ) {
+    }
 
     /// 采集用于跨窗格迁移或会话持久化的分离快照。
     fn detach_state(&self, cx: &App) -> DetachedPaneState;
@@ -300,6 +318,21 @@ impl AnyPaneItem {
     #[must_use]
     pub fn can_detach(&self, cx: &App) -> DetachGuard {
         self.0.can_detach(cx)
+    }
+
+    #[must_use]
+    pub fn edit_block(&self, cx: &App) -> Option<DocumentEditBlock> {
+        self.0.edit_block(cx)
+    }
+
+    pub fn acknowledge_bound_save(
+        &self,
+        target_path: &Path,
+        saved_revision: DocumentRevision,
+        cx: &mut App,
+    ) {
+        self.0
+            .acknowledge_bound_save(target_path, saved_revision, cx);
     }
 
     #[must_use]

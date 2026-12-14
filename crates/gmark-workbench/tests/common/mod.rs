@@ -16,8 +16,8 @@ use gmark_ui::{
 };
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, OutlineContribution, PaneItemHandle, PaneItemId, PreparedSave, SaveMode,
-    StatusBarContribution,
+    DocumentCommand, DocumentEditBlock, OutlineContribution, PaneItemHandle, PaneItemId,
+    PreparedSave, SaveMode, StatusBarContribution,
 };
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString,
@@ -75,6 +75,7 @@ pub struct MockViewState {
     pub view_mode: String,
     pub scroll_y: f32,
     pub detach_guard: DetachGuard,
+    pub edit_block: Option<DocumentEditBlock>,
     pub received_commands: Vec<DocumentCommand>,
     pub unsupported_commands: Vec<DocumentCommand>,
     pub capabilities_override: Option<DocumentCapabilities>,
@@ -93,6 +94,7 @@ impl Default for MockViewState {
             view_mode: "live".to_owned(),
             scroll_y: 0.0,
             detach_guard: DetachGuard::Allowed,
+            edit_block: None,
             received_commands: Vec::new(),
             unsupported_commands: Vec::new(),
             capabilities_override: None,
@@ -363,6 +365,10 @@ impl PaneItemHandle for MockPaneItem {
             .lock()
             .map(|s| s.detach_guard)
             .unwrap_or(DetachGuard::Allowed)
+    }
+
+    fn edit_block(&self, _cx: &App) -> Option<DocumentEditBlock> {
+        self.state.lock().ok().and_then(|state| state.edit_block)
     }
 
     fn detach_state(&self, cx: &App) -> DetachedPaneState {

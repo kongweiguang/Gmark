@@ -214,6 +214,88 @@ fn paged_snapshot_stream_uses_shadow_plan_without_materializing_current_session(
 }
 
 #[test]
+fn paged_plan_save_uses_confirmed_identity_and_rejects_later_source_change() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("paged-confirmed-utf16.txt");
+    let encode_utf16 = |text: &str| {
+        let mut encoded = vec![0xff, 0xfe];
+        for unit in text.encode_utf16() {
+            encoded.extend_from_slice(&unit.to_le_bytes());
+        }
+        encoded
+    };
+    let original = encode_utf16("alpha\n");
+    fs::write(&path, &original).expect("write UTF16 fixture");
+    let source = FileSource::open(&path).expect("open paged fixture");
+    let prepared = prepare_utf8_source(source, TextEncoding::Utf16Le).expect("prepare shadow");
+    let index = LineIndex::build(prepared.source()).expect("shadow index");
+    let document = gmark_paged_document::PagedDocument::from_prepared(prepared, index)
+        .expect("paged document");
+    let profile = DocumentProfile {
+        len: original.len() as u64,
+        format: DocumentFormat::PlainText,
+        encoding: TextEncoding::Utf16Le,
+        estimated_lines: 2,
+        estimated_structural_units: 0,
+    };
+    let identity = FileSource::open(&path)
+        .expect("reopen fixture")
+        .identity()
+        .expect("fixture identity");
+    let session = gmark_document_runtime::DocumentSession::new(
+        profile.clone(),
+        DocumentStore::Paged(Box::new(document)),
+        LoadingPolicy {
+            force_safe_source: true,
+            ..LoadingPolicy::default()
+        }
+        .resolve(&profile),
+        FileIdentity::from(&identity),
+    )
+    .expect("paged session");
+    let mut controller = DocumentController::new(DocumentId::new(), session);
+    let mut snapshot = controller
+        .request_save_snapshot()
+        .expect("request paged save")
+        .expect("paged save request");
+    assert!(snapshot.paged_save_plan.is_some());
+
+    // Unconfirmed external change must be rejected and preserved.
+    let external = encode_utf16("changed\n");
+    fs::write(&path, &external).expect("write external change");
+    assert!(matches!(
+        snapshot.save_atomic_cancellable(&path, &SearchCancellation::default()),
+        Err(gmark_paged_document::PagedDocumentError::SourceChanged)
+    ));
+    assert_eq!(fs::read(&path).expect("read external"), external);
+
+    // A confirmed merge/overwrite adopts the observed disk identity for the
+    // encoded plan, so UTF-16 paged saves no longer fail on the opening identity.
+    let observed = FileSource::open(&path)
+        .expect("reopen changed fixture")
+        .identity()
+        .expect("changed identity");
+    snapshot.identity = FileIdentity::from(&observed);
+    snapshot
+        .save_atomic_cancellable(&path, &SearchCancellation::default())
+        .expect("confirmed encoded paged overwrite");
+    assert_eq!(
+        fs::read(&path).expect("read confirmed output"),
+        original,
+        "confirmed overwrite must stream the immutable snapshot in original encoding"
+    );
+
+    // Any later source change after confirmation is still rejected before replace.
+    let later = encode_utf16("later\n");
+    fs::write(&path, &later).expect("write later change");
+    assert!(matches!(
+        snapshot.save_atomic_cancellable(&path, &SearchCancellation::default()),
+        Err(gmark_paged_document::PagedDocumentError::SourceChanged)
+    ));
+    assert_eq!(fs::read(&path).expect("read later"), later);
+}
+
+#[test]
 fn old_revision_snapshot_writes_old_body_and_completion_keeps_newer_dirty() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("race.txt");

@@ -126,17 +126,45 @@ impl Block {
             return;
         }
         cx.stop_propagation();
-        if !self.code_language_selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.code_language_text()[self.code_language_selected_range.clone()].to_string(),
-            ));
-            self.replace_code_language_text_in_range(
-                self.code_language_selected_range.clone(),
-                "",
-                None,
-                false,
-                cx,
-            );
+        if self.is_read_only() {
+            return;
+        }
+        if self.has_ime_composition() {
+            self.defer_subfield_clipboard_command(BlockImeInteraction::CodeLanguageCut, window, cx);
+            return;
+        }
+        self.cut_code_language_selection(cx);
+    }
+
+    /// 剪切仅在原生剪贴板预检成功后删除；IME 中的请求由队列在终态后重放。
+    fn cut_code_language_selection(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() || self.has_ime_composition() {
+            return;
+        }
+        let range = self.code_language_selected_range.clone();
+        let Some(text) = self
+            .code_language_text()
+            .get(range.clone())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        if !crate::blocks::interactions::deletion_clipboard::accept_native_cut_clipboard(cx, &text)
+        {
+            cx.emit(BlockEvent::RequestClipboardFailure);
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.replace_code_language_text_in_range(range, "", None, false, cx);
+    }
+
+    /// 子字段粘贴与智能粘贴共用一次有界快照，并在 IME 组合终态后提交。
+    pub(crate) fn replay_code_language_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.code_language_focus_handle.is_focused(window) && !self.has_ime_composition() {
+            self.cut_code_language_selection(cx);
         }
     }
 
@@ -150,14 +178,48 @@ impl Block {
             return;
         }
         cx.stop_propagation();
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_code_language_text_in_range(
-                self.code_language_selected_range.clone(),
-                &text,
-                None,
-                false,
+        if self.is_read_only() {
+            return;
+        }
+        if self.has_ime_composition() {
+            self.defer_subfield_clipboard_command(
+                BlockImeInteraction::CodeLanguagePaste,
+                window,
                 cx,
             );
+            return;
+        }
+        self.paste_code_language_from_clipboard(cx);
+    }
+
+    fn paste_code_language_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() || self.has_ime_composition() {
+            return;
+        }
+        match crate::blocks::interactions::deletion_clipboard::read_bounded_plain_text_clipboard(cx) {
+            crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Text(text) => {
+                self.replace_code_language_text_in_range(
+                    self.code_language_selected_range.clone(),
+                    &text,
+                    None,
+                    false,
+                    cx,
+                );
+            }
+            crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Oversized => {
+                cx.emit(BlockEvent::RequestPasteTooLarge);
+            }
+            crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Empty => {}
+        }
+    }
+
+    pub(crate) fn replay_code_language_paste(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.code_language_focus_handle.is_focused(window) && !self.has_ime_composition() {
+            self.paste_code_language_from_clipboard(cx);
         }
     }
 

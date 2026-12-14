@@ -3,7 +3,7 @@
 //! `Workbench` 的防重入子视图事件通道、浮层控制转发与无障碍快照桥接。
 
 use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityAction};
-use gpui::{App, Context, WeakEntity, Window};
+use gpui::{App, Context, SharedString, WeakEntity, Window};
 
 use crate::chrome::WorkbenchChromeSlot;
 use crate::contracts::{AnyPaneItem, OverlayRequest, PaneItemEvent};
@@ -177,9 +177,24 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         match event {
-            PaneItemEvent::DirtyChanged { .. }
-            | PaneItemEvent::TitleChanged { .. }
-            | PaneItemEvent::AccessibilityChanged { .. } => {
+            PaneItemEvent::DirtyChanged { item_id, dirty } => {
+                if !dirty
+                    && let Some(document_id) = self
+                        .pane_tree
+                        .find_item(item_id)
+                        .and_then(|(pane_id, tab_id)| self.pane_tree.tab(pane_id, tab_id))
+                        .and_then(|entry| entry.item.shared_document_id(cx))
+                    && self
+                        .modal_aux
+                        .document_diff
+                        .as_ref()
+                        .is_none_or(|active| active.request.document_id != Some(document_id))
+                {
+                    self.forget_diff_document_state(document_id, cx);
+                }
+                cx.notify();
+            }
+            PaneItemEvent::TitleChanged { .. } | PaneItemEvent::AccessibilityChanged { .. } => {
                 cx.notify();
             }
             PaneItemEvent::ExportProgress {
@@ -202,8 +217,8 @@ impl Workbench {
                 }
                 cx.notify();
             }
-            PaneItemEvent::RequestOverlay { request, .. } => {
-                self.apply_overlay_request(request, window, cx);
+            PaneItemEvent::RequestOverlay { item_id, request } => {
+                self.apply_overlay_request(Some(item_id), request, window, cx);
             }
             PaneItemEvent::RequestSplit {
                 item_id,
@@ -244,6 +259,7 @@ impl Workbench {
 
     fn apply_overlay_request(
         &mut self,
+        item_id: Option<crate::contracts::PaneItemId>,
         request: OverlayRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -255,15 +271,21 @@ impl Workbench {
                 anchor_y,
                 items,
             } => {
-                let _ = self.open_transient(
+                // 优先记录真实焦点句柄，确保补全/菜单取消后返回原输入块而不是仅回退到视图根节点。
+                let restore = window
+                    .focused(cx)
+                    .or_else(|| self.current_restore_focus(cx));
+                if self.overlays.open_transient(
                     TransientOverlayState::ContextMenu(ContextMenuOverlay {
                         title,
                         anchor_x,
                         anchor_y,
                         items,
                     }),
-                    cx,
-                );
+                    restore,
+                ) {
+                    cx.notify();
+                }
             }
             OverlayRequest::OpenInfoModal { title, body } => {
                 self.open_modal(
@@ -280,8 +302,45 @@ impl Workbench {
                 title,
                 detail,
             } => {
-                let modal = self.normalize_custom_modal(kind, title, detail, cx);
-                self.open_modal(modal, cx);
+                if kind.as_ref() == "external_conflict" {
+                    let item = item_id
+                        .and_then(|id| self.pane_tree.find_item(id))
+                        .and_then(|(pane_id, tab_id)| {
+                            self.pane_tree
+                                .tab(pane_id, tab_id)
+                                .map(|entry| entry.item.clone())
+                        })
+                        .or_else(|| self.focused_item());
+                    let document_id = item
+                        .as_ref()
+                        .and_then(|entry| entry.shared_document_id(cx))
+                        .unwrap_or_default();
+                    let target_path = item
+                        .as_ref()
+                        .and_then(|entry| entry.file_path(cx))
+                        .unwrap_or_default();
+                    let message = if detail.trim().is_empty() {
+                        SharedString::from(
+                            crate::i18n::current_i18n(cx)
+                                .shell
+                                .external_change_disk_modified_template
+                                .replace("{path}", &target_path.display().to_string()),
+                        )
+                    } else {
+                        detail
+                    };
+                    self.open_external_conflict_with_diff(
+                        document_id,
+                        target_path,
+                        message,
+                        false,
+                        item_id,
+                        cx,
+                    );
+                } else {
+                    let modal = self.normalize_custom_modal(kind, title, detail, cx);
+                    self.open_modal(modal, cx);
+                }
             }
             OverlayRequest::DismissTransient => {
                 if self.overlays.close_transient(window, cx) {

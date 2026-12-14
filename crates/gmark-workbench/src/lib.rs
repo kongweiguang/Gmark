@@ -10,6 +10,7 @@
 
 pub mod chrome;
 pub mod contracts;
+pub mod document_diff;
 pub(crate) mod i18n;
 pub mod overlay;
 pub mod pane_tree;
@@ -22,21 +23,21 @@ pub mod workspace;
 pub use chrome::{ChromeSnapshot, NoopChromeSlot, WorkbenchChromeSlot};
 pub use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, DetachGuard, DetachedPaneState,
-    DiscardOutcome, DocumentCommand, DocumentMenuContribution, DocumentMenuEntry,
-    DocumentOpenRequest, DocumentPluginFactory, ExportPayload, MenuContribution, NoticeLevel,
-    OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
-    PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy, PluginFactoryRegistry,
-    PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
+    DiscardOutcome, DocumentCommand, DocumentEditBlock, DocumentMenuContribution,
+    DocumentMenuEntry, DocumentOpenRequest, DocumentPluginFactory, ExportPayload, MenuContribution,
+    NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest,
+    PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
+    PluginFactoryRegistry, PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
     SettingsSectionContribution, SidebarPanelContribution, SplitViewHost, SplitViewState,
     StatusBarContribution, StatusBarSegment,
 };
 pub use overlay::{
     CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DiagramZoomAction,
-    DropReplaceModal, EncodingConversionModal, ExportProgressModal, ExternalConflictModal,
-    InfoModal, ModalDialogState, NewTabMenuOverlay, OverlayDismissOutcome, OverlayRenderCallbacks,
-    OverlayStack, QuickOpenOverlay, ResourceTitleModal, SplitMenuOverlay, StatusPickerOverlay,
-    TableFragmentMergeModal, TableInsertModal, TransientOverlayState, UnsavedChangesModal,
-    WorkspaceLinkCompletionOverlay, WorkspaceOpModal, render_overlay_stack,
+    DocumentDiffModal, DropReplaceModal, EncodingConversionModal, ExportProgressModal,
+    ExternalConflictModal, InfoModal, ModalDialogState, NewTabMenuOverlay, OverlayDismissOutcome,
+    OverlayRenderCallbacks, OverlayStack, QuickOpenOverlay, ResourceTitleModal, SplitMenuOverlay,
+    StatusPickerOverlay, TableFragmentMergeModal, TableInsertModal, TransientOverlayState,
+    UnsavedChangesModal, WorkspaceLinkCompletionOverlay, WorkspaceOpModal, render_overlay_stack,
 };
 pub use pane_tree::{
     DEFAULT_SPLIT_RATIO, FocusDirection, MAX_PANES, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneError,

@@ -384,8 +384,24 @@ impl MarkdownView {
                 crate::tree::DocumentTree::markdown_text_for_roots(std::slice::from_ref(block), cx)
             }
         };
+        if action == BlockClipboardAction::Cut {
+            if self.is_rendered_read_only() {
+                return;
+            }
+            if !crate::blocks::interactions::deletion_clipboard::accept_native_cut_clipboard(
+                cx, &content,
+            ) {
+                let msg = if crate::i18n::is_chinese(cx) {
+                    "访问系统剪贴板失败，请重试。"
+                } else {
+                    "System clipboard operation failed; please try again."
+                };
+                self.queue_notice(gmark_plugin_sdk::NoticeLevel::Warning, msg, cx);
+                return;
+            }
+        }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(content));
-        if action == BlockClipboardAction::Cut && !self.is_rendered_read_only() {
+        if action == BlockClipboardAction::Cut {
             self.execute_editing_command(entity_id, block, EditingCommandId::DeleteBlock, cx);
         }
     }

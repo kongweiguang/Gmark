@@ -13,14 +13,17 @@ use std::sync::Arc;
 
 use crate::blocks::render::quote_edges::QuoteGroupEdgeStore;
 use crate::find_replace::{FindReplaceBarCallbacks, render_find_replace_bar};
-use gmark_plugin_sdk::NoticeLevel;
-use gmark_ui::actions::{Copy, CopyAsMarkdown, Cut, DismissTransientUi, SelectAll};
+use gmark_plugin_sdk::{NoticeLevel, OverlayRequest};
+use gmark_ui::actions::{
+    Copy, CopyAsMarkdown, Cut, DismissTransientUi, FocusNext, FocusPrev, IndentBlock, Newline,
+    OutdentBlock, SelectAll,
+};
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, Focusable as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Styled, Window, div, prelude::*, px, relative,
+    AnyElement, Context, Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Styled, Window, div, prelude::*, px, relative,
 };
 
 use super::layout_cache_wiring::layout_view_for_mode;
@@ -35,6 +38,19 @@ impl MarkdownView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.link_completion.is_some() && self.pending_overlay_requests.is_empty() {
+            let stale = self.link_completion.as_ref().is_some_and(|state| {
+                self.view_mode != MarkdownViewMode::Live
+                    || self
+                        .tree
+                        .block_entity_by_id(state.block_id)
+                        .is_none_or(|block| !block.read(cx).focus_handle.is_focused(window))
+            });
+            if stale {
+                self.link_completion = None;
+                self.queue_overlay_request(OverlayRequest::DismissTransient);
+            }
+        }
         self.flush_pending_overlay_requests(window, cx);
         if self.source_surface.read(cx).has_pending_pane_events() {
             self.source_surface.update(cx, |source, cx| {
@@ -90,12 +106,62 @@ impl MarkdownView {
             .id(("markdown-view", view_id_key))
             .debug_selector(|| format!("markdown-view-{}", self.view_mode.as_session_str()))
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_this, _: &DismissTransientUi, _, cx| {
-                if crate::blocks::dismiss_all_transient_block_menus(cx) {
+            .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                if this.cancel_workspace_link_completion(cx)
+                    || crate::blocks::dismiss_all_transient_block_menus(cx)
+                {
                     cx.refresh_windows();
                     cx.notify();
                 } else {
                     cx.propagate();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &FocusPrev, window, cx| {
+                if this.handle_workspace_link_completion_key("up", window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                if this.handle_workspace_link_completion_key("down", window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Newline, window, cx| {
+                if this.handle_workspace_link_completion_key("enter", window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &IndentBlock, window, cx| {
+                if this.handle_workspace_link_completion_key("tab", window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &OutdentBlock, window, cx| {
+                if this.handle_workspace_link_completion_key("shift-tab", window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &DismissTransientUi, window, cx| {
+                if this.handle_workspace_link_completion_key("escape", window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if modifiers.control || modifiers.platform || modifiers.alt || modifiers.function {
+                    return;
+                }
+                let key = match (event.keystroke.key.as_str(), modifiers.shift) {
+                    ("up", false) => "up",
+                    ("down", false) => "down",
+                    ("enter", false) => "enter",
+                    ("tab", false) => "tab",
+                    ("tab", true) => "shift-tab",
+                    ("escape", _) => "escape",
+                    _ => return,
+                };
+                if this.handle_workspace_link_completion_key(key, window, cx) {
+                    cx.stop_propagation();
                 }
             }))
             .relative()

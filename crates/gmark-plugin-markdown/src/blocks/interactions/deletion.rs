@@ -5,7 +5,7 @@ use super::*;
 const MAX_PASTE_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
 /// 用 checked 减加估算替换选区后的粘贴结果，防止异常范围或长度绕过 64 MiB 门禁。
-fn checked_paste_output_len(
+pub(crate) fn checked_paste_output_len(
     source_len: usize,
     selected_range: &std::ops::Range<usize>,
     text_len: usize,
@@ -18,38 +18,10 @@ fn checked_paste_output_len(
 }
 
 impl Block {
-    /// 在触发资源识别、换行拆分或源码事务前拒绝超出上限的粘贴，避免大剪贴板内容
-    /// 先复制多份再阻塞 GPUI；弹窗让拒绝原因对用户可见且不会改变当前选择。
-    pub(super) fn show_paste_limit_error(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let strings = cx.global::<gmark_ui::i18n::I18nManager>().strings().clone();
-        let buttons = [strings.info_dialog_ok.as_str()];
-        let prompt = window.prompt(
-            PromptLevel::Critical,
-            &strings.image_paste_failed_title,
-            Some("粘贴内容超过 64 MiB 安全限制"),
-            &buttons,
-            cx,
-        );
-        cx.spawn(async move |_, _| {
-            let _ = prompt.await;
-        })
-        .detach();
-    }
-
     /// 用 checked 算术估算当前块替换选区后的大小，使粘贴上限同时约束输入和结果。
-    pub(super) fn paste_output_exceeds_limit(&self, text: &str) -> bool {
+    pub(crate) fn paste_output_exceeds_limit(&self, text: &str) -> bool {
         checked_paste_output_len(self.display_text().len(), &self.selected_range, text.len())
             .is_none_or(|output| output > MAX_PASTE_OUTPUT_BYTES)
-    }
-
-    /// 在复制图片进入资源物化前检查原始字节，避免解码和编码阶段放大超限剪贴板。
-    pub(super) fn clipboard_image_exceeds_limit(item: &ClipboardItem) -> bool {
-        item.entries().iter().any(|entry| {
-            matches!(
-                entry,
-                ClipboardEntry::Image(image) if image.bytes().len() > MAX_PASTE_OUTPUT_BYTES
-            )
-        })
     }
 
     /// 先完成原输入法会话并再次校验只读状态，避免普通删除被解释为候选结果。

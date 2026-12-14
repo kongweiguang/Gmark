@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 use gmark_document_core::{DocumentCapabilities, TextEncoding};
 use gmark_document_runtime::DocumentId;
-use gmark_plugin_sdk::{DetachGuard, OutlineContribution, StatusBarContribution};
+use gmark_plugin_sdk::{
+    DetachGuard, DocumentEditBlock, OutlineContribution, StatusBarContribution,
+};
 use gpui::{App, Context, EntityId, SharedString};
 
 use crate::find_replace::MarkdownFindState;
@@ -142,6 +144,32 @@ impl MarkdownView {
     #[must_use]
     pub fn is_editing_blocked(&self) -> bool {
         self.is_read_only() || self.view_mode.is_read_only_projection()
+    }
+
+    /// 返回差异合并前需要拒绝的精确门禁原因，优先区分编码锁定与普通只读投影。
+    #[must_use]
+    pub fn edit_block(&self, cx: &App) -> Option<DocumentEditBlock> {
+        if self.encoding_read_only_locked {
+            return Some(DocumentEditBlock::EncodingLocked);
+        }
+        if self.reloading {
+            return Some(DocumentEditBlock::Reloading);
+        }
+        if self.view_mode.is_read_only_projection() {
+            return Some(DocumentEditBlock::ReadOnly);
+        }
+        if self.saving {
+            return Some(DocumentEditBlock::Saving);
+        }
+        if self.has_pending_recovery_input() || self.document.has_pending_recovery_input() {
+            // 与 can_detach 保持一致：SDK 暂无独立恢复变体，复用 Saving 阻止
+            // 差异合并/覆盖在待恢复输入尚未备份时绕过落盘门禁。
+            return Some(DocumentEditBlock::Saving);
+        }
+        if self.has_active_ime_composition(cx) {
+            return Some(DocumentEditBlock::ActiveIme);
+        }
+        None
     }
 
     /// 返回是否处于非 UTF-8 只读门禁锁定状态。

@@ -183,11 +183,64 @@ fn existing_target_is_never_overwritten_and_cleanup_removes_only_new_copy() {
     );
     assert_eq!(copied.path, assets_dir.join("spec-1.pdf"));
     assert_eq!(fs::read(&copied.path).expect("copy should exist"), b"new");
+    assert!(
+        fs::read_dir(&assets_dir)
+            .expect("assets dir should be readable")
+            .all(|entry| !entry
+                .expect("asset entry")
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".gmark-resource-tmp-"))
+    );
     copied.cleanup_if_created();
     assert!(!copied.path.exists());
     assert_eq!(
         fs::read(existing).expect("existing target should remain"),
         b"existing"
+    );
+}
+
+#[test]
+fn resource_copy_name_search_is_bounded_and_cleans_temporary_files() {
+    let root = temp_root();
+    let document = root.path().join("note.md");
+    let source_dir = root.path().join("incoming");
+    let assets_dir = root.path().join("assets");
+    fs::create_dir_all(&source_dir).expect("source directory should exist");
+    fs::create_dir_all(&assets_dir).expect("assets directory should exist");
+    let source = source_dir.join("spec.pdf");
+    fs::write(&source, b"new").expect("source should exist");
+    for index in 0..1000 {
+        fs::write(
+            resource_candidate_path(&assets_dir, "spec.pdf", index),
+            b"occupied",
+        )
+        .expect("collision fixture should exist");
+    }
+
+    assert!(
+        materialize_local_resource(
+            &source,
+            Some(&document),
+            ResourceInsertBehavior::CopyToAssetsFolder,
+        )
+        .is_err()
+    );
+    assert!(
+        fs::read_dir(&assets_dir)
+            .expect("assets dir should be readable")
+            .all(|entry| !entry
+                .expect("asset entry")
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".gmark-resource-tmp-"))
+    );
+    assert_eq!(
+        fs::read_dir(&assets_dir)
+            .expect("assets dir should be readable")
+            .count(),
+        1000,
+        "bounded name search must not leave a temporary final file"
     );
 }
 

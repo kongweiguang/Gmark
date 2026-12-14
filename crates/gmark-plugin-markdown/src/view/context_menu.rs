@@ -7,10 +7,13 @@
 //! - 不与表格行/列轴右键冲突（表格轴在子元素 `on_mouse_down(Right)` 中已调用 `cx.stop_propagation()`）；
 //! - 全部菜单项完整本地化（简体中文 / 英文），只读态或无选区时准确禁用对应项。
 
+#[path = "clipboard_paste.rs"]
+pub(super) mod clipboard_paste;
+
 use std::collections::BTreeMap;
 
 use gmark_document_core::{SourceAffinity, SourceSelection};
-use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, OverlayMenuEntry};
+use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, OverlayMenuEntry};
 use gmark_ui::actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys};
 use gpui::{App, ClipboardItem, Context, SharedString, Window};
 
@@ -187,6 +190,12 @@ impl MarkdownView {
             let Some(text) = self.selected_text_snapshot(cx) else {
                 return CommandDispatchResult::Ignored;
             };
+            if !crate::blocks::interactions::deletion_clipboard::accept_native_cut_clipboard(
+                cx, &text,
+            ) {
+                self.report_context_clipboard_failure(cx);
+                return CommandDispatchResult::Handled;
+            }
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.replace_cross_block_selection("", cx);
             self.sync_live_cursor_and_selection(cx);
@@ -207,6 +216,12 @@ impl MarkdownView {
                 (!range.is_empty()).then(|| (range.clone(), display[range].to_owned()))
             });
             if let Some((range, text)) = selected {
+                if !crate::blocks::interactions::deletion_clipboard::accept_native_cut_clipboard(
+                    cx, &text,
+                ) {
+                    self.report_context_clipboard_failure(cx);
+                    return CommandDispatchResult::Handled;
+                }
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 block.update(cx, |blk, cx| {
                     blk.replace_text_in_visible_range(range, "", None, false, cx);
@@ -223,7 +238,14 @@ impl MarkdownView {
             let lo = clamp_char_boundary(&text, range.start as usize);
             let hi = clamp_char_boundary(&text, range.end as usize);
             if hi > lo {
-                cx.write_to_clipboard(ClipboardItem::new_string(text[lo..hi].to_owned()));
+                let selected = text[lo..hi].to_owned();
+                if !crate::blocks::interactions::deletion_clipboard::accept_native_cut_clipboard(
+                    cx, &selected,
+                ) {
+                    self.report_context_clipboard_failure(cx);
+                    return CommandDispatchResult::Handled;
+                }
+                cx.write_to_clipboard(ClipboardItem::new_string(selected));
                 if self
                     .document
                     .replace_range((lo as u64)..(hi as u64), "")
@@ -239,6 +261,16 @@ impl MarkdownView {
             }
         }
         CommandDispatchResult::Ignored
+    }
+
+    /// 右键剪切在原生剪贴板拒绝写入时立即提示并保留选区，绝不先删正文。
+    fn report_context_clipboard_failure(&mut self, cx: &mut Context<Self>) {
+        let msg = if crate::i18n::is_chinese(cx) {
+            "访问系统剪贴板失败，请重试。"
+        } else {
+            "System clipboard operation failed; please try again."
+        };
+        self.queue_notice(NoticeLevel::Warning, msg, cx);
     }
 
     pub(super) fn execute_context_copy(&self, cx: &mut Context<Self>) -> CommandDispatchResult {
@@ -261,63 +293,13 @@ impl MarkdownView {
         CommandDispatchResult::Handled
     }
 
-    fn execute_context_paste(
+    /// 右键粘贴复用统一智能识别/快照分派，保持与键盘、跨块入口一致。
+    pub(super) fn execute_context_paste(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
-        if self.is_editing_blocked() {
-            return CommandDispatchResult::Ignored;
-        }
-        let Some(item) = cx.read_from_clipboard() else {
-            return CommandDispatchResult::Ignored;
-        };
-        let Some(text) = item.text() else {
-            return CommandDispatchResult::Ignored;
-        };
-        if self.cross_block_selection.is_some() {
-            self.replace_cross_block_selection(&text, cx);
-            self.sync_live_cursor_and_selection(cx);
-            self.emit_dirty_changed(window, cx);
-            return CommandDispatchResult::Handled;
-        }
-        if self.prefers_rendered_block_context()
-            && let Some(block) = self
-                .active_editable_block(cx)
-                .or_else(|| self.tree.visible_blocks().first().map(|v| v.entity.clone()))
-        {
-            let entity_id = block.entity_id();
-            let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-            if normalized.contains('\n') && !block.read(cx).uses_raw_text_editing() {
-                let (leading, trailing) = block.read(cx).paste_resource_split();
-                let lines: Vec<String> = normalized.split('\n').map(ToOwned::to_owned).collect();
-                self.paste_multiline_into_block(entity_id, leading, &lines, trailing, false, cx);
-            } else {
-                block.update(cx, |blk, cx| {
-                    let range = if !blk.selected_range.is_empty() {
-                        blk.selected_range.clone()
-                    } else {
-                        let caret = blk.cursor_offset();
-                        caret..caret
-                    };
-                    blk.replace_text_in_visible_range(range, &normalized, None, false, cx);
-                });
-                self.commit_tree_to_shared_document(cx);
-            }
-            self.sync_live_cursor_and_selection(cx);
-            self.emit_dirty_changed(window, cx);
-            return CommandDispatchResult::Handled;
-        }
-        let range = self.document.selection().range();
-        if self.document.replace_range(range, text).is_ok() {
-            self.last_observed_revision = self.document.revision();
-            self.sync_source_surface_from_shared(cx);
-            self.rebuild_projection_from_document(cx);
-            self.emit_dirty_changed(window, cx);
-            cx.notify();
-            return CommandDispatchResult::Handled;
-        }
-        CommandDispatchResult::Ignored
+        self.execute_smart_context_paste(window, cx)
     }
 
     pub(super) fn execute_context_select_all(
@@ -369,7 +351,7 @@ impl MarkdownView {
         CommandDispatchResult::Handled
     }
 
-    fn prefers_rendered_block_context(&self) -> bool {
+    pub(super) fn prefers_rendered_block_context(&self) -> bool {
         match self.view_mode {
             MarkdownViewMode::Live => true,
             MarkdownViewMode::Split => self.live_cursor_position.is_some(),

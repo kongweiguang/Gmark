@@ -191,7 +191,45 @@ impl PagedDocument {
             .map(|plan| plan.original_identity().clone())
             .unwrap_or(source.identity()?);
         let document = PieceDocument::open(source, index)?;
-        Ok(Self {
+        Ok(Self::from_prepared_parts(
+            document,
+            encoding,
+            shadow,
+            save_plan,
+            original_identity,
+        ))
+    }
+
+    /// Adopts the encoding plan and shadow lifetime of a replayed recovery source
+    /// while keeping the recovered PieceDocument (including its replayed edits).
+    /// Without this handoff the recovered document loses its original encoding
+    /// plan and later saves can no longer restore that encoding atomically.
+    pub fn from_prepared_document(
+        prepared: PreparedUtf8Source,
+        document: PieceDocument,
+    ) -> Result<Self, PagedDocumentError> {
+        let (source, encoding, shadow, save_plan) = prepared.into_backend_parts();
+        let original_identity = save_plan
+            .as_ref()
+            .map(|plan| plan.original_identity().clone())
+            .unwrap_or(source.identity()?);
+        Ok(Self::from_prepared_parts(
+            document,
+            encoding,
+            shadow,
+            save_plan,
+            original_identity,
+        ))
+    }
+
+    fn from_prepared_parts(
+        document: PieceDocument,
+        encoding: TextEncoding,
+        shadow: Option<Arc<tempfile::NamedTempFile>>,
+        save_plan: Option<EncodedSavePlan>,
+        original_identity: FileIdentity,
+    ) -> Self {
+        Self {
             backend: PagedDocumentBackend::new(document),
             encoding: PagedEncodingState {
                 encoding,
@@ -199,7 +237,7 @@ impl PagedDocument {
                 shadow,
                 save_plan,
             },
-        })
+        }
     }
 
     pub fn backend(&self) -> &PagedDocumentBackend {

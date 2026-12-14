@@ -11,6 +11,7 @@
 mod render;
 mod render_modals;
 mod render_modals_content;
+mod render_modals_diff;
 mod status_picker_match;
 
 use std::path::PathBuf;
@@ -42,6 +43,28 @@ pub struct ExternalConflictModal {
     pub document_id: DocumentId,
     pub target_path: PathBuf,
     pub message: SharedString,
+}
+
+/// 两个文本/Markdown 文件的差异对比模态载荷；共享冲突仍复用 `ExternalConflict` 槽位。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentDiffModal {
+    pub left_path: PathBuf,
+    pub right_path: PathBuf,
+}
+
+/// 差异界面交互动作，统一由工作台按当前弹窗状态分派。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocumentDiffAction {
+    PreviousBlock,
+    NextBlock,
+    SetChoice(crate::document_diff::BlockChoice),
+    ApplyMerge,
+    WriteDisk,
+    SaveAs,
+    Reload,
+    Overwrite,
+    Refresh,
+    Cancel,
 }
 
 /// 非 UTF-8 编码保存确认模态载荷。
@@ -126,6 +149,7 @@ pub struct CustomModal {
 pub enum ModalDialogState {
     UnsavedChanges(UnsavedChangesModal),
     ExternalConflict(ExternalConflictModal),
+    DocumentDiff(DocumentDiffModal),
     EncodingConversion(EncodingConversionModal),
     DropReplace(DropReplaceModal),
     ExportProgress(ExportProgressModal),
@@ -154,6 +178,7 @@ impl ModalDialogState {
         match self {
             Self::UnsavedChanges(_) => "unsaved_changes",
             Self::ExternalConflict(_) => "external_conflict",
+            Self::DocumentDiff(_) => "document_diff",
             Self::EncodingConversion(_) => "encoding_conversion",
             Self::DropReplace(_) => "drop_replace",
             Self::ExportProgress(_) => "export_progress",
@@ -173,6 +198,7 @@ impl ModalDialogState {
         let labels: &[&str] = match self {
             Self::UnsavedChanges(_) => &["Cancel", "Discard", "Save"],
             Self::ExternalConflict(_) => &["Cancel", "Reload", "Overwrite"],
+            Self::DocumentDiff(_) => &["Cancel", "Save As"],
             Self::EncodingConversion(_) => &["Cancel", "Keep Original", "Convert to UTF-8"],
             Self::DropReplace(_) => &["Cancel", "Open in New Tab", "Replace Current Tab"],
             Self::ExportProgress(p) if p.cancellable => &["Cancel"],

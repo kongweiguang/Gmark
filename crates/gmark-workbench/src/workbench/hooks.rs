@@ -26,6 +26,7 @@ use crate::pane_tree::{
 };
 use crate::workspace::WorkspaceSlotSnapshot;
 
+use super::document_diff_actions::ActiveDocumentDiff;
 use super::{ClosedTabRecord, WorkbenchEvent};
 
 /// 桌面宿主另存为路径选择器的结构化请求。
@@ -107,6 +108,8 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) resize_drag: Option<super::resize_drag::WorkbenchResizeDrag>,
     pub(super) compact_drawer_dismissed_workspace: bool,
     pub(super) compact_drawer_dismissed_document: bool,
+    pub(super) document_diff: Option<Arc<ActiveDocumentDiff>>,
+    pub(super) next_diff_generation: u64,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -125,15 +128,20 @@ impl Default for WorkbenchModalAuxState {
             resize_drag: None,
             compact_drawer_dismissed_workspace: false,
             compact_drawer_dismissed_document: false,
+            document_diff: None,
+            next_diff_generation: 0,
         }
     }
 }
 
 impl WorkbenchModalAuxState {
-    /// 关闭模态弹窗时清理临时 SVG 文件与临时输入实体。
+    /// 关闭模态弹窗时清理临时 SVG、临时输入与差异后台任务，避免迟到结果安装。
     pub(super) fn clear(&mut self) {
         self.resource_title_input = None;
         self.clear_diagram();
+        if let Some(active) = self.document_diff.take() {
+            active.cancel.cancel();
+        }
     }
 
     /// 清理大图预览相关的临时 SVG 文件与缩放状态，确保重复打开或空载荷不会泄漏旧临时文件。
@@ -156,8 +164,12 @@ impl WorkbenchModalAuxState {
 }
 
 impl Drop for WorkbenchModalAuxState {
+    /// 释放窗口时取消在途差异/导出任务并删除临时 SVG，避免后台任务继续持有旧目标。
     fn drop(&mut self) {
         self.cancel_export();
+        if let Some(active) = self.document_diff.take() {
+            active.cancel.cancel();
+        }
         if let Some(temp) = self.diagram_temp_file.take() {
             let _ = fs::remove_file(temp);
         }
@@ -284,6 +296,11 @@ impl super::Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<crate::contracts::CommandDispatchResult> {
+        if raw == "shell:compare_files" {
+            self.prompt_file_comparison(window, cx);
+            cx.notify();
+            return Some(crate::contracts::CommandDispatchResult::Handled);
+        }
         if self.dispatch_tab_context_command(raw, window, cx) {
             return Some(crate::contracts::CommandDispatchResult::Handled);
         }

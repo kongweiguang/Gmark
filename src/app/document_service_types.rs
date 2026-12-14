@@ -85,6 +85,7 @@ impl ResidentMarkdownSource {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn from_recovered(
         text: impl AsRef<str>,
         path: Option<PathBuf>,
@@ -92,6 +93,24 @@ impl ResidentMarkdownSource {
     ) -> Result<Self, gmark_application::DocumentServiceError> {
         gmark_application::ResidentMarkdownSource::from_recovered(text, path, source_format)
             .map(|inner| Self { inner })
+    }
+
+    /// 以已经复核身份与探测结果的编码构造恢复载荷，保留非 UTF-8 编码门禁。
+    pub(crate) fn from_recovered_with_encoding(
+        text: impl AsRef<str>,
+        path: Option<PathBuf>,
+        source_format: SourceFormatSnapshot,
+        encoding: TextEncoding,
+        identity: Option<gmark_paged_document::FileIdentity>,
+    ) -> Result<Self, gmark_application::DocumentServiceError> {
+        gmark_application::ResidentMarkdownSource::from_recovered_with_encoding(
+            text,
+            path,
+            source_format,
+            encoding,
+            identity,
+        )
+        .map(|inner| Self { inner })
     }
 }
 

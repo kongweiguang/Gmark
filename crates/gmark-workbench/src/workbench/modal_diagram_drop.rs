@@ -380,8 +380,19 @@ impl Workbench {
         let weak_drop_new = weak.clone();
         let weak_zoom = weak.clone();
         let weak_zoom_factor = weak.clone();
+        let weak_diff = weak.clone();
 
         OverlayRenderCallbacks {
+            document_diff: self
+                .modal_aux
+                .document_diff
+                .as_ref()
+                .map(|active| Arc::clone(&active.dialog)),
+            on_document_diff_action: Some(Box::new(move |action, window, cx| {
+                let _ = weak_diff.update(cx, |this, cx| {
+                    this.handle_document_diff_action(action, window, cx);
+                });
+            })),
             on_unsaved_save: make(|this, window, cx| {
                 let _ = this.confirm_close_save(window, cx);
             }),

@@ -88,6 +88,17 @@ impl DetachGuard {
         matches!(self, Self::Allowed)
     }
 
+    /// 把分离门禁映射为编辑/合并门禁；`Allowed` 没有阻塞原因。
+    #[must_use]
+    pub const fn edit_block(self) -> Option<DocumentEditBlock> {
+        match self {
+            Self::Allowed => None,
+            Self::Saving => Some(DocumentEditBlock::Saving),
+            Self::Reloading => Some(DocumentEditBlock::Reloading),
+            Self::ActiveIme => Some(DocumentEditBlock::ActiveIme),
+        }
+    }
+
     /// 返回面向用户提示的简短阻塞说明。
     #[must_use]
     pub const fn reason(self) -> &'static str {
@@ -98,6 +109,24 @@ impl DetachGuard {
             Self::ActiveIme => "cannot detach pane item while IME composition is active",
         }
     }
+}
+
+/// 差异合并或外部绑定写入前的编辑门禁原因。
+///
+/// 与 `DetachGuard` 分开是因为只读投影与非 UTF-8 编码锁定不影响关闭，却必须阻止
+/// 合并事务和未经编码确认的磁盘覆盖；由插件按自身视图状态精确返回，壳层统一拒绝。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DocumentEditBlock {
+    /// 当前视图处于只读模式或只读投影（如 Markdown Preview）。
+    ReadOnly,
+    /// 非 UTF-8 编码尚需用户确认，不能静默应用合并或覆盖磁盘。
+    EncodingLocked,
+    /// 正在从磁盘重载。
+    Reloading,
+    /// 正在保存。
+    Saving,
+    /// 存在活动 IME 组合，必须等待提交或取消。
+    ActiveIme,
 }
 
 /// 分离或移动标签前采集的最小快照，保留路径、共享文档与视图状态。

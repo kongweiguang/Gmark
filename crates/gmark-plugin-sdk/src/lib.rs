@@ -40,9 +40,10 @@ pub use split_host::{
 };
 pub use types::{
     CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome, DocumentCommand,
-    DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest, ExportPayload, NoticeLevel,
-    OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
-    PanePersistencePolicy, PreparedSave, SaveMode, StatusBarContribution, StatusBarSegment,
+    DocumentEditBlock, DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest,
+    ExportPayload, NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry,
+    OverlayRequest, PaneItemEvent, PanePersistencePolicy, PreparedSave, SaveMode,
+    StatusBarContribution, StatusBarSegment,
 };
 pub use workspace_commands::{
     OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpTarget, PATH_DELETED_COMMAND_PREFIX,

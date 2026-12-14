@@ -8,7 +8,7 @@
 //! their UTF-16 contract while the source field remains a normal text input.
 
 use super::*;
-use crate::blocks::BlockImeCompositionOwner;
+use crate::blocks::{BlockImeCompositionOwner, BlockImeInteraction};
 use gmark_ui::actions::ExitCodeBlock;
 use gmark_ui::actions::{Copy, Cut, End, Home, Paste, SelectAll};
 use gmark_ui::theme::ThemeManager;
@@ -354,14 +354,35 @@ impl Block {
         if !self.math_source_focus_handle.is_focused(window) {
             return;
         }
+        if self.is_read_only() {
+            cx.stop_propagation();
+            return;
+        }
+        if self.has_ime_composition() {
+            self.defer_subfield_clipboard_command(BlockImeInteraction::MathSourceCut, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         let (range, _) = self.math_source_selection();
         if range.is_empty() {
             cx.stop_propagation();
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(
-            self.math_source_text()[range.clone()].to_owned(),
-        ));
+        let Some(text) = self
+            .math_source_text()
+            .get(range.clone())
+            .map(str::to_owned)
+        else {
+            cx.stop_propagation();
+            return;
+        };
+        if !crate::blocks::interactions::deletion_clipboard::accept_native_cut_clipboard(cx, &text)
+        {
+            cx.emit(BlockEvent::RequestClipboardFailure);
+            cx.stop_propagation();
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.replace_math_source_text_in_range(
             range,
             "",
@@ -373,6 +394,44 @@ impl Block {
         cx.stop_propagation();
     }
 
+    /// 剪切仅在原生剪贴板预检成功后删除；IME 中的请求由队列在终态后重放。
+    fn cut_math_source_selection(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() || self.has_ime_composition() {
+            return;
+        }
+        let (range, _) = self.math_source_selection();
+        let Some(text) = self
+            .math_source_text()
+            .get(range.clone())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        if !crate::blocks::interactions::deletion_clipboard::accept_native_cut_clipboard(cx, &text)
+        {
+            cx.emit(BlockEvent::RequestClipboardFailure);
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.replace_math_source_text_in_range(
+            range,
+            "",
+            None,
+            false,
+            UndoCaptureKind::NonCoalescible,
+            cx,
+        );
+    }
+
+    pub(crate) fn replay_math_source_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.math_source_focus_handle.is_focused(window) && !self.has_ime_composition() {
+            self.cut_math_source_selection(cx);
+        }
+    }
+
     pub fn on_math_source_paste(
         &mut self,
         _action: &Paste,
@@ -382,18 +441,46 @@ impl Block {
         if !self.math_source_focus_handle.is_focused(window) {
             return;
         }
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let (range, _) = self.math_source_selection();
-            self.replace_math_source_text_in_range(
-                range,
-                &text,
-                None,
-                false,
-                UndoCaptureKind::NonCoalescible,
-                cx,
-            );
+        if self.is_read_only() {
+            cx.stop_propagation();
+            return;
         }
+        if self.has_ime_composition() {
+            self.defer_subfield_clipboard_command(BlockImeInteraction::MathSourcePaste, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        self.paste_math_source_from_clipboard(cx);
         cx.stop_propagation();
+    }
+
+    fn paste_math_source_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.is_read_only() || self.has_ime_composition() {
+            return;
+        }
+        match crate::blocks::interactions::deletion_clipboard::read_bounded_plain_text_clipboard(cx) {
+            crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Text(text) => {
+                let (range, _) = self.math_source_selection();
+                self.replace_math_source_text_in_range(
+                    range,
+                    &text,
+                    None,
+                    false,
+                    UndoCaptureKind::NonCoalescible,
+                    cx,
+                );
+            }
+            crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Oversized => {
+                cx.emit(BlockEvent::RequestPasteTooLarge);
+            }
+            crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Empty => {}
+        }
+    }
+
+    pub(crate) fn replay_math_source_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.math_source_focus_handle.is_focused(window) && !self.has_ime_composition() {
+            self.paste_math_source_from_clipboard(cx);
+        }
     }
 
     pub fn math_source_index_for_point(&self, pt: Point<Pixels>) -> usize {

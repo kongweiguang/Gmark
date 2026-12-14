@@ -230,6 +230,7 @@ fn core_block_events_are_wired_end_to_end(cx: &mut TestAppContext) {
             });
         });
     });
+    vcx.run_until_parked();
     vcx.read(|cx| assert!(md_view.read(cx).document().text().contains("![pic.png]")));
 
     let first_block = vcx.update(|_, cx| {

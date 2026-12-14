@@ -11,10 +11,9 @@ use gpui::*;
 
 use super::CollapsedCaretAffinity;
 use super::{
-    Block, BlockEvent, BlockHostAction, BlockKind, InlineFormat, InlineLinkHit, InlineTextTree,
-    MermaidViewMode, PastedImageSource, UndoCaptureKind, element,
+    Block, BlockEvent, BlockHostAction, BlockImeInteraction, BlockKind, InlineFormat,
+    InlineLinkHit, InlineTextTree, MermaidViewMode, PastedImageSource, UndoCaptureKind, element,
 };
-use crate::markdown::paste::should_split_plain_multiline_paste;
 use gmark_ui::actions::{
     BlockDown, BlockUp, BoldSelection, CodeSelection, Copy, CopyAsMarkdown, Cut, Delete,
     DeleteBack, DismissTransientUi, End, ExitCodeBlock, FindInDocument, FindNext, FindPrevious,
@@ -29,7 +28,7 @@ use gmark_ui::actions::{
 mod code_language;
 mod cursor_nav;
 mod deletion;
-mod deletion_clipboard;
+pub(crate) mod deletion_clipboard;
 mod formatting;
 mod line_operations;
 mod newline_delete;
@@ -161,16 +160,7 @@ impl Block {
         self.dispatch_host_action(BlockHostAction::DismissTransientUi, window, cx);
     }
 
-    pub(super) fn pasted_image_source_from_clipboard(
-        item: &ClipboardItem,
-    ) -> Option<PastedImageSource> {
-        item.entries().iter().find_map(|entry| match entry {
-            ClipboardEntry::Image(image) => Some(PastedImageSource::ClipboardImage(image.clone())),
-            ClipboardEntry::String(_) | ClipboardEntry::ExternalPaths(_) => None,
-        })
-    }
-
-    pub(super) fn pasted_image_source_from_text(text: &str) -> Option<PastedImageSource> {
+    pub(crate) fn pasted_image_source_from_text(text: &str) -> Option<PastedImageSource> {
         let trimmed = text.trim();
         if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
             return None;

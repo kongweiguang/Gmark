@@ -2,19 +2,27 @@
 
 use super::*;
 
-/// 无窗口测试使用 GPUI 的隔离剪贴板；生产路径仍以原生写入成功作为删除前提。
-fn accept_native_cut_clipboard(text: &str) -> bool {
-    #[cfg(test)]
-    {
-        let _ = text;
-        true
+mod clipboard_snapshot;
+pub(crate) mod smart_paste;
+
+pub(crate) use clipboard_snapshot::{
+    BoundedPlainTextClipboard, read_bounded_plain_text_clipboard, read_paste_clipboard,
+};
+
+impl gpui::EventEmitter<smart_paste::PasteIntent> for Block {}
+
+/// 测试 App 使用 GPUI 的隔离剪贴板；生产路径先确认原生写入成功，
+/// 调用方才能删除选区，避免剪贴板被占用时静默丢失文本。
+///
+/// 用 `cx.is_test()` 而不是 `cfg(test)`，让独立集成测试里的真实
+/// GPUI 测试窗口同样走隔离剪贴板，不接触宿主系统剪贴板。
+pub(crate) fn accept_native_cut_clipboard(cx: &App, text: &str) -> bool {
+    if cx.is_test() {
+        return true;
     }
-    #[cfg(not(test))]
-    {
-        arboard::Clipboard::new()
-            .and_then(|mut clipboard| clipboard.set_text(text.to_owned()))
-            .is_ok()
-    }
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text.to_owned()))
+        .is_ok()
 }
 
 impl Block {
@@ -38,7 +46,7 @@ impl Block {
             cx.stop_propagation();
             return;
         };
-        if !accept_native_cut_clipboard(&selected_text) {
+        if !accept_native_cut_clipboard(cx, &selected_text) {
             cx.emit(BlockEvent::RequestClipboardFailure);
             cx.stop_propagation();
             return;
@@ -50,7 +58,7 @@ impl Block {
         cx.stop_propagation();
     }
 
-    /// 在识别图片路径或派发结构化粘贴前先验证最终块大小，避免超限输入触发多份中间拷贝。
+    /// 键盘与菜单粘贴统一由视图读取一次剪贴板快照并分派，块只校验输入门禁。
     pub fn on_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if self.guard_input_command(crate::blocks::BlockInputCommand::Paste, window, cx) {
             return;
@@ -58,44 +66,10 @@ impl Block {
         if self.kind().is_separator() && !self.uses_raw_text_editing() {
             return;
         }
-
-        if let Some(item) = cx.read_from_clipboard() {
-            if Self::clipboard_image_exceeds_limit(&item) {
-                self.show_paste_limit_error(window, cx);
-                return;
-            }
-            if let Some(source) = Self::pasted_image_source_from_clipboard(&item) {
-                let (leading, trailing) = self.paste_resource_split();
-                cx.emit(BlockEvent::RequestPasteImage {
-                    leading,
-                    source,
-                    trailing,
-                });
-                return;
-            }
-
-            let Some(text) = item.text() else {
-                return;
-            };
-            if self.paste_output_exceeds_limit(&text) {
-                self.show_paste_limit_error(window, cx);
-                return;
-            }
-            if let Some(source) = Self::pasted_image_source_from_text(&text) {
-                let (leading, trailing) = self.paste_resource_split();
-                cx.emit(BlockEvent::RequestPasteImage {
-                    leading,
-                    source,
-                    trailing,
-                });
-                return;
-            }
-
-            self.paste_text(text, window, cx);
-        }
+        cx.emit(smart_paste::PasteIntent::Smart);
     }
 
-    /// 纯文本入口复用同一结果上限，保证绕过富文本识别也不会部分写入超大内容。
+    /// 显式纯文本粘贴与普通粘贴共用同一次视图快照读取，只改变分派意图。
     pub fn on_paste_as_plain_text(
         &mut self,
         _: &PasteAsPlainText,
@@ -112,77 +86,82 @@ impl Block {
         if self.kind().is_separator() && !self.uses_raw_text_editing() {
             return;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        if self.paste_output_exceeds_limit(&text) {
-            self.show_paste_limit_error(window, cx);
-            return;
-        }
-        self.paste_text(text, window, cx);
+        cx.emit(smart_paste::PasteIntent::PlainText);
     }
 
-    /// 所有内部粘贴调用再次校验结果长度，防止未来新增调用方绕过剪贴板入口门禁。
-    fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// 应用已经由视图识别并限长的纯文本/行内 Markdown，避免块内再次读取剪贴板。
+    pub(crate) fn apply_pasted_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.is_read_only() || self.has_ime_composition() {
             return;
         }
-        if self.paste_output_exceeds_limit(&text) {
-            self.show_paste_limit_error(window, cx);
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        if self.is_table_cell() {
+            let flattened = normalized.replace('\n', " ");
+            self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
+            let range = self.selected_range.clone();
+            self.replace_text_in_visible_range(range, &flattened, None, false, cx);
             return;
         }
-        // Only rendered rich-text blocks apply paste correction. Raw/code
-        // contexts preserve bytes, and table cells flatten newlines so the
-        // surrounding table structure is not accidentally split.
+        if !self.uses_raw_text_editing() && normalized.contains('\n') {
+            // 视图已处理普通多行块拆分；引号内保留现有换行语义。
+            self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
+            let range = self.selected_range.clone();
+            self.replace_text_in_visible_range(range, &normalized, None, false, cx);
+            return;
+        }
+        self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
+        let range = self.selected_range.clone();
+        self.replace_text_in_visible_range(range, &normalized, None, false, cx);
+    }
+
+    /// 把已转换的单行 Markdown 链接/图片解析为行内片段并替换当前选区。
+    pub(crate) fn paste_inline_markdown(&mut self, markdown: &str, cx: &mut Context<Self>) {
+        if self.is_read_only() || self.has_ime_composition() {
+            return;
+        }
         if self.editor_selection_range.is_some() {
             cx.emit(BlockEvent::RequestReplaceCrossBlockSelection {
-                text,
+                text: markdown.to_owned(),
                 selected_range_relative: None,
                 mark_inserted_text: false,
                 undo_kind: UndoCaptureKind::NonCoalescible,
             });
             return;
         }
-
-        if self.is_table_cell() {
-            let flattened = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
-            self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
-            self.replace_text_in_range(None, &flattened, window, cx);
+        if self.is_table_cell() || self.uses_raw_text_editing() {
+            self.apply_pasted_text(markdown, cx);
             return;
         }
-
-        if self.uses_raw_text_editing() {
-            self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
-            self.replace_text_in_range(None, &text, window, cx);
-            return;
-        }
-
-        if text.contains('\n') || text.contains('\r') {
-            let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-            if self.quote_depth > 0 {
-                self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
-                self.replace_text_in_range(None, &normalized, window, cx);
-                return;
-            }
-            let clean_selected = self.selection_clean_range();
-            let (leading, tail) = self.record.title.split_at(clean_selected.start);
-            let (_, trailing) =
-                tail.split_at(clean_selected.end.saturating_sub(clean_selected.start));
-            let lines = normalized
-                .split('\n')
-                .map(ToOwned::to_owned)
-                .collect::<Vec<_>>();
-            let split_physical_lines = should_split_plain_multiline_paste(&lines);
-            cx.emit(BlockEvent::RequestPasteMultiline {
-                leading,
-                lines,
-                trailing,
-                split_physical_lines,
-            });
-            return;
-        }
-
+        let clean_selected = self.selection_clean_range();
+        let (leading, tail) = self.record.title.split_at(clean_selected.start);
+        let (_, trailing) = tail.split_at(clean_selected.end.saturating_sub(clean_selected.start));
+        let mut next_title = leading;
+        next_title.append_tree(InlineTextTree::from_markdown(markdown));
+        let caret = next_title.visible_text().len();
+        next_title.append_tree(trailing);
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
-        self.replace_text_in_range(None, &text, window, cx);
+        self.apply_title_edit(
+            next_title,
+            caret,
+            crate::blocks::TitleEditOptions::default(),
+            cx,
+        );
+    }
+
+    /// 把块类型映射为纯识别模型的输入语义场景，表格单元格优先于原始模式。
+    pub(crate) fn smart_paste_surface(&self) -> smart_paste::PasteSurface {
+        if self.is_table_cell() {
+            return smart_paste::PasteSurface::TableCell;
+        }
+        match self.kind() {
+            BlockKind::MathBlock => smart_paste::PasteSurface::Formula,
+            BlockKind::CodeBlock { .. } | BlockKind::MermaidBlock => {
+                smart_paste::PasteSurface::Code
+            }
+            _ if self.uses_raw_text_editing() || self.is_source_raw_mode() => {
+                smart_paste::PasteSurface::Source
+            }
+            _ => smart_paste::PasteSurface::Live,
+        }
     }
 }

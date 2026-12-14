@@ -121,9 +121,23 @@ impl EncodedSavePlan {
         cancellation: &crate::SearchCancellation,
     ) -> Result<FileIdentity, PagedDocumentError> {
         let expected = self.original_identity.clone();
+        self.save_snapshot_atomic_cancellable_with_identity(snapshot, path, &expected, cancellation)
+    }
+
+    /// Stream an immutable snapshot through this plan's encoding while validating
+    /// the exact disk identity confirmed by the save/merge transaction. Keeping the
+    /// expected identity explicit lets conflict overwrite refresh the confirmed
+    /// disk baseline without ever accepting a later unconfirmed source change.
+    pub fn save_snapshot_atomic_cancellable_with_identity(
+        &self,
+        snapshot: &dyn DocumentSnapshot,
+        path: impl AsRef<Path>,
+        expected_identity: &FileIdentity,
+        cancellation: &crate::SearchCancellation,
+    ) -> Result<FileIdentity, PagedDocumentError> {
         crate::source::atomic_write_stream(
             path,
-            Some(&expected),
+            Some(expected_identity),
             cancellation,
             |output, cancellation| self.write_snapshot(snapshot, output, cancellation),
         )

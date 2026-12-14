@@ -34,6 +34,7 @@ use crate::window::BoundedSourceReader;
 
 pub use mutations::{
     build_session_for_path, events_include_body_change, events_include_external_conflict,
+    events_latest_external_conflict_sequence, events_saved_identity,
 };
 
 /// Shared document handle paired with one view instance ID and optional ownership `DocumentLease`.

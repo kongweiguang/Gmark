@@ -8,6 +8,8 @@
 
 use std::sync::Arc;
 
+pub mod paste;
+
 use html5ever::driver::parse_fragment;
 use html5ever::tendril::TendrilSink;
 use html5ever::{QualName, local_name, ns};

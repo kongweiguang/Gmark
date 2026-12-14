@@ -22,6 +22,7 @@ use crate::i18n::current_i18n;
 use crate::overlay::{ModalDialogState, UnsavedChangesModal};
 use crate::pane_tree::{PaneId, TabId};
 
+use super::document_diff_actions::PendingDiffWrite;
 use super::{Workbench, WorkbenchEvent};
 
 /// 发起关闭请求时的即时结果。
@@ -55,9 +56,34 @@ pub(super) struct ActiveCloseWorkflow {
     pub(super) state: CloseWorkflowState,
     pub(super) single_target: Option<(PaneId, TabId)>,
     pub(super) pane_target: Option<PaneId>,
+    /// 手动合并/显式覆盖后保留的写入绑定，跨编码确认等中间弹窗仍可复核目标修订。
+    pub(super) pending_diff_write: Option<PendingDiffWrite>,
 }
 
 impl Workbench {
+    /// 未解决的冲突/差异弹窗存在时阻止关闭入口，避免新关闭流程覆盖当前审阅。
+    fn block_close_during_open_diff(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<CloseRequestOutcome> {
+        let open_diff = self.modal_aux.document_diff.is_some()
+            || matches!(
+                self.overlays.modal(),
+                Some(ModalDialogState::ExternalConflict(_) | ModalDialogState::DocumentDiff(_))
+            );
+        if !open_diff {
+            return None;
+        }
+        let strings = current_i18n(cx);
+        let message = if crate::i18n::is_chinese_strings(&strings) {
+            "请先处理当前差异冲突，再执行关闭或退出"
+        } else {
+            "Resolve the open diff conflict before closing or quitting"
+        };
+        self.push_notice(NoticeLevel::Warning, SharedString::from(message), cx);
+        Some(CloseRequestOutcome::Blocked(DetachGuard::Saving))
+    }
+
     /// 请求关闭指定 `(pane_id, tab_id)`；严格锁定目标标签，绝不引用活动标签（根治 BUG-01）。
     pub fn request_close_tab(
         &mut self,
@@ -66,6 +92,12 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseRequestOutcome {
+        if self.pane_tree.tab(pane_id, tab_id).is_none() {
+            return CloseRequestOutcome::NotFound;
+        }
+        if let Some(outcome) = self.block_close_during_open_diff(cx) {
+            return outcome;
+        }
         let Some(entry) = self.pane_tree.tab(pane_id, tab_id) else {
             return CloseRequestOutcome::NotFound;
         };
@@ -101,6 +133,12 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseRequestOutcome {
+        if self.pane_tree.pane(pane_id).is_none() {
+            return CloseRequestOutcome::NotFound;
+        }
+        if let Some(outcome) = self.block_close_during_open_diff(cx) {
+            return outcome;
+        }
         let Some(leaf) = self.pane_tree.pane(pane_id) else {
             return CloseRequestOutcome::NotFound;
         };
@@ -145,6 +183,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseRequestOutcome {
+        if let Some(outcome) = self.block_close_during_open_diff(cx) {
+            return outcome;
+        }
         for (_, entry) in self.pane_tree.all_tabs() {
             let guard = entry.item.can_detach(cx);
             if !guard.is_allowed() {
@@ -307,6 +348,7 @@ impl Workbench {
                     state: workflow,
                     single_target,
                     pane_target,
+                    pending_diff_write: None,
                 });
                 self.open_modal(modal, cx);
                 CloseRequestOutcome::PromptingUser { dirty_count }

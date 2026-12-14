@@ -6,7 +6,7 @@
 //! the filesystem copy work needed to materialize a selected local file without
 //! overwriting existing targets and to produce a portable Markdown link for it.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,6 +16,8 @@ use gmark_config::ResourceInsertBehavior;
 use gmark_markdown::{
     ResourceKind, ResourceRecord, format_standard_markdown_link, is_image_extension,
 };
+
+const MAX_RESOURCE_COPY_ATTEMPTS: usize = 1_000;
 
 /// Result of materializing a local resource relative to a Markdown document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,41 +168,64 @@ pub fn resource_candidate_path(dir: &Path, preferred_name: &str, index: usize) -
     dir.join(name)
 }
 
+/// Copies into a hidden same-directory temporary file, syncs it, then publishes
+/// through a bounded `persist_noclobber` loop. Cancellation/failure drops only
+/// the task-owned temp file; an existing user target is never overwritten.
 fn copy_without_overwrite(source: &Path, dir: &Path, preferred_name: &str) -> Result<PathBuf> {
     let mut input = File::open(source)
         .with_context(|| format!("failed to open resource '{}' for copying", source.display()))?;
-    for index in 0.. {
-        let target = resource_candidate_path(dir, preferred_name, index);
-        let mut output = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-        {
-            Ok(output) => output,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".gmark-resource-tmp-")
+        .tempfile_in(dir)
+        .with_context(|| {
+            format!(
+                "failed to create temporary resource copy in '{}'",
+                dir.display()
+            )
+        })?;
+    let expected_len = input
+        .metadata()
+        .with_context(|| format!("failed to inspect resource '{}'", source.display()))?
+        .len();
+    let copied = io::copy(&mut input, temporary.as_file_mut()).with_context(|| {
+        format!(
+            "failed to copy resource '{}' into temporary file '{}'",
+            source.display(),
+            temporary.path().display()
+        )
+    })?;
+    if copied != expected_len {
+        return Err(anyhow!(
+            "resource copy was truncated: expected {expected_len} bytes, copied {copied}"
+        ));
+    }
+    temporary.as_file().sync_all().with_context(|| {
+        format!(
+            "failed to sync temporary resource copy '{}'",
+            temporary.path().display()
+        )
+    })?;
+
+    for attempt in 0..MAX_RESOURCE_COPY_ATTEMPTS {
+        let target = resource_candidate_path(dir, preferred_name, attempt);
+        match temporary.persist_noclobber(&target) {
+            Ok(file) => {
+                drop(file);
+                return Ok(target);
+            }
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                temporary = error.file;
+            }
             Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("failed to create resource copy '{}'", target.display())
+                return Err(error.error).with_context(|| {
+                    format!("failed to publish resource copy '{}'", target.display())
                 });
             }
-        };
-
-        // `create_new` closes the exists/copy race: a concurrent insertion can
-        // only claim this candidate, never be truncated by the current copy.
-        if let Err(error) = io::copy(&mut input, &mut output) {
-            drop(output);
-            let _ = fs::remove_file(&target);
-            return Err(error).with_context(|| {
-                format!(
-                    "failed to copy resource '{}' to '{}'",
-                    source.display(),
-                    target.display()
-                )
-            });
         }
-        return Ok(target);
     }
-    unreachable!("deterministic resource copy search is unbounded")
+    Err(anyhow!(
+        "unable to allocate resource name for '{preferred_name}' after {MAX_RESOURCE_COPY_ATTEMPTS} attempts"
+    ))
 }
 
 /// Opens a local resource with the platform default application. Arguments

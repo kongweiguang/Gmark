@@ -335,6 +335,13 @@ pub(super) fn build_shell_action_callback(
         | ShellChromeAction::SplitDown
         | ShellChromeAction::BalancePanes => {}
         ShellChromeAction::Custom(custom) => {
+            if custom.as_ref() == "shell:compare_files" {
+                let _ = weak_wb.update(cx, |wb, cx| {
+                    wb.prompt_file_comparison(window, cx);
+                    cx.notify();
+                });
+                return;
+            }
             super::shell_actions::dispatch_custom_shell_action(
                 custom.as_ref(),
                 &weak_wb,
