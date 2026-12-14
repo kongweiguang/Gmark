@@ -157,6 +157,16 @@ impl MarkdownView {
         self.active_source_line = hit.line;
         self.live_cursor_position = None;
         self.live_selection_chars = None;
+        if self.tree.is_virtual() {
+            let line = hit.line;
+            let _ = self.ensure_virtual_root_for_source_line(line, cx);
+            if let Some(entity_id) = self.block_entity_for_source_line(line, cx) {
+                self.active_block_id = Some(entity_id);
+                self.pending_rendered_scroll_target = Some(entity_id);
+                self.pending_rendered_scroll_source_line = Some(line);
+                self.pending_rendered_scroll_line_settle = None;
+            }
+        }
         self.sync_find_highlights_to_surfaces(cx);
         self.request_typewriter_scroll();
         cx.notify();
@@ -255,6 +265,7 @@ impl MarkdownView {
         });
         let clamped_line =
             zero_based_line.min(self.document.line_count().saturating_sub(1) as usize);
+        let _ = self.ensure_virtual_root_for_source_line(clamped_line, cx);
         self.active_source_line = clamped_line;
         if let Some(range) = self.document.line_range(clamped_line as u64) {
             let selection = SourceSelection::collapsed(range.start, SourceAffinity::Before);
@@ -344,6 +355,9 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.is_editing_blocked() {
+            return false;
+        }
+        if !self.ensure_full_tree_for_structural_command(cx) {
             return false;
         }
         let rows = rows.max(1);
@@ -474,6 +488,11 @@ impl MarkdownView {
         selection: &CrossBlockSelection,
         cx: &App,
     ) -> String {
+        if self.tree.is_virtual() {
+            return self
+                .virtual_cross_block_selected_markdowns(selection, cx)
+                .join("\n");
+        }
         let visible = self.visible_blocks_after_folds(cx);
         let Some(anchor_idx) = visible
             .iter()

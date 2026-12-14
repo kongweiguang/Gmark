@@ -80,8 +80,21 @@ impl DocumentTree {
                 Self::build_root_markdown_cache(block, cx)
             })
             .collect();
-        self.root_source_starts = Self::root_source_starts_from_cache(&self.root_markdown_cache);
         self.update_structure_generation();
+    }
+
+    /// 仅在可见实体顺序哈希变化时推进结构代次，避免仅正文修改却让视图整树缓存失效。
+    pub(crate) fn update_structure_generation(&mut self) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        for visible in &self.snapshot.visible {
+            visible.entity.entity_id().as_u64().hash(&mut hasher);
+        }
+        let next_hash = hasher.finish();
+        if next_hash != self.structure_hash {
+            self.structure_hash = next_hash;
+            self.structure_generation = self.structure_generation.wrapping_add(1);
+        }
     }
 
     /// 替换根序列并保留未变根块的 Markdown 缓存，避免外部同步/大结果安装重复序列化全部根文本。
@@ -124,27 +137,17 @@ impl DocumentTree {
                 Self::build_root_markdown_cache(root.read(cx), cx)
             })
             .collect();
-        self.root_source_starts = Self::root_source_starts_from_cache(&self.root_markdown_cache);
         self.update_structure_generation();
-    }
-
-    /// 仅在可见实体顺序哈希变化时推进结构代次，避免仅正文修改却让视图整树缓存失效。
-    fn update_structure_generation(&mut self) {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        use std::hash::{Hash, Hasher};
-        for visible in &self.snapshot.visible {
-            visible.entity.entity_id().as_u64().hash(&mut hasher);
-        }
-        let next_hash = hasher.finish();
-        if next_hash != self.structure_hash {
-            self.structure_hash = next_hash;
-            self.structure_generation = self.structure_generation.wrapping_add(1);
-        }
     }
 
     pub fn root_index_for_entity(&self, entity_id: EntityId) -> Option<usize> {
         let mut current = entity_id;
         loop {
+            if let Some(state) = self.virtual_state.as_ref()
+                && let Some(ordinal) = state.root_ordinal_by_entity.get(&current)
+            {
+                return Some(*ordinal);
+            }
             let location = self.snapshot.location_by_entity.get(&current)?;
             let Some(parent) = location.parent.as_ref() else {
                 return Some(location.index);
@@ -153,42 +156,48 @@ impl DocumentTree {
         }
     }
 
+    /// 虚拟窗口挂载/释放后重建有限窗口的可见快照与轻量缓存，不清除逻辑根源码归属。
+    pub(crate) fn rebuild_materialized_snapshot_preserving_live(
+        &mut self,
+        roots: Vec<Entity<Block>>,
+        cx: &mut App,
+    ) {
+        self.roots = roots;
+        Self::normalize_block_list(&mut self.roots, cx);
+        self.snapshot.clear();
+        Self::sync_block_list(
+            &self.roots.clone(),
+            SyncBlockListContext::root(),
+            cx,
+            &mut self.snapshot,
+        );
+        self.root_markdown_cache = self
+            .roots
+            .iter()
+            .map(|root| Self::build_root_markdown_cache(root.read(cx), cx))
+            .collect();
+    }
+
     /// 返回当前源码中根块首字节；优先使用 live binding + Fenwick 前缀 O(log N)，
-    /// 仅在投影尚未建立源码归属时回退到缓存的根起点数组 O(1) 查询。
-    pub fn cached_root_source_start(&self, target_index: usize) -> Option<usize> {
-        if target_index >= self.root_markdown_cache.len()
-            || self.root_markdown_cache.len() != self.roots.len()
-        {
+    /// 虚拟模式直接覆盖全部逻辑根，未建立源码归属时才按需回退。
+    pub fn cached_root_source_start(&self, target_index: usize, cx: &App) -> Option<usize> {
+        if target_index >= self.root_count() {
             return None;
         }
         if let Some(range) = self.live_root_range_at(target_index) {
             return usize::try_from(range.start).ok();
         }
-        self.root_source_starts.get(target_index).copied()
-    }
-
-    /// 一次返回全部根块首字节偏移；优先反映 live binding 当前权威坐标，
-    /// 未建立归属时回退到缓存起点数组，供虚拟行计划按源码行定位。
-    pub fn cached_root_source_starts(&self) -> Vec<usize> {
-        let live = self.live_root_ranges_at_current();
-        if !live.is_empty() && live.len() == self.roots.len() {
-            let starts: Vec<usize> = live
-                .into_iter()
-                .filter_map(|range| usize::try_from(range.start).ok())
-                .collect();
-            if starts.len() == self.roots.len() {
-                return starts;
-            }
+        if self.virtual_state.is_some() {
+            let ranges = self.virtual_projection_arc()?.root_ranges()?;
+            return ranges
+                .get(target_index)
+                .and_then(|range| usize::try_from(range.start).ok());
         }
         if self.root_markdown_cache.len() != self.roots.len() {
-            return Vec::new();
+            return None;
         }
-        self.root_source_starts.clone()
-    }
 
-    /// 从根块 Markdown 缓存计算首字节偏移数组，保持与旧逐根扫描完全一致的换行规则。
-    fn root_source_starts_from_cache(cache: &[RootMarkdownCache]) -> Vec<usize> {
-        let mut starts = Vec::with_capacity(cache.len());
+        // 仅在没有已安装源码归属的保守回退路径按需临时序列化到目标根，不缓存全文副本。
         let mut bytes = 0usize;
         let mut line_count = 0usize;
         let mut pending_empty_roots = 0usize;
@@ -201,14 +210,19 @@ impl DocumentTree {
             *bytes += line.len();
             *line_count += 1;
         };
-        for root in cache {
-            if root.is_empty_paragraph {
-                starts.push(bytes);
+        for (index, root) in self.roots.iter().enumerate() {
+            let block = root.read(cx);
+            let is_empty_paragraph = Self::is_empty_root_paragraph(block);
+            let is_list_item = block.kind().is_list_item();
+            if is_empty_paragraph {
+                if index == target_index {
+                    return Some(bytes);
+                }
                 pending_empty_roots += 1;
                 continue;
             }
             let separator_count = if wrote_non_empty_root {
-                if previous_was_list_item && root.is_list_item {
+                if previous_was_list_item && is_list_item {
                     pending_empty_roots
                 } else {
                     pending_empty_roots + 1
@@ -219,36 +233,64 @@ impl DocumentTree {
             for _ in 0..separator_count {
                 append_line(&mut bytes, &mut line_count, "");
             }
-            starts.push(bytes + usize::from(line_count > 0));
-            for line in &root.lines {
+            if index == target_index {
+                return Some(bytes + usize::from(line_count > 0));
+            }
+            let mut lines = Vec::new();
+            Self::collect_single_block_markdown_lines(block, 0, cx, &mut lines);
+            for line in &lines {
                 append_line(&mut bytes, &mut line_count, line);
             }
             wrote_non_empty_root = true;
             pending_empty_roots = 0;
-            previous_was_list_item = root.is_list_item;
+            previous_was_list_item = is_list_item;
         }
-        starts
+        None
     }
 
-    /// 重建根块级 Markdown 序列化缓存与起点数组，供定位与状态指标查询复用。
+    /// 一次返回全部逻辑根块首字节偏移；优先反映 live binding 当前权威坐标，
+    /// 虚拟模式必要时从投影范围一次性推导，供行计划与跳转按源码行定位。
+    pub fn cached_root_source_starts(&self) -> Vec<usize> {
+        let expected = self.root_count();
+        let live = self.live_root_ranges_at_current();
+        if !live.is_empty() && live.len() == expected {
+            let starts: Vec<usize> = live
+                .into_iter()
+                .filter_map(|range| usize::try_from(range.start).ok())
+                .collect();
+            if starts.len() == expected {
+                return starts;
+            }
+        }
+        if self.virtual_state.is_some() {
+            return self
+                .virtual_projection_arc()
+                .and_then(|projection| projection.root_ranges())
+                .map(|ranges| {
+                    ranges
+                        .into_iter()
+                        .filter_map(|range| usize::try_from(range.start).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        // 已安装投影必然带轻量 live bindings；缺失时返回空列表，调用方按 0 兜底。
+        Vec::new()
+    }
+
+    /// 重建根块级 Markdown 序列化缓存，供定位与状态指标查询复用。
     pub fn rebuild_root_markdown_cache(&mut self, cx: &App) {
         self.root_markdown_cache = self
             .roots
             .iter()
             .map(|root| Self::build_root_markdown_cache(root.read(cx), cx))
             .collect();
-        self.root_source_starts = Self::root_source_starts_from_cache(&self.root_markdown_cache);
     }
 
-    pub(crate) fn build_root_markdown_cache(block: &Block, cx: &App) -> RootMarkdownCache {
-        let is_empty_paragraph = Self::is_empty_root_paragraph(block);
-        let mut lines = Vec::new();
-        if !is_empty_paragraph {
-            Self::collect_single_block_markdown_lines(block, 0, cx, &mut lines);
-        }
+    /// 只重建轻量元数据；不做全量逐行序列化，避免每个根块常驻一份文档文本副本。
+    pub(crate) fn build_root_markdown_cache(block: &Block, _cx: &App) -> RootMarkdownCache {
         RootMarkdownCache {
-            lines,
-            is_empty_paragraph,
+            is_empty_paragraph: Self::is_empty_root_paragraph(block),
             is_list_item: block.kind().is_list_item(),
             content_epoch: block.content_epoch,
             record_kind: block.kind(),

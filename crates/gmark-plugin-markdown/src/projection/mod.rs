@@ -20,7 +20,8 @@ use crate::blocks::BlockRecord;
 pub use incremental::{
     PreparedProjection, ProjectionBudget, ProjectionContentError, ProjectionDependencyImpact,
     ProjectionEntries, ProjectionEntryRef, ProjectionFallbackReason, ProjectionMutationError,
-    ProjectionUpdate, ProjectionUpdateError, ProjectionUpdateRequest, ProjectionUpdateStats,
+    ProjectionRootRef, ProjectionUpdate, ProjectionUpdateError, ProjectionUpdateRequest,
+    ProjectionUpdateStats,
 };
 pub use nodes::{
     code_block_record, html_or_raw_record, math_or_raw_record, native_record,
@@ -34,6 +35,8 @@ pub use scanner::{scan_projection_regions, scan_projection_regions_from_offset};
 pub struct PreparedBlockNode {
     pub record: BlockRecord,
     pub children: Vec<PreparedBlockNode>,
+    /// 投影源码中的绝对行范围（0-based，右开）；嵌套复制与精确范围读取依赖它。
+    pub source_lines: Option<Range<usize>>,
 }
 
 impl PreparedBlockNode {
@@ -41,7 +44,19 @@ impl PreparedBlockNode {
         Self {
             record,
             children: Vec::new(),
+            source_lines: None,
         }
+    }
+
+    /// 为解析节点附上原文档绝对行范围；后续虚拟复制直接按范围读取快照原文。
+    pub fn with_source_lines(mut self, lines: Range<usize>) -> Self {
+        self.source_lines = Some(lines);
+        self
+    }
+
+    /// 创建带源码行范围的叶节点，供列表/引用等嵌套子块保留精确源码区间。
+    pub fn leaf_at(record: BlockRecord, lines: Range<usize>) -> Self {
+        Self::leaf(record).with_source_lines(lines)
     }
 }
 

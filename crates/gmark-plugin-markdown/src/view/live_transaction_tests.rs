@@ -128,10 +128,32 @@ fn live_range_commit_preserves_unedited_source_and_rebinds_offsets(cx: &mut Test
         assert_eq!(view_ref.document().revision(), original_revision + 1);
         assert!(!view_ref.has_pending_recovery_input());
         let after = view_ref.tree().live_root_bindings();
-        assert_eq!(after[0].source_text, "*  保留原标记");
+        let text = view_ref.document().text();
+        let slice = |range: &std::ops::Range<u64>| {
+            text.get(range.start as usize..range.end as usize)
+                .expect("baseline slice must be valid UTF-8")
+        };
         assert_eq!(after[0].range, baseline[0].range);
-        assert_eq!(after[1].source_text, "Alpha2");
-        assert_eq!(after[2].source_text, "尾部保持");
+        assert_eq!(after[0].source_len, baseline[0].source_len);
+        assert_eq!(after[1].source_len, "Alpha2".len() as u64);
+        assert_eq!(
+            slice(
+                &view_ref
+                    .tree()
+                    .live_root_range_at(1)
+                    .expect("edited root range")
+            ),
+            "Alpha2"
+        );
+        assert_eq!(
+            slice(
+                &view_ref
+                    .tree()
+                    .live_root_range_at(2)
+                    .expect("suffix root range")
+            ),
+            "尾部保持"
+        );
         assert_eq!(
             view_ref
                 .tree()

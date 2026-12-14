@@ -609,6 +609,56 @@ impl DerivedViewState {
 
 /// 用 C4 根块源码行接口收集标题，不物化全文行数组；重排后仍由当前树和共享行索引校准。
 fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEntry> {
+    if view.tree.is_virtual() {
+        use crate::view_state::heading_view_key;
+        let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
+        let mut entries = Vec::new();
+        for (index, meta) in view
+            .tree
+            .virtual_visible_block_metas(None)
+            .into_iter()
+            .enumerate()
+        {
+            let BlockKind::Heading { level } = meta.kind else {
+                continue;
+            };
+            let title = meta.fold_text.unwrap_or_default();
+            let count = heading_counts.entry((level, title.clone())).or_insert(0);
+            let occurrence = *count;
+            *count += 1;
+            let level_tag = format!("h{level}");
+            let entry_id = heading_view_key(&[level_tag.as_str()], &title, occurrence);
+            let zero_based_line = view
+                .document
+                .line_for_offset(meta.source_byte_start)
+                .map(|line| line as usize)
+                .unwrap_or(meta.source_line as usize);
+            let (source_byte_start, source_byte_end) = view
+                .document
+                .line_range(zero_based_line as u64)
+                .map(|range| (range.start as usize, range.end as usize))
+                .unwrap_or((
+                    meta.source_byte_start as usize,
+                    meta.source_byte_start as usize,
+                ));
+            let entity_id = view
+                .tree
+                .block_entity_by_record_id(meta.record_id)
+                .map(|entity| entity.entity_id())
+                .unwrap_or_else(|| EntityId::from(0));
+            entries.push(CachedOutlineEntry {
+                entity_id,
+                id: entry_id,
+                title: title.trim().to_owned(),
+                level,
+                source_byte_start,
+                source_byte_end,
+                source_line: zero_based_line.saturating_add(1),
+            });
+            let _ = index;
+        }
+        return entries;
+    }
     let mut entries = Vec::new();
     for (index, visible) in view.tree.visible_blocks().iter().enumerate() {
         let block = visible.entity.read(cx);

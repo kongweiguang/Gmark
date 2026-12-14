@@ -47,6 +47,19 @@ impl MarkdownView {
             row: (next_linear as usize) / cols,
             column: (next_linear as usize) % cols,
         };
+        if self.tree.is_virtual() && next_pos.row > 0 {
+            self.ensure_virtual_table_rows_materialized(
+                &binding.table_block,
+                next_pos.row..next_pos.row.saturating_add(1),
+                cx,
+            );
+        }
+        let runtime = binding
+            .table_block
+            .read(cx)
+            .table_runtime
+            .clone()
+            .unwrap_or(runtime);
         if let Some(target_cell) = runtime.cell(next_pos) {
             let target_id = target_cell.entity_id();
             target_cell.update(cx, |blk, cx| {
@@ -90,6 +103,9 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         if self.is_rendered_read_only() {
+            return;
+        }
+        if !self.ensure_full_tree_for_structural_command(cx) {
             return;
         }
         self.active_block_id = Some(table_block.entity_id());
@@ -140,6 +156,19 @@ impl MarkdownView {
             row: next_row as usize,
             column: binding.position.column,
         };
+        if self.tree.is_virtual() && next_pos.row > 0 {
+            self.ensure_virtual_table_rows_materialized(
+                &binding.table_block,
+                next_pos.row..next_pos.row.saturating_add(1),
+                cx,
+            );
+        }
+        let runtime = binding
+            .table_block
+            .read(cx)
+            .table_runtime
+            .clone()
+            .unwrap_or(runtime);
         if let Some(target_cell) = runtime.cell(next_pos) {
             let target_id = target_cell.entity_id();
             target_cell.update(cx, |blk, cx| {
@@ -293,6 +322,9 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return false;
         }
+        if !self.ensure_full_tree_for_structural_command(cx) {
+            return false;
+        }
         let Some(table_block) = self.target_table_block(cx) else {
             return false;
         };
@@ -368,6 +400,9 @@ impl MarkdownView {
         mutate: impl FnOnce(&mut TableData) -> bool,
     ) -> bool {
         if self.is_rendered_read_only() {
+            return false;
+        }
+        if !self.ensure_full_tree_for_structural_command(cx) {
             return false;
         }
         let Some(table_block) = self.target_table_block(cx) else {

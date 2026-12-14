@@ -8,6 +8,86 @@
 
 use std::ops::Range;
 
+use gmark_document::DocumentSnapshot;
+use gmark_document_core::{DocumentMutationMap, SourceAffinity, SourceAnchor};
+
+/// 计算根块原文的轻量指纹，替代常驻源码副本校验旧修订与错误文档。
+pub(crate) fn hash_source_text(text: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// 沿连续 mutation 链平移根块范围；链中任一编辑触碰范围即拒绝，保持保守重定位。
+pub(crate) fn map_live_range_through_chain(
+    range: &Range<u64>,
+    chain: &[DocumentMutationMap],
+) -> Option<Range<u64>> {
+    let mut mapped = range.clone();
+    if mapped.start > mapped.end {
+        return None;
+    }
+    for mutation in chain {
+        let edits = mutation.edits();
+        for window in edits.windows(2) {
+            if window[1].range.start < window[0].range.end {
+                return None;
+            }
+        }
+        for edit in edits {
+            if edit.range.start == edit.range.end {
+                if edit.range.start >= mapped.start && edit.range.start <= mapped.end {
+                    return None;
+                }
+            } else if edit.range.start < mapped.end && edit.range.end > mapped.start {
+                return None;
+            }
+        }
+        let start = mutation
+            .map_anchor(SourceAnchor::new(mapped.start, SourceAffinity::After))
+            .byte_offset;
+        let end = mutation
+            .map_anchor(SourceAnchor::new(mapped.end, SourceAffinity::Before))
+            .byte_offset;
+        if start > end {
+            return None;
+        }
+        mapped = start..end;
+    }
+    Some(mapped)
+}
+
+/// 按根块范围读取权威源码的只读抽象。
+///
+/// Live 规划不再把每个根块的 `source_text` 与规范化序列化各存一份：未变化根块只保存
+/// 范围与内容代次，真正编辑时才从共享不可变快照按范围读取目标根块，避免整文副本常驻。
+pub(crate) trait LiveSourceText {
+    fn source_range(&self, range: Range<u64>) -> Option<String>;
+}
+
+impl LiveSourceText for str {
+    fn source_range(&self, range: Range<u64>) -> Option<String> {
+        let start = usize::try_from(range.start).ok()?;
+        let end = usize::try_from(range.end).ok()?;
+        self.get(start..end).map(str::to_owned)
+    }
+}
+
+impl LiveSourceText for DocumentSnapshot {
+    /// 仅在根块真正变化时物化该范围的不可变快照文本，不复制整篇正文。
+    fn source_range(&self, range: Range<u64>) -> Option<String> {
+        let start = usize::try_from(range.start).ok()?;
+        let end = usize::try_from(range.end).ok()?;
+        if start > end || end > self.len() {
+            return None;
+        }
+        self.text_for_range(start..end).ok()
+    }
+}
+
 /// 顶层根块在权威快照中的基线归属。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LiveRootBaseline {
@@ -15,15 +95,17 @@ pub(crate) struct LiveRootBaseline {
     pub block_id: u128,
     /// 该根块在基线快照中的 UTF-8 字节范围（不含根间分隔空行与文末换行）。
     pub range: Range<u64>,
-    /// 基线快照中的原样源码，用于提交前逐字节校验归属。
-    pub source_text: String,
-    /// 上次完整投影规范化序列化结果，用于区分“仅聚焦/未改内容”与真实内容变化。
-    pub baseline_serialized: String,
+    /// 根块当前源码长度；本地编辑只更新长度与偏移，不再克隆源码文本。
+    pub source_len: u64,
+    /// 根块原文指纹；结构规划与错误文档校验无需常驻源码副本。
+    pub source_hash: u64,
+    /// 基线安装时实体的内容代次；代次与元数据指纹不变即可判定“仅聚焦/未改内容”。
+    pub baseline_epoch: u64,
     /// 根块是否为列表项，决定相邻根块之间使用单换行还是空行分隔。
     pub is_list_item: bool,
     /// 根块是否为空段落代理，结构插入时用于保持空段落语义。
     pub is_empty_paragraph: bool,
-    /// 轻量元数据指纹（种类/表格形状/子块数等），用于只在结构命令后定位受影响根块。
+    /// 轻量元数据指纹（种类/表格形状/表格内容/子块数等），用于定位受影响根块。
     pub meta_tag: u64,
 }
 
@@ -32,9 +114,20 @@ pub(crate) struct LiveRootBaseline {
 pub(crate) struct LiveRootUpdate {
     pub block_id: u128,
     pub serialized: String,
+    /// 块实体当前内容代次；未变化根块可跳过规范化序列化比较。
+    pub content_epoch: u64,
     pub is_empty_paragraph: bool,
     pub is_list_item: bool,
     pub meta_tag: u64,
+}
+
+/// 判断根块是否与基线完全一致，避免为仅聚焦或未变根块读取快照与做序列化差异。
+pub(crate) fn root_update_unchanged(baseline: &LiveRootBaseline, update: &LiveRootUpdate) -> bool {
+    baseline.block_id == update.block_id
+        && baseline.baseline_epoch == update.content_epoch
+        && baseline.meta_tag == update.meta_tag
+        && baseline.is_list_item == update.is_list_item
+        && baseline.is_empty_paragraph == update.is_empty_paragraph
 }
 
 /// 一条待提交的 Live 范围编辑。
@@ -88,7 +181,10 @@ pub(crate) fn minimal_utf8_edit(previous: &str, current: &str) -> Option<(Range<
 }
 
 /// 为一批对齐的根块基线/更新生成内容编辑；任一根块身份不匹配即返回保守错误。
-pub(crate) fn plan_root_edits(
+///
+/// 只对内容代次或元数据确实变化的根块按范围读取源码，未变化根块不触发快照读取。
+pub(crate) fn plan_root_edits<S: LiveSourceText + ?Sized>(
+    source: &S,
     baselines: &[LiveRootBaseline],
     updates: &[LiveRootUpdate],
 ) -> Result<Vec<LiveEditPlan>, ()> {
@@ -100,22 +196,23 @@ pub(crate) fn plan_root_edits(
         if root.block_id != update.block_id {
             return Err(());
         }
-        if root.baseline_serialized == update.serialized {
+        if root_update_unchanged(root, update) {
             continue;
         }
-        let Some((local_range, replacement)) =
-            minimal_utf8_edit(&root.source_text, &update.serialized)
+        let root_source = source.source_range(root.range.clone()).ok_or(())?;
+        if root_source.len() as u64 != root.source_len
+            || hash_source_text(&root_source) != root.source_hash
+        {
+            return Err(());
+        }
+        let Some((local_range, replacement)) = minimal_utf8_edit(&root_source, &update.serialized)
         else {
             continue;
         };
-        if local_range.end > root.source_text.len() {
+        if local_range.end > root_source.len() {
             return Err(());
         }
-        let expected_source = root
-            .source_text
-            .get(local_range.clone())
-            .ok_or(())?
-            .to_owned();
+        let expected_source = root_source.get(local_range.clone()).ok_or(())?.to_owned();
         let start = root
             .range
             .start
@@ -132,7 +229,7 @@ pub(crate) fn plan_root_edits(
         edits.push(LiveEditPlan {
             root_block_id: root.block_id,
             root_range: root.range.clone(),
-            root_expected_source: root.source_text.clone(),
+            root_expected_source: root_source,
             edit_range: start..end,
             expected_source,
             replacement,
@@ -141,9 +238,10 @@ pub(crate) fn plan_root_edits(
     Ok(edits)
 }
 
-/// 为选定根块生成内容编辑；只比较序列化结果，未点击/聚焦或规范化无变化时不产生编辑。
+/// 为选定根块生成内容编辑；只比较内容代次与序列化结果，仅聚焦或规范化无变化时不产生编辑。
 #[cfg(test)]
-pub(crate) fn plan_selected_root_edits(
+pub(crate) fn plan_selected_root_edits<S: LiveSourceText + ?Sized>(
+    source: &S,
     baseline: &[LiveRootBaseline],
     selected: &[(usize, LiveRootUpdate)],
 ) -> Option<Vec<LiveEditPlan>> {
@@ -160,18 +258,23 @@ pub(crate) fn plan_selected_root_edits(
         if root.block_id != update.block_id {
             return None;
         }
-        if root.baseline_serialized == update.serialized {
+        if root_update_unchanged(root, &update) {
             continue;
         }
-        let Some((local_range, replacement)) =
-            minimal_utf8_edit(&root.source_text, &update.serialized)
+        let root_source = source.source_range(root.range.clone())?;
+        if root_source.len() as u64 != root.source_len
+            || hash_source_text(&root_source) != root.source_hash
+        {
+            return None;
+        }
+        let Some((local_range, replacement)) = minimal_utf8_edit(&root_source, &update.serialized)
         else {
             continue;
         };
-        if local_range.end > root.source_text.len() {
+        if local_range.end > root_source.len() {
             return None;
         }
-        let expected_source = root.source_text.get(local_range.clone())?.to_owned();
+        let expected_source = root_source.get(local_range.clone())?.to_owned();
         let start = root.range.start.checked_add(local_range.start as u64)?;
         let end = root.range.start.checked_add(local_range.end as u64)?;
         if end > root.range.end {
@@ -180,7 +283,7 @@ pub(crate) fn plan_selected_root_edits(
         edits.push(LiveEditPlan {
             root_block_id: root.block_id,
             root_range: root.range.clone(),
-            root_expected_source: root.source_text.clone(),
+            root_expected_source: root_source,
             edit_range: start..end,
             expected_source,
             replacement,
@@ -192,6 +295,7 @@ pub(crate) fn plan_selected_root_edits(
 /// 内容编辑提交成功后原地更新根块归属，避免重建整棵树并把未编辑根块重新序列化。
 #[cfg(test)]
 pub(crate) fn rebind_after_selected_edits(
+    old_document: &str,
     baseline: &[LiveRootBaseline],
     selected: &[(usize, LiveRootUpdate)],
     edits: &[LiveEditPlan],
@@ -210,7 +314,12 @@ pub(crate) fn rebind_after_selected_edits(
             if update.block_id != root.block_id {
                 return None;
             }
-            let mut source = root.source_text.clone();
+            let mut source = old_document
+                .get(
+                    usize::try_from(root.range.start).ok()?
+                        ..usize::try_from(root.range.end).ok()?,
+                )?
+                .to_owned();
             let mut local_delta = 0_i128;
             for edit in edits
                 .iter()
@@ -236,20 +345,22 @@ pub(crate) fn rebind_after_selected_edits(
             next.push(LiveRootBaseline {
                 block_id: root.block_id,
                 range: start..end,
-                source_text: source,
-                baseline_serialized: update.serialized.clone(),
+                source_len: source.len() as u64,
+                source_hash: hash_source_text(&source),
+                baseline_epoch: update.content_epoch,
                 is_list_item: update.is_list_item,
                 is_empty_paragraph: update.is_empty_paragraph,
                 meta_tag: update.meta_tag,
             });
             delta += local_delta;
         } else {
-            let end = start.checked_add(root.source_text.len() as u64)?;
+            let end = start.checked_add(root.source_len)?;
             next.push(LiveRootBaseline {
                 block_id: root.block_id,
                 range: start..end,
-                source_text: root.source_text.clone(),
-                baseline_serialized: root.baseline_serialized.clone(),
+                source_len: root.source_len,
+                source_hash: root.source_hash,
+                baseline_epoch: root.baseline_epoch,
                 is_list_item: root.is_list_item,
                 is_empty_paragraph: root.is_empty_paragraph,
                 meta_tag: root.meta_tag,
@@ -279,9 +390,10 @@ pub(crate) fn plan_structural_edits(
         if old_root.block_id != update.block_id {
             return None;
         }
-        if old_root.baseline_serialized == update.serialized {
+        if root_update_unchanged(old_root, update) {
             new_sources[new_index] = Some(NewRootSource::UnchangedOld {
                 old_range: old_root.range.clone(),
+                source_hash: old_root.source_hash,
             });
             continue;
         }
@@ -289,14 +401,15 @@ pub(crate) fn plan_structural_edits(
             usize::try_from(old_root.range.start).ok()?
                 ..usize::try_from(old_root.range.end).ok()?,
         )?;
-        if source != old_root.source_text {
+        if source.len() as u64 != old_root.source_len
+            || hash_source_text(source) != old_root.source_hash
+        {
             return None;
         }
-        let Some((local_range, replacement)) =
-            minimal_utf8_edit(&old_root.source_text, &update.serialized)
-        else {
+        let Some((local_range, replacement)) = minimal_utf8_edit(source, &update.serialized) else {
             new_sources[new_index] = Some(NewRootSource::UnchangedOld {
                 old_range: old_root.range.clone(),
+                source_hash: old_root.source_hash,
             });
             continue;
         };
@@ -304,14 +417,14 @@ pub(crate) fn plan_structural_edits(
         let edit_end = old_root.range.start.checked_add(local_range.end as u64)?;
         new_sources[new_index] = Some(NewRootSource::MatchedChanged {
             old_root_start: old_root.range.start,
-            source_text: update.serialized.clone(),
+            source_len: update.serialized.len() as u64,
         });
         raw_edits.push(RawEdit {
             range: start..edit_end,
             replacement,
             root_block_id: old_root.block_id,
             root_range: old_root.range.clone(),
-            root_expected_source: old_root.source_text.clone(),
+            root_expected_source: source.to_owned(),
             kind: RawEditKind::MatchedContent { new_index },
             no_op: false,
         });
@@ -440,10 +553,7 @@ pub(crate) fn plan_structural_edits(
                     .first()
                     .map(|root| root.range.clone())
                     .unwrap_or_default(),
-                root_expected_source: old_between
-                    .first()
-                    .map(|root| root.source_text.clone())
-                    .unwrap_or_default(),
+                root_expected_source: String::new(),
                 kind: RawEditKind::Segment { pieces: Vec::new() },
                 no_op: false,
             });
@@ -515,10 +625,7 @@ pub(crate) fn plan_structural_edits(
                     .first()
                     .map(|root| root.range.clone())
                     .unwrap_or_default(),
-                root_expected_source: old_between
-                    .first()
-                    .map(|root| root.source_text.clone())
-                    .unwrap_or_default(),
+                root_expected_source: String::new(),
                 kind: RawEditKind::Segment { pieces },
                 no_op: false,
             });
@@ -544,7 +651,7 @@ pub(crate) fn plan_structural_edits(
             RawEditKind::MatchedContent { new_index } => {
                 let Some(NewRootSource::MatchedChanged {
                     old_root_start,
-                    source_text,
+                    source_len,
                 }) = new_sources
                     .get(*new_index)
                     .and_then(|source| source.as_ref())
@@ -552,13 +659,14 @@ pub(crate) fn plan_structural_edits(
                     return None;
                 };
                 let start = shift_offset(*old_root_start, delta)?;
-                let end = start.checked_add(source_text.len() as u64)?;
+                let end = start.checked_add(*source_len)?;
                 let update = updates.get(*new_index)?;
                 new_bindings[*new_index] = Some(LiveRootBaseline {
                     block_id: update.block_id,
                     range: start..end,
-                    source_text: source_text.clone(),
-                    baseline_serialized: update.serialized.clone(),
+                    source_len: *source_len,
+                    source_hash: hash_source_text(&update.serialized),
+                    baseline_epoch: update.content_epoch,
                     is_list_item: update.is_list_item,
                     is_empty_paragraph: update.is_empty_paragraph,
                     meta_tag: update.meta_tag,
@@ -567,16 +675,18 @@ pub(crate) fn plan_structural_edits(
             RawEditKind::Segment { pieces } => {
                 for piece in pieces {
                     let update = updates.get(piece.update_index)?;
+                    let source_len = update.serialized.len() as u64;
                     let start = new_edit_start.checked_add(piece.offset_in_replacement as u64)?;
-                    let end = start.checked_add(update.serialized.len() as u64)?;
+                    let end = start.checked_add(source_len)?;
                     if new_bindings[piece.update_index].is_some() {
                         return None;
                     }
                     new_bindings[piece.update_index] = Some(LiveRootBaseline {
                         block_id: update.block_id,
                         range: start..end,
-                        source_text: update.serialized.clone(),
-                        baseline_serialized: update.serialized.clone(),
+                        source_len,
+                        source_hash: hash_source_text(&update.serialized),
+                        baseline_epoch: update.content_epoch,
                         is_list_item: update.is_list_item,
                         is_empty_paragraph: update.is_empty_paragraph,
                         meta_tag: update.meta_tag,
@@ -604,7 +714,11 @@ pub(crate) fn plan_structural_edits(
     }
 
     for (new_index, source) in new_sources.into_iter().enumerate() {
-        let Some(NewRootSource::UnchangedOld { old_range }) = source else {
+        let Some(NewRootSource::UnchangedOld {
+            old_range,
+            source_hash,
+        }) = source
+        else {
             continue;
         };
         let old_start = old_range.start;
@@ -622,15 +736,14 @@ pub(crate) fn plan_structural_edits(
         }
         let start = shift_offset(old_start, mapped_delta)?;
         let end = shift_offset(old_end, mapped_delta)?;
-        let source_text = old_document
-            .get(usize::try_from(old_start).ok()?..usize::try_from(old_end).ok()?)
-            .map(str::to_owned)?;
         let update = updates.get(new_index)?;
+        let source_len = end.checked_sub(start)?;
         new_bindings[new_index] = Some(LiveRootBaseline {
             block_id: update.block_id,
             range: start..end,
-            source_text,
-            baseline_serialized: update.serialized.clone(),
+            source_len,
+            source_hash,
+            baseline_epoch: update.content_epoch,
             is_list_item: update.is_list_item,
             is_empty_paragraph: update.is_empty_paragraph,
             meta_tag: update.meta_tag,
@@ -656,7 +769,10 @@ pub(crate) fn plan_structural_edits(
         let binding = binding?;
         let start = usize::try_from(binding.range.start).ok()?;
         let end = usize::try_from(binding.range.end).ok()?;
-        if new_document.get(start..end)? != binding.source_text {
+        let actual = new_document.get(start..end)?;
+        if actual.len() as u64 != binding.source_len
+            || hash_source_text(actual) != binding.source_hash
+        {
             return None;
         }
         ordered_bindings.push(binding);
@@ -682,10 +798,11 @@ struct NewRootPiece {
 enum NewRootSource {
     UnchangedOld {
         old_range: Range<u64>,
+        source_hash: u64,
     },
     MatchedChanged {
         old_root_start: u64,
-        source_text: String,
+        source_len: u64,
     },
 }
 
@@ -717,7 +834,11 @@ fn validate_baseline(old_document: &str, baseline: &[LiveRootBaseline]) -> Optio
         }
         let start = usize::try_from(root.range.start).ok()?;
         let end = usize::try_from(root.range.end).ok()?;
-        if old_document.get(start..end)? != root.source_text {
+        let source = old_document.get(start..end)?;
+        if root.source_len != root.range.end.saturating_sub(root.range.start)
+            || source.len() as u64 != root.source_len
+            || hash_source_text(source) != root.source_hash
+        {
             return None;
         }
         previous_end = root.range.end;
@@ -821,23 +942,39 @@ mod tests {
     ) -> LiveRootBaseline {
         LiveRootBaseline {
             block_id: id,
+            source_len: range.end.saturating_sub(range.start),
+            source_hash: hash_source_text(source),
             range,
-            source_text: source.to_owned(),
-            baseline_serialized: serialized.to_owned(),
+            baseline_epoch: 0,
             is_list_item: list,
             is_empty_paragraph: serialized.is_empty(),
             meta_tag: 0,
         }
     }
 
-    fn update(id: u128, serialized: &str, list: bool) -> LiveRootUpdate {
+    fn update_with_epoch(
+        id: u128,
+        serialized: &str,
+        list: bool,
+        content_epoch: u64,
+    ) -> LiveRootUpdate {
         LiveRootUpdate {
             block_id: id,
             serialized: serialized.to_owned(),
+            content_epoch,
             is_empty_paragraph: serialized.is_empty(),
             is_list_item: list,
             meta_tag: 0,
         }
+    }
+
+    fn update(id: u128, serialized: &str, list: bool) -> LiveRootUpdate {
+        update_with_epoch(id, serialized, list, 1)
+    }
+
+    /// 仅内容代次与基线一致才代表未编辑根块；测试用此 helper 保留“仅聚焦”语义。
+    fn update_same(id: u128, serialized: &str, list: bool) -> LiveRootUpdate {
+        update_with_epoch(id, serialized, list, 0)
     }
 
     fn span(doc: &str, needle: &str) -> Range<u64> {
@@ -873,8 +1010,8 @@ mod tests {
                 (3, "尾部保持", "尾部保持", false),
             ],
         );
-        let edits =
-            plan_selected_root_edits(&baseline, &[(1, update(2, "Alpha2", false))]).expect("plan");
+        let edits = plan_selected_root_edits(old, &baseline, &[(1, update(2, "Alpha2", false))])
+            .expect("plan");
         assert_eq!(edits.len(), 1);
         assert_eq!(
             edits[0].edit_range,
@@ -883,31 +1020,33 @@ mod tests {
         assert_eq!(edits[0].replacement, "2");
         assert_eq!(edits[0].expected_source, "");
         let rebind =
-            rebind_after_selected_edits(&baseline, &[(1, update(2, "Alpha2", false))], &edits)
+            rebind_after_selected_edits(old, &baseline, &[(1, update(2, "Alpha2", false))], &edits)
                 .expect("rebind");
         assert_eq!(rebind[0].range, baseline[0].range);
-        assert_eq!(rebind[0].source_text, "*  保留原标记");
+        assert_eq!(rebind[0].source_len, baseline[0].source_len);
         assert_eq!(rebind[1].range.start, baseline[1].range.start);
-        assert_eq!(rebind[1].source_text, "Alpha2");
+        assert_eq!(rebind[1].source_len, "Alpha2".len() as u64);
+        assert_eq!(rebind[1].baseline_epoch, 1);
         assert_eq!(rebind[2].range.start, baseline[2].range.start + 1);
-        assert_eq!(rebind[2].source_text, "尾部保持");
+        assert_eq!(rebind[2].source_len, baseline[2].source_len);
     }
 
     #[test]
     fn aligned_root_edits_validate_identity_and_emit_plan() {
         let baseline = vec![root(1, 0..6, "* item", "- item", true)];
-        let edits =
-            plan_root_edits(&baseline, &[update(1, "- item2", true)]).expect("aligned plan");
+        let edits = plan_root_edits("* item", &baseline, &[update(1, "- item2", true)])
+            .expect("aligned plan");
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].root_block_id, 1);
-        assert!(plan_root_edits(&baseline, &[update(2, "- item2", true)]).is_err());
+        assert!(plan_root_edits("* item", &baseline, &[update(2, "- item2", true)]).is_err());
     }
 
     #[test]
     fn selected_edit_ignores_semantically_unchanged_root() {
         let baseline = vec![root(1, 0..6, "* item", "- item", true)];
         let edits =
-            plan_selected_root_edits(&baseline, &[(0, update(1, "- item", true))]).expect("plan");
+            plan_selected_root_edits("* item", &baseline, &[(0, update_same(1, "- item", true))])
+                .expect("plan");
         assert!(edits.is_empty());
     }
 
@@ -923,10 +1062,10 @@ mod tests {
             ],
         );
         let updates = vec![
-            update(1, "- 保留原标记", true),
-            update(2, "Alpha", false),
+            update_same(1, "- 保留原标记", true),
+            update_same(2, "Alpha", false),
             update(4, "New", false),
-            update(3, "尾部保持", false),
+            update_same(3, "尾部保持", false),
         ];
         let plan = plan_structural_edits(old, &baseline, &updates).expect("plan");
         assert_eq!(plan.edits.len(), 1);
@@ -940,9 +1079,9 @@ mod tests {
         );
         assert_eq!(new_doc, "*  保留原标记\n\nAlpha\n\nNew\n\n尾部保持\n");
         assert_eq!(plan.new_bindings[0].range, baseline[0].range);
-        assert_eq!(plan.new_bindings[0].source_text, "*  保留原标记");
-        assert_eq!(plan.new_bindings[2].source_text, "New");
-        assert_eq!(plan.new_bindings[3].source_text, "尾部保持");
+        assert_eq!(plan.new_bindings[0].source_len, baseline[0].source_len);
+        assert_eq!(plan.new_bindings[2].source_len, "New".len() as u64);
+        assert_eq!(plan.new_bindings[3].source_len, baseline[2].source_len);
         assert_eq!(
             &new_doc[plan.new_bindings[2].range.start as usize
                 ..plan.new_bindings[2].range.end as usize],
@@ -961,7 +1100,10 @@ mod tests {
                 (3, "Beta", "Beta", false),
             ],
         );
-        let updates = vec![update(1, "Intro", false), update(3, "Beta", false)];
+        let updates = vec![
+            update_same(1, "Intro", false),
+            update_same(3, "Beta", false),
+        ];
         let plan = plan_structural_edits(old, &baseline, &updates).expect("plan");
         let mut new_doc = old.to_owned();
         for edit in plan.edits.iter().rev() {
@@ -971,7 +1113,11 @@ mod tests {
             );
         }
         assert_eq!(new_doc, "Intro\n\nBeta\n");
-        assert_eq!(plan.new_bindings[1].source_text, "Beta");
+        assert_eq!(
+            &new_doc[plan.new_bindings[1].range.start as usize
+                ..plan.new_bindings[1].range.end as usize],
+            "Beta"
+        );
 
         let list = "- one\n- two\n- three\n";
         let list_baseline = baseline_from(
@@ -983,10 +1129,10 @@ mod tests {
             ],
         );
         let list_updates = vec![
-            update(1, "- one", true),
+            update_same(1, "- one", true),
             update(4, "- new", true),
-            update(2, "- two", true),
-            update(3, "- three", true),
+            update_same(2, "- two", true),
+            update_same(3, "- three", true),
         ];
         let list_plan =
             plan_structural_edits(list, &list_baseline, &list_updates).expect("list plan");
@@ -998,7 +1144,11 @@ mod tests {
             );
         }
         assert_eq!(new_list, "- one\n- new\n- two\n- three\n");
-        assert_eq!(list_plan.new_bindings[1].source_text, "- new");
+        assert_eq!(
+            &new_list[list_plan.new_bindings[1].range.start as usize
+                ..list_plan.new_bindings[1].range.end as usize],
+            "- new"
+        );
     }
 
     #[test]
@@ -1009,8 +1159,8 @@ mod tests {
             &[(1, "Alpha", "Alpha", false), (2, "Beta", "Beta", false)],
         );
         let updates = vec![
-            update(1, "Alpha", false),
-            update(2, "Beta", false),
+            update_same(1, "Alpha", false),
+            update_same(2, "Beta", false),
             update(3, "", false),
         ];
         let plan = plan_structural_edits(old, &baseline, &updates).expect("plan");
@@ -1023,7 +1173,7 @@ mod tests {
         }
         assert_eq!(new_doc, "Alpha\n\nBeta\n\n");
         assert_eq!(plan.new_bindings[2].range, 12..12);
-        assert_eq!(plan.new_bindings[2].source_text, "");
+        assert_eq!(plan.new_bindings[2].source_len, 0);
     }
 
     #[test]
@@ -1038,9 +1188,9 @@ mod tests {
             ],
         );
         let updates = vec![
-            update(1, "A", false),
-            update(3, "C", false),
-            update(2, "B", false),
+            update_same(1, "A", false),
+            update_same(3, "C", false),
+            update_same(2, "B", false),
         ];
         let plan = plan_structural_edits(old, &baseline, &updates).expect("plan");
         let mut new_doc = old.to_owned();
@@ -1051,7 +1201,11 @@ mod tests {
             );
         }
         assert_eq!(new_doc, "A\n\nC\n\nB\n");
-        assert_eq!(plan.new_bindings[2].source_text, "B");
+        assert_eq!(
+            &new_doc[plan.new_bindings[2].range.start as usize
+                ..plan.new_bindings[2].range.end as usize],
+            "B"
+        );
     }
 
     #[test]

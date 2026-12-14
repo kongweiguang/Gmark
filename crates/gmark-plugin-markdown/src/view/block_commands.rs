@@ -150,6 +150,9 @@ impl MarkdownView {
                 self.commit_tree_to_shared_document(cx);
             }
             EditingCommandId::DuplicateBlock => {
+                if !self.ensure_full_tree_for_structural_command(cx) {
+                    return;
+                }
                 if let Some(loc) = self.tree.find_block_location(entity_id) {
                     let mut cloned = block.read(cx).record.clone();
                     cloned.id = uuid::Uuid::new_v4();
@@ -189,6 +192,9 @@ impl MarkdownView {
                 }
             }
             EditingCommandId::DeleteBlock => {
+                if !self.ensure_full_tree_for_structural_command(cx) {
+                    return;
+                }
                 if self.tree.root_count() > 1 {
                     let _ = self.tree.remove_block_by_id_raw(entity_id, cx);
                     self.tree.rebuild_metadata_and_snapshot(cx);
@@ -321,6 +327,9 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        if !self.ensure_full_tree_for_structural_command(cx) {
+            return;
+        }
         let Some(location) = self.tree.find_block_location(entity_id) else {
             return;
         };
@@ -398,6 +407,9 @@ impl MarkdownView {
             cx.notify();
         });
         self.tree.rebuild_metadata_and_snapshot(cx);
+        if self.tree.is_virtual() {
+            self.tree.clear_live_metadata_rebuilt();
+        }
         self.rendered_plan_dirty = true;
         self.visible_render_cache_dirty = true;
         self.invalidate_layout_block_entity(block.entity_id(), cx);
@@ -419,6 +431,10 @@ impl MarkdownView {
             cx.notify();
         });
         self.tree.rebuild_metadata_and_snapshot(cx);
+        if self.tree.is_virtual() {
+            // 块类型转换只改当前根语义，不改变根身份/数量；清理结构脏位以走局部根事务。
+            self.tree.clear_live_metadata_rebuilt();
+        }
         self.rendered_plan_dirty = true;
         self.visible_render_cache_dirty = true;
         self.invalidate_layout_block_entity(block.entity_id(), cx);

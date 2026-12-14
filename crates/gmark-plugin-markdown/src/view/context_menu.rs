@@ -421,6 +421,14 @@ impl MarkdownView {
 
     fn context_copy_markdown_payload(&self, cx: &App) -> String {
         if let Some(cross) = self.cross_block_selection.as_ref() {
+            if self.tree.is_virtual() {
+                let joined = self
+                    .virtual_cross_block_selected_markdowns(cross, cx)
+                    .join("\n\n");
+                if !joined.is_empty() {
+                    return joined;
+                }
+            }
             let visible = self.visible_blocks_after_folds(cx);
             if let (Some(a), Some(b)) = (
                 visible

@@ -4,7 +4,8 @@
 
 use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gmark_ui::accessibility::{
-    AccessibilityFoldTarget, PaneAccessibilityAction, PaneAccessibilitySnapshot,
+    AccessibilityFoldTarget, MAX_EXPOSED_LINES, MAX_EXPOSED_TEXT_BYTES, PaneAccessibilityAction,
+    PaneAccessibilitySnapshot,
 };
 use gpui::{App, Context, Entity, Window};
 
@@ -15,9 +16,36 @@ use crate::accessibility::{
 use crate::blocks::Block;
 
 use super::mode::{MarkdownNavigationEntry, clamp_split_ratio};
+use super::shared_doc::SharedMarkdownDocument;
 use super::{MarkdownView, MarkdownViewMode};
 
 const MAX_SESSION_FOLDS: usize = 32;
+
+/// 按行数与总字节硬上限读取 Source 无障碍源码，避免 UIA 轮询触发整篇复制或超长行无界分配。
+fn bounded_source_accessibility_text(document: &SharedMarkdownDocument) -> String {
+    let line_count = document.line_count().min(MAX_EXPOSED_LINES as u64);
+    if line_count == 0 {
+        return String::new();
+    }
+    let Some(last_range) = document.line_range(line_count - 1) else {
+        return String::new();
+    };
+    let mut end = last_range.end.min(MAX_EXPOSED_TEXT_BYTES as u64);
+    while end > 0 {
+        if let Some(mut text) = document.read_text_range(0..end) {
+            if end < last_range.end
+                && let Some(newline) = text.rfind('\n')
+            {
+                // 字节预算在行中截断时去掉不完整尾行，保持无障碍行号与原文行一致；
+                // 单行超长文本保留其有界前缀，由统一 `bounded()` 做 UTF-8 安全省略。
+                text.truncate(newline);
+            }
+            return text;
+        }
+        end = end.saturating_sub(1);
+    }
+    String::new()
+}
 const MAX_SESSION_HISTORY: usize = 32;
 
 impl MarkdownView {
@@ -25,7 +53,9 @@ impl MarkdownView {
     #[must_use]
     pub fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {
         let (line, col) = self.cursor_line_and_column();
-        let raw_source = self.document.text();
+        // 仅 Source 模式按有界范围读取源码；Live/Preview/Split 不再在每次无障碍快照时复制全文。
+        let raw_source = (self.view_mode == MarkdownViewMode::Source)
+            .then(|| bounded_source_accessibility_text(&self.document));
         let active_block: Option<Entity<Block>> = self
             .active_block_id
             .and_then(|id| self.tree.block_entity_by_id(id));
@@ -44,7 +74,7 @@ impl MarkdownView {
                 search_visible: self.find_state.visible,
                 navigation_visible: self.go_to_visible,
                 caret: Some((line.saturating_sub(1) as u64, col.saturating_sub(1))),
-                raw_source_text: &raw_source,
+                raw_source_text: raw_source.as_deref(),
                 tree: &self.tree,
                 active_block: active_block.as_ref(),
                 collapsed_headings: &self.view_state.collapsed_headings,

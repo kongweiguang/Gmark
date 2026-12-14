@@ -4,7 +4,7 @@
 
 use super::PreparedBlockNode;
 use super::block_rules::*;
-use super::fallback_quote::collect_quote_node;
+use super::fallback_quote::collect_quote_node_at;
 use super::nodes::{
     collect_fenced_code_record, collect_indented_code_record, html_or_raw_record,
     math_or_raw_record, native_record, starts_with_standalone_image_child_paragraph,
@@ -18,10 +18,11 @@ use crate::markdown::table::{
     collect_root_table_candidate_region, is_root_table_candidate_line, parse_root_table_region,
 };
 
-/// 完整解析含嵌套子块、空行与续行的列表区域。
-pub(super) fn collect_list_nodes(
+/// 以文档绝对行偏移解析复杂列表，使嵌套子块保留精确源码行范围。
+pub(super) fn collect_list_nodes_at(
     lines: &[String],
     start: usize,
+    base_line: usize,
 ) -> (Vec<PreparedBlockNode>, usize) {
     let mut roots = Vec::new();
     let mut index = start;
@@ -34,7 +35,7 @@ pub(super) fn collect_list_nodes(
         let item_end = collect_list_item_region(lines, index, marker.indent_columns);
         let mut record = native_record(marker.kind.clone(), marker.text);
         record.ordered_list_start = marker.ordered_start;
-        let mut node = PreparedBlockNode::leaf(record);
+        let mut node = PreparedBlockNode::leaf_at(record, base_line + index..base_line + item_end);
         let mut body_index = index + 1;
         let mut pending_blank_lines = 0usize;
         let mut fallback_raw = false;
@@ -54,7 +55,8 @@ pub(super) fn collect_list_nodes(
                     dedent_lines(&lines[body_index..item_end], line_indent_columns);
 
                 if parse_list_marker(&anchor_dedented[0]).is_some() {
-                    let (children, consumed) = collect_list_nodes(&anchor_dedented, 0);
+                    let (children, consumed) =
+                        collect_list_nodes_at(&anchor_dedented, 0, base_line + body_index);
                     node.children.extend(children);
                     body_index += consumed;
                     pending_blank_lines = 0;
@@ -63,7 +65,8 @@ pub(super) fn collect_list_nodes(
                 }
 
                 if is_quote_start(&anchor_dedented[0]) {
-                    let (quote, consumed) = collect_quote_node(&anchor_dedented, 0);
+                    let (quote, consumed) =
+                        collect_quote_node_at(&anchor_dedented, 0, base_line + body_index);
                     if quote.record.kind == BlockKind::RawMarkdown {
                         fallback_raw = true;
                         break;
@@ -79,7 +82,9 @@ pub(super) fn collect_list_nodes(
                     && let Some((code_record, consumed)) =
                         collect_fenced_code_record(&anchor_dedented, 0)
                 {
-                    node.children.push(PreparedBlockNode::leaf(code_record));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children
+                        .push(PreparedBlockNode::leaf_at(code_record, span));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -92,7 +97,9 @@ pub(super) fn collect_list_nodes(
                     let child_record = parse_root_table_region(table_region)
                         .map(BlockRecord::table)
                         .unwrap_or_else(|| BlockRecord::raw_markdown(table_region.join("\n")));
-                    node.children.push(PreparedBlockNode::leaf(child_record));
+                    let span = base_line + body_index..base_line + body_index + table_end;
+                    node.children
+                        .push(PreparedBlockNode::leaf_at(child_record, span));
                     body_index += table_end;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -100,10 +107,10 @@ pub(super) fn collect_list_nodes(
                 }
 
                 if starts_with_standalone_image_child_paragraph(&anchor_dedented) {
-                    node.children
-                        .push(PreparedBlockNode::leaf(BlockRecord::paragraph(
-                            anchor_dedented[0].trim().to_string(),
-                        )));
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        BlockRecord::paragraph(anchor_dedented[0].trim().to_string()),
+                        base_line + body_index..base_line + body_index + 1,
+                    ));
                     body_index += 1;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -117,7 +124,9 @@ pub(super) fn collect_list_nodes(
                         && let Some((code_record, consumed)) =
                             collect_indented_code_record(&content_dedented, 0)
                     {
-                        node.children.push(PreparedBlockNode::leaf(code_record));
+                        let span = base_line + body_index..base_line + body_index + consumed;
+                        node.children
+                            .push(PreparedBlockNode::leaf_at(code_record, span));
                         body_index += consumed;
                         pending_blank_lines = 0;
                         saw_child = true;
@@ -127,10 +136,11 @@ pub(super) fn collect_list_nodes(
 
                 if is_reference_definition_start(&anchor_dedented[0]) {
                     let consumed = collect_reference_definition_region(&anchor_dedented, 0);
-                    node.children
-                        .push(PreparedBlockNode::leaf(BlockRecord::raw_markdown(
-                            anchor_dedented[..consumed].join("\n"),
-                        )));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        BlockRecord::raw_markdown(anchor_dedented[..consumed].join("\n")),
+                        span,
+                    ));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -138,10 +148,11 @@ pub(super) fn collect_list_nodes(
                 }
 
                 if let Some(consumed) = collect_closed_html_comment_region(&anchor_dedented, 0) {
-                    node.children
-                        .push(PreparedBlockNode::leaf(BlockRecord::comment(
-                            anchor_dedented[..consumed].join("\n"),
-                        )));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        BlockRecord::comment(anchor_dedented[..consumed].join("\n")),
+                        span,
+                    ));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -150,10 +161,11 @@ pub(super) fn collect_list_nodes(
 
                 if is_block_html_start(&anchor_dedented[0]) {
                     let consumed = collect_block_html_region(&anchor_dedented, 0);
-                    node.children
-                        .push(PreparedBlockNode::leaf(html_or_raw_record(
-                            anchor_dedented[..consumed].join("\n"),
-                        )));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        html_or_raw_record(anchor_dedented[..consumed].join("\n")),
+                        span,
+                    ));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -162,10 +174,11 @@ pub(super) fn collect_list_nodes(
 
                 if is_footnote_definition_start(&anchor_dedented[0]) {
                     let consumed = collect_footnote_definition_region(&anchor_dedented, 0);
-                    node.children
-                        .push(PreparedBlockNode::leaf(BlockRecord::raw_markdown(
-                            anchor_dedented[..consumed].join("\n"),
-                        )));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        BlockRecord::raw_markdown(anchor_dedented[..consumed].join("\n")),
+                        span,
+                    ));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -174,10 +187,11 @@ pub(super) fn collect_list_nodes(
 
                 if is_display_math_start(&anchor_dedented[0]) {
                     let consumed = collect_display_math_region(&anchor_dedented, 0);
-                    node.children
-                        .push(PreparedBlockNode::leaf(math_or_raw_record(
-                            anchor_dedented[..consumed].join("\n"),
-                        )));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        math_or_raw_record(anchor_dedented[..consumed].join("\n")),
+                        span,
+                    ));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -190,10 +204,11 @@ pub(super) fn collect_list_nodes(
                     || parse_standalone_image(&node.record.title_markdown()).is_some();
                 if should_promote_plain_child {
                     let consumed = collect_paragraph_region_end(&anchor_dedented, 0);
-                    node.children.push(PreparedBlockNode::leaf(native_record(
-                        BlockKind::Paragraph,
-                        anchor_dedented[..consumed].join("\n"),
-                    )));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        native_record(BlockKind::Paragraph, anchor_dedented[..consumed].join("\n")),
+                        span,
+                    ));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -208,7 +223,9 @@ pub(super) fn collect_list_nodes(
                     && let Some((code_record, consumed)) =
                         collect_indented_code_record(&content_dedented, 0)
                 {
-                    node.children.push(PreparedBlockNode::leaf(code_record));
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children
+                        .push(PreparedBlockNode::leaf_at(code_record, span));
                     body_index += consumed;
                     pending_blank_lines = 0;
                     saw_child = true;
@@ -231,9 +248,10 @@ pub(super) fn collect_list_nodes(
         }
 
         if fallback_raw {
-            roots.push(PreparedBlockNode::leaf(BlockRecord::raw_markdown(
-                lines[index..item_end].join("\n"),
-            )));
+            roots.push(PreparedBlockNode::leaf_at(
+                BlockRecord::raw_markdown(lines[index..item_end].join("\n")),
+                base_line + index..base_line + item_end,
+            ));
         } else {
             roots.push(node);
         }

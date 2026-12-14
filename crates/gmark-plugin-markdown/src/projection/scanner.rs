@@ -11,15 +11,15 @@ use crate::markdown::table::{
     is_root_table_candidate_line, parse_root_table_region,
 };
 
-pub fn collect_list_item_region(
-    lines: &[String],
+pub fn collect_list_item_region<T: AsRef<str>>(
+    lines: &[T],
     start: usize,
     marker_indent_columns: usize,
 ) -> usize {
     let mut index = start + 1;
     let mut pending_blank_lines = 0usize;
     while index < lines.len() {
-        let line = &lines[index];
+        let line = lines[index].as_ref();
         if line.trim().is_empty() {
             pending_blank_lines += 1;
             index += 1;
@@ -47,7 +47,8 @@ pub fn collect_list_item_region(
 
         return index.saturating_sub(pending_blank_lines);
     }
-    index
+    // 尾部空行属于根间分隔而非列表项内容，排除后根范围与空白分隔严格可逆。
+    index.saturating_sub(pending_blank_lines)
 }
 
 pub fn looks_like_root_block_start(lines: &[String], index: usize) -> bool {

@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use crate::blocks::{Block, BlockKind};
-use crate::tree::VisibleBlock;
+use crate::tree::{VisibleBlock, virtual_row_key};
 
 use super::MarkdownView;
 use super::virtual_rows::{
@@ -96,6 +96,9 @@ pub(crate) struct VisibleRenderCache {
     pub(super) blocks: Vec<VisibleBlock>,
     pub(super) entities: Rc<HashMap<u64, Entity<Block>>>,
     pub(super) visible_order: Vec<u64>,
+    /// 虚拟模式全量逻辑行元数据；只保存轻量记录，不持有离屏实体或正文。
+    pub(super) logical_metas: Option<Rc<Vec<RowBlockMeta>>>,
+    pub(super) logical_block_count: usize,
 }
 
 /// 当前虚拟列表的行计划、滚动锚点与焦点保活状态。
@@ -159,6 +162,30 @@ impl RenderedVirtualState {
 
     pub(super) fn list_state(&self) -> &ListState {
         &self.list_state
+    }
+
+    /// 返回当前有效可见行范围；程序化 `scroll_to`/`scroll_by` 不触发滚动处理器，
+    /// 因此需结合 `logical_scroll_top` 平移最近可见跨度，避免窗口停在旧位置。
+    pub(super) fn viewport_row_range(&self) -> Range<usize> {
+        let plan_len = self.plan.len();
+        if plan_len == 0 {
+            return 0..0;
+        }
+        let stored = self.viewport_rows.borrow().clone();
+        let top = self
+            .list_state
+            .logical_scroll_top()
+            .item_ix
+            .min(plan_len.saturating_sub(1));
+        if stored.start == top && stored.start < stored.end {
+            return stored.start..stored.end.min(plan_len);
+        }
+        let span = if stored.start < stored.end {
+            stored.end.saturating_sub(stored.start).max(1)
+        } else {
+            32
+        };
+        top..top.saturating_add(span).min(plan_len)
     }
 
     pub(super) fn plan(&self) -> &VirtualRowPlan {
@@ -384,6 +411,7 @@ impl RenderedVirtualState {
         plan: VirtualRowPlan,
         focused: Option<(usize, u64)>,
         mut focus_handle_for_row: impl FnMut(usize) -> Option<FocusHandle>,
+        virtual_mode: bool,
     ) {
         let old_plan = std::mem::replace(&mut self.plan, Rc::new(plan));
         let old_count = self.list_state.item_count();
@@ -432,6 +460,11 @@ impl RenderedVirtualState {
             }
             self.list_state
                 .splice_focusable(prefix..old_count.saturating_sub(suffix), handles);
+            // 仅虚拟模式的未物化离屏行需要统一高度提示；完整树保留已测行高，
+            // 避免结构变更后多帧重测导致阅读锚点像素偏移漂移。
+            if virtual_mode {
+                let _ = self.list_state.clone().with_uniform_item_height(px(32.0));
+            }
             *self.viewport_rows.borrow_mut() = 0..0;
             if let Some(old_scroll_top) = old_scroll_top {
                 let preferred_id = self
@@ -515,22 +548,167 @@ impl MarkdownView {
         self.visible_render_cache_dirty = false;
         self.rendered_plan_dirty = true;
         self.visible_render_cache_rebuilds = self.visible_render_cache_rebuilds.saturating_add(1);
+        let virtual_mode = self.tree.is_virtual();
         let blocks = self.visible_blocks_after_folds(cx);
-        let visible_order = blocks
-            .iter()
-            .map(|visible| visible.entity.entity_id().as_u64())
-            .collect();
+        let logical_metas = if virtual_mode {
+            Some(Rc::new(self.build_virtual_logical_metas(cx)))
+        } else {
+            None
+        };
+        let visible_order: Vec<u64> = if let Some(metas) = logical_metas.as_ref() {
+            metas.iter().map(|meta| meta.id.entity_id).collect()
+        } else {
+            blocks
+                .iter()
+                .map(|visible| visible.entity.entity_id().as_u64())
+                .collect()
+        };
         let entities: HashMap<u64, Entity<Block>> = blocks
             .iter()
-            .map(|visible| (visible.entity.entity_id().as_u64(), visible.entity.clone()))
+            .map(|visible| {
+                let block = visible.entity.read(cx);
+                let key = if virtual_mode {
+                    virtual_row_key(block.record.id.as_u128())
+                } else {
+                    visible.entity.entity_id().as_u64()
+                };
+                (key, visible.entity.clone())
+            })
             .collect();
+        let logical_block_count = logical_metas
+            .as_ref()
+            .map_or(blocks.len(), |metas| metas.len());
         let cache = Rc::new(VisibleRenderCache {
             blocks,
             entities: Rc::new(entities),
             visible_order,
+            logical_metas,
+            logical_block_count,
         });
         self.visible_render_cache = Some((generation, Rc::clone(&cache)));
         cache
+    }
+
+    /// 从全量逻辑记录构建折叠过滤后的虚拟行计划元数据；只为标题/Callout 读取折叠键文本。
+    fn build_virtual_logical_metas(&mut self, cx: &gpui::App) -> Vec<RowBlockMeta> {
+        use crate::blocks::CalloutVariant;
+        use crate::view_state::{callout_view_key, heading_view_key};
+
+        let raw = self.tree.virtual_visible_block_metas(None);
+        let folding = crate::settings::MarkdownEditorSettings::code_folding(cx);
+        let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
+        let mut callout_counts: HashMap<(String, String), usize> = HashMap::new();
+        let mut hidden_heading_level: Option<u8> = None;
+        let mut hidden_callout_anchors: HashSet<uuid::Uuid> = HashSet::new();
+        let mut metas = Vec::with_capacity(raw.len());
+        self.virtual_record_root_index.clear();
+        for meta in raw {
+            self.virtual_record_root_index
+                .insert(meta.record_id.as_u128(), meta.root_index);
+            let kind_tag = match &meta.kind {
+                BlockKind::Paragraph => RowBlockKind::Paragraph,
+                BlockKind::Heading { .. } => RowBlockKind::Heading,
+                BlockKind::Callout(_) => RowBlockKind::Callout,
+                BlockKind::FootnoteDefinition => RowBlockKind::Footnote,
+                BlockKind::Table => RowBlockKind::Table,
+                BlockKind::CodeBlock { .. } => RowBlockKind::Code,
+                _ => RowBlockKind::Other,
+            };
+            let mut collapsed = false;
+            match &meta.kind {
+                BlockKind::Heading { level } => {
+                    let text = meta.fold_text.clone().unwrap_or_default();
+                    let count = heading_counts.entry((*level, text.clone())).or_insert(0);
+                    let occurrence = *count;
+                    *count += 1;
+                    let level_tag = format!("h{level}");
+                    let key = heading_view_key(&[level_tag.as_str()], &text, occurrence);
+                    collapsed = self
+                        .view_state
+                        .collapsed_headings
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(false);
+                }
+                BlockKind::Callout(variant) => {
+                    let text = meta.fold_text.clone().unwrap_or_default();
+                    let variant_key = variant.marker().to_owned();
+                    let count = callout_counts
+                        .entry((variant_key.clone(), text.clone()))
+                        .or_insert(0);
+                    let occurrence = *count;
+                    *count += 1;
+                    let key = callout_view_key(&[], &variant_key, &text, occurrence);
+                    collapsed = self
+                        .view_state
+                        .collapsed_callouts
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(false);
+                }
+                _ => {}
+            }
+            if folding {
+                if let BlockKind::Heading { level } = &meta.kind {
+                    if let Some(collapsed_level) = hidden_heading_level
+                        && *level <= collapsed_level
+                    {
+                        hidden_heading_level = None;
+                    }
+                    if hidden_heading_level.is_some() {
+                        continue;
+                    }
+                } else if hidden_heading_level.is_some() {
+                    continue;
+                }
+                if let Some(anchor) = meta.callout_anchor
+                    && hidden_callout_anchors.contains(&anchor)
+                    && !meta.kind.is_callout()
+                {
+                    continue;
+                }
+                if meta.kind.is_callout() && collapsed {
+                    hidden_callout_anchors.insert(meta.record_id);
+                }
+            }
+            let source_line = self
+                .document
+                .line_for_offset(meta.source_byte_start)
+                .unwrap_or(meta.source_line);
+            let callout_variant = match meta.callout_variant {
+                Some(CalloutVariant::Note) => Some(0u8),
+                Some(CalloutVariant::Tip) => Some(1),
+                Some(CalloutVariant::Important) => Some(2),
+                Some(CalloutVariant::Warning) => Some(3),
+                Some(CalloutVariant::Caution) => Some(4),
+                None => None,
+            };
+            metas.push(RowBlockMeta {
+                id: RowBlockId::new(
+                    meta.record_id.as_u128(),
+                    virtual_row_key(meta.record_id.as_u128()),
+                ),
+                kind: kind_tag,
+                is_root: meta.is_root,
+                is_empty_paragraph: meta.is_empty_paragraph,
+                is_source_blank: meta.is_source_blank,
+                callout_anchor: meta.callout_anchor.map(|id| id.as_u128()),
+                callout_variant,
+                footnote_anchor: meta.footnote_anchor.map(|id| id.as_u128()),
+                quote_group_anchor: meta.quote_group_anchor.map(|id| id.as_u128()),
+                visible_quote_group_anchor: meta.visible_quote_group_anchor.map(|id| id.as_u128()),
+                table_body_rows: meta.table_body_rows,
+                code_line_count: meta.code_line_count,
+                source_line,
+            });
+            if folding
+                && let BlockKind::Heading { level } = &meta.kind
+                && collapsed
+            {
+                hidden_heading_level = Some(*level);
+            }
+        }
+        metas
     }
 
     /// 只有结构、折叠、预览状态、聚焦空段落或代码展开状态变化才重建行计划；普通光标/输入只重测所属行。
@@ -551,6 +729,34 @@ impl MarkdownView {
     }
 
     /// 从当前折叠可见块收集轻量元数据；仅代码块会读取一次缓存行索引，不复制正文。
+    /// 虚拟模式直接从逻辑元数据构建行计划，不读取实体树。
+    pub(super) fn build_virtual_row_plan_from_metas(
+        &mut self,
+        metas: &[RowBlockMeta],
+        focused: Option<RowBlockId>,
+        expanded_code: Option<RowBlockId>,
+        is_preview: bool,
+        cx: &mut gpui::App,
+    ) -> VirtualRowPlan {
+        let theme = cx.global::<gmark_ui::theme::ThemeManager>().current_arc();
+        let gap = RowGapConfig {
+            block_gap: theme.markdown_style.layout.block_gap,
+            callout_header_margin_bottom: theme.markdown_style.blocks.callout_header_margin_bottom,
+            callout_body_gap: theme.markdown_style.blocks.callout_body_gap,
+        };
+        let plan = build_row_plan(
+            metas,
+            RowPlanOptions {
+                is_preview,
+                focused_block: focused,
+                expanded_code,
+            },
+            gap,
+        );
+        self.rendered_plan_dirty = false;
+        plan
+    }
+
     pub(super) fn build_virtual_row_plan(
         &mut self,
         visible: &[VisibleBlock],
@@ -659,6 +865,32 @@ impl MarkdownView {
         plan
     }
 
+    /// 将实际 GPUI 实体映射为当前计划内的稳定行块身份；虚拟模式使用稳定 UUID 键。
+    pub(super) fn row_block_id_for_entity(
+        &self,
+        entity: &Entity<Block>,
+        cx: &gpui::App,
+    ) -> RowBlockId {
+        let record_id = entity.read(cx).record.id.as_u128();
+        let entity_key = if self.tree.is_virtual() {
+            virtual_row_key(record_id)
+        } else {
+            entity.entity_id().as_u64()
+        };
+        RowBlockId::new(record_id, entity_key)
+    }
+
+    /// 按行计划块身份解析当前已物化实体；虚拟模式按稳定 record_id 反查。
+    pub(super) fn rendered_entity_for_block_id(&self, id: RowBlockId) -> Option<Entity<Block>> {
+        if self.tree.is_virtual() {
+            self.tree
+                .block_entity_by_record_id(uuid::Uuid::from_u128(id.record_id))
+        } else {
+            self.tree
+                .block_entity_by_id(gpui::EntityId::from(id.entity_id))
+        }
+    }
+
     /// 当前聚焦实体在行计划里的行号；表格单元格映射到包含该视觉行的表格切片，保证视口外输入仍被列表保活。
     pub(super) fn focused_virtual_row(
         &self,
@@ -669,10 +901,15 @@ impl MarkdownView {
         let focused = focused?;
         if let Some(binding) = self.table_cells.get(&focused) {
             let table = binding.table_block.clone();
-            let table_id = RowBlockId::new(
-                table.read(cx).record.id.as_u128(),
-                table.entity_id().as_u64(),
-            );
+            let record_id = table.read(cx).record.id.as_u128();
+            let table_id = plan.block_id_for_record_id(record_id).unwrap_or_else(|| {
+                let key = if self.tree.is_virtual() {
+                    virtual_row_key(record_id)
+                } else {
+                    table.entity_id().as_u64()
+                };
+                RowBlockId::new(record_id, key)
+            });
             if let Some(row) = plan.row_for_table_cell(table_id, binding.position.row) {
                 return Some((row, focused.as_u64()));
             }
@@ -682,19 +919,39 @@ impl MarkdownView {
         }
         // 编辑态超长代码仍保持切片：聚焦行必须跟随全局光标/IME 所在硬行，
         // 让 ListState 只保活包含光标的切片，同时保持全局字节坐标不变。
-        if let Some(block) = self.tree.block_entity_by_id(focused) {
-            let block = block.read(cx);
+        if let Some(block_entity) = self.tree.block_entity_by_id(focused) {
+            let block = block_entity.read(cx);
             if block.kind().is_code_block() {
+                let record_id = block.record.id.as_u128();
+                let id = plan.block_id_for_record_id(record_id).unwrap_or_else(|| {
+                    RowBlockId::new(
+                        record_id,
+                        if self.tree.is_virtual() {
+                            virtual_row_key(record_id)
+                        } else {
+                            focused.as_u64()
+                        },
+                    )
+                });
                 let cursor = block.cursor_offset();
                 let line = block.code_line_for_byte_offset(cursor);
-                let id = RowBlockId::new(block.record.id.as_u128(), focused.as_u64());
                 if let Some(row) = plan.row_for_code_line(id, line) {
                     return Some((row, focused.as_u64()));
                 }
             }
+            let record_id = block.record.id.as_u128();
+            if let Some(plan_id) = plan.block_id_for_record_id(record_id)
+                && let Some(row) = plan.row_index_for_block(plan_id)
+            {
+                return Some((row, focused.as_u64()));
+            }
         }
-        plan.row_index_for_entity(focused.as_u64())
-            .map(|row| (row, focused.as_u64()))
+        if !self.tree.is_virtual() {
+            return plan
+                .row_index_for_entity(focused.as_u64())
+                .map(|row| (row, focused.as_u64()));
+        }
+        None
     }
 
     /// 只为聚焦行提供焦点句柄：ListState 需要它把视口外输入/组合输入实体继续渲染；
@@ -714,11 +971,13 @@ impl MarkdownView {
                 return Some(block.read(cx).focus_handle.clone());
             }
             if let Some(row) = plan.rows().get(row_index) {
+                let focused_record = self
+                    .tree
+                    .block_entity_by_id(focused)
+                    .map(|block| block.read(cx).record.id.as_u128());
                 for id in row.body.block_ids() {
-                    if id.entity_id == focused.as_u64()
-                        && let Some(block) = self
-                            .tree
-                            .block_entity_by_id(gpui::EntityId::from(id.entity_id))
+                    if (id.entity_id == focused.as_u64() || focused_record == Some(id.record_id))
+                        && let Some(block) = self.rendered_entity_for_block_id(id)
                     {
                         return Some(block.read(cx).focus_handle.clone());
                     }
@@ -729,8 +988,7 @@ impl MarkdownView {
             .get(row_index)
             .and_then(|row| row.body.block_ids().into_iter().next())
             .and_then(|id| {
-                self.tree
-                    .block_entity_by_id(gpui::EntityId::from(id.entity_id))
+                self.rendered_entity_for_block_id(id)
                     .map(|block| block.read(cx).focus_handle.clone())
             })
     }
@@ -738,20 +996,35 @@ impl MarkdownView {
     /// 局部内容变化只重测所属行；表格单元格/资源完成回写时映射回所属表格 block 的
     /// 目标视觉行切片，避免每次输入或移动光标重测大型表格全部切片。
     pub fn remeasure_rendered_entity(&self, entity_id: gpui::EntityId, cx: &gpui::App) {
+        let plan = self.rendered_virtual.plan();
         if let Some(binding) = self.table_cells.get(&entity_id) {
             let table = binding.table_block.read(cx);
-            let table_id = RowBlockId::new(
-                table.record.id.as_u128(),
-                binding.table_block.entity_id().as_u64(),
-            );
-            if let Some(row) = self
-                .rendered_virtual
-                .plan()
-                .row_for_table_cell(table_id, binding.position.row)
-            {
+            let record_id = table.record.id.as_u128();
+            let table_id = plan.block_id_for_record_id(record_id).unwrap_or_else(|| {
+                RowBlockId::new(
+                    record_id,
+                    if self.tree.is_virtual() {
+                        virtual_row_key(record_id)
+                    } else {
+                        binding.table_block.entity_id().as_u64()
+                    },
+                )
+            });
+            if let Some(row) = plan.row_for_table_cell(table_id, binding.position.row) {
                 self.rendered_virtual.remeasure_row(row);
-            } else if let Some(row) = self.rendered_virtual.plan().row_index_for_block(table_id) {
+            } else if let Some(row) = plan.row_index_for_block(table_id) {
                 self.rendered_virtual.remeasure_row(row);
+            }
+            return;
+        }
+        if self.tree.is_virtual() {
+            if let Some(block) = self.tree.block_entity_by_id(entity_id) {
+                let record_id = block.read(cx).record.id.as_u128();
+                if let Some(plan_id) = plan.block_id_for_record_id(record_id) {
+                    for &row in plan.row_indices_for_block(plan_id) {
+                        self.rendered_virtual.remeasure_row(row);
+                    }
+                }
             }
             return;
         }
@@ -760,6 +1033,13 @@ impl MarkdownView {
 
     /// 代码换行、字体/缩放等变化由排版缓存或设置入口调用，只重测目标块而不重建行计划。
     pub fn remeasure_rendered_block(&self, block_entity: gpui::EntityId) {
+        if self.tree.is_virtual() {
+            // 虚拟模式由 rendered_row_index_for_entity 走稳定 UUID 映射重测。
+            if let Some(row) = self.rendered_row_index_for_entity(block_entity) {
+                self.rendered_virtual.remeasure_row(row);
+            }
+            return;
+        }
         self.rendered_virtual
             .remeasure_entity(block_entity.as_u64());
     }
@@ -789,11 +1069,21 @@ impl MarkdownView {
                 continue;
             };
             for id in row.body.block_ids() {
-                if let Some(root_index) = self
-                    .tree
-                    .root_index_for_entity(gpui::EntityId::from(id.entity_id))
-                    && let Some(root) = self.tree.root_blocks().get(root_index)
-                {
+                let root_index = if self.tree.is_virtual() {
+                    self.virtual_record_root_index.get(&id.record_id).copied()
+                } else {
+                    self.tree
+                        .root_index_for_entity(gpui::EntityId::from(id.entity_id))
+                };
+                let Some(root_index) = root_index else {
+                    continue;
+                };
+                let root = if self.tree.is_virtual() {
+                    self.tree.virtual_materialized_root(root_index)
+                } else {
+                    self.tree.root_blocks().get(root_index).cloned()
+                };
+                if let Some(root) = root {
                     let record_id = root.read(cx).record.id;
                     if !roots.contains(&record_id) {
                         roots.push(record_id);
@@ -878,8 +1168,7 @@ impl MarkdownView {
         let entity = self.tree.block_entity_by_id(entity_id)?;
         let kind = entity.read(cx).kind();
         if kind.is_code_block() || kind == BlockKind::Table {
-            let block = entity.read(cx);
-            let id = RowBlockId::new(block.record.id.as_u128(), entity.entity_id().as_u64());
+            let id = self.row_block_id_for_entity(&entity, cx);
             let start_line = self.block_start_line_zero_based(entity.entity_id(), cx);
             return Some((entity, id, kind, source_line.saturating_sub(start_line)));
         }
@@ -894,10 +1183,7 @@ impl MarkdownView {
                 continue;
             }
             let candidate_entity = visible.entity.clone();
-            let id = RowBlockId::new(
-                block.record.id.as_u128(),
-                candidate_entity.entity_id().as_u64(),
-            );
+            let id = self.row_block_id_for_entity(&candidate_entity, cx);
             let start_line = self.block_start_line_zero_based(candidate_entity.entity_id(), cx);
             if start_line <= source_line
                 && best
@@ -1001,6 +1287,19 @@ impl MarkdownView {
         self.rendered_virtual.is_row_rendered(row_index)
     }
 
+    /// 为虚拟渲染构建稳定行键到当前已物化实体的映射；只遍历有限窗口实体，不扫描全量逻辑块。
+    pub(super) fn virtual_row_entities_for_render(
+        &self,
+        cx: &gpui::App,
+    ) -> HashMap<u64, Entity<Block>> {
+        let mut map = HashMap::new();
+        for visible in self.tree.visible_blocks() {
+            let record_id = visible.entity.read(cx).record.id.as_u128();
+            map.insert(virtual_row_key(record_id), visible.entity.clone());
+        }
+        map
+    }
+
     /// 当前实际构建/保活行的块实体（含渲染中表格切片的可见单元格），
     /// 供 J 排版缓存与 K 资源调度只遍历视口有界集合，避免回退整棵树。
     pub(super) fn rendered_materialized_blocks(&self, cx: &gpui::App) -> Vec<VisibleBlock> {
@@ -1019,10 +1318,7 @@ impl MarkdownView {
                     part,
                     ..
                 } => {
-                    let Some(table) = self
-                        .tree
-                        .block_entity_by_id(gpui::EntityId::from(id.entity_id))
-                    else {
+                    let Some(table) = self.rendered_entity_for_block_id(*id) else {
                         continue;
                     };
                     push_table_visible_cells(
@@ -1034,10 +1330,7 @@ impl MarkdownView {
                     );
                 }
                 RowBody::Block { id, .. } | RowBody::CodeSlice { id, .. } => {
-                    let Some(entity) = self
-                        .tree
-                        .block_entity_by_id(gpui::EntityId::from(id.entity_id))
-                    else {
+                    let Some(entity) = self.rendered_entity_for_block_id(*id) else {
                         continue;
                     };
                     if entity.read(cx).kind() == BlockKind::Table {
@@ -1050,9 +1343,7 @@ impl MarkdownView {
                     for item in items {
                         match item {
                             super::virtual_rows::RowCalloutItem::Block(entry) => {
-                                let Some(entity) = self
-                                    .tree
-                                    .block_entity_by_id(gpui::EntityId::from(entry.id.entity_id))
+                                let Some(entity) = self.rendered_entity_for_block_id(entry.id)
                                 else {
                                     continue;
                                 };
@@ -1076,9 +1367,8 @@ impl MarkdownView {
                             }
                             super::virtual_rows::RowCalloutItem::Footnote { blocks, .. } => {
                                 for entry in blocks {
-                                    let Some(entity) = self.tree.block_entity_by_id(
-                                        gpui::EntityId::from(entry.id.entity_id),
-                                    ) else {
+                                    let Some(entity) = self.rendered_entity_for_block_id(entry.id)
+                                    else {
                                         continue;
                                     };
                                     match entry.slice.as_ref() {
@@ -1105,10 +1395,7 @@ impl MarkdownView {
                 }
                 RowBody::Footnote { items, .. } => {
                     for entry in items {
-                        let Some(entity) = self
-                            .tree
-                            .block_entity_by_id(gpui::EntityId::from(entry.id.entity_id))
-                        else {
+                        let Some(entity) = self.rendered_entity_for_block_id(entry.id) else {
                             continue;
                         };
                         match entry.slice.as_ref() {
@@ -1145,9 +1432,7 @@ impl MarkdownView {
             };
             for id in row.body.block_ids() {
                 if seen.insert(id.entity_id)
-                    && let Some(entity) = self
-                        .tree
-                        .block_entity_by_id(gpui::EntityId::from(id.entity_id))
+                    && let Some(entity) = self.rendered_entity_for_block_id(id)
                 {
                     out.push(VisibleBlock { entity });
                 }
@@ -1166,7 +1451,9 @@ impl MarkdownView {
                 continue;
             };
             for id in row.body.block_ids() {
-                map.insert(gpui::EntityId::from(id.entity_id), row_index);
+                if let Some(entity) = self.rendered_entity_for_block_id(id) {
+                    map.insert(entity.entity_id(), row_index);
+                }
             }
         }
         map
@@ -1182,12 +1469,12 @@ impl MarkdownView {
 
     /// 通过稳定块 UUID 在当前虚拟行计划内 O(1) 反查实体；不扫描整棵树。
     pub(super) fn rendered_entity_for_record_id(&self, record_id: u128) -> Option<Entity<Block>> {
-        let block_id = self
+        let _block_id = self
             .rendered_virtual
             .plan()
             .block_id_for_record_id(record_id)?;
         self.tree
-            .block_entity_by_id(EntityId::from(block_id.entity_id))
+            .block_entity_by_record_id(uuid::Uuid::from_u128(record_id))
     }
 
     /// 最近一帧渲染行数；供测试确认虚拟列表没有退化为全量构建。
@@ -1221,6 +1508,14 @@ impl MarkdownView {
 
     /// 稳定实体当前所在虚拟行；表格/代码切段后返回首段，供 J/K/L 建立行级重测契约。
     pub fn rendered_row_index_for_entity(&self, entity_id: gpui::EntityId) -> Option<usize> {
+        if self.tree.is_virtual() {
+            let record_id = self.tree.stable_block_record_id(entity_id)?;
+            let plan_id = self
+                .rendered_virtual
+                .plan()
+                .block_id_for_record_id(record_id.as_u128())?;
+            return self.rendered_virtual.plan().row_index_for_block(plan_id);
+        }
         self.rendered_virtual
             .plan()
             .row_index_for_entity(entity_id.as_u64())
@@ -1267,8 +1562,8 @@ impl MarkdownView {
             })
             .unwrap_or_else(|| {
                 self.tree
-                    .root_blocks()
-                    .first()
+                    .virtual_materialized_root(0)
+                    .or_else(|| self.tree.root_blocks().first().cloned())
                     .map(|block| (Some(block.entity_id()), Some(block.read(cx).record.id)))
                     .unwrap_or((None, None))
             });

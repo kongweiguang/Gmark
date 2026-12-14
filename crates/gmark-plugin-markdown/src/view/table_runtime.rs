@@ -216,25 +216,47 @@ impl MarkdownView {
         let Some(runtime) = table_block.read(cx).shared_table_runtime() else {
             return;
         };
-        let alignments = table_block
-            .read(cx)
-            .record
-            .table
+        let original_table = table_block.read(cx).record.table.clone();
+        let alignments = original_table
             .as_ref()
             .map(|table| table.alignments.clone())
             .unwrap_or_default();
-        let header = runtime
-            .header
-            .iter()
-            .map(|cell| cell.read(cx).record.title.clone())
-            .collect::<Vec<_>>();
-        let rows = runtime
-            .rows
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|cell| cell.read(cx).record.title.clone())
-                    .collect::<Vec<_>>()
+        let header = if runtime.header.is_empty() {
+            original_table
+                .as_ref()
+                .map(|table| table.header.clone())
+                .unwrap_or_default()
+        } else {
+            runtime
+                .header
+                .iter()
+                .map(|cell| cell.read(cx).record.title.clone())
+                .collect::<Vec<_>>()
+        };
+        // 虚拟表格未渲染行保持空占位；回写时从原记录保留未创建区，避免编辑可见格抹掉离屏表体。
+        let row_count = runtime.rows.len().max(
+            original_table
+                .as_ref()
+                .map(|table| table.rows.len())
+                .unwrap_or(0),
+        );
+        let rows = (0..row_count)
+            .map(|row_index| {
+                runtime
+                    .rows
+                    .get(row_index)
+                    .filter(|row| !row.is_empty())
+                    .map(|row| {
+                        row.iter()
+                            .map(|cell| cell.read(cx).record.title.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .or_else(|| {
+                        original_table
+                            .as_ref()
+                            .and_then(|table| table.rows.get(row_index).cloned())
+                    })
+                    .unwrap_or_default()
             })
             .collect::<Vec<_>>();
         table_block.update(cx, move |block, _cx| {

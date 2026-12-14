@@ -24,7 +24,7 @@ pub fn prepare_projection_nodes(
     lines: &[String],
     regions: &[ProjectionRegion],
 ) -> Vec<Option<Arc<[PreparedBlockNode]>>> {
-    prepare_projection_nodes_internal(lines, regions, true)
+    prepare_projection_nodes_internal_at(lines, regions, true, 0)
 }
 
 pub fn prepare_projection_nodes_internal(
@@ -32,15 +32,39 @@ pub fn prepare_projection_nodes_internal(
     regions: &[ProjectionRegion],
     allow_root_footnote_definitions: bool,
 ) -> Vec<Option<Arc<[PreparedBlockNode]>>> {
+    prepare_projection_nodes_internal_at(lines, regions, allow_root_footnote_definitions, 0)
+}
+
+/// 带行号偏移的节点准备入口：增量窗口的行号相对局部切片，需补回文档绝对行号。
+pub(crate) fn prepare_projection_nodes_internal_at(
+    lines: &[String],
+    regions: &[ProjectionRegion],
+    allow_root_footnote_definitions: bool,
+    line_offset: usize,
+) -> Vec<Option<Arc<[PreparedBlockNode]>>> {
     if regions.len() >= 1024 {
         regions
             .par_iter()
-            .map(|region| prepare_projection_region(lines, region, allow_root_footnote_definitions))
+            .map(|region| {
+                prepare_projection_region_at(
+                    lines,
+                    region,
+                    allow_root_footnote_definitions,
+                    line_offset,
+                )
+            })
             .collect()
     } else {
         regions
             .iter()
-            .map(|region| prepare_projection_region(lines, region, allow_root_footnote_definitions))
+            .map(|region| {
+                prepare_projection_region_at(
+                    lines,
+                    region,
+                    allow_root_footnote_definitions,
+                    line_offset,
+                )
+            })
             .collect()
     }
 }
@@ -50,27 +74,50 @@ pub fn prepare_projection_region(
     region: &ProjectionRegion,
     allow_root_footnote_definitions: bool,
 ) -> Option<Arc<[PreparedBlockNode]>> {
+    prepare_projection_region_at(lines, region, allow_root_footnote_definitions, 0)
+}
+
+/// 以绝对行号偏移准备单个区域；嵌套解析节点均记录文档绝对行范围。
+pub(crate) fn prepare_projection_region_at(
+    lines: &[String],
+    region: &ProjectionRegion,
+    allow_root_footnote_definitions: bool,
+    line_offset: usize,
+) -> Option<Arc<[PreparedBlockNode]>> {
     let region_lines = lines.get(region.lines.clone())?;
+    let region_start = line_offset.checked_add(region.lines.start)?;
+    let region_end = line_offset.checked_add(region.lines.end)?;
+    let region_range = region_start..region_end;
     let markdown = || region_lines.join("\n");
     let records = match region.kind {
         ProjectionRegionKind::Blank => return None,
         ProjectionRegionKind::Frontmatter => vec![BlockRecord::raw_markdown(markdown())],
         ProjectionRegionKind::FootnoteDefinition => {
             if allow_root_footnote_definitions
-                && let Some(node) = prepare_footnote_node(region_lines)
+                && let Some(node) = prepare_footnote_node_at(region_lines, region_start)
             {
                 return Some(Arc::from(vec![node].into_boxed_slice()));
             }
-            vec![BlockRecord::raw_markdown(markdown())]
+            return Some(Arc::from(
+                vec![PreparedBlockNode::leaf_at(
+                    BlockRecord::raw_markdown(markdown()),
+                    region_range,
+                )]
+                .into_boxed_slice(),
+            ));
         }
         ProjectionRegionKind::List => {
-            let nodes = prepare_simple_list_nodes(region_lines)
-                .unwrap_or_else(|| super::fallback_list::collect_list_nodes(region_lines, 0).0);
+            let nodes =
+                prepare_simple_list_nodes_at(region_lines, region_start).unwrap_or_else(|| {
+                    super::fallback_list::collect_list_nodes_at(region_lines, 0, region_start).0
+                });
             return Some(Arc::from(nodes.into_boxed_slice()));
         }
         ProjectionRegionKind::Quote => {
-            let node = prepare_simple_quote_node(region_lines)
-                .unwrap_or_else(|| super::fallback_quote::collect_quote_node(region_lines, 0).0);
+            let node =
+                prepare_simple_quote_node_at(region_lines, region_start).unwrap_or_else(|| {
+                    super::fallback_quote::collect_quote_node_at(region_lines, 0, region_start).0
+                });
             return Some(Arc::from(vec![node].into_boxed_slice()));
         }
         ProjectionRegionKind::FencedCode => {
@@ -152,10 +199,21 @@ pub fn prepare_projection_region(
             vec![native_record(BlockKind::Paragraph, markdown())]
         }
     };
+    let split_lines = region.kind == ProjectionRegionKind::RootTableCandidate
+        && records.len() > 1
+        && records.len() == region_lines.len();
     Some(Arc::from(
         records
             .into_iter()
-            .map(PreparedBlockNode::leaf)
+            .enumerate()
+            .map(|(index, record)| {
+                let lines = if split_lines {
+                    region_start.saturating_add(index)..region_start.saturating_add(index + 1)
+                } else {
+                    region_range.clone()
+                };
+                PreparedBlockNode::leaf_at(record, lines)
+            })
             .collect::<Vec<_>>()
             .into_boxed_slice(),
     ))
@@ -171,12 +229,23 @@ fn record_from_markdown_value(markdown: &str) -> Option<BlockRecord> {
 
 /// 后台快速投影也携带源码编号，确保简单列表和复杂 importer 的语义一致。
 pub fn prepare_simple_list_nodes(lines: &[String]) -> Option<Vec<PreparedBlockNode>> {
+    prepare_simple_list_nodes_at(lines, 0)
+}
+
+/// 以文档绝对行偏移解析简单列表，嵌套去缩进保持行数一一对应，子块范围可直接回推。
+pub(crate) fn prepare_simple_list_nodes_at(
+    lines: &[String],
+    base_line: usize,
+) -> Option<Vec<PreparedBlockNode>> {
     let mut nodes = Vec::new();
     let mut index = 0usize;
     while index < lines.len() {
         let marker = parse_list_marker(&lines[index])?;
         let item_end = collect_list_item_region(lines, index, marker.indent_columns);
-        let mut node = PreparedBlockNode::leaf(native_record(marker.kind, marker.text));
+        let mut node = PreparedBlockNode::leaf_at(
+            native_record(marker.kind, marker.text),
+            base_line + index..base_line + item_end,
+        );
         node.record.ordered_list_start = marker.ordered_start;
         if item_end > index + 1 {
             let body = &lines[index + 1..item_end];
@@ -189,7 +258,7 @@ pub fn prepare_simple_list_nodes(lines: &[String]) -> Option<Vec<PreparedBlockNo
             }
             let nested = dedent_lines(body, indent);
             parse_list_marker(nested.first()?)?;
-            node.children = prepare_simple_list_nodes(&nested)?;
+            node.children = prepare_simple_list_nodes_at(&nested, base_line + index + 1)?;
         }
         nodes.push(node);
         index = item_end;
@@ -198,6 +267,14 @@ pub fn prepare_simple_list_nodes(lines: &[String]) -> Option<Vec<PreparedBlockNo
 }
 
 pub fn prepare_simple_quote_node(lines: &[String]) -> Option<PreparedBlockNode> {
+    prepare_simple_quote_node_at(lines, 0)
+}
+
+/// 以绝对行偏移解析简单引用/Callout；剥离 `>` 保持行数，子段落范围从第二行起算。
+pub(crate) fn prepare_simple_quote_node_at(
+    lines: &[String],
+    base_line: usize,
+) -> Option<PreparedBlockNode> {
     let mut dequoted = Vec::with_capacity(lines.len());
     for line in lines {
         let content = strip_one_quote_level(line)?;
@@ -225,28 +302,42 @@ pub fn prepare_simple_quote_node(lines: &[String]) -> Option<PreparedBlockNode> 
         .and_then(|line| CalloutVariant::parse_header_line(line))
     {
         let children = if dequoted.len() > 1 {
-            vec![PreparedBlockNode::leaf(native_record(
-                BlockKind::Paragraph,
-                dequoted[1..].join("\n"),
-            ))]
+            vec![PreparedBlockNode::leaf_at(
+                native_record(BlockKind::Paragraph, dequoted[1..].join("\n")),
+                base_line + 1..base_line + dequoted.len(),
+            )]
         } else {
             Vec::new()
         };
         return Some(PreparedBlockNode {
             record: native_record(BlockKind::Callout(variant), title),
             children,
+            source_lines: Some(base_line..base_line + lines.len()),
         });
     }
 
-    Some(PreparedBlockNode::leaf(native_record(
-        BlockKind::Quote,
-        dequoted.join("\n"),
-    )))
+    Some(PreparedBlockNode::leaf_at(
+        native_record(BlockKind::Quote, dequoted.join("\n")),
+        base_line..base_line + lines.len(),
+    ))
 }
 
 pub fn prepare_footnote_node(lines: &[String]) -> Option<PreparedBlockNode> {
+    prepare_footnote_node_at(lines, 0)
+}
+
+/// 以绝对行偏移解析脚注定义；首行无正文时子块行号从下一行开始映射。
+pub(crate) fn prepare_footnote_node_at(
+    lines: &[String],
+    base_line: usize,
+) -> Option<PreparedBlockNode> {
     let (id, first_line) = parse_footnote_definition_head(lines.first()?)?;
     let mut body_lines = Vec::new();
+    let body_line_offset = if first_line.is_empty() {
+        base_line + 1
+    } else {
+        base_line
+    };
     if !first_line.is_empty() {
         body_lines.push(first_line);
     }
@@ -262,10 +353,11 @@ pub fn prepare_footnote_node(lines: &[String]) -> Option<PreparedBlockNode> {
         }
     }
 
-    let children = prepare_complete_nodes(&body_lines, false)?;
+    let children = prepare_complete_nodes_at(&body_lines, false, body_line_offset)?;
     Some(PreparedBlockNode {
         record: BlockRecord::new(BlockKind::FootnoteDefinition, InlineTextTree::plain(id)),
         children,
+        source_lines: Some(base_line..base_line + lines.len()),
     })
 }
 
@@ -273,9 +365,22 @@ pub fn prepare_complete_nodes(
     lines: &[String],
     allow_root_footnote_definitions: bool,
 ) -> Option<Vec<PreparedBlockNode>> {
+    prepare_complete_nodes_at(lines, allow_root_footnote_definitions, 0)
+}
+
+/// 完整解析局部行片段并回填绝对行号，供脚注等嵌套容器保持子块精确范围。
+pub(crate) fn prepare_complete_nodes_at(
+    lines: &[String],
+    allow_root_footnote_definitions: bool,
+    line_offset: usize,
+) -> Option<Vec<PreparedBlockNode>> {
     let regions = scan_projection_regions(lines);
-    let prepared =
-        prepare_projection_nodes_internal(lines, &regions, allow_root_footnote_definitions);
+    let prepared = prepare_projection_nodes_internal_at(
+        lines,
+        &regions,
+        allow_root_footnote_definitions,
+        line_offset,
+    );
     let mut roots: Vec<PreparedBlockNode> = Vec::new();
     for (index, (region, nodes)) in regions.iter().zip(prepared).enumerate() {
         if region.kind == ProjectionRegionKind::Blank {
@@ -291,9 +396,13 @@ pub fn prepare_complete_nodes(
             } else {
                 blank_count.saturating_sub(1)
             };
-            roots.extend(
-                (0..preserved).map(|_| PreparedBlockNode::leaf(BlockRecord::source_blank())),
-            );
+            let blank_start = line_offset + region.lines.start;
+            roots.extend((0..preserved).map(|offset| {
+                PreparedBlockNode::leaf_at(
+                    BlockRecord::source_blank(),
+                    blank_start + offset..blank_start + offset + 1,
+                )
+            }));
         } else {
             roots.extend(nodes?.iter().cloned());
         }

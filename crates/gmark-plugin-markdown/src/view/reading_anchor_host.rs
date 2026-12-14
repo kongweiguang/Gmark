@@ -580,7 +580,10 @@ impl MarkdownView {
                 // 块内比例，不能只看根标题自身的显示行数，否则会错误地贴到容器底部。
                 let root_index = self.tree.root_index_for_entity(entity_id);
                 let block_end_line = root_index
-                    .and_then(|index| self.tree.cached_root_source_start(index.saturating_add(1)))
+                    .and_then(|index| {
+                        self.tree
+                            .cached_root_source_start(index.saturating_add(1), cx)
+                    })
                     .and_then(|offset| self.document.line_for_offset(offset as u64))
                     .unwrap_or(self.document.line_count())
                     .min(usize::MAX as u64) as usize;
@@ -936,12 +939,35 @@ impl MarkdownView {
         })
     }
 
+    /// 返回等待恢复的渲染阅读锚点源码偏移，供虚拟窗口保活目标根。
+    pub(super) fn pending_reading_anchor_source_offset(&self) -> Option<u64> {
+        self.reading
+            .pending_rendered
+            .as_ref()
+            .map(|pending| pending.anchor.source_offset)
+    }
+
     /// 恢复会话阅读状态：新锚点延迟到首轮布局/折叠稳定后应用，旧会话按像素位置兼容恢复。
     pub(super) fn apply_restored_reading_state(
         &mut self,
         state: &WorkspaceSessionPaneViewState,
         cx: &mut Context<Self>,
     ) {
+        // 虚拟模式下先把会话锚点所在行物化成有限窗口，再交给首轮真实布局定位。
+        if self.tree.is_virtual() {
+            let source_offset = state.reading_anchor.as_ref().and_then(|anchor| {
+                anchor
+                    .rendered
+                    .as_ref()
+                    .or(anchor.source.as_ref())
+                    .map(|position| position.source_offset)
+            });
+            if let Some(offset) = source_offset
+                && let Some(line) = self.document.line_for_offset(offset)
+            {
+                let _ = self.ensure_virtual_root_for_source_line(line as usize, cx);
+            }
+        }
         let mode = self.view_mode;
         self.reading.pending_rendered = None;
         self.reading.pending_rendered_scroll_frames = 0;

@@ -37,10 +37,247 @@ pub(crate) struct PointerBlockDragSession {
 }
 
 impl MarkdownView {
+    /// 按虚拟行计划的逻辑顺序返回可见块稳定记录身份与所属根序号；不创建离屏实体。
+    pub(super) fn virtual_logical_block_records(&self) -> Vec<(uuid::Uuid, usize)> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let plan = self.rendered_virtual.plan();
+        for row in plan.rows() {
+            for id in row.body.block_ids() {
+                if !seen.insert(id.record_id) {
+                    continue;
+                }
+                if let Some(&root_index) = self.virtual_record_root_index.get(&id.record_id) {
+                    out.push((uuid::Uuid::from_u128(id.record_id), root_index));
+                }
+            }
+        }
+        if out.is_empty() {
+            for meta in self.tree.virtual_visible_block_metas(None) {
+                if seen.insert(meta.record_id.as_u128()) {
+                    out.push((meta.record_id, meta.root_index));
+                }
+            }
+        }
+        out
+    }
+
+    /// 获取逻辑块纯文本：已物化读实体，未物化直接读投影轻量节点；不触发整树升级。
+    pub(super) fn virtual_logical_block_text(
+        &self,
+        record_id: uuid::Uuid,
+        root_index: usize,
+        cx: &App,
+    ) -> String {
+        if let Some(entity) = self.tree.block_entity_by_record_id(record_id) {
+            return entity.read(cx).selectable_clean_text().to_owned();
+        }
+        self.tree
+            .virtual_block_visible_text(root_index, record_id)
+            .unwrap_or_default()
+    }
+
+    /// 获取逻辑块 Markdown：根级读权威快照范围，子块读投影节点语义，保证跨屏复制不漏内容。
+    pub(super) fn virtual_logical_block_markdown(
+        &self,
+        record_id: uuid::Uuid,
+        root_index: usize,
+        cx: &App,
+    ) -> String {
+        if let Some(entity) = self.tree.block_entity_by_record_id(record_id) {
+            return crate::tree::DocumentTree::markdown_text_for_roots(
+                std::slice::from_ref(&entity),
+                cx,
+            );
+        }
+        self.tree
+            .virtual_block_markdown(root_index, record_id)
+            .unwrap_or_default()
+    }
+
+    /// 虚拟跨块选区按逻辑顺序读取文本与 Markdown，未加载中间块不丢失；返回有序片段列表。
+    pub(super) fn virtual_selected_logical_blocks(
+        &self,
+        selection: &CrossBlockSelection,
+        cx: &App,
+    ) -> Vec<(uuid::Uuid, usize)> {
+        let records = self.virtual_logical_block_records();
+        let anchor_id = self
+            .tree
+            .block_entity_by_id(selection.anchor_block)
+            .map(|entity| entity.read(cx).record.id)
+            .or_else(|| self.tree.stable_block_record_id(selection.anchor_block));
+        let head_id = self
+            .tree
+            .block_entity_by_id(selection.head_block)
+            .map(|entity| entity.read(cx).record.id)
+            .or_else(|| self.tree.stable_block_record_id(selection.head_block));
+        let (Some(anchor_id), Some(head_id)) = (anchor_id, head_id) else {
+            return Vec::new();
+        };
+        let Some(anchor_idx) = records.iter().position(|(id, _)| *id == anchor_id) else {
+            return Vec::new();
+        };
+        let Some(head_idx) = records.iter().position(|(id, _)| *id == head_id) else {
+            return Vec::new();
+        };
+        if anchor_idx <= head_idx {
+            records[anchor_idx..=head_idx].to_vec()
+        } else {
+            let mut reversed = records[head_idx..=anchor_idx].to_vec();
+            reversed.reverse();
+            reversed
+        }
+    }
+
+    /// 虚拟跨块选区文本抽取；与 legacy 按 "\n" 拼接保持一致，中间未物化块按范围读取。
+    pub(super) fn extract_virtual_cross_block_selection_text(
+        &self,
+        selection: &CrossBlockSelection,
+        cx: &App,
+    ) -> Option<String> {
+        let blocks = self.virtual_selected_logical_blocks(selection, cx);
+        if blocks.is_empty() {
+            return None;
+        }
+        let records = self.virtual_logical_block_records();
+        let anchor_id = self
+            .tree
+            .stable_block_record_id(selection.anchor_block)
+            .or_else(|| {
+                self.tree
+                    .block_entity_by_id(selection.anchor_block)
+                    .map(|entity| entity.read(cx).record.id)
+            })?;
+        let head_id = self
+            .tree
+            .stable_block_record_id(selection.head_block)
+            .or_else(|| {
+                self.tree
+                    .block_entity_by_id(selection.head_block)
+                    .map(|entity| entity.read(cx).record.id)
+            })?;
+        let anchor_idx = records.iter().position(|(id, _)| *id == anchor_id)?;
+        let head_idx = records.iter().position(|(id, _)| *id == head_id)?;
+        let (start_off, end_off) = if anchor_idx <= head_idx {
+            (selection.anchor_offset, selection.head_offset)
+        } else {
+            (selection.head_offset, selection.anchor_offset)
+        };
+        let count = blocks.len();
+        if count == 1 {
+            let (record_id, root) = blocks[0];
+            let text = self.virtual_logical_block_text(record_id, root, cx);
+            let lo = clamp_char_boundary(&text, start_off.min(end_off));
+            let hi = clamp_char_boundary(&text, start_off.max(end_off));
+            return (hi > lo).then(|| text[lo..hi].to_owned());
+        }
+        let mut out = String::new();
+        for (index, (record_id, root)) in blocks.iter().enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            let text = self.virtual_logical_block_text(*record_id, *root, cx);
+            if index == 0 {
+                let start = clamp_char_boundary(&text, start_off);
+                out.push_str(&text[start..]);
+            } else if index + 1 == count {
+                let end = clamp_char_boundary(&text, end_off);
+                out.push_str(&text[..end]);
+            } else {
+                out.push_str(&text);
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// 虚拟跨块选区 Markdown 片段列表；供 CopyAsMarkdown 与选区导出按原分隔拼接。
+    pub(super) fn virtual_cross_block_selected_markdowns(
+        &self,
+        selection: &CrossBlockSelection,
+        cx: &App,
+    ) -> Vec<String> {
+        self.virtual_selected_logical_blocks(selection, cx)
+            .into_iter()
+            .map(|(record_id, root)| self.virtual_logical_block_markdown(record_id, root, cx))
+            .collect()
+    }
+
     /// 将当前 `cross_block_selection` 实时投影到全部块的 `editor_selection_range` 以驱动视觉高亮。
     pub(super) fn sync_cross_block_selection_projection(&mut self, cx: &mut Context<Self>) {
         let mut projected: HashMap<EntityId, Range<usize>> = HashMap::new();
-        if let Some(selection) = self.cross_block_selection.as_ref() {
+        if let Some(selection) = self.cross_block_selection.as_ref()
+            && self.tree.is_virtual()
+        {
+            let records = self.virtual_logical_block_records();
+            let anchor_record = self
+                .tree
+                .block_entity_by_id(selection.anchor_block)
+                .map(|entity| entity.read(cx).record.id)
+                .or_else(|| self.tree.stable_block_record_id(selection.anchor_block));
+            let head_record = self
+                .tree
+                .block_entity_by_id(selection.head_block)
+                .map(|entity| entity.read(cx).record.id)
+                .or_else(|| self.tree.stable_block_record_id(selection.head_block));
+            if let (Some(anchor_id), Some(head_id)) = (anchor_record, head_record)
+                && let (Some(anchor_idx), Some(head_idx)) = (
+                    records.iter().position(|(id, _)| *id == anchor_id),
+                    records.iter().position(|(id, _)| *id == head_id),
+                )
+            {
+                let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
+                    (
+                        anchor_idx,
+                        selection.anchor_offset,
+                        head_idx,
+                        selection.head_offset,
+                    )
+                } else {
+                    (
+                        head_idx,
+                        selection.head_offset,
+                        anchor_idx,
+                        selection.anchor_offset,
+                    )
+                };
+                let materialized = self.tree.visible_blocks().to_vec();
+                for item in materialized {
+                    let record_id = item.entity.read(cx).record.id;
+                    let Some(idx) = records.iter().position(|(id, _)| *id == record_id) else {
+                        continue;
+                    };
+                    if idx < start_idx || idx > end_idx {
+                        continue;
+                    }
+                    let blk = item.entity.read(cx);
+                    let clean_text = blk.selectable_clean_text();
+                    let clean_len = clean_text.len();
+                    let clean_range = if idx == start_idx && idx == end_idx {
+                        let lo = clamp_char_boundary(clean_text, start_off.min(end_off));
+                        let hi = clamp_char_boundary(clean_text, start_off.max(end_off));
+                        lo..hi
+                    } else if idx == start_idx {
+                        clamp_char_boundary(clean_text, start_off)..clean_len
+                    } else if idx == end_idx {
+                        0..clamp_char_boundary(clean_text, end_off)
+                    } else {
+                        0..clean_len
+                    };
+                    let display_range = if blk.uses_rendered_html_selection() {
+                        clean_range
+                    } else {
+                        blk.clean_to_current_range(clean_range)
+                    };
+                    if !display_range.is_empty() {
+                        projected.insert(item.entity.entity_id(), display_range);
+                    }
+                }
+            }
+        }
+        if let Some(selection) = self.cross_block_selection.as_ref()
+            && !self.tree.is_virtual()
+        {
             let visible = self.visible_blocks_after_folds(cx);
             if let (Some(anchor_idx), Some(head_idx)) = (
                 visible
@@ -122,6 +359,44 @@ impl MarkdownView {
 
     /// 全选当前可见渲染列中的所有块并立即投影视觉高亮（供 `Ctrl+A` 与右键全选复用）。
     pub(super) fn select_all_rendered_blocks(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.tree.is_virtual() {
+            let records = self.virtual_logical_block_records();
+            let (Some((first_record, first_root)), Some((last_record, last_root))) =
+                (records.first().copied(), records.last().copied())
+            else {
+                return false;
+            };
+            let _ = self.materialize_virtual_root_now(first_root, cx);
+            let _ = self.materialize_virtual_root_now(last_root, cx);
+            let Some(first) = self
+                .tree
+                .block_entity_by_record_id(first_record)
+                .or_else(|| self.tree.virtual_materialized_root(first_root))
+            else {
+                return false;
+            };
+            let Some(last) = self
+                .tree
+                .block_entity_by_record_id(last_record)
+                .or_else(|| self.tree.virtual_materialized_root(last_root))
+            else {
+                return false;
+            };
+            let last_len = self
+                .virtual_logical_block_text(last_record, last_root, cx)
+                .len();
+            self.pointer_block_drag = None;
+            self.set_cross_block_selection(
+                Some(CrossBlockSelection {
+                    anchor_block: first.entity_id(),
+                    anchor_offset: 0,
+                    head_block: last.entity_id(),
+                    head_offset: last_len,
+                }),
+                cx,
+            );
+            return true;
+        }
         let visible = self.visible_blocks_after_folds(cx);
         let (Some(first), Some(last)) = (visible.first(), visible.last()) else {
             return false;
@@ -323,10 +598,18 @@ impl MarkdownView {
         let mut bounded = Vec::with_capacity(visible.len());
         for (idx, item) in visible.iter().enumerate() {
             if filter_rendered {
-                let rendered = self
-                    .rendered_virtual
-                    .plan()
-                    .row_indices_for_entity(item.entity.entity_id().as_u64())
+                let plan = self.rendered_virtual.plan();
+                let row_indices: Vec<usize> = if self.tree.is_virtual() {
+                    self.tree
+                        .stable_block_record_id(item.entity.entity_id())
+                        .and_then(|record_id| plan.block_id_for_record_id(record_id.as_u128()))
+                        .map(|block_id| plan.row_indices_for_block(block_id).to_vec())
+                        .unwrap_or_default()
+                } else {
+                    plan.row_indices_for_entity(item.entity.entity_id().as_u64())
+                        .to_vec()
+                };
+                let rendered = row_indices
                     .iter()
                     .any(|row| self.rendered_virtual.is_row_rendered(*row));
                 if !rendered {

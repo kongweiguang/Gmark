@@ -18,8 +18,18 @@ pub(crate) struct RegionEntry {
     pub(crate) kind: ProjectionRegionKind,
     pub(crate) line_count: usize,
     pub(crate) bytes_len: usize,
+    /// 本区域产生的顶层根块数；用于 O(log 区域数) 按根序号定位而不物化全部根。
+    pub(crate) root_count: usize,
     pub(crate) forward_dependency: bool,
     pub(crate) node: Option<Arc<[PreparedBlockNode]>>,
+}
+
+/// 单个区域产生的根块数量：空区域为 0，否则按节点数或回退单根计算。
+fn produced_roots(kind: ProjectionRegionKind, node: Option<&Arc<[PreparedBlockNode]>>) -> usize {
+    match node {
+        Some(nodes) => nodes.len(),
+        None => usize::from(kind != ProjectionRegionKind::Blank),
+    }
 }
 
 impl RegionEntry {
@@ -29,13 +39,19 @@ impl RegionEntry {
         node: Option<Arc<[PreparedBlockNode]>>,
         forward_dependency: bool,
     ) -> Self {
+        let root_count = produced_roots(region.kind, node.as_ref());
         Self {
             kind: region.kind,
             line_count: region.lines.end.saturating_sub(region.lines.start),
             bytes_len: region.bytes.end.saturating_sub(region.bytes.start),
+            root_count,
             forward_dependency,
             node,
         }
+    }
+
+    pub(crate) fn produced_roots(&self) -> usize {
+        self.root_count
     }
 
     pub(crate) fn region_at(&self, lines_start: usize, bytes_start: usize) -> ProjectionRegion {
@@ -56,6 +72,7 @@ pub(crate) struct TreeMetrics {
     pub(crate) regions: usize,
     pub(crate) lines: usize,
     pub(crate) byte_advance: usize,
+    pub(crate) roots: usize,
     pub(crate) has_forward_dependency: bool,
 }
 
@@ -66,6 +83,7 @@ impl TreeMetrics {
             metrics.regions = metrics.regions.saturating_add(1);
             metrics.lines = metrics.lines.saturating_add(entry.line_count);
             metrics.byte_advance = metrics.byte_advance.saturating_add(entry.byte_advance());
+            metrics.roots = metrics.roots.saturating_add(entry.root_count);
             metrics.has_forward_dependency |= entry.forward_dependency;
         }
         metrics
@@ -76,6 +94,7 @@ impl TreeMetrics {
             regions: left.regions.saturating_add(right.regions),
             lines: left.lines.saturating_add(right.lines),
             byte_advance: left.byte_advance.saturating_add(right.byte_advance),
+            roots: left.roots.saturating_add(right.roots),
             has_forward_dependency: left.has_forward_dependency || right.has_forward_dependency,
         }
     }
@@ -354,6 +373,7 @@ pub(crate) fn blank_tree() -> Arc<TreeNode> {
         kind: ProjectionRegionKind::Blank,
         line_count: 1,
         bytes_len: 0,
+        root_count: 0,
         forward_dependency: false,
         node: None,
     }];
@@ -400,6 +420,67 @@ pub(crate) struct EntryLookup<'a> {
     pub(crate) index: usize,
     pub(crate) region: ProjectionRegion,
     pub(crate) entry: &'a RegionEntry,
+}
+
+/// 按顶层根块序号定位的结果；包含区域与区域内的局部根序号，不复制正文。
+pub(crate) struct RootLookup<'a> {
+    pub(crate) index: usize,
+    pub(crate) region: ProjectionRegion,
+    pub(crate) entry: &'a RegionEntry,
+    pub(crate) local_ordinal: usize,
+}
+
+/// 按累计根块数定位顶层根，复杂度随持久树高度 O(log 区域数)。
+pub(crate) fn lookup_root<'a>(
+    node: &'a TreeNode,
+    base_index: usize,
+    base_line: usize,
+    base_byte: usize,
+    target_root: usize,
+) -> Option<RootLookup<'a>> {
+    match node {
+        TreeNode::Leaf(leaf) => {
+            let mut line = base_line;
+            let mut byte = base_byte;
+            let mut root_cursor = 0usize;
+            for (offset, entry) in leaf.entries.iter().enumerate() {
+                let next_root = root_cursor.saturating_add(entry.root_count);
+                if target_root < next_root {
+                    return Some(RootLookup {
+                        index: base_index + offset,
+                        region: entry.region_at(line, byte),
+                        entry,
+                        local_ordinal: target_root - root_cursor,
+                    });
+                }
+                root_cursor = next_root;
+                line = line.saturating_add(entry.line_count);
+                byte = byte.saturating_add(entry.byte_advance());
+            }
+            None
+        }
+        TreeNode::Branch(branch) => {
+            let left_metrics = branch.left.metrics();
+            let left_end = base_index.saturating_add(left_metrics.regions);
+            if target_root < left_metrics.roots {
+                lookup_root(
+                    branch.left.as_ref(),
+                    base_index,
+                    base_line,
+                    base_byte,
+                    target_root,
+                )
+            } else {
+                lookup_root(
+                    branch.right.as_ref(),
+                    left_end,
+                    base_line.saturating_add(left_metrics.lines),
+                    base_byte.saturating_add(left_metrics.byte_advance),
+                    target_root.saturating_sub(left_metrics.roots),
+                )
+            }
+        }
+    }
 }
 
 /// 按区域序号访问。

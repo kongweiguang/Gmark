@@ -26,7 +26,6 @@ use gpui::{
 use super::layout_cache_wiring::layout_view_for_mode;
 use super::render_virtual::{VirtualRowRenderContext, render_virtual_row};
 use super::shared_doc::markdown_encoding_label;
-use super::virtual_rows::RowBlockId;
 use super::{MarkdownView, MarkdownViewMode};
 
 impl MarkdownView {
@@ -422,6 +421,7 @@ impl MarkdownView {
         let ms_layout = &theme.markdown_style.layout;
         let ms_typo = &theme.markdown_style.typography;
         let visible_cache = self.cached_visible_render_cache(cx);
+        let virtual_mode = self.tree.is_virtual();
         let visible_blocks = &visible_cache.blocks;
         let is_preview = self.is_rendered_read_only();
         let focused_entity_id = self.active_block_id.filter(|id| {
@@ -474,26 +474,31 @@ impl MarkdownView {
         let active_entity_id = focused_entity_id.or(self.active_block_id);
         let focused_key = focused_entity_id
             .and_then(|id| self.tree.block_entity_by_id(id))
-            .map(|block| {
-                RowBlockId::new(
-                    block.read(cx).record.id.as_u128(),
-                    block.entity_id().as_u64(),
-                )
-            });
+            .map(|block| self.row_block_id_for_entity(&block, cx));
         let expanded_code = None;
         if self.virtual_plan_needs_rebuild(
             focused_key,
             expanded_code,
             is_preview,
-            visible_blocks.len(),
+            visible_cache.logical_block_count,
         ) {
-            let plan = self.build_virtual_row_plan(
-                visible_blocks,
-                focused_key,
-                expanded_code,
-                is_preview,
-                cx,
-            );
+            let plan = if let Some(metas) = visible_cache.logical_metas.as_ref() {
+                self.build_virtual_row_plan_from_metas(
+                    metas.as_ref(),
+                    focused_key,
+                    expanded_code,
+                    is_preview,
+                    cx,
+                )
+            } else {
+                self.build_virtual_row_plan(
+                    visible_blocks,
+                    focused_key,
+                    expanded_code,
+                    is_preview,
+                    cx,
+                )
+            };
             let quote_edges: HashMap<uuid::Uuid, (bool, bool)> = plan
                 .quote_edges()
                 .iter()
@@ -504,8 +509,12 @@ impl MarkdownView {
             let focused_handle = focused_row.and_then(|(row, _)| {
                 self.focused_virtual_row_handle(&plan, row, focused_entity_id, cx)
             });
-            self.rendered_virtual
-                .reconcile(plan, focused_row, |_| focused_handle.clone());
+            self.rendered_virtual.reconcile(
+                plan,
+                focused_row,
+                |_| focused_handle.clone(),
+                virtual_mode,
+            );
         } else {
             let focused_row =
                 self.focused_virtual_row(self.rendered_virtual.plan(), focused_entity_id, cx);
@@ -521,6 +530,13 @@ impl MarkdownView {
                 self.rendered_virtual
                     .update_focused_row(focused_row, |_| focused_handle.clone());
             }
+        }
+
+        // 虚拟模式在计划确定后、真正构建元素前，仅为视口行与有限预取行物化根实体并释放离屏窗口。
+        if virtual_mode {
+            self.sync_virtual_materialization_for_render(cx);
+            // 巨型表格仅为当前视口切片延迟创建单元格实体与订阅，未显示行保持逻辑占位。
+            self.ensure_visible_virtual_table_cells(cx);
         }
 
         let scroll_mirror = self.rendered_scroll_handle.clone();
@@ -573,13 +589,20 @@ impl MarkdownView {
             // 新跳转目标覆盖上一轮尚未完成的行级 settle，避免旧目标在下一帧把视口拉回。
             self.pending_rendered_scroll_line_settle = None;
             let target_line = self.pending_rendered_scroll_source_line.take();
+            let target_key = if virtual_mode {
+                self.tree
+                    .block_entity_by_id(target_entity)
+                    .map(|block| self.row_block_id_for_entity(&block, cx).entity_id)
+                    .unwrap_or(target_entity.as_u64())
+            } else {
+                target_entity.as_u64()
+            };
             let target_row = target_line
                 .and_then(|line| self.rendered_slice_row_for_source_line(target_entity, line, cx))
                 .or_else(|| {
-                    self.rendered_virtual.plan().locate_entity_row_with_order(
-                        target_entity.as_u64(),
-                        &visible_cache.visible_order,
-                    )
+                    self.rendered_virtual
+                        .plan()
+                        .locate_entity_row_with_order(target_key, &visible_cache.visible_order)
                 })
                 .or_else(|| {
                     self.focused_virtual_row(self.rendered_virtual.plan(), Some(target_entity), cx)
@@ -642,14 +665,29 @@ impl MarkdownView {
 
         let max_width = (!theme.dimensions.content_width_unlimited)
             .then(|| ms_layout.content_max_width.max(360.0));
+        let active_row_key = active_entity_id.map(|id| {
+            if virtual_mode {
+                self.tree
+                    .block_entity_by_id(id)
+                    .map(|block| crate::tree::virtual_row_key(block.read(cx).record.id.as_u128()))
+                    .unwrap_or(id.as_u64())
+            } else {
+                id.as_u64()
+            }
+        });
+        let render_entities = if virtual_mode {
+            Rc::new(self.virtual_row_entities_for_render(cx))
+        } else {
+            Rc::clone(&visible_cache.entities)
+        };
         let render_context = Rc::new(VirtualRowRenderContext {
             theme: Arc::clone(&theme),
             max_width,
             focus_mode: self.focus_mode,
-            active_entity_id: active_entity_id.map(|id| id.as_u64()),
+            active_entity_id: active_row_key,
             toolbar_viewport,
             layout_view: layout_view_for_mode(self.view_mode),
-            entities: Rc::clone(&visible_cache.entities),
+            entities: render_entities,
             active_table_chunks: Rc::clone(&active_table_chunks),
         });
         let plan = self.rendered_virtual.plan_arc();

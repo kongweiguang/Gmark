@@ -45,6 +45,9 @@ impl InlineFootnoteReference {
 pub struct FootnoteReferenceLocation {
     pub entity_id: EntityId,
     pub occurrence_index: usize,
+    /// 稳定块身份与近似源码行；虚拟模式未物化时按此按需定位目标根/子块。
+    pub record_id: Option<Uuid>,
+    pub source_line: Option<usize>,
 }
 
 /// Definition block and first-reference metadata for one footnote id.
@@ -53,6 +56,9 @@ pub struct FootnoteDefinitionBinding {
     pub ordinal: Option<usize>,
     pub definition_entity_id: EntityId,
     pub first_reference: Option<FootnoteReferenceLocation>,
+    /// 虚拟模式按稳定 ID/源码行按需物化定义块，不依赖全量实体存在。
+    pub definition_record_id: Option<Uuid>,
+    pub definition_source_line: Option<usize>,
 }
 
 /// Document-wide registry that binds references to definition blocks.

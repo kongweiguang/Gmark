@@ -253,6 +253,9 @@ impl MarkdownView {
         selection: &CrossBlockSelection,
         cx: &App,
     ) -> Option<String> {
+        if self.tree.is_virtual() {
+            return self.extract_virtual_cross_block_selection_text(selection, cx);
+        }
         let visible = self.visible_blocks_after_folds(cx);
         let anchor_idx = visible
             .iter()
@@ -308,12 +311,19 @@ impl MarkdownView {
         let Some(root_idx) = self.tree.root_index_for_entity(entity_id) else {
             return 0;
         };
-        let root_start_byte = self.tree.cached_root_source_start(root_idx).unwrap_or(0);
+        let root_start_byte = self
+            .tree
+            .cached_root_source_start(root_idx, cx)
+            .unwrap_or(0);
         let mut line = self
             .document
             .line_for_offset(root_start_byte as u64)
             .unwrap_or(0) as usize;
-        let Some(root_entity) = self.tree.root_blocks().get(root_idx) else {
+        let Some(root_entity) = (if self.tree.is_virtual() {
+            self.tree.virtual_materialized_root(root_idx)
+        } else {
+            self.tree.root_blocks().get(root_idx).cloned()
+        }) else {
             return line;
         };
         if root_entity.entity_id() == entity_id {

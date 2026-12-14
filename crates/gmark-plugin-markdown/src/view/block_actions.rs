@@ -17,6 +17,7 @@ use gpui::{AppContext as _, Context, Entity, EntityId};
 use crate::blocks::{Block, BlockKind, BlockRecord, MermaidSvgExportRequest, PastedImageSource};
 use crate::markdown::inline::InlineTextTree;
 use crate::render::mermaid::MermaidSvgRender;
+use crate::tree::DocumentTree;
 use crate::view_state::SharedMarkdownViewState;
 
 use super::MarkdownView;
@@ -174,6 +175,93 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         if self.is_rendered_read_only() || lines.is_empty() {
+            return;
+        }
+        if self.tree.is_virtual() {
+            let root_ordinal = self
+                .tree
+                .root_index_for_entity(entity_id)
+                .filter(|ordinal| {
+                    self.tree
+                        .virtual_materialized_root(*ordinal)
+                        .is_some_and(|root| root.entity_id() == entity_id)
+                });
+            if let Some(ordinal) = root_ordinal
+                && let Some(block) = self.tree.block_entity_by_id(entity_id)
+            {
+                let first_line = &lines[0];
+                let mut first_title = leading.clone();
+                first_title.append_tree(InlineTextTree::from_markdown(first_line));
+                if lines.len() == 1 {
+                    let caret = first_title.visible_text().len();
+                    first_title.append_tree(trailing.clone());
+                    block.update(cx, |blk, cx| {
+                        blk.record.set_title(first_title);
+                        blk.sync_render_cache();
+                        blk.move_to_with_preferred_x(caret, None, cx);
+                    });
+                    self.commit_tree_to_shared_document(cx);
+                    return;
+                }
+                block.update(cx, |blk, cx| {
+                    blk.record.set_title(first_title);
+                    blk.sync_render_cache();
+                    cx.notify();
+                });
+                let sibling_kind = if split_physical_lines {
+                    block.read(cx).kind().newline_sibling_kind()
+                } else {
+                    BlockKind::Paragraph
+                };
+                let mut new_blocks = Vec::with_capacity(lines.len() - 1);
+                for (idx, raw_line) in lines.iter().enumerate().skip(1) {
+                    let is_last = idx + 1 == lines.len();
+                    let mut record = if split_physical_lines {
+                        BlockRecord::new(
+                            sibling_kind.clone(),
+                            InlineTextTree::from_markdown(raw_line),
+                        )
+                    } else {
+                        parse_single_pasted_line(raw_line)
+                    };
+                    let caret_end = record.title.visible_text().len();
+                    if is_last {
+                        record.title.append_tree(trailing.clone());
+                    }
+                    new_blocks.push(cx.new(|cx| {
+                        let mut blk = Block::with_record(cx, record);
+                        if is_last {
+                            blk.move_to_with_preferred_x(caret_end, None, cx);
+                        }
+                        blk
+                    }));
+                }
+                let mut roots = Vec::with_capacity(1 + new_blocks.len());
+                roots.push(block.clone());
+                roots.extend(new_blocks.iter().cloned());
+                let old_start = self
+                    .tree
+                    .live_root_range_at(ordinal)
+                    .map(|range| range.start)
+                    .unwrap_or(0);
+                let replacement = DocumentTree::markdown_text_for_roots(&roots, cx);
+                let last_md = new_blocks
+                    .last()
+                    .map(|last| {
+                        DocumentTree::markdown_text_for_roots(std::slice::from_ref(last), cx)
+                    })
+                    .unwrap_or_default();
+                let relative = replacement.rfind(&last_md).unwrap_or(0);
+                let _ = self.commit_virtual_local_root_replacement(
+                    ordinal..ordinal + 1,
+                    &roots,
+                    Some(old_start.saturating_add(relative as u64)),
+                    cx,
+                );
+                return;
+            }
+        }
+        if !self.ensure_full_tree_for_structural_command(cx) {
             return;
         }
         let Some(block) = self.tree.block_entity_by_id(entity_id) else {
@@ -369,6 +457,38 @@ impl MarkdownView {
         }
         let target_slug = slugify(trimmed);
         let mut used_slugs: HashMap<String, usize> = HashMap::new();
+        if self.tree.is_virtual() {
+            let target_line = {
+                let mut found_line = None;
+                for meta in self.tree.virtual_visible_block_metas(None) {
+                    let BlockKind::Heading { .. } = meta.kind else {
+                        continue;
+                    };
+                    let text = meta.fold_text.unwrap_or_default();
+                    let base = slugify(text.trim());
+                    let count = used_slugs.entry(base.clone()).or_insert(0);
+                    let candidate = if *count == 0 {
+                        base
+                    } else {
+                        format!("{base}-{count}")
+                    };
+                    *count += 1;
+                    if candidate == target_slug {
+                        found_line = self
+                            .document
+                            .line_for_offset(meta.source_byte_start)
+                            .map(|line| line as usize);
+                        break;
+                    }
+                }
+                found_line
+            };
+            let Some(line) = target_line else {
+                return false;
+            };
+            self.jump_to_source_line(line, None, cx);
+            return true;
+        }
         let target = self.tree.visible_blocks().iter().find_map(|visible| {
             let blk = visible.entity.read(cx);
             matches!(blk.kind(), BlockKind::Heading { .. })

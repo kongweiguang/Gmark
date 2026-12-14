@@ -36,22 +36,55 @@ impl MarkdownView {
         jump_to_start: bool,
         cx: &mut Context<Self>,
     ) {
-        let visible = self.visible_blocks_after_folds(cx);
-        let Some(index) = visible
-            .iter()
-            .position(|item| item.entity.entity_id() == entity_id)
-        else {
-            return;
-        };
-        let target_index = if forward {
-            index.checked_add(1).filter(|&next| next < visible.len())
+        let target = if self.tree.is_virtual() {
+            let Some(record_id) = self
+                .tree
+                .block_entity_by_id(entity_id)
+                .map(|entity| entity.read(cx).record.id)
+                .or_else(|| self.tree.stable_block_record_id(entity_id))
+            else {
+                return;
+            };
+            let records = self.virtual_logical_block_records();
+            let Some(index) = records.iter().position(|(id, _)| *id == record_id) else {
+                return;
+            };
+            let target_index = if forward {
+                index.checked_add(1).filter(|&next| next < records.len())
+            } else {
+                index.checked_sub(1)
+            };
+            let Some(target_index) = target_index else {
+                return;
+            };
+            let (target_record, target_root) = records[target_index];
+            let _ = self.materialize_virtual_root_now(target_root, cx);
+            let Some(target) = self
+                .tree
+                .block_entity_by_record_id(target_record)
+                .or_else(|| self.tree.virtual_materialized_root(target_root))
+            else {
+                return;
+            };
+            target
         } else {
-            index.checked_sub(1)
+            let visible = self.visible_blocks_after_folds(cx);
+            let Some(index) = visible
+                .iter()
+                .position(|item| item.entity.entity_id() == entity_id)
+            else {
+                return;
+            };
+            let target_index = if forward {
+                index.checked_add(1).filter(|&next| next < visible.len())
+            } else {
+                index.checked_sub(1)
+            };
+            let Some(target_index) = target_index else {
+                return;
+            };
+            visible[target_index].entity.clone()
         };
-        let Some(target_index) = target_index else {
-            return;
-        };
-        let target = visible[target_index].entity.clone();
         let target_id = target.entity_id();
         target.update(cx, |blk, cx| {
             let local_px_x = preferred_x.map(|abs_x| {
@@ -66,6 +99,10 @@ impl MarkdownView {
             blk.move_to_with_preferred_x(offset, local_px_x, cx);
         });
         self.focus_block_on_next_frame(target_id, cx);
+        if self.tree.is_virtual() {
+            self.pending_rendered_scroll_target = Some(target_id);
+            self.pending_rendered_scroll_source_line = None;
+        }
     }
 
     /// 退格将当前块正文合并到前一个可编辑可见块末尾，并提升被合并块的子节点避免内容丢失。
@@ -77,6 +114,58 @@ impl MarkdownView {
     ) {
         if self.is_rendered_read_only() {
             return;
+        }
+        if self.tree.is_virtual() {
+            let root_ordinal = self
+                .tree
+                .root_index_for_entity(entity_id)
+                .filter(|ordinal| {
+                    self.tree
+                        .virtual_materialized_root(*ordinal)
+                        .is_some_and(|root| root.entity_id() == entity_id)
+                });
+            if let Some(ordinal) = root_ordinal
+                && ordinal > 0
+            {
+                let prev_ordinal = ordinal - 1;
+                let _ = self.materialize_virtual_root_now(prev_ordinal, cx);
+                let Some(prev_entity) = self.tree.virtual_materialized_root(prev_ordinal) else {
+                    return;
+                };
+                let prev_kind = prev_entity.read(cx).kind();
+                if matches!(
+                    prev_kind,
+                    BlockKind::Paragraph
+                        | BlockKind::Heading { .. }
+                        | BlockKind::BulletedListItem
+                        | BlockKind::NumberedListItem
+                        | BlockKind::TaskListItem { .. }
+                        | BlockKind::Quote
+                ) {
+                    let old_start = self
+                        .tree
+                        .live_root_range_at(prev_ordinal)
+                        .map(|range| range.start)
+                        .unwrap_or(0);
+                    prev_entity.update(cx, |prev, cx| {
+                        let caret = prev.record.title.visible_text().len();
+                        prev.record.title.append_tree(content);
+                        prev.sync_render_cache();
+                        prev.move_to_with_preferred_x(caret, None, cx);
+                    });
+                    let roots = vec![prev_entity];
+                    let _ = self.commit_virtual_local_root_replacement(
+                        prev_ordinal..ordinal + 1,
+                        &roots,
+                        Some(old_start),
+                        cx,
+                    );
+                    return;
+                }
+            }
+            if !self.ensure_full_tree_for_structural_command(cx) {
+                return;
+            }
         }
         let Some(visible_index) = self.tree.visible_index_for_entity_id(entity_id) else {
             return;
@@ -162,6 +251,9 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        if !self.ensure_full_tree_for_structural_command(cx) {
+            return;
+        }
         let Some(prev_sibling) = self.tree.previous_sibling(entity_id, cx) else {
             return;
         };
@@ -183,6 +275,9 @@ impl MarkdownView {
     /// 列表项反缩进：嵌套块提升到父块所在层级的紧邻后方；顶层列表/任务项则优雅退出恢复为普通段落。
     pub(super) fn outdent_block(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
+            return;
+        }
+        if !self.ensure_full_tree_for_structural_command(cx) {
             return;
         }
         let Some(location) = self.tree.find_block_location(entity_id) else {
@@ -260,6 +355,9 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        if !self.ensure_full_tree_for_structural_command(cx) {
+            return;
+        }
         let Some(block) = self.tree.block_entity_by_id(entity_id) else {
             return;
         };
@@ -284,6 +382,9 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         if self.is_rendered_read_only() || source_id == target_id {
+            return;
+        }
+        if !self.ensure_full_tree_for_structural_command(cx) {
             return;
         }
         if self.is_ancestor_of(source_id, target_id) {
@@ -318,6 +419,9 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        if !self.ensure_full_tree_for_structural_command(cx) {
+            return;
+        }
         let Some(callout) = self.tree.block_entity_by_id(entity_id) else {
             return;
         };
@@ -340,6 +444,9 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        if !self.ensure_full_tree_for_structural_command(cx) {
+            return;
+        }
         let anchor_id = self
             .find_enclosing_container(entity_id, |kind| kind == BlockKind::Quote, cx)
             .unwrap_or(entity_id);
@@ -360,6 +467,9 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        if !self.ensure_full_tree_for_structural_command(cx) {
+            return;
+        }
         let anchor_id = self
             .find_enclosing_container(entity_id, |kind| kind.is_callout(), cx)
             .unwrap_or(entity_id);
@@ -378,6 +488,9 @@ impl MarkdownView {
     /// 用新文本替换当前跨块选区，收拢中间块并将光标落在新插入文本末尾。
     pub(super) fn replace_cross_block_selection(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
+            return;
+        }
+        if !self.ensure_full_tree_for_structural_command(cx) {
             return;
         }
         let Some(selection) = self.cross_block_selection.take() else {

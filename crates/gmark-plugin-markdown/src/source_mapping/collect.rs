@@ -314,7 +314,7 @@ pub fn build_source_target_mapping_and_range_for_entity(
         let binding = table_cells.get(&entity_id)?;
         tree.root_index_for_entity(binding.table_block.entity_id())
     })?;
-    let absolute_start = tree.cached_root_source_start(root_index)?;
+    let absolute_start = tree.cached_root_source_start(root_index, cx)?;
     let root = tree.root_blocks().get(root_index)?;
     let mut mappings = Vec::new();
     let mut block_ranges = HashMap::new();

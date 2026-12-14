@@ -498,10 +498,14 @@ impl MarkdownView {
         }
         let mut block_ranges: Vec<(BlockLayoutId, Range<u64>)> = Vec::new();
         for root_index in root_indices {
-            let Some(absolute_start) = self.tree.cached_root_source_start(root_index) else {
+            let Some(absolute_start) = self.tree.cached_root_source_start(root_index, cx) else {
                 continue;
             };
-            let Some(root) = self.tree.root_blocks().get(root_index).cloned() else {
+            let Some(root) = (if self.tree.is_virtual() {
+                self.tree.virtual_materialized_root(root_index)
+            } else {
+                self.tree.root_blocks().get(root_index).cloned()
+            }) else {
                 continue;
             };
             let (_, ranges) =

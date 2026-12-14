@@ -57,8 +57,6 @@ pub struct DocumentTree {
     snapshot: VisibleTreeSnapshot,
     /// 根块级 Markdown 缓存；普通输入只重建所属根块，结构事务才全量重建。
     root_markdown_cache: Vec<RootMarkdownCache>,
-    /// 与 root_markdown_cache 同步的根块首字节偏移数组；供定位/选区状态 O(1) 查询。
-    root_source_starts: Vec<usize>,
     /// 顶层根块在权威快照中的源码归属，用于范围事务校验与提交后原地重定位。
     live_root_bindings: Vec<live_range::LiveRootBaseline>,
     /// 源码归属对应的基础修订号。
@@ -71,10 +69,12 @@ pub struct DocumentTree {
     structure_generation: u64,
     /// 上次重建后的可见实体顺序哈希；用于避免仅正文修改却刷新整树可见缓存。
     structure_hash: u64,
+    /// 虚拟模式下的逻辑投影与有限窗口物化映射；`None` 保持原有全量实体行为。
+    virtual_state: Option<VirtualTreeState>,
 }
 
+/// 根块轻量元数据缓存；不再常驻逐行 Markdown 副本，序列化仅针对受影响的根块或显式整文回退。
 pub(crate) struct RootMarkdownCache {
-    lines: Vec<String>,
     is_empty_paragraph: bool,
     is_list_item: bool,
     content_epoch: u64,
@@ -90,27 +90,33 @@ impl DocumentTree {
             roots,
             snapshot: VisibleTreeSnapshot::default(),
             root_markdown_cache: Vec::new(),
-            root_source_starts: Vec::new(),
             live_root_bindings: Vec::new(),
             live_baseline_revision: None,
             live_metadata_rebuilt: false,
             live_root_deltas: Vec::new(),
             structure_generation: 0,
             structure_hash: 0,
+            virtual_state: None,
         }
+    }
+
+    /// 当前可见快照的结构代次；可见实体顺序真实变化时递增，供视图缓存 O(1) 比较。
+    pub fn structure_generation(&self) -> u64 {
+        self.structure_generation
     }
 
     pub fn root_blocks(&self) -> &[Entity<Block>] {
         &self.roots
     }
 
+    /// 返回逻辑根数；虚拟模式下包含尚未物化的离屏根，普通模式等于实体数。
     pub fn root_count(&self) -> usize {
-        self.roots.len()
+        self.virtual_logical_root_count()
     }
 
-    /// 当前可见快照的结构代次；可见实体顺序真实变化时递增，供视图缓存 O(1) 比较。
-    pub fn structure_generation(&self) -> u64 {
-        self.structure_generation
+    /// 返回逻辑根总数，供虚拟列表与外部窗口计算使用。
+    pub fn logical_root_count(&self) -> usize {
+        self.virtual_logical_root_count()
     }
 
     pub fn visible_blocks(&self) -> &[VisibleBlock] {
@@ -163,11 +169,15 @@ impl DocumentTree {
     /// 根序列替换后同步重建可见快照与根块元数据；旧源码归属立即失效，等待投影安装新基线。
     pub fn replace_roots(&mut self, roots: Vec<Entity<Block>>, cx: &mut App) {
         self.roots = roots;
+        self.virtual_state = None;
         self.clear_live_root_bindings();
         self.rebuild_metadata_and_snapshot(cx);
     }
 
     pub fn markdown_text(&self, cx: &App) -> String {
+        if let Some(state) = self.virtual_state.as_ref() {
+            return Self::virtual_markdown_text(state, cx);
+        }
         Self::markdown_text_for_roots(&self.roots, cx)
     }
 
@@ -182,3 +192,9 @@ pub(crate) mod live_bindings;
 pub(crate) mod live_range;
 mod model;
 mod serialize;
+mod virtual_projection;
+pub use virtual_projection::VirtualBlockMeta;
+use virtual_projection::VirtualTreeState;
+pub(crate) use virtual_projection::{
+    assign_virtual_node_ids, derived_child_block_id, virtual_row_key, virtual_table_cell_id,
+};

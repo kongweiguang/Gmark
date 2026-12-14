@@ -524,6 +524,269 @@ fn local_image_has_pending_asset_key_before_first_render(cx: &mut TestAppContext
     );
 }
 
+/// 生产自适应策略：大根量文档首开自动只物化视口窗口，滚动/远跳按需水合且不丢全文。
+#[gpui::test]
+fn adaptive_virtual_materialization_bounds_entities_and_keeps_far_jump(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..600 {
+        source.push_str(&format!("Paragraph {index} adaptive virtual body.\n\n"));
+    }
+    let (_dir, view, vcx) = open_markdown(&source, cx);
+    render_frames(vcx, &view, 3);
+    vcx.read(|cx| {
+        let view = view.read(cx);
+        assert!(view.virtual_materialization_enabled());
+        assert_eq!(view.logical_root_count(), 600);
+        let materialized = view.virtual_materialized_root_indices();
+        assert!(
+            !materialized.is_empty() && materialized.len() < 200,
+            "first frame must materialize bounded viewport window, got {}",
+            materialized.len()
+        );
+        assert!(view.virtual_entity_creations() < 600);
+        assert!(view.block_subscription_count() <= materialized.len().max(8) + 4);
+        assert_eq!(view.visible_root_ids().len(), 600);
+        assert!(view.rendered_virtual_row_count() >= 600);
+        let full = view.tree().markdown_text(cx);
+        assert!(full.contains("Paragraph 0 adaptive virtual body."));
+        assert!(full.contains("Paragraph 599 adaptive virtual body."));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(599 * 2, None, cx);
+        });
+    });
+    render_frames(vcx, &view, 6);
+    vcx.read(|cx| {
+        let view = view.read(cx);
+        let last_root = *view.visible_root_ids().last().expect("last logical root");
+        assert!(
+            view.rendered_viewport_root_ids(cx).contains(&last_root),
+            "far jump must materialize and render target root: last={last_root:?} rendered={:?} materialized={:?} top={} rows={} offset={}",
+            view.rendered_viewport_root_ids(cx),
+            view.virtual_materialized_root_indices(),
+            view.rendered_list_state().logical_scroll_top().item_ix,
+            view.rendered_virtual_row_count(),
+            view.rendered_scroll_offset_y(),
+        );
+        assert!(view.rendered_scroll_offset_y() < -100.0);
+        assert!(view.tree().virtual_materialized_root_indices().len() < 200);
+        assert!(view.virtual_entity_releases() > 0);
+        assert!(!view.has_pending_recovery_input());
+    });
+}
+
+/// 生产自适应虚拟模式下 I3 预览与巨型表格跳转仍定位到目标表格切片，不强制 Source。
+#[gpui::test]
+fn adaptive_virtual_preview_and_table_jump_materializes_target_slice(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("Paragraph {index} preview anchor body.\n\n"));
+    }
+    source.push_str("| A | B |\n| --- | --- |\n");
+    for row in 0..250 {
+        source.push_str(&format!("| row {row} | value {row} |\n"));
+    }
+    let (_dir, view, vcx) = open_markdown(&source, cx);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_view_mode(gmark_plugin_markdown::MarkdownViewMode::Preview, cx);
+        });
+    });
+    render_frames(vcx, &view, 3);
+    let table_record_id = vcx.read(|cx| {
+        let view = view.read(cx);
+        assert!(view.virtual_materialization_enabled());
+        assert!(view.rendered_virtual_row_count() >= 300);
+        assert!(view.tree().virtual_materialized_root_indices().len() < 200);
+        view.tree()
+            .virtual_visible_block_metas(None)
+            .into_iter()
+            .find_map(|meta| {
+                (meta.kind == gmark_plugin_markdown::BlockKind::Table).then_some(meta.record_id)
+            })
+            .expect("logical table meta")
+    });
+    // 300 个段落共 600 行；表格表头在 600，行 200 位于 602+200。
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(802, None, cx);
+        });
+    });
+    render_frames(vcx, &view, 6);
+    vcx.read(|cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.view_mode(),
+            gmark_plugin_markdown::MarkdownViewMode::Preview,
+            "table jump must keep Preview mode instead of forcing Source"
+        );
+        let viewport_roots = view.rendered_viewport_root_ids(cx);
+        assert!(
+            viewport_roots.contains(&table_record_id),
+            "table jump target root must be rendered in preview viewport: target={table_record_id:?} rendered={viewport_roots:?} materialized={:?} top={} rows={}",
+            view.virtual_materialized_root_indices(),
+            view.rendered_list_state().logical_scroll_top().item_ix,
+            view.rendered_virtual_row_count(),
+        );
+        assert!(
+            view.rendered_list_state().logical_scroll_top().item_ix >= 300,
+            "expected table jump to land at or after row 300, got item_ix {} roots {:?}",
+            view.rendered_list_state().logical_scroll_top().item_ix,
+            viewport_roots
+        );
+        let table = view
+            .tree()
+            .block_entity_by_record_id(table_record_id)
+            .expect("target table root materialized on demand");
+        assert_eq!(
+            table.read(cx).kind(),
+            gmark_plugin_markdown::BlockKind::Table
+        );
+        assert!(view.tree().virtual_materialized_root_indices().len() < 200);
+        let cells = view.virtual_table_cell_count();
+        assert!(
+            cells > 0 && cells < 400,
+            "giant table must lazily create only visible slice cells, got {cells}"
+        );
+    });
+}
+
+/// 100k 行混合文档首开仅物化有界视口实体与表格切片，全文仍可无损读取且远跳不升级全量。
+#[gpui::test]
+fn hundred_thousand_line_mixed_document_first_open_materializes_bounded_window(
+    cx: &mut TestAppContext,
+) {
+    let mut source = String::new();
+    for index in 0..6000 {
+        source.push_str(&format!(
+            "## 标题 {index}\n\n混合正文 {index} 保留 **粗体** 与中文。\n\n- 列表项 {index}\n\n> 引用 {index}\n\n"
+        ));
+    }
+    source.push_str("```rust\n");
+    for line in 0..30_000 {
+        source.push_str(&format!("let value_{line} = {line};\n"));
+    }
+    source.push_str("```\n\n");
+    source.push_str("| A | B |\n| --- | --- |\n");
+    for row in 0..22_000 {
+        source.push_str(&format!("| row {row} | value {row} |\n"));
+    }
+    assert!(source.lines().count() >= 100_000);
+    let source_for_open = source.clone();
+    let (_dir, view, vcx) = open_markdown(&source_for_open, cx);
+    render_frames(vcx, &view, 2);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        let logical = view_ref.logical_root_count();
+        assert!(logical > 1000, "mixed doc must have many logical roots: {logical}");
+        let materialized = view_ref.virtual_materialized_root_indices();
+        assert!(
+            !materialized.is_empty() && materialized.len() < 200,
+            "first open must stay bounded: {}",
+            materialized.len()
+        );
+        assert!(view_ref.virtual_entity_creations() < (logical as u64) / 4);
+        assert!(view_ref.virtual_table_cell_count() < 400);
+        let actual = view_ref.tree().markdown_text(cx);
+        if actual.as_bytes() != source.as_bytes() {
+            let actual_bytes = actual.as_bytes();
+            let source_bytes = source.as_bytes();
+            let min_len = actual_bytes.len().min(source_bytes.len());
+            let first_diff = actual_bytes
+                .iter()
+                .zip(source_bytes.iter())
+                .position(|(left, right)| left != right)
+                .unwrap_or(min_len);
+            let start = first_diff.saturating_sub(24);
+            let actual_end = (first_diff + 24).min(source_bytes.len());
+            let actual_snippet =
+                String::from_utf8_lossy(&actual_bytes[start.min(actual_end)..actual_end]);
+            let source_snippet =
+                String::from_utf8_lossy(&source_bytes[start.min(source_bytes.len())..actual_end]);
+            panic!(
+                "virtual markdown text differs: actual_len={} source_len={} first_diff={} actual_snippet={:?} source_snippet={:?}",
+                actual_bytes.len(),
+                source_bytes.len(),
+                first_diff,
+                actual_snippet,
+                source_snippet,
+            );
+        }
+        assert!(actual.as_bytes() == source.as_bytes());
+    });
+    // 远跳到巨型表格尾部：仅物化目标根及其切片单元格，不把全文升级为完整实体树。
+    let target_line = source.lines().count().saturating_sub(3);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(target_line, None, cx);
+        });
+    });
+    render_frames(vcx, &view, 4);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 200);
+        let cells = view_ref.virtual_table_cell_count();
+        assert!(
+            cells > 0 && cells < 400,
+            "target table slice cells: {cells}"
+        );
+    });
+}
+
+/// 首段活动根保持 pinned 与真实视口窗口相互独立；远滚后不物化中间区间。
+#[gpui::test]
+fn virtual_scroll_with_pinned_head_keeps_intermediate_roots_unloaded(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..600 {
+        source.push_str(&format!("Paragraph {index} scroll anchor body.\n\n"));
+    }
+    let (_dir, view, vcx) = open_markdown(&source, cx);
+    render_frames(vcx, &view, 3);
+    let first_id = vcx.read(|cx| {
+        let view = view.read(cx);
+        let first = view
+            .tree()
+            .visible_blocks()
+            .first()
+            .expect("first block")
+            .entity
+            .entity_id();
+        assert!(view.tree().virtual_materialized_root_indices().contains(&0));
+        first
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_active_block_id(Some(first_id), cx);
+            view.rendered_list_state().scroll_to(ListOffset {
+                item_ix: 590,
+                offset_in_item: px(0.0),
+            });
+            cx.notify();
+        });
+    });
+    render_frames(vcx, &view, 6);
+    vcx.read(|cx| {
+        let view = view.read(cx);
+        let materialized = view.tree().virtual_materialized_root_indices();
+        assert!(view.tree().is_virtual());
+        assert!(materialized.contains(&0), "pinned active head root kept");
+        assert!(
+            materialized.iter().any(|&ordinal| ordinal >= 550),
+            "tail viewport roots materialized: {materialized:?}"
+        );
+        assert!(
+            !materialized
+                .iter()
+                .any(|&ordinal| (50..500).contains(&ordinal)),
+            "intermediate roots must stay unloaded: {materialized:?}"
+        );
+        assert!(materialized.len() < 200);
+    });
+}
+
 #[gpui::test]
 fn callout_variant_menu_change_rebuilds_plan_without_focus_change(cx: &mut TestAppContext) {
     let source = "> [!NOTE] 提示\n> Callout 正文\n";

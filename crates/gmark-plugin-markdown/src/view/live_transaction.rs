@@ -6,14 +6,39 @@
 //! 旧修订或无法证明归属时不改写权威正文，保留可见树与待恢复载荷，直到重试成功或
 //! 复制备份回读一致后才恢复权威投影。
 
-use gpui::{ClipboardItem, Context, SharedString};
+use std::ops::Range;
+
+use gpui::{ClipboardItem, Context, Entity, SharedString};
+
+use crate::blocks::Block;
+use crate::projection::{
+    PreparedProjection, ProjectionBudget, ProjectionUpdate, ProjectionUpdateRequest,
+};
+use gmark_document::DocumentSnapshot as ResidentDocumentSnapshot;
+use gmark_document_core::DocumentMutationMap;
 
 use crate::tree::DocumentTree;
 use crate::tree::live_range::{
-    LiveEditPlan, LiveRootBaseline, LiveRootUpdate, plan_root_edits, plan_structural_edits,
+    LiveEditPlan, LiveRootBaseline, LiveRootUpdate, LiveSourceText, map_live_range_through_chain,
+    plan_root_edits, plan_structural_edits, root_update_unchanged,
 };
 
 use super::{MarkdownView, MarkdownViewEvent};
+
+/// 旧修订内容提交时把基线范围沿连续 mutation 链映射到当前快照读取原文。
+struct RelocatedLiveSource<'a> {
+    snapshot: &'a ResidentDocumentSnapshot,
+    chain: &'a [DocumentMutationMap],
+}
+
+impl LiveSourceText for RelocatedLiveSource<'_> {
+    fn source_range(&self, range: Range<u64>) -> Option<String> {
+        let mapped = map_live_range_through_chain(&range, self.chain)?;
+        let start = usize::try_from(mapped.start).ok()?;
+        let end = usize::try_from(mapped.end).ok()?;
+        self.snapshot.text_for_range(start..end).ok()
+    }
+}
 
 /// 单个视图尚未进入权威正文的待恢复输入。
 pub(crate) struct PendingLiveRecovery {
@@ -157,7 +182,28 @@ impl MarkdownView {
             return;
         }
         let metadata_dirty = self.tree.metadata_rebuilt_since_binding();
-        let identities_match = if !metadata_dirty && baseline_len == root_count {
+        if self.tree.is_virtual() && metadata_dirty {
+            // 结构命令改变了虚拟窗口根序列；在接入方按最新投影重构完整根序前冻结提交，
+            // 用权威全文 + 当前窗口可恢复内容进入待恢复门禁，绝不拿局部窗口覆盖正文。
+            let reason = "virtual structural live edit requires rematerialized root window";
+            self.cancel_projection_tasks();
+            let visible_markdown =
+                DocumentTree::markdown_text_for_roots(self.tree.root_blocks(), cx);
+            self.pending_live_recovery = Some(PendingLiveRecovery {
+                base_revision,
+                reason: reason.to_owned(),
+                edits: Vec::new(),
+                visible_markdown,
+            });
+            self.document.mark_live_recovery_pending(reason.to_owned());
+            self.error = Some(SharedString::from(reason));
+            cx.notify();
+            return;
+        }
+        let identities_match = if self.tree.is_virtual() {
+            // 虚拟模式只物化窗口实体，逻辑根身份由轻量绑定维护；普通编辑直接走活动根范围事务。
+            !metadata_dirty && baseline_len == root_count
+        } else if !metadata_dirty && baseline_len == root_count {
             true
         } else {
             baseline_len == root_count
@@ -172,6 +218,140 @@ impl MarkdownView {
             self.commit_selected_root_changes(base_revision, cx);
         } else {
             self.commit_structural_root_changes(base_revision, cx);
+        }
+    }
+
+    /// 虚拟模式局部结构事务：只把目标逻辑根区间替换为局部实体序列化结果写回权威快照，
+    /// 随后用增量投影重建有限窗口，避免为回车/合并/多行粘贴升级整棵实体树。
+    pub(super) fn commit_virtual_local_root_replacement(
+        &mut self,
+        old_ordinals: Range<usize>,
+        new_roots: &[Entity<Block>],
+        focus_source_byte: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pending_live_recovery.is_some() || old_ordinals.is_empty() {
+            return false;
+        }
+        let Some(base_revision) = self.tree.live_baseline_revision() else {
+            return false;
+        };
+        let Some(snapshot) = self.document.resident_snapshot() else {
+            return false;
+        };
+        if snapshot.revision().get() != base_revision {
+            return false;
+        }
+        let first = old_ordinals.start;
+        let last = old_ordinals.end.saturating_sub(1);
+        let Some(start_range) = self.tree.live_root_range_at(first) else {
+            return false;
+        };
+        let Some(end_range) = self.tree.live_root_range_at(last) else {
+            return false;
+        };
+        let Some(root_block_id) = self
+            .tree
+            .live_root_bindings()
+            .get(first)
+            .map(|binding| binding.block_id)
+        else {
+            return false;
+        };
+        let (Ok(start), Ok(end)) = (
+            usize::try_from(start_range.start),
+            usize::try_from(end_range.end),
+        ) else {
+            return false;
+        };
+        if end < start || end > snapshot.len() {
+            return false;
+        }
+        let Ok(old_slice) = snapshot.text_for_range(start..end) else {
+            return false;
+        };
+        let replacement = DocumentTree::markdown_text_for_roots(new_roots, cx);
+        if replacement == old_slice {
+            return true;
+        }
+        let edit = LiveEditPlan {
+            root_block_id,
+            root_range: start as u64..end as u64,
+            root_expected_source: old_slice.clone(),
+            edit_range: start as u64..end as u64,
+            expected_source: old_slice,
+            replacement,
+        };
+        match self
+            .document
+            .commit_live_edits(base_revision, std::slice::from_ref(&edit), false)
+        {
+            Ok(Some((revision, _))) => {
+                self.clear_pending_live_recovery_fields();
+                self.last_observed_revision = revision.0;
+                let refreshed = self.refresh_projection_from_shared(false, cx);
+                if !refreshed || self.prepared_projection_revision() != Some(revision.0) {
+                    self.cancel_projection_tasks();
+                    let installed = if let (Some(document_id), Some(previous), Some(snapshot)) = (
+                        self.document.document_id(),
+                        self.prepared_projection.clone(),
+                        self.document.resident_snapshot(),
+                    ) && let Some(mutation) =
+                        self.document.mutation_for_revision(revision.0)
+                    {
+                        let result = PreparedProjection::try_update_incremental(
+                            &previous,
+                            ProjectionUpdateRequest {
+                                document_id,
+                                base_revision: previous.revision(),
+                                snapshot: &snapshot,
+                                mutation: &mutation,
+                                budget: ProjectionBudget::default(),
+                            },
+                        );
+                        if let Ok(ProjectionUpdate::Applied {
+                            projection,
+                            stats,
+                            dependencies,
+                        }) = result
+                        {
+                            self.publish_and_install_projection(
+                                *projection,
+                                Some(stats),
+                                Some(dependencies),
+                                false,
+                                true,
+                                cx,
+                            )
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if !installed && self.prepared_projection_revision() != Some(revision.0) {
+                        self.rebuild_projection_from_document_synchronously(cx);
+                    }
+                }
+                if let Some(offset) = focus_source_byte {
+                    let clamped = offset.min(self.document.len());
+                    let line = self.document.line_for_offset(clamped).unwrap_or(0) as usize;
+                    self.jump_to_source_line(line, None, cx);
+                    if let Some(entity_id) = self.block_entity_for_source_line(line, cx) {
+                        self.pending_focus_block = Some(entity_id);
+                        self.pending_rendered_scroll_target = Some(entity_id);
+                        self.pending_rendered_scroll_source_line = Some(line);
+                        self.sync_live_cursor_and_selection(cx);
+                    }
+                }
+                self.finish_live_commit_success(revision.0, cx);
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.enter_pending_live_recovery(base_revision, error.to_string(), vec![edit], cx);
+                false
+            }
         }
     }
 
@@ -191,6 +371,38 @@ impl MarkdownView {
         indices.sort_unstable();
         indices.dedup();
 
+        let Some(snapshot) = self.document.resident_snapshot() else {
+            self.enter_pending_live_recovery(
+                base_revision,
+                "live range transaction requires a resident snapshot".to_owned(),
+                Vec::new(),
+                cx,
+            );
+            return;
+        };
+        let chain = if snapshot.revision().get() == base_revision {
+            Vec::new()
+        } else {
+            match self
+                .document
+                .mutation_chain_for_revisions(base_revision, snapshot.revision().get())
+            {
+                Some(chain) => chain,
+                None => {
+                    self.enter_pending_live_recovery(
+                        base_revision,
+                        "stale revision mutation chain is unavailable".to_owned(),
+                        Vec::new(),
+                        cx,
+                    );
+                    return;
+                }
+            }
+        };
+        let source = RelocatedLiveSource {
+            snapshot: &snapshot,
+            chain: &chain,
+        };
         let mut baselines = Vec::with_capacity(indices.len());
         let mut updates = Vec::with_capacity(indices.len());
         for &index in &indices {
@@ -215,7 +427,7 @@ impl MarkdownView {
             baselines.push(baseline);
             updates.push(update);
         }
-        let mut edits = match plan_root_edits(&baselines, &updates) {
+        let mut edits = match plan_root_edits(&source, &baselines, &updates) {
             Ok(edits) => edits,
             Err(()) => {
                 self.enter_pending_live_recovery(
@@ -265,7 +477,7 @@ impl MarkdownView {
                         baselines.push(baseline);
                         updates.push(update);
                     }
-                    match plan_root_edits(&baselines, &updates) {
+                    match plan_root_edits(&source, &baselines, &updates) {
                         Ok(found) => edits = found,
                         Err(()) => {
                             self.enter_pending_live_recovery(
@@ -378,7 +590,7 @@ impl MarkdownView {
             let update = DocumentTree::live_root_update_for_entity(&new_roots[new_start - 1], cx);
             let old = self.tree.live_root_bindings().get(old_start - 1);
             if old.is_some_and(|old| {
-                old.block_id == update.block_id && old.baseline_serialized == update.serialized
+                old.block_id == update.block_id && root_update_unchanged(old, &update)
             }) {
                 left_update = Some(update);
                 break;
@@ -390,7 +602,7 @@ impl MarkdownView {
             let update = DocumentTree::live_root_update_for_entity(&new_roots[new_end], cx);
             let old = self.tree.live_root_bindings().get(old_end);
             if old.is_some_and(|old| {
-                old.block_id == update.block_id && old.baseline_serialized == update.serialized
+                old.block_id == update.block_id && root_update_unchanged(old, &update)
             }) {
                 right_update = Some(update);
                 break;

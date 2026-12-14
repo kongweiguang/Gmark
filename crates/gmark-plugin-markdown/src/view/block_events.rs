@@ -11,10 +11,33 @@ use gpui::{App, AppContext as _, Context, Entity, EntityId, Window};
 
 use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
 use crate::markdown::table::TableAxisKind;
+use crate::tree::DocumentTree;
 use crate::view_state::SharedMarkdownViewState;
 
 use super::MarkdownView;
 use super::overlays::build_table_axis_context_menu_request;
+
+/// 复杂结构事件在虚拟模式显式物化完整现有树兜底；拆分/合并/格式/多行粘贴走局部权威范围事务，
+/// 不再因常见编辑把整篇文档升级成全部实体。
+fn is_structural_block_event(event: &BlockEvent) -> bool {
+    matches!(
+        event,
+        BlockEvent::RequestEnterCalloutBody
+            | BlockEvent::RequestQuoteBreak
+            | BlockEvent::RequestCalloutBreak
+            | BlockEvent::RequestInsertBlockBelowWithSlashMenu
+            | BlockEvent::RequestMoveBlock { .. }
+            | BlockEvent::RequestReplaceCrossBlockSelection { .. }
+            | BlockEvent::RequestIndent
+            | BlockEvent::RequestOutdent
+            | BlockEvent::RequestDowngradeNestedListItemToChildParagraph
+            | BlockEvent::RequestDelete
+            | BlockEvent::RequestAppendTableColumn
+            | BlockEvent::RequestAppendTableRow
+            | BlockEvent::RequestTableAxisAction { .. }
+            | BlockEvent::RequestInsertBlockBelow { .. }
+    )
+}
 
 /// 递归收集根块及全部子块，供增量订阅与局部运行时上下文刷新使用。
 fn collect_block_subtree(entity: &Entity<Block>, cx: &App, out: &mut Vec<Entity<Block>>) {
@@ -102,6 +125,9 @@ impl MarkdownView {
         event: &BlockEvent,
         cx: &mut Context<Self>,
     ) {
+        if is_structural_block_event(event) && !self.ensure_full_tree_for_structural_command(cx) {
+            return;
+        }
         match event {
             // 将块级撤销断组信号同步到共享文档合并状态机，避免 IME 提交与结构化编辑误合入连续打字组。
             BlockEvent::PrepareUndo { kind }
@@ -113,20 +139,21 @@ impl MarkdownView {
                 let block_kind = block.read(cx).kind();
                 let block_is_empty = block.read(cx).display_text().is_empty();
                 let plan_has_block = self
-                    .rendered_virtual
-                    .plan()
-                    .row_index_for_entity(entity_id.as_u64())
+                    .tree
+                    .stable_block_record_id(entity_id)
+                    .and_then(|record_id| {
+                        self.rendered_virtual
+                            .plan()
+                            .block_id_for_record_id(record_id.as_u128())
+                    })
+                    .and_then(|plan_id| self.rendered_virtual.plan().row_index_for_block(plan_id))
                     .is_some();
                 let is_table_cell = self.table_cells.contains_key(&entity_id);
                 let code_line_count_changed =
                     if !is_table_cell && matches!(block_kind, BlockKind::CodeBlock { .. }) {
                         let plan_count = {
-                            let block_ref = block.read(cx);
-                            let block_id = super::virtual_rows::RowBlockId::new(
-                                block_ref.record.id.as_u128(),
-                                entity_id.as_u64(),
-                            );
-                            self.rendered_virtual.plan().code_line_count(block_id)
+                            let plan_id = self.row_block_id_for_entity(&block, cx);
+                            self.rendered_virtual.plan().code_line_count(plan_id)
                         };
                         // 首次输入后刷新硬行偏移缓存，后续切片定位与读取 O(log n) 而非每帧全文扫描。
                         let current_count = block.update(cx, |blk, _cx| blk.code_line_count());
@@ -135,12 +162,17 @@ impl MarkdownView {
                         false
                     };
                 if !is_table_cell
-                    && (matches!(block_kind, BlockKind::Table)
-                        || code_line_count_changed
+                    && (matches!(
+                        block_kind,
+                        BlockKind::Table | BlockKind::Heading { .. } | BlockKind::Callout(_)
+                    ) || code_line_count_changed
                         || block_is_empty
                         || !plan_has_block)
                 {
                     self.rendered_plan_dirty = true;
+                    if self.tree.is_virtual() {
+                        self.visible_render_cache_dirty = true;
+                    }
                 }
                 if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
                     self.sync_table_record_from_runtime(&binding.table_block, cx);
@@ -538,6 +570,52 @@ impl MarkdownView {
         insert_before: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.tree.is_virtual() {
+            if let Some(ordinal) = self
+                .tree
+                .root_index_for_entity(entity_id)
+                .filter(|ordinal| {
+                    self.tree
+                        .virtual_materialized_root(*ordinal)
+                        .is_some_and(|root| root.entity_id() == entity_id)
+                })
+            {
+                let Some(target) = self.tree.virtual_materialized_root(ordinal) else {
+                    return;
+                };
+                let next_kind = target.read(cx).kind().newline_sibling_kind();
+                let new_block =
+                    cx.new(|cx| Block::with_record(cx, BlockRecord::new(next_kind, trailing)));
+                let roots: Vec<Entity<Block>> = if insert_before {
+                    vec![new_block.clone(), target]
+                } else {
+                    vec![target, new_block.clone()]
+                };
+                let old_start = self
+                    .tree
+                    .live_root_range_at(ordinal)
+                    .map(|range| range.start)
+                    .unwrap_or(0);
+                let replacement = DocumentTree::markdown_text_for_roots(&roots, cx);
+                let new_md =
+                    DocumentTree::markdown_text_for_roots(std::slice::from_ref(&new_block), cx);
+                let relative = if insert_before {
+                    0
+                } else {
+                    replacement.rfind(&new_md).unwrap_or(0)
+                };
+                let _ = self.commit_virtual_local_root_replacement(
+                    ordinal..ordinal + 1,
+                    &roots,
+                    Some(old_start.saturating_add(relative as u64)),
+                    cx,
+                );
+                return;
+            }
+            if !self.ensure_full_tree_for_structural_command(cx) {
+                return;
+            }
+        }
         let Some(location) = self.tree.find_block_location(entity_id) else {
             return;
         };

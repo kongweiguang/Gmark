@@ -858,6 +858,543 @@ fn staged_install_allows_safe_edit_and_reconciles_to_latest_tree(cx: &mut TestAp
     });
 }
 
+/// 虚拟按需实体：首帧/窗口只创建有界根、离屏不丢字且可释放重建，编辑与无障碍不退化。
+#[gpui::test]
+fn virtual_materialization_bounds_entities_and_preserves_unloaded_content(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..80 {
+        if index > 0 {
+            source.push_str("\n\n");
+        }
+        source.push_str(&format!("Paragraph {index}"));
+    }
+    source.push('\n');
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| view.enable_virtual_materialization(cx));
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.virtual_materialization_enabled());
+        assert!(view_ref.tree().is_virtual());
+        assert_eq!(view_ref.logical_root_count(), 80);
+        assert_eq!(
+            view_ref.virtual_materialized_root_indices(),
+            (0..8).collect::<Vec<_>>()
+        );
+        assert_eq!(view_ref.virtual_entity_creations(), 8);
+        assert_eq!(view_ref.tree().visible_blocks().len(), 8);
+        assert_eq!(view_ref.block_subscriptions.len(), 8);
+        assert_eq!(view_ref.tree().markdown_text(cx), source);
+        let metas = view_ref.virtual_visible_block_metas(Some(80));
+        assert_eq!(metas.len(), 80);
+        assert_eq!(metas[79].kind, BlockKind::Paragraph);
+        assert_eq!(view_ref.virtual_entity_creations(), 8);
+        let snapshot = view_ref.accessibility_snapshot(cx);
+        assert_eq!(snapshot.lines.len(), 80);
+        assert_eq!(snapshot.lines[79].1, "Paragraph 79");
+        assert_eq!(view_ref.virtual_entity_creations(), 8);
+    });
+    let materialized_count = vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_active_block_id(None, cx);
+            view.update_virtual_materialization_window(60..66, cx)
+        })
+    });
+    assert!((6..=30).contains(&materialized_count));
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let materialized = view_ref.virtual_materialized_root_indices();
+        assert!(materialized.contains(&60));
+        assert!(!materialized.contains(&0));
+        assert!(view_ref.virtual_entity_releases() >= 8);
+        assert!(view_ref.virtual_window_updates() >= 1);
+        assert_eq!(view_ref.tree().visible_blocks().len(), materialized.len());
+        assert_eq!(view_ref.block_subscriptions.len(), materialized.len());
+        assert_eq!(view_ref.tree().markdown_text(cx), source);
+    });
+    let paragraph_60 = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| visible.entity.read(cx).display_text() == "Paragraph 60")
+            .expect("visible paragraph 60")
+            .entity
+            .clone()
+    });
+    vcx.update(|_window, cx| {
+        paragraph_60.update(cx, |block, cx| {
+            block
+                .record
+                .set_title(InlineTextTree::plain("Paragraph 60 edited"));
+            block.sync_render_cache();
+            cx.emit(BlockEvent::Changed);
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.document().text().contains("Paragraph 60 edited"));
+        assert!(view_ref.document().text().contains("Paragraph 79"));
+        assert!(!view_ref.has_pending_recovery_input());
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_active_block_id(None, cx);
+            view.update_virtual_materialization_window(0..8, cx);
+        });
+    });
+    vcx.read(|cx| {
+        assert!(
+            !view
+                .read(cx)
+                .virtual_materialized_root_indices()
+                .contains(&60)
+        );
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.update_virtual_materialization_window(60..66, cx);
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let visible_text = view_ref
+            .tree()
+            .visible_blocks()
+            .iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            visible_text
+                .iter()
+                .any(|text| text == "Paragraph 60 edited")
+        );
+        let text = view_ref.tree().markdown_text(cx);
+        assert!(text.contains("Paragraph 60 edited"));
+        assert!(text.contains("Paragraph 79"));
+    });
+}
+
+/// 常见拆分/合并编辑保持虚拟模式，只按权威源码范围局部提交并保留远端逻辑根。
+#[gpui::test]
+fn virtual_newline_and_merge_keep_virtual_and_preserve_remote_roots(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..80 {
+        if index > 0 {
+            source.push_str("\n\n");
+        }
+        source.push_str(&format!("Paragraph {index}"));
+    }
+    source.push('\n');
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| view.enable_virtual_materialization(cx));
+    });
+    let first = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        view_ref
+            .tree()
+            .visible_blocks()
+            .first()
+            .expect("first materialized root")
+            .entity
+            .clone()
+    });
+    vcx.update(|_window, cx| {
+        first.update(cx, |_block, cx| {
+            cx.emit(BlockEvent::RequestNewline {
+                trailing: InlineTextTree::plain("New block"),
+                source_already_mutated: false,
+                insert_before: false,
+            });
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let text = view_ref.document().text();
+        assert!(view_ref.tree().is_virtual());
+        assert!(!view_ref.has_pending_recovery_input());
+        assert!(text.starts_with("Paragraph 0\n\nNew block"));
+        assert!(text.contains("Paragraph 79"));
+        assert_eq!(view_ref.logical_root_count(), 81);
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 81);
+    });
+    let inserted = block_entity_by_text(&view, "New block", vcx);
+    vcx.update(|_window, cx| {
+        inserted.update(cx, |_block, cx| {
+            cx.emit(BlockEvent::RequestMergeIntoPrev {
+                content: InlineTextTree::plain("New block"),
+            });
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let text = view_ref.document().text();
+        assert!(view_ref.tree().is_virtual());
+        assert!(!view_ref.has_pending_recovery_input());
+        assert!(text.starts_with("Paragraph 0New block"));
+        assert!(text.contains("Paragraph 79"));
+        assert_eq!(view_ref.logical_root_count(), 80);
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 80);
+    });
+}
+
+/// 虚拟脚注从投影语义资料构建编号/回跳，跳转只物化目标根而不回退完整树。
+#[gpui::test]
+fn virtual_footnotes_use_projection_semantics_without_full_upgrade(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..298 {
+        source.push_str(&format!("Paragraph {index}\n\n"));
+    }
+    source.push_str("Reference [^n].\n\n[^n]: Note body.\n");
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        let binding = view_ref
+            .footnote_registry()
+            .binding("n")
+            .expect("footnote binding");
+        assert_eq!(binding.ordinal, Some(1));
+        assert!(binding.first_reference.is_some());
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 40);
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.jump_to_footnote_definition("n", cx));
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 40);
+        let active = view_ref.active_block_id().expect("definition active");
+        let block = view_ref
+            .tree()
+            .block_entity_by_id(active)
+            .expect("definition root materialized");
+        assert!(block.read(cx).kind().is_footnote_definition());
+        assert_eq!(view_ref.tree().root_index_for_entity(active), Some(299));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.jump_to_footnote_backref("n", cx));
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        let active = view_ref.active_block_id().expect("reference active");
+        let block = view_ref
+            .tree()
+            .block_entity_by_id(active)
+            .expect("reference root materialized");
+        assert_eq!(block.read(cx).kind(), crate::blocks::BlockKind::Paragraph);
+        assert_eq!(view_ref.tree().root_index_for_entity(active), Some(298));
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 40);
+    });
+}
+
+/// 跨屏全选/复制按逻辑计划顺序读取未物化中间块文本，不丢内容也不全量创建实体。
+#[gpui::test]
+fn virtual_select_all_copy_and_navigation_cover_unloaded_middle_blocks(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("Paragraph {index}\n\n"));
+    }
+    let (_dir, view, vcx) = open_view(&source, cx);
+    let first = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .first()
+            .expect("first block")
+            .entity
+            .clone()
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.select_all_rendered_blocks(cx));
+            let selected = view.selected_text_snapshot(cx).expect("selected text");
+            assert!(selected.starts_with("Paragraph 0"));
+            assert!(selected.ends_with("Paragraph 299"));
+            assert!(selected.contains("Paragraph 150"));
+            assert!(view.tree().is_virtual());
+            assert!(view.tree().virtual_materialized_root_indices().len() < 40);
+            view.focus_adjacent_block(first.entity_id(), true, None, false, cx);
+            let active = view.active_block_id().expect("next focused block");
+            assert_eq!(
+                view.tree()
+                    .block_entity_by_id(active)
+                    .expect("focused entity")
+                    .read(cx)
+                    .display_text(),
+                "Paragraph 1"
+            );
+        });
+    });
+}
+
+/// 复杂嵌套复制必须按投影绝对行范围读取原文，不能手工近似格式化丢子块或标记。
+#[gpui::test]
+fn virtual_complex_nested_copy_markdown_returns_exact_source_ranges(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("Filler {index}\n\n"));
+    }
+    source.push_str("- outer\n  - simple child\n\n");
+    source.push_str(
+        "> [!NOTE] 嵌套提示\n\
+> 第一段 **粗体**\n\
+>\n\
+> - 外层项\n\
+>   - 内层项 A\n\
+>   - 内层项 B\n\
+>\n\
+> > 内层引用\n\
+> > 尾巴\n\
+>\n\
+> | A | B |\n\
+> | --- | --- |\n\
+> | 1 | 2 |\n",
+    );
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        let metas = view_ref.tree().virtual_visible_block_metas(None);
+        let simple_root = metas
+            .iter()
+            .find(|meta| meta.fold_text.is_none() && meta.kind == BlockKind::BulletedListItem)
+            .expect("simple list root");
+        let simple_markdowns: Vec<String> = metas
+            .iter()
+            .filter(|meta| meta.root_index == simple_root.root_index)
+            .map(|meta| {
+                view_ref
+                    .tree()
+                    .virtual_block_markdown(meta.root_index, meta.record_id)
+                    .expect("simple nested markdown")
+            })
+            .collect();
+        assert!(simple_markdowns.contains(&"- outer\n  - simple child".to_owned()));
+        assert!(simple_markdowns.contains(&"  - simple child".to_owned()));
+
+        let complex_root = metas
+            .iter()
+            .find(|meta| matches!(meta.kind, BlockKind::Callout(_)))
+            .expect("complex nested callout");
+        let complex_markdowns: Vec<String> = metas
+            .iter()
+            .filter(|meta| meta.root_index == complex_root.root_index)
+            .map(|meta| {
+                view_ref
+                    .tree()
+                    .virtual_block_markdown(meta.root_index, meta.record_id)
+                    .expect("complex nested markdown")
+            })
+            .collect();
+        assert!(complex_markdowns.iter().any(|markdown| {
+            markdown.starts_with("> [!NOTE] 嵌套提示") && markdown.ends_with("> | 1 | 2 |")
+        }));
+        assert!(
+            complex_markdowns.contains(&"> - 外层项\n>   - 内层项 A\n>   - 内层项 B".to_owned())
+        );
+        assert!(complex_markdowns.contains(&">   - 内层项 A".to_owned()));
+        assert!(complex_markdowns.contains(&">   - 内层项 B".to_owned()));
+        assert!(complex_markdowns.contains(&"> > 内层引用\n> > 尾巴".to_owned()));
+        assert!(
+            complex_markdowns.contains(&"> | A | B |\n> | --- | --- |\n> | 1 | 2 |".to_owned())
+        );
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 64);
+    });
+}
+
+/// 虚拟整文重建必须严格保留末尾连续空行、Unicode 多行段落与根间空白字节，不得 trim。
+#[gpui::test]
+fn virtual_markdown_text_preserves_trailing_blank_lines_unicode_and_gaps(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..20 {
+        source.push_str(&format!("Filler {index}\n\n"));
+    }
+    source.push_str("Unicode 😀 第一行\n第二行 **粗体**\n\n\n");
+    source.push_str("- 项一\n- 项二\n\n\n\n");
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.enable_virtual_materialization(cx);
+            assert!(view.tree().is_virtual());
+            assert!(
+                view.tree().virtual_materialized_root_indices().len()
+                    < view.logical_root_count()
+            );
+            let text = view.tree().markdown_text(cx);
+            assert_eq!(
+                text.len(),
+                source.len(),
+                "virtual markdown text must preserve bytes exactly: materialized={:?} doc_len={} tail={:?}",
+                view.tree().virtual_materialized_root_indices(),
+                view.document().text().len(),
+                text.chars().rev().take(12).collect::<String>(),
+            );
+            assert_eq!(text, source);
+            view.update_virtual_materialization_window(20..22, cx);
+            let materialized_text = view.tree().markdown_text(cx);
+            assert_eq!(materialized_text.len(), source.len());
+            assert_eq!(materialized_text, source);
+        });
+    });
+    let list_item = block_entity_by_text(&view, "项二", vcx);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_active_block_id(Some(list_item.entity_id()), cx);
+        });
+    });
+    emit_block_text_change(&list_item, "项二改", vcx);
+    vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        assert!(
+            text.ends_with("- 项二改\n\n\n\n"),
+            "trailing blank lines must survive materialized list edit: {:?}",
+            text.chars().rev().take(24).collect::<String>()
+        );
+        assert!(text.contains("Unicode 😀 第一行\n第二行 **粗体**"));
+    });
+}
+
+/// 跨屏选择跨过未物化段落与巨型表格切片时文本、计数和投影高亮保持一致，表格仍只建可见切片。
+#[gpui::test]
+fn virtual_cross_screen_selection_and_table_slices_stay_consistent(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..180 {
+        source.push_str(&format!("Before {index}\n\n"));
+    }
+    source.push_str("| A | B |\n| --- | --- |\n");
+    for row in 0..250 {
+        source.push_str(&format!("| row {row} | value {row} |\n"));
+    }
+    for index in 0..180 {
+        source.push_str(&format!("\nAfter {index}\n"));
+    }
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.select_all_rendered_blocks(cx));
+            let selected = view.selected_text_snapshot(cx).expect("selected text");
+            for index in [0, 90, 179] {
+                assert!(selected.contains(&format!("Before {index}")));
+            }
+            for index in [0, 90, 179] {
+                assert!(selected.contains(&format!("After {index}")));
+            }
+            assert_eq!(
+                view.status_bar_contribution().selection_chars,
+                Some(crate::count_characters(&selected))
+            );
+            assert!(view.tree().is_virtual());
+            assert!(view.tree().virtual_materialized_root_indices().len() < 80);
+        });
+    });
+    // 跳转至表格中后段源码行，只物化目标表格切片单元格，跨块选择计数仍按逻辑块一致。
+    let table_start_line = 360;
+    let target_line = table_start_line + 2 + 200;
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(target_line, None, cx);
+            view.ensure_visible_virtual_table_cells(cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(view_ref.view_mode(), crate::MarkdownViewMode::Live);
+        assert!(view_ref.tree().is_virtual());
+        let cells = view_ref.virtual_table_cell_count();
+        assert!(cells > 0 && cells < 400, "bounded slice cells: {cells}");
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 80);
+        let selected = view_ref
+            .selected_text_snapshot(cx)
+            .expect("cross-screen selection survives table slice jump");
+        assert!(selected.contains("Before 179"));
+        assert!(selected.contains("After 179"));
+    });
+}
+
+/// 对端编辑前插根位后，虚拟窗格仍保留活动/IME 根实体、选区与焦点且窗口保持有界。
+#[gpui::test]
+fn virtual_external_sync_preserves_pinned_ime_and_shifts_identity(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("Paragraph {index}\n\n"));
+    }
+    let (_dir, view, vcx) = open_view(&source, cx);
+    let block = vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.update_virtual_materialization_window(60..61, cx);
+            let block = view
+                .tree()
+                .virtual_materialized_root(60)
+                .expect("root 60 materialized");
+            view.set_active_block_id(Some(block.entity_id()), cx);
+            block
+        })
+    });
+    vcx.update(|window, cx| {
+        window.activate_window();
+        block.update(cx, |block, cx| {
+            block.focus_handle.focus(window, cx);
+            block.composition_started(window, cx);
+            block.replace_and_mark_text_in_range(None, "zhong", None, window, cx);
+        });
+    });
+    let active_before = block.entity_id();
+    replace_document_range(&view, 0..0, "Prefix\n\n", vcx);
+    for _ in 0..4 {
+        let _ = vcx
+            .update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+        if vcx.read(|cx| {
+            view.read(cx).prepared_projection_revision()
+                == Some(view.read(cx).document().revision())
+        }) {
+            break;
+        }
+        vcx.run_until_parked();
+    }
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        assert!(block.read(cx).has_ime_composition());
+        assert_eq!(view_ref.active_block_id(), Some(active_before));
+        assert_eq!(
+            view_ref.tree().root_index_for_entity(active_before),
+            Some(61)
+        );
+        assert!(view_ref.document().text().starts_with("Prefix"));
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() < 60);
+    });
+    vcx.update(|window, cx| {
+        block.update(cx, |block, cx| {
+            block.composition_ended(CompositionEnd::Cancelled, window, cx);
+        });
+    });
+}
+
+/// 字节阈值优先于根数：少量根的大文档也进入虚拟路径，不回落首帧全量实体。
+#[gpui::test]
+fn byte_threshold_virtualizes_few_root_large_document(cx: &mut TestAppContext) {
+    let block = format!("{}\n\n", "x".repeat(20_000));
+    let source = block.repeat(32);
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.tree().is_virtual());
+        assert_eq!(view_ref.logical_root_count(), 32);
+        assert!(view_ref.tree().virtual_materialized_root_indices().len() == 8);
+    });
+}
+
 /// 共享 mutation 日志 lag 后必须原子重订阅并继续同步外部编辑，后续本地输入不再永久进入待恢复。
 #[gpui::test]
 fn live_mutation_log_resubscribes_after_lag_and_accepts_followup_edit(cx: &mut TestAppContext) {

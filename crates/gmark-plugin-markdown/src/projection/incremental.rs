@@ -14,15 +14,20 @@ use gmark_document::{DocumentError, DocumentSnapshot, Revision};
 use gmark_document_core::DocumentMutationMap;
 use gmark_document_runtime::DocumentId;
 
+use crate::blocks::BlockRecord;
 use crate::markdown::footnote::parse_footnote_definition_head;
 use crate::markdown::image::{ImageReferenceDefinitions, parse_image_reference_definitions};
 use crate::markdown::link::{LinkReferenceDefinitions, parse_link_reference_definitions};
 
 use super::block_rules::{parse_html_block_start, parse_html_close_tag_name};
-use super::nodes::{prepare_projection_nodes, prepare_projection_region};
-use super::region_rules::{HtmlBlockStart, parse_opening_fence, pending_inline_code_run_len};
+use super::nodes::{prepare_projection_nodes, prepare_projection_region_at};
+use super::region_rules::{
+    HtmlBlockStart, parse_list_marker, parse_opening_fence, pending_inline_code_run_len,
+};
 use super::region_tree::{self, ProjectionKeyIter, RegionEntry, TreeWork};
-use super::scanner::{scan_projection_region_at, scan_projection_regions};
+use super::scanner::{
+    collect_list_item_region, scan_projection_region_at, scan_projection_regions,
+};
 use super::{PreparedBlockNode, ProjectionRegion, ProjectionRegionKind};
 
 /// 初始局部扫描预算；超过任一上限都必须回退到后台完整解析。
@@ -291,6 +296,18 @@ pub struct ProjectionEntryRef<'a> {
     pub forward_dependency: bool,
 }
 
+/// 顶层根块的只读定位视图；不复制节点或源码，供按需实体物化与行列描述使用。
+#[derive(Clone, Debug)]
+pub struct ProjectionRootRef<'a> {
+    pub ordinal: usize,
+    pub entry_index: usize,
+    pub region: ProjectionRegion,
+    pub local_ordinal: usize,
+    pub produced: usize,
+    pub node: Option<&'a PreparedBlockNode>,
+    pub nodes: Option<&'a Arc<[PreparedBlockNode]>>,
+}
+
 /// 局部范围迭代器；只展开覆盖请求区间的树路径与叶块。
 pub struct ProjectionEntries<'a> {
     inner: ProjectionKeyIter<'a>,
@@ -391,6 +408,206 @@ impl PreparedProjection {
     /// 返回顶层区域总数，按序号或位置访问前先据此做边界判断。
     pub fn region_count(&self) -> usize {
         self.tree.metrics().regions
+    }
+
+    /// 返回全部顶层根块总数，来自区域持久累计，O(1) 读取。
+    pub fn root_count(&self) -> usize {
+        self.tree.metrics().roots
+    }
+
+    /// 按根序号定位根块节点与源码范围，不物化其他根实体。
+    pub fn root_ref(&self, ordinal: usize) -> Option<ProjectionRootRef<'_>> {
+        let lookup = region_tree::lookup_root(self.tree.as_ref(), 0, 0, 0, ordinal)?;
+        let produced = lookup.entry.produced_roots();
+        if produced == 0 || lookup.local_ordinal >= produced {
+            return None;
+        }
+        let nodes = lookup.entry.node.as_ref();
+        let node = nodes.and_then(|nodes| nodes.get(lookup.local_ordinal));
+        Some(ProjectionRootRef {
+            ordinal,
+            entry_index: lookup.index,
+            region: lookup.region,
+            local_ordinal: lookup.local_ordinal,
+            produced,
+            node,
+            nodes,
+        })
+    }
+
+    /// 推导指定根块的源码字节范围；单根区域直接返回区域范围，多根列表/表格才解析局部行偏移。
+    pub fn root_range(&self, ordinal: usize) -> Option<Range<u64>> {
+        let root = self.root_ref(ordinal)?;
+        if root.produced <= 1 {
+            return Some(root.region.bytes.start as u64..root.region.bytes.end as u64);
+        }
+        let markdown = self.region_markdown(root.entry_index).ok()?;
+        let lines = markdown.split('\n').collect::<Vec<_>>();
+        let mut line_offsets = Vec::with_capacity(lines.len());
+        let mut cursor = 0usize;
+        for (index, line) in lines.iter().enumerate() {
+            line_offsets.push(cursor);
+            cursor = cursor.checked_add(line.len())?;
+            if index + 1 < lines.len() {
+                cursor = cursor.checked_add(1)?;
+            }
+        }
+        if cursor != markdown.len() {
+            return None;
+        }
+        let local = match root.region.kind {
+            ProjectionRegionKind::List if root.produced > 1 => {
+                let mut rel = 0usize;
+                let mut target = None;
+                for index in 0..root.produced {
+                    let marker = parse_list_marker(lines.get(rel)?)?;
+                    let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+                    if end <= rel || end > lines.len() {
+                        return None;
+                    }
+                    if index == root.local_ordinal {
+                        target = Some(rel..end);
+                        break;
+                    }
+                    rel = end;
+                }
+                target?
+            }
+            ProjectionRegionKind::RootTableCandidate
+                if root.produced == lines.len() && root.local_ordinal < lines.len() =>
+            {
+                root.local_ordinal..root.local_ordinal + 1
+            }
+            _ => return None,
+        };
+        let start_line = local.start;
+        let last_line = local.end.checked_sub(1)?;
+        let start = *line_offsets.get(start_line)?;
+        let end = line_offsets
+            .get(last_line)?
+            .checked_add(lines.get(last_line)?.len())?;
+        let base = root.region.bytes.start;
+        Some((base + start) as u64..(base + end) as u64)
+    }
+
+    /// 按绝对行范围读取指定逻辑根所属区域内的原文；嵌套块复制直接返回精确源码切片。
+    pub fn source_text_for_lines(&self, ordinal: usize, lines: Range<usize>) -> Option<String> {
+        let root = self.root_ref(ordinal)?;
+        let region = root.region;
+        if lines.start >= lines.end
+            || lines.start < region.lines.start
+            || lines.end > region.lines.end
+        {
+            return None;
+        }
+        let markdown = self.region_markdown(root.entry_index).ok()?;
+        let split = markdown.split('\n').collect::<Vec<_>>();
+        let mut offsets = Vec::with_capacity(split.len());
+        let mut cursor = 0usize;
+        for (index, line) in split.iter().enumerate() {
+            offsets.push(cursor);
+            cursor = cursor.checked_add(line.len())?;
+            if index + 1 < split.len() {
+                cursor = cursor.checked_add(1)?;
+            }
+        }
+        if cursor != markdown.len() {
+            return None;
+        }
+        let local_start = lines.start.checked_sub(region.lines.start)?;
+        let local_end = lines.end.checked_sub(region.lines.start)?;
+        let last = local_end.checked_sub(1)?;
+        let start = *offsets.get(local_start)?;
+        let end = offsets.get(last)?.checked_add(split.get(last)?.len())?;
+        markdown.get(start..end).map(str::to_owned)
+    }
+
+    /// 一次遍历推导全部逻辑根块的源码范围；供整文备份与虚拟基线安装避免多根区域反复读文本。
+    pub fn root_ranges(&self) -> Option<Vec<Range<u64>>> {
+        let total = self.root_count();
+        let mut ranges = Vec::with_capacity(total);
+        for entry in self.entries() {
+            let produced = match entry.node {
+                Some(nodes) => nodes.len(),
+                None => usize::from(entry.region.kind != ProjectionRegionKind::Blank),
+            };
+            if produced == 0 {
+                continue;
+            }
+            if produced == 1 {
+                ranges.push(entry.region.bytes.start as u64..entry.region.bytes.end as u64);
+                continue;
+            }
+            let markdown = self.region_markdown(entry.index).ok()?;
+            let lines = markdown.split('\n').collect::<Vec<_>>();
+            let mut line_offsets = Vec::with_capacity(lines.len());
+            let mut cursor = 0usize;
+            for (index, line) in lines.iter().enumerate() {
+                line_offsets.push(cursor);
+                cursor = cursor.checked_add(line.len())?;
+                if index + 1 < lines.len() {
+                    cursor = cursor.checked_add(1)?;
+                }
+            }
+            if cursor != markdown.len() {
+                return None;
+            }
+            let base = entry.region.bytes.start as u64;
+            let mut push_local = |start_line: usize, end_line: usize| -> Option<()> {
+                let start = *line_offsets.get(start_line)?;
+                let last_line = end_line.checked_sub(1)?;
+                let end = line_offsets
+                    .get(last_line)?
+                    .checked_add(lines.get(last_line)?.len())?;
+                ranges.push(base.saturating_add(start as u64)..base.saturating_add(end as u64));
+                Some(())
+            };
+            match entry.region.kind {
+                ProjectionRegionKind::List => {
+                    let mut rel = 0usize;
+                    for _ in 0..produced {
+                        let marker = parse_list_marker(lines.get(rel)?)?;
+                        let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+                        if end <= rel || end > lines.len() {
+                            return None;
+                        }
+                        push_local(rel, end)?;
+                        rel = end;
+                    }
+                }
+                ProjectionRegionKind::RootTableCandidate if produced == lines.len() => {
+                    for line in 0..lines.len() {
+                        push_local(line, line + 1)?;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        (ranges.len() == total).then_some(ranges)
+    }
+
+    /// 按根块范围读取其源码；仅用于目标根块物化或保存备份，不复制未触及根块。
+    pub fn root_source_text(&self, ordinal: usize) -> Option<String> {
+        let range = self.root_range(ordinal)?;
+        self.snapshot
+            .text_for_range(usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?)
+            .ok()
+    }
+
+    /// 克隆单个根块的轻量节点用于按需物化；未解析区域回退为当前区域原始 Markdown。
+    pub fn root_node(&self, ordinal: usize) -> Option<PreparedBlockNode> {
+        let root = self.root_ref(ordinal)?;
+        if let Some(node) = root.node {
+            return Some(node.clone());
+        }
+        if root.region.kind == ProjectionRegionKind::Blank {
+            return None;
+        }
+        let markdown = self.region_markdown(root.entry_index).ok()?;
+        Some(
+            PreparedBlockNode::leaf(BlockRecord::raw_markdown(markdown))
+                .with_source_lines(root.region.lines.clone()),
+        )
     }
 
     /// 返回完整解析得到的链接引用定义索引，增量路径未改动定义时直接复用。
@@ -1022,11 +1239,11 @@ fn apply_incremental(
                 lines: 0..slice.len(),
                 bytes: 0..0,
             };
-            let prepared = prepare_projection_region(slice, &local_region, true).ok_or(
-                ProjectionUpdateError::InconsistentProjection {
-                    detail: "node preparation returned no node for non-blank region",
-                },
-            )?;
+            let prepared =
+                prepare_projection_region_at(slice, &local_region, true, region.lines.start)
+                    .ok_or(ProjectionUpdateError::InconsistentProjection {
+                        detail: "node preparation returned no node for non-blank region",
+                    })?;
             Some(prepared)
         };
         let flag = region_has_forward_dependency(region.kind, slice, region.lines.start == 0);

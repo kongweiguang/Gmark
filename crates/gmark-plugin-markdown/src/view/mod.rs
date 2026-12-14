@@ -159,6 +159,8 @@ pub struct MarkdownView {
     pub(super) visible_render_cache_dirty: bool,
     /// 折叠/实体缓存实际重建次数；供回归确认普通帧不重建全量索引。
     pub(super) visible_render_cache_rebuilds: u64,
+    /// 虚拟模式逻辑块 record_id 到顶层根序号的映射，供从行计划定位需物化根。
+    pub(super) virtual_record_root_index: HashMap<u128, usize>,
     pub(super) tree: DocumentTree,
     pub(super) footnote_registry: Arc<FootnoteRegistry>,
     pub(super) render_assets: SharedRenderAssetManager,
@@ -313,12 +315,13 @@ impl MarkdownView {
             visible_render_cache: None,
             visible_render_cache_dirty: true,
             visible_render_cache_rebuilds: 0,
+            virtual_record_root_index: HashMap::new(),
             tree: DocumentTree::new(Vec::new()),
             footnote_registry: Arc::new(FootnoteRegistry::default()),
             render_assets: SharedRenderAssetManager::default(),
             asset_sync_state: asset_sync::AssetSyncState::default(),
             prepared_projection: None,
-            projection_runtime: projection_runtime::ProjectionRuntime::default(),
+            projection_runtime: projection_runtime::ProjectionRuntime::new_for_view(),
             layout_cache_state: layout_cache_wiring::ViewLayoutCacheState::default(),
             block_subscriptions: HashMap::new(),
             active_block_id: None,

@@ -115,10 +115,17 @@ impl MarkdownView {
                     (rel.saturating_mul(produced) / span).min(produced - 1)
                 };
                 let root_index = root_range.start + offset;
-                let entity = self.tree.root_blocks().get(root_index).cloned();
-                let entity_id = entity.as_ref().map(Entity::entity_id);
-                let record_id = entity_id.and_then(|id| self.tree.stable_block_record_id(id));
-                (Some(root_index), entity_id, record_id)
+                if self.tree.is_virtual() {
+                    let entity = self.tree.virtual_materialized_root(root_index);
+                    let entity_id = entity.as_ref().map(Entity::entity_id);
+                    let record_id = self.tree.logical_root_record_id(root_index);
+                    (Some(root_index), entity_id, record_id)
+                } else {
+                    let entity = self.tree.root_blocks().get(root_index).cloned();
+                    let entity_id = entity.as_ref().map(Entity::entity_id);
+                    let record_id = entity_id.and_then(|id| self.tree.stable_block_record_id(id));
+                    (Some(root_index), entity_id, record_id)
+                }
             }
         } else {
             (None, None, None)

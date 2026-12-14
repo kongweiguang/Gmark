@@ -32,7 +32,8 @@ pub struct MarkdownAccessibilityContext<'a> {
     pub search_visible: bool,
     pub navigation_visible: bool,
     pub caret: Option<(u64, usize)>,
-    pub raw_source_text: &'a str,
+    /// 仅 Source 模式携带按上行/字节预算截断的源码片段；渲染模式为 `None`，避免整篇拷贝。
+    pub raw_source_text: Option<&'a str>,
     pub tree: &'a DocumentTree,
     pub active_block: Option<&'a Entity<Block>>,
     pub collapsed_headings: &'a std::collections::HashMap<String, bool>,
@@ -47,7 +48,10 @@ pub fn build_markdown_accessibility_snapshot(
 ) -> PaneAccessibilitySnapshot {
     let mode: AccessibilityMode = ctx.mode.into();
     let (lines, folds) = match ctx.mode {
-        MarkdownViewMode::Source => (collect_source_lines(ctx.raw_source_text), Vec::new()),
+        MarkdownViewMode::Source => (
+            collect_source_lines(ctx.raw_source_text.unwrap_or_default()),
+            Vec::new(),
+        ),
         MarkdownViewMode::Live | MarkdownViewMode::Preview | MarkdownViewMode::Split => {
             collect_rendered_lines_and_folds(
                 ctx.tree,
@@ -169,6 +173,7 @@ pub fn focus_math_grid_cell(block: &mut Block, row: usize, column: usize) -> boo
     session.editor_mut().set_cursor(cursor).is_ok()
 }
 
+/// 将已按预算截断的源码切成最多 `MAX_EXPOSED_LINES` 行；单行超长内容仍交统一 `bounded()` 裁剪。
 fn collect_source_lines(raw: &str) -> Vec<(u64, String)> {
     raw.split('\n')
         .take(MAX_EXPOSED_LINES)
@@ -183,6 +188,13 @@ fn collect_rendered_lines_and_folds(
     collapsed_callouts: &std::collections::HashMap<String, bool>,
     cx: &App,
 ) -> (Vec<(u64, String)>, Vec<AccessibilityFold>) {
+    if tree.is_virtual() {
+        return collect_virtual_rendered_lines_and_folds(
+            tree,
+            collapsed_headings,
+            collapsed_callouts,
+        );
+    }
     let mut lines = Vec::new();
     let mut folds = Vec::new();
     for (index, visible) in tree
@@ -212,6 +224,65 @@ fn collect_rendered_lines_and_folds(
                 }),
             });
         }
+    }
+    (lines, folds)
+}
+
+/// 虚拟模式下只读取有界逻辑记录生成无障碍行与折叠元数据，避免整树实体遍历。
+fn collect_virtual_rendered_lines_and_folds(
+    tree: &DocumentTree,
+    collapsed_headings: &std::collections::HashMap<String, bool>,
+    collapsed_callouts: &std::collections::HashMap<String, bool>,
+) -> (Vec<(u64, String)>, Vec<AccessibilityFold>) {
+    use std::collections::HashMap;
+
+    use crate::blocks::BlockKind;
+    use crate::view_state::{callout_view_key, heading_view_key};
+
+    let blocks = tree.virtual_accessible_blocks(MAX_EXPOSED_LINES);
+    let mut lines = Vec::with_capacity(blocks.len());
+    let mut folds = Vec::new();
+    let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
+    let mut callout_counts: HashMap<(String, String), usize> = HashMap::new();
+    for (index, (kind, text)) in blocks.into_iter().enumerate() {
+        let line_id = index as u64;
+        match kind {
+            BlockKind::Heading { level } => {
+                let count = heading_counts.entry((level, text.clone())).or_insert(0);
+                let occurrence = *count;
+                *count += 1;
+                let level_tag = format!("h{level}");
+                let key = heading_view_key(&[level_tag.as_str()], &text, occurrence);
+                let collapsed = collapsed_headings.get(&key).copied().unwrap_or(false);
+                folds.push(AccessibilityFold {
+                    start_line: line_id,
+                    end_line: line_id,
+                    collapsed,
+                    target: Some(AccessibilityFoldTarget::Rendered { key, heading: true }),
+                });
+            }
+            BlockKind::Callout(variant) => {
+                let variant_key = variant.marker().to_owned();
+                let count = callout_counts
+                    .entry((variant_key.clone(), text.clone()))
+                    .or_insert(0);
+                let occurrence = *count;
+                *count += 1;
+                let key = callout_view_key(&[], &variant_key, &text, occurrence);
+                let collapsed = collapsed_callouts.get(&key).copied().unwrap_or(false);
+                folds.push(AccessibilityFold {
+                    start_line: line_id,
+                    end_line: line_id,
+                    collapsed,
+                    target: Some(AccessibilityFoldTarget::Rendered {
+                        key,
+                        heading: false,
+                    }),
+                });
+            }
+            _ => {}
+        }
+        lines.push((line_id, text));
     }
     (lines, folds)
 }
