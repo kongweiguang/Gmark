@@ -37,6 +37,57 @@ function Assert-TestThrows {
     }
 }
 
+function New-TestStaleUnixSocket {
+    param(
+        [Parameter(Mandatory = $true)][string]$SocketPath,
+        [Parameter(Mandatory = $true)][string]$ScratchDir
+    )
+    # Bind a real AF_UNIX socket in a short-lived child process and terminate it
+    # without closing the socket, reproducing the stale socket file left by a
+    # killed GMark process without starting any desktop or touching user files.
+    $socketDir = Split-Path -Parent $SocketPath
+    New-Item -ItemType Directory -Force -Path $socketDir,$ScratchDir -ErrorAction Stop | Out-Null
+    $helper = Join-Path $ScratchDir 'hold-socket.ps1'
+    $helperText = @'
+param([string]$SocketPath, [string]$ReadyPath)
+$ErrorActionPreference = 'Stop'
+$sock = [System.Net.Sockets.Socket]::new(
+    [System.Net.Sockets.AddressFamily]::Unix,
+    [System.Net.Sockets.SocketType]::Stream,
+    [System.Net.Sockets.ProtocolType]::Unspecified)
+$sock.Bind([System.Net.Sockets.UnixDomainSocketEndPoint]::new($SocketPath))
+[IO.File]::WriteAllText($ReadyPath, 'bound')
+Start-Sleep -Seconds 30
+'@
+    [IO.File]::WriteAllText($helper, $helperText, [Text.UTF8Encoding]::new($false))
+    $ready = Join-Path $ScratchDir ('ready-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
+    $pwshPath = (Get-Process -Id $PID).Path
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $pwshPath
+    $psi.Arguments = '-NoProfile -NonInteractive -File "' + $helper + '" "' + $SocketPath + '" "' + $ready + '"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = $null
+    try {
+        $proc = [Diagnostics.Process]::Start($psi)
+        if ($null -eq $proc) { throw 'failed to start socket holder child process' }
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ([DateTime]::UtcNow -lt $deadline -and -not (Test-Path -LiteralPath $ready -PathType Leaf)) {
+            if ($proc.HasExited) { throw 'socket holder exited before binding' }
+            Start-Sleep -Milliseconds 50
+        }
+        if (-not (Test-Path -LiteralPath $ready -PathType Leaf)) { throw 'timed out waiting for AF_UNIX bind' }
+        if (-not $proc.HasExited) { $proc.Kill() }
+        $null = $proc.WaitForExit(5000)
+    }
+    finally {
+        if ($null -ne $proc) { $proc.Dispose() }
+    }
+    if (-not (Test-Path -LiteralPath $SocketPath -PathType Leaf)) {
+        throw "AF_UNIX socket artifact was not left after child termination: $SocketPath"
+    }
+}
+
 function Remove-TestSandbox {
     param([string]$Sandbox)
     # The test owns this unique sandbox under the system temp directory; verify
@@ -124,6 +175,35 @@ try {
     [IO.Directory]::Delete($childLink)
     $removedChild = Release-BenchOwnedProfile -State $state -Path $childReparseProfile
     Assert-TestCondition $removedChild.Removed 'profile should release after descendant junction is removed'
+
+    # 4b. Exact IO_REPARSE_TAG_AF_UNIX detection: a real stale Windows AF_UNIX
+    # socket with an arbitrary non-gmi filename must be accepted and removed,
+    # while junction/symlink tags and a directory junction using a socket-like
+    # filename stay rejected. This proves the decision uses the reparse tag,
+    # not a filename allowlist.
+    $socketProfile = New-BenchOwnedProfile -State $state
+    $socketPath = Join-Path $socketProfile 'runtime\arbitrary-local-socket.sock'
+    New-TestStaleUnixSocket -SocketPath $socketPath -ScratchDir (Join-Path $sandbox 'socket-helper')
+    $socketAttrs = (Get-Item -LiteralPath $socketPath -Force).Attributes
+    Assert-TestCondition (($socketAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) 'AF_UNIX artifact must carry ReparsePoint attribute'
+    $socketTag = Get-BenchReparseTag -Path $socketPath
+    Assert-TestCondition ([uint32]$socketTag -eq [uint32]2147483683) "AF_UNIX reparse tag mismatch: 0x$('{0:X8}' -f $socketTag)"
+    Assert-TestCondition (Test-BenchAllowedProfileReparse -Tag ([uint32]$socketTag)) 'AF_UNIX tag must be allowed inside profile'
+    Assert-TestCondition (-not (Test-BenchAllowedProfileReparse -Tag ([uint32]2684354563))) 'mount-point/junction tag must stay rejected'
+    Assert-TestCondition (-not (Test-BenchAllowedProfileReparse -Tag ([uint32]2684354572))) 'symlink tag must stay rejected'
+    $socketReleased = Release-BenchOwnedProfile -State $state -Path $socketProfile
+    Assert-TestCondition ($socketReleased.Removed -and -not (Test-Path -LiteralPath $socketPath) -and -not (Test-Path -LiteralPath $socketProfile)) 'AF_UNIX socket profile must be removed cleanly'
+
+    $socketNameJunctionProfile = New-BenchOwnedProfile -State $state
+    $fakeSocketDir = Join-Path $socketNameJunctionProfile 'runtime'
+    New-Item -ItemType Directory -Path $fakeSocketDir -ErrorAction Stop | Out-Null
+    $fakeSocketPath = Join-Path $fakeSocketDir 'gmi-0123456789abcdef01234567.sock'
+    New-Item -ItemType Junction -Path $fakeSocketPath -Target $outside -ErrorAction Stop | Out-Null
+    Assert-TestThrows { Release-BenchOwnedProfile -State $state -Path $socketNameJunctionProfile } 'junction with socket-like filename must be rejected by tag, not name'
+    Assert-TestCondition (Test-Path -LiteralPath $outsideMarker) 'socket-like junction target must remain untouched'
+    [IO.Directory]::Delete($fakeSocketPath)
+    $removedFakeSocket = Release-BenchOwnedProfile -State $state -Path $socketNameJunctionProfile
+    Assert-TestCondition $removedFakeSocket.Removed 'profile should release after socket-like junction is removed'
 
     # 5. Missing owned target must throw, not be silently ignored.
     $missingProfile = New-BenchOwnedProfile -State $state

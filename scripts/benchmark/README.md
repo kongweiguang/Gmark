@@ -68,6 +68,7 @@ pwsh -NoProfile -File scripts/benchmark/recompute-bench-summary.ps1 `
 - 每次运行生成唯一 `RunId`；profile 名为 12 位十六进制（短于 Windows AF_UNIX 107 字节限制），使用不带 `-Force` 的独占创建；已存在目录不会被复用或覆盖。
 - 所有 profile 都在本次运行的内存所有权表中注册（路径 + `RunId`）；只有已注册、位于 `BenchRoot\p` 且实际绝对路径在系统临时目录内的目标才能释放。
 - 释放前拒绝：unowned、越界路径、profile 根目录本身、无效名称、缺失/非目录目标、目标或祖先/子树中的 junction/symlink；删除使用 `-ErrorAction Stop`，不吞错，删除后验证路径消失。
+- profile 树内的 reparse point 通过 `GetFileInformationByHandleEx(FileAttributeTagInfo)`（带 `FILE_FLAG_OPEN_REPARSE_POINT`）读取真实 tag：仅放行非目录的 `IO_REPARSE_TAG_AF_UNIX`（`0x80000023`）socket 文件，所有 symlink、目录联接、其他未知 tag 及 tag 查询失败仍拒绝；判定不依赖文件名白名单，祖先链检查仍拒绝任何 reparse point。
 - 冷启动每个样本独立 profile 并在样本 finally 释放；暖启动整个场景共享一个 owned profile，在所有样本后只释放一次；`warmup`、版本探测和场景异常也通过同一所有权路径清理。顶层 finally 会汇总并抛出任何残留清理错误。
 - `-KeepProfiles` 不删除 profile，而是标记 kept 并保留到运行结束；`kept_profiles` 写入 `summary.json` 便于手动清理。下次运行不会复用这些目录。
 - 编译出的 `GMarkBenchDriver-<RunId>.dll` 使用每次运行唯一路径，不删除或覆盖固定名称 DLL，避免并行运行互删。

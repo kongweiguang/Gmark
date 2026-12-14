@@ -64,10 +64,103 @@ function Assert-BenchNoReparseAncestry {
     }
 }
 
+if (-not ('GMarkBenchReparseNative' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class GMarkBenchReparseNative {
+    public const uint IO_REPARSE_TAG_AF_UNIX = 0x80000023;
+    private const uint FILE_READ_ATTRIBUTES = 0x00000080;
+    private const uint FILE_SHARE_ALL = 0x00000007;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+    private const int FileAttributeTagInfo = 9;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILE_ATTRIBUTE_TAG_INFO {
+        public uint FileAttributes;
+        public uint ReparseTag;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(
+        IntPtr hFile,
+        int fileInformationClass,
+        out FILE_ATTRIBUTE_TAG_INFO fileInformation,
+        uint bufferSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    // Query the reparse tag on the entry itself (OPEN_REPARSE_POINT prevents
+    // following symlinks/junctions). Throws on any Win32 failure so callers fail
+    // closed instead of guessing from the name or extension.
+    public static uint GetReparseTag(string path) {
+        IntPtr handle = CreateFileW(
+            path,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_ALL,
+            IntPtr.Zero,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            IntPtr.Zero);
+        if (handle == new IntPtr(-1)) {
+            throw new Win32Exception(
+                Marshal.GetLastWin32Error(),
+                "CreateFileW failed while querying reparse tag: " + path);
+        }
+        try {
+            FILE_ATTRIBUTE_TAG_INFO info;
+            uint size = (uint)Marshal.SizeOf(typeof(FILE_ATTRIBUTE_TAG_INFO));
+            if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, out info, size)) {
+                throw new Win32Exception(
+                    Marshal.GetLastWin32Error(),
+                    "GetFileInformationByHandleEx failed while querying reparse tag: " + path);
+            }
+            return info.ReparseTag;
+        }
+        finally {
+            CloseHandle(handle);
+        }
+    }
+}
+'@
+}
+
+function Get-BenchReparseTag {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    # Resolve through the exact IO_REPARSE_TAG_* value rather than a file-name
+    # or extension allowlist; query errors propagate and keep cleanup fail-closed.
+    $full = Get-BenchPathRoot -Path $Path
+    return [uint32][GMarkBenchReparseNative]::GetReparseTag($full)
+}
+
+function Test-BenchAllowedProfileReparse {
+    param([Parameter(Mandatory = $true)][uint32]$Tag)
+    # Only a non-directory AF_UNIX socket reparse tag is safe to remove inside an
+    # owned profile. Symlinks, directory junctions and unknown reparse tags stay rejected.
+    return ($Tag -eq [uint32]2147483683)
+}
+
 function Assert-BenchTreeHasNoReparse {
     param([Parameter(Mandatory = $true)][string]$Path)
-    # A profile tree must not contain junctions/symlinks before recursive removal;
-    # inspect entries without descending into a reparse point, then fail loudly.
+    # A profile tree must not contain junctions/symlinks before recursive removal.
+    # Windows AF_UNIX sockets are tagged IO_REPARSE_TAG_AF_UNIX (0x80000023) and
+    # are not redirects; allow only that exact non-directory tag and reject every
+    # other reparse point, never descending into one.
     if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
         throw "Expected profile directory does not exist: $Path"
     }
@@ -78,7 +171,12 @@ function Assert-BenchTreeHasNoReparse {
         $info = [IO.DirectoryInfo]::new($directory)
         foreach ($entry in $info.EnumerateFileSystemInfos()) {
             if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Refusing reparse point inside benchmark profile: $($entry.FullName)"
+                $tag = Get-BenchReparseTag -Path $entry.FullName
+                $isDirectory = (($entry.Attributes -band [IO.FileAttributes]::Directory) -ne 0)
+                if (-not $isDirectory -and (Test-BenchAllowedProfileReparse -Tag $tag)) {
+                    continue
+                }
+                throw "Refusing reparse point inside benchmark profile: $($entry.FullName) (tag=0x$('{0:X8}' -f $tag), directory=$isDirectory)"
             }
             if ($entry -is [IO.DirectoryInfo]) { $stack.Push($entry.FullName) }
         }
