@@ -28,6 +28,8 @@ enum PersistedContent {
 }
 
 impl PersistedContent {
+    /// 快照基线使用 SourceDocument 的状态令牌、结构计数与轻量校验和快速排除，
+    /// 仅轻量指标相等但状态不同才精确比较；独立文本基线直接按长度与字节比较。
     fn matches(&self, document: &SourceDocument) -> bool {
         match self {
             Self::Snapshot(snapshot) => document.content_matches_snapshot(snapshot),
@@ -37,15 +39,13 @@ impl PersistedContent {
 }
 
 /// 普通文件的 Rope 后端。selection 与正文 history 由共享 Controller 协调，
-/// 磁盘身份只用于冲突检测。
+/// 磁盘身份只用于冲突检测；行索引与结构统计由 SourceDocument 增量维护。
 #[derive(Clone)]
 pub struct ResidentDocument {
     document: SourceDocument,
     encoding: TextEncoding,
     persisted_content: PersistedContent,
     source_identity: FileIdentity,
-    lines: Arc<[Range<u64>]>,
-    structural_units: u64,
 }
 
 impl ResidentDocument {
@@ -57,21 +57,18 @@ impl ResidentDocument {
         )
     }
 
+    /// 接管已构造的 SourceDocument 时不再物化全文，直接把同一快照作为持久化基线。
     pub fn from_source_document(
         document: SourceDocument,
         encoding: TextEncoding,
         source_identity: FileIdentity,
     ) -> Self {
         let persisted_snapshot = document.snapshot();
-        let normalized = document.text();
-        let (lines, structural_units) = build_source_metrics(&normalized);
         Self {
             document,
             encoding,
             persisted_content: PersistedContent::Snapshot(persisted_snapshot),
             source_identity,
-            lines,
-            structural_units,
         }
     }
 
@@ -83,10 +80,9 @@ impl ResidentDocument {
         &mut self.document
     }
 
-    /// 兼容 Markdown controller 的 SourceDocument transaction 后重建通用行坐标。
-    pub fn refresh_source_state(&mut self) {
-        self.rebuild_lines();
-    }
+    /// 保留 Markdown controller 的兼容入口；SourceDocument 已随每次事务/撤销增量维护指标，
+    /// 因此这里不再重建整份行数组或重扫正文。
+    pub fn refresh_source_state(&mut self) {}
 
     pub fn revision(&self) -> u64 {
         self.document.revision().get()
@@ -119,6 +115,7 @@ impl ResidentDocument {
         self.document.is_empty()
     }
 
+    /// 判断当前正文是否仍与持久化基线相等；快路径避免为每次撤销/重做扫描全文。
     pub fn is_pristine(&self) -> bool {
         self.persisted_content.matches(&self.document)
     }
@@ -131,31 +128,29 @@ impl ResidentDocument {
         self.persisted_content = PersistedContent::Snapshot(snapshot);
     }
 
+    /// 外部文本基线沿用既有精确比较，长文只在长度相同时比较字节，不新增第二摘要或公共接口。
     pub fn mark_persisted_text(&mut self, text: impl Into<Arc<str>>) {
         self.persisted_content = PersistedContent::Materialized(text.into());
     }
 
+    /// 返回逻辑行数；由 Rope 行摘要直接计算，不维护额外的整份行数组。
     pub fn line_count(&self) -> u64 {
-        self.lines.len() as u64
+        self.document.line_count()
     }
 
+    /// 返回增量维护的结构符号数，供会话 profile 与统计读取。
     pub fn structural_units(&self) -> u64 {
-        self.structural_units
+        self.document.structural_units()
     }
 
+    /// 通过安全行接口查询逻辑行范围，保留行尾换行与末尾空行哨兵。
     pub fn line_range(&self, line: u64) -> Option<Range<u64>> {
-        self.lines.get(usize::try_from(line).ok()?).cloned()
+        self.document.line_range(line)
     }
 
+    /// 将合法字节偏移映射到逻辑行，文件尾偏移归入最后一行并与 Paged 语义一致。
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
-        if offset > self.len() {
-            return None;
-        }
-        let index = self
-            .lines
-            .partition_point(|range| range.end <= offset && range.end < self.len())
-            .min(self.lines.len().saturating_sub(1));
-        Some(index as u64)
+        self.document.line_for_offset(offset)
     }
 
     pub fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, PagedDocumentError> {
@@ -322,24 +317,14 @@ impl ResidentDocument {
         .map_err(|error| error.to_string())
     }
 
+    /// 撤销只需回退 Rope 历史；行与结构统计已由 SourceDocument 同步维护，不再整篇重建。
     pub fn undo(&mut self) -> bool {
-        match self.document.undo() {
-            Ok(Some(_)) => {
-                self.rebuild_lines();
-                true
-            }
-            Ok(None) | Err(_) => false,
-        }
+        matches!(self.document.undo(), Ok(Some(_)))
     }
 
+    /// 重做沿用与撤销相同的增量指标契约，避免历史操作退化为全文扫描。
     pub fn redo(&mut self) -> bool {
-        match self.document.redo() {
-            Ok(Some(_)) => {
-                self.rebuild_lines();
-                true
-            }
-            Ok(None) | Err(_) => false,
-        }
+        matches!(self.document.redo(), Ok(Some(_)))
     }
 
     pub fn external_change(&self) -> Result<ExternalChange, PagedDocumentError> {
@@ -429,6 +414,8 @@ impl ResidentDocument {
         FileSource::open(path.as_ref())?.identity()
     }
 
+    /// 把源码编辑交给 SourceDocument 统一维护版本、历史、轻量校验和与结构统计；
+    /// Resident 只保留错误映射，不再在每次编辑后重建行数组。
     fn apply_edits(
         &mut self,
         base_revision: u64,
@@ -457,9 +444,6 @@ impl ResidentDocument {
             None => self.document.apply_transaction(transaction),
         };
         result.map_err(|error| map_document_error(error.to_string(), self.len(), 0..0))?;
-        if !edits.is_empty() {
-            self.rebuild_lines();
-        }
         Ok(())
     }
 
@@ -557,29 +541,6 @@ impl ResidentDocument {
             }
         }
     }
-
-    fn rebuild_lines(&mut self) {
-        let (lines, structural_units) = build_source_metrics(&self.document.text());
-        self.lines = lines;
-        self.structural_units = structural_units;
-    }
-}
-
-fn build_source_metrics(text: &str) -> (Arc<[Range<u64>]>, u64) {
-    let mut ranges = Vec::new();
-    let mut start = 0usize;
-    let mut structural_units = 0u64;
-    for (offset, byte) in text.bytes().enumerate() {
-        if byte == b'\n' {
-            ranges.push(start as u64..(offset + 1) as u64);
-            start = offset + 1;
-        }
-        if matches!(byte, b'|' | b',' | b'\t' | b'{' | b'}' | b'[' | b']') {
-            structural_units = structural_units.saturating_add(1);
-        }
-    }
-    ranges.push(start as u64..text.len() as u64);
-    (ranges.into(), structural_units)
 }
 
 fn search_match(range: Range<u64>) -> SearchMatch {

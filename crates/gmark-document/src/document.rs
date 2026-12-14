@@ -1,13 +1,28 @@
 // @author kongweiguang
 
-use std::{collections::VecDeque, fmt, ops::Range, sync::Arc};
+use std::{
+    collections::VecDeque,
+    fmt,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use gmark_document_core::TypingGroupId;
 use thiserror::Error;
-use zed_rope::Rope;
+use zed_rope::{Point, Rope};
 
 use crate::source_format::{FormatOperation, FormatPatch, SourceFormat};
 use crate::{LineEnding, SourceFormatSnapshot, SourceFormatSummary};
+
+static NEXT_CONTENT_STATE: AtomicU64 = AtomicU64::new(1);
+
+/// 每次真实正文变化分配进程内唯一令牌，使同一状态快照可 O(1) 证明未修改。
+fn next_content_state() -> u64 {
+    NEXT_CONTENT_STATE.fetch_add(1, Ordering::Relaxed)
+}
 
 /// 单调递增的文档版本号。
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -94,6 +109,9 @@ impl Transaction {
 pub struct DocumentSnapshot {
     revision: Revision,
     source: Rope,
+    content_state: u64,
+    structural_units: u64,
+    checksum: u64,
 }
 
 impl fmt::Debug for DocumentSnapshot {
@@ -188,6 +206,8 @@ struct HistoryEntry {
     inverse: Vec<TextEdit>,
     format_patch: FormatPatch,
     typing: Option<TypingHistorySpan>,
+    content_before: u64,
+    content_after: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -207,6 +227,9 @@ pub struct SourceDocument {
     redo: Vec<HistoryEntry>,
     active_typing_group: Option<TypingGroupId>,
     history_limit: usize,
+    structural_units: u64,
+    checksum: u64,
+    content_state: u64,
 }
 
 impl SourceDocument {
@@ -221,6 +244,7 @@ impl SourceDocument {
     /// 从 UTF-8 文本创建文档，并指定最大撤销组数。
     pub fn with_history_limit(text: &str, history_limit: usize) -> Self {
         let (text, source_format) = SourceFormat::parse(text);
+        let (structural_units, checksum) = initial_metrics(&text);
         Self {
             revision: Revision::INITIAL,
             source: Rope::from(text),
@@ -229,6 +253,9 @@ impl SourceDocument {
             redo: Vec::new(),
             active_typing_group: None,
             history_limit,
+            structural_units,
+            checksum,
+            content_state: next_content_state(),
         }
     }
 
@@ -239,6 +266,7 @@ impl SourceDocument {
         history_limit: usize,
     ) -> Option<Self> {
         let source_format = SourceFormat::from_normalized(text, format)?;
+        let (structural_units, checksum) = initial_metrics(text);
         Some(Self {
             revision: Revision::INITIAL,
             source: Rope::from(text),
@@ -247,6 +275,9 @@ impl SourceDocument {
             redo: Vec::new(),
             active_typing_group: None,
             history_limit,
+            structural_units,
+            checksum,
+            content_state: next_content_state(),
         })
     }
 
@@ -276,17 +307,29 @@ impl SourceDocument {
         DocumentSnapshot {
             revision: self.revision,
             source: self.source.clone(),
+            content_state: self.content_state,
+            structural_units: self.structural_units,
+            checksum: self.checksum,
         }
     }
 
-    /// 比较当前 Rope 与不可变快照的正文；revision 不参与 pristine 语义。
+    /// 比较当前 Rope 与不可变快照的正文；相同状态令牌直接证明相等，长度、结构计数或
+    /// 轻量校验和不同直接排除，仅在轻量指标全部相同但状态令牌不同（分支重收敛或校验碰撞）
+    /// 时退回逐块精确比较。
     pub fn content_matches_snapshot(&self, snapshot: &DocumentSnapshot) -> bool {
-        self.source.len() == snapshot.source.len()
-            && self
-                .source
-                .chunks()
-                .flat_map(str::bytes)
-                .eq(snapshot.source.chunks().flat_map(str::bytes))
+        if self.content_state == snapshot.content_state {
+            return true;
+        }
+        if self.source.len() != snapshot.source.len()
+            || self.structural_units != snapshot.structural_units
+            || self.checksum != snapshot.checksum
+        {
+            return false;
+        }
+        self.source
+            .chunks()
+            .flat_map(str::bytes)
+            .eq(snapshot.source.chunks().flat_map(str::bytes))
     }
 
     /// 比较当前 Rope 与调用方已有文本，避免为了 dirty 检查复制整篇正文。
@@ -328,9 +371,11 @@ impl SourceDocument {
     }
 
     /// 用恢复日志或编辑器历史中的格式快照替换当前格式。
+    /// 复用 Rope 的 O(1) 行摘要校验换行数，避免为了格式校验复制整篇正文。
     pub fn restore_source_format(&mut self, format: SourceFormatSnapshot) -> bool {
-        let source = self.source.to_string();
-        let Some(format) = SourceFormat::from_normalized(&source, format) else {
+        let newline_count = self.source.max_point().row as usize;
+        let Some(format) = SourceFormat::from_normalized_with_newlines(format, newline_count)
+        else {
             return false;
         };
         self.source_format = format;
@@ -344,8 +389,9 @@ impl SourceDocument {
         format: SourceFormatSnapshot,
     ) -> Result<Option<DocumentSnapshot>, DocumentError> {
         self.break_typing_group();
-        let source = self.source.to_string();
-        let Some(next_format) = SourceFormat::from_normalized(&source, format) else {
+        let newline_count = self.source.max_point().row as usize;
+        let Some(next_format) = SourceFormat::from_normalized_with_newlines(format, newline_count)
+        else {
             return Ok(None);
         };
         let current = self.source_format.snapshot();
@@ -364,11 +410,14 @@ impl SourceDocument {
         };
         self.source_format = next_format;
         self.revision = next_revision;
+        let content_state = self.content_state;
         self.record_undo(HistoryEntry {
             forward: Vec::new(),
             inverse: Vec::new(),
             format_patch,
             typing: None,
+            content_before: content_state,
+            content_after: content_state,
         });
         self.redo.clear();
         Ok(Some(self.snapshot()))
@@ -386,11 +435,14 @@ impl SourceDocument {
         let next_revision = self.revision.next()?;
         self.source_format.apply(&format_patch);
         self.revision = next_revision;
+        let content_state = self.content_state;
         self.record_undo(HistoryEntry {
             forward: Vec::new(),
             inverse: Vec::new(),
             format_patch,
             typing: None,
+            content_before: content_state,
+            content_after: content_state,
         });
         self.redo.clear();
         Ok(Some(self.snapshot()))
@@ -404,6 +456,45 @@ impl SourceDocument {
     /// 判断当前文档是否为空。
     pub fn is_empty(&self) -> bool {
         self.source.is_empty()
+    }
+
+    /// 复用 zed_rope 的 max_point 行摘要，避免为普通编辑维护整份行范围数组。
+    pub fn line_count(&self) -> u64 {
+        u64::from(self.source.max_point().row).saturating_add(1)
+    }
+
+    /// 通过 Rope 的行起点偏移安全形成逻辑行范围，包含行尾换行并保留末尾空行。
+    pub fn line_range(&self, line: u64) -> Option<Range<u64>> {
+        let max_row = self.source.max_point().row;
+        let row = u32::try_from(line).ok()?;
+        if row > max_row {
+            return None;
+        }
+        let start = if row == 0 {
+            0
+        } else {
+            self.source.point_to_offset(Point::new(row, 0)) as u64
+        };
+        let end = if row < max_row {
+            self.source.point_to_offset(Point::new(row + 1, 0)) as u64
+        } else {
+            self.len() as u64
+        };
+        Some(start..end)
+    }
+
+    /// 使用 Rope 的 UTF-8 字节偏移到行列映射，行号等于偏移之前的换行数量。
+    pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
+        let offset = usize::try_from(offset).ok()?;
+        if offset > self.source.len() {
+            return None;
+        }
+        Some(u64::from(self.source.offset_to_point(offset).row))
+    }
+
+    /// 返回按实际增删片段增量维护的结构符号数，避免每次读取都重扫整篇正文。
+    pub fn structural_units(&self) -> u64 {
+        self.structural_units
     }
 
     /// 判断当前是否可以撤销。
@@ -434,6 +525,8 @@ impl SourceDocument {
     }
 
     /// 组内仅合并单一替换后的相邻插入，避免通用事务组合改变格式与坐标语义。
+    /// 正文变化时更新轻量校验和与结构计数并分配新状态令牌；无实际字节变化的编辑
+    /// 保留原令牌，让 dirty 快路径无需全文比较即可识别未修改状态。
     fn apply_transaction_with_group(
         &mut self,
         transaction: Transaction,
@@ -473,7 +566,14 @@ impl SourceDocument {
         let format_patch = self
             .source_format
             .build_patch(&self.source, &transaction.edits);
-        apply_edits(&mut self.source, &transaction.edits);
+        let content_before = self.content_state;
+        let content_changed = self.apply_edits(&transaction.edits);
+        let content_after = if content_changed {
+            next_content_state()
+        } else {
+            content_before
+        };
+        self.content_state = content_after;
         self.source_format.apply(&format_patch);
         self.revision = next_revision;
         let typing =
@@ -483,6 +583,8 @@ impl SourceDocument {
             inverse,
             format_patch,
             typing,
+            content_before,
+            content_after,
         };
         if let Some(group_id) = group_id {
             let merged = if self.active_typing_group == Some(group_id) {
@@ -511,6 +613,7 @@ impl SourceDocument {
     }
 
     /// 撤销前关闭输入组，确保后续复用旧 ID 不能改写已撤销的历史边界。
+    /// 逆编辑同时驱动轻量校验和与结构计数，并恢复历史记录的状态令牌，使撤销回基线可 O(1) 判净。
     pub fn undo(&mut self) -> Result<Option<DocumentSnapshot>, DocumentError> {
         self.break_typing_group();
         let Some(entry) = self.undo.back().cloned() else {
@@ -518,8 +621,9 @@ impl SourceDocument {
         };
         let next_revision = self.revision.next()?;
         validate_edits(&self.source, &entry.inverse)?;
-        apply_edits(&mut self.source, &entry.inverse);
+        self.apply_edits(&entry.inverse);
         self.source_format.apply_inverse(&entry.format_patch);
+        self.content_state = entry.content_before;
         self.undo.pop_back();
         self.redo.push(entry);
         self.revision = next_revision;
@@ -527,6 +631,7 @@ impl SourceDocument {
     }
 
     /// 重做保留合并后的单条事务，但关闭输入组以免新按键接回旧历史。
+    /// 重做恢复该历史项的提交后状态令牌，避免重复全文比较历史正文。
     pub fn redo(&mut self) -> Result<Option<DocumentSnapshot>, DocumentError> {
         self.break_typing_group();
         let Some(entry) = self.redo.last().cloned() else {
@@ -534,12 +639,37 @@ impl SourceDocument {
         };
         let next_revision = self.revision.next()?;
         validate_edits(&self.source, &entry.forward)?;
-        apply_edits(&mut self.source, &entry.forward);
+        self.apply_edits(&entry.forward);
         self.source_format.apply(&entry.format_patch);
+        self.content_state = entry.content_after;
         self.redo.pop();
         self.record_undo(entry);
         self.revision = next_revision;
         Ok(Some(self.snapshot()))
+    }
+
+    /// 按源码坐标逆序应用编辑，并同步维护结构符号数、轻量字节校验和与 Rope。
+    /// 只读取被替换片段，不扫描未编辑正文；返回值表示字节内容是否实际变化，
+    /// 供调用方决定是否分配新的内容状态令牌。
+    fn apply_edits(&mut self, edits: &[TextEdit]) -> bool {
+        let mut content_changed = false;
+        for edit in edits.iter().rev() {
+            let (removed_units, removed_checksum, edit_changed) =
+                analyze_removed_range(&self.source, edit.range(), edit.replacement());
+            content_changed |= edit_changed;
+            let (inserted_units, inserted_checksum) = fragment_metrics(edit.replacement().bytes());
+            self.structural_units = self
+                .structural_units
+                .saturating_sub(removed_units)
+                .saturating_add(inserted_units);
+            self.checksum = self
+                .checksum
+                .wrapping_sub(removed_checksum)
+                .wrapping_add(inserted_checksum);
+            self.source
+                .replace(edit.range().clone(), edit.replacement());
+        }
+        content_changed
     }
 
     /// 只关闭 typing 合并窗口，不清除可撤销内容。
@@ -572,7 +702,7 @@ fn typing_span_for_edits(group_id: TypingGroupId, edits: &[TextEdit]) -> Option<
     })
 }
 
-/// 合并组首替换和后续尾部插入，保留组首逆文和格式补丁供一次撤销恢复。
+/// 合并组首替换和后续尾部插入，保留组首逆文、格式补丁与首尾内容状态令牌供一次撤销恢复。
 fn merge_adjacent_typing_entry(
     previous: &HistoryEntry,
     next: &HistoryEntry,
@@ -624,6 +754,8 @@ fn merge_adjacent_typing_entry(
         )],
         format_patch: previous.format_patch.clone(),
         typing: Some(next_typing),
+        content_before: previous.content_before,
+        content_after: next.content_after,
     })
 }
 
@@ -738,8 +870,61 @@ fn shift_offset(offset: usize, delta: i128) -> Result<usize, DocumentError> {
     usize::try_from(shifted).map_err(|_| DocumentError::OffsetOverflow)
 }
 
-fn apply_edits(source: &mut Rope, edits: &[TextEdit]) {
-    for edit in edits.iter().rev() {
-        source.replace(edit.range.clone(), &edit.replacement);
+/// 初始化时一次扫描统计结构符号与字节校验和，供增量事务和快照基线快速排除使用。
+fn initial_metrics(text: &str) -> (u64, u64) {
+    fragment_metrics(text.bytes())
+}
+
+/// 按实际增删片段统计结构符号与可加减的轻量字节校验和；不保留第二份正文索引。
+fn fragment_metrics(bytes: impl Iterator<Item = u8>) -> (u64, u64) {
+    let mut structural_units = 0_u64;
+    let mut checksum = 0_u64;
+    for byte in bytes {
+        if is_structural_byte(byte) {
+            structural_units = structural_units.saturating_add(1);
+        }
+        checksum = checksum.wrapping_add(u64::from(byte));
     }
+    (structural_units, checksum)
+}
+
+/// 结构符号集合与既有统计口径保持一致，避免初始化、增量与参考测试分叉。
+fn is_structural_byte(byte: u8) -> bool {
+    matches!(byte, b'|' | b',' | b'\t' | b'{' | b'}' | b'[' | b']')
+}
+
+/// 一次读取待删除片段，同时统计结构符号、轻量校验和并判断字节是否实际变化；
+/// 避免为 no-op 编辑分配新状态令牌，也不重复扫描被替换区间。
+fn analyze_removed_range(
+    source: &Rope,
+    range: &Range<usize>,
+    replacement: &str,
+) -> (u64, u64, bool) {
+    if range.start >= range.end {
+        return (0, 0, !replacement.is_empty());
+    }
+    let expected = replacement.as_bytes();
+    let mut equals = range.end.saturating_sub(range.start) == expected.len();
+    let mut index = 0_usize;
+    let mut structural_units = 0_u64;
+    let mut checksum = 0_u64;
+    for chunk in source.chunks_in_range(range.clone()) {
+        for byte in chunk.bytes() {
+            if is_structural_byte(byte) {
+                structural_units = structural_units.saturating_add(1);
+            }
+            checksum = checksum.wrapping_add(u64::from(byte));
+            if equals {
+                if expected.get(index) == Some(&byte) {
+                    index = index.saturating_add(1);
+                } else {
+                    equals = false;
+                }
+            }
+        }
+    }
+    if equals && index != expected.len() {
+        equals = false;
+    }
+    (structural_units, checksum, !equals)
 }

@@ -135,8 +135,18 @@ impl SourceFormat {
         )
     }
 
+    /// 从已归一化文本校验格式并恢复；构造与恢复边界仍需一次扫描确认换行数量。
     pub(crate) fn from_normalized(text: &str, snapshot: SourceFormatSnapshot) -> Option<Self> {
-        (text.bytes().filter(|byte| *byte == b'\n').count() == snapshot.endings.len()).then(|| {
+        let newline_count = text.bytes().filter(|byte| *byte == b'\n').count();
+        Self::from_normalized_with_newlines(snapshot, newline_count)
+    }
+
+    /// 仅按已知换行数校验格式，避免格式事务在 Rope 上重复物化整篇正文。
+    pub(crate) fn from_normalized_with_newlines(
+        snapshot: SourceFormatSnapshot,
+        newline_count: usize,
+    ) -> Option<Self> {
+        (newline_count == snapshot.endings.len()).then(|| {
             let ending_counts = count_endings(&snapshot.endings);
             Self {
                 utf8_bom: snapshot.utf8_bom,
