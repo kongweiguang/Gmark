@@ -10,11 +10,18 @@ use gmark_document::{DocumentSnapshot, Revision};
 pub mod block_rules;
 mod fallback_list;
 mod fallback_quote;
+pub mod incremental;
 pub mod nodes;
 pub mod region_rules;
+mod region_tree;
 pub mod scanner;
 
 use crate::blocks::BlockRecord;
+pub use incremental::{
+    PreparedProjection, ProjectionBudget, ProjectionContentError, ProjectionDependencyImpact,
+    ProjectionEntries, ProjectionEntryRef, ProjectionFallbackReason, ProjectionMutationError,
+    ProjectionUpdate, ProjectionUpdateError, ProjectionUpdateRequest, ProjectionUpdateStats,
+};
 pub use nodes::{
     code_block_record, html_or_raw_record, math_or_raw_record, native_record,
     prepare_projection_nodes, prepare_projection_region,

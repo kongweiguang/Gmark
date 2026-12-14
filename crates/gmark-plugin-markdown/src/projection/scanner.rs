@@ -124,98 +124,113 @@ pub fn scan_projection_regions_from_offset(
     let mut index = 0usize;
     while index < lines.len() {
         let start = index;
-        let line = &lines[index];
-        let kind;
+        let (kind, end) = scan_projection_region_at(lines, index, allow_frontmatter);
+        index = end;
+        regions.push(projection_region(kind, lines, &line_offsets, start, index));
+    }
+    regions
+}
 
-        if allow_frontmatter
-            && index == 0
-            && let Some(end) = collect_frontmatter_region(lines)
-        {
-            index = end;
-            kind = ProjectionRegionKind::Frontmatter;
-        } else if line.trim().is_empty() {
-            while index < lines.len() && lines[index].trim().is_empty() {
-                index += 1;
-            }
-            kind = ProjectionRegionKind::Blank;
-        } else if let Some(fence) = parse_opening_fence(line) {
-            if let Some(closing) = find_matching_closing_fence(lines, index, &fence) {
-                index = closing + 1;
-                kind = ProjectionRegionKind::FencedCode;
-            } else {
-                index = collect_paragraph_region_end(lines, index);
-                kind = ProjectionRegionKind::Paragraph;
-            }
-        } else if let Some(end) = collect_closed_html_comment_region(lines, index) {
-            index = end;
-            kind = ProjectionRegionKind::Comment;
-        } else if is_block_html_start(line) {
-            index = collect_block_html_region(lines, index);
-            kind = ProjectionRegionKind::Html;
-        } else if is_footnote_definition_start(line) {
-            index = collect_footnote_definition_region(lines, index);
-            kind = ProjectionRegionKind::FootnoteDefinition;
-        } else if is_reference_definition_start(line) {
-            index = collect_reference_definition_region(lines, index);
-            kind = ProjectionRegionKind::ReferenceDefinition;
-        } else if lines
-            .get(index + 1)
-            .and_then(|next| BlockKind::parse_setext_underline(next))
-            .is_some()
-        {
-            index += 2;
-            kind = ProjectionRegionKind::SetextHeading;
-        } else if parse_standalone_image(line).is_some() {
+/// 从指定顶层行起点决定单个区域的类型与结束位置。
+///
+/// 与整篇扫描共享同一套分支顺序，保证增量窗口逐区域扫描与完整解析不会
+/// 因为两处规则漂移而产生等价性缺口。
+pub(crate) fn scan_projection_region_at(
+    lines: &[String],
+    start: usize,
+    allow_frontmatter: bool,
+) -> (ProjectionRegionKind, usize) {
+    let mut index = start;
+    let line = &lines[index];
+    let kind;
+
+    if allow_frontmatter
+        && index == 0
+        && let Some(end) = collect_frontmatter_region(lines)
+    {
+        index = end;
+        kind = ProjectionRegionKind::Frontmatter;
+    } else if line.trim().is_empty() {
+        while index < lines.len() && lines[index].trim().is_empty() {
             index += 1;
-            kind = ProjectionRegionKind::StandaloneImage;
-        } else if strip_indented_code_prefix(line).is_some() {
-            index += 1;
-            while index < lines.len()
-                && (strip_indented_code_prefix(&lines[index]).is_some()
-                    || lines[index].trim().is_empty())
-            {
-                index += 1;
-            }
-            kind = ProjectionRegionKind::IndentedCode;
-        } else if parse_list_marker(line).is_some() {
-            while index < lines.len() {
-                let Some(marker) = parse_list_marker(&lines[index]) else {
-                    break;
-                };
-                index = collect_list_item_region(lines, index, marker.indent_columns);
-            }
-            kind = ProjectionRegionKind::List;
-        } else if is_quote_start(line) {
-            index = collect_quote_raw_region(lines, index);
-            kind = ProjectionRegionKind::Quote;
-        } else if ResourceRecord::parse(line, None).is_some() {
-            index += 1;
-            kind = ProjectionRegionKind::StandaloneResource;
-        } else if BlockKind::parse_atx_heading_line(line).is_some() {
-            index += 1;
-            kind = ProjectionRegionKind::AtxHeading;
-        } else if BlockKind::parse_separator_line(line) {
-            index += 1;
-            kind = ProjectionRegionKind::Separator;
-        } else if is_root_table_candidate_line(line) {
-            index = collect_root_table_candidate_region(lines, index);
-            kind = ProjectionRegionKind::RootTableCandidate;
-        } else if let Some(end) = collect_pipeless_table_region(lines, index)
-            && parse_root_table_region(&lines[index..end]).is_some()
-        {
-            index = end;
-            kind = ProjectionRegionKind::PipelessTable;
-        } else if is_display_math_start(line) {
-            index = collect_display_math_region(lines, index);
-            kind = ProjectionRegionKind::DisplayMath;
+        }
+        kind = ProjectionRegionKind::Blank;
+    } else if let Some(fence) = parse_opening_fence(line) {
+        if let Some(closing) = find_matching_closing_fence(lines, index, &fence) {
+            index = closing + 1;
+            kind = ProjectionRegionKind::FencedCode;
         } else {
             index = collect_paragraph_region_end(lines, index);
             kind = ProjectionRegionKind::Paragraph;
         }
-
-        regions.push(projection_region(kind, lines, &line_offsets, start, index));
+    } else if let Some(end) = collect_closed_html_comment_region(lines, index) {
+        index = end;
+        kind = ProjectionRegionKind::Comment;
+    } else if is_block_html_start(line) {
+        index = collect_block_html_region(lines, index);
+        kind = ProjectionRegionKind::Html;
+    } else if is_footnote_definition_start(line) {
+        index = collect_footnote_definition_region(lines, index);
+        kind = ProjectionRegionKind::FootnoteDefinition;
+    } else if is_reference_definition_start(line) {
+        index = collect_reference_definition_region(lines, index);
+        kind = ProjectionRegionKind::ReferenceDefinition;
+    } else if lines
+        .get(index + 1)
+        .and_then(|next| BlockKind::parse_setext_underline(next))
+        .is_some()
+    {
+        index += 2;
+        kind = ProjectionRegionKind::SetextHeading;
+    } else if parse_standalone_image(line).is_some() {
+        index += 1;
+        kind = ProjectionRegionKind::StandaloneImage;
+    } else if strip_indented_code_prefix(line).is_some() {
+        index += 1;
+        while index < lines.len()
+            && (strip_indented_code_prefix(&lines[index]).is_some()
+                || lines[index].trim().is_empty())
+        {
+            index += 1;
+        }
+        kind = ProjectionRegionKind::IndentedCode;
+    } else if parse_list_marker(line).is_some() {
+        while index < lines.len() {
+            let Some(marker) = parse_list_marker(&lines[index]) else {
+                break;
+            };
+            index = collect_list_item_region(lines, index, marker.indent_columns);
+        }
+        kind = ProjectionRegionKind::List;
+    } else if is_quote_start(line) {
+        index = collect_quote_raw_region(lines, index);
+        kind = ProjectionRegionKind::Quote;
+    } else if ResourceRecord::parse(line, None).is_some() {
+        index += 1;
+        kind = ProjectionRegionKind::StandaloneResource;
+    } else if BlockKind::parse_atx_heading_line(line).is_some() {
+        index += 1;
+        kind = ProjectionRegionKind::AtxHeading;
+    } else if BlockKind::parse_separator_line(line) {
+        index += 1;
+        kind = ProjectionRegionKind::Separator;
+    } else if is_root_table_candidate_line(line) {
+        index = collect_root_table_candidate_region(lines, index);
+        kind = ProjectionRegionKind::RootTableCandidate;
+    } else if let Some(end) = collect_pipeless_table_region(lines, index)
+        && parse_root_table_region(&lines[index..end]).is_some()
+    {
+        index = end;
+        kind = ProjectionRegionKind::PipelessTable;
+    } else if is_display_math_start(line) {
+        index = collect_display_math_region(lines, index);
+        kind = ProjectionRegionKind::DisplayMath;
+    } else {
+        index = collect_paragraph_region_end(lines, index);
+        kind = ProjectionRegionKind::Paragraph;
     }
-    regions
+
+    (kind, index)
 }
 
 pub fn collect_paragraph_region_end(lines: &[String], start: usize) -> usize {
