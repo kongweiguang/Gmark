@@ -18,6 +18,9 @@ pub(super) struct TableRowsRenderSpec<'a> {
     pub(super) body_row_count: usize,
     /// 表头只随首段渲染，后续段只承载表体行。
     pub(super) include_header: bool,
+    /// 当前视图焦点所在的表格视觉行/列；仅该格挂载轻量探针记录外边界，
+    /// 供键盘导航后的横向揭示按真实列宽做最小滚动。
+    pub(super) focused_cell: Option<(usize, usize)>,
 }
 
 /// 按归一化列宽比例与确定像素总宽计算每列的稳定像素宽度，避免 `overflow_x_scroll` 内
@@ -62,6 +65,7 @@ impl Block {
             body_rows,
             body_row_count,
             include_header,
+            focused_cell,
         } = spec;
         let column_count = runtime.header.len();
         let table_geometry_id = weak_table_block.entity_id();
@@ -124,6 +128,24 @@ impl Block {
                 TableAxisHighlight::Preview => theme.colors.table_axis_preview_bg,
                 TableAxisHighlight::Selected => theme.colors.table_axis_selected_bg,
             };
+            let focused_probe = (focused_cell == Some((visual_row, column))).then(|| {
+                canvas(
+                    move |bounds, _window, cx| {
+                        TableUiOverlayStore::record_focused_cell_horizontal(
+                            table_geometry_id,
+                            visual_row,
+                            column,
+                            f32::from(bounds.left()),
+                            f32::from(bounds.right()),
+                            cx,
+                        );
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+                .into_any_element()
+            });
             div()
                 .id(ElementId::Name(
                     format!("table-cell-wrap-{table_entity_id}-{visual_row}-{column}").into(),
@@ -144,6 +166,7 @@ impl Block {
                         let _ = hover_block.update(cx, |_b, cx| cx.notify());
                     }
                 })
+                .children(focused_probe)
                 .child(cell)
                 .children((column + 1 < column_count).then(|| {
                     div()

@@ -6,16 +6,173 @@ use std::path::Path;
 
 use gmark_infrastructure::resource_io::resource_markdown_for_path;
 use gmark_plugin_sdk::NoticeLevel;
-use gpui::{Context, Entity, EntityId};
+use gpui::{Context, Entity, EntityId, point, px};
 
+use crate::blocks::render::TableUiOverlayStore;
 use crate::blocks::{Block, BlockKind, TableAxisAction};
 use crate::markdown::table::{TableAxisKind, TableCellPosition, TableColumnAlignment, TableData};
 
 pub use crate::markdown::table::merge_markdown_table_fragments;
 
-use super::MarkdownView;
+use super::{MarkdownView, PendingTableCellReveal};
+
+/// 单元格揭示最多等待的渲染帧数；跨切片滚动后需下一帧采到行与焦点格探针，
+/// 有界重试既覆盖这段布局延迟，也避免目标已删除或未物化时逐帧空转。
+const TABLE_CELL_REVEAL_RETRY_LIMIT: u8 = 6;
 
 impl MarkdownView {
+    /// 登记表格目标单元格的聚焦与视口揭示；键盘导航只登记目标，
+    /// 由渲染列在目标切片与单元格真实几何可用后做最小滚动，避免在布局未就绪时抖动。
+    pub(super) fn arm_table_cell_reveal(
+        &mut self,
+        table_block: &Entity<Block>,
+        cell_id: EntityId,
+        position: TableCellPosition,
+    ) {
+        self.pending_table_cell_reveal = Some(PendingTableCellReveal {
+            cell_id,
+            table_id: table_block.entity_id(),
+            position,
+            attempts: 0,
+        });
+    }
+
+    /// 聚焦表格单元格并登记揭示；Tab、方向键、回车与末格追加行共用同一入口，
+    /// 使目标行/列始终留在视口内且不依赖 ListState 的离屏保活渲染。
+    fn focus_table_cell_and_reveal(
+        &mut self,
+        table_block: &Entity<Block>,
+        cell_id: EntityId,
+        position: TableCellPosition,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_block_on_next_frame(cell_id, cx);
+        self.arm_table_cell_reveal(table_block, cell_id, position);
+    }
+
+    /// 处理待定单元格揭示：先确保目标切片行挂载/可见，再按上一次真实绘制的行几何做纵向
+    /// 最小滚动，并用焦点格包装层与切片 host 的横向边界调整表格共享水平滚动；
+    /// 返回是否发生了程序化滚动或仍在等待几何，供阅读锚点避免在重排/滚动帧反向拉回。
+    pub(super) fn reveal_pending_table_cell(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(mut pending) = self.pending_table_cell_reveal.take() else {
+            return false;
+        };
+        let Some(binding) = self.table_cells.get(&pending.cell_id).cloned() else {
+            return false;
+        };
+        if binding.table_block.entity_id() != pending.table_id
+            || binding.position != pending.position
+        {
+            return false;
+        }
+        let table_block = binding.table_block.clone();
+        let table_record_id = table_block.read(cx).record.id.as_u128();
+        let fallback_plan_id = self.row_block_id_for_entity(&table_block, cx);
+        let target_row = {
+            let plan = self.rendered_virtual.plan();
+            let plan_id = plan
+                .block_id_for_record_id(table_record_id)
+                .unwrap_or(fallback_plan_id);
+            plan.row_for_table_cell(plan_id, pending.position.row)
+                .or_else(|| plan.row_index_for_block(plan_id))
+        };
+        let Some(target_row) = target_row else {
+            return false;
+        };
+        let current_top = self.rendered_virtual.list_state().logical_scroll_top();
+        let table_geometry_id = table_block.entity_id();
+        let chunk_key = TableUiOverlayStore::table_chunk_key_for_visual_row(pending.position.row);
+        let row_bounds = TableUiOverlayStore::table_visual_row_window_bounds(
+            table_geometry_id,
+            pending.position.row,
+            chunk_key,
+            cx,
+        );
+        let mut changed = false;
+        let (row_top, row_height) = match row_bounds {
+            Some(bounds) => bounds,
+            None => {
+                if current_top.item_ix != target_row {
+                    self.rendered_virtual.scroll_to_row(target_row);
+                    self.sync_rendered_scroll_after_programmatic_scroll(cx);
+                    changed = true;
+                }
+                if pending.attempts < TABLE_CELL_REVEAL_RETRY_LIMIT {
+                    pending.attempts = pending.attempts.saturating_add(1);
+                    self.pending_table_cell_reveal = Some(pending);
+                    cx.notify();
+                    return true;
+                }
+                return changed;
+            }
+        };
+        let row_bottom = row_top + row_height.max(1.0);
+        let viewport = self.reading_viewport_bounds();
+        let viewport_top = f32::from(viewport.top());
+        let viewport_bottom = f32::from(viewport.bottom());
+        if f32::from(viewport.size.height) > 1.0 {
+            let margin = 18.0;
+            let actual_y = self.rendered_virtual.scroll_offset_y();
+            // 仅在目标行真的越过视口内边距时计算并钳制滚动；目标已经可见时不能因
+            // 瞬时 max_scroll 估计偏小而对当前偏移做无谓“校正”，否则点击/聚焦会跳走。
+            let desired_y = if row_top < viewport_top + margin {
+                Some(actual_y + (viewport_top + margin) - row_top)
+            } else if row_bottom > viewport_bottom - margin {
+                Some(actual_y + (viewport_bottom - margin) - row_bottom)
+            } else {
+                None
+            };
+            if let Some(desired_y) = desired_y {
+                let max_scroll = self.rendered_virtual.max_scroll_offset_y().max(0.0);
+                let desired_y = desired_y.clamp(-max_scroll, 0.0);
+                if (desired_y - actual_y).abs() > 0.5 {
+                    self.set_reading_scroll_y(desired_y);
+                    changed = true;
+                }
+            }
+        }
+        let cell_horizontal = TableUiOverlayStore::focused_cell_horizontal_bounds(
+            table_geometry_id,
+            pending.position.row,
+            pending.position.column,
+            cx,
+        );
+        let host_horizontal =
+            TableUiOverlayStore::table_chunk_viewport_horizontal(table_geometry_id, chunk_key, cx);
+        let mut horizontal_pending = false;
+        if let (Some((cell_left, cell_right)), Some((host_left, host_right))) =
+            (cell_horizontal, host_horizontal)
+        {
+            let table_id = table_block.read(cx).record.id;
+            let handle = TableUiOverlayStore::horizontal_scroll_handle(table_id, cx);
+            let offset = handle.offset();
+            let current_x = f32::from(offset.x);
+            let margin = 16.0;
+            let mut target_x = current_x;
+            if cell_left < host_left + margin {
+                target_x = current_x + (host_left + margin - cell_left);
+            } else if cell_right > host_right - margin {
+                target_x = current_x - (cell_right - (host_right - margin));
+            }
+            let max_x = f32::from(handle.max_offset().x).max(0.0);
+            let target_x = target_x.clamp(-max_x, 0.0);
+            if (target_x - current_x).abs() > 0.5 {
+                handle.set_offset(point(px(target_x), offset.y));
+                cx.notify();
+                changed = true;
+            }
+        } else {
+            horizontal_pending = true;
+        }
+        if horizontal_pending && pending.attempts < TABLE_CELL_REVEAL_RETRY_LIMIT {
+            pending.attempts = pending.attempts.saturating_add(1);
+            self.pending_table_cell_reveal = Some(pending);
+            cx.notify();
+            return true;
+        }
+        changed
+    }
+
     /// 表格单元格水平导航（Tab / Shift+Tab / 边界左右键），在表头与表体单元格间线性步进。
     pub(super) fn move_table_cell_horizontal(
         &mut self,
@@ -48,9 +205,11 @@ impl MarkdownView {
             column: (next_linear as usize) % cols,
         };
         if self.tree.is_virtual() && next_pos.row > 0 {
+            // TableCellPosition.row 是含表头的视觉行，而运行时 rows 从 0 对应首条表体行。
+            let body_row = next_pos.row.saturating_sub(1);
             self.ensure_virtual_table_rows_materialized(
                 &binding.table_block,
-                next_pos.row..next_pos.row.saturating_add(1),
+                body_row..body_row.saturating_add(1),
                 cx,
             );
         }
@@ -70,7 +229,7 @@ impl MarkdownView {
                 };
                 blk.move_to_with_preferred_x(offset, None, cx);
             });
-            self.focus_block_on_next_frame(target_id, cx);
+            self.focus_table_cell_and_reveal(&binding.table_block, target_id, next_pos, cx);
         }
     }
 
@@ -114,15 +273,16 @@ impl MarkdownView {
             return;
         };
         let new_row = runtime.rows.len();
-        if let Some(first_cell) = runtime.cell(TableCellPosition {
+        let position = TableCellPosition {
             row: new_row,
             column: 0,
-        }) {
+        };
+        if let Some(first_cell) = runtime.cell(position) {
             let target_id = first_cell.entity_id();
             first_cell.update(cx, |blk, cx| {
                 blk.move_to_with_preferred_x(0, None, cx);
             });
-            self.focus_block_on_next_frame(target_id, cx);
+            self.focus_table_cell_and_reveal(table_block, target_id, position, cx);
         }
     }
 
@@ -157,9 +317,10 @@ impl MarkdownView {
             column: binding.position.column,
         };
         if self.tree.is_virtual() && next_pos.row > 0 {
+            let body_row = next_pos.row.saturating_sub(1);
             self.ensure_virtual_table_rows_materialized(
                 &binding.table_block,
-                next_pos.row..next_pos.row.saturating_add(1),
+                body_row..body_row.saturating_add(1),
                 cx,
             );
         }
@@ -175,7 +336,7 @@ impl MarkdownView {
                 let offset = blk.display_text().len();
                 blk.move_to_with_preferred_x(offset, None, cx);
             });
-            self.focus_block_on_next_frame(target_id, cx);
+            self.focus_table_cell_and_reveal(&binding.table_block, target_id, next_pos, cx);
         }
     }
 

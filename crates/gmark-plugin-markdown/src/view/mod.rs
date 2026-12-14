@@ -80,6 +80,7 @@ use crate::blocks::{Block, BlockImeInteraction};
 use crate::find_replace::MarkdownFindState;
 use crate::link_completion::{WorkspaceLinkCompletionState, WorkspaceMarkdownProvider};
 use crate::markdown::footnote::FootnoteRegistry;
+use crate::markdown::table::TableCellPosition;
 use crate::projection::PreparedProjection;
 use crate::table::{TableCellBinding, TableCellRectangle};
 use crate::tree::DocumentTree;
@@ -109,6 +110,17 @@ pub use virtual_list::RenderedSourceAnchor;
 pub(crate) use virtual_rows::MAX_TABLE_BODY_ROWS_PER_ROW;
 
 const SHARED_SYNC_POLL_MS: u64 = 16;
+
+/// 表格目标单元格的视口揭示请求；只由键盘跨格/结构追加或显式聚焦登记，
+/// 在目标切片与单元格真实几何就绪后做最小滚动，避免用户主动滚动被每帧强制拉回。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingTableCellReveal {
+    pub(super) cell_id: EntityId,
+    pub(super) table_id: EntityId,
+    pub(super) position: TableCellPosition,
+    /// 已等待几何/切片挂载的帧数；有界重试防止目标已删除或未物化时逐帧空转。
+    pub(super) attempts: u8,
+}
 
 /// 跨块选区范围（按可见块顺序表达起点与终点）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +158,8 @@ pub struct MarkdownView {
     pub(super) pending_rendered_scroll_source_line: Option<usize>,
     /// 选中切片行后按真实行几何校正视口内位置的剩余等待帧。
     pub(super) pending_rendered_scroll_line_settle: Option<(EntityId, usize, u8)>,
+    /// 表格 Tab/方向键/追加行与显式聚焦后的目标单元格揭示请求；与读取位置恢复互不覆盖。
+    pub(super) pending_table_cell_reveal: Option<PendingTableCellReveal>,
     pub(super) focus_handle: FocusHandle,
     pub(super) rendered_scroll_handle: ScrollHandle,
     /// 2.5 阅读锚点宿主状态；与虚拟列表共享稳定块行映射和真实滚动视口。
@@ -311,6 +325,7 @@ impl MarkdownView {
             pending_rendered_scroll_target: None,
             pending_rendered_scroll_source_line: None,
             pending_rendered_scroll_line_settle: None,
+            pending_table_cell_reveal: None,
             focus_handle: cx.focus_handle(),
             rendered_scroll_handle: ScrollHandle::new(),
             reading: reading_anchor_host::ReadingState::default(),

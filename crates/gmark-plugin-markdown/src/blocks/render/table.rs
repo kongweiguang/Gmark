@@ -218,6 +218,7 @@ impl Block {
                 body_rows: slice_body_rows.clone(),
                 body_row_count: total_rows.saturating_sub(1),
                 include_header,
+                focused_cell,
             },
             theme,
             cx,
@@ -412,6 +413,13 @@ impl Block {
                 if bounds.size.width <= px(1.0) {
                     return;
                 }
+                TableUiOverlayStore::record_chunk_viewport_horizontal(
+                    table_geometry_id,
+                    chunk_key,
+                    f32::from(bounds.left()),
+                    f32::from(bounds.right()),
+                    cx,
+                );
                 let clamped_width = f32::from(bounds.size.width).min(max_column_budget);
                 let mut clamped_bounds = bounds;
                 clamped_bounds.size.width = px(clamped_width);

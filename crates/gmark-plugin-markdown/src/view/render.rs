@@ -718,6 +718,9 @@ impl MarkdownView {
 
         let active_table_chunks = self.rendered_virtual.active_table_chunks_handle();
         self.rendered_virtual.prune_table_reading_metrics(cx);
+        if self.reveal_pending_table_cell(cx) {
+            had_explicit_scroll_target = true;
+        }
 
         // L：在真实 ListState 视口与已物化/保活块映射上恢复或校正阅读锚点。
         let reading_blocks = self.rendered_reading_blocks(cx);

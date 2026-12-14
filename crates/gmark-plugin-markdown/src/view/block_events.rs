@@ -210,6 +210,9 @@ impl MarkdownView {
             BlockEvent::RequestFocus => {
                 self.active_block_id = Some(entity_id);
                 self.pending_focus_block = Some(entity_id);
+                if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+                    self.arm_table_cell_reveal(&binding.table_block, entity_id, binding.position);
+                }
                 self.refresh_workspace_link_completion(&block, cx);
                 self.sync_live_cursor_and_selection(cx);
                 self.sync_spellcheck_state(cx);

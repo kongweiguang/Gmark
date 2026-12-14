@@ -239,10 +239,15 @@ impl RenderedVirtualState {
         self.focused_row
     }
 
-    /// 当前应由视图消费的行集合：上一帧实际渲染行 + 聚焦保活行；
+    /// 当前应由视图消费的行集合：当前视口行 + 上一帧实际渲染行 + 聚焦保活行；
+    /// 视口行必须在本次渲染前进入集合，否则滚动首帧只看到上一帧集合，新可见块的资源终态会滞后一帧且无后续重绘。
     /// 首帧尚无渲染集合时仅预热计划内有限的头部行，绝不退化为整表行。
     pub(super) fn materialized_row_indices(&self) -> Vec<usize> {
         let mut rows = self.rendered_row_indices();
+        let viewport = self.viewport_row_range();
+        if viewport.start < viewport.end {
+            rows.extend(viewport);
+        }
         if let Some((focused_row, _)) = self.focused_row
             && !rows.contains(&focused_row)
         {
@@ -256,6 +261,21 @@ impl RenderedVirtualState {
         rows
     }
 
+    /// 替换单行焦点句柄时保留滚动锚点内偏移：`ListState::splice_focusable` 在替换区间
+    /// 覆盖当前锚点行时会把 `offset_in_item` 归零；巨型表格整段是一个列表行，聚焦/跨格
+    /// 导航会因此直接跳回切片顶部。这里记住旧锚点，仅在拼接改写后恢复同一位置。
+    fn splice_row_focus_preserving_scroll(
+        &self,
+        range: Range<usize>,
+        handles: impl IntoIterator<Item = Option<FocusHandle>>,
+    ) {
+        let before = self.list_state.logical_scroll_top();
+        self.list_state.splice_focusable(range, handles);
+        if self.list_state.logical_scroll_top() != before {
+            self.list_state.scroll_to(before);
+        }
+    }
+
     /// 只更新聚焦行焦点句柄，不触碰行计划与滚动锚点；用于光标在视口内移动而计划未变的情况。
     pub(super) fn update_focused_row(
         &mut self,
@@ -265,18 +285,25 @@ impl RenderedVirtualState {
         if self.focused_row == focused {
             return;
         }
-        if let Some((old_row, _)) = self.focused_row
-            && old_row < self.list_state.item_count()
+        let old_row = self.focused_row.map(|(row, _)| row);
+        let new_row = focused.map(|(row, _)| row);
+        if old_row != new_row {
+            // 不把旧行 splice 成无尺寸句柄：`ListState::splice_focusable` 会把该行替换为
+            // 未测量且 size_hint 为空的项，跨切片后旧切片已离屏不会再重测，其高度会永久塌成 0，
+            // 导致内容总高/滚动上限失真并把目标行夹回错误位置。旧行保留的焦点句柄已失去焦点，
+            // 不会触发保活渲染；新行只替换一次即可。
+            if let Some(new_row) = new_row
+                && new_row < self.list_state.item_count()
+            {
+                let handle = focus_handle_for_row(new_row);
+                self.splice_row_focus_preserving_scroll(new_row..new_row + 1, [handle]);
+            }
+        } else if let Some(row) = new_row
+            && row < self.list_state.item_count()
         {
-            self.list_state
-                .splice_focusable(old_row..old_row + 1, [None]);
-        }
-        if let Some((new_row, _)) = focused
-            && new_row < self.list_state.item_count()
-        {
-            let handle = focus_handle_for_row(new_row);
-            self.list_state
-                .splice_focusable(new_row..new_row + 1, [handle]);
+            // 同一表格切片内切换单元格时只替换一次句柄，避免先移除再加回导致重复重测锚点行。
+            let handle = focus_handle_for_row(row);
+            self.splice_row_focus_preserving_scroll(row..row + 1, [handle]);
         }
         self.focused_row = focused;
     }
@@ -508,7 +535,7 @@ impl RenderedVirtualState {
                 && focused_row < self.list_state.item_count()
                 && !(prefix..prefix + new_mid_len).contains(&focused_row)
             {
-                self.list_state.splice_focusable(
+                self.splice_row_focus_preserving_scroll(
                     focused_row..focused_row + 1,
                     [focus_handle_for_row(focused_row)],
                 );
@@ -1628,6 +1655,24 @@ mod tests {
             code_line_count: 0,
             source_line: 0,
         }
+    }
+
+    #[test]
+    fn focused_row_splice_preserves_scroll_offset_inside_large_slice() {
+        let mut state = RenderedVirtualState::new();
+        state.list_state.splice(0..0, 4);
+        let _ = state.list_state.clone().with_uniform_item_height(px(120.0));
+        state.list_state.scroll_to(ListOffset {
+            item_ix: 2,
+            offset_in_item: px(840.0),
+        });
+        let before = state.list_state.logical_scroll_top();
+        state.update_focused_row(Some((2, 42)), |_| None);
+        assert_eq!(
+            state.list_state.logical_scroll_top(),
+            before,
+            "attaching a focus handle to the table slice row must keep its inner scroll offset"
+        );
     }
 
     #[test]

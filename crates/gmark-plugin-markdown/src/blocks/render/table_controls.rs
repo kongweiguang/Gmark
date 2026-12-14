@@ -47,6 +47,11 @@ struct TableGeometryEntry {
     table_top_y: Option<f32>,
     chunk_tops: HashMap<usize, f32>,
     row_metrics: HashMap<usize, (f32, f32)>,
+    /// 各切片 host 的窗口横向可见边界；多切片共用同一块实体时必须按目标段自身比较，
+    /// 不能复用首段离屏后的旧坐标，否则横向揭示会把目标列滚到错误位置。
+    chunk_viewports: HashMap<usize, (f32, f32)>,
+    /// 上一帧实际绘制的焦点单元格包装层横向边界；仅保存一个单元格，随切片有界。
+    focused_cell_horizontal: Option<(usize, usize, f32, f32)>,
 }
 
 #[derive(Default)]
@@ -120,9 +125,17 @@ impl TableUiOverlayStore {
             entry.table_top_y = None;
         }
         entry.chunk_tops.retain(|chunk, _| chunks.contains(chunk));
+        entry
+            .chunk_viewports
+            .retain(|chunk, _| chunks.contains(chunk));
         entry.row_metrics.retain(|&visual_row, _| {
             chunks.contains(&Self::table_chunk_key_for_visual_row(visual_row))
         });
+        if let Some((visual_row, _, _, _)) = entry.focused_cell_horizontal
+            && !chunks.contains(&Self::table_chunk_key_for_visual_row(visual_row))
+        {
+            entry.focused_cell_horizontal = None;
+        }
     }
 
     /// 清除单个块实体的几何条目；块实体释放时调用，防止反复重开累积。
@@ -239,6 +252,76 @@ impl TableUiOverlayStore {
         true
     }
 
+    /// 记录当前切片 host 的窗口横向可见区间；host 探针不含水平滚动位移，
+    /// 供目标单元格横向揭示把 cell 边界与该切片真实视口比较。
+    pub(crate) fn record_chunk_viewport_horizontal(
+        table_entity_id: EntityId,
+        chunk_key: usize,
+        left: f32,
+        right: f32,
+        cx: &mut App,
+    ) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let entry = cx
+            .global_mut::<Self>()
+            .geometry
+            .entry(table_entity_id)
+            .or_default();
+        entry.chunk_viewports.insert(chunk_key, (left, right));
+    }
+
+    /// 读取指定切片 host 的横向可见区间；离屏段已被裁剪时返回 None 由揭示逻辑等待。
+    pub(crate) fn table_chunk_viewport_horizontal(
+        table_entity_id: EntityId,
+        chunk_key: usize,
+        cx: &App,
+    ) -> Option<(f32, f32)> {
+        cx.try_global::<Self>()?
+            .geometry
+            .get(&table_entity_id)?
+            .chunk_viewports
+            .get(&chunk_key)
+            .copied()
+    }
+
+    /// 记录焦点单元格包装层的窗口横向边界；每帧由当前焦点格覆盖，
+    /// 使横向揭示能按列的真实外边界做最小滚动而不依赖文本宽度猜测。
+    pub(crate) fn record_focused_cell_horizontal(
+        table_entity_id: EntityId,
+        visual_row: usize,
+        column: usize,
+        left: f32,
+        right: f32,
+        cx: &mut App,
+    ) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let entry = cx
+            .global_mut::<Self>()
+            .geometry
+            .entry(table_entity_id)
+            .or_default();
+        entry.focused_cell_horizontal = Some((visual_row, column, left, right));
+    }
+
+    /// 读取指定焦点单元格包装层的横向边界；行列不匹配时返回 None，避免复用上一焦点的陈旧几何。
+    pub(crate) fn focused_cell_horizontal_bounds(
+        table_entity_id: EntityId,
+        visual_row: usize,
+        column: usize,
+        cx: &App,
+    ) -> Option<(f32, f32)> {
+        let (row, col, left, right) = cx
+            .try_global::<Self>()?
+            .geometry
+            .get(&table_entity_id)?
+            .focused_cell_horizontal?;
+        (row == visual_row && col == column).then_some((left, right))
+    }
+
     /// 记录某一表格切片顶边；按块实体身份隔离视图坐标并在段内使用相对定位。
     pub(super) fn record_chunk_top(
         table_entity_id: EntityId,
@@ -260,8 +343,9 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 返回表格共享水平滚动句柄；实体释放时随 `remove_block` 一起清理，避免跨文档累计。
-    pub(super) fn horizontal_scroll_handle(table_id: Uuid, cx: &mut App) -> ScrollHandle {
+    /// 返回表格共享水平滚动句柄；视图层的目标单元格揭示也需按同一实体键调整水平滚动，
+    /// 因此保持 crate 内可见，实体释放时随 `remove_block` 一起清理，避免跨文档累计。
+    pub(crate) fn horizontal_scroll_handle(table_id: Uuid, cx: &mut App) -> ScrollHandle {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }

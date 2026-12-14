@@ -94,6 +94,8 @@ impl MarkdownView {
         }
         self.view_mode = mode;
         self.rendered_plan_dirty = true;
+        // 切模式后由阅读锚点/旧像素恢复接管位置，不能让切换前的表格揭示目标在新布局里反向滚动。
+        self.pending_table_cell_reveal = None;
         if mode.is_read_only_projection() {
             self.find_state.replace_visible = false;
         }

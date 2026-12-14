@@ -978,6 +978,8 @@ impl MarkdownView {
         self.reading.source_recapture_after_layout = false;
         self.reading.last_layout_offset_y = None;
         self.reading.last_source_offset_y = None;
+        // 会话恢复以锚点定位为准，清掉之前残留的单元格键盘揭示目标，避免反向覆盖恢复位置。
+        self.pending_table_cell_reveal = None;
         self.reading.rendered = None;
         self.reading.source = None;
         self.reading.rendered_entity_cache = None;
@@ -1107,6 +1109,8 @@ impl MarkdownView {
         }
         self.reading.last_layout_offset_y = None;
         self.reading.pending_rendered_scroll_frames = 0;
+        // 外部重载后旧单元格实体可能已替换，清空未完成的表格揭示请求以免向已失效目标滚动。
+        self.pending_table_cell_reveal = None;
         self.reading.last_source_offset_y = self.reading.pending_source.as_ref().map(|_| {
             self.source_surface
                 .read(cx)
