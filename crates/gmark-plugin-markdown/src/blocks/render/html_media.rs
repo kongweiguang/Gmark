@@ -73,6 +73,8 @@ impl Block {
         }
     }
 
+    /// 按当前图片呈现偏好分派渲染；Card/Link 提前返回时仍携带原槽位重试目标，
+    /// 远端图片只走既有 GPUI 回退占位，不接入本地 AssetManager 重试。
     pub(super) fn render_image_content(
         &self,
         runtime: ImageRuntime,
@@ -84,10 +86,10 @@ impl Block {
         match crate::settings::MarkdownEditorSettings::media_display(cx).image_mode {
             gmark_config::ImageDisplayMode::Inline => {}
             gmark_config::ImageDisplayMode::Card => {
-                return self.render_image_card(&runtime, env.theme, cx);
+                return self.render_image_card(&runtime, env.theme, retry_target, cx);
             }
             gmark_config::ImageDisplayMode::Link => {
-                return self.render_image_link(&runtime, env.theme, cx);
+                return self.render_image_link(&runtime, env.theme, retry_target, cx);
             }
         }
         let ImageBoxLayout {
@@ -180,15 +182,15 @@ impl Block {
                 .max_h(max_height)
                 .object_fit(ObjectFit::Contain)
                 .with_fallback(move || {
-                    render_image_placeholder_with_retry(
+                    // 远端占位沿用既有 GPUI 加载回退，不绑定本地调度器重试，避免以空路径目标空转。
+                    render_image_placeholder(
                         &runtime_for_fallback,
                         Length::Definite(relative(1.0)),
                         placeholder_height,
                         &placeholder_theme,
                         &placeholder_strings,
-                        retry_block.clone(),
-                        retry_target.clone(),
                     )
+                    .into_any_element()
                 })
                 .with_loading(move || {
                     render_loading_placeholder(

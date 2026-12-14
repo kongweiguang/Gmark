@@ -58,6 +58,18 @@ pub(super) fn render_image_placeholder_with_retry(
         .into_any_element()
 }
 
+/// 判断独立/HTML 图片是否处于可由本地调度器显式重试的终态失败。
+/// 远端图片由 GPUI 加载器管理且没有本地路径，不能复用本地重试入口，否则会
+/// 误生成空路径目标或空转；加载中的本地图片也不得提前显示重试。
+///
+/// 预览卡片、链接与内联占位统一用此条件决定是否绑定重试点击。
+pub(super) fn local_image_failure_retryable(runtime: &ImageRuntime) -> bool {
+    matches!(&runtime.resolved_source, ImageResolvedSource::Local(_))
+        && runtime.asset_key.is_some()
+        && runtime.asset_state.error_message().is_some()
+        && !runtime.asset_state.is_loading()
+}
+
 pub(super) fn render_loading_placeholder(
     runtime: &ImageRuntime,
     width: Length,

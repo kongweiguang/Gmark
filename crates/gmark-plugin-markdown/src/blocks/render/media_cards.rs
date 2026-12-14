@@ -93,11 +93,13 @@ pub fn media_extension_badge(destination: &str, kind: StandardMediaKind) -> Stri
 }
 
 impl Block {
-    /// 当 `ImageDisplayMode::Card` 生效时，将独立图片渲染为精致紧凑的横向媒体卡片。
+    /// 当 `ImageDisplayMode::Card` 生效时，将独立图片渲染为精致紧凑的横向媒体卡片；
+    /// 本地图片失败且无 last-good 时只让缩略图占位承接目标重试，打开/定位入口与布局不变。
     pub(super) fn render_image_card(
         &self,
         runtime: &ImageRuntime,
         theme: &Theme,
+        retry_target: ImageRetryTarget,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let wb = &theme.colors.workbench;
@@ -125,6 +127,9 @@ impl Block {
             ImageResolvedSource::Local(path) => Some(path.clone()),
             ImageResolvedSource::Remote(_) => None,
         };
+        let retry_available = local_image_failure_retryable(runtime);
+        let retry_block = cx.entity().downgrade();
+        let retry_id = format!("media-image-card-retry-{}", self.record.id);
         let thumb: AnyElement = if let Some(asset) = runtime.asset_state.last_good()
             && let Some(render_image) = asset.render_image()
         {
@@ -139,21 +144,48 @@ impl Block {
                 .child(img(render_image).size_full().object_fit(ObjectFit::Cover))
                 .into_any_element()
         } else {
-            div()
-                .flex_shrink_0()
-                .size(px(36.0))
-                .rounded(px(6.0))
-                .bg(wb.control_surface)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path(MEDIA_IMAGE_ICON)
-                        .size(px(18.0))
-                        .text_color(wb.accent),
-                )
-                .into_any_element()
+            let icon = || {
+                svg()
+                    .path(MEDIA_IMAGE_ICON)
+                    .size(px(18.0))
+                    .text_color(wb.accent)
+            };
+            if retry_available {
+                div()
+                    .flex_shrink_0()
+                    .size(px(36.0))
+                    .rounded(px(6.0))
+                    .bg(wb.control_surface)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .id(ElementId::Name(retry_id.into()))
+                    .debug_selector(|| "media-image-card-retry".to_owned())
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(move |_event, _window, cx| {
+                        cx.stop_propagation();
+                        let target = retry_target.clone();
+                        let _ = retry_block.update(cx, |block, cx| {
+                            block.request_targeted_image_retry(target, cx);
+                        });
+                    })
+                    .child(icon())
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_shrink_0()
+                    .size(px(36.0))
+                    .rounded(px(6.0))
+                    .bg(wb.control_surface)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon())
+                    .into_any_element()
+            }
         };
 
         let open_label = SharedString::from(ui.media_open);
@@ -274,11 +306,13 @@ impl Block {
             .into_any_element()
     }
 
-    /// 当 `ImageDisplayMode::Link` 生效时，将独立图片渲染为带细微图片图标的克制行内链接。
+    /// 当 `ImageDisplayMode::Link` 生效时，将独立图片渲染为带细微图片图标的克制行内链接；
+    /// 本地缺图仅让图标承接重试点击并阻断冒泡，链接文字/徽章的打开语义保持不变。
     pub(super) fn render_image_link(
         &self,
         runtime: &ImageRuntime,
         theme: &Theme,
+        retry_target: ImageRetryTarget,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = &theme.colors;
@@ -293,6 +327,41 @@ impl Block {
         let tooltip_text = format!("{label}\n{}", runtime.src);
         let open_source = runtime.resolved_source.clone();
         let open_prompt = runtime.src.clone();
+        let retry_available = local_image_failure_retryable(runtime);
+        let retry_block = cx.entity().downgrade();
+        let retry_id = format!("media-image-link-retry-{}", self.record.id);
+        let icon: AnyElement = if retry_available {
+            div()
+                .id(ElementId::Name(retry_id.into()))
+                .debug_selector(|| "media-image-link-retry".to_owned())
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                    cx.stop_propagation();
+                })
+                .on_click(move |_event, _window, cx| {
+                    cx.stop_propagation();
+                    let target = retry_target.clone();
+                    let _ = retry_block.update(cx, |block, cx| {
+                        block.request_targeted_image_retry(target, cx);
+                    });
+                })
+                .child(
+                    svg()
+                        .path(MEDIA_IMAGE_ICON)
+                        .size(px(14.0))
+                        .text_color(c.text_link),
+                )
+                .into_any_element()
+        } else {
+            svg()
+                .path(MEDIA_IMAGE_ICON)
+                .size(px(14.0))
+                .text_color(c.text_link)
+                .into_any_element()
+        };
 
         div()
             .id(ElementId::Name(
@@ -325,12 +394,7 @@ impl Block {
                         cx.stop_propagation();
                         block.open_image_resolved_source(&open_source, &open_prompt, cx);
                     }))
-                    .child(
-                        svg()
-                            .path(MEDIA_IMAGE_ICON)
-                            .size(px(14.0))
-                            .text_color(c.text_link),
-                    )
+                    .child(icon)
                     .child(
                         div()
                             .min_w(px(0.0))

@@ -277,8 +277,11 @@ impl Block {
             .into(),
         );
 
-        let managed_local = matches!(source, ImageResolvedSource::Local(_));
-        let image = if managed_local {
+        let managed_local_path = match &source {
+            ImageResolvedSource::Local(path) => Some(path.clone()),
+            ImageResolvedSource::Remote(_) => None,
+        };
+        let image = if let Some(local_path) = managed_local_path {
             if let Some(asset) = runtime.asset_state.last_good()
                 && let Some(render_image) = asset.render_image()
             {
@@ -337,14 +340,7 @@ impl Block {
                     false,
                     &placeholder_theme,
                     &placeholder_strings,
-                    Some((
-                        retry_id.clone(),
-                        retry_block.clone(),
-                        match &runtime.resolved_source {
-                            ImageResolvedSource::Local(path) => path.clone(),
-                            ImageResolvedSource::Remote(_) => PathBuf::new(),
-                        },
-                    )),
+                    Some((retry_id.clone(), retry_block.clone(), local_path)),
                 )
             } else {
                 render_compact_inline_image_placeholder(

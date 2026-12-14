@@ -4,18 +4,19 @@
 
 use std::path::Path;
 
-use gmark_application::OpenEntryPoint;
+use gmark_application::{EditorSettingsState, OpenEntryPoint};
+use gmark_config::{ImageDisplayMode, MediaDisplayPreferences};
 use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
-    AssetState, Block, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
-    MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
+    AssetState, Block, ImageResolvedSource, MarkdownEditorSettings, MarkdownOpenOptions,
+    MarkdownPluginFactory, MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gmark_workbench::DocumentOpenRequest;
 use gpui::{
-    App, Entity, IntoElement, ListOffset, ParentElement as _, Styled, TestAppContext,
+    App, Entity, IntoElement, ListOffset, Modifiers, ParentElement as _, Styled, TestAppContext,
     VisualTestContext, Window, div, px, size,
 };
 use image::{ImageBuffer, Rgba};
@@ -42,10 +43,42 @@ fn open_markdown<'a>(
     content: &str,
     cx: &'a mut TestAppContext,
 ) -> (TempDir, Entity<MarkdownView>, &'a mut VisualTestContext) {
+    open_markdown_inner(content, None, cx)
+}
+
+/// 首帧前设置图片呈现形态，避免远端图在默认 Inline 首帧先触发 GPUI 加载器。
+fn open_markdown_with_image_mode<'a>(
+    content: &str,
+    image_mode: ImageDisplayMode,
+    cx: &'a mut TestAppContext,
+) -> (TempDir, Entity<MarkdownView>, &'a mut VisualTestContext) {
+    open_markdown_inner(content, Some(image_mode), cx)
+}
+
+/// 统一夹具构造：同时供既有默认 Inline 回归和指定首帧呈现模式的图片资源回归复用。
+fn open_markdown_inner<'a>(
+    content: &str,
+    image_mode: Option<ImageDisplayMode>,
+    cx: &'a mut TestAppContext,
+) -> (TempDir, Entity<MarkdownView>, &'a mut VisualTestContext) {
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("images.md");
     std::fs::write(&path, content).expect("write fixture");
     cx.update(init_globals);
+    if let Some(image_mode) = image_mode {
+        cx.update(|cx| {
+            MarkdownEditorSettings::set(
+                EditorSettingsState {
+                    media_display: MediaDisplayPreferences {
+                        image_mode,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+    }
     let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
     let view = cx.update(|cx| {
         factory
@@ -372,4 +405,131 @@ fn offscreen_ready_image_releases_payload_and_rebinds_when_visible(cx: &mut Test
         rebound.last_good().is_some() && rebound.error_message().is_none(),
         "scrolling back must rebind cached image in the same frame: {rebound:?}"
     );
+}
+
+/// Card/Link 形态的本地缺图在文件恢复后必须能从界面点击重试成功，且不能改变原有
+/// 打开/定位按钮的点击入口或增加装饰控件；成功后重试入口消失，呈现回到原形态。
+fn assert_missing_image_mode_retry(
+    cx: &mut TestAppContext,
+    mode: ImageDisplayMode,
+    presentation_selector: &'static str,
+    retry_selector: &'static str,
+) {
+    let (dir, view, vcx) =
+        open_markdown_with_image_mode("![missing mode image](assets/mode-missing.png)\n", mode, cx);
+    render_frames(vcx, &view, 4);
+
+    let block = vcx.read(|cx| standalone_image_block(view.read(cx), cx, "missing mode image"));
+    let state = image_state(vcx, &block);
+    assert!(
+        !state.is_loading()
+            && state
+                .error_message()
+                .is_some_and(|error| !error.trim().is_empty()),
+        "{mode:?} missing local image must reach explicit failure, got {state:?}"
+    );
+    assert!(
+        vcx.debug_bounds(presentation_selector).is_some(),
+        "{mode:?} presentation must stay rendered while missing"
+    );
+    if mode == ImageDisplayMode::Card {
+        assert!(vcx.debug_bounds("media-image-open").is_some());
+        assert!(vcx.debug_bounds("media-image-reveal").is_some());
+    }
+    let retry_bounds = vcx
+        .debug_bounds(retry_selector)
+        .unwrap_or_else(|| panic!("{mode:?} missing image must expose retry entry"));
+
+    std::fs::create_dir_all(dir.path().join("assets")).expect("create assets dir");
+    write_png(&dir.path().join("assets").join("mode-missing.png"));
+    vcx.simulate_click(retry_bounds.center(), Modifiers::none());
+    render_frames(vcx, &view, 6);
+
+    let state = image_state(vcx, &block);
+    assert!(
+        state.last_good().is_some() && state.error_message().is_none(),
+        "{mode:?} retry after restoring the file must load the image, got {state:?}"
+    );
+    assert!(
+        vcx.debug_bounds(presentation_selector).is_some(),
+        "{mode:?} presentation must remain after successful retry"
+    );
+    assert!(
+        vcx.debug_bounds(retry_selector).is_none(),
+        "{mode:?} restored image must leave the retry entry"
+    );
+    if mode == ImageDisplayMode::Card {
+        assert!(
+            vcx.debug_bounds("media-image-open").is_some(),
+            "card open action must remain available after retry"
+        );
+        assert!(
+            vcx.debug_bounds("media-image-reveal").is_some(),
+            "card reveal action must remain available after retry"
+        );
+    }
+}
+
+/// Card 形态回归：缺图恢复后点击缩略图重试成功，并保留打开/定位按钮。
+#[gpui::test]
+fn card_missing_image_retry_after_restore_keeps_open_controls(cx: &mut TestAppContext) {
+    assert_missing_image_mode_retry(
+        cx,
+        ImageDisplayMode::Card,
+        "media-image-card",
+        "media-image-card-retry",
+    );
+}
+
+/// Link 形态回归：缺图恢复后点击图标重试成功，链接呈现保持不变。
+#[gpui::test]
+fn link_missing_image_retry_after_restore_keeps_link_presentation(cx: &mut TestAppContext) {
+    assert_missing_image_mode_retry(
+        cx,
+        ImageDisplayMode::Link,
+        "media-image-link",
+        "media-image-link-retry",
+    );
+}
+
+/// 远端占位属于 GPUI 加载器范围，没有本地路径；Card/Link 形态不得暴露或触发本地
+/// 空路径重试入口，避免恢复流程把远端图片误送进本地 AssetManager。
+fn assert_remote_image_has_no_local_retry(
+    cx: &mut TestAppContext,
+    mode: ImageDisplayMode,
+    retry_selector: &'static str,
+) {
+    let (_dir, view, vcx) = open_markdown_with_image_mode(
+        "![remote image](https://example.invalid/remote-missing.png)\n",
+        mode,
+        cx,
+    );
+    render_frames(vcx, &view, 2);
+    let block = vcx.read(|cx| standalone_image_block(view.read(cx), cx, "remote image"));
+    assert!(
+        vcx.read(|cx| block
+            .read(cx)
+            .image_runtime()
+            .is_some_and(|runtime| matches!(
+                &runtime.resolved_source,
+                ImageResolvedSource::Remote(_)
+            ))),
+        "fixture must resolve as a remote image"
+    );
+    assert!(
+        vcx.debug_bounds(retry_selector).is_none(),
+        "{mode:?} remote placeholder must not expose local path retry"
+    );
+}
+
+/// Card 形态远端图片不得出现本地路径重试入口。
+#[gpui::test]
+fn remote_card_placeholder_does_not_expose_local_path_retry(cx: &mut TestAppContext) {
+    assert_remote_image_has_no_local_retry(cx, ImageDisplayMode::Card, "media-image-card-retry");
+}
+
+/// Link 形态远端图片不得出现本地路径重试入口。
+#[gpui::test]
+fn remote_link_placeholder_does_not_expose_local_path_retry(cx: &mut TestAppContext) {
+    assert_remote_image_has_no_local_retry(cx, ImageDisplayMode::Link, "media-image-link-retry");
 }
