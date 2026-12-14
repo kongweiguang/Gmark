@@ -1395,6 +1395,192 @@ fn byte_threshold_virtualizes_few_root_large_document(cx: &mut TestAppContext) {
     });
 }
 
+/// 混排文档中普通输入不应因附近标题/脚注重建；同行已有脚注引用被普通文字改写也不应刷新注册表，
+/// 真正新增脚注引用与修改 Setext 标题时才按依赖更新公开状态。
+#[gpui::test]
+fn mixed_local_typing_skips_unrelated_derived_rebuilds_and_tracks_real_changes(
+    cx: &mut TestAppContext,
+) {
+    let source = "# Heading One\n\nPlain paragraph text.\n\nAnother [^side] line.\n\nTitle Two\n===\n\n[^note]: footnote body\n\n[^side]: side body\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let paragraph = block_entity_by_text(&view, "Plain paragraph text.", vcx);
+    let before_local = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    emit_block_text_change(&paragraph, "Plain paragraph text2.", vcx);
+    let after_local = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.document().text(),
+            source.replacen("Plain paragraph text.", "Plain paragraph text2.", 1)
+        );
+        let metrics = view_ref.derived_info_metrics();
+        assert!(metrics.mutation_batches > before_local.mutation_batches);
+        assert!(metrics.incremental_char_updates > before_local.incremental_char_updates);
+        assert_eq!(
+            metrics.footnote_dependency_refreshes,
+            before_local.footnote_dependency_refreshes
+        );
+        assert_eq!(metrics.outline_rebuilds, before_local.outline_rebuilds);
+        metrics
+    });
+
+    let nearby_offset = vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        text.find("line.").expect("existing footnote line") as u64
+    });
+    let sync_before_nearby = vcx.read(|cx| view.read(cx).projection_sync_updates());
+    replace_document_range(
+        &view,
+        nearby_offset..nearby_offset + "line.".len() as u64,
+        "words.",
+        vcx,
+    );
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    let after_nearby = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let metrics = view_ref.derived_info_metrics();
+        assert_eq!(
+            metrics.footnote_dependency_refreshes,
+            after_local.footnote_dependency_refreshes
+        );
+        assert_eq!(metrics.outline_rebuilds, after_local.outline_rebuilds);
+        assert!(view_ref.projection_sync_updates() > sync_before_nearby);
+        metrics
+    });
+
+    let insert_offset = vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        text.find("Plain paragraph text2.").expect("paragraph") as u64
+            + "Plain paragraph text2".len() as u64
+    });
+    replace_document_range(&view, insert_offset..insert_offset, "[^note]", vcx);
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    let after_note = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let metrics = view_ref.derived_info_metrics();
+        assert!(metrics.footnote_dependency_refreshes > after_nearby.footnote_dependency_refreshes);
+        assert_eq!(metrics.outline_rebuilds, after_nearby.outline_rebuilds);
+        assert_eq!(view_ref.footnote_registry().ordinal("note"), Some(1));
+        metrics
+    });
+
+    let title_offset = vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        text.find("Title Two").expect("setext title") as u64
+    });
+    replace_document_range(
+        &view,
+        title_offset..title_offset + "Title Two".len() as u64,
+        "Title Renamed",
+        vcx,
+    );
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(
+            view_ref.derived_info_metrics().outline_rebuilds > after_note.outline_rebuilds,
+            "a real Setext title change must rebuild the outline"
+        );
+        let titles = view_ref
+            .outline_contribution(cx)
+            .entries
+            .into_iter()
+            .map(|entry| entry.title.to_string())
+            .collect::<Vec<_>>();
+        assert!(titles.contains(&"Title Renamed".to_owned()));
+    });
+}
+
+/// 历史慢解析耗时不能永久锁死增量；慢增量历史仍按跨度估算 4ms 预算，
+/// 小编辑继续同步，大成本局部更新转后台且不增加 UI 回退。
+#[gpui::test]
+fn slow_parse_history_keeps_small_edits_incremental_and_defers_large_local_cost(
+    cx: &mut TestAppContext,
+) {
+    let mut source = String::new();
+    for index in 0..40 {
+        source.push_str(&format!("Paragraph {index} {}\n\n", "x".repeat(1800)));
+    }
+    let (_dir, view, vcx) = open_view(&source, cx);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _| {
+            view.projection_runtime.last_parse_duration_us = u64::MAX;
+        });
+    });
+    let sync_before = vcx.read(|cx| view.read(cx).projection_sync_updates());
+    let fallback_before = vcx.read(|cx| view.read(cx).projection_fallbacks());
+    let first_offset =
+        source.find("Paragraph 5 ").expect("paragraph") as u64 + "Paragraph 5 ".len() as u64;
+    replace_document_range(&view, first_offset..first_offset, "!", vcx);
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.projection_sync_updates() > sync_before);
+        assert_eq!(view_ref.projection_fallbacks(), fallback_before);
+        assert_eq!(view_ref.projection_tasks_started(), 0);
+    });
+
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _| {
+            view.projection_runtime.last_sync_incremental_duration_us = 20_000;
+            view.projection_runtime.last_sync_incremental_span_bytes = 10_000;
+        });
+    });
+    let sync_before_small = vcx.read(|cx| view.read(cx).projection_sync_updates());
+    let second_offset = vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        text.find("Paragraph 7 ").expect("second paragraph") as u64 + "Paragraph 7 ".len() as u64
+    });
+    replace_document_range(&view, second_offset..second_offset, "?", vcx);
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.projection_sync_updates() > sync_before_small);
+        assert_eq!(view_ref.projection_tasks_started(), 0);
+    });
+
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _| {
+            view.projection_runtime.last_sync_incremental_duration_us = 20_000;
+            view.projection_runtime.last_sync_incremental_span_bytes = 10_000;
+        });
+    });
+    let sync_before_medium = vcx.read(|cx| view.read(cx).projection_sync_updates());
+    let medium = "y".repeat(10_000);
+    replace_document_range(&view, 0..10_000, &medium, vcx);
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.projection_sync_updates(),
+            sync_before_medium,
+            "estimated sync cost above 4ms must stay off the UI thread"
+        );
+        assert!(view_ref.projection_tasks_started() >= 1);
+        assert_eq!(view_ref.projection_active_jobs(), 1);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.prepared_projection_revision(),
+            Some(view_ref.document().revision())
+        );
+        assert!(view_ref.document().text().starts_with('y'));
+    });
+}
+
 /// 共享 mutation 日志 lag 后必须原子重订阅并继续同步外部编辑，后续本地输入不再永久进入待恢复。
 #[gpui::test]
 fn live_mutation_log_resubscribes_after_lag_and_accepts_followup_edit(cx: &mut TestAppContext) {
@@ -1440,5 +1626,151 @@ fn live_mutation_log_resubscribes_after_lag_and_accepts_followup_edit(cx: &mut T
         let view_ref = view.read(cx);
         assert_eq!(view_ref.document().text(), "After\n\nTail2\n");
         assert!(!view_ref.has_pending_recovery_input());
+    });
+}
+
+/// 虚拟投影安装与窗口物化都必须保留仍有效的表格单元格活动身份：单元格由
+/// `table_cells` 反向索引持有而不在根/子块树中，若按树查不到就改回首个可见根，
+/// 同窗格的外部同步或后台投影完成会丢焦点、选区锚点与后续快捷键归属。
+#[gpui::test]
+fn virtual_projection_install_preserves_active_table_cell_identity(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..300 {
+        source.push_str(&format!("Paragraph {index}\n\n"));
+    }
+    source.push_str("| A | B |\n| --- | --- |\n| row one | row two |\n| row three | row four |\n");
+    let (_dir, view, vcx) = open_view(&source, cx);
+    let cell_id = vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.tree().is_virtual());
+            view.update_virtual_materialization_window(300..301, cx);
+            let table = view
+                .tree()
+                .visible_blocks()
+                .iter()
+                .find(|visible| visible.entity.read(cx).kind() == BlockKind::Table)
+                .expect("materialized table root")
+                .entity
+                .clone();
+            view.ensure_virtual_table_rows_materialized(&table, 0..1, cx);
+            let runtime = table.read(cx).table_runtime.clone().expect("table runtime");
+            let cell = runtime.rows[0][0].clone();
+            view.set_active_block_id(Some(cell.entity_id()), cx);
+            cell.entity_id()
+        })
+    });
+
+    replace_document_range(&view, 0..0, "Prefix\n\n", vcx);
+    for _ in 0..8 {
+        let _ = vcx
+            .update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+        if vcx.read(|cx| {
+            view.read(cx).prepared_projection_revision()
+                == Some(view.read(cx).document().revision())
+        }) {
+            break;
+        }
+        vcx.run_until_parked();
+    }
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.prepared_projection_revision(),
+            Some(view_ref.document().revision()),
+            "external edit must finish installing the virtual projection"
+        );
+        assert!(view_ref.tree().is_virtual());
+        assert_eq!(
+            view_ref.active_block_id(),
+            Some(cell_id),
+            "virtual projection install must preserve active table cell identity"
+        );
+        assert!(
+            view_ref.table_cells.contains_key(&cell_id),
+            "preserved active cell must remain bound in table_cells"
+        );
+        assert!(
+            view_ref.tree().block_entity_by_id(cell_id).is_none(),
+            "fixture must exercise a table cell outside the root/child tree"
+        );
+    });
+
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.update_virtual_materialization_window(100..101, cx);
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(
+            view.read(cx).active_block_id(),
+            Some(cell_id),
+            "materializing other roots must not reset active table cell identity"
+        );
+    });
+}
+
+/// 单字符慢样本仍按 4ms 预算先转后台，但后台完成后必须恢复极小编辑的增量探测，
+/// 不能把后续任意单字符永久推入整文解析。
+#[gpui::test]
+fn slow_single_char_history_recovers_incremental_probe_without_breaking_budget(
+    cx: &mut TestAppContext,
+) {
+    let mut source = String::new();
+    for index in 0..40 {
+        source.push_str(&format!("Paragraph {index} {}\n\n", "x".repeat(1800)));
+    }
+    let (_dir, view, vcx) = open_view(&source, cx);
+    // 模拟一次超过 4ms 的单字符增量历史，且该慢样本已消耗探测机会。
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _| {
+            view.projection_runtime.last_sync_incremental_duration_us = 20_000;
+            view.projection_runtime.last_sync_incremental_span_bytes = 1;
+            view.projection_runtime.sync_incremental_probe_ready = false;
+        });
+    });
+    let sync_before = vcx.read(|cx| view.read(cx).projection_sync_updates());
+    let first_offset =
+        source.find("Paragraph 5 ").expect("paragraph") as u64 + "Paragraph 5 ".len() as u64;
+    replace_document_range(&view, first_offset..first_offset, "!", vcx);
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.projection_sync_updates(),
+            sync_before,
+            "超预算单字符不得在 UI 同步重试"
+        );
+        assert!(view_ref.projection_tasks_started() >= 1);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.prepared_projection_revision(),
+            Some(view_ref.document().revision())
+        );
+    });
+
+    let second_offset = vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        text.find("Paragraph 7 ").expect("second paragraph") as u64 + "Paragraph 7 ".len() as u64
+    });
+    let sync_before_second = vcx.read(|cx| view.read(cx).projection_sync_updates());
+    replace_document_range(&view, second_offset..second_offset, "?", vcx);
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(
+            view_ref.projection_sync_updates() > sync_before_second,
+            "后台完成后单字符必须恢复同步增量探测"
+        );
+        assert_eq!(
+            view_ref.prepared_projection_revision(),
+            Some(view_ref.document().revision())
+        );
     });
 }

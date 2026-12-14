@@ -44,6 +44,8 @@ use super::{MarkdownView, MarkdownViewEvent};
 pub const PROJECTION_SYNC_BUDGET_MS: u64 = 4;
 const PROJECTION_SYNC_BUDGET_US: u64 = 4_000;
 const SYNC_INCREMENTAL_MAX_SPAN_BYTES: usize = 64 * 1024;
+/// 单字符/极小编辑在慢样本后仍保留的探测跨度上限，避免预算估算把快速路径永久锁死。
+const SYNC_INCREMENTAL_PROBE_MAX_SPAN_BYTES: usize = 64;
 const SYNC_FULL_PARSE_MAX_BYTES: usize = 64 * 1024;
 const STAGED_INSTALL_REGION_THRESHOLD: usize = 64;
 const STAGED_INSTALL_BYTES_THRESHOLD: usize = 64 * 1024;
@@ -61,7 +63,14 @@ pub struct ProjectionRuntime {
     pub(super) task: Option<Task<()>>,
     pub(super) owned_job_generation: Option<u64>,
     pub(super) view_generation: u64,
+    /// 最近一次同步/后台解析耗时（诊断）；不再作为永久增量门锁。
     pub(super) last_parse_duration_us: u64,
+    /// 最近一次主线程增量解析的实际耗时与 mutation 跨度，用于 4ms 软预算估算。
+    pub(super) last_sync_incremental_duration_us: u64,
+    pub(super) last_sync_incremental_span_bytes: usize,
+    /// 慢增量样本消耗探测机会后，由后台结果完成恢复一次极小编辑的增量探测；
+    /// 大成本局部更新始终按 4ms 估算转后台，单字符不会因一次慢解析永久全量。
+    pub(super) sync_incremental_probe_ready: bool,
     pub(super) tasks_cancelled: u64,
     pub(super) results_rejected: u64,
     pub(super) installs: u64,
@@ -92,6 +101,38 @@ impl ProjectionRuntime {
             ..Self::default()
         }
     }
+
+    /// 按最近一次实际增量耗时与跨度线性估算本次同步成本；首次或仅经历整文解析时
+    /// 不做历史锁定，避免一次慢解析永久挡住后续单字符编辑的增量路径。
+    fn estimated_sync_incremental_us(&self, span_bytes: usize) -> u64 {
+        let previous_span = self.last_sync_incremental_span_bytes;
+        if previous_span == 0 {
+            return 0;
+        }
+        let scaled = u128::from(self.last_sync_incremental_duration_us)
+            .saturating_mul(span_bytes.max(1) as u128)
+            .saturating_add(previous_span as u128 - 1)
+            / previous_span as u128;
+        u64::try_from(scaled).unwrap_or(u64::MAX)
+    }
+
+    /// 同步增量快速路径的实际 4ms 软预算：跨度上限内且按历史成本估算不超时；
+    /// 极小单字符编辑可在一次慢样本或后台完成后获得有限探测，避免永久退回全量解析。
+    fn can_run_sync_incremental(&self, span_bytes: usize) -> bool {
+        span_bytes <= SYNC_INCREMENTAL_MAX_SPAN_BYTES
+            && (self.estimated_sync_incremental_us(span_bytes) <= PROJECTION_SYNC_BUDGET_US
+                || (self.sync_incremental_probe_ready
+                    && span_bytes <= SYNC_INCREMENTAL_PROBE_MAX_SPAN_BYTES))
+    }
+
+    /// 只记录已完成的主线程增量尝试，供下一次超预算时退回后台；整文回退不计入。
+    /// 超过 4ms 的慢样本消耗探测机会，正常快样本保持探测可用。
+    fn record_sync_incremental(&mut self, duration_us: u64, span_bytes: usize) {
+        self.last_parse_duration_us = duration_us;
+        self.last_sync_incremental_duration_us = duration_us.max(1);
+        self.last_sync_incremental_span_bytes = span_bytes.max(1);
+        self.sync_incremental_probe_ready = duration_us <= PROJECTION_SYNC_BUDGET_US;
+    }
 }
 
 impl Default for ProjectionRuntime {
@@ -102,6 +143,9 @@ impl Default for ProjectionRuntime {
             owned_job_generation: None,
             view_generation: 1,
             last_parse_duration_us: 0,
+            last_sync_incremental_duration_us: 0,
+            last_sync_incremental_span_bytes: 0,
+            sync_incremental_probe_ready: true,
             tasks_cancelled: 0,
             results_rejected: 0,
             installs: 0,
@@ -807,10 +851,7 @@ impl MarkdownView {
             cx,
         );
         self.resubscribe_blocks_incremental(&[], created, cx);
-        if self
-            .active_block_id
-            .is_none_or(|id| self.tree.block_entity_by_id(id).is_none())
-        {
+        if !self.active_block_identity_is_live() {
             self.active_block_id = self
                 .tree
                 .visible_blocks()
@@ -823,6 +864,22 @@ impl MarkdownView {
             self.rendered_plan_dirty = saved_plan_dirty;
             self.visible_render_cache_dirty = saved_cache_dirty;
         }
+    }
+
+    /// 判断活动块身份是否仍对应可交互实体：表格单元格由 `table_cells` 反向索引持有，
+    /// 不在根/子块树中；只查 `tree.block_entity_by_id` 会把虚拟安装后仍有效的单元格
+    /// 误判为失效并改回首个可见根，破坏后续光标/选区与快捷键归属。同时要求所属表格
+    /// 仍在当前树中，避免保留已被替换表格遗留的悬空单元格身份。
+    fn active_block_identity_is_live(&self) -> bool {
+        let Some(active_id) = self.active_block_id else {
+            return false;
+        };
+        self.tree.block_entity_by_id(active_id).is_some()
+            || self.table_cells.get(&active_id).is_some_and(|binding| {
+                self.tree
+                    .block_entity_by_id(binding.table_block.entity_id())
+                    .is_some()
+            })
     }
 
     /// 递增视图代次并取消本视图任务/分帧安装，释放自己持有的文档级执行槽。
@@ -884,9 +941,14 @@ impl MarkdownView {
             None
         };
 
+        let mutation_span = mutation.as_ref().map_or(0, mutation_span_bytes);
+        let incremental_denied = previous.is_some()
+            && mutation.is_some()
+            && !self
+                .projection_runtime
+                .can_run_sync_incremental(mutation_span);
         if let (Some(prev), Some(mutation)) = (previous.as_ref(), mutation.as_ref())
-            && mutation_span_bytes(mutation) <= SYNC_INCREMENTAL_MAX_SPAN_BYTES
-            && self.projection_runtime.last_parse_duration_us <= PROJECTION_SYNC_BUDGET_US
+            && !incremental_denied
         {
             let started = Instant::now();
             let result = PreparedProjection::try_update_incremental(
@@ -899,8 +961,9 @@ impl MarkdownView {
                     budget: sync_incremental_budget(),
                 },
             );
-            self.projection_runtime.last_parse_duration_us =
-                started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+            let elapsed_us = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+            self.projection_runtime
+                .record_sync_incremental(elapsed_us, mutation_span);
             if let Ok(ProjectionUpdate::Applied {
                 projection,
                 stats,
@@ -921,7 +984,8 @@ impl MarkdownView {
             self.projection_runtime.fallback_full_parses += 1;
         }
 
-        if snapshot.len() <= SYNC_FULL_PARSE_MAX_BYTES {
+        // 超过实际 4ms 估算预算的大成本局部更新不在 UI 重试整文解析，直接交后台执行。
+        if !incremental_denied && snapshot.len() <= SYNC_FULL_PARSE_MAX_BYTES {
             let started = Instant::now();
             let projection = PreparedProjection::from_snapshot(document_id, snapshot);
             self.projection_runtime.last_parse_duration_us =
@@ -999,10 +1063,16 @@ impl MarkdownView {
             None
         };
 
+        let mutation_span = mutation.as_ref().map_or(0, mutation_span_bytes);
+        let incremental_denied = !force_full
+            && previous.is_some()
+            && mutation.is_some()
+            && !self
+                .projection_runtime
+                .can_run_sync_incremental(mutation_span);
         if !force_full
+            && !incremental_denied
             && let (Some(prev), Some(mutation)) = (previous.as_ref(), mutation.as_ref())
-            && mutation_span_bytes(mutation) <= SYNC_INCREMENTAL_MAX_SPAN_BYTES
-            && self.projection_runtime.last_parse_duration_us <= PROJECTION_SYNC_BUDGET_US
         {
             let started = Instant::now();
             let result = PreparedProjection::try_update_incremental(
@@ -1015,17 +1085,15 @@ impl MarkdownView {
                     budget: sync_incremental_budget(),
                 },
             );
-            let elapsed_us = started.elapsed().as_micros();
-            self.projection_runtime.last_parse_duration_us =
-                elapsed_us.min(u128::from(u64::MAX)) as u64;
+            let elapsed_us = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+            self.projection_runtime
+                .record_sync_incremental(elapsed_us, mutation_span);
             match result {
                 Ok(ProjectionUpdate::Applied {
                     projection,
                     stats,
                     dependencies,
                 }) => {
-                    // 超过 4ms 软预算仍可安装已完成结果，但保留耗时供后续估算；
-                    // 主线程不会重复扫描，后续大范围更新直接转后台。
                     self.projection_runtime.sync_updates += 1;
                     if self.publish_and_install_projection(
                         *projection,
@@ -1045,7 +1113,8 @@ impl MarkdownView {
             }
         }
 
-        if snapshot.len() <= SYNC_FULL_PARSE_MAX_BYTES {
+        // 预算拒绝的局部更新跳过 UI 整文回退，统一由后台按最新快照处理。
+        if !incremental_denied && snapshot.len() <= SYNC_FULL_PARSE_MAX_BYTES {
             let started = Instant::now();
             let projection = PreparedProjection::from_snapshot(document_id, snapshot.clone());
             self.projection_runtime.last_parse_duration_us =
@@ -1220,6 +1289,10 @@ impl MarkdownView {
             self.projection_runtime.fallback_full_parses += 1;
         }
         let installed = self.install_cached_projection_outcome(outcome, meta.apply_tree, cx);
+        if installed {
+            // 后台结果完成后恢复一次受跨度限制的增量探测，避免一次慢样本永久锁死单字符快速路径。
+            self.projection_runtime.sync_incremental_probe_ready = true;
+        }
         if !installed {
             self.projection_runtime.results_rejected += 1;
         } else if meta.apply_tree
@@ -1758,10 +1831,7 @@ impl MarkdownView {
             self.configure_virtual_roots_after_materialize(&all, cx);
         }
         self.live_observed_table_cell_count = self.table_cells.len();
-        if self
-            .active_block_id
-            .is_some_and(|id| self.tree.block_entity_by_id(id).is_none())
-        {
+        if !self.active_block_identity_is_live() {
             self.active_block_id = self
                 .tree
                 .visible_blocks()
@@ -2333,10 +2403,7 @@ impl MarkdownView {
                 active.update(cx, |block, _| block.set_document_revision(revision));
             }
         }
-        if self
-            .active_block_id
-            .is_none_or(|id| self.tree.block_entity_by_id(id).is_none())
-        {
+        if !self.active_block_identity_is_live() {
             self.active_block_id = self
                 .tree
                 .visible_blocks()

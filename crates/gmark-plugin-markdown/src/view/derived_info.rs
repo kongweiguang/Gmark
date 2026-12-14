@@ -15,6 +15,8 @@ use gpui::{App, Context, EntityId, SharedString, Task};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::blocks::BlockKind;
+use crate::markdown::footnote::parse_footnote_definition_head;
+use crate::markdown::inline::InlineTextTree;
 
 use super::MarkdownView;
 use super::status_metrics::count_characters;
@@ -198,30 +200,18 @@ pub(crate) fn incremental_grapheme_count(
         .ok_or(DerivedFallback::StaleContext)
 }
 
-fn context_has_heading(text: &str) -> bool {
-    text.split('\n').any(|line| {
-        let trimmed = line.trim_start_matches(' ');
-        if line.len().saturating_sub(trimmed.len()) <= 3 {
-            let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-            if (1..=6).contains(&hashes)
-                && matches!(
-                    trimmed.as_bytes().get(hashes).copied(),
-                    None | Some(b' ' | b'\t')
-                )
-            {
-                return true;
-            }
-        }
-        let trimmed = line.trim();
-        (trimmed.len() >= 3 && trimmed.bytes().all(|byte| byte == b'='))
-            || (trimmed.len() >= 3 && trimmed.bytes().all(|byte| byte == b'-'))
-    })
+/// 快照未暴露 Rope 行索引；保留既有 16KB 有界行扫描，并顺带取出所在行下一行。
+/// 旧实现返回的已是编辑所在行本身；只有行超过预算或无换行时才会截断并触发保守回退。
+struct LineContext {
+    text: String,
+    next_line: Option<String>,
+    truncated: bool,
 }
 
 fn read_line_context(
     snapshot: &DocumentSnapshot,
     range: Range<usize>,
-) -> Result<(String, bool), DerivedFallback> {
+) -> Result<LineContext, DerivedFallback> {
     let len = snapshot.len();
     let start = range.start.min(len);
     let end = range.end.min(len).max(start);
@@ -234,19 +224,167 @@ fn read_line_context(
     };
     let right_window = end.saturating_add(MAX_IMPACT_CONTEXT_BYTES).min(len);
     let right_text = read_snapshot_range(snapshot, end..right_window)?;
-    let right_boundary = match right_text.bytes().position(|byte| byte == b'\n') {
+    let newline_position = right_text.bytes().position(|byte| byte == b'\n');
+    let right_boundary = match newline_position {
         Some(position) => end + position,
         None => right_window,
     };
-    let truncated = (left_boundary == left_window && left_window > 0)
-        || (right_boundary == right_window && right_window < len);
+    let mut truncated = (left_boundary == left_window && left_window > 0)
+        || (newline_position.is_none() && right_window < len);
+    let next_line = if let Some(position) = newline_position {
+        let following = &right_text[position + 1..];
+        match following.bytes().position(|byte| byte == b'\n') {
+            Some(next_end) => Some(following[..next_end].to_owned()),
+            None if right_window == len => Some(following.to_owned()),
+            None => {
+                truncated = true;
+                None
+            }
+        }
+    } else {
+        None
+    };
     let text = read_snapshot_range(snapshot, left_boundary..right_boundary)?;
-    Ok((text, truncated))
+    Ok(LineContext {
+        text,
+        next_line,
+        truncated,
+    })
+}
+
+/// 一行内是否触及引用/图片引用定义语法；只影响诊断计数，不触发全量重建。
+fn line_touches_reference_syntax(line: &str) -> bool {
+    line.contains("][") || line.contains("]:") || line.contains("![")
+}
+
+/// 复用既有围栏解析判断编辑是否可能改变代码块边界（含 0-3 空格缩进）。
+fn is_code_fence_line(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    line.len() - trimmed.len() <= 3 && BlockKind::parse_code_fence_opening(trimmed).is_some()
+}
+
+/// 复用既有行语义解析入口；字符串字段仅在真正触达对应语法时才分配。
+#[derive(PartialEq, Eq)]
+enum HeadingFact {
+    Atx(u8, String),
+    SetextUnderline(String),
+    SetextTitle(String),
+}
+
+#[derive(PartialEq, Eq)]
+struct LineDependencyFacts {
+    headings: Vec<HeadingFact>,
+    footnote_definition: Option<String>,
+    footnote_references: Vec<String>,
+}
+
+fn line_dependency_facts(line: &str, next_line: Option<&str>) -> LineDependencyFacts {
+    let mut headings = Vec::new();
+    if let Some((level, title)) = BlockKind::parse_atx_heading_line(line) {
+        headings.push(HeadingFact::Atx(level, title));
+    }
+    if BlockKind::parse_setext_underline(line).is_some() {
+        // 下划线/分隔线是否与上一行组成 Setext 标题无法仅凭本行确定，保守视为标题依赖触达。
+        headings.push(HeadingFact::SetextUnderline(line.trim_end().to_owned()));
+    } else if next_line.is_some_and(|next| BlockKind::parse_setext_underline(next).is_some())
+        && !line.trim().is_empty()
+    {
+        headings.push(HeadingFact::SetextTitle(line.trim_end().to_owned()));
+    }
+    let footnote_definition =
+        parse_footnote_definition_head(line).map(|_| line.trim_end().to_owned());
+    let footnote_references = if line.contains("[^") {
+        InlineTextTree::from_markdown(line)
+            .fragments
+            .into_iter()
+            .filter_map(|fragment| fragment.footnote.map(|footnote| footnote.id))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    LineDependencyFacts {
+        headings,
+        footnote_definition,
+        footnote_references,
+    }
+}
+
+/// 行首缩进变化可能改变代码块/脚注定义等块归属，保守触发依赖刷新。
+fn leading_indent_bytes(line: &str) -> usize {
+    line.len() - line.trim_start().len()
 }
 
 struct ChainDerivedUpdate {
     count: usize,
     analysis: MutationAnalysis,
+}
+
+/// 为一条旧/新快照范围生成门控结果；跨行改动与围栏代码边界保守刷新依赖。
+fn analyze_edit_pair(
+    old_snapshot: &DocumentSnapshot,
+    new_snapshot: &DocumentSnapshot,
+    old_range: Range<usize>,
+    new_range: Range<usize>,
+) -> Result<(EditDelta, bool, bool, bool), DerivedFallback> {
+    let old_text = read_snapshot_range(old_snapshot, old_range.clone())?;
+    let new_text = read_snapshot_range(new_snapshot, new_range.clone())?;
+    let old_newlines = old_text.bytes().filter(|byte| *byte == b'\n').count();
+    let new_newlines = new_text.bytes().filter(|byte| *byte == b'\n').count();
+    let line_delta = i64::try_from(new_newlines as i128 - old_newlines as i128)
+        .map_err(|_| DerivedFallback::InvalidMutation)?;
+    let byte_delta = i64::try_from(new_range.len() as i128 - old_range.len() as i128)
+        .map_err(|_| DerivedFallback::InvalidMutation)?;
+    let old_context = read_line_context(old_snapshot, old_range.clone())?;
+    let new_context = read_line_context(new_snapshot, new_range.clone())?;
+    let truncated = old_context.truncated || new_context.truncated;
+    let references = truncated
+        || line_touches_reference_syntax(&old_context.text)
+        || line_touches_reference_syntax(&new_context.text);
+    let old_line_count = old_context.text.split('\n').count();
+    let new_line_count = new_context.text.split('\n').count();
+    let line_shape_changed = line_delta != 0 || old_line_count != new_line_count;
+    let fence_changed = old_context.text.split('\n').any(is_code_fence_line)
+        || new_context.text.split('\n').any(is_code_fence_line);
+    let indentation_changed = old_context
+        .text
+        .split('\n')
+        .zip(new_context.text.split('\n'))
+        .any(|(old, new)| leading_indent_bytes(old) != leading_indent_bytes(new));
+    let (headings, footnotes) =
+        if truncated || line_shape_changed || fence_changed || indentation_changed {
+            (true, true)
+        } else {
+            let mut headings = false;
+            let mut footnotes = false;
+            let mut old_lines = old_context.text.split('\n').peekable();
+            let mut new_lines = new_context.text.split('\n').peekable();
+            while let (Some(old_line), Some(new_line)) = (old_lines.next(), new_lines.next()) {
+                let old_next = old_lines
+                    .peek()
+                    .copied()
+                    .or(old_context.next_line.as_deref());
+                let new_next = new_lines
+                    .peek()
+                    .copied()
+                    .or(new_context.next_line.as_deref());
+                let old_facts = line_dependency_facts(old_line, old_next);
+                let new_facts = line_dependency_facts(new_line, new_next);
+                headings |= old_facts.headings != new_facts.headings;
+                footnotes |= old_facts.footnote_definition != new_facts.footnote_definition
+                    || old_facts.footnote_references != new_facts.footnote_references;
+            }
+            (headings, footnotes)
+        };
+    Ok((
+        EditDelta {
+            old_range,
+            byte_delta,
+            line_delta,
+        },
+        headings,
+        footnotes,
+        references,
+    ))
 }
 
 /// 为一段旧/新快照范围生成保守 MutationAnalysis，供链式跨修订改动复用同一依赖门控。
@@ -256,34 +394,13 @@ fn analyze_span(
     old_range: Range<usize>,
     new_range: Range<usize>,
 ) -> Result<MutationAnalysis, DerivedFallback> {
-    let old_text = read_snapshot_range(old_snapshot, old_range.clone())?;
-    let new_text = read_snapshot_range(new_snapshot, new_range.clone())?;
-    let old_newlines = old_text.bytes().filter(|byte| *byte == b'\n').count();
-    let new_newlines = new_text.bytes().filter(|byte| *byte == b'\n').count();
-    let line_delta = i64::try_from(new_newlines as i128 - old_newlines as i128)
-        .map_err(|_| DerivedFallback::InvalidMutation)?;
-    let byte_delta = i64::try_from(new_range.len() as i128 - old_range.len() as i128)
-        .map_err(|_| DerivedFallback::InvalidMutation)?;
-    let (old_context, old_truncated) = read_line_context(old_snapshot, old_range.clone())?;
-    let (new_context, new_truncated) = read_line_context(new_snapshot, new_range.clone())?;
-    let truncated = old_truncated || new_truncated;
+    let (edit, headings, footnotes, references) =
+        analyze_edit_pair(old_snapshot, new_snapshot, old_range, new_range)?;
     Ok(MutationAnalysis {
-        edits: vec![EditDelta {
-            old_range,
-            byte_delta,
-            line_delta,
-        }],
-        headings: truncated
-            || context_has_heading(&old_context)
-            || context_has_heading(&new_context),
-        footnotes: truncated || old_context.contains("[^") || new_context.contains("[^"),
-        references: truncated
-            || old_context.contains("][")
-            || new_context.contains("][")
-            || old_context.contains("]:")
-            || new_context.contains("]:")
-            || old_context.contains("![")
-            || new_context.contains("!["),
+        edits: vec![edit],
+        headings,
+        footnotes,
+        references,
     })
 }
 
@@ -452,33 +569,17 @@ pub(crate) fn analyze_mutation(
         {
             return Err(DerivedFallback::ContextTooLarge);
         }
-        let old_text = read_snapshot_range(old_snapshot, edit.old_range.clone())?;
         let new_range = edit.new_start..edit.new_start + edit.replacement_len;
-        let new_text = read_snapshot_range(new_snapshot, new_range.clone())?;
-        let old_newlines = old_text.bytes().filter(|byte| *byte == b'\n').count();
-        let new_newlines = new_text.bytes().filter(|byte| *byte == b'\n').count();
-        let line_delta = i64::try_from(new_newlines as i128 - old_newlines as i128)
-            .map_err(|_| DerivedFallback::InvalidMutation)?;
-        let byte_delta = i64::try_from(edit.replacement_len as i128 - edit.old_range.len() as i128)
-            .map_err(|_| DerivedFallback::InvalidMutation)?;
-        let (old_context, old_truncated) = read_line_context(old_snapshot, edit.old_range.clone())?;
-        let (new_context, new_truncated) = read_line_context(new_snapshot, new_range.clone())?;
-        let truncated = old_truncated || new_truncated;
-        analysis.headings |=
-            truncated || context_has_heading(&old_context) || context_has_heading(&new_context);
-        analysis.footnotes |= truncated || old_context.contains("[^") || new_context.contains("[^");
-        analysis.references |= truncated
-            || old_context.contains("][")
-            || new_context.contains("][")
-            || old_context.contains("]:")
-            || new_context.contains("]:")
-            || old_context.contains("![")
-            || new_context.contains("![");
-        analysis.edits.push(EditDelta {
-            old_range: edit.old_range.clone(),
-            byte_delta,
-            line_delta,
-        });
+        let (delta, headings, footnotes, references) = analyze_edit_pair(
+            old_snapshot,
+            new_snapshot,
+            edit.old_range.clone(),
+            new_range,
+        )?;
+        analysis.edits.push(delta);
+        analysis.headings |= headings;
+        analysis.footnotes |= footnotes;
+        analysis.references |= references;
     }
     Ok(analysis)
 }
@@ -1204,6 +1305,82 @@ mod tests {
             apply_single_edit(source, target..target + 9, "https://b");
         let analysis = analyze_mutation(&old_snapshot, &new_snapshot, &mutation).unwrap();
         assert!(analysis.references);
+    }
+
+    /// 普通同行输入不应因既有脚注引用/邻近标题与分隔线重建；真实标题、Setext、
+    /// 脚注定义/引用变化与代码围栏/跨行不确定边界必须触发保守刷新。
+    #[test]
+    fn local_line_edits_only_refresh_changed_semantics() {
+        let cases = [
+            (
+                "Text [^note] here\n\n[^note]: body\n",
+                "Text",
+                "Words",
+                false,
+                false,
+            ),
+            (
+                "# Heading\n\nordinary paragraph\n\n---\n\n[^note]: body\n",
+                "ordinary",
+                "changed",
+                false,
+                false,
+            ),
+            (
+                "Title\n===\n\nordinary paragraph\n",
+                "ordinary",
+                "changed",
+                false,
+                false,
+            ),
+            (
+                "Use `[^note]` literal text\n\n[^note]: body\n",
+                "literal",
+                "changed",
+                false,
+                false,
+            ),
+            ("Plain paragraph\n", "Plain", "# Plain", true, false),
+            ("# Plain paragraph\n", "# ", "", true, false),
+            ("Title\n===\n", "Title", "Renamed", true, false),
+            ("Title\n===\n", "===", "---", true, false),
+            ("Title\nplain\n", "plain", "===", true, false),
+            (
+                "Paragraph text\n",
+                "Paragraph",
+                "Paragraph [^n]",
+                false,
+                true,
+            ),
+            ("Paragraph [^a] text\n", "[^a]", "[^b]", false, true),
+            ("plain\n", "plain", "```", true, true),
+            ("alpha\nbeta\n", "\n", "", true, true),
+            (
+                "alpha\nbeta\ngamma\n",
+                "alpha\nbeta",
+                "changed\nlines",
+                false,
+                false,
+            ),
+        ];
+        for (index, (source, needle, replacement, expect_headings, expect_footnotes)) in
+            cases.into_iter().enumerate()
+        {
+            let start = source.find(needle).expect("case needle must exist");
+            let (old_snapshot, new_snapshot, mutation) =
+                apply_single_edit(source, start..start + needle.len(), replacement);
+            let analysis = analyze_mutation(&old_snapshot, &new_snapshot, &mutation)
+                .expect("dependency analysis case must stay within budget");
+            assert_eq!(
+                analysis.headings, expect_headings,
+                "case {index} heading dependency mismatch"
+            );
+            assert_eq!(
+                analysis.footnotes, expect_footnotes,
+                "case {index} footnote dependency mismatch"
+            );
+            assert_eq!(analysis.edits.len(), 1);
+        }
     }
 
     #[test]

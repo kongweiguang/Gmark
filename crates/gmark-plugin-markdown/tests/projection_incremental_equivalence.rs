@@ -1056,3 +1056,60 @@ fn seeded_random_edits_never_diverge_from_full_parse() {
         "seeded edits should exercise the local fast path (fallback={fallback})"
     );
 }
+
+/// 混排文档中标题/Setext/脚注附近的普通改写与真正引用变化，增量结果必须逐项等价于
+/// 完整解析；脚注定义变化仍显式回退，避免把局部行门控与投影全量语义割裂。
+#[test]
+fn mixed_heading_setext_footnote_edits_match_full_parse() {
+    let source = "# Heading One\n\nSetext Title\n---\n\nPlain paragraph with [^note] reference.\n\n---\n\n[^note]: footnote body\n";
+    let document_id = DocumentId::new();
+    let mut document = SourceDocument::new(source);
+    let mut previous = PreparedProjection::from_snapshot(document_id, document.snapshot());
+    let mut current_text = source.to_owned();
+
+    for (old, new) in [
+        ("Plain paragraph", "Plain paragraph edited"),
+        ("reference.", "changed reference."),
+        ("Setext Title", "Setext Renamed"),
+        ("Heading One", "Heading Renamed"),
+    ] {
+        let next_text = current_text.replacen(old, new, 1);
+        assert_ne!(next_text, current_text, "{old} edit must change source");
+        let (base_revision, next_snapshot, mutation) =
+            single_edit_update(&mut document, &next_text);
+        let outcome = apply_incremental(
+            &previous,
+            document_id,
+            base_revision,
+            &next_snapshot,
+            &mutation,
+        );
+        let ProjectionUpdate::Applied { projection, .. } = outcome else {
+            panic!("mixed local edit {old:?} must stay on the incremental path");
+        };
+        let projection = *projection;
+        let expected = PreparedProjection::from_snapshot(document_id, next_snapshot.clone());
+        assert_projection_equivalent(&projection, &expected, &next_text);
+        previous = projection;
+        current_text = next_text;
+    }
+
+    let next_text = current_text.replacen("[^note]: footnote body", "[^note]: footnote changed", 1);
+    assert_ne!(next_text, current_text);
+    let (base_revision, next_snapshot, mutation) = single_edit_update(&mut document, &next_text);
+    let outcome = apply_incremental(
+        &previous,
+        document_id,
+        base_revision,
+        &next_snapshot,
+        &mutation,
+    );
+    match outcome {
+        ProjectionUpdate::Fallback(ProjectionFallbackReason::FootnoteDefinitionChanged) => {
+            let expected = PreparedProjection::from_snapshot(document_id, next_snapshot.clone());
+            assert_projection_equivalent(&expected, &expected, &next_text);
+        }
+        other => panic!("footnote definition change must explicitly fall back, got {other:?}"),
+    }
+    assert_eq!(document.text(), next_text);
+}
