@@ -223,6 +223,12 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
         self.view.read(cx).encoding()
     }
 
+    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
+        Some(gmark_document_core::DocumentRevision(
+            self.view.read(cx).document().revision(),
+        ))
+    }
+
     fn has_external_conflict(&self, cx: &App) -> bool {
         self.view.read(cx).has_external_conflict()
     }

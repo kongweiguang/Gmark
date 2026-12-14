@@ -174,13 +174,17 @@ impl Workbench {
                     target_path,
                     encoding,
                 } => {
+                    let target_item_id = self
+                        .find_representative_item(document_id, workflow.single_target, cx)
+                        .map(|item| item.item_id());
                     self.active_close = Some(workflow);
-                    self.open_modal(
+                    self.open_modal_bound(
                         ModalDialogState::EncodingConversion(EncodingConversionModal {
                             document_id,
                             target_path,
                             encoding,
                         }),
+                        target_item_id,
                         cx,
                     );
                     return CloseStepOutcome::AwaitingUserInput;

@@ -16,7 +16,7 @@ use gpui::{App, AppContext as _, Context, SharedString, Window};
 use uuid::Uuid;
 
 use crate::chrome::ChromeSnapshot;
-use crate::contracts::{CommandDispatchResult, DocumentCommand, NoticeLevel};
+use crate::contracts::{AnyPaneItem, CommandDispatchResult, DocumentCommand, NoticeLevel};
 use crate::i18n::current_i18n;
 use crate::overlay::{
     DiagramZoomAction, DropReplaceModal, ExportProgressModal, ModalDialogState,
@@ -288,9 +288,6 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(handler) = self.host_hooks.on_save_as_request.clone() else {
-            return false;
-        };
         let item = if let Some(doc_id) = document_id {
             let single_target = self.active_close.as_ref().and_then(|wf| wf.single_target);
             self.find_representative_item(doc_id, single_target, cx)
@@ -298,6 +295,23 @@ impl Workbench {
             self.focused_item()
         };
         let Some(item) = item else {
+            return false;
+        };
+        self.trigger_host_save_as_for_item(&item, is_close_workflow, document_id, window, cx)
+    }
+
+    /// 为指定条目构造并异步投递另存请求；目标窗格/标签随条目固定而非读取当前焦点。
+    ///
+    /// 编码确认后的未命名回退与宿主编码确认入口都必须复用该路径，防止焦点切换后错存。
+    pub(super) fn trigger_host_save_as_for_item(
+        &mut self,
+        item: &AnyPaneItem,
+        is_close_workflow: bool,
+        document_id: Option<DocumentId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(handler) = self.host_hooks.on_save_as_request.clone() else {
             return false;
         };
         let Some((target_pane, entry)) = self

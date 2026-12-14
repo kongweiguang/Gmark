@@ -159,6 +159,14 @@ pub trait PaneItemHandle: Send + Sync {
         TextEncoding::Utf8 { bom: false }
     }
 
+    /// 返回共享文档当前内容修订，供编码确认与落盘前复核目标内容未被修改。
+    ///
+    /// 默认返回 None 仅为兼容无共享正文的工具项；可编辑文本视图必须覆盖并返回
+    /// Controller 修订，否则跨窗格确认只能校验条目与路径，无法拒绝过期确认。
+    fn content_revision(&self, _cx: &App) -> Option<DocumentRevision> {
+        None
+    }
+
     /// 返回当前是否存在未解决的磁盘外部冲突；默认 `false`。
     fn has_external_conflict(&self, _cx: &App) -> bool {
         false
@@ -367,6 +375,11 @@ impl AnyPaneItem {
     #[must_use]
     pub fn encoding(&self, cx: &App) -> TextEncoding {
         self.0.encoding(cx)
+    }
+
+    #[must_use]
+    pub fn content_revision(&self, cx: &App) -> Option<DocumentRevision> {
+        self.0.content_revision(cx)
     }
 
     #[must_use]

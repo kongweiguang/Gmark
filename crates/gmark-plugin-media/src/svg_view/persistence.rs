@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
-use gmark_document_core::TextEncoding;
+use gmark_document_core::{DocumentRevision, TextEncoding};
 use gmark_document_runtime::{ControllerError, DocumentViewInstanceId, SaveFailureCode};
 use gmark_paged_document::{ExternalChange, SearchCancellation};
 use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
@@ -32,6 +32,18 @@ impl SvgPreviewView {
                     .map(|controller| controller.session().encoding().clone())
             })
             .unwrap_or(TextEncoding::Utf8 { bom: false })
+    }
+
+    /// 返回共享 SVG 文档当前内容修订；独立字节预览没有共享控制器时返回 None，
+    /// 供工作台编码确认复核正文是否在确认前被其他视图修改。
+    #[must_use]
+    pub fn content_revision(&self) -> Option<DocumentRevision> {
+        self.backing.shared_handle().and_then(|(handle, _)| {
+            handle
+                .lock()
+                .ok()
+                .map(|controller| DocumentRevision(controller.session().revision()))
+        })
     }
 
     /// Returns whether the backing shared SVG file has diverged externally on disk.

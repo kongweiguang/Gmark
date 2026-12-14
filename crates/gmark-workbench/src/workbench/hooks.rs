@@ -11,7 +11,7 @@ use std::sync::{
 };
 
 use gmark_config::WorkspaceSession;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window};
@@ -92,6 +92,21 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) pending_save_as: HashSet<uuid::Uuid>,
 }
 
+/// 编码确认弹窗绑定的原始目标快照，防止焦点、标签或正文变化后错写其他文档。
+///
+/// 由于 `EncodingConversionModal` 保持原有公开载荷兼容，稳定身份、源路径与内容修订
+/// 存放于工作台私有辅助状态，并在每次确认前按绑定的 PaneItemId 重新解析真实条目复核。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct EncodingConfirmationBinding {
+    pub(super) item_id: PaneItemId,
+    pub(super) document_id: DocumentId,
+    pub(super) source_path: Option<PathBuf>,
+    pub(super) target_path: PathBuf,
+    pub(super) encoding: TextEncoding,
+    pub(super) revision: Option<DocumentRevision>,
+    pub(super) close_workflow_id: Option<uuid::Uuid>,
+}
+
 /// 窗口级唯一模态弹窗的运行期辅助状态（资源标题输入框、Mermaid 大图缩放/临时 SVG、导出取消令牌）。
 pub(super) struct WorkbenchModalAuxState {
     pub(super) resource_title_input: Option<Entity<TextInput>>,
@@ -110,6 +125,7 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) compact_drawer_dismissed_document: bool,
     pub(super) document_diff: Option<Arc<ActiveDocumentDiff>>,
     pub(super) next_diff_generation: u64,
+    pub(super) encoding_confirmation: Option<EncodingConfirmationBinding>,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -130,6 +146,7 @@ impl Default for WorkbenchModalAuxState {
             compact_drawer_dismissed_document: false,
             document_diff: None,
             next_diff_generation: 0,
+            encoding_confirmation: None,
         }
     }
 }
@@ -138,6 +155,7 @@ impl WorkbenchModalAuxState {
     /// 关闭模态弹窗时清理临时 SVG、临时输入与差异后台任务，避免迟到结果安装。
     pub(super) fn clear(&mut self) {
         self.resource_title_input = None;
+        self.encoding_confirmation = None;
         self.clear_diagram();
         if let Some(active) = self.document_diff.take() {
             active.cancel.cancel();

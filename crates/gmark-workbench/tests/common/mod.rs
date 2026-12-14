@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_ui::{
     accessibility::{AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot},
@@ -41,6 +41,7 @@ pub struct MockDocData {
     pub content: String,
     pub file_path: Option<PathBuf>,
     pub dirty: bool,
+    pub revision: DocumentRevision,
     pub encoding: TextEncoding,
     pub has_external_conflict: bool,
     pub save_count: usize,
@@ -58,6 +59,7 @@ impl MockDocData {
             content: content.to_owned(),
             file_path: path,
             dirty,
+            revision: DocumentRevision(0),
             encoding: TextEncoding::Utf8 { bom: false },
             has_external_conflict: false,
             save_count: 0,
@@ -467,6 +469,10 @@ impl PaneItemHandle for MockPaneItem {
             .lock()
             .map(|d| d.encoding.clone())
             .unwrap_or(TextEncoding::Utf8 { bom: false })
+    }
+
+    fn content_revision(&self, _cx: &App) -> Option<DocumentRevision> {
+        self.doc.lock().ok().map(|d| d.revision)
     }
 
     fn has_external_conflict(&self, _cx: &App) -> bool {

@@ -244,6 +244,8 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
             ));
             wb.handle_external_conflict_overwrite(window, cx);
 
+            // 编码确认必须与目标条目实际编码一致，模拟非 UTF-8 文档保存确认。
+            doc.lock().expect("doc").encoding = TextEncoding::Legacy("GBK".to_owned());
             wb.open_modal(
                 ModalDialogState::EncodingConversion(EncodingConversionModal {
                     document_id: DocumentId::new(),

@@ -6,10 +6,10 @@ use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityActi
 use gpui::{App, Context, SharedString, WeakEntity, Window};
 
 use crate::chrome::WorkbenchChromeSlot;
-use crate::contracts::{AnyPaneItem, OverlayRequest, PaneItemEvent};
+use crate::contracts::{AnyPaneItem, NoticeLevel, OverlayRequest, PaneItemEvent, PaneItemId};
 use crate::overlay::{
-    ContextMenuOverlay, ExportProgressModal, InfoModal, ModalDialogState, OverlayDismissOutcome,
-    TransientOverlayState,
+    ContextMenuOverlay, EncodingConversionModal, ExportProgressModal, InfoModal, ModalDialogState,
+    OverlayDismissOutcome, TransientOverlayState,
 };
 use crate::pane_tree::{PaneError, PaneId, TabId};
 
@@ -75,10 +75,103 @@ impl Workbench {
 
     /// 打开窗口级互斥模态弹窗，自动收起瞬态浮层并保存当前聚焦句柄。
     pub fn open_modal(&mut self, modal: ModalDialogState, cx: &mut Context<Self>) {
+        self.open_modal_bound(modal, None, cx);
+    }
+
+    /// 打开模态弹窗并优先按发起请求的稳定条目身份捕获编码确认绑定。
+    ///
+    /// 旧调用方仍可经 [`Self::open_modal`] 打开弹窗，此时按弹窗内文档 ID/路径反查；
+    /// 事件入口显式传入 item_id，避免焦点切换后把编码确认落到其他窗格。
+    pub(super) fn open_modal_bound(
+        &mut self,
+        modal: ModalDialogState,
+        preferred_encoding_item: Option<PaneItemId>,
+        cx: &mut Context<Self>,
+    ) {
+        let encoding_snapshot = match &modal {
+            ModalDialogState::EncodingConversion(data) => {
+                Some((data.clone(), preferred_encoding_item))
+            }
+            _ => None,
+        };
         self.prepare_modal_aux_state(&modal, cx);
         let restore = self.current_restore_focus(cx);
         self.overlays.open_modal(modal, restore);
+        if let Some((data, _)) = encoding_snapshot
+            && let Some(item) =
+                self.resolve_encoding_target_item(&data, preferred_encoding_item, cx)
+        {
+            let binding = self.capture_encoding_binding(&item, &data, cx);
+            self.modal_aux.encoding_confirmation = Some(binding);
+        }
         cx.notify();
+    }
+
+    /// 按稳定条目身份或弹窗文档 ID/路径解析编码确认目标，绝不回退到当前焦点项。
+    fn resolve_encoding_target_item(
+        &self,
+        data: &EncodingConversionModal,
+        preferred: Option<PaneItemId>,
+        cx: &App,
+    ) -> Option<AnyPaneItem> {
+        if let Some(item_id) = preferred
+            && let Some((pane_id, tab_id)) = self.pane_tree.find_item(item_id)
+            && let Some(entry) = self.pane_tree.tab(pane_id, tab_id)
+        {
+            return Some(entry.item.clone());
+        }
+        let tabs = self.pane_tree.all_tabs();
+        if let Some((_, entry)) = tabs.iter().find(|(_, entry)| {
+            entry.item.shared_document_id(cx) == Some(data.document_id)
+                && !data.target_path.as_os_str().is_empty()
+                && entry
+                    .item
+                    .file_path(cx)
+                    .is_some_and(|path| path.as_path() == data.target_path.as_path())
+        }) {
+            return Some(entry.item.clone());
+        }
+        if let Some((_, entry)) = tabs
+            .iter()
+            .find(|(_, entry)| entry.item.shared_document_id(cx) == Some(data.document_id))
+        {
+            return Some(entry.item.clone());
+        }
+        if !data.target_path.as_os_str().is_empty()
+            && let Some((_, entry)) = tabs.iter().find(|(_, entry)| {
+                entry
+                    .item
+                    .file_path(cx)
+                    .is_some_and(|path| path.as_path() == data.target_path.as_path())
+            })
+        {
+            return Some(entry.item.clone());
+        }
+        None
+    }
+
+    /// 在发起请求/打开确认时冻结目标条目身份、源路径、目标路径、编码与内容修订。
+    fn capture_encoding_binding(
+        &self,
+        item: &AnyPaneItem,
+        data: &EncodingConversionModal,
+        cx: &App,
+    ) -> super::hooks::EncodingConfirmationBinding {
+        let source_path = item.file_path(cx);
+        let target_path = if data.target_path.as_os_str().is_empty() {
+            source_path.clone().unwrap_or_default()
+        } else {
+            data.target_path.clone()
+        };
+        super::hooks::EncodingConfirmationBinding {
+            item_id: item.item_id(),
+            document_id: item.shared_document_id(cx).unwrap_or(data.document_id),
+            source_path,
+            target_path,
+            encoding: data.encoding.clone(),
+            revision: item.content_revision(cx),
+            close_workflow_id: self.active_close.as_ref().map(|workflow| workflow.id),
+        }
     }
 
     /// 打开窗口级互斥瞬态浮层；若当前有模态弹窗打开则返回 `false`。
@@ -302,7 +395,33 @@ impl Workbench {
                 title,
                 detail,
             } => {
-                if kind.as_ref() == "external_conflict" {
+                if kind.as_ref() == "encoding_conversion" {
+                    let target = item_id
+                        .and_then(|id| self.pane_tree.find_item(id))
+                        .and_then(|(pane_id, tab_id)| {
+                            self.pane_tree
+                                .tab(pane_id, tab_id)
+                                .map(|entry| entry.item.clone())
+                        });
+                    let Some(item) = target else {
+                        self.push_notice(
+                            NoticeLevel::Warning,
+                            super::modal_actions::encoding_confirmation_notice(
+                                cx,
+                                "编码确认目标已失效，请重新保存",
+                                "The encoding confirmation target is no longer available; please save again",
+                            ),
+                            cx,
+                        );
+                        return;
+                    };
+                    let modal = ModalDialogState::EncodingConversion(EncodingConversionModal {
+                        document_id: item.shared_document_id(cx).unwrap_or_default(),
+                        target_path: item.file_path(cx).unwrap_or_default(),
+                        encoding: item.encoding(cx),
+                    });
+                    self.open_modal_bound(modal, Some(item.item_id()), cx);
+                } else if kind.as_ref() == "external_conflict" {
                     let item = item_id
                         .and_then(|id| self.pane_tree.find_item(id))
                         .and_then(|(pane_id, tab_id)| {

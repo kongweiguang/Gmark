@@ -245,6 +245,17 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         self.surface.read(cx).source_surface().read(cx).encoding()
     }
 
+    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
+        Some(gmark_document_core::DocumentRevision(
+            self.surface
+                .read(cx)
+                .source_surface()
+                .read(cx)
+                .document()
+                .revision(),
+        ))
+    }
+
     fn has_external_conflict(&self, cx: &App) -> bool {
         self.surface
             .read(cx)

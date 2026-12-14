@@ -14,8 +14,8 @@ use std::sync::{
 use gmark_export::ExportLocale;
 use gmark_workbench::{
     AnyPaneItem, CloseStepOutcome, DocumentCommand, ExportCommandHandler,
-    ExportPayload as SdkExportPayload, NoticeLevel, SaveAsPromptHandler, SaveAsPromptRequest,
-    Workbench,
+    ExportPayload as SdkExportPayload, NoticeLevel, PreparedSave, SaveAsPromptHandler,
+    SaveAsPromptRequest, SaveMode, Workbench,
 };
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, PromptButton, PromptLevel, WeakEntity, Window,
@@ -99,6 +99,9 @@ fn finish_save_as_without_path(
 }
 
 /// 固定原始标签和工作流，防止焦点或关闭流程变化后保存到错误的文档。
+///
+/// 另存为同样复用插件保存门禁：命中非 UTF-8 确认时把该条目与选定目标交给工作台
+/// 绑定确认，避免直接落盘绕过编码策略或在确认后随焦点写入其他文档。
 fn apply_selected_save_as_path(
     wb: &WeakEntity<Workbench>,
     request: &SaveAsPromptRequest,
@@ -115,6 +118,15 @@ fn apply_selected_save_as_path(
             if request.is_close_workflow {
                 let outcome = this.provide_close_save_as_path(path.clone(), window, cx);
                 return !matches!(outcome, CloseStepOutcome::Aborted(_));
+            }
+            let prepared = item.prepare_save(SaveMode::SaveAs(path.clone()), window, cx);
+            if let Ok(PreparedSave::NeedsEncodingConfirmation {
+                target_path,
+                encoding,
+            }) = prepared
+            {
+                this.open_encoding_confirmation_for_item(item, target_path, encoding, cx);
+                return false;
             }
             // 统一经 `execute_save` 获取真实落盘 Result，由宿主单点弹窗并记录最近文件，杜绝失败误报与成功双弹窗。
             match item.execute_save(&path, false, window, cx) {

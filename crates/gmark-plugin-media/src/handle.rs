@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
-    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
+    DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
+    TextEncoding,
 };
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
@@ -370,6 +371,23 @@ impl PaneItemHandle for MediaPaneItemHandle {
             MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => {
                 TextEncoding::Utf8 { bom: false }
             }
+        }
+    }
+
+    /// 共享 SVG 文档与文本插件一样暴露底层控制器内容修订，使编码确认在另一视图
+    /// 修改正文后能刷新重确认，绝不按默认 None 跳过修订校验直接落盘。
+    fn content_revision(&self, cx: &App) -> Option<DocumentRevision> {
+        match &self.kind {
+            MediaPaneItemKind::Svg(view) => view.read(cx).content_revision(),
+            MediaPaneItemKind::SvgDocument { document, .. } => Some(DocumentRevision(
+                document
+                    .read(cx)
+                    .source_view()
+                    .read(cx)
+                    .document()
+                    .revision(),
+            )),
+            MediaPaneItemKind::Image(_) | MediaPaneItemKind::OpenFailure(_) => None,
         }
     }
 

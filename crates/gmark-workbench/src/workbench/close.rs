@@ -23,6 +23,7 @@ use crate::overlay::{ModalDialogState, UnsavedChangesModal};
 use crate::pane_tree::{PaneId, TabId};
 
 use super::document_diff_actions::PendingDiffWrite;
+use super::modal_actions::EncodingConfirmationCheck;
 use super::{Workbench, WorkbenchEvent};
 
 /// 发起关闭请求时的即时结果。
@@ -228,12 +229,31 @@ impl Workbench {
     }
 
     /// 用户确认当前文档的非 UTF-8 编码转换策略并继续保存队列。
+    ///
+    /// 无论从按钮、无障碍动作还是公开 API 进入，都先按弹窗绑定复核关闭流程身份、
+    /// 目标路径、文档与本地修订；修订过期时刷新弹窗并要求重新确认，绝不推进队列落盘。
     pub fn confirm_close_encoding_conversion(
         &mut self,
         decision: EncodingConversionDecision,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseStepOutcome {
+        if !matches!(decision, EncodingConversionDecision::Cancel) {
+            match self.check_encoding_confirmation(window, cx) {
+                EncodingConfirmationCheck::Ready { .. } => {}
+                EncodingConfirmationCheck::StaleRefreshed => {
+                    return CloseStepOutcome::AwaitingUserInput;
+                }
+                EncodingConfirmationCheck::Invalid => {
+                    if self.active_close.is_some() {
+                        self.cancel_close_workflow(window, cx);
+                    }
+                    return CloseStepOutcome::Aborted(
+                        "encoding confirmation target changed or is stale".to_owned(),
+                    );
+                }
+            }
+        }
         self.advance_active_close(window, cx, |state| {
             state.confirm_encoding_conversion(decision)
         })

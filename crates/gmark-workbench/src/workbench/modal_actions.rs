@@ -4,12 +4,14 @@
 
 use std::path::PathBuf;
 
-use gmark_application::workflows::{EncodingConversionDecision, ExternalConflictDecision};
+use gmark_application::workflows::{
+    CloseWorkflowPhase, EncodingConversionDecision, ExternalConflictDecision,
+};
 use gmark_document_core::TextEncoding;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputOptions};
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 
-use crate::contracts::{CommandDispatchResult, DocumentCommand, NoticeLevel};
+use crate::contracts::{AnyPaneItem, CommandDispatchResult, DocumentCommand, NoticeLevel};
 use crate::i18n::current_i18n;
 use crate::overlay::{
     CustomModal, DocumentDiffAction, EncodingConversionModal, ExternalConflictModal,
@@ -17,6 +19,26 @@ use crate::overlay::{
 };
 
 use super::Workbench;
+use super::hooks::EncodingConfirmationBinding;
+
+/// 编码确认前复核结果：仅 Ready 允许推进保存，其余分支已刷新或关闭模态。
+pub(super) enum EncodingConfirmationCheck {
+    Ready {
+        item: AnyPaneItem,
+        binding: EncodingConfirmationBinding,
+    },
+    StaleRefreshed,
+    Invalid,
+}
+
+/// 构造中英文一致的目标变化提示，避免编码确认失效时误写其他文档。
+pub(super) fn encoding_confirmation_notice(cx: &App, chinese: &str, english: &str) -> SharedString {
+    if crate::i18n::is_chinese_strings(&current_i18n(cx)) {
+        SharedString::from(chinese)
+    } else {
+        SharedString::from(english)
+    }
+}
 
 const MIN_TABLE_DIM: usize = 1;
 const MAX_TABLE_DIM: usize = 20;
@@ -118,26 +140,6 @@ impl Workbench {
                     document_id,
                     target_path,
                     message,
-                })
-            }
-            "encoding_conversion" => {
-                let item = self.focused_item();
-                let document_id = item
-                    .as_ref()
-                    .and_then(|it| it.shared_document_id(cx))
-                    .unwrap_or_default();
-                let target_path = item
-                    .as_ref()
-                    .and_then(|it| it.file_path(cx))
-                    .unwrap_or_default();
-                let encoding = item
-                    .as_ref()
-                    .map(|it| it.encoding(cx))
-                    .unwrap_or(TextEncoding::Utf8 { bom: false });
-                ModalDialogState::EncodingConversion(EncodingConversionModal {
-                    document_id,
-                    target_path,
-                    encoding,
                 })
             }
             "table_insert" => {
@@ -277,15 +279,19 @@ impl Workbench {
             );
             return;
         }
-        let target_path = self.modal_encoding_target_path();
+        let EncodingConfirmationCheck::Ready { item, binding } =
+            self.check_encoding_confirmation(window, cx)
+        else {
+            return;
+        };
         self.close_modal_and_cleanup(window, cx);
-        let dispatched = self.dispatch_document_command(
+        let dispatched = item.dispatch_command(
             DocumentCommand::Custom("document:convert_encoding_utf8".to_owned()),
             window,
             cx,
         );
         if !matches!(dispatched, CommandDispatchResult::Ignored) {
-            self.save_item_in_place(target_path, true, window, cx);
+            self.save_item_in_place_for_item(&item, Some(binding.target_path), true, window, cx);
         }
     }
 
@@ -299,40 +305,178 @@ impl Workbench {
             );
             return;
         }
-        let target_path = self.modal_encoding_target_path();
+        let EncodingConfirmationCheck::Ready { item, binding } =
+            self.check_encoding_confirmation(window, cx)
+        else {
+            return;
+        };
         self.close_modal_and_cleanup(window, cx);
-        let _ = self.dispatch_document_command(
+        let _ = item.dispatch_command(
             DocumentCommand::Custom("document:keep_original_encoding".to_owned()),
             window,
             cx,
         );
-        self.save_item_in_place(target_path, false, window, cx);
+        self.save_item_in_place_for_item(&item, Some(binding.target_path), false, window, cx);
     }
 
-    fn modal_encoding_target_path(&self) -> Option<PathBuf> {
-        match self.overlays.modal() {
-            Some(ModalDialogState::EncodingConversion(data))
-                if !data.target_path.as_os_str().is_empty() =>
-            {
-                Some(data.target_path.clone())
-            }
-            _ => None,
-        }
-    }
-
-    /// 非关闭流程确认编码弹窗后执行原地落盘；若文档尚未命名则转交 Save As。
-    fn save_item_in_place(
+    /// 宿主另存为命中非 UTF-8 门禁时打开编码确认，并将目标绑定到所选条目与新路径。
+    ///
+    /// 普通另存路径不同于当前文件路径，因此只冻结条目身份、源路径、目标路径与修订，
+    /// 确认后仍按该条目执行写入，不随焦点切换改写到其他窗格。
+    pub fn open_encoding_confirmation_for_item(
         &mut self,
+        item: AnyPaneItem,
+        target_path: PathBuf,
+        encoding: TextEncoding,
+        cx: &mut Context<Self>,
+    ) {
+        let modal = ModalDialogState::EncodingConversion(EncodingConversionModal {
+            document_id: item.shared_document_id(cx).unwrap_or_default(),
+            target_path,
+            encoding,
+        });
+        self.open_modal_bound(modal, Some(item.item_id()), cx);
+    }
+
+    /// 在每次编码确认前复核稳定条目、文档 ID、路径、编码与内容修订。
+    ///
+    /// 修订变化时仅刷新同一目标的确认快照并要求再次确认；身份、路径或关闭流程
+    /// 失效则关闭弹窗（必要时中止关闭），避免将旧确认应用到已变化的目标。
+    pub(super) fn check_encoding_confirmation(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> EncodingConfirmationCheck {
+        let Some(ModalDialogState::EncodingConversion(data)) = self.overlays.modal().cloned()
+        else {
+            return EncodingConfirmationCheck::Invalid;
+        };
+        let Some(binding) = self.modal_aux.encoding_confirmation.clone() else {
+            return self.reject_encoding_confirmation(
+                window,
+                cx,
+                "编码确认目标缺少有效绑定，请重新保存",
+                "The encoding confirmation target is not bound; please save again",
+            );
+        };
+        let Some(item) = self
+            .pane_tree
+            .find_item(binding.item_id)
+            .and_then(|(pane_id, tab_id)| self.pane_tree.tab(pane_id, tab_id))
+            .map(|entry| entry.item.clone())
+        else {
+            return self.reject_encoding_confirmation(
+                window,
+                cx,
+                "编码确认目标已关闭或替换，请重新保存",
+                "The encoding confirmation target was closed or replaced; please save again",
+            );
+        };
+        let actual_document_id = item.shared_document_id(cx);
+        let actual_path = item.file_path(cx);
+        let actual_encoding = item.encoding(cx);
+        let actual_revision = item.content_revision(cx);
+        let binding_matches_modal =
+            binding.target_path == data.target_path && binding.encoding == data.encoding;
+        let identity_matches = actual_document_id == Some(binding.document_id)
+            && binding.source_path == actual_path
+            && binding_matches_modal
+            && actual_encoding == binding.encoding;
+        let close_workflow_matches = match (
+            self.active_close.as_ref().map(|workflow| workflow.id),
+            binding.close_workflow_id,
+        ) {
+            (None, None) => true,
+            (Some(active_id), Some(expected_id)) if active_id == expected_id => {
+                self.active_close.as_ref().is_some_and(|workflow| {
+                    matches!(
+                        workflow.state.phase(),
+                        CloseWorkflowPhase::AwaitingEncodingConfirmation { .. }
+                    ) && workflow.state.current_document().is_some_and(|task| {
+                        task.document_id == binding.document_id
+                            && task.file_path.as_deref() == Some(binding.target_path.as_path())
+                            && task.encoding == binding.encoding
+                    })
+                })
+            }
+            _ => false,
+        };
+        if !identity_matches || !close_workflow_matches {
+            return self.reject_encoding_confirmation(
+                window,
+                cx,
+                "编码确认目标或路径已变化，请重新保存",
+                "The encoding confirmation target or path changed; please save again",
+            );
+        }
+        if let Some(expected_revision) = binding.revision {
+            match actual_revision {
+                Some(current) if current == expected_revision => {}
+                Some(_) => {
+                    let refreshed = ModalDialogState::EncodingConversion(EncodingConversionModal {
+                        document_id: binding.document_id,
+                        target_path: binding.target_path.clone(),
+                        encoding: binding.encoding.clone(),
+                    });
+                    self.open_modal_bound(refreshed, Some(binding.item_id), cx);
+                    self.push_notice(
+                        NoticeLevel::Warning,
+                        encoding_confirmation_notice(
+                            cx,
+                            "目标内容已变化，旧编码确认已失效，请重新确认",
+                            "The target content changed; the previous encoding confirmation is stale. Please confirm again.",
+                        ),
+                        cx,
+                    );
+                    cx.notify();
+                    return EncodingConfirmationCheck::StaleRefreshed;
+                }
+                None => {
+                    return self.reject_encoding_confirmation(
+                        window,
+                        cx,
+                        "无法复核编码确认目标的内容修订，请重新保存",
+                        "Could not verify the target content revision; please save again",
+                    );
+                }
+            }
+        }
+        EncodingConfirmationCheck::Ready { item, binding }
+    }
+
+    /// 拒绝失效的编码确认：普通弹窗关闭清理，关闭流程取消并通知宿主中止退出。
+    fn reject_encoding_confirmation(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        chinese: &str,
+        english: &str,
+    ) -> EncodingConfirmationCheck {
+        self.push_notice(
+            NoticeLevel::Warning,
+            encoding_confirmation_notice(cx, chinese, english),
+            cx,
+        );
+        if self.active_close.is_some() {
+            self.cancel_close_workflow(window, cx);
+        } else {
+            self.close_modal_and_cleanup(window, cx);
+        }
+        EncodingConfirmationCheck::Invalid
+    }
+
+    /// 编码确认通过后只对绑定条目执行原地落盘；未命名目标才定向发起另存为。
+    fn save_item_in_place_for_item(
+        &mut self,
+        item: &AnyPaneItem,
         target_path: Option<PathBuf>,
         convert_to_utf8: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.focused_item() else {
-            return;
-        };
+        let target_path = target_path.filter(|path| !path.as_os_str().is_empty());
         let Some(path) = target_path.or_else(|| item.file_path(cx)) else {
-            let _ = self.dispatch_document_command(DocumentCommand::SaveAs, window, cx);
+            self.request_save_as_for_item(item, window, cx);
             return;
         };
         match item.execute_save(&path, convert_to_utf8, window, cx) {
@@ -351,6 +495,22 @@ impl Workbench {
                 cx.notify();
             }
         }
+    }
+
+    /// 为目标条目定向发起宿主另存为，无宿主对话框时回退到该条目自身命令。
+    fn request_save_as_for_item(
+        &mut self,
+        item: &AnyPaneItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.trigger_host_save_as_for_item(item, false, item.shared_document_id(cx), window, cx)
+        {
+            cx.notify();
+            return;
+        }
+        let _ = item.dispatch_command(DocumentCommand::SaveAs, window, cx);
+        cx.notify();
     }
 
     /// 关闭确认弹窗后再异步交付原始目标，允许宿主安全回写工作台。

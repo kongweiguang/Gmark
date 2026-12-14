@@ -464,6 +464,25 @@ async fn svg_document_rejects_live_hides_split_switch_and_keeps_encoding_parity(
             .downcast::<gmark_plugin_media::SvgDocumentView>()
             .expect("SvgDocumentView");
         assert!(doc.read(cx).preview_view().read(cx).is_embedded_in_split());
+
+        // 共享 SVG 句柄必须上报底层控制器修订，其他视图编辑后编码确认才能复核失效。
+        let before_revision = item
+            .content_revision(cx)
+            .expect("shared SVG handle content revision");
+        let source = doc.read(cx).source_view().clone();
+        assert_eq!(before_revision.0, source.read(cx).document().revision());
+        source
+            .read(cx)
+            .document()
+            .replace_range(0..0, " ")
+            .expect("edit shared SVG source");
+        let after_revision = item
+            .content_revision(cx)
+            .expect("updated shared SVG content revision");
+        assert_ne!(
+            before_revision, after_revision,
+            "SVG content revision must advance after shared source edit"
+        );
     });
 
     // OpenFailureView renders cleanly even with 40px editor typography.

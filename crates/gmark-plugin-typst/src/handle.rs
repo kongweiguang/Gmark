@@ -172,6 +172,17 @@ impl PaneItemHandle for TypstPaneItemHandle {
         self.document.read(cx).encoding(cx)
     }
 
+    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
+        Some(gmark_document_core::DocumentRevision(
+            self.document
+                .read(cx)
+                .source_view()
+                .read(cx)
+                .document()
+                .revision(),
+        ))
+    }
+
     fn has_external_conflict(&self, cx: &App) -> bool {
         self.document.read(cx).has_external_conflict(cx)
     }
