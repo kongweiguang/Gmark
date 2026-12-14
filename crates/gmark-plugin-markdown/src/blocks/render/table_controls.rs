@@ -184,6 +184,7 @@ impl TableUiOverlayStore {
     ) -> Option<(usize, f32, f32)> {
         let store = cx.try_global::<Self>()?;
         let entry = store.geometry.get(&table_entity_id)?;
+        let mut covering: Option<(usize, f32, f32)> = None;
         let mut nearest_before: Option<(usize, f32, f32)> = None;
         for (&visual_row, &(relative_top, height)) in &entry.row_metrics {
             let chunk_key = Self::table_chunk_key_for_visual_row(visual_row);
@@ -198,11 +199,18 @@ impl TableUiOverlayStore {
             let top = chunk_top + relative_top;
             let bottom = top + height;
             if top <= window_y + 0.5 && bottom > window_y {
-                return Some((visual_row, top, height));
-            }
-            if top <= window_y && nearest_before.is_none_or(|(_, best_top, _)| top > best_top) {
+                // 同键多探针重叠时取顶边最接近视口顶的行，避免 HashMap 顺序决定锚点行。
+                if covering.is_none_or(|(_, best_top, _)| top > best_top) {
+                    covering = Some((visual_row, top, height));
+                }
+            } else if top <= window_y
+                && nearest_before.is_none_or(|(_, best_top, _)| top > best_top)
+            {
                 nearest_before = Some((visual_row, top, height));
             }
+        }
+        if covering.is_some() {
+            return covering;
         }
         if nearest_before.is_some() {
             return nearest_before;
@@ -356,6 +364,9 @@ impl TableUiOverlayStore {
             .clone()
     }
 
+    /// 记录视觉行相对所属切片顶边的位置与高度。
+    /// 非首段切片必须等自己的切片顶边写入后再换算，不能借用另一段的 `table_top_y`，
+    /// 否则混用两段坐标会产生错误的行几何并误导揭示或阅读锚点。
     pub(super) fn record_row_bounds(
         table_entity_id: EntityId,
         chunk_key: usize,
@@ -372,12 +383,14 @@ impl TableUiOverlayStore {
             .geometry
             .entry(table_entity_id)
             .or_default();
-        let chunk_top = entry
+        let Some(chunk_top) = entry
             .chunk_tops
             .get(&chunk_key)
             .copied()
-            .or(entry.table_top_y)
-            .unwrap_or(0.0);
+            .or_else(|| (chunk_key == 0).then_some(entry.table_top_y).flatten())
+        else {
+            return false;
+        };
         let rel_top = (top_y - chunk_top).max(0.0);
         let next = (rel_top, height.max(1.0));
         let changed = entry

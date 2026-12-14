@@ -697,9 +697,17 @@ impl MarkdownView {
                         let viewport_top = f32::from(bounds.top());
                         let actual_y = self.reading_scroll_offset_y();
                         let max_scroll = self.reading_max_scroll_y().max(0.0);
-                        let new_y = (actual_y + viewport_top - target_y).clamp(-max_scroll, 0.0);
+                        let desired_y = actual_y + viewport_top - target_y;
+                        let new_y = desired_y.clamp(-max_scroll, 0.0);
                         if (new_y - actual_y).abs() > 0.5 {
                             self.set_reading_scroll_y(new_y);
+                        }
+                        if (new_y - desired_y).abs() > 0.5 && remaining > 1 {
+                            // 列表下方未物化切片尚按估算高度参与 max_scroll，
+                            // 首次校正会被夹在切片底部；下一帧新切片测量后再对齐目标行。
+                            self.pending_rendered_scroll_line_settle =
+                                Some((target_entity, source_line, remaining - 1));
+                            cx.notify();
                         }
                         had_explicit_scroll_target = true;
                     } else if remaining > 1 {

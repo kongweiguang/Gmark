@@ -24,8 +24,35 @@ use crate::tree::{VisibleBlock, virtual_row_key};
 use super::MarkdownView;
 use super::virtual_rows::{
     RowBlockId, RowBlockKind, RowBlockMeta, RowBlockSlice, RowBody, RowGapConfig, RowPlanOptions,
-    VIRTUAL_VIEWPORT_OVERDRAW_PX, VirtualRowPlan, build_row_plan,
+    VIRTUAL_VIEWPORT_OVERDRAW_PX, VirtualRow, VirtualRowPlan, build_row_plan,
 };
+
+/// 判断新旧两行是否为同一有效表格切片：范围、总行数、段位置和源码行必须一致。
+/// 仅在已有映射可能把表格锚点配到错误切片时作为 O(1) 证据，不参与其他块类型决策。
+fn table_slice_anchor_matches(old_row: &VirtualRow, new_row: &VirtualRow) -> bool {
+    match (&old_row.body, &new_row.body) {
+        (
+            RowBody::TableSlice {
+                body_rows: old_rows,
+                body_row_count: old_count,
+                part: old_part,
+                ..
+            },
+            RowBody::TableSlice {
+                body_rows: new_rows,
+                body_row_count: new_count,
+                part: new_part,
+                ..
+            },
+        ) => {
+            old_row.source_line == new_row.source_line
+                && old_rows == new_rows
+                && old_count == new_count
+                && old_part == new_part
+        }
+        _ => false,
+    }
+}
 
 /// 按稳定实体去重加入物化块；独立函数而非闭包，避免与表格切片收集同时借用输出集合。
 fn push_plain_block(
@@ -498,7 +525,7 @@ impl RenderedVirtualState {
                     .plan
                     .expanded_code()
                     .or_else(|| old_plan.expanded_code());
-                let remapped = old_plan
+                let mut remapped = old_plan
                     .remap_scroll_offset(
                         old_scroll_top.item_ix,
                         f32::from(old_scroll_top.offset_in_item),
@@ -525,6 +552,24 @@ impl RenderedVirtualState {
                             f32::from(old_scroll_top.offset_in_item),
                         )
                     });
+                // 已有映射优先；仅当旧锚点本行是表格切片且映射结果不是同一有效切片时，
+                // 才用旧序号新行做一次 O(1) 复核，防止表格切片段内偏移落到后续切片。
+                if let Some(old_row) = old_plan.rows().get(old_scroll_top.item_ix) {
+                    let target_matches = self
+                        .plan
+                        .rows()
+                        .get(remapped.0)
+                        .is_some_and(|new_row| table_slice_anchor_matches(old_row, new_row));
+                    if !target_matches
+                        && let Some(candidate) = self.plan.rows().get(old_scroll_top.item_ix)
+                        && table_slice_anchor_matches(old_row, candidate)
+                    {
+                        remapped = (
+                            old_scroll_top.item_ix,
+                            f32::from(old_scroll_top.offset_in_item),
+                        );
+                    }
+                }
                 self.list_state.scroll_to(ListOffset {
                     item_ix: remapped.0.min(new_count),
                     offset_in_item: px(remapped.1.max(0.0)),
@@ -1698,5 +1743,39 @@ mod tests {
         }
         assert_eq!(covered, MAX_TABLE_BODY_ROWS_PER_ROW * 3 + 11);
         assert_eq!(state.list_state().item_count(), 0);
+    }
+
+    #[test]
+    fn table_slice_anchor_evidence_requires_same_range_and_source_line_only() {
+        let gap = RowGapConfig {
+            block_gap: 10.0,
+            callout_header_margin_bottom: 4.0,
+            callout_body_gap: 6.0,
+        };
+        let old_meta = table_meta(MAX_TABLE_BODY_ROWS_PER_ROW * 3);
+        let old_plan = build_row_plan(&[old_meta.clone()], RowPlanOptions::default(), gap);
+        let same_plan = build_row_plan(&[old_meta], RowPlanOptions::default(), gap);
+        let mut moved_meta = table_meta(MAX_TABLE_BODY_ROWS_PER_ROW * 3);
+        moved_meta.source_line = 12;
+        let moved_plan = build_row_plan(&[moved_meta], RowPlanOptions::default(), gap);
+        let old_row = &old_plan.rows()[0];
+        let same_row = &same_plan.rows()[0];
+        assert!(table_slice_anchor_matches(old_row, same_row));
+        assert!(
+            !table_slice_anchor_matches(old_row, &same_plan.rows()[1]),
+            "different table slice ranges must not match"
+        );
+        assert!(
+            !table_slice_anchor_matches(old_row, &moved_plan.rows()[0]),
+            "shifted source line must not be treated as the same slice evidence"
+        );
+        let mut paragraph = table_meta(0);
+        paragraph.id = RowBlockId::new(9, 90);
+        paragraph.kind = RowBlockKind::Paragraph;
+        let paragraph_plan = build_row_plan(&[paragraph], RowPlanOptions::default(), gap);
+        assert!(
+            !table_slice_anchor_matches(old_row, &paragraph_plan.rows()[0]),
+            "non-table row must never be treated as a table slice anchor match"
+        );
     }
 }

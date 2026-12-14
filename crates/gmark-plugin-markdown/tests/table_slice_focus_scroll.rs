@@ -541,3 +541,157 @@ fn tab_to_offscreen_table_column_reveals_target_horizontally_without_vertical_ju
         "focused far column must be revealed inside table host: cell={cell2_bounds:?}, host={host_bounds:?}"
     );
 }
+
+/// 构造与实机同量级的大表格夹具（超过 64 KiB 分帧安装阈值，360 行 6 列并带代码块与长行）。
+fn boundary_table_source() -> (String, usize) {
+    let mut source = String::from(
+        "<!-- @author kongweiguang -->\n# Giant table and blocks\n\nTop paragraph before gigantic content: GIANT_TOP_MARKER.\n\n| ID | Name | Value | Flag | Note | Extra |\n| --- | --- | --- | --- | --- | --- |\n",
+    );
+    for row in 1..=360 {
+        source.push_str(&format!(
+            "| {row} | Row-{row:03} | Value-0123456789 | true | Giant table row content for bounded virtualization {row} | Extra column {row} |\n"
+        ));
+    }
+    source.push_str("\n```text\n");
+    for line in 1..=280 {
+        source.push_str(&format!(
+            "code line {line} - bounded rendering verification for giant code block\n"
+        ));
+    }
+    source.push_str("```\n\nLONG_LINE_START ");
+    source.push_str(&"0123456789abcdefghij".repeat(220));
+    source.push_str(" LONG_LINE_END\n\n");
+    let row80_line = source
+        .lines()
+        .position(|line| line.starts_with("| 80 |"))
+        .expect("row 80 line");
+    (source, row80_line)
+}
+
+/// 逐字符模拟真实输入并在每次提交后绘制多帧，覆盖后台投影完成与表格行高重测期间的多帧稳定性。
+fn insert_cell_text_in_frames(
+    vcx: &mut VisualTestContext,
+    view: &Entity<MarkdownView>,
+    cell: &Entity<Block>,
+    text: &str,
+) {
+    for ch in text.chars() {
+        let ch = ch.to_string();
+        vcx.update(|window, cx| {
+            cell.update(cx, |block, cx| {
+                block.replace_text_in_range(None, &ch, window, cx);
+            });
+        });
+        render_frames(vcx, view, 3);
+        assert_cell_visible_in_viewport(vcx, view, cell, "while typing table cell");
+    }
+}
+
+/// 实机 D9 同构回归：跳转第 87 行（第 80 行尾切片末格）后点击输入多帧，
+/// 视口在 Tab 前不得跳到后续切片，Tab 到第 81 行后目标仍须可见且数据正确。
+#[gpui::test]
+fn boundary_row80_typing_across_frames_keeps_viewport_before_and_after_tab(
+    cx: &mut TestAppContext,
+) {
+    let (source, row80_line) = boundary_table_source();
+    assert!(
+        source.len() > 64 * 1024,
+        "fixture must exceed staged install threshold, got {} bytes",
+        source.len()
+    );
+    let (_dir, view, vcx) = open_markdown(&source, cx);
+    vcx.simulate_resize(size(px(1200.0), px(800.0)));
+    vcx.update(|window, _| {
+        window.activate_window();
+    });
+    render_frames(vcx, &view, 3);
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(row80_line, None, cx);
+        });
+    });
+    render_frames(vcx, &view, 8);
+
+    let cell80 = vcx.read(|cx| table_cell(view.read(cx), 80, 5, cx));
+    assert_cell_visible_in_viewport(vcx, &view, &cell80, "after jumping to row 80");
+    let offset_after_jump = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+    let _ = click_cell(vcx, &view, &cell80);
+    assert_cell_focused(vcx, &cell80, "row 80 last cell click");
+    assert_cell_visible_in_viewport(vcx, &view, &cell80, "after clicking row 80 last cell");
+    let offset_after_click = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+    assert!(
+        (offset_after_click - offset_after_jump).abs() < 2.0,
+        "clicking visible row 80 must not jump viewport: {offset_after_jump} -> {offset_after_click}"
+    );
+
+    insert_cell_text_in_frames(vcx, &view, &cell80, "D8TAB80");
+    let text80 = vcx.read(|cx| cell80.read(cx).display_text().to_owned());
+    assert!(
+        text80.contains("D8TAB80"),
+        "row 80 marker must land in the edited cell: {text80:?}"
+    );
+    // 多帧等待后台投影安装与布局稳定，复现实机输入后 350ms/1800ms 的观察。
+    for round in 0..3 {
+        render_frames(vcx, &view, 4);
+        assert_cell_visible_in_viewport(
+            vcx,
+            &view,
+            &cell80,
+            &format!("before Tab settle round {round}"),
+        );
+        let offset = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+        assert!(
+            (offset - offset_after_click).abs() < 2.0,
+            "typing row 80 across frames must keep viewport offset: {offset_after_click} -> {offset} (round {round})"
+        );
+    }
+    let anchor_before_tab = vcx
+        .read(|cx| view.read(cx).serialize_view_state(cx))
+        .reading_anchor
+        .and_then(|anchor| anchor.rendered)
+        .and_then(|anchor| anchor.table_row)
+        .expect("table row anchor before Tab");
+    assert!(
+        (60..=90).contains(&anchor_before_tab),
+        "reading anchor must stay near row 80 before Tab, got {anchor_before_tab}"
+    );
+    let offset_before_tab = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+    let cell81 = vcx.read(|cx| table_cell(view.read(cx), 81, 0, cx));
+    vcx.simulate_keystrokes("tab");
+    render_frames(vcx, &view, 6);
+    assert_eq!(
+        vcx.read(|cx| view.read(cx).active_block_id()),
+        Some(cell81.entity_id()),
+        "Tab at row 80 last column must focus row 81 first column"
+    );
+    assert_cell_focused(vcx, &cell81, "row 81 first cell after Tab");
+    assert_cell_visible_in_viewport(vcx, &view, &cell81, "after Tab to row 81");
+    let offset_after_tab = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+    assert!(
+        offset_after_tab <= offset_before_tab + 0.5,
+        "Tab across slice boundary must not jump back toward top: {offset_before_tab} -> {offset_after_tab}"
+    );
+
+    insert_cell_text_in_frames(vcx, &view, &cell81, "D8TAB81");
+    let text81 = vcx.read(|cx| cell81.read(cx).display_text().to_owned());
+    assert!(
+        text81.contains("D8TAB81"),
+        "row 81 marker must land in the tabbed cell: {text81:?}"
+    );
+    assert_cell_visible_in_viewport(vcx, &view, &cell81, "after typing row 81");
+    let document_text = vcx.read(|cx| view.read(cx).document().text());
+    assert!(
+        document_text.contains("D8TAB80") && document_text.contains("D8TAB81"),
+        "both edited cells must persist in the document"
+    );
+    let anchor_after_tab = vcx
+        .read(|cx| view.read(cx).serialize_view_state(cx))
+        .reading_anchor
+        .and_then(|anchor| anchor.rendered)
+        .and_then(|anchor| anchor.table_row)
+        .expect("table row anchor after Tab");
+    assert!(
+        (60..=140).contains(&anchor_after_tab),
+        "reading anchor must stay near row 81 after Tab edit, got {anchor_after_tab}"
+    );
+}

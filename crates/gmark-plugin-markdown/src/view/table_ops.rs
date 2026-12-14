@@ -113,11 +113,11 @@ impl MarkdownView {
         if f32::from(viewport.size.height) > 1.0 {
             let margin = 18.0;
             let actual_y = self.rendered_virtual.scroll_offset_y();
-            // 仅在目标行真的越过视口内边距时计算并钳制滚动；目标已经可见时不能因
-            // 瞬时 max_scroll 估计偏小而对当前偏移做无谓“校正”，否则点击/聚焦会跳走。
-            let desired_y = if row_top < viewport_top + margin {
+            // 目标行已完整在视口内时严禁再做“边距校正”，否则点击/聚焦可见单元格
+            // 会因瞬时几何或估算高度变化挪动视口；仅真正越界时按内边距滚入目标行。
+            let desired_y = if row_top < viewport_top {
                 Some(actual_y + (viewport_top + margin) - row_top)
-            } else if row_bottom > viewport_bottom - margin {
+            } else if row_bottom > viewport_bottom {
                 Some(actual_y + (viewport_bottom - margin) - row_bottom)
             } else {
                 None

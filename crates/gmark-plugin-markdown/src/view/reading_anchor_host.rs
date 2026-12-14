@@ -739,6 +739,21 @@ impl MarkdownView {
         Some((entity_id, anchor_y))
     }
 
+    /// 返回当前活动表格单元格所在行的窗口纵向范围；仅当单元格仍绑定且行探针几何存在时有效。
+    fn active_table_cell_row_window_bounds(&self, cx: &App) -> Option<(f32, f32)> {
+        let active_id = self.active_block_id?;
+        let binding = self.table_cells.get(&active_id)?;
+        let chunk_key = crate::blocks::render::TableUiOverlayStore::table_chunk_key_for_visual_row(
+            binding.position.row,
+        );
+        crate::blocks::render::TableUiOverlayStore::table_visual_row_window_bounds(
+            binding.table_block.entity_id(),
+            binding.position.row,
+            chunk_key,
+            cx,
+        )
+    }
+
     /// 仅在稳定块身份命中时更新渲染实体缓存；折叠回退结果不得污染稳定 UUID 映射。
     fn cache_rendered_entity_if_stable(
         &mut self,
@@ -1484,6 +1499,26 @@ impl MarkdownView {
             }
             self.reading.last_layout_offset_y = Some(actual_y);
             return;
+        }
+        // 活动表格单元格仍在视口内时，阅读锚点校正不得把视口移离正在编辑的行；
+        // 行高变化由列表锚点与单元格揭示处理，下一稳定帧再以当前视口刷新锚点，
+        // 避免陈旧表格行探针或重映射把视口跳到其它切片。
+        if let Some((row_top, row_height)) = self.active_table_cell_row_window_bounds(cx) {
+            let row_bottom = row_top + row_height.max(1.0);
+            let viewport_top = f32::from(bounds.top());
+            let viewport_bottom = f32::from(bounds.bottom());
+            if row_bottom > viewport_top && row_top < viewport_bottom {
+                if let Some((fresh, entity_id)) =
+                    self.capture_rendered_anchor_with_entity(visible_blocks, cx)
+                {
+                    self.reading.rendered_entity_cache =
+                        fresh.block_id.map(|record_id| (record_id, entity_id));
+                    self.reading.rendered = Some(fresh);
+                    self.publish_reading_anchor_to_process_state(cx);
+                }
+                self.reading.last_layout_offset_y = Some(actual_y);
+                return;
+            }
         }
         let Some(mut anchor) = self.reading.rendered.clone() else {
             if let Some((fresh, entity_id)) =
