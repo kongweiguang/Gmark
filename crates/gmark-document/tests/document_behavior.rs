@@ -3,6 +3,7 @@
 use gmark_document::{
     DocumentError, LineEnding, LineEndingStatus, Revision, SourceDocument, TextEdit, Transaction,
 };
+use gmark_document_core::DocumentSnapshot as CoreDocumentSnapshot;
 
 #[test]
 fn transaction_uses_base_coordinates_and_supports_undo_redo() {
@@ -182,6 +183,30 @@ fn immutable_snapshot_restores_formatted_bytes_for_background_save() {
 
     assert_eq!(text, "a\nb\nc\nd");
     assert_eq!(bytes, b"\xef\xbb\xbfa\r\nb\nc\rd");
+}
+
+#[test]
+fn snapshot_raw_byte_ranges_may_split_utf8_without_weakening_boundary_checks() {
+    let text = "A中🙂Z\n";
+    let mut document = SourceDocument::new(text);
+    let snapshot = document.snapshot();
+
+    let split = CoreDocumentSnapshot::read_range(&snapshot, 2..6)
+        .expect("原始字节范围快照读取必须允许跨 UTF-8 字符内部切块");
+    assert_eq!(split, &text.as_bytes()[2..6]);
+    assert!(snapshot.text_for_range(2..6).is_err());
+
+    let error = document
+        .apply_transaction(Transaction::new(
+            document.revision(),
+            vec![TextEdit::new(1..2, "x")],
+        ))
+        .expect_err("非法 UTF-8 边界的写入仍必须被拒绝");
+    assert!(matches!(
+        error,
+        DocumentError::InvalidCharacterBoundary { offset: 2 }
+    ));
+    assert_eq!(document.text(), text);
 }
 
 #[test]

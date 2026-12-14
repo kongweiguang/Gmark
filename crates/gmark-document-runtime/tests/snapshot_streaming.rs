@@ -11,8 +11,33 @@ use gmark_document_runtime::{
     FileIdentity, ResidentDocument, TransactionId,
 };
 use gmark_paged_document::{
-    ExternalChange, FileSource, LineIndex, SearchCancellation, prepare_utf8_source,
+    ExternalChange, FileSource, LineIndex, SearchCancellation, ViewportRequest, prepare_utf8_source,
 };
+
+const SNAPSHOT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+
+/// 生成超过固定 8 MiB 快照分块边界的原文本；测试用行模板保证规范化正文的字节
+/// 8388608 落在多字节 UTF-8 字符内部，以真实复现分块读取与字符边界校验冲突。
+fn boundary_crossing_fixture(line_with_crlf: &str, count: usize, bom: bool) -> String {
+    let mut text =
+        String::with_capacity(line_with_crlf.len().saturating_mul(count) + usize::from(bom) * 3);
+    if bom {
+        text.push('\u{feff}');
+    }
+    for _ in 0..count {
+        text.push_str(line_with_crlf);
+    }
+    text
+}
+
+/// 模拟 SourceDocument 的 BOM 剥离与行尾规范化，便于测试先证明固定分块偏移确实
+/// 落在多字节字符内部，而不是只检查文件长度。
+fn normalized_fixture(text: &str) -> String {
+    text.strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+}
 
 fn resident_session(
     path: &std::path::Path,
@@ -66,6 +91,141 @@ fn paged_session(path: &std::path::Path, text: &str) -> gmark_document_runtime::
         FileIdentity::from(&identity),
     )
     .expect("paged session")
+}
+
+#[test]
+fn resident_snapshot_stream_preserves_large_multibyte_utf8_bom_crlf_and_save_as() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("mixed-large.md");
+    let copy_path = directory.path().join("mixed-large-copy.md");
+    let line = "a中🙂\r\n";
+    let count = (SNAPSHOT_CHUNK_BYTES / 9) + 2;
+    let original = boundary_crossing_fixture(line, count, true);
+    let normalized = normalized_fixture(&original);
+    assert_eq!(normalized.len(), count * 9);
+    assert!(!normalized.is_char_boundary(SNAPSHOT_CHUNK_BYTES));
+    drop(normalized);
+    fs::write(&path, original.as_bytes()).expect("write fixture");
+
+    let session = resident_session(&path, &original, TextEncoding::Utf8 { bom: true });
+    let snapshot = DocumentController::new(DocumentId::new(), session).save_snapshot();
+    snapshot
+        .save_atomic_cancellable(&path, &SearchCancellation::default())
+        .expect("stream large resident UTF-8 snapshot");
+    assert_eq!(
+        fs::read(&path).expect("read saved UTF-8 bytes"),
+        original.as_bytes()
+    );
+    snapshot
+        .save_as_atomic_cancellable(&copy_path, &SearchCancellation::default())
+        .expect("save large resident UTF-8 snapshot as");
+    assert_eq!(
+        fs::read(&copy_path).expect("read Save As UTF-8 bytes"),
+        original.as_bytes()
+    );
+}
+
+#[test]
+fn resident_snapshot_stream_encodes_large_multibyte_crlf_to_utf16() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("mixed-large-utf16.txt");
+    let line = "a中🙂\r\n";
+    let count = (SNAPSHOT_CHUNK_BYTES / 9) + 2;
+    let original = boundary_crossing_fixture(line, count, false);
+    let normalized = normalized_fixture(&original);
+    assert_eq!(normalized.len(), count * 9);
+    assert!(!normalized.is_char_boundary(SNAPSHOT_CHUNK_BYTES));
+    drop(normalized);
+    fs::write(&path, original.as_bytes()).expect("write fixture");
+
+    let session = resident_session(&path, &original, TextEncoding::Utf16Le);
+    let snapshot = DocumentController::new(DocumentId::new(), session).save_snapshot();
+    snapshot
+        .save_atomic_cancellable(&path, &SearchCancellation::default())
+        .expect("stream large resident UTF-16 snapshot");
+    let mut expected = vec![0xff, 0xfe];
+    for unit in original.encode_utf16() {
+        expected.extend_from_slice(&unit.to_le_bytes());
+    }
+    assert_eq!(fs::read(&path).expect("read saved UTF-16 bytes"), expected);
+}
+
+#[test]
+fn resident_snapshot_stream_encodes_large_multibyte_crlf_to_legacy() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("mixed-large-legacy.txt");
+    let line = "aéé\r\n";
+    let count = (SNAPSHOT_CHUNK_BYTES / 6) + 2;
+    let original = boundary_crossing_fixture(line, count, false);
+    let normalized = normalized_fixture(&original);
+    assert_eq!(normalized.len(), count * 6);
+    assert!(!normalized.is_char_boundary(SNAPSHOT_CHUNK_BYTES));
+    drop(normalized);
+    fs::write(&path, original.as_bytes()).expect("write fixture");
+
+    let session = resident_session(
+        &path,
+        &original,
+        TextEncoding::Legacy("windows-1252".to_owned()),
+    );
+    let snapshot = DocumentController::new(DocumentId::new(), session).save_snapshot();
+    snapshot
+        .save_atomic_cancellable(&path, &SearchCancellation::default())
+        .expect("stream large resident legacy snapshot");
+    let mut expected = Vec::with_capacity(count * 5);
+    for _ in 0..count {
+        expected.extend_from_slice(&[b'a', 0xe9, 0xe9, b'\r', b'\n']);
+    }
+    assert_eq!(fs::read(&path).expect("read saved legacy bytes"), expected);
+}
+
+#[test]
+fn resident_raw_range_and_viewport_handle_multibyte_splits_and_tail_line() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("resident-viewport.txt");
+    let original = "a中🙂\r\n尾行中🙂";
+    fs::write(&path, original.as_bytes()).expect("write fixture");
+    let identity = FileSource::open(&path)
+        .expect("open fixture")
+        .identity()
+        .expect("fixture identity");
+    let document = ResidentDocument::new(original, TextEncoding::Utf8 { bom: false }, identity);
+    let normalized = "a中🙂\n尾行中🙂";
+    assert_eq!(
+        document
+            .read_range(2..6)
+            .expect("raw range may split UTF-8"),
+        &normalized.as_bytes()[2..6]
+    );
+
+    let viewport = document
+        .read_viewport(&ViewportRequest {
+            start_line: 0,
+            rows: 2,
+            overscan_rows: 0,
+            column_start: 0,
+            column_bytes: 64 * 1024,
+            generation: 1,
+        })
+        .expect("viewport must read multibyte tail line without newline");
+    assert_eq!(viewport.lines.len(), 2);
+    assert_eq!(viewport.lines[0].text, "a中🙂");
+    assert_eq!(viewport.lines[0].ending, "\n");
+    assert_eq!(viewport.lines[1].text, "尾行中🙂");
+    assert_eq!(viewport.lines[1].ending, "");
+
+    let truncated = document
+        .read_viewport(&ViewportRequest {
+            start_line: 0,
+            rows: 1,
+            overscan_rows: 0,
+            column_start: 0,
+            column_bytes: 3,
+            generation: 2,
+        })
+        .expect("viewport horizontal window may end inside a multibyte character");
+    assert_eq!(truncated.lines[0].text, "a");
+    assert!(truncated.lines[0].trailing_truncated);
 }
 
 #[test]

@@ -153,14 +153,23 @@ impl ResidentDocument {
         self.document.line_for_offset(offset)
     }
 
+    /// 读取原始字节范围，与 Paged 后端一致允许切在 UTF-8 字符内部；视口与范围导出
+    /// 后续自行裁剪不完整码点。真实编辑边界的字符校验仍由 apply_edits 保留。
     pub fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, PagedDocumentError> {
+        let len = self.len();
+        if range.start > range.end || range.end > len {
+            return Err(PagedDocumentError::InvalidRange {
+                start: range.start,
+                end: range.end,
+                len,
+            });
+        }
         let start = usize::try_from(range.start).map_err(|_| PagedDocumentError::RangeTooLarge)?;
         let end = usize::try_from(range.end).map_err(|_| PagedDocumentError::RangeTooLarge)?;
         self.document
             .snapshot()
-            .text_for_range(start..end)
-            .map(String::into_bytes)
-            .map_err(|error| map_document_error(error.to_string(), self.len(), range))
+            .bytes_for_range(start..end)
+            .map_err(|error| map_document_error(error.to_string(), len, range))
     }
 
     pub fn read_range_cancellable(

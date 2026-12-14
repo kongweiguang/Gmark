@@ -140,10 +140,27 @@ impl DocumentSnapshot {
         self.source.is_empty()
     }
 
-    /// 复制指定范围文本。
+    /// 复制指定范围文本；编辑/文本提取必须落在 UTF-8 字符边界，不能借此放宽真实事务校验。
     pub fn text_for_range(&self, range: Range<usize>) -> Result<String, DocumentError> {
         validate_range(&self.source, &range)?;
         Ok(self.source.slice(range).to_string())
+    }
+
+    /// 读取原始字节范围，允许在 UTF-8 多字节字符内部切块，供流式保存、编码转换与
+    /// 范围导出使用。Rope 的 bytes_in_range 按块复制而不物化整文；字符边界校验仍由
+    /// text_for_range 与事务写入路径负责，避免把原始字节读取误当成文本编辑授权。
+    pub fn bytes_for_range(&self, range: Range<usize>) -> Result<Vec<u8>, DocumentError> {
+        if range.start > range.end || range.end > self.source.len() {
+            return Err(DocumentError::InvalidRange {
+                range,
+                len: self.source.len(),
+            });
+        }
+        let mut bytes = Vec::with_capacity(range.end - range.start);
+        for chunk in self.source.bytes_in_range(range) {
+            bytes.extend_from_slice(chunk);
+        }
+        Ok(bytes)
     }
 
     /// 返回完整源文本。
@@ -194,8 +211,9 @@ impl gmark_document_core::DocumentSnapshot for DocumentSnapshot {
             .map_err(|_| gmark_document_core::SnapshotError::RangeTooLarge)?;
         let end = usize::try_from(range.end)
             .map_err(|_| gmark_document_core::SnapshotError::RangeTooLarge)?;
-        self.text_for_range(start..end)
-            .map(String::into_bytes)
+        // 快照契约提供原始字节，固定分块流式读取可切在 UTF-8 字符内部；这里不调用
+        // text_for_range，避免把文档文本边界误施加到保存/编码的字节流分块上。
+        self.bytes_for_range(start..end)
             .map_err(|error| gmark_document_core::SnapshotError::Read(error.to_string()))
     }
 }
