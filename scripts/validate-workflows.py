@@ -84,6 +84,23 @@ def validate_release_contract(
         fail(path, "release workflow requires a release job")
     steps = release.get("steps")
     release_scripts = joined_run_scripts(steps)
+    checkout_step = None
+    if isinstance(steps, list):
+        checkout_step = next(
+            (
+                step
+                for step in steps
+                if isinstance(step, dict)
+                and str(step.get("uses", "")).startswith("actions/checkout@")
+            ),
+            None,
+        )
+    checkout_with = checkout_step.get("with") if isinstance(checkout_step, dict) else None
+    if not isinstance(checkout_with, dict) or checkout_with.get("fetch-depth") != 0:
+        fail(
+            path,
+            "release job must fetch complete Git history to locate the previous release tag",
+        )
     if "rerun_failed_release" in release_scripts or "RERUN_FAILED_RELEASE" in release_scripts:
         fail(path, "release steps must not expose a same-version rerun escape hatch")
     if "--clobber" in release_scripts:
@@ -151,17 +168,25 @@ def validate_release_contract(
     if (
         not isinstance(publish_env, dict)
         or publish_env.get("RELEASE_TITLE") != canonical_release_title
+        or publish_env.get("RELEASE_VERSION") != "${{ needs.validate.outputs.version }}"
+        or "USER_NOTES" in publish_env
         or not isinstance(publish_script, str)
         or 'if gh release view "$RELEASE_TAG"' not in publish_script
         or "already exists" not in publish_script
         or "published releases and assets are immutable" not in publish_script
         or "exit 1" not in publish_script
+        or "python scripts/release-notes.py" not in publish_script
+        or '--tag "$RELEASE_TAG"' not in publish_script
+        or '--version "$RELEASE_VERSION"' not in publish_script
+        or '--out "$notes"' not in publish_script
+        or '--notes-file "$notes"' not in publish_script
+        or "## Installers" in publish_script
         or 'title="$RELEASE_TITLE"' not in publish_script
         or "gh release create" not in publish_script
     ):
         fail(
             path,
-            "GitHub releases must use the canonical Gmark title and fail closed without asset replacement",
+            "GitHub releases must generate categorized Gmark notes with the canonical title and fail closed without asset replacement",
         )
 
     manifest_step = None

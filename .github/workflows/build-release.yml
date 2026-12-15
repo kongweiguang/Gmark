@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       release_notes:
-        description: "Optional Markdown release notes"
+        description: "Optional Markdown notes embedded in the signed update manifest"
         required: false
         type: string
       channel:
@@ -98,6 +98,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check PyYAML==6.0.3
+          python scripts/test-release-notes.py
           python scripts/validate-workflows.py
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.10
 
@@ -130,6 +131,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check PyYAML==6.0.3
+          python scripts/test-release-notes.py
           python scripts/validate-workflows.py
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.10
 
@@ -405,32 +407,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
           RELEASE_TITLE: "Gmark ${{ inputs.release_tag }}"
-          USER_NOTES: ${{ inputs.release_notes }}
           TEST_RELEASE: ${{ inputs.test_release }}
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/release-notes.md"
-          cat > "$notes" <<'EOF'
-          ## Installers
-
-          - Windows x64: run the Setup EXE.
-          - macOS: open the DMG and drag Gmark to Applications. These builds are unsigned,
-            so macOS requires manual approval in Privacy & Security.
-          - Linux x64: use the AppImage or install the DEB.
-
-          Gmark verifies signed update manifests and installer hashes before starting an update.
-          Windows installers are currently unsigned and may trigger SmartScreen.
-          Clients older than the updater-v2 repair cannot be fixed retroactively: after choosing
-          update, close Gmark normally when prompted, or run the downloaded system installer once.
-          Versions using the Velopack layout install and restart through its maintained lifecycle;
-          Gmark still verifies the signed release pointer, size, and SHA-256 before handoff.
-          Gmark is open source under GPL-3.0-or-later.
-          EOF
-          if [[ -n "$USER_NOTES" ]]; then printf '\n%s\n' "$USER_NOTES" >> "$notes"; fi
-          title="$RELEASE_TITLE"
           prerelease=false
           if [[ "$TEST_RELEASE" == true || "$RELEASE_TAG" == *-* ]]; then prerelease=true; fi
+          notes_args=(--tag "$RELEASE_TAG" --version "$RELEASE_VERSION" --out "$notes")
+          if [[ "$prerelease" == true ]]; then notes_args+=(--prerelease); fi
+          python scripts/release-notes.py "${notes_args[@]}"
+          title="$RELEASE_TITLE"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "GitHub release $RELEASE_TAG already exists; published releases and assets are immutable, use a new SemVer or RC tag"
             exit 1
