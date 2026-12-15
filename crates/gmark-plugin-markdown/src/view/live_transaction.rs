@@ -135,7 +135,8 @@ impl MarkdownView {
 
     /// 同一动作内复制备份到剪贴板并回读校验；只有回读一致才清理待恢复状态并恢复权威投影。
     ///
-    /// 回读失败时保留待恢复状态，避免用户失去尚未进入共享历史的文字。
+    /// 回读失败时保留待恢复状态，避免用户失去尚未进入共享历史的文字；清理成功后按当前
+    /// 权威正文重新安排恢复日志写入，避免待恢复期间被取消防抖的既有脏编辑漏写日志。
     pub fn backup_pending_recovery_to_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(backup) = self.pending_recovery_backup_text() else {
             return false;
@@ -158,6 +159,9 @@ impl MarkdownView {
         self.rebuild_projection_from_document(cx);
         self.refresh_footnote_registry(cx);
         self.sync_derived_after_tree_ready(cx);
+        // 备份恢复的是权威投影而不是待恢复可见内容；调度会按当前 dirty/discarded 状态
+        // 决定重新写日志、清理干净日志或直接忽略已丢弃文档，不复活已清理内容。
+        self.schedule_recovery_persist(cx);
         self.bump_accessibility_revision();
         cx.notify();
         true
@@ -169,6 +173,7 @@ impl MarkdownView {
     }
 
     /// 重试尚未提交的 Live 载荷；只有当前快照可验证或可唯一重定位时才写入权威正文与历史。
+    /// 成功清除待恢复状态后，若整树提交未产生新修订而权威正文仍脏，也要重新调度恢复日志。
     pub fn retry_pending_recovery_commit(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(pending) = self.pending_live_recovery.as_ref() else {
             return false;
@@ -179,6 +184,7 @@ impl MarkdownView {
             if self.document.revision() != base_revision {
                 return false;
             }
+            let revision_before_commit = self.document.revision();
             let owned_images = self
                 .pending_live_recovery
                 .as_mut()
@@ -193,6 +199,11 @@ impl MarkdownView {
             }
             for mut file in owned_images {
                 file.disarm();
+            }
+            if self.document.revision() == revision_before_commit {
+                // 整树提交没有产生实际差异时不会走提交收尾；若权威正文仍为脏，
+                // 必须在此重新安排恢复日志，避免清除待恢复状态时漏写既有权威编辑。
+                self.schedule_recovery_persist(cx);
             }
             return true;
         }
@@ -406,6 +417,7 @@ impl MarkdownView {
     }
 
     /// 根身份序列未变时只刷新并序列化活动根块；不克隆基线列表也不扫描全部根文本。
+    /// 待恢复期间若规划为空则放弃载荷，但仍为已有权威脏编辑保留恢复日志调度。
     fn commit_selected_root_changes(&mut self, base_revision: u64, cx: &mut Context<Self>) {
         let pending = self.pending_live_recovery.is_some();
         let mut indices = Vec::new();
@@ -547,6 +559,9 @@ impl MarkdownView {
         if edits.is_empty() {
             if pending {
                 self.clear_pending_live_recovery_after_abandon();
+                // 无差异载荷被放弃后，已有权威脏编辑仍须回到恢复日志调度，
+                // 否则清除待恢复门禁会同时取消防抖任务而漏写日志。
+                self.schedule_recovery_persist(cx);
                 cx.notify();
             }
             return;

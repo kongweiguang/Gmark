@@ -2,7 +2,8 @@
 
 //! Live 范围事务、DocumentMutationMap 重定位、原始源码保护、待恢复输入、恢复 UI 与 IME 提交回归测试。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::{
     BlockEvent, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
@@ -10,10 +11,11 @@ use crate::{
 };
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document_runtime::load_resident_recovery_documents;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gmark_workbench::{DocumentOpenRequest, SaveMode};
+use gmark_workbench::{DiscardOutcome, DocumentOpenRequest, SaveMode};
 use gpui::{
     App, ClipboardItem, CompositionEnd, Context, Entity, EntityInputHandler as _, IntoElement,
     KeyDownEvent, Keystroke, ParentElement as _, Render, Styled as _, TestAppContext,
@@ -72,6 +74,97 @@ fn open_view<'a>(
     let (_, vcx) = cx.add_window_view(move |_, _| MarkdownViewHost(host_view));
     vcx.run_until_parked();
     (dir, view, vcx)
+}
+
+/// 打开带隔离恢复目录的测试视图，供验证待恢复清理后的恢复日志队列顺序。
+fn open_view_with_recovery<'a>(
+    content: &str,
+    cx: &'a mut TestAppContext,
+) -> (
+    TempDir,
+    PathBuf,
+    Entity<MarkdownView>,
+    &'a mut VisualTestContext,
+) {
+    let dir = TempDir::new().expect("tempdir");
+    let recovery_dir = dir.path().join("recovery");
+    let path = dir.path().join("live-transaction.md");
+    std::fs::write(&path, content).expect("write markdown fixture");
+    cx.update(init_test_globals);
+    let factory = MarkdownPluginFactory::new(MarkdownOpenOptions {
+        recovery_dir: Some(recovery_dir.clone()),
+        ..MarkdownOpenOptions::default()
+    });
+    let view = cx.update(|cx| {
+        let handle = factory
+            .create_markdown_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    path,
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open markdown view");
+        handle.markdown_view().clone()
+    });
+    let host_view = view.clone();
+    let (_, vcx) = cx.add_window_view(move |_, _| MarkdownViewHost(host_view));
+    vcx.run_until_parked();
+    (dir, recovery_dir, view, vcx)
+}
+
+/// 推进测试执行器时钟并运行待处理前景任务，确定性触发 250ms 恢复防抖而无需 sleep。
+fn advance_recovery_debounce(vcx: &VisualTestContext) {
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    vcx.run_until_parked();
+}
+
+/// 通过共享恢复 worker 的 Flush 屏障确认已入队任务处理完成，再返回落盘日志正文。
+fn flushed_recovery_sources(
+    view: &Entity<MarkdownView>,
+    vcx: &VisualTestContext,
+    recovery_dir: &Path,
+) -> Vec<String> {
+    let recovery = vcx.read(|cx| view.read(cx).document().recovery_state());
+    recovery
+        .retry_failed(Duration::from_secs(2))
+        .expect("recovery flush barrier");
+    load_resident_recovery_documents(recovery_dir)
+        .expect("scan recovered")
+        .into_iter()
+        .map(|document| document.source)
+        .collect()
+}
+
+/// 通过视图公开备份入口复制恢复载荷，返回是否回读一致并清理待恢复状态。
+fn backup_pending_recovery(view: &Entity<MarkdownView>, vcx: &mut VisualTestContext) -> bool {
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| view.backup_pending_recovery_to_clipboard(cx))
+    })
+}
+
+/// 为无差异待恢复载荷测试登记视图待恢复状态，避免依赖真实提交失败构造空编辑载荷。
+fn mark_noop_pending_recovery(
+    view: &Entity<MarkdownView>,
+    vcx: &mut VisualTestContext,
+    reason: &str,
+    visible_markdown: &str,
+) {
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            let base_revision = view.document().revision();
+            view.pending_live_recovery = Some(PendingLiveRecovery {
+                base_revision,
+                reason: reason.to_owned(),
+                edits: Vec::new(),
+                visible_markdown: visible_markdown.to_owned(),
+                owned_images: Vec::new(),
+            });
+            view.document.mark_live_recovery_pending(reason.to_owned());
+            cx.notify();
+        });
+    });
 }
 
 fn block_entity_by_text(
@@ -1198,4 +1291,274 @@ fn math_palette_paste_normalizes_isolated_cr_before_live_commit(cx: &mut TestApp
         assert!(text.contains('A') && text.contains('B'));
         assert!(!view_ref.has_pending_recovery_input());
     });
+}
+
+/// 待恢复期间防抖到期不写日志，复制备份后已有权威脏编辑必须重新调度恢复日志写入，
+/// 且恢复日志只包含权威正文，不写入未提交的待恢复可见内容。
+#[gpui::test]
+fn backup_pending_recovery_reschedules_authoritative_dirty_edit(cx: &mut TestAppContext) {
+    let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("First\n\nSecond\n", cx);
+
+    replace_block_text(&view, "First", "First2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.document().is_dirty());
+        assert_eq!(view_ref.document().text(), "First2\n\nSecond\n");
+    });
+
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(14..14, "X")
+            .expect("sibling edit");
+    });
+    replace_block_text(&view, "Second", "Second2", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "First2\n\nSecondX\n");
+    });
+
+    // 待恢复期间让已有防抖自然到期；此时不得把待恢复可见内容写入恢复日志。
+    advance_recovery_debounce(vcx);
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery while pending")
+            .is_empty(),
+        "pending live recovery must not write a recovery journal"
+    );
+
+    assert!(backup_pending_recovery(&view, vcx));
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "First2\n\nSecondX\n");
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert!(
+            clipboard
+                .as_deref()
+                .is_some_and(|text| text.contains("Second2") && text.contains("SecondX"))
+        );
+    });
+
+    advance_recovery_debounce(vcx);
+    let recovered = flushed_recovery_sources(&view, vcx, &recovery_dir);
+    assert_eq!(
+        recovered,
+        vec!["First2\n\nSecondX\n".to_owned()],
+        "backup clearing pending must reschedule recovery journal for already dirty authority"
+    );
+    assert!(
+        !recovered[0].contains("Second2"),
+        "uncommitted visible pending text must stay out of authoritative recovery journal"
+    );
+}
+
+/// 干净权威文档复制备份只恢复权威投影，不得为待恢复可见文字创建恢复日志或复活内容。
+#[gpui::test]
+fn backup_pending_recovery_on_clean_document_writes_no_journal(cx: &mut TestAppContext) {
+    let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Clean\n", cx);
+    mark_noop_pending_recovery(&view, vcx, "test clean pending", "Visible pending text\n");
+
+    assert!(backup_pending_recovery(&view, vcx));
+    advance_recovery_debounce(vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert!(!view_ref.document().is_dirty());
+        assert_eq!(view_ref.document().text(), "Clean\n");
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert!(
+            clipboard
+                .as_deref()
+                .is_some_and(|text| text.contains("Visible pending text"))
+        );
+    });
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan clean recovery")
+            .is_empty(),
+        "clean document must not create a recovery journal from backup-only pending text"
+    );
+    assert!(vcx.read(|cx| {
+        view.read(cx)
+            .document()
+            .recovery_state()
+            .journal_path()
+            .is_none()
+    }));
+}
+
+/// 备份补调度的旧修订日志已落盘后再立即丢弃，必须删除已写日志且旧任务不得复活文档。
+#[gpui::test]
+fn backup_pending_recovery_then_discard_never_resurrects_journal(cx: &mut TestAppContext) {
+    let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("First\n\nSecond\n", cx);
+    replace_block_text(&view, "First", "First2", vcx);
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(14..14, "X")
+            .expect("sibling edit");
+    });
+    replace_block_text(&view, "Second", "Second2", vcx);
+    vcx.read(|cx| assert!(view.read(cx).has_pending_recovery_input()));
+    // 消费待恢复前旧防抖任务，确保旧日志只能由备份后的补调度产生。
+    advance_recovery_debounce(vcx);
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery while pending")
+            .is_empty(),
+        "pending live recovery must not write a recovery journal"
+    );
+    assert!(backup_pending_recovery(&view, vcx));
+
+    // 先确认旧修订 Record 已经落盘，再立即触发丢弃。
+    advance_recovery_debounce(vcx);
+    let old_sources = flushed_recovery_sources(&view, vcx, &recovery_dir);
+    assert_eq!(
+        old_sources,
+        vec!["First2\n\nSecondX\n".to_owned()],
+        "backup reschedule must persist the old revision before discard"
+    );
+    let old_journal = vcx
+        .read(|cx| view.read(cx).document().recovery_state().journal_path())
+        .expect("landed recovery journal path");
+    assert!(
+        old_journal.is_file(),
+        "old revision journal must exist before discard"
+    );
+
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, _cx| {
+            let outcome = view.discard_unsaved(1).expect("discard unsaved");
+            assert!(matches!(outcome, DiscardOutcome::Discarded { .. }));
+            view.checkpoint_discarded_recovery()
+                .expect("checkpoint discarded recovery");
+            assert!(view.document().recovery_state().is_discarded());
+        });
+    });
+    assert!(
+        !old_journal.exists(),
+        "discard must remove the already landed recovery journal"
+    );
+    advance_recovery_debounce(vcx);
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan after discard")
+            .is_empty(),
+        "discarded document must not resurrect journal from old recovery task"
+    );
+    vcx.read(|cx| {
+        assert!(
+            !view
+                .read(cx)
+                .document()
+                .recovery_state()
+                .has_active_journal()
+        );
+    });
+}
+
+/// 重试清空待恢复但整树无差异时，已有权威脏编辑仍须重新安排恢复日志写入。
+#[gpui::test]
+fn retry_pending_recovery_noop_reschedules_dirty_authority_journal(cx: &mut TestAppContext) {
+    let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Original\n", cx);
+    replace_block_text(&view, "Original", "Dirty", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.document().is_dirty());
+        assert_eq!(view_ref.document().text(), "Dirty\n");
+        assert_eq!(view_ref.document().revision(), 1);
+    });
+    mark_noop_pending_recovery(&view, vcx, "test no-op pending retry", "Dirty\n");
+    // 消费待恢复前旧防抖任务，确保后续日志只能由重试后的补调度产生。
+    advance_recovery_debounce(vcx);
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery while pending")
+            .is_empty(),
+        "pending live recovery must not write a recovery journal"
+    );
+
+    let retried = vcx
+        .update(|_window, cx| view.update(cx, |view, cx| view.retry_pending_recovery_commit(cx)));
+    assert!(retried);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "Dirty\n");
+        assert_eq!(view_ref.document().revision(), 1);
+    });
+    advance_recovery_debounce(vcx);
+    let recovered = flushed_recovery_sources(&view, vcx, &recovery_dir);
+    assert_eq!(recovered, vec!["Dirty\n".to_owned()]);
+}
+
+/// 待恢复载荷无差异被放弃时，已有权威脏编辑仍须重新调度恢复日志而非留空。
+#[gpui::test]
+fn abandoned_noop_pending_recovery_reschedules_dirty_authority_journal(cx: &mut TestAppContext) {
+    let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Original\n", cx);
+    replace_block_text(&view, "Original", "Dirty", vcx);
+    mark_noop_pending_recovery(&view, vcx, "test no-op pending abandon", "Dirty\n");
+    // 消费待恢复前旧防抖任务，确保后续日志只能由放弃载荷后的补调度产生。
+    advance_recovery_debounce(vcx);
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery while pending")
+            .is_empty(),
+        "pending live recovery must not write a recovery journal"
+    );
+
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| view.commit_live_tree_change(cx));
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!view_ref.has_pending_recovery_input());
+        assert_eq!(view_ref.document().text(), "Dirty\n");
+        assert!(view_ref.document().is_dirty());
+    });
+    advance_recovery_debounce(vcx);
+    let recovered = flushed_recovery_sources(&view, vcx, &recovery_dir);
+    assert_eq!(recovered, vec!["Dirty\n".to_owned()]);
+}
+
+/// 备份补调度的旧修订日志已落盘后立即引入新编辑，最终日志必须只保留新修订正文。
+#[gpui::test]
+fn backup_rescheduled_recovery_old_task_cannot_overwrite_newer_edit(cx: &mut TestAppContext) {
+    let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("First\n\nSecond\n", cx);
+    replace_block_text(&view, "First", "First2", vcx);
+    vcx.update(|_window, cx| {
+        view.read(cx)
+            .document()
+            .replace_range(14..14, "X")
+            .expect("sibling edit");
+    });
+    replace_block_text(&view, "Second", "Second2", vcx);
+    // 消费待恢复前旧防抖任务，确保首条日志只能由备份后的补调度产生。
+    advance_recovery_debounce(vcx);
+    assert!(
+        load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery while pending")
+            .is_empty(),
+        "pending live recovery must not write a recovery journal"
+    );
+    assert!(backup_pending_recovery(&view, vcx));
+
+    // 确认旧修订已落盘，再立即引入新权威编辑。
+    advance_recovery_debounce(vcx);
+    let old_sources = flushed_recovery_sources(&view, vcx, &recovery_dir);
+    assert_eq!(
+        old_sources,
+        vec!["First2\n\nSecondX\n".to_owned()],
+        "backup reschedule must persist the old revision before newer edit"
+    );
+    replace_block_text(&view, "First2", "First3", vcx);
+    advance_recovery_debounce(vcx);
+    let recovered = flushed_recovery_sources(&view, vcx, &recovery_dir);
+    assert_eq!(
+        recovered,
+        vec!["First3\n\nSecondX\n".to_owned()],
+        "newer authoritative edit must win over older recovered revision"
+    );
 }
