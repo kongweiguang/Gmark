@@ -140,6 +140,11 @@ struct ModalFocusShared {
     pending_initial: Cell<bool>,
     /// 无窗口上下文（如 ResourceTitle 输入框事件）请求的下一次循环方向。
     pending_cycle: Cell<Option<bool>>,
+    /// 差异弹窗内层预览与两侧对比的持久滚动句柄；随模态生命周期复用，
+    /// 供嵌套滚轮在边界判断时读取真实滚动量，避免每帧重建导致偏移丢失。
+    diff_preview_scroll: ScrollHandle,
+    diff_old_scroll: ScrollHandle,
+    diff_new_scroll: ScrollHandle,
 }
 
 impl ModalFocusShared {
@@ -189,7 +194,26 @@ impl ModalFocusState {
                 layout: RefCell::new(Vec::new()),
                 pending_initial: Cell::new(true),
                 pending_cycle: Cell::new(None),
+                diff_preview_scroll: ScrollHandle::new(),
+                diff_old_scroll: ScrollHandle::new(),
+                diff_new_scroll: ScrollHandle::new(),
             }),
+        }
+    }
+
+    /// 返回差异合并预览的持久纵向滚动句柄。
+    #[must_use]
+    pub(crate) fn diff_preview_scroll(&self) -> ScrollHandle {
+        self.shared.diff_preview_scroll.clone()
+    }
+
+    /// 返回差异对比旧/新侧栏各自的持久纵向滚动句柄，避免双栏共享偏移。
+    #[must_use]
+    pub(crate) fn diff_side_scroll(&self, old_side: bool) -> ScrollHandle {
+        if old_side {
+            self.shared.diff_old_scroll.clone()
+        } else {
+            self.shared.diff_new_scroll.clone()
         }
     }
 

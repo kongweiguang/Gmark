@@ -214,6 +214,7 @@ pub(super) fn render_document_diff_dialog(
         .child(
             div()
                 .id("wb-diff-body-scroll")
+                .debug_selector(|| "wb-diff-body-scroll".to_owned())
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
@@ -357,7 +358,7 @@ fn render_review_body(
         root = root.child(controls);
         if let Some(block) = review.active_block() {
             root = root.child(render_active_block(
-                block, review, narrow, theme, strings, small_size,
+                block, review, narrow, theme, strings, small_size, focus,
             ));
         }
     }
@@ -378,7 +379,14 @@ fn render_review_body(
         );
     } else if let Some(preview) = review.preview_text() {
         root = root.child(render_preview_panel(
-            review, preview, theme, strings, small_size,
+            review,
+            preview,
+            theme,
+            strings,
+            small_size,
+            focus
+                .map(ModalFocusState::diff_preview_scroll)
+                .unwrap_or_default(),
         ));
     } else if !review.is_applied() {
         root = root.child(
@@ -413,6 +421,7 @@ fn render_review_body(
 }
 
 /// 渲染活动差异块：宽窗并排双栏，窄窗单列行内上下文；两侧保留原始行尾后的显示行。
+#[allow(clippy::too_many_arguments)]
 fn render_active_block(
     block: &DiffBlock,
     review: &DiffReview,
@@ -420,6 +429,7 @@ fn render_active_block(
     theme: &Theme,
     strings: &I18nStrings,
     small_size: f32,
+    focus: Option<&ModalFocusState>,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let capture = review.capture();
@@ -435,6 +445,10 @@ fn render_active_block(
         wb.border_subtle,
         wb.text_primary,
         small_size,
+        "wb-diff-side-old-scroll",
+        focus
+            .map(|focus| focus.diff_side_scroll(true))
+            .unwrap_or_default(),
     );
     let new_panel = render_side_panel(
         crate::i18n::document_diff_side_label(capture, false, strings),
@@ -444,6 +458,10 @@ fn render_active_block(
         wb.border_subtle,
         wb.text_primary,
         small_size,
+        "wb-diff-side-new-scroll",
+        focus
+            .map(|focus| focus.diff_side_scroll(false))
+            .unwrap_or_default(),
     );
     if narrow {
         div()
@@ -566,7 +584,42 @@ fn truncate_to_char_boundary(text: &str, max_bytes: usize) -> &str {
     text.get(..end).unwrap_or("")
 }
 
+/// 嵌套纵向滚动隔离：内层在事件方向上仍有可滚动余量时消费滚轮，阻止外层 modal body
+/// 同步移动；无溢出或到达上/下边界时放行给外层自然接力。自定义 `on_scroll` 在 GPUI
+/// 内置滚动后运行，因此用应用后的偏移减本次 delta 还原滚动前位置判断真实边界与剩余量。
+fn claim_nested_vertical_scroll(
+    scroll: &ScrollHandle,
+    event: &ScrollEvent,
+    line_height: Pixels,
+    cx: &mut App,
+) -> bool {
+    let pixel_delta = event.delta.pixel_delta(line_height);
+    // 内层仅纵向滚动，与 GPUI 内置处理一致：纵向分量优先，纯横向分量映射到纵向。
+    let applied_delta_y = if !pixel_delta.y.is_zero() {
+        pixel_delta.y
+    } else {
+        pixel_delta.x
+    };
+    let delta_y = f32::from(applied_delta_y);
+    if delta_y == 0.0 {
+        return false;
+    }
+    let max_y = f32::from(scroll.max_offset().y).max(0.0);
+    if max_y <= 0.0 {
+        return false;
+    }
+    let after_y = f32::from(scroll.offset().y);
+    let before_y = (after_y - delta_y).clamp(-max_y, 0.0);
+    let next_y = (before_y + delta_y).clamp(-max_y, 0.0);
+    let consumed = (next_y - before_y).abs() > f32::EPSILON;
+    if consumed {
+        cx.stop_propagation();
+    }
+    consumed
+}
+
 /// 渲染差异块单侧面板，超长文本在有限高度内滚动并保留高亮背景。
+#[allow(clippy::too_many_arguments)]
 fn render_side_panel(
     label: SharedString,
     rows: &[Vec<(String, bool)>],
@@ -575,8 +628,11 @@ fn render_side_panel(
     border: Hsla,
     text_color: Hsla,
     small_size: f32,
+    scroll_id: &'static str,
+    scroll_handle: ScrollHandle,
 ) -> AnyElement {
     let rows = rows.to_vec();
+    let nested_scroll = scroll_handle.clone();
     div()
         .flex()
         .flex_col()
@@ -590,9 +646,14 @@ fn render_side_panel(
         )
         .child(
             div()
-                .id("wb-diff-side-scroll")
+                .id(scroll_id)
+                .debug_selector(move || scroll_id.to_owned())
+                .track_scroll(&scroll_handle)
                 .max_h(px(240.0))
                 .overflow_y_scroll()
+                .on_scroll(move |event, window, cx| {
+                    claim_nested_vertical_scroll(&nested_scroll, event, window.line_height(), cx);
+                })
                 .rounded(px(5.0))
                 .border(px(1.0))
                 .border_color(border)
@@ -632,10 +693,12 @@ fn render_preview_panel(
     theme: &Theme,
     strings: &I18nStrings,
     small_size: f32,
+    scroll_handle: ScrollHandle,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let bounded = truncate_to_char_boundary(preview, MAX_PREVIEW_RENDER_BYTES);
     let truncated = bounded.len() < preview.len();
+    let nested_scroll = scroll_handle.clone();
     let mut panel = div()
         .flex()
         .flex_col()
@@ -666,6 +729,10 @@ fn render_preview_panel(
             div()
                 .id("wb-diff-preview-scroll")
                 .debug_selector(|| "wb-diff-preview-scroll".to_owned())
+                .track_scroll(&scroll_handle)
+                .on_scroll(move |event, window, cx| {
+                    claim_nested_vertical_scroll(&nested_scroll, event, window.line_height(), cx);
+                })
                 .flex_shrink_0()
                 .max_h(px(140.0))
                 .overflow_y_scroll()

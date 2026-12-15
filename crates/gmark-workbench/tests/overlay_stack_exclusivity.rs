@@ -29,7 +29,9 @@ use gmark_workbench::{
     PaneSplitDirection, ResourceTitleModal, TableInsertModal, TransientOverlayState,
     UnsavedChangesModal, Workbench,
 };
-use gpui::{Focusable, TestAppContext, px, size};
+use gpui::{
+    Focusable, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, point, px, size,
+};
 use tempfile::TempDir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
@@ -862,28 +864,34 @@ fn resource_title_modal_keeps_input_focus_and_cycles_tab(cx: &mut TestAppContext
     assert_eq!(doc.lock().expect("doc").save_count, 0);
 }
 
-/// 窄窗长行合并预览在超过 140px 预览视口时必须保持折行行高与滚动溢出，
-/// 不得因 flex 压缩导致相邻行重叠或贴到边框。
-#[gpui::test]
-fn diff_preview_long_wrapped_lines_keep_line_height_without_overlap(cx: &mut TestAppContext) {
+/// 打开指定宽高的冲突弹窗并选择 KeepIncoming 生成预览，返回保留的窗口与条目上下文。
+fn open_keep_incoming_preview<'a>(
+    cx: &'a mut TestAppContext,
+    file_name: &str,
+    old_text: &str,
+    new_text: &str,
+    width: f32,
+    height: f32,
+) -> (
+    TempDir,
+    gpui::Entity<Workbench>,
+    MockPaneItem,
+    &'a mut gpui::VisualTestContext,
+) {
     init_test_app(cx);
     let temp = TempDir::new().expect("tempdir");
-    let path = temp.path().join("preview-wrap.md");
-    let long_line =
-        "长行折行预览混合 English words 用于验证窄窗内多行换行不重叠也不被压扁。".repeat(14);
-    let old_text = format!("{long_line}\nOLD_TAIL");
-    let new_text = format!("{long_line}\nNEW_TAIL");
-    let doc = MockDocData::new("preview-wrap.md", &old_text, Some(path.clone()), true);
+    let path = temp.path().join(file_name);
+    let doc = MockDocData::new(file_name, old_text, Some(path.clone()), true);
     let document_id = doc.lock().expect("doc").document_id;
     let host = Arc::new(FocusDiffHost::new_with_texts(
         document_id,
         path,
-        &old_text,
-        &new_text,
+        old_text,
+        new_text,
     ));
     install_focus_diff_host(cx, host);
     let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
-    visual_cx.simulate_resize(size(px(680.0), px(620.0)));
+    visual_cx.simulate_resize(size(px(width), px(height)));
     let item = visual_cx.update(|_window, cx| {
         let item = MockPaneItem::create(
             FormatId::MARKDOWN,
@@ -917,6 +925,53 @@ fn diff_preview_long_wrapped_lines_keep_line_height_without_overlap(cx: &mut Tes
     draw_modal_frame(visual_cx);
     visual_cx.run_until_parked();
     draw_modal_frame(visual_cx);
+    (temp, workbench, item, visual_cx)
+}
+
+/// 在指定窗口坐标发送一次像素级纵向滚轮并完成重绘，便于断言精确滚动量。
+fn send_wheel(visual_cx: &mut gpui::VisualTestContext, position: Point<Pixels>, delta_y: f32) {
+    visual_cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(delta_y))),
+        modifiers: Modifiers::none(),
+        ..Default::default()
+    });
+    draw_modal_frame(visual_cx);
+}
+
+/// 返回预览滚动区与外层 body 可见交集内的稳定悬停点，保证滚轮命中预览而非视口外区域。
+fn visible_preview_point(visual_cx: &mut gpui::VisualTestContext) -> Point<Pixels> {
+    let body = visual_cx
+        .debug_bounds("wb-diff-body-scroll")
+        .expect("outer body scroll bounds");
+    let preview = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview scroll bounds");
+    let top = preview.top().max(body.top());
+    let bottom = preview.bottom().min(body.bottom());
+    assert!(
+        bottom > top,
+        "preview must be visibly intersected with outer body: preview={preview:?}, body={body:?}"
+    );
+    point(preview.center().x, top + px(f32::from(bottom - top) * 0.5))
+}
+
+/// 在当前预览可见交集中心发送一次纵向滚轮，避免调用方同时借用测试上下文。
+fn send_preview_wheel(visual_cx: &mut gpui::VisualTestContext, delta_y: f32) {
+    let point = visible_preview_point(visual_cx);
+    send_wheel(visual_cx, point, delta_y);
+}
+
+/// 窄窗长行合并预览在超过 140px 预览视口时必须保持折行行高与滚动溢出，
+/// 不得因 flex 压缩导致相邻行重叠或贴到边框。
+#[gpui::test]
+fn diff_preview_long_wrapped_lines_keep_line_height_without_overlap(cx: &mut TestAppContext) {
+    let long_line =
+        "长行折行预览混合 English words 用于验证窄窗内多行换行不重叠也不被压扁。".repeat(14);
+    let old_text = format!("{long_line}\nOLD_TAIL");
+    let new_text = format!("{long_line}\nNEW_TAIL");
+    let (_temp, _workbench, _item, visual_cx) =
+        open_keep_incoming_preview(cx, "preview-wrap.md", &old_text, &new_text, 680.0, 620.0);
 
     let scroll = visual_cx
         .debug_bounds("wb-diff-preview-scroll")
@@ -938,5 +993,172 @@ fn diff_preview_long_wrapped_lines_keep_line_height_without_overlap(cx: &mut Tes
     assert!(
         first.bottom() > scroll.bottom(),
         "long preview must overflow and remain scrollable inside the bounded panel: line={first:?}, scroll={scroll:?}"
+    );
+}
+
+/// 预览内层有滚动余量时滚轮只移动预览精确滚动量，外层 body 不动；
+/// 预览到达上/下边界后同一滚轮量自然传递给外层并可回滚恢复原位置。
+#[gpui::test]
+fn diff_preview_wheel_is_isolated_then_chains_at_scroll_boundaries(cx: &mut TestAppContext) {
+    let paragraph =
+        "长行折行预览混合 English words 用于验证窄窗内多行换行不重叠也不被压扁。".repeat(6);
+    let trailing = (0..5)
+        .map(|index| format!("共同段落 {index}：{paragraph}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let old_text = format!("旧标题\n{trailing}");
+    let new_text = format!("新标题\n{trailing}");
+    let (_temp, _workbench, _item, visual_cx) =
+        open_keep_incoming_preview(cx, "preview-wheel.md", &old_text, &new_text, 680.0, 620.0);
+
+    let preview_before = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview scroll bounds");
+    let line_before = visual_cx
+        .debug_bounds("wb-diff-preview-line-0")
+        .expect("first preview line bounds");
+
+    send_preview_wheel(visual_cx, -24.0);
+    let preview_after = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview bounds after wheel");
+    let line_after = visual_cx
+        .debug_bounds("wb-diff-preview-line-0")
+        .expect("line bounds after wheel");
+    assert!(
+        (preview_after.top() - preview_before.top()).abs() < px(0.5),
+        "preview wheel must not move outer body while inner can scroll: before={preview_before:?}, after={preview_after:?}"
+    );
+    let first_scroll = f32::from(line_before.top() - line_after.top());
+    assert!(
+        (first_scroll - 24.0).abs() < 0.6,
+        "inner preview must consume exact wheel amount, got {first_scroll}"
+    );
+
+    let mut relative = line_after.top() - preview_after.top();
+    let mut container_top = preview_after.top();
+    let mut chained_bottom = false;
+    for _ in 0..80 {
+        send_preview_wheel(visual_cx, -24.0);
+        let preview = visual_cx
+            .debug_bounds("wb-diff-preview-scroll")
+            .expect("preview bounds at bottom loop");
+        let line = visual_cx
+            .debug_bounds("wb-diff-preview-line-0")
+            .expect("line bounds at bottom loop");
+        let next_relative = line.top() - preview.top();
+        if (next_relative - relative).abs() < px(0.1) {
+            let outer_shift = f32::from(container_top - preview.top());
+            assert!(
+                (outer_shift - 24.0).abs() < 0.6,
+                "bottom boundary wheel must pass exact amount to outer body, got {outer_shift}"
+            );
+            chained_bottom = true;
+            container_top = preview.top();
+            break;
+        }
+        assert!(
+            (preview.top() - container_top).abs() < px(0.5),
+            "outer body moved while preview still had remaining scroll room"
+        );
+        let step = f32::from(relative - next_relative);
+        assert!(
+            step > 0.0 && step <= 24.1,
+            "inner preview scroll step out of range: {step}"
+        );
+        relative = next_relative;
+        container_top = preview.top();
+    }
+    assert!(chained_bottom, "preview never reached its bottom boundary");
+
+    let mut chained_top = false;
+    for _ in 0..120 {
+        send_preview_wheel(visual_cx, 24.0);
+        let preview = visual_cx
+            .debug_bounds("wb-diff-preview-scroll")
+            .expect("preview bounds at top loop");
+        let line = visual_cx
+            .debug_bounds("wb-diff-preview-line-0")
+            .expect("line bounds at top loop");
+        let next_relative = line.top() - preview.top();
+        if (next_relative - relative).abs() < px(0.1) {
+            let outer_shift = f32::from(preview.top() - container_top);
+            assert!(
+                (outer_shift - 24.0).abs() < 0.6,
+                "top boundary wheel must pass exact amount to outer body, got {outer_shift}"
+            );
+            chained_top = true;
+            break;
+        }
+        assert!(
+            (preview.top() - container_top).abs() < px(0.5),
+            "outer body moved while preview scrolled back up"
+        );
+        let step = f32::from(next_relative - relative);
+        assert!(
+            step > 0.0 && step <= 24.1,
+            "inner preview up-scroll step out of range: {step}"
+        );
+        relative = next_relative;
+        container_top = preview.top();
+    }
+    assert!(chained_top, "preview never reached its top boundary");
+    let preview_restored = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview bounds after return");
+    assert!(
+        (preview_restored.top() - preview_before.top()).abs() < px(0.6),
+        "outer body should return to original offset after boundary chaining: before={preview_before:?}, restored={preview_restored:?}"
+    );
+}
+
+/// 预览内容不足一屏时内层不消费滚轮，滚轮自然传给外层 body；
+/// 外层自身区域滚轮仍保持原有滚动能力。
+#[gpui::test]
+fn diff_preview_without_overflow_passes_wheel_to_outer_body(cx: &mut TestAppContext) {
+    let trailing = (0..4)
+        .map(|index| format!("共同短段 {index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let old_text = format!("旧标题\n{trailing}");
+    let new_text = format!("新标题\n{trailing}");
+    let (_temp, _workbench, _item, visual_cx) =
+        open_keep_incoming_preview(cx, "preview-pass.md", &old_text, &new_text, 680.0, 590.0);
+
+    let preview_before = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview bounds");
+    let line_before = visual_cx
+        .debug_bounds("wb-diff-preview-line-0")
+        .expect("preview line bounds");
+    let relative_before = line_before.top() - preview_before.top();
+
+    send_preview_wheel(visual_cx, -24.0);
+    let preview_after = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview bounds after outer pass");
+    let line_after = visual_cx
+        .debug_bounds("wb-diff-preview-line-0")
+        .expect("preview line bounds after outer pass");
+    assert!(
+        ((line_after.top() - preview_after.top()) - relative_before).abs() < px(0.5),
+        "non-overflowing preview must not consume vertical scroll"
+    );
+    assert!(
+        (f32::from(preview_before.top() - preview_after.top()) - 24.0).abs() < 0.6,
+        "wheel over non-scrollable preview must pass exact delta to outer body"
+    );
+
+    let body = visual_cx
+        .debug_bounds("wb-diff-body-scroll")
+        .expect("outer body bounds");
+    let outside = point(body.left() + px(8.0), body.top() + px(8.0));
+    send_wheel(visual_cx, outside, 24.0);
+    let preview_restored = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview bounds after outer wheel");
+    assert!(
+        (preview_restored.top() - preview_before.top()).abs() < px(0.6),
+        "outer body wheel outside preview must remain scrollable"
     );
 }
