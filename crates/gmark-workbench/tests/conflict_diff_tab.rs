@@ -724,6 +724,128 @@ fn selected_block_recompare_preserves_new_original_through_ctrl_s(cx: &mut TestA
     assert_eq!(saved.resolved_text, "disk-one\nkeep\nNEW ORIGINAL\n");
 }
 
+/// 真实软折行测量必须用于左侧差异行的最小高度，后续上下文才能与右侧基线对齐。
+#[gpui::test]
+fn wide_long_draft_line_aligns_following_disk_context(cx: &mut TestAppContext) {
+    use gmark_ui::text::{source_line_number_gutter_width, source_monospace_font_family};
+    use gmark_ui::theme::ThemeManager;
+    use gpui::{SharedString, TextRun, font};
+
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("aligned.md");
+    let original = format!(
+        "标题\n\n当前{}\n\n本周重点\n\n备注\n原稿第二处\n",
+        "长文本".repeat(75)
+    );
+    let disk = "标题\n\n磁盘短段落\n\n本周重点\n\n备注\n磁盘第二处\n";
+    let doc = MockDocData::new("aligned.md", &original, Some(path.clone()), true);
+    let document_id = doc.lock().expect("doc").document_id;
+    let port = Arc::new(FakeConflictPort::new(document_id, path.clone()));
+    let request = ConflictDiffRequest::new(document_id, path);
+    let mut capture = port.build_capture(&request).expect("capture");
+    let local_identity = capture.old.identity.clone().expect("local identity");
+    let disk_identity = capture.new.identity.clone().expect("disk identity");
+    capture.old = DiffSnapshot::shared(
+        document_id,
+        DocumentRevision(1),
+        local_identity,
+        original.as_str(),
+    );
+    capture.new = DiffSnapshot::plain(disk).with_identity(disk_identity);
+    port.push_capture_result(Ok(capture));
+    install_port(cx, &port);
+    let (workbench, visual) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual.simulate_resize(size(px(1280.0), px(900.0)));
+    let (_origin, _, _) = open_origin(&workbench, visual, &doc);
+    open_diff_and_pump(&workbench, visual, request);
+    for width in [1280.0, 1020.0] {
+        visual.simulate_resize(size(px(width), px(900.0)));
+        for _ in 0..2 {
+            visual.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            visual.run_until_parked();
+        }
+        let editor = visual
+            .debug_bounds("conflict-diff-editor-host")
+            .expect("editor host");
+        let first = visual
+            .debug_bounds("conflict-diff-disk-line-1")
+            .expect("disk line 1");
+        let changed = visual
+            .debug_bounds("conflict-diff-disk-line-3")
+            .expect("disk line 3");
+        let after = visual
+            .debug_bounds("conflict-diff-disk-line-4")
+            .expect("disk line 4");
+        let second = visual
+            .debug_bounds("conflict-diff-disk-line-8")
+            .expect("second diff line");
+        let (expected_changed_height, expected_after_top, expected_second_top) =
+            visual.update(|window, cx| {
+                let theme = cx.global::<ThemeManager>().current_arc();
+                let body_size = theme.typography.dialog_body_size.clamp(12.0, 14.0);
+                let font_size = (body_size * 0.86).max(11.0);
+                let line_height = px((font_size * 1.5).max(20.0));
+                let gutter =
+                    source_line_number_gutter_width(original.split('\n').count(), px(font_size));
+                let wrap_width = (editor.size.width - gutter).max(px(1.0));
+                let run = TextRun {
+                    len: original.len(),
+                    font: font(source_monospace_font_family()),
+                    color: theme.colors.workbench.text_primary,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let lines = window
+                    .text_system()
+                    .shape_text(
+                        SharedString::from(original.clone()),
+                        px(font_size),
+                        &[run],
+                        Some(wrap_width),
+                        None,
+                    )
+                    .expect("shape draft");
+                let height_before = |count| {
+                    lines
+                        .iter()
+                        .take(count)
+                        .map(|line| f32::from(line.size(line_height).height))
+                        .sum::<f32>()
+                };
+                (
+                    f32::from(lines[2].size(line_height).height),
+                    f32::from(editor.top()) + height_before(3),
+                    f32::from(editor.top()) + height_before(7),
+                )
+            });
+        assert!((f32::from(first.top()) - f32::from(editor.top())).abs() < 1.0);
+        assert!(expected_changed_height > 20.0, "fixture must really wrap");
+        assert!(
+            (f32::from(changed.size.height) - expected_changed_height).abs() < 1.0,
+            "disk row must reserve the draft's measured height"
+        );
+        assert!(
+            (f32::from(after.top()) - expected_after_top).abs() < 1.0,
+            "following context must stay aligned"
+        );
+        assert!(
+            (f32::from(second.top()) - expected_second_top).abs() < 1.0,
+            "the second change must stay aligned after a resize"
+        );
+    }
+    click_selector(visual, "conflict-diff-editor-host");
+    visual.simulate_keystrokes("ctrl-s");
+    visual.run_until_parked();
+    assert_eq!(
+        port.last_save_request().expect("save").resolved_text,
+        original
+    );
+}
+
 /// 保存返回 Stale 保留标签与草稿，显示过期状态并禁止旧绑定再次保存；重新比较后可继续。
 #[gpui::test]
 fn save_stale_marks_tab_stale_and_keeps_draft(cx: &mut TestAppContext) {

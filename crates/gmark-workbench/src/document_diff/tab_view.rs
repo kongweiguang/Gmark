@@ -2092,25 +2092,33 @@ impl ConflictDiffTabView {
             .into_any_element()
     }
 
-    /// 宽窗布局：左列只读磁盘版本、右列可直接编辑的结果；两列等宽并共享字号、
-    /// 行高、行号槽与留白，长内容各自纵向滚动并软折行，右侧差异背景用低饱和新增色。
+    /// 宽窗左右保留真实磁盘与可编辑结果；对应差异行只在左侧补视觉高度，
+    /// 避免改变编辑器的文本、选区或命中坐标。
     fn render_wide_layout(
         &mut self,
         theme: &Theme,
         zh: bool,
         small_size: f32,
         editor: Entity<SourceLine>,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let wb = &theme.colors.workbench;
         let disk_scroll = self.disk_scroll.clone();
         let editor_scroll = self.draft_scroll.clone();
-        let disk_pane = render_disk_column(wb, zh, &self.model, small_size, disk_scroll);
+        let min_heights = disk_row_min_heights(
+            &self.model,
+            &self.backdrop_cache.borrow(),
+            self.editor_width_slot.get(),
+            small_size,
+        );
+        let disk_pane =
+            render_disk_column(wb, zh, &self.model, small_size, disk_scroll, &min_heights);
         let backdrop = render_editor_backdrop(
             theme,
             &self.model,
             small_size,
             Rc::clone(&self.backdrop_cache),
+            cx.weak_entity(),
         );
         let editor_host = render_editor_host(
             theme,
@@ -2355,14 +2363,67 @@ fn render_diff_line(
         .into_any_element()
 }
 
-/// 宽窗左列：只读磁盘版本全文；行号槽、行高、首行起点与右侧 `SourceLine` 使用同一套
-/// 公式和留白。差异行用 Danger 浅底，活动块略强调，超过展示上限时截断并提示。
+/// 仅为行数可一一对应且仍绑定草稿的差异块复用右侧折行高度；缓存与当前文字、
+/// 宽度或字号不一致时不填充，避免错误的旧测量影响左侧布局。
+fn disk_row_min_heights(
+    model: &ConflictDiffModel,
+    cache: &DiffBackdropCache,
+    editor_width: f32,
+    small_size: f32,
+) -> std::collections::HashMap<usize, f32> {
+    let mut heights = std::collections::HashMap::new();
+    let draft = model.draft_text();
+    let Some(key) = cache.key.as_ref() else {
+        return heights;
+    };
+    let row_height = diff_row_height(small_size);
+    if key.text != draft
+        || key.width_bits != editor_width.to_bits()
+        || key.font_size_bits != small_size.max(11.0).to_bits()
+        || key.line_height_bits != row_height.to_bits()
+    {
+        return heights;
+    }
+    let starts = display_line_starts(draft);
+    for block in model.blocks() {
+        let Some(range) = block.draft_range.as_ref() else {
+            continue;
+        };
+        let Ok(start) = starts.binary_search(&range.start) else {
+            continue;
+        };
+        if range.end <= range.start
+            || range.end > draft.len()
+            || (range.end != draft.len() && starts.binary_search(&range.end).is_err())
+        {
+            continue;
+        }
+        let end = starts.partition_point(|&offset| offset < range.end);
+        let count = end.saturating_sub(start);
+        if count != block.new_lines.len() {
+            continue;
+        }
+        for (offset, disk_line) in block.new_lines.clone().enumerate() {
+            if disk_line >= MAX_DISK_RENDER_LINES {
+                break;
+            }
+            if let Some(line) = cache.lines.get(start + offset) {
+                heights.insert(disk_line, f32::from(line.size(px(row_height)).height));
+            }
+        }
+    }
+    heights
+}
+
+/// 宽窗左列：只读磁盘版本全文；差异行的最小高度取对应右侧软折行高度，
+/// 原有磁盘行更高时自然撑开，展示截断范围不变。
 fn render_disk_column(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
     zh: bool,
     model: &ConflictDiffModel,
     small_size: f32,
     scroll: ScrollHandle,
+    min_heights: &std::collections::HashMap<usize, f32>,
 ) -> AnyElement {
     let disk_text = model
         .comparison()
@@ -2392,6 +2453,7 @@ fn render_disk_column(
             changed.then_some(DiffLineTone::Danger),
             is_active,
             small_size,
+            min_heights.get(&line_index).copied(),
         ));
         if line_index + 1 == MAX_DISK_RENDER_LINES && lines.next().is_some() {
             truncated_lines = true;
@@ -2407,6 +2469,7 @@ fn render_disk_column(
             None,
             false,
             small_size,
+            None,
         ));
     }
     if truncated_bytes || truncated_lines {
@@ -2457,8 +2520,8 @@ fn render_disk_column(
         .into_any_element()
 }
 
-/// 宽窗只读磁盘单行：行号槽宽度按 `SourceLine` 同一 `source_line_number_*` 公式计算，
-/// 行号右对齐到数字列并在行号后保留相同 gap，使正文起点与右侧编辑结果严格对齐。
+/// 宽窗磁盘行只通过最小高度补齐右侧折行，真实磁盘文字与行号保持原样；
+/// 行号槽沿用 SourceLine 的宽度和间距，保证内容起点稳定。
 fn render_disk_line(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
     line_number: Option<usize>,
@@ -2467,6 +2530,7 @@ fn render_disk_line(
     tone: Option<DiffLineTone>,
     active: bool,
     small_size: f32,
+    min_height: Option<f32>,
 ) -> AnyElement {
     let row_height = diff_row_height(small_size);
     let font_size = small_size.max(11.0);
@@ -2486,10 +2550,13 @@ fn render_disk_line(
     };
     let display_text = if text.is_empty() { " " } else { text };
     div()
+        .when_some(line_number, |this, number| {
+            this.debug_selector(move || format!("conflict-diff-disk-line-{number}"))
+        })
         .flex()
         .w_full()
         .min_w(px(0.0))
-        .min_h(px(row_height))
+        .min_h(px(row_height.max(min_height.unwrap_or(0.0))))
         .items_start()
         .rounded(px(3.0))
         .when_some(row_background, |this, background| this.bg(background))
@@ -2593,14 +2660,14 @@ fn render_editor_host(
     host.child(editor).into_any_element()
 }
 
-/// 右侧结果编辑器差异背景：复用 `SourceLine` 同一字体、字号、行高与折行宽度重新排版
-/// 草稿文本，只计算块覆盖行的矩形并绘制低饱和新增色；不写入搜索高亮，因此光标、选区
-/// 与 IME 样式不受影响，也不会出现搜索命中的橙黄描边。
+/// 草稿背景与左列留白共用同一份软折行缓存；排版输入变化时请求下一帧，
+/// 不对原生编辑器注入占位行或改变其输入几何。
 fn render_editor_backdrop(
     theme: &Theme,
     model: &ConflictDiffModel,
     small_size: f32,
     cache: Rc<RefCell<DiffBackdropCache>>,
+    view: WeakEntity<ConflictDiffTabView>,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let text = model.draft_text().to_owned();
@@ -2623,7 +2690,7 @@ fn render_editor_backdrop(
     let font_size_px = px(small_size.max(11.0));
     let line_starts = display_line_starts(&text);
     canvas(
-        move |bounds, window, _cx| -> Vec<(Bounds<Pixels>, Hsla)> {
+        move |bounds, window, cx| -> Vec<(Bounds<Pixels>, Hsla)> {
             let width = f32::from(bounds.size.width);
             if width <= 0.0 || text.is_empty() || block_ranges.is_empty() {
                 return Vec::new();
@@ -2638,6 +2705,7 @@ fn render_editor_backdrop(
                 line_height_bits: f32::from(row_height_px).to_bits(),
                 gutter_width_bits: f32::from(gutter_width).to_bits(),
             };
+            let mut reshaped = false;
             {
                 let mut guard = cache.borrow_mut();
                 if guard.key.as_ref() != Some(&key) {
@@ -2662,7 +2730,14 @@ fn render_editor_backdrop(
                         .unwrap_or_default();
                     guard.lines = lines;
                     guard.key = Some(key);
+                    reshaped = true;
                 }
+            }
+            if reshaped {
+                let view = view.clone();
+                window.defer(cx, move |_window, cx| {
+                    let _ = view.update(cx, |_view, cx| cx.notify());
+                });
             }
             let guard = cache.borrow();
             let lines = &guard.lines;
