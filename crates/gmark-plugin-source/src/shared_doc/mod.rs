@@ -22,7 +22,8 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{
     DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
-    DocumentSession, DocumentStore, DocumentViewInstanceId, FileIdentity, ResidentDocument,
+    DocumentSession, DocumentStore, DocumentViewInstanceId, ExternalConflictReason, FileIdentity,
+    ResidentDocument,
 };
 use gmark_paged_document::{
     ExternalChange, FileSource, LineIndex, OpenProbe, OpenStrategy, PagedDocumentError,
@@ -34,7 +35,8 @@ use crate::window::BoundedSourceReader;
 
 pub use mutations::{
     build_session_for_path, events_include_body_change, events_include_external_conflict,
-    events_latest_external_conflict_sequence, events_saved_identity,
+    events_latest_external_conflict_sequence, events_latest_external_sync_conflict,
+    events_latest_external_sync_resolution, events_saved_identity,
 };
 
 /// Shared document handle paired with one view instance ID and optional ownership `DocumentLease`.
@@ -366,6 +368,15 @@ impl SharedSourceDocument {
     /// Returns the current `FileIdentity` from the shared session.
     pub fn identity(&self) -> Result<FileIdentity> {
         self.with_session(|s| s.file_identity.clone())
+    }
+
+    /// 返回共享 Controller 当前外部冲突分类，供视图与保存门禁查询。
+    #[must_use]
+    pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
+        self.handle
+            .lock()
+            .ok()
+            .and_then(|controller| controller.external_conflict_reason())
     }
 
     /// Returns dominant line-ending label (`"LF"`, `"CRLF"`, or `"CR"`).

@@ -18,6 +18,8 @@ impl PieceDocument {
             .map_err(|_| PagedDocumentError::RangeTooLarge)?;
         let mut output = Vec::with_capacity(capacity);
         if range.is_empty() {
+            // 空范围不会触碰 base piece；保存/快照预检仍必须确认基础源句柄未变。
+            self.ensure_base_source_unchanged()?;
             return Ok(output);
         }
         let mut cursor = self.pieces.root.cursor::<Bytes>(());

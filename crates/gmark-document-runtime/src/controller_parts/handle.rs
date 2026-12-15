@@ -246,6 +246,107 @@ impl DocumentHandle {
             .reload_prepared_document(expected_revision, expected_identity, prepared)
     }
 
+    /// 取出自动合并前本地快照供视图写入恢复副本。
+    pub fn take_external_merge_backup(&self) -> Option<DocumentSaveSnapshot> {
+        self.lock()
+            .ok()
+            .and_then(|mut controller| controller.take_external_merge_backup())
+    }
+
+    /// 返回当前共享文档外部冲突分类，供状态栏、保存门禁与后续 UI 接线只读查询。
+    pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
+        self.lock()
+            .ok()
+            .and_then(|controller| controller.external_conflict_reason())
+    }
+
+    /// 仅时间戳/等价内容变化时同步磁盘身份基线，不推进 revision；监听线程使用。
+    pub fn adopt_external_baseline_identity(
+        &self,
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+    ) -> Result<(), ControllerError> {
+        self.lock()?.adopt_external_baseline_identity(
+            expected_revision,
+            &expected_identity,
+            backend_identity,
+        )
+    }
+
+    /// 两端实际字节一致时解除冲突与 dirty，同步新磁盘身份与基线摘要。
+    pub fn resolve_external_identical_content(
+        &self,
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        disk_digest: gmark_paged_document::FileDigest,
+    ) -> Result<(), ControllerError> {
+        self.lock()?.resolve_external_identical_content(
+            expected_revision,
+            &expected_identity,
+            backend_identity,
+            disk_digest,
+        )
+    }
+
+    /// 返回当前 Resident 会话按保存编码/格式序列化后的摘要，供 watcher 校验同内容条件。
+    pub fn serialized_content_digest(
+        &self,
+    ) -> Result<Option<gmark_paged_document::FileDigest>, ControllerError> {
+        Ok(self.lock()?.session().serialized_content_digest())
+    }
+
+    /// 安装无本地修改的静默外部刷新会话。
+    pub fn install_external_reload(
+        &self,
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        prepared: DocumentSession,
+    ) -> Result<(), ControllerError> {
+        self.lock()?
+            .install_external_reload(expected_revision, expected_identity, prepared)
+    }
+
+    /// 提交可靠共同基线下的安全自动合并结果。
+    pub fn apply_external_auto_merge(
+        &self,
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        disk_text: String,
+        disk_digest: gmark_paged_document::FileDigest,
+        merged_text: String,
+    ) -> Result<(), ControllerError> {
+        self.lock()?.apply_external_auto_merge(
+            expected_revision,
+            &expected_identity,
+            backend_identity,
+            disk_text,
+            disk_digest,
+            merged_text,
+        )
+    }
+
+    /// 更新外部监听已验证的磁盘基线摘要（追加/等价内容刷新）。
+    pub fn record_external_baseline_digest(
+        &self,
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        digest: gmark_paged_document::FileDigest,
+    ) -> Result<(), ControllerError> {
+        self.lock()?
+            .record_external_baseline_digest(expected_revision, &expected_identity, digest)
+    }
+
+    /// 上报监听层发现的外部冲突（不弹旧式模态）。
+    pub fn report_external_conflict(
+        &self,
+        reason: ExternalConflictReason,
+    ) -> Result<bool, ControllerError> {
+        Ok(self.lock()?.report_external_conflict(reason))
+    }
+
     pub fn set_encoding(
         &self,
         view_id: DocumentViewInstanceId,

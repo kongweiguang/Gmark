@@ -40,6 +40,7 @@ fn shared_source_allows_atomic_replacement_while_open() {
     super::replace_existing_windows(
         &temporary_path,
         &path,
+        None,
         &super::super::SearchCancellation::default(),
     )
     .expect("replace open source");
@@ -49,7 +50,7 @@ fn shared_source_allows_atomic_replacement_while_open() {
 
 #[cfg(windows)]
 #[test]
-/// 退避期间释放禁止 delete sharing 的句柄后，应对同一原文件进行下一次原子尝试。
+/// 退避期间释放禁止 delete sharing 的句柄后，摘要未变应允许下一次原子尝试。
 fn windows_replace_retries_after_sharing_lock_is_released() {
     use std::fs::OpenOptions;
     use std::io::Write;
@@ -76,12 +77,14 @@ fn windows_replace_retries_after_sharing_lock_is_released() {
         .expect("open source identity")
         .identity()
         .expect("read source identity");
+    let expected_digest = super::super::file_content_digest(&path).expect("digest source");
     let mut delays = Vec::new();
 
     super::replace_existing_windows_with_retry(
         &temporary_path,
         &path,
         &original_identity,
+        Some(&expected_digest),
         &super::super::SearchCancellation::default(),
         super::replace_existing_windows_once,
         |delay| {
@@ -162,6 +165,7 @@ fn windows_replace_retry_refuses_a_changed_destination() {
         temporary.path(),
         &path,
         &original_identity,
+        None,
         &super::super::SearchCancellation::default(),
         |_, destination| {
             attempts += 1;
@@ -210,6 +214,7 @@ fn windows_replace_preserves_uncertain_error_after_cancellation() {
         temporary.path(),
         &path,
         &original_identity,
+        None,
         &cancellation,
         |_, _| {
             attempts += 1;
@@ -256,6 +261,7 @@ fn windows_replace_retry_has_a_fixed_attempt_budget() {
         temporary.path(),
         &path,
         &original_identity,
+        None,
         &super::super::SearchCancellation::default(),
         |_, _| {
             attempts += 1;
@@ -313,6 +319,7 @@ fn windows_replace_cancellation_keeps_original_and_cleans_temporary() {
         &temporary_path,
         &path,
         &original_identity,
+        None,
         &cancellation,
         |_, _| {
             attempts += 1;
@@ -357,4 +364,84 @@ fn windows_persist_cancelled_before_replace_keeps_original_and_cleans_temporary(
     ));
     assert_eq!(std::fs::read(&path).expect("read original"), b"old");
     assert!(!temporary_path.exists(), "cancelled temp must be removed");
+}
+
+#[cfg(windows)]
+#[test]
+/// 每次退避及预算耗尽时都要识别同长度、同 mtime、同 FileId 的原位改写，避免覆盖外部内容。
+fn windows_replace_retry_refuses_same_identity_content_rewrite() {
+    use std::io::Write;
+
+    // 在每次失败后分别触发改写，覆盖三次退避复核及最后的预算耗尽复核。
+    for rewrite_on_attempt in 1..=4 {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("source.txt");
+        std::fs::write(&path, b"abc").expect("write source");
+        let mut temporary = tempfile::NamedTempFile::new_in(directory.path()).expect("temp file");
+        temporary.write_all(b"new").expect("write replacement");
+        temporary.as_file().sync_all().expect("sync replacement");
+        let original_identity = super::super::FileSource::open(&path)
+            .expect("open source identity")
+            .identity()
+            .expect("read source identity");
+        assert!(
+            original_identity.os_file_id.is_some(),
+            "test requires FileId"
+        );
+        let expected_digest = super::super::file_content_digest(&path).expect("digest source");
+        let original_modified = std::fs::metadata(&path)
+            .expect("source metadata")
+            .modified()
+            .expect("source mtime");
+        let mut attempts = 0;
+        let mut delays = Vec::new();
+
+        let result = super::replace_existing_windows_with_retry(
+            temporary.path(),
+            &path,
+            &original_identity,
+            Some(&expected_digest),
+            &super::super::SearchCancellation::default(),
+            |source, destination| {
+                attempts += 1;
+                if attempts == rewrite_on_attempt {
+                    std::fs::write(destination, b"xyz")?;
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(destination)?
+                        .set_modified(original_modified)?;
+                }
+                if attempts <= rewrite_on_attempt {
+                    Err(std::io::Error::from_raw_os_error(1175))
+                } else {
+                    super::replace_existing_windows_once(source, destination)
+                }
+            },
+            |delay| delays.push(delay),
+        );
+
+        let error = super::windows_persist_error(
+            &path,
+            result.expect_err("content change with same identity must refuse retry"),
+        );
+        assert!(matches!(
+            error,
+            super::super::PagedDocumentError::SourceChanged
+        ));
+        assert_eq!(attempts, rewrite_on_attempt);
+        assert_eq!(
+            delays,
+            super::WINDOWS_REPLACE_RETRY_DELAYS[..rewrite_on_attempt.min(3)]
+        );
+        assert_eq!(
+            super::super::FileSource::open(&path)
+                .expect("open rewritten identity")
+                .identity()
+                .expect("read rewritten identity"),
+            original_identity,
+            "test must exercise the digest check rather than identity mismatch"
+        );
+        assert_eq!(std::fs::read(&path).expect("read external rewrite"), b"xyz");
+        assert!(temporary.path().is_file(), "replacement must remain staged");
+    }
 }

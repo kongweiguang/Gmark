@@ -9,6 +9,7 @@ use gmark_document_core::TypingGroupId;
 use super::super::*;
 
 impl PieceDocument {
+    /// 只有索引扫描过旧代次并能验证完整前缀时才接纳追加，抽样不能证明旧正文未变。
     pub fn accept_external_append(
         &mut self,
         source: FileSource,
@@ -18,15 +19,19 @@ impl PieceDocument {
             return Err(PagedDocumentError::SourceChanged);
         }
         let identity = source.identity()?;
+        let old_digest = self
+            .source()?
+            .indexed_digest()
+            .ok_or(PagedDocumentError::SourceChanged)?;
         if identity.len < self.base_identity.len
+            || identity.os_file_id.is_none()
             || identity.os_file_id != self.base_identity.os_file_id
-            || source.sampled_prefix_hash(self.base_identity.len)? != self.base_sample
         {
             return Err(PagedDocumentError::SourceChanged);
         }
+        source.verify_append_prefix(self.base_identity.len, old_digest)?;
         self.len = identity.len;
         self.base_identity = identity;
-        self.base_sample = source.sampled_prefix_hash(self.len)?;
         self.base_index = index.clone();
         self.source = Some(source);
         self.pieces = PieceTree::from_iter((self.len > 0).then_some(Piece {

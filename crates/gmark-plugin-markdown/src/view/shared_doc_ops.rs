@@ -17,8 +17,8 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{
     ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
-    DocumentSaveSnapshot, DocumentSession, DocumentStore, FileIdentity, ResidentDocument,
-    SaveFailureCode, TransactionId,
+    DocumentSaveSnapshot, DocumentSession, DocumentStore, ExternalConflictReason,
+    ExternalSyncResolution, FileIdentity, ResidentDocument, SaveFailureCode, TransactionId,
 };
 use gmark_paged_document::{
     ExternalChange, FileSource, OpenProbe, PagedDocumentError, prepare_utf8_source,
@@ -493,6 +493,46 @@ pub fn events_latest_external_conflict_sequence(
             _ => None,
         })
         .max()
+}
+
+/// 取目标文档最近一次监听层静默冲突的序号与分类。
+pub fn events_latest_external_sync_conflict(
+    events: &[DocumentEvent],
+    document_id: DocumentId,
+) -> Option<(u64, ExternalConflictReason)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DocumentEvent::ExternalSyncConflict {
+                sequence,
+                document_id: id,
+                reason,
+                ..
+            } if *id == document_id => Some((*sequence, *reason)),
+            _ => None,
+        })
+        .max_by_key(|(sequence, _)| *sequence)
+}
+
+/// 取目标文档最近一次外部同步解除/刷新/自动合并事件的关键信息。
+pub fn events_latest_external_sync_resolution(
+    events: &[DocumentEvent],
+    document_id: DocumentId,
+) -> Option<(u64, DocumentRevision, bool, ExternalSyncResolution)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DocumentEvent::ExternalSyncResolved {
+                sequence,
+                document_id: id,
+                revision,
+                dirty,
+                resolution,
+                ..
+            } if *id == document_id => Some((*sequence, *revision, *dirty, *resolution)),
+            _ => None,
+        })
+        .max_by_key(|(sequence, _, _, _)| *sequence)
 }
 
 /// 返回面向用户展示的编码名称标签。

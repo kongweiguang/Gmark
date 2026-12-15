@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use gmark_document::{LineEnding, SourceFormatSnapshot};
 use gmark_document_core::{DocumentRevision, DocumentSnapshot, TextEncoding};
 use gmark_paged_document::{EncodedSavePlan, FileSource, PagedDocumentError, SearchCancellation};
+use sha2::{Digest, Sha256};
 
 use crate::FileIdentity;
 
@@ -21,6 +22,10 @@ const SNAPSHOT_STREAM_BYTES: u64 = 8 * 1024 * 1024;
 pub struct DocumentSaveSnapshot {
     pub revision: DocumentRevision,
     pub identity: FileIdentity,
+    /// 捕获快照时的原始磁盘身份；与 `identity` 不同说明调用方已显式确认新磁盘基线，
+    /// 普通写前检查由此决定是否继续比对原始内容摘要。
+    pub baseline_identity: FileIdentity,
+    pub baseline_digest: Option<gmark_paged_document::FileDigest>,
     pub encoding: TextEncoding,
     /// Resident source format captured with the same revision; `None` for a
     /// paged backend whose encoded bytes are already represented by its
@@ -29,9 +34,13 @@ pub struct DocumentSaveSnapshot {
     /// Paged backend plan retained by the shared document. It keeps any
     /// UTF-8 shadow tempfile alive until the save worker has finished.
     pub paged_save_plan: Option<EncodedSavePlan>,
+    /// 原始磁盘句柄与快照同代捕获；无全文摘要时用于保存前证明基线。
+    pub(crate) paged_disk_source: Option<FileSource>,
+    pub(crate) is_paged: bool,
     pub snapshot: Arc<dyn DocumentSnapshot>,
     pub resident_baseline: Option<gmark_document::DocumentSnapshot>,
     pub(crate) written_paged_identity: Arc<Mutex<Option<gmark_paged_document::FileIdentity>>>,
+    pub(crate) written_digest: Arc<Mutex<Option<gmark_paged_document::FileDigest>>>,
 }
 
 impl std::fmt::Debug for DocumentSaveSnapshot {
@@ -40,6 +49,7 @@ impl std::fmt::Debug for DocumentSaveSnapshot {
             .debug_struct("DocumentSaveSnapshot")
             .field("revision", &self.revision)
             .field("identity", &self.identity)
+            .field("baseline_digest", &self.baseline_digest.is_some())
             .field("encoding", &self.encoding)
             .field("source_format", &self.source_format)
             .field("paged_save_plan", &self.paged_save_plan)
@@ -60,6 +70,51 @@ impl DocumentSaveSnapshot {
             .lock()
             .ok()
             .and_then(|identity| identity.clone())
+    }
+
+    /// 返回实际写出字节的摘要；未通过受保护保存路径完成写入时为 `None`。
+    pub(crate) fn written_digest(&self) -> Option<gmark_paged_document::FileDigest> {
+        self.written_digest.lock().ok().and_then(|digest| *digest)
+    }
+
+    /// 记录写出内容摘要，供同一快照共享给 Controller 的队列副本在完成后更新基线。
+    fn remember_written_digest(&self, digest: gmark_paged_document::FileDigest) {
+        if let Ok(mut remembered) = self.written_digest.lock() {
+            *remembered = Some(digest);
+        }
+    }
+
+    /// 对未经本快照写盘器落盘（例如绑定写盘/测试直接写字节）的内容流式重算摘要，
+    /// 仅支持可完整序列化的 Resident 与 UTF-8 Paged 形状，避免遗留错误的旧基线摘要。
+    pub(crate) fn computed_serialized_digest(&self) -> Option<gmark_paged_document::FileDigest> {
+        let cancellation = SearchCancellation::default();
+        let mut writer = DigestWriter::new();
+        if let Some(format) = self.source_format.as_ref() {
+            write_resident_snapshot(
+                self.snapshot.as_ref(),
+                format,
+                &self.encoding,
+                &mut writer,
+                &cancellation,
+            )
+            .ok()?;
+        } else if matches!(self.encoding, TextEncoding::Utf8 { .. }) {
+            write_raw_snapshot(
+                self.snapshot.as_ref(),
+                &self.encoding,
+                &mut writer,
+                &cancellation,
+            )
+            .ok()?;
+        } else {
+            return None;
+        }
+        Some(writer.finalize())
+    }
+
+    /// 宿主受保护保存完成时回填已落盘文件的真实平台身份，避免 Paged 基线丢失文件 ID。
+    pub fn record_written_paged_identity(&self, identity: gmark_paged_document::FileIdentity) {
+        self.remember_paged_identity(identity);
     }
 
     pub fn len(&self) -> u64 {
@@ -92,6 +147,25 @@ impl DocumentSaveSnapshot {
         cancellation: &SearchCancellation,
     ) -> Result<FileIdentity, PagedDocumentError> {
         let path = path.as_ref();
+        let mut expected_digest = if self.identity == self.baseline_identity {
+            self.baseline_digest
+        } else {
+            None
+        };
+        if self.is_paged && self.identity == self.baseline_identity && expected_digest.is_none() {
+            // 全文替换后快照可能完全不读取旧 piece，因此必须独立保护原始磁盘代次。
+            let source = self
+                .paged_disk_source
+                .as_ref()
+                .ok_or(PagedDocumentError::SourceChanged)?;
+            let opened = source.opened_identity();
+            if opened.os_file_id.is_none()
+                || !runtime_identity_matches(&self.baseline_identity, &FileIdentity::from(opened))
+            {
+                return Err(PagedDocumentError::SourceChanged);
+            }
+            expected_digest = Some(source.verified_digest()?);
+        }
         if let Some(plan) = &self.paged_save_plan {
             if plan.encoding() != &self.encoding {
                 return Err(PagedDocumentError::InvalidTransaction(
@@ -103,13 +177,16 @@ impl DocumentSaveSnapshot {
             if !runtime_identity_matches(&self.identity, &expected_runtime) {
                 return Err(PagedDocumentError::SourceChanged);
             }
-            let identity = plan.save_snapshot_atomic_cancellable_with_identity(
-                self.snapshot.as_ref(),
-                path,
-                &expected,
-                cancellation,
-            )?;
+            let (identity, digest) = plan
+                .save_snapshot_atomic_cancellable_with_identity_and_digest(
+                    self.snapshot.as_ref(),
+                    path,
+                    &expected,
+                    expected_digest.as_ref(),
+                    cancellation,
+                )?;
             self.remember_paged_identity(identity.clone());
+            self.remember_written_digest(digest);
             return Ok(FileIdentity::from(&identity));
         }
 
@@ -124,9 +201,10 @@ impl DocumentSaveSnapshot {
         let snapshot = Arc::clone(&self.snapshot);
         let encoding = self.encoding.clone();
         let format = self.source_format.clone();
-        let identity = gmark_paged_document::atomic_write_stream(
+        let (identity, digest) = gmark_paged_document::atomic_write_stream_with_digest(
             path,
             Some(&expected),
+            expected_digest.as_ref(),
             cancellation,
             move |output, cancellation| {
                 if let Some(format) = format.as_ref() {
@@ -145,6 +223,7 @@ impl DocumentSaveSnapshot {
         if self.source_format.is_none() {
             self.remember_paged_identity(identity.clone());
         }
+        self.remember_written_digest(digest);
         Ok(FileIdentity::from(&identity))
     }
 
@@ -163,20 +242,22 @@ impl DocumentSaveSnapshot {
                     "paged save plan encoding does not match the save snapshot".to_owned(),
                 ));
             }
-            let identity = plan.save_snapshot_atomic_as_cancellable(
+            let (identity, digest) = plan.save_snapshot_atomic_as_cancellable_and_digest(
                 self.snapshot.as_ref(),
                 path,
                 cancellation,
             )?;
             self.remember_paged_identity(identity.clone());
+            self.remember_written_digest(digest);
             return Ok(FileIdentity::from(&identity));
         }
 
         let snapshot = Arc::clone(&self.snapshot);
         let encoding = self.encoding.clone();
         let format = self.source_format.clone();
-        let identity = gmark_paged_document::atomic_write_stream(
+        let (identity, digest) = gmark_paged_document::atomic_write_stream_with_digest(
             path,
+            None,
             None,
             cancellation,
             move |output, cancellation| {
@@ -196,6 +277,7 @@ impl DocumentSaveSnapshot {
         if self.source_format.is_none() {
             self.remember_paged_identity(identity.clone());
         }
+        self.remember_written_digest(digest);
         Ok(FileIdentity::from(&identity))
     }
 }
@@ -222,6 +304,46 @@ fn runtime_identity_matches(expected: &FileIdentity, current: &FileIdentity) -> 
             .platform_id
             .as_ref()
             .is_none_or(|platform_id| current.platform_id.as_ref() == Some(platform_id))
+}
+
+/// 将序列化字节流同步送入 SHA-256，用于无需二次读盘的基线摘要计算。
+struct DigestWriter {
+    hasher: Sha256,
+}
+
+impl DigestWriter {
+    /// 创建空摘要写入器。
+    fn new() -> Self {
+        Self {
+            hasher: Sha256::new(),
+        }
+    }
+
+    /// 返回完整写入流的摘要。
+    fn finalize(self) -> gmark_paged_document::FileDigest {
+        self.hasher.finalize().into()
+    }
+}
+
+impl Write for DigestWriter {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.hasher.update(buffer);
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 分页快照读取遇到基础源句柄变更时保留 SourceChanged 语义，供冲突/保存门禁区分陈旧失败。
+fn map_snapshot_read_error(error: gmark_document_core::SnapshotError) -> PagedDocumentError {
+    let message = error.to_string();
+    if message.contains("the source file changed on disk") {
+        PagedDocumentError::SourceChanged
+    } else {
+        PagedDocumentError::InvalidTransaction(message)
+    }
 }
 
 fn write_raw_snapshot(
@@ -259,7 +381,7 @@ fn write_raw_snapshot(
             .min(snapshot.len());
         let bytes = snapshot
             .read_range(offset..end)
-            .map_err(|error| PagedDocumentError::InvalidTransaction(error.to_string()))?;
+            .map_err(map_snapshot_read_error)?;
         output
             .write_all(&bytes)
             .map_err(|source| PagedDocumentError::Io {
@@ -431,7 +553,7 @@ fn stream_snapshot_utf8(
             .min(snapshot.len());
         let bytes = snapshot
             .read_range(offset..end)
-            .map_err(|error| PagedDocumentError::InvalidTransaction(error.to_string()))?;
+            .map_err(map_snapshot_read_error)?;
         offset = end;
         carry.extend_from_slice(&bytes);
         match std::str::from_utf8(&carry) {

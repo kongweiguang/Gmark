@@ -155,6 +155,7 @@ pub(super) fn subscribe_embedded_source_surface(
             SourceSurfaceEvent::Saved(path) => {
                 this.file_path = Some(path.clone());
                 this.has_external_conflict = false;
+                this.external_conflict_reason = None;
                 this.last_observed_revision = this.document.revision();
                 cx.notify();
             }

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use lru::LruCache;
 use memchr::{memchr, memchr_iter};
+use sha2::{Digest, Sha256};
 
 use crate::{FileSource, PagedDocumentError, SearchCancellation};
 
@@ -431,6 +432,7 @@ impl LineIndex {
         let file_len = source.identity()?.len;
         let mut builder = LineIndexBuilder::new(file_len);
         let mut validator = Utf8StreamValidator::default();
+        let mut digest = Sha256::new();
         let mut offset = 0u64;
         let mut buffer = vec![0; SCAN_BLOCK_BYTES];
         while offset < file_len {
@@ -440,6 +442,7 @@ impl LineIndex {
             let read_len = usize::try_from((file_len - offset).min(buffer.len() as u64))
                 .map_err(|_| PagedDocumentError::RangeTooLarge)?;
             source.read_exact_at(offset, &mut buffer[..read_len])?;
+            digest.update(&buffer[..read_len]);
             validator.push(&buffer[..read_len])?;
             for relative in memchr_iter(b'\n', &buffer[..read_len]) {
                 builder.finish_line(offset + relative as u64 + 1)?;
@@ -448,7 +451,9 @@ impl LineIndex {
         }
         validator.finish()?;
         builder.finish_file()?;
-        builder.build()
+        let index = builder.build()?;
+        source.record_indexed_digest(digest.finalize().into())?;
+        Ok(index)
     }
 
     /// 对同一文件的纯追加只扫描新增字节；旧换行偏移从压缩页重放，不重新读正文。

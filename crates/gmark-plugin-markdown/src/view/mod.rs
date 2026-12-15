@@ -67,7 +67,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gmark_application::workflows::EncodingConversionGate;
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentId, ExternalConflictReason};
 use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEventSink, PaneItemId, SplitViewHost};
 use gmark_plugin_source::SourceSurfaceView;
@@ -104,7 +104,8 @@ pub use overlays::build_table_axis_context_menu_request_with_strings;
 pub use shared_doc::{
     MarkdownRecoveryCheckpointState, SharedMarkdownDocument, build_markdown_session_for_path,
     events_include_body_change, events_include_external_conflict,
-    events_latest_external_conflict_sequence, events_saved_identity, markdown_encoding_label,
+    events_latest_external_conflict_sequence, events_latest_external_sync_conflict,
+    events_latest_external_sync_resolution, events_saved_identity, markdown_encoding_label,
     markdown_format_id,
 };
 pub use status_metrics::count_characters;
@@ -226,6 +227,7 @@ pub struct MarkdownView {
     pub(super) view_state: MarkdownViewState,
     pub(super) encoding_read_only_locked: bool,
     pub(super) has_external_conflict: bool,
+    pub(super) external_conflict_reason: Option<ExternalConflictReason>,
     pub(super) saving: bool,
     pub(super) reloading: bool,
     pub(super) last_observed_revision: u64,
@@ -235,6 +237,8 @@ pub struct MarkdownView {
     pub(super) status_message: Option<SharedString>,
     pub(super) error: Option<SharedString>,
     pub(super) recovery_dir: Option<PathBuf>,
+    /// 自动合并前本地版本写入的独立恢复副本；在保存/丢弃/重载后清理。
+    pub(super) merge_backup_journal: Option<PathBuf>,
     pub(super) pending_live_recovery: Option<live_transaction::PendingLiveRecovery>,
     pub(super) live_observed_table_cell_count: usize,
     pub(super) recovery_debounce_task: Option<Task<()>>,
@@ -404,6 +408,7 @@ impl MarkdownView {
             view_state: initial_view_state,
             encoding_read_only_locked: encoding_locked,
             has_external_conflict: false,
+            external_conflict_reason: None,
             saving: false,
             reloading: false,
             last_observed_revision,
@@ -412,6 +417,7 @@ impl MarkdownView {
             status_message: None,
             error: None,
             recovery_dir: config.recovery_dir,
+            merge_backup_journal: None,
             pending_live_recovery: None,
             live_observed_table_cell_count: 0,
             recovery_debounce_task: None,
@@ -440,7 +446,15 @@ impl MarkdownView {
         config: MarkdownViewConfig,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
-        let (forked_doc, probe, file_path, encoding_locked, has_conflict, view_state) = {
+        let (
+            forked_doc,
+            probe,
+            file_path,
+            encoding_locked,
+            has_conflict,
+            conflict_reason,
+            view_state,
+        ) = {
             let existing = source.read(cx);
             (
                 existing.document.fork_view_instance()?,
@@ -448,6 +462,7 @@ impl MarkdownView {
                 existing.file_path.clone(),
                 existing.encoding_read_only_locked,
                 existing.has_external_conflict,
+                existing.external_conflict_reason,
                 existing.view_state.clone(),
             )
         };
@@ -455,6 +470,7 @@ impl MarkdownView {
             let mut view = Self::new_from_shared(forked_doc, probe, file_path, config, cx);
             view.encoding_read_only_locked = encoding_locked;
             view.has_external_conflict = has_conflict;
+            view.external_conflict_reason = conflict_reason;
             view.view_state = view_state;
             view.apply_presentation_state_to_blocks(cx);
             view
@@ -638,8 +654,15 @@ impl MarkdownView {
                 let saved = events_saved_identity(&events, document_id);
                 let conflict_sequence =
                     events_latest_external_conflict_sequence(&events, document_id);
+                let sync_conflict = events_latest_external_sync_conflict(&events, document_id);
+                let sync_resolved = events_latest_external_sync_resolution(&events, document_id);
                 let saved_sequence = saved.as_ref().map(|(sequence, _, _)| *sequence);
-                let conflict_active = conflict_sequence
+                let external_sequence = conflict_sequence
+                    .into_iter()
+                    .chain(sync_conflict.as_ref().map(|(sequence, _)| *sequence))
+                    .chain(sync_resolved.as_ref().map(|(sequence, _, _, _)| *sequence))
+                    .max();
+                let external_active = external_sequence
                     .is_some_and(|sequence| saved_sequence.is_none_or(|saved| sequence > saved));
                 let saved_completion = saved.map(|(_, revision, identity)| (revision, identity));
                 let alive = weak
@@ -674,7 +697,7 @@ impl MarkdownView {
                                     == Some(this.document.revision())
                             {
                                 this.finish_projection_sync_ui(cx);
-                            } else if !conflict_active && saved_completion.is_none() {
+                            } else if !external_active && saved_completion.is_none() {
                                 cx.notify();
                             }
                         }
@@ -690,8 +713,22 @@ impl MarkdownView {
                                 this.apply_save_completion(&target_path, revision, cx);
                             }
                         }
-                        if conflict_active {
-                            this.notify_external_conflict(cx);
+                        if external_active {
+                            let sequence = external_sequence.unwrap_or(0);
+                            if conflict_sequence == Some(sequence) {
+                                this.notify_external_conflict(cx);
+                            } else if let Some((conflict_seq, reason)) = sync_conflict
+                                && conflict_seq == sequence
+                            {
+                                this.apply_external_sync_conflict(reason, cx);
+                            } else if let Some((resolved_seq, revision, dirty, resolution)) =
+                                sync_resolved
+                                && resolved_seq == sequence
+                            {
+                                this.apply_external_sync_resolution(
+                                    revision, dirty, resolution, cx,
+                                );
+                            }
                         }
                     })
                     .is_ok();
@@ -707,6 +744,7 @@ impl MarkdownView {
     pub fn notify_external_conflict(&mut self, cx: &mut Context<Self>) {
         let already_flagged = self.has_external_conflict;
         self.has_external_conflict = true;
+        self.external_conflict_reason = Some(ExternalConflictReason::DiskChanged);
         if !already_flagged {
             let request =
                 overlays::build_external_conflict_overlay_request(self.file_path.as_deref(), cx);

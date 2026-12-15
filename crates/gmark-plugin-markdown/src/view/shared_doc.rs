@@ -23,8 +23,8 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::{
     DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
-    DocumentSaveSnapshot, DocumentSession, DocumentStore, DocumentViewInstanceId, FileIdentity,
-    ResidentDocument, WeakDocumentHandle,
+    DocumentSaveSnapshot, DocumentSession, DocumentStore, DocumentViewInstanceId,
+    ExternalConflictReason, FileIdentity, ResidentDocument, WeakDocumentHandle,
 };
 use gmark_infrastructure::recovery::RecoveryJournal;
 use gmark_paged_document::{
@@ -38,7 +38,8 @@ use super::shared_doc_ops::TypingCoalesceState;
 
 pub use super::shared_doc_ops::{
     build_markdown_session_for_path, events_include_body_change, events_include_external_conflict,
-    events_latest_external_conflict_sequence, events_saved_identity, markdown_encoding_label,
+    events_latest_external_conflict_sequence, events_latest_external_sync_conflict,
+    events_latest_external_sync_resolution, events_saved_identity, markdown_encoding_label,
     markdown_format_id,
 };
 
@@ -276,6 +277,30 @@ impl MarkdownRecoveryCheckpointState {
         let snapshot = self.capture_controller_snapshot(file_path)?;
         let revision = snapshot.revision;
         self.record_checkpoint(revision.0, file_path);
+        self.recovery
+            .checkpoint_and_flush(revision, snapshot, None, Some(RECOVERY_CONFIRM_TIMEOUT))
+            .map_err(|error| anyhow::anyhow!(error))
+    }
+
+    /// 使用调用方在控制器锁内确认的精确已保存修订快照清理恢复日志。
+    ///
+    /// 不在释放锁后重读当前修订：若期间已有新输入，旧保存只能以旧修订建立屏障，
+    /// 不能把新修订的恢复记录误判为过期丢弃。
+    pub fn checkpoint_locked_snapshot_and_clear(
+        &self,
+        mut snapshot: DocumentSaveSnapshot,
+        file_path: Option<&Path>,
+    ) -> Result<()> {
+        preserve_encoding_bom(&mut snapshot);
+        if let Some(path) = file_path.filter(|path| !path.as_os_str().is_empty()) {
+            snapshot.identity.canonical_path = path.to_path_buf();
+        }
+        let revision = snapshot.revision;
+        self.clear_recovered_from_crash();
+        self.record_checkpoint(revision.0, file_path);
+        if !self.recovery.has_active_journal() {
+            return Ok(());
+        }
         self.recovery
             .checkpoint_and_flush(revision, snapshot, None, Some(RECOVERY_CONFIRM_TIMEOUT))
             .map_err(|error| anyhow::anyhow!(error))
@@ -767,6 +792,15 @@ impl SharedMarkdownDocument {
     #[must_use]
     pub fn document_id(&self) -> Option<DocumentId> {
         self.handle.lock().ok().map(|c| c.document_id())
+    }
+
+    /// 返回共享 Controller 当前外部冲突分类（未解冲突时供 UI/保存门禁查询）。
+    #[must_use]
+    pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
+        self.handle
+            .lock()
+            .ok()
+            .and_then(|c| c.external_conflict_reason())
     }
 
     /// 订阅底层 `DocumentController` 事件流以实现同文档多窗格实时同步。

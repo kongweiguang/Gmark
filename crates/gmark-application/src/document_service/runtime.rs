@@ -135,6 +135,11 @@ pub(super) fn build_controller(
     let mut session = DocumentSession::new(source.profile, store, plan, identity)
         .map_err(|error| error.to_string())?;
     session.dirty = initially_dirty;
+    if initially_dirty {
+        // 崩溃恢复会话的正文是未保存恢复内容，不代表磁盘持久化基线，
+        // 后续外部变化不能拿它做自动三方合并。
+        session.mark_baseline_untrusted();
+    }
     Ok(DocumentController::new(document_id, session))
 }
 

@@ -92,7 +92,6 @@ pub fn search_file_source(
     let document = PieceDocument {
         source: Some(source.clone()),
         base_identity: identity,
-        base_sample: source.sampled_prefix_hash(len)?,
         base_index: LineIndex::default(),
         pieces: PieceTree::from_iter((len > 0).then_some(Piece {
             source: PieceSource::Base,
@@ -114,7 +113,6 @@ pub fn search_file_source(
 pub struct PieceDocument {
     source: Option<FileSource>,
     base_identity: crate::FileIdentity,
-    base_sample: u32,
     base_index: LineIndex,
     pieces: PieceTree,
     additions: AppendStore,
@@ -504,7 +502,6 @@ impl PieceDocument {
         }));
         Ok(Self {
             base_identity: source.identity()?,
-            base_sample: source.sampled_prefix_hash(len)?,
             base_index: index,
             source: Some(source),
             pieces,
@@ -526,6 +523,15 @@ impl PieceDocument {
     /// encoding change.
     pub fn base_identity(&self) -> crate::FileIdentity {
         self.base_identity.clone()
+    }
+
+    /// 仅当外部内容已被证明未变（仅时间戳刷新）时替换基础文件身份；不触碰正文、
+    /// 已索引的内容摘要与撤销历史，调用方负责仅在路径相同的基线上使用。
+    pub fn adopt_external_identity(&mut self, identity: crate::FileIdentity) {
+        if let Some(source) = self.source.as_mut() {
+            source.adopt_current_metadata_version();
+        }
+        self.base_identity = identity;
     }
 
     /// 是否已经回到当前磁盘基线。追加缓冲可能仍为 undo/redo 保留历史数据，
@@ -583,15 +589,23 @@ impl PieceDocument {
         Some(low.min(self.line_count().saturating_sub(1)))
     }
 
+    /// 追加必须验证完整旧前缀；无索引摘要时保守标为修改，避免抽样漏判。
     pub fn external_change(&self) -> Result<ExternalChange, PagedDocumentError> {
         let current_source = FileSource::open(&self.base_identity.path)?;
         let current = current_source.identity()?;
-        let same_file = current.os_file_id == self.base_identity.os_file_id;
+        let same_file =
+            current.os_file_id.is_some() && current.os_file_id == self.base_identity.os_file_id;
         if !same_file {
             return Ok(ExternalChange::Replaced);
         }
         if current.len > self.base_identity.len {
-            if current_source.sampled_prefix_hash(self.base_identity.len)? != self.base_sample {
+            let Some(expected) = self.base_source()?.indexed_digest() else {
+                return Ok(ExternalChange::Modified);
+            };
+            if current_source
+                .verify_append_prefix(self.base_identity.len, expected)
+                .is_err()
+            {
                 return Ok(ExternalChange::Modified);
             }
             return Ok(ExternalChange::Appended {
@@ -602,7 +616,9 @@ impl PieceDocument {
         if current.len < self.base_identity.len {
             return Ok(ExternalChange::Truncated { len: current.len });
         }
-        if current.modified_nanos != self.base_identity.modified_nanos {
+        if current.modified_nanos != self.base_identity.modified_nanos
+            || self.base_source()?.ensure_unmodified().is_err()
+        {
             return Ok(ExternalChange::Modified);
         }
         Ok(ExternalChange::Unchanged)

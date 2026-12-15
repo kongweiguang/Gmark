@@ -136,6 +136,8 @@ impl MarkdownView {
         }
         if let Some(_deleted_path) = parse_path_deleted_command(&wrapped) {
             self.has_external_conflict = true;
+            self.external_conflict_reason =
+                Some(gmark_document_runtime::ExternalConflictReason::DiskDeleted);
             let ui = markdown_strings(cx);
             self.emit_notice_deferred(NoticeLevel::Warning, ui.file_deleted_notice, window, cx);
             self.bump_accessibility_revision();

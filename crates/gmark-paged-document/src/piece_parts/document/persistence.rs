@@ -18,8 +18,11 @@ impl PieceDocument {
         cancellation: &SearchCancellation,
     ) -> Result<(), PagedDocumentError> {
         let path = path.as_ref();
-        if path == self.source()?.path() && self.source()?.identity()? != self.base_identity {
-            return Err(PagedDocumentError::SourceChanged);
+        if path == self.source()?.path() {
+            self.ensure_base_source_unchanged()?;
+            if self.source()?.identity()? != self.base_identity {
+                return Err(PagedDocumentError::SourceChanged);
+            }
         }
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         let mut temporary =
@@ -59,10 +62,13 @@ impl PieceDocument {
                     source,
                 })?;
         }
-        // 写临时文件可能持续数分钟；替换前必须再次核验 live identity，不能用
-        // 保存开始时的检查覆盖期间发生的外部修改。
-        if path == self.source()?.path() && self.source()?.identity()? != self.base_identity {
-            return Err(PagedDocumentError::SourceChanged);
+        // 写临时文件可能持续数分钟；替换前必须再次核验 live identity 与源句柄，
+        // 不能用保存开始时的检查覆盖期间发生的外部修改。
+        if path == self.source()?.path() {
+            self.ensure_base_source_unchanged()?;
+            if self.source()?.identity()? != self.base_identity {
+                return Err(PagedDocumentError::SourceChanged);
+            }
         }
         if cancellation.is_cancelled() {
             return Err(PagedDocumentError::Cancelled);
@@ -78,7 +84,6 @@ impl PieceDocument {
         let source = FileSource::open(path)?;
         let index = LineIndex::build(&source)?;
         self.base_identity = source.identity()?;
-        self.base_sample = source.sampled_prefix_hash(self.len)?;
         self.source = Some(source);
         self.base_index = index.clone();
         self.pieces = PieceTree::from_iter((self.len > 0).then_some(Piece {

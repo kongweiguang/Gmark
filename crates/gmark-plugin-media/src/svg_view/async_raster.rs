@@ -284,6 +284,12 @@ impl SvgPreviewView {
             }
             | DocumentEvent::ExternalConflict {
                 document_id: id, ..
+            }
+            | DocumentEvent::ExternalSyncConflict {
+                document_id: id, ..
+            }
+            | DocumentEvent::ExternalSyncResolved {
+                document_id: id, ..
             } => *id == document_id,
         });
         if changed {

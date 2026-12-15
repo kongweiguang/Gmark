@@ -16,6 +16,7 @@ impl DocumentController {
             save_in_flight_revision: self.save_in_flight_revision(),
             save_pending_revision: self.save_pending_revision(),
             save: self.session.save_snapshot(),
+            external_conflict: self.external_conflict,
         }
     }
 }

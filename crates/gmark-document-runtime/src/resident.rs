@@ -133,6 +133,25 @@ impl ResidentDocument {
         self.persisted_content = PersistedContent::Materialized(text.into());
     }
 
+    /// 返回当前持久化基线的低拷贝视图，供外部变化检测在锁外生成差异/合并输入；
+    /// Rope 快照共享底层块，Materialized 只克隆 Arc，避免为每次外部事件复制整文。
+    pub fn baseline_content(&self) -> crate::DocumentBaselineSnapshot {
+        match &self.persisted_content {
+            PersistedContent::Snapshot(snapshot) => {
+                crate::DocumentBaselineSnapshot::Snapshot(snapshot.clone())
+            }
+            PersistedContent::Materialized(text) => {
+                crate::DocumentBaselineSnapshot::Text(Arc::clone(text))
+            }
+        }
+    }
+
+    /// 仅同步磁盘文件身份基线（时间戳/同内容重写），不改动正文或持久化内容快照；
+    /// 供外部变化忽略路径保持后续保存身份检查与已观测文件一致。
+    pub fn set_source_identity(&mut self, identity: FileIdentity) {
+        self.source_identity = identity;
+    }
+
     /// 返回逻辑行数；由 Rope 行摘要直接计算，不维护额外的整份行数组。
     pub fn line_count(&self) -> u64 {
         self.document.line_count()

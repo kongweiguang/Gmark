@@ -45,5 +45,7 @@ pub use recovery::{
     list_paged_recovery_journals, paged_recovery_has_edits, replay_paged_recovery,
 };
 pub use source::{
-    FileCacheStats, FileIdentity, FileSource, PagedDocumentError, atomic_write_stream,
+    FileCacheStats, FileDigest, FileIdentity, FileSource, PagedDocumentError, atomic_write_stream,
+    atomic_write_stream_with_digest, digest_bytes, file_content_digest,
+    file_content_digest_within_budget, verify_file_digest,
 };

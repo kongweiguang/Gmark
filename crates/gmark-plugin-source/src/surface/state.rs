@@ -167,10 +167,29 @@ impl SourceSurfaceView {
         self.has_external_conflict
     }
 
+    /// 返回当前未解冲突的保守分类，供状态栏/提示与保存门禁区分外删、重叠等。
+    #[must_use]
+    pub fn external_conflict_reason(
+        &self,
+    ) -> Option<gmark_document_runtime::ExternalConflictReason> {
+        self.external_conflict_reason
+    }
+
     /// Marks external conflict state (used by file watchers and tests).
     pub fn set_external_conflict(&mut self, conflict: bool, cx: &mut Context<Self>) {
         self.has_external_conflict = conflict;
+        self.external_conflict_reason =
+            conflict.then_some(gmark_document_runtime::ExternalConflictReason::DiskChanged);
         cx.notify();
+    }
+
+    /// 设置静默监听冲突分类（供共享事件轮询与兄弟视图复制状态）。
+    pub fn set_external_conflict_reason(
+        &mut self,
+        reason: Option<gmark_document_runtime::ExternalConflictReason>,
+    ) {
+        self.has_external_conflict = reason.is_some();
+        self.external_conflict_reason = reason;
     }
 
     /// Sets in-flight saving state (guarding `can_detach`).

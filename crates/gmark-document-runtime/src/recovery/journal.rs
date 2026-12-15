@@ -121,6 +121,16 @@ impl ResidentRecoveryJournal {
         self.format_id.as_deref()
     }
 
+    /// 立即写出当前 base 帧并标记已初始化，用于在自动合并前保留独立可重放的恢复副本；
+    /// 普通恢复日志仍延后到首次真实变更写入，避免打开即产生空文件。
+    pub fn persist_initial_base(&mut self) -> Result<(), ResidentRecoveryError> {
+        if !self.initialized {
+            self.write_base()?;
+            self.initialized = true;
+        }
+        Ok(())
+    }
+
     /// Returns the durable journal path assigned to this recovery session.
     pub fn path(&self) -> &Path {
         &self.journal_path

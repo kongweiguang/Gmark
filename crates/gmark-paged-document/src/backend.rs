@@ -314,6 +314,20 @@ impl PagedDocument {
         }
     }
 
+    /// 外部内容未变但磁盘身份刷新时同步基线身份；只有基础源路径一致时才更新 PieceDocument
+    /// 的 base_identity，避免 Save As 后把不同路径的原文件基线误认为同一文件。
+    pub fn adopt_external_baseline_identity(&mut self, identity: FileIdentity) {
+        if self.backend.document.base_identity().path == identity.path {
+            self.backend
+                .document
+                .adopt_external_identity(identity.clone());
+        }
+        self.encoding.original_identity = identity.clone();
+        if let Some(plan) = self.encoding.save_plan.as_mut() {
+            plan.mark_original_saved(identity);
+        }
+    }
+
     pub fn read_viewport(
         &self,
         request: &ViewportRequest,

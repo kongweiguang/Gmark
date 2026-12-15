@@ -19,17 +19,28 @@ impl DocumentSession {
         DocumentSaveSnapshot {
             revision: self.store.revision(),
             identity: self.file_identity.clone(),
+            baseline_identity: self.file_identity.clone(),
+            baseline_digest: self.baseline_digest,
             encoding: self.profile.encoding.clone(),
             source_format: self.source_format_snapshot(),
             paged_save_plan: match &self.store {
                 DocumentStore::Paged(document) => document.prepared_save_plan(),
                 DocumentStore::Resident(_) => None,
             },
+            paged_disk_source: match &self.store {
+                DocumentStore::Paged(document) if self.baseline_trusted => document
+                    .prepared_save_plan()
+                    .and_then(|plan| plan.original_source())
+                    .or_else(|| document.prepared_source().ok()),
+                _ => None,
+            },
+            is_paged: matches!(self.store, DocumentStore::Paged(_)),
             snapshot: self.store.snapshot(),
             resident_baseline: self
                 .resident_source_document()
                 .map(|document| document.snapshot()),
             written_paged_identity: Arc::new(Mutex::new(None)),
+            written_digest: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -106,6 +117,12 @@ impl DocumentSession {
             .map_err(SessionEditError::ResidentDocument)?
             .is_some();
         if changed {
+            let current = self
+                .resident_source_document()
+                .map(|document| document.source_format_summary());
+            if let (Some(current), Some(persisted)) = (current, self.persisted_format_summary) {
+                self.format_metadata_dirty = current != persisted;
+            }
             self.dirty = true;
             self.refresh_resident_profile();
         }
@@ -125,6 +142,13 @@ impl DocumentSession {
             .map_err(SessionEditError::ResidentDocument)?
             .is_some();
         if changed {
+            self.format_metadata_dirty = if self.is_pristine() {
+                self.resident_source_document()
+                    .zip(self.persisted_source_format.as_ref())
+                    .is_some_and(|(document, persisted)| document.source_format() != *persisted)
+            } else {
+                true
+            };
             self.dirty = true;
             self.refresh_resident_profile();
         }
@@ -146,7 +170,21 @@ impl DocumentSession {
         }
         let current_revision = self.store.revision();
         self.file_identity = identity;
+        self.baseline_trusted = true;
+        // 保存写流已经计算摘要，大文件也可以安全保留，无需重新读取正文。
+        self.baseline_digest = snapshot
+            .written_digest()
+            .or_else(|| snapshot.computed_serialized_digest());
         self.persisted_encoding = snapshot.encoding.clone();
+        if matches!(self.store, DocumentStore::Resident(_)) {
+            let format = snapshot.source_format.clone().or_else(|| {
+                self.resident_source_document()
+                    .map(|document| document.source_format())
+            });
+            self.set_persisted_source_format(format);
+        } else {
+            self.set_persisted_source_format(None);
+        }
         if current_revision == snapshot.revision {
             // Paged snapshots are immutable PieceTree views.  A successful
             // completion for the current revision therefore acknowledges the
@@ -155,10 +193,17 @@ impl DocumentSession {
             if let DocumentStore::Paged(document) = &mut self.store {
                 document.mark_current_pristine();
             }
-            self.dirty = self.profile.encoding != self.persisted_encoding || !self.is_pristine();
+            self.recompute_dirty();
         } else {
             self.dirty = true;
         }
+    }
+
+    /// 统一按正文与编码/格式元数据重算 dirty，避免元数据单独修改在撤销或外部事件后被误清。
+    fn recompute_dirty(&mut self) {
+        let content_pristine = self.is_pristine();
+        let metadata_dirty = self.metadata_dirty();
+        self.dirty = !content_pristine || metadata_dirty;
     }
 
     /// 确认丢弃当前修改时只更新持久化基线，保留 revision、undo 历史和正文不变。
@@ -171,7 +216,95 @@ impl DocumentSession {
             DocumentStore::Paged(document) => document.mark_current_pristine(),
         }
         self.persisted_encoding = self.profile.encoding.clone();
+        let format = self
+            .resident_source_document()
+            .map(|document| document.source_format());
+        self.set_persisted_source_format(format);
+        self.baseline_digest = matches!(self.store, DocumentStore::Resident(_))
+            .then(|| self.serialized_content_digest())
+            .flatten();
+        self.baseline_trusted = true;
         self.dirty = false;
+        true
+    }
+
+    /// 同步外部头寸身份且不制造 revision/undo 项；只应由已证明内容未变的监听路径调用。
+    pub(crate) fn adopt_external_baseline_identity(
+        &mut self,
+        identity: gmark_paged_document::FileIdentity,
+    ) {
+        match &mut self.store {
+            DocumentStore::Resident(document) => document.set_source_identity(identity.clone()),
+            DocumentStore::Paged(document) => {
+                document.adopt_external_baseline_identity(identity.clone())
+            }
+        }
+        self.file_identity = FileIdentity::from(&identity);
+    }
+
+    /// 记录外部监听已证明的磁盘基线摘要，供后续时间戳/同身份改写判断复用。
+    pub(crate) fn record_external_baseline_digest(
+        &mut self,
+        digest: gmark_paged_document::FileDigest,
+    ) {
+        self.baseline_digest = Some(digest);
+    }
+
+    /// 写入路径无法确认新基线摘要时清除旧摘要，避免继续用过期内容证明时间戳变化。
+    pub(crate) fn clear_baseline_digest(&mut self) {
+        self.baseline_digest = None;
+    }
+
+    /// 外部追加/重载替换正文后同步 Resident 持久化源格式基线。
+    pub(crate) fn refresh_persisted_source_format(&mut self) {
+        let format = self
+            .resident_source_document()
+            .map(|document| document.source_format());
+        self.set_persisted_source_format(format);
+    }
+
+    /// 显式更新持久化源格式基线，同时刷新 O(1) 摘要并清除格式脏标记。
+    pub(crate) fn set_persisted_source_format(&mut self, format: Option<SourceFormatSnapshot>) {
+        self.persisted_format_summary = format.as_ref().map(format_summary);
+        self.persisted_source_format = format;
+        self.format_metadata_dirty = false;
+    }
+
+    /// Resident 两端实际保存字节一致时把当前快照确认为新持久化基线并清 dirty；
+    /// 调用方已校验元数据干净且写盘摘要相同，正文不重写，保留既有 undo 历史。
+    pub(crate) fn mark_external_identical_clean(
+        &mut self,
+        disk_digest: gmark_paged_document::FileDigest,
+    ) {
+        let DocumentStore::Resident(document) = &mut self.store else {
+            return;
+        };
+        document.mark_persisted();
+        self.persisted_encoding = self.profile.encoding.clone();
+        let format = document.source_document().source_format();
+        self.set_persisted_source_format(Some(format));
+        self.baseline_digest = Some(disk_digest);
+        self.baseline_trusted = true;
+        self.dirty = false;
+    }
+
+    /// 自动合并后把磁盘规范化文本设为持久化基线（不是当前合并结果），使文档保持 dirty，
+    /// 后续保存把合并结果写回磁盘；只支持 Resident，Paged 由调用方保守走冲突。
+    pub(crate) fn mark_external_merge_baseline(
+        &mut self,
+        disk_text: Arc<str>,
+        disk_digest: gmark_paged_document::FileDigest,
+    ) -> bool {
+        let DocumentStore::Resident(document) = &mut self.store else {
+            return false;
+        };
+        document.mark_persisted_text(disk_text);
+        self.persisted_encoding = self.profile.encoding.clone();
+        let format = document.source_document().source_format();
+        self.set_persisted_source_format(Some(format));
+        self.baseline_digest = Some(disk_digest);
+        self.baseline_trusted = true;
+        self.recompute_dirty();
         true
     }
 
@@ -190,6 +323,7 @@ impl DocumentSession {
         revision: DocumentRevision,
     ) {
         prepared.set_revision(revision);
+        prepared.baseline_trusted = true;
         *self = prepared;
     }
 
@@ -395,7 +529,7 @@ impl DocumentSession {
             DocumentStore::Paged(document) => document.replace_text(range, replacement),
         };
         if result.is_ok() {
-            self.dirty = !self.is_pristine() || self.profile.encoding != self.persisted_encoding;
+            self.recompute_dirty();
             self.refresh_resident_profile();
         }
         result
@@ -412,7 +546,7 @@ impl DocumentSession {
             DocumentStore::Paged(document) => document.replace_text_reader(range, reader),
         };
         if result.is_ok() {
-            self.dirty = !self.is_pristine() || self.profile.encoding != self.persisted_encoding;
+            self.recompute_dirty();
             self.refresh_resident_profile();
         }
         result
@@ -430,12 +564,16 @@ impl DocumentSession {
 
     /// 撤销后重新计算 dirty 与 resident 派生统计，避免基线状态滞后。
     pub fn undo(&mut self) -> bool {
+        let before_summary = self
+            .resident_source_document()
+            .map(|document| document.source_format_summary());
         let changed = match &mut self.store {
             DocumentStore::Resident(document) => document.undo(),
             DocumentStore::Paged(document) => document.undo(),
         };
         if changed {
-            self.dirty = !self.is_pristine() || self.profile.encoding != self.persisted_encoding;
+            self.refresh_format_metadata_dirty_after_history(before_summary);
+            self.recompute_dirty();
             self.refresh_resident_profile();
         }
         changed
@@ -443,29 +581,51 @@ impl DocumentSession {
 
     /// 重做后重新计算 dirty 与 resident 派生统计，避免基线状态滞后。
     pub fn redo(&mut self) -> bool {
+        let before_summary = self
+            .resident_source_document()
+            .map(|document| document.source_format_summary());
         let changed = match &mut self.store {
             DocumentStore::Resident(document) => document.redo(),
             DocumentStore::Paged(document) => document.redo(),
         };
         if changed {
-            self.dirty = !self.is_pristine() || self.profile.encoding != self.persisted_encoding;
+            self.refresh_format_metadata_dirty_after_history(before_summary);
+            self.recompute_dirty();
             self.refresh_resident_profile();
         }
         changed
     }
 
-    /// 让后端执行原子保存，统一 resident 与 paged 的取消语义。
+    /// 让后端执行原子保存，统一 resident 与 paged 的取消语义；写前同时比对已知
+    /// 原始内容摘要，防止同长度同时间原位改写被元数据身份检查放过。
     pub fn save_atomic_cancellable(
         &mut self,
         path: impl AsRef<Path>,
         cancellation: &SearchCancellation,
     ) -> Result<(), PagedDocumentError> {
-        match &mut self.store {
+        let path = path.as_ref();
+        let check_digest = (self.baseline_trusted
+            && same_saved_target_path(path, &self.file_identity.canonical_path))
+        .then_some(self.baseline_digest)
+        .flatten();
+        if let Some(digest) = check_digest.as_ref() {
+            gmark_paged_document::verify_file_digest(path, digest)?;
+        }
+        let result = match &mut self.store {
             DocumentStore::Resident(document) => {
                 document.save_atomic_cancellable(path, cancellation)
             }
             DocumentStore::Paged(document) => document.save_atomic_cancellable(path, cancellation),
+        };
+        if result.is_ok() {
+            self.baseline_digest = gmark_paged_document::file_content_digest_within_budget(
+                path,
+                MAX_BASELINE_DIGEST_BYTES,
+            )
+            .ok()
+            .flatten();
         }
+        result
     }
 
     /// 原子保存指定范围，避免为局部导出复制整个正文。
@@ -493,14 +653,22 @@ impl DocumentSession {
         }
     }
 
-    /// 使用已准备计划执行原子保存，并回读 resident 目标身份作为统一结果。
+    /// 使用已准备计划执行原子保存，并回读 resident 目标身份作为统一结果；
+    /// 写前同样用基线原始摘要校验旧内容。
     pub fn save_prepared_atomic_cancellable(
         &mut self,
         path: impl AsRef<Path>,
         cancellation: &SearchCancellation,
     ) -> Result<gmark_paged_document::FileIdentity, PagedDocumentError> {
         let path = path.as_ref();
-        match &mut self.store {
+        let check_digest = (self.baseline_trusted
+            && same_saved_target_path(path, &self.file_identity.canonical_path))
+        .then_some(self.baseline_digest)
+        .flatten();
+        if let Some(digest) = check_digest.as_ref() {
+            gmark_paged_document::verify_file_digest(path, digest)?;
+        }
+        let identity = match &mut self.store {
             DocumentStore::Resident(document) => {
                 document.save_atomic_cancellable(path, cancellation)?;
                 FileSource::open(path)?.identity()
@@ -508,7 +676,14 @@ impl DocumentSession {
             DocumentStore::Paged(document) => {
                 document.save_prepared_atomic_cancellable(path, cancellation)
             }
-        }
+        }?;
+        self.baseline_digest = gmark_paged_document::file_content_digest_within_budget(
+            path,
+            MAX_BASELINE_DIGEST_BYTES,
+        )
+        .ok()
+        .flatten();
+        Ok(identity)
     }
 
     /// 使用已准备计划执行 Save As，保持目标替换和身份回读的一致语义。

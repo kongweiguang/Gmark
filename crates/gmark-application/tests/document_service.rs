@@ -352,9 +352,14 @@ fn process_external_change_broadcasts_conflict_for_dirty_document() -> TestResul
     let deferred =
         process_external_change(&handle, &path, None, &BoundedFileProbePort).map_err(test_error)?;
     assert!(!deferred);
+    let events = events.poll()?;
     assert!(
         events
-            .poll()?
+            .iter()
+            .any(|event| matches!(event, DocumentEvent::ExternalSyncConflict { .. }))
+    );
+    assert!(
+        !events
             .iter()
             .any(|event| matches!(event, DocumentEvent::ExternalConflict { .. }))
     );

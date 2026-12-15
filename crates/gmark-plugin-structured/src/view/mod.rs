@@ -187,11 +187,12 @@ impl StructuredSurfaceView {
             event_sink: config.event_sink.clone(),
             ..SourceSurfaceConfig::default()
         };
-        let (forked_doc, file_path, has_conflict, probe) = {
+        let (forked_doc, file_path, has_conflict, conflict_reason, probe) = {
             let src = source_entity.read(cx);
             let forked_doc = src.document().fork_view_instance()?;
             let file_path = src.file_path();
             let has_conflict = src.has_external_conflict();
+            let conflict_reason = src.external_conflict_reason();
             let strategy = match forked_doc.backend_kind() {
                 DocumentBackendKind::Resident => OpenStrategy::Resident,
                 DocumentBackendKind::Paged => OpenStrategy::Paged,
@@ -214,7 +215,7 @@ impl StructuredSurfaceView {
                 estimated_lines: forked_doc.line_count(),
                 estimated_structural_units: 0,
             };
-            (forked_doc, file_path, has_conflict, probe)
+            (forked_doc, file_path, has_conflict, conflict_reason, probe)
         };
         let source_format_id = format_id.clone();
         let forked_source = cx.new(|inner_cx| {
@@ -226,7 +227,13 @@ impl StructuredSurfaceView {
                 source_config,
                 inner_cx,
             );
-            view.set_external_conflict(has_conflict, inner_cx);
+            view.set_external_conflict_reason(if has_conflict {
+                conflict_reason.or(Some(
+                    gmark_document_runtime::ExternalConflictReason::DiskChanged,
+                ))
+            } else {
+                None
+            });
             view
         });
         Ok(cx.new(|cx| Self::from_source_surface(forked_source, format_id, config, cx)))

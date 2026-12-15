@@ -424,6 +424,8 @@ impl SourceSurfaceView {
     ) {
         let warning = i18n::file_deleted_on_disk_warning(cx, &deleted_path);
         self.has_external_conflict = true;
+        self.external_conflict_reason =
+            Some(gmark_document_runtime::ExternalConflictReason::DiskDeleted);
         self.status_message = Some(warning.clone());
         self.emit_notice_deferred(NoticeLevel::Warning, warning, window, cx);
         cx.notify();

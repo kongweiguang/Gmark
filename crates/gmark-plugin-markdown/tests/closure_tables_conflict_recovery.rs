@@ -4,8 +4,9 @@
 //! 外部冲突、SaveAs、崩溃恢复真实落盘、块命令与工作区联动。
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
+use gmark_application::{BoundedFileProbePort, OpenEntryPoint, process_external_change};
 use gmark_document_core::{DocumentRevision, FormatId};
 use gmark_document_runtime::{DocumentEvent, DocumentId, FileIdentity};
 use gmark_plugin_markdown::{
@@ -356,6 +357,176 @@ fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut Te
             !journal.exists(),
             "recovery journal must be cleaned up after successful save"
         );
+    });
+}
+
+/// 监听触发的自动合并保留共享恢复副本，一次撤销后再次观察同盘文件不会立刻重合并。
+#[gpui::test]
+fn watcher_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut TestAppContext) {
+    let (dir, md_path, recovery_dir, workbench, md_view, vcx) =
+        open_md_in_workbench("alpha\n\nbeta\n\ngamma\n\ndelta\n\nepsilon\n", true, cx);
+    let recovery_dir = recovery_dir.expect("recovery dir");
+    let handle = vcx.read(|cx| md_view.read(cx).document().handle());
+
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, cx| {
+            view.document()
+                .replace_range(0..5, "ALPHA")
+                .expect("local edit");
+            let _ = view.sync_from_shared_document(cx);
+            assert!(
+                view.flush_recovery_checkpoint_now(cx)
+                    .expect("flush recovery")
+            );
+        });
+    });
+    std::fs::write(&md_path, "alpha\n\nbeta\n\ngamma\n\ndelta\n\nEPSILON\n")
+        .expect("disk merge fixture");
+    process_external_change(&handle, &md_path, None, &BoundedFileProbePort)
+        .expect("process external change");
+    for _ in 0..3 {
+        vcx.executor().advance_clock(Duration::from_millis(32));
+        vcx.run_until_parked();
+    }
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, cx| {
+            let text = view.tree().markdown_text(cx);
+            assert!(
+                text.contains("ALPHA") && text.contains("EPSILON"),
+                "merged text: {text}"
+            );
+            assert!(view.is_dirty());
+            assert!(!view.has_external_conflict());
+            assert!(
+                view.flush_recovery_checkpoint_now(cx)
+                    .expect("flush merged recovery")
+            );
+        });
+    });
+    vcx.read(|cx| {
+        assert!(
+            workbench.read(cx).overlays().modal().is_none(),
+            "watcher auto-merge must not open legacy conflict modal"
+        );
+        let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery");
+        assert!(
+            recovered
+                .iter()
+                .any(|doc| doc.source.contains("ALPHA") && doc.source.contains("EPSILON")),
+            "recovery copy must retain merged local content"
+        );
+        assert!(
+            recovered
+                .iter()
+                .any(|doc| doc.source.contains("ALPHA") && !doc.source.contains("EPSILON")),
+            "pre-merge local version must remain recoverable"
+        );
+    });
+
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, cx| {
+            assert!(view.document().undo().expect("undo merge"));
+            let _ = view.sync_from_shared_document(cx);
+            let text = view.tree().markdown_text(cx);
+            assert!(text.contains("ALPHA") && !text.contains("EPSILON"));
+            assert!(view.is_dirty());
+        });
+    });
+    process_external_change(&handle, &md_path, None, &BoundedFileProbePort)
+        .expect("recheck external change after undo");
+    for _ in 0..3 {
+        vcx.executor().advance_clock(Duration::from_millis(32));
+        vcx.run_until_parked();
+    }
+    vcx.read(|cx| {
+        let view = md_view.read(cx);
+        let text = view.tree().markdown_text(cx);
+        assert!(text.contains("ALPHA") && !text.contains("EPSILON"));
+        assert!(!view.has_external_conflict());
+    });
+    let _ = dir;
+}
+
+/// 监听冲突只设置状态、保留编辑/焦点/恢复日志，不弹旧式模态。
+#[gpui::test]
+fn watcher_conflict_is_silent_and_preserves_edit_focus_and_recovery(cx: &mut TestAppContext) {
+    let (_dir, md_path, recovery_dir, workbench, md_view, vcx) =
+        open_md_in_workbench("one\n\ntwo\n\nthree\n", true, cx);
+    let recovery_dir = recovery_dir.expect("recovery dir");
+    let handle = vcx.read(|cx| md_view.read(cx).document().handle());
+    let active_before = vcx.update(|window, cx| {
+        md_view.update(cx, |view, cx| {
+            view.document()
+                .replace_range(0..3, "LOCAL")
+                .expect("local edit");
+            let _ = view.sync_from_shared_document(cx);
+            assert!(
+                view.flush_recovery_checkpoint_now(cx)
+                    .expect("flush recovery")
+            );
+            let focus = view.restore_focus_handle(cx);
+            window.focus(&focus, cx);
+            view.active_block_id()
+        })
+    });
+
+    std::fs::write(&md_path, "DISK\n\ntwo\n\nthree\n").expect("disk conflict fixture");
+    process_external_change(&handle, &md_path, None, &BoundedFileProbePort)
+        .expect("process external conflict");
+    for _ in 0..3 {
+        vcx.executor().advance_clock(Duration::from_millis(32));
+        vcx.run_until_parked();
+    }
+    vcx.update(|window, cx| {
+        md_view.update(cx, |view, cx| {
+            let text = view.tree().markdown_text(cx);
+            assert!(text.contains("LOCAL") && !text.contains("DISK"));
+            assert!(view.is_dirty());
+            assert!(view.has_external_conflict());
+            assert!(view.external_conflict_reason().is_some());
+            assert_eq!(view.active_block_id(), active_before);
+            assert!(view.restore_focus_handle(cx).is_focused(window));
+            assert!(
+                view.flush_recovery_checkpoint_now(cx)
+                    .expect("flush conflict recovery")
+            );
+        });
+    });
+    vcx.read(|cx| {
+        assert!(
+            workbench.read(cx).overlays().modal().is_none(),
+            "watcher conflict must not open legacy modal"
+        );
+        let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery");
+        assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
+    });
+
+    // 磁盘回到基线后冲突解除：保留本地编辑与恢复日志，不误清 dirty。
+    std::fs::write(&md_path, "one\n\ntwo\n\nthree\n").expect("disk reverted to baseline");
+    process_external_change(&handle, &md_path, None, &BoundedFileProbePort)
+        .expect("process reverted external change");
+    for _ in 0..3 {
+        vcx.executor().advance_clock(Duration::from_millis(32));
+        vcx.run_until_parked();
+    }
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, cx| {
+            let text = view.tree().markdown_text(cx);
+            assert!(text.contains("LOCAL") && !text.contains("DISK"));
+            assert!(view.is_dirty());
+            assert!(!view.has_external_conflict());
+            assert!(
+                view.flush_recovery_checkpoint_now(cx)
+                    .expect("flush recovery after resolution")
+            );
+        });
+    });
+    vcx.read(|_cx| {
+        let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+            .expect("scan recovery after resolution");
+        assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
     });
 }
 

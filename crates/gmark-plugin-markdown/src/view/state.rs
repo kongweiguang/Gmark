@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gmark_document_core::{DocumentCapabilities, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentId, ExternalConflictReason};
 use gmark_plugin_sdk::{
     DetachGuard, DocumentEditBlock, OutlineContribution, StatusBarContribution,
 };
@@ -186,9 +186,16 @@ impl MarkdownView {
         self.has_external_conflict
     }
 
+    /// 返回当前未解冲突的保守分类，供状态栏/提示与保存门禁区分外删、重叠等。
+    #[must_use]
+    pub const fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
+        self.external_conflict_reason
+    }
+
     /// 标记外部磁盘冲突状态（供文件监听与回归测试调用）。
     pub fn set_external_conflict(&mut self, conflict: bool, cx: &mut Context<Self>) {
         self.has_external_conflict = conflict;
+        self.external_conflict_reason = conflict.then_some(ExternalConflictReason::DiskChanged);
         cx.notify();
     }
 

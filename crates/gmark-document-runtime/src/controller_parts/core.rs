@@ -70,6 +70,8 @@ impl DocumentController {
             active_typing_group: None,
             next_transaction_id: 1,
             save_blocked_reason: None,
+            external_conflict: None,
+            external_merge_backup: None,
         }
     }
 
@@ -97,6 +99,16 @@ impl DocumentController {
             .pending
             .as_ref()
             .map(|snapshot| snapshot.revision)
+    }
+
+    /// 返回共享文档当前未解外部冲突分类；供状态栏、保存门禁与后续 UI 接线使用。
+    pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
+        self.external_conflict
+    }
+
+    /// 取出最近一次自动合并前的本地快照；仅首个消费它的视图负责落盘恢复副本。
+    pub fn take_external_merge_backup(&mut self) -> Option<DocumentSaveSnapshot> {
+        self.external_merge_backup.take()
     }
 
     /// 捕获同一把 Controller 锁内的正文和保存元数据，使慢速 IO 不依赖可变会话。
@@ -144,6 +156,7 @@ impl DocumentController {
         let before_identity = self.session.file_identity.clone();
         let before_dirty = self.session.dirty;
         let promoted = self.save_queue.complete(revision)?;
+        self.external_conflict = None;
         self.session
             .mark_saved_snapshot(&snapshot, identity.clone());
         self.emit(DocumentEvent::Saved {
@@ -196,6 +209,28 @@ impl DocumentController {
         Ok(())
     }
 
+    /// 监听异步结果只校验版本与身份且不广播旧式模态事件；失配时由监听层重试或保守冲突。
+    fn validate_watcher_baseline(
+        &self,
+        expected_revision: DocumentRevision,
+        expected_identity: &FileIdentity,
+    ) -> Result<(), ControllerError> {
+        let actual_revision = DocumentRevision(self.session.revision());
+        if actual_revision != expected_revision {
+            return Err(ControllerError::ExternalRevisionMismatch {
+                expected: expected_revision,
+                actual: actual_revision,
+            });
+        }
+        if self.session.file_identity != *expected_identity {
+            return Err(ControllerError::ExternalIdentityMismatch {
+                expected: expected_identity.clone(),
+                actual: self.session.file_identity.clone(),
+            });
+        }
+        Ok(())
+    }
+
     /// 重载只绕过 dirty 检查；revision 与身份仍必须和 IO 前观察值一致。
     fn validate_external_reload_baseline(
         &mut self,
@@ -241,6 +276,9 @@ impl DocumentController {
         self.session.set_revision(revision);
         self.session.file_identity = identity.clone();
         self.session.dirty = false;
+        self.session.baseline_trusted = true;
+        self.session.refresh_persisted_source_format();
+        self.session.clear_baseline_digest();
         self.session.refresh_resident_source_state();
         self.emit_external_revision(revision);
         if before_identity != identity {
@@ -271,7 +309,260 @@ impl DocumentController {
     ) -> Result<(), ControllerError> {
         self.break_typing_group();
         self.validate_external_transition(expected_revision, &expected_identity)?;
-        self.install_prepared_document(prepared)
+        self.install_prepared_document(prepared, None)
+    }
+
+    /// 监听层确认无本地修改后的静默刷新：校验版本/身份并保留选区映射与状态清理事件。
+    pub fn install_external_reload(
+        &mut self,
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        prepared: DocumentSession,
+    ) -> Result<(), ControllerError> {
+        self.break_typing_group();
+        self.validate_watcher_baseline(expected_revision, &expected_identity)?;
+        if self.session.dirty {
+            return Err(ControllerError::DocumentDirty);
+        }
+        self.install_prepared_document(prepared, Some(ExternalSyncResolution::Reloaded))
+    }
+
+    /// 仅时间戳或等价内容变化：同步磁盘身份基线，不推进 revision，不清本地 dirty。
+    pub fn adopt_external_baseline_identity(
+        &mut self,
+        expected_revision: DocumentRevision,
+        expected_identity: &FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+    ) -> Result<(), ControllerError> {
+        self.validate_watcher_baseline(expected_revision, expected_identity)?;
+        self.session
+            .adopt_external_baseline_identity(backend_identity);
+        if self.external_conflict.take().is_some() {
+            self.emit_external_resolved(ExternalSyncResolution::ContentUnchanged);
+        }
+        Ok(())
+    }
+
+    /// 本地与磁盘实际字节一致时去除 dirty 与冲突，正文不重写、既有撤销历史保持可用。
+    /// Paged 不支持（避免用可变同源快照消冲突），元数据脏或摘要不一致也拒绝误清。
+    pub fn resolve_external_identical_content(
+        &mut self,
+        expected_revision: DocumentRevision,
+        expected_identity: &FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        disk_digest: gmark_paged_document::FileDigest,
+    ) -> Result<(), ControllerError> {
+        self.break_typing_group();
+        self.validate_watcher_baseline(expected_revision, expected_identity)?;
+        if !matches!(self.session.store, DocumentStore::Resident(_)) {
+            return Err(ControllerError::Mutation(
+                "identical resolution requires resident snapshot".to_owned(),
+            ));
+        }
+        if self.session.metadata_dirty() {
+            return Err(ControllerError::Mutation(
+                "local metadata changes must not be cleared by external content".to_owned(),
+            ));
+        }
+        if self.session.serialized_content_digest() != Some(disk_digest) {
+            return Err(ControllerError::Mutation(
+                "local serialized bytes do not match disk digest".to_owned(),
+            ));
+        }
+        let before_identity = self.session.file_identity.clone();
+        let before_dirty = self.session.dirty;
+        self.session
+            .adopt_external_baseline_identity(backend_identity);
+        self.session.mark_external_identical_clean(disk_digest);
+        self.external_conflict = None;
+        let revision = DocumentRevision(self.session.revision());
+        let identity = self.session.file_identity.clone();
+        if before_identity != identity {
+            self.emit(DocumentEvent::IdentityChanged {
+                sequence: 0,
+                document_id: self.document_id,
+                revision,
+                identity: identity.clone(),
+            });
+        }
+        if before_dirty != self.session.dirty {
+            self.emit(DocumentEvent::DirtyChanged {
+                sequence: 0,
+                document_id: self.document_id,
+                revision,
+                dirty: self.session.dirty,
+            });
+        }
+        self.emit(DocumentEvent::ExternalSyncResolved {
+            sequence: 0,
+            document_id: self.document_id,
+            revision,
+            dirty: self.session.dirty,
+            identity,
+            resolution: ExternalSyncResolution::IdenticalContent,
+        });
+        Ok(())
+    }
+
+    /// 安装安全三方合并结果：编辑永远按当前实际快照的规范 LF 坐标生成并校验，
+    /// 正文变更作为单个可撤销事务，持久化基线改为磁盘文本与原始摘要，使本地保持 dirty
+    /// 且撤销后仍以磁盘为基线而不会立即再次合并。
+    pub fn apply_external_auto_merge(
+        &mut self,
+        expected_revision: DocumentRevision,
+        expected_identity: &FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        disk_text: String,
+        disk_digest: gmark_paged_document::FileDigest,
+        merged_text: String,
+    ) -> Result<(), ControllerError> {
+        self.break_typing_group();
+        self.validate_watcher_baseline(expected_revision, expected_identity)?;
+        if !matches!(self.session.store, DocumentStore::Resident(_)) {
+            return Err(ControllerError::Mutation(
+                "external auto merge requires resident baseline".to_owned(),
+            ));
+        }
+        if !self.session.baseline_trusted() {
+            return Err(ControllerError::Mutation(
+                "external auto merge requires a trusted baseline".to_owned(),
+            ));
+        }
+        if self.session.metadata_dirty() {
+            return Err(ControllerError::Mutation(
+                "external auto merge refuses unsaved metadata changes".to_owned(),
+            ));
+        }
+        let before_identity = self.session.file_identity.clone();
+        let before_dirty = self.session.dirty;
+        let snapshot = self.session.snapshot();
+        if snapshot.len() > MAX_AUTO_MERGE_BYTES as u64 {
+            return Err(ControllerError::Mutation(
+                "external auto merge snapshot exceeds budget".to_owned(),
+            ));
+        }
+        let raw_snapshot = snapshot
+            .read_range(0..snapshot.len())
+            .map_err(|error| ControllerError::Mutation(error.to_string()))?;
+        let raw_text = String::from_utf8(raw_snapshot).map_err(|_| {
+            ControllerError::Mutation("document snapshot is not valid UTF-8".to_owned())
+        })?;
+        let normalized_snapshot = normalize_external_text(&raw_text);
+        if normalized_snapshot != raw_text {
+            // Resident 快照应为无 BOM 的规范 LF；若不成立则拒绝按归一坐标写入，
+            // 避免把 CRLF/BOM 原始字节与归一偏移混用。
+            return Err(ControllerError::Mutation(
+                "resident snapshot coordinates are not canonical LF".to_owned(),
+            ));
+        }
+        let merged_text = normalize_external_text(&merged_text);
+        let edits = diff_to_source_edits(&normalized_snapshot, &merged_text)
+            .filter(|edits| !edits.is_empty())
+            .ok_or_else(|| {
+                ControllerError::Mutation("external merge produced no edits".to_owned())
+            })?;
+        let transaction = Transaction::new(expected_revision, edits);
+        let mutation = build_mutation_map(&transaction, snapshot.as_ref())?;
+        let merge_backup = self.session.save_snapshot();
+        let revision = self.session.apply_transaction(&transaction)?;
+        self.external_merge_backup = Some(merge_backup);
+        for view in self.views.values_mut() {
+            view.selection = mutation.map_selection(view.selection);
+        }
+        if !self
+            .session
+            .mark_external_merge_baseline(Arc::<str>::from(disk_text), disk_digest)
+        {
+            return Err(ControllerError::Mutation(
+                "external auto merge baseline update failed".to_owned(),
+            ));
+        }
+        self.session
+            .adopt_external_baseline_identity(backend_identity);
+        self.undo_transactions.push(TransactionRuntimeRecord {
+            view_id: DocumentViewInstanceId::from_uuid(Uuid::nil()),
+            mutation: mutation.clone(),
+            selection_before: SourceSelection::default(),
+            selection_after: SourceSelection::default(),
+            typing_group: None,
+        });
+        self.redo_transactions.clear();
+        self.external_conflict = None;
+        let identity = self.session.file_identity.clone();
+        self.emit(DocumentEvent::RevisionChanged {
+            sequence: 0,
+            document_id: self.document_id,
+            view_id: DocumentViewInstanceId::from_uuid(Uuid::nil()),
+            transaction_id: TransactionId(0),
+            revision,
+            dirty: self.session.dirty,
+            mutation,
+            selection: SourceSelection::default(),
+        });
+        if before_identity != identity {
+            self.emit(DocumentEvent::IdentityChanged {
+                sequence: 0,
+                document_id: self.document_id,
+                revision,
+                identity: identity.clone(),
+            });
+        }
+        if before_dirty != self.session.dirty {
+            self.emit(DocumentEvent::DirtyChanged {
+                sequence: 0,
+                document_id: self.document_id,
+                revision,
+                dirty: self.session.dirty,
+            });
+        }
+        self.emit(DocumentEvent::ExternalSyncResolved {
+            sequence: 0,
+            document_id: self.document_id,
+            revision,
+            dirty: self.session.dirty,
+            identity,
+            resolution: ExternalSyncResolution::AutoMerged,
+        });
+        Ok(())
+    }
+
+    /// 监听已证明新磁盘内容后更新基线原始摘要；不改变正文/revision/dirty。
+    pub fn record_external_baseline_digest(
+        &mut self,
+        expected_revision: DocumentRevision,
+        expected_identity: &FileIdentity,
+        digest: gmark_paged_document::FileDigest,
+    ) -> Result<(), ControllerError> {
+        self.validate_watcher_baseline(expected_revision, expected_identity)?;
+        self.session.record_external_baseline_digest(digest);
+        Ok(())
+    }
+
+    /// 广播监听冲突状态；同一分类重复上报只更新一次，避免监听抖动刷事件。
+    pub fn report_external_conflict(&mut self, reason: ExternalConflictReason) -> bool {
+        if self.external_conflict == Some(reason) {
+            return false;
+        }
+        self.external_conflict = Some(reason);
+        self.emit(DocumentEvent::ExternalSyncConflict {
+            sequence: 0,
+            document_id: self.document_id,
+            revision: DocumentRevision(self.session.revision()),
+            identity: self.session.file_identity.clone(),
+            reason,
+        });
+        true
+    }
+
+    fn emit_external_resolved(&mut self, resolution: ExternalSyncResolution) {
+        self.emit(DocumentEvent::ExternalSyncResolved {
+            sequence: 0,
+            document_id: self.document_id,
+            revision: DocumentRevision(self.session.revision()),
+            dirty: self.session.dirty,
+            identity: self.session.file_identity.clone(),
+            resolution,
+        });
     }
 
     /// 仅供显式确认丢弃本地修改后的重载使用，并继续拒绝读取期间发生的并发变化。
@@ -283,32 +574,75 @@ impl DocumentController {
     ) -> Result<(), ControllerError> {
         self.break_typing_group();
         self.validate_external_reload_baseline(expected_revision, &expected_identity)?;
-        self.install_prepared_document(prepared)
+        self.install_prepared_document(prepared, None)
     }
 
-    /// 统一安装 prepared session，确保所有 view 的选择、历史和事件一起切换。
+    /// 统一安装 prepared session，确保所有 view 的选择、历史和事件一起切换；
+    /// 在预算内用行差异把旧选区映射到新正文，其余情况夹取到合法字符边界。
     fn install_prepared_document(
         &mut self,
         prepared: DocumentSession,
+        resolution: Option<ExternalSyncResolution>,
     ) -> Result<(), ControllerError> {
         self.break_typing_group();
         let before_identity = self.session.file_identity.clone();
         let before_dirty = self.session.dirty;
-        let revision = super::super::next_revision(DocumentRevision(self.session.revision()))?;
+        let old_revision = DocumentRevision(self.session.revision());
+        let old_snapshot = self.session.snapshot();
+        let new_snapshot = prepared.snapshot();
+        let mutation = if matches!(self.session.store, DocumentStore::Resident(_))
+            && matches!(prepared.store, DocumentStore::Resident(_))
+            && old_snapshot.len() <= MAX_AUTO_MERGE_BYTES as u64
+            && new_snapshot.len() <= MAX_AUTO_MERGE_BYTES as u64
+        {
+            let old_text = old_snapshot
+                .read_range(0..old_snapshot.len())
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok());
+            let new_text = new_snapshot
+                .read_range(0..new_snapshot.len())
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok());
+            match (old_text, new_text) {
+                (Some(old_text), Some(new_text)) => diff_to_source_edits(&old_text, &new_text)
+                    .and_then(|edits| {
+                        let transaction = Transaction::new(old_revision, edits);
+                        build_mutation_map(&transaction, old_snapshot.as_ref()).ok()
+                    }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let revision = super::super::next_revision(old_revision)?;
         self.session.replace_prepared(prepared, revision);
         self.undo_transactions.clear();
         self.redo_transactions.clear();
+        let new_len = self.session.len();
         for view in self.views.values_mut() {
-            view.selection = SourceSelection::default();
+            let mapped = mutation.as_ref().map_or(view.selection, |mutation| {
+                mutation.map_selection(view.selection)
+            });
+            view.selection = clamp_selection_to_snapshot(mapped, &new_snapshot, new_len);
         }
+        self.external_conflict = None;
         let identity = self.session.file_identity.clone();
-        self.emit_external_revision(revision);
+        self.emit(DocumentEvent::RevisionChanged {
+            sequence: 0,
+            document_id: self.document_id,
+            view_id: DocumentViewInstanceId::from_uuid(Uuid::nil()),
+            transaction_id: TransactionId(0),
+            revision,
+            dirty: self.session.dirty,
+            mutation: mutation.unwrap_or_else(DocumentMutationMap::empty),
+            selection: SourceSelection::default(),
+        });
         if before_identity != identity {
             self.emit(DocumentEvent::IdentityChanged {
                 sequence: 0,
                 document_id: self.document_id,
                 revision,
-                identity,
+                identity: identity.clone(),
             });
         }
         if before_dirty != self.session.dirty {
@@ -317,6 +651,16 @@ impl DocumentController {
                 document_id: self.document_id,
                 revision,
                 dirty: self.session.dirty,
+            });
+        }
+        if let Some(resolution) = resolution {
+            self.emit(DocumentEvent::ExternalSyncResolved {
+                sequence: 0,
+                document_id: self.document_id,
+                revision,
+                dirty: self.session.dirty,
+                identity,
+                resolution,
             });
         }
         Ok(())
@@ -370,6 +714,11 @@ impl DocumentController {
             });
         }
         let changed = self.session.discard_changes();
+        if self.external_conflict.is_some() {
+            // 用户在磁盘已变时丢弃本地修改，本地内容不再可信地代表磁盘基线；
+            // 后续新编辑遇到再次外变时保守进入冲突而不是自动合并。
+            self.session.mark_baseline_untrusted();
+        }
         if changed {
             self.emit(DocumentEvent::DirtyChanged {
                 sequence: 0,
@@ -474,5 +823,47 @@ impl DocumentController {
             revision: DocumentRevision(self.session.revision()),
             identity,
         });
+    }
+}
+
+/// 将映射或夹取后的 byte offset 对齐到新快照的 UTF-8 字符边界，避免旧坐标落点
+/// 恰好处于新文本多字节字符内部时导致后续读取/事务拒绝。
+fn clamp_selection_to_snapshot(
+    selection: SourceSelection,
+    snapshot: &Arc<dyn gmark_document_core::DocumentSnapshot>,
+    len: u64,
+) -> SourceSelection {
+    let clamp_anchor = |anchor: gmark_document_core::SourceAnchor| {
+        let mut offset = anchor.byte_offset.min(len);
+        if offset > 0 && offset < len {
+            let window_start = offset.saturating_sub(4);
+            if let Ok(bytes) = snapshot.read_range(window_start..offset)
+                && let Some(lead_index) = bytes
+                    .iter()
+                    .rposition(|byte| byte & 0b1100_0000 != 0b1000_0000)
+            {
+                let lead = bytes[lead_index];
+                let width = if lead < 0x80 {
+                    1
+                } else if lead >> 5 == 0b0000_0110 {
+                    2
+                } else if lead >> 4 == 0b0000_1110 {
+                    3
+                } else if lead >> 3 == 0b0001_1110 {
+                    4
+                } else {
+                    1
+                };
+                let char_start = window_start + lead_index as u64;
+                if offset < char_start.saturating_add(width as u64) {
+                    offset = char_start;
+                }
+            }
+        }
+        gmark_document_core::SourceAnchor::new(offset, anchor.affinity)
+    };
+    SourceSelection {
+        anchor: clamp_anchor(selection.anchor),
+        head: clamp_anchor(selection.head),
     }
 }

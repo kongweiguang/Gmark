@@ -4465,6 +4465,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.19",
  "uuid",
@@ -4593,8 +4594,10 @@ dependencies = [
  "regex-automata",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.19",
+ "windows-sys 0.61.2",
  "winsafe",
 ]
 

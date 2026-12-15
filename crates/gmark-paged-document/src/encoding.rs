@@ -22,10 +22,22 @@ pub struct PreparedUtf8Source {
     save_plan: Option<EncodedSavePlan>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct EncodedSavePlan {
     encoding: TextEncoding,
     original_identity: FileIdentity,
+    original_source: Option<FileSource>,
+}
+
+impl std::fmt::Debug for EncodedSavePlan {
+    /// 避免打印文件句柄，同时让诊断信息保留编码与原始身份。
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EncodedSavePlan")
+            .field("encoding", &self.encoding)
+            .field("original_identity", &self.original_identity)
+            .finish()
+    }
 }
 
 impl PreparedUtf8Source {
@@ -77,7 +89,13 @@ impl EncodedSavePlan {
         Self {
             encoding,
             original_identity,
+            original_source: None,
         }
+    }
+
+    /// 转码源保留原始磁盘句柄，不能把 UTF-8 影子误认为磁盘内容基线。
+    pub fn original_source(&self) -> Option<FileSource> {
+        self.original_source.clone()
     }
 
     pub(crate) fn set_encoding(&mut self, encoding: TextEncoding) {
@@ -103,6 +121,7 @@ impl EncodedSavePlan {
         cancellation: &crate::SearchCancellation,
     ) -> Result<FileIdentity, PagedDocumentError> {
         let path = path.as_ref();
+        document.ensure_base_source_unchanged()?;
         let current = FileSource::open(path)?.identity()?;
         if current != self.original_identity {
             return Err(PagedDocumentError::SourceChanged);
@@ -135,9 +154,29 @@ impl EncodedSavePlan {
         expected_identity: &FileIdentity,
         cancellation: &crate::SearchCancellation,
     ) -> Result<FileIdentity, PagedDocumentError> {
-        crate::source::atomic_write_stream(
+        self.save_snapshot_atomic_cancellable_with_identity_and_digest(
+            snapshot,
+            path,
+            expected_identity,
+            None,
+            cancellation,
+        )
+        .map(|(identity, _)| identity)
+    }
+
+    /// 同时校验确认身份与原始基线摘要，并回传实际写出的内容摘要供会话更新基线。
+    pub fn save_snapshot_atomic_cancellable_with_identity_and_digest(
+        &self,
+        snapshot: &dyn DocumentSnapshot,
+        path: impl AsRef<Path>,
+        expected_identity: &FileIdentity,
+        expected_digest: Option<&crate::FileDigest>,
+        cancellation: &crate::SearchCancellation,
+    ) -> Result<(FileIdentity, crate::FileDigest), PagedDocumentError> {
+        crate::source::atomic_write_stream_with_digest(
             path,
             Some(expected_identity),
+            expected_digest,
             cancellation,
             |output, cancellation| self.write_snapshot(snapshot, output, cancellation),
         )
@@ -151,9 +190,24 @@ impl EncodedSavePlan {
         path: impl AsRef<Path>,
         cancellation: &crate::SearchCancellation,
     ) -> Result<FileIdentity, PagedDocumentError> {
-        crate::source::atomic_write_stream(path, None, cancellation, |output, cancellation| {
-            self.write_snapshot(snapshot, output, cancellation)
-        })
+        self.save_snapshot_atomic_as_cancellable_and_digest(snapshot, path, cancellation)
+            .map(|(identity, _)| identity)
+    }
+
+    /// Save As 同时返回实际写出内容的摘要，供会话把新文件作为下一轮基线。
+    pub fn save_snapshot_atomic_as_cancellable_and_digest(
+        &self,
+        snapshot: &dyn DocumentSnapshot,
+        path: impl AsRef<Path>,
+        cancellation: &crate::SearchCancellation,
+    ) -> Result<(FileIdentity, crate::FileDigest), PagedDocumentError> {
+        crate::source::atomic_write_stream_with_digest(
+            path,
+            None,
+            None,
+            cancellation,
+            |output, cancellation| self.write_snapshot(snapshot, output, cancellation),
+        )
     }
 
     pub fn save_atomic_as(
@@ -221,6 +275,7 @@ impl EncodedSavePlan {
         expected_identity: Option<&FileIdentity>,
         cancellation: &crate::SearchCancellation,
     ) -> Result<FileIdentity, PagedDocumentError> {
+        document.ensure_base_source_unchanged()?;
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         let mut temporary =
             tempfile::NamedTempFile::new_in(parent).map_err(|source| PagedDocumentError::Io {
@@ -244,6 +299,7 @@ impl EncodedSavePlan {
                     source,
                 })?;
         }
+        document.ensure_base_source_unchanged()?;
         if let Some(expected) = expected_identity
             && FileSource::open(path)?.identity()? != *expected
         {
@@ -401,6 +457,7 @@ pub fn prepare_utf8_source(
         save_plan: Some(EncodedSavePlan {
             encoding,
             original_identity: identity,
+            original_source: Some(original),
         }),
     })
 }

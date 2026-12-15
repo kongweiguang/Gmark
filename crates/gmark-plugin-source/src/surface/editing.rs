@@ -6,7 +6,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_document_runtime::{ControllerError, DocumentId};
+use gmark_document_core::DocumentRevision;
+use gmark_document_runtime::{
+    ControllerError, DocumentId, ExternalConflictReason, ExternalSyncResolution,
+};
 use gmark_paged_document::ExternalChange;
 use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEvent};
 use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
@@ -15,7 +18,9 @@ use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy, Task};
 use crate::highlight::{compute_highlight_batch, highlight_language_key};
 use crate::i18n;
 use crate::shared_doc::{
-    events_include_body_change, events_latest_external_conflict_sequence, events_saved_identity,
+    events_include_body_change, events_latest_external_conflict_sequence,
+    events_latest_external_sync_conflict, events_latest_external_sync_resolution,
+    events_saved_identity,
 };
 use crate::window::{
     BoundedLineWindow, MAX_SOURCE_CACHED_ROWS, SOURCE_LIST_WINDOW_ROWS, read_bounded_line_window,
@@ -188,6 +193,10 @@ impl SourceSurfaceView {
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.fold_projection.set_real_line_count(self.line_count());
         self.invalidate_row_cache();
+        let selection = self.document.selection();
+        if let Some(line) = self.document.line_for_offset(selection.head.byte_offset) {
+            self.active_line = (line as usize).min(self.line_count().saturating_sub(1));
+        }
         let active_lines: Vec<usize> = self.row_lines.keys().copied().collect();
         for line in active_lines {
             if line < self.line_count() {
@@ -223,14 +232,25 @@ impl SourceSurfaceView {
         if events.is_empty() {
             return false;
         }
-        if events_include_body_change(&events, document_id) {
+        let changed = events_include_body_change(&events, document_id);
+        let observed_before = self.last_observed_revision;
+        if changed {
             self.sync_from_shared_document(cx);
         }
+        let synced_body = changed && observed_before != self.document.revision();
         let saved = events_saved_identity(&events, document_id);
         let conflict_sequence = events_latest_external_conflict_sequence(&events, document_id);
+        let sync_conflict = events_latest_external_sync_conflict(&events, document_id);
+        let sync_resolved = events_latest_external_sync_resolution(&events, document_id);
         let saved_sequence = saved.as_ref().map(|(sequence, _, _)| *sequence);
-        let conflict_active = conflict_sequence
+        let external_sequence = conflict_sequence
+            .into_iter()
+            .chain(sync_conflict.as_ref().map(|(sequence, _)| *sequence))
+            .chain(sync_resolved.as_ref().map(|(sequence, _, _, _)| *sequence))
+            .max();
+        let external_active = external_sequence
             .is_some_and(|sequence| saved_sequence.is_none_or(|saved| sequence > saved));
+        let saved_present = saved.is_some();
         if let Some((_, revision, identity)) = saved {
             let target_path = if identity.canonical_path.as_os_str().is_empty() {
                 self.file_path.clone()
@@ -243,10 +263,131 @@ impl SourceSurfaceView {
                 self.apply_save_completion(&target_path, revision, cx);
             }
         }
-        if conflict_active {
-            self.handle_external_conflict_detected(cx);
+        if external_active {
+            let sequence = external_sequence.unwrap_or(0);
+            if conflict_sequence == Some(sequence) {
+                self.handle_external_conflict_detected(cx);
+            } else if let Some((conflict_seq, reason)) = sync_conflict
+                && conflict_seq == sequence
+            {
+                self.apply_external_sync_conflict(reason, cx);
+            } else if let Some((resolved_seq, revision, dirty, resolution)) = sync_resolved
+                && resolved_seq == sequence
+            {
+                self.apply_external_sync_resolution(revision, dirty, resolution, cx);
+            }
+        }
+        if synced_body || external_active || saved_present {
+            self.sync_recovery_after_external_change(cx);
         }
         false
+    }
+
+    /// 监听层上报静默冲突：保留编辑/焦点/恢复日志，只停该文档自动写盘，不弹旧式模态。
+    pub fn apply_external_sync_conflict(
+        &mut self,
+        reason: ExternalConflictReason,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_external_conflict_reason(Some(reason));
+        cx.notify();
+    }
+
+    /// 监听层完成静默刷新/合并/冲突解除后清理状态并按类型同步内容与恢复副本。
+    pub fn apply_external_sync_resolution(
+        &mut self,
+        _revision: DocumentRevision,
+        _dirty: bool,
+        resolution: ExternalSyncResolution,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_external_conflict_reason(None);
+        if matches!(resolution, ExternalSyncResolution::AutoMerged) {
+            self.write_merge_backup_journal();
+        }
+        if matches!(
+            resolution,
+            ExternalSyncResolution::Reloaded | ExternalSyncResolution::AutoMerged
+        ) {
+            self.sync_from_shared_document(cx);
+        }
+        if matches!(resolution, ExternalSyncResolution::IdenticalContent) {
+            self.queue_pane_event(PaneItemEvent::DirtyChanged {
+                item_id: self.item_id,
+                dirty: self.document.is_dirty(),
+            });
+        }
+        cx.notify();
+    }
+
+    /// 将自动合并前本地快照写成独立可重放恢复日志，确保仍可找回合并前版本；
+    /// 当前文档的恢复主日志继续记录合并后的脏内容。
+    fn write_merge_backup_journal(&mut self) {
+        self.clear_merge_backup_journal();
+        let Some(recovery_dir) = self.recovery_dir.clone() else {
+            return;
+        };
+        let backup = self
+            .document
+            .handle()
+            .lock()
+            .ok()
+            .and_then(|mut controller| controller.take_external_merge_backup());
+        let Some(backup) = backup else {
+            return;
+        };
+        let Some(format) = backup.source_format.clone() else {
+            return;
+        };
+        let Ok(bytes) = backup.read_all() else {
+            return;
+        };
+        let Ok(source) = String::from_utf8(bytes) else {
+            return;
+        };
+        let file_path = self.file_path.clone().or_else(|| {
+            let path = backup.identity.canonical_path.clone();
+            (!path.as_os_str().is_empty()).then_some(path)
+        });
+        let format_id = self.format_id.as_str().to_owned();
+        match gmark_document_runtime::ResidentRecoveryJournal::create_formatted(
+            &recovery_dir,
+            file_path,
+            source,
+            format,
+        ) {
+            Ok(journal) => {
+                let mut journal = journal.with_format_id(format_id);
+                match journal.persist_initial_base() {
+                    Ok(()) => self.merge_backup_journal = Some(journal.path().to_path_buf()),
+                    Err(error) => {
+                        eprintln!("source merge recovery backup write failed: {error}")
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("source merge recovery backup create failed: {error}")
+            }
+        }
+    }
+
+    /// 清理已保存/丢弃/重载不再需要的合并前恢复副本，避免陈旧会话残留。
+    pub(super) fn clear_merge_backup_journal(&mut self) {
+        if let Some(path) = self.merge_backup_journal.take()
+            && let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("source merge recovery backup cleanup failed: {error}");
+        }
+    }
+
+    /// 外部同步后保留/刷新共享恢复副本：脏文档立即入队最新快照，回到干净态则清理日志。
+    fn sync_recovery_after_external_change(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_dir.is_none() || self.document.recovery_state().is_discarded() {
+            return;
+        }
+        let selection = self.document.selection();
+        self.enqueue_recovery_snapshot(Some(selection), cx);
     }
 
     /// Probes the disk file for external changes relative to the opened baseline and enters
@@ -263,7 +404,8 @@ impl SourceSurfaceView {
                 | ExternalChange::Appended { .. })
         );
         if changed && !self.has_external_conflict {
-            self.handle_external_conflict_detected(cx);
+            self.set_external_conflict_reason(Some(ExternalConflictReason::DiskChanged));
+            cx.notify();
         }
         changed
     }
@@ -271,6 +413,7 @@ impl SourceSurfaceView {
     pub(super) fn handle_external_conflict_detected(&mut self, cx: &mut Context<Self>) {
         let first_conflict = !self.has_external_conflict;
         self.has_external_conflict = true;
+        self.external_conflict_reason = Some(ExternalConflictReason::DiskChanged);
         let warning = i18n::external_conflict_save_warning(cx);
         self.status_message = Some(warning.clone());
         if first_conflict {

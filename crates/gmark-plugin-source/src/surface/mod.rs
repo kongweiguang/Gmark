@@ -44,7 +44,7 @@ use anyhow::Result;
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_application::{DocumentService, EditorSettingsState};
 use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection, TextEncoding, TypingGroupId};
-use gmark_document_runtime::DocumentEventSubscription;
+use gmark_document_runtime::{DocumentEventSubscription, ExternalConflictReason};
 use gmark_paged_document::{OpenProbe, SearchCancellation, SearchMatch, SearchOptions};
 use gmark_plugin_sdk::{PaneItemEvent, PaneItemEventSink, PaneItemId};
 use gmark_source_tools::{IncrementalFoldParser, SourceLanguage};
@@ -179,9 +179,12 @@ pub struct SourceSurfaceView {
     pub(super) saving: bool,
     pub(super) reloading: bool,
     pub(crate) has_external_conflict: bool,
+    pub(crate) external_conflict_reason: Option<ExternalConflictReason>,
     pub(super) status_message: Option<SharedString>,
     pub(super) error: Option<SharedString>,
     pub(super) recovery_dir: Option<PathBuf>,
+    /// 自动合并前本地版本写入的独立恢复副本；在保存/丢弃/重载后清理。
+    pub(super) merge_backup_journal: Option<PathBuf>,
     pub(super) controller_events: Option<DocumentEventSubscription>,
     pub(super) controller_event_task: Task<()>,
     pub(super) event_sink: Option<PaneItemEventSink>,
@@ -399,9 +402,11 @@ impl SourceSurfaceView {
             saving: false,
             reloading: false,
             has_external_conflict: false,
+            external_conflict_reason: None,
             status_message: None,
             error: None,
             recovery_dir: config.recovery_dir,
+            merge_backup_journal: None,
             controller_events: None,
             controller_event_task: Task::ready(()),
             event_sink: config.event_sink,
@@ -470,6 +475,7 @@ impl SourceSurfaceView {
         forked.encoding_read_only_locked = self.encoding_read_only_locked;
         forked.explicit_read_only = self.explicit_read_only;
         forked.has_external_conflict = self.has_external_conflict;
+        forked.external_conflict_reason = self.external_conflict_reason;
         Ok(forked)
     }
 }

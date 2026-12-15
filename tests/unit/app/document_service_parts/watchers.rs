@@ -259,7 +259,12 @@ fn process_watcher_dirty_change_broadcasts_conflict() -> TestResult {
     assert!(
         events
             .iter()
-            .any(|event| { matches!(event, DocumentEvent::ExternalConflict { .. }) })
+            .any(|event| matches!(event, DocumentEvent::ExternalSyncConflict { .. }))
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, DocumentEvent::ExternalConflict { .. }))
     );
     drop(shared);
     Ok(())
@@ -484,9 +489,14 @@ fn pending_external_replace_reports_conflict_after_save_failure_without_second_n
         thread::sleep(std::time::Duration::from_millis(25));
     }
     assert_eq!(service.pending_watcher_count(), 0);
+    let events = subscription.poll()?;
     assert!(
-        subscription
-            .poll()?
+        events
+            .iter()
+            .any(|event| matches!(event, DocumentEvent::ExternalSyncConflict { .. }))
+    );
+    assert!(
+        !events
             .iter()
             .any(|event| matches!(event, DocumentEvent::ExternalConflict { .. }))
     );

@@ -312,7 +312,9 @@ impl SourceSurfaceView {
         }
         self.saving = false;
         self.has_external_conflict = false;
+        self.external_conflict_reason = None;
         self.error = None;
+        self.clear_merge_backup_journal();
         self.file_path = Some(target_path.to_path_buf());
         let next_language = resolve_source_language(Some(target_path), self.format_id.as_str());
         if next_language != self.source_language {
@@ -552,7 +554,9 @@ impl SourceSurfaceView {
         self.encoding_read_only_locked =
             EncodingConversionGate::requires_confirmation(&self.document.encoding());
         self.has_external_conflict = false;
+        self.external_conflict_reason = None;
         self.error = None;
+        self.clear_merge_backup_journal();
         self.last_observed_revision = self.document.revision();
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.fold_projection.set_real_line_count(self.line_count());

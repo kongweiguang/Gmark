@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub use gmark_document::atomic_write;
-use gmark_document::{DocumentError, LineEnding, SourceFormatSnapshot};
+use gmark_document::{
+    DocumentError, LineEnding, LineEndingStatus, SourceFormatSnapshot, SourceFormatSummary,
+};
 use gmark_document_core::{
     DocumentBackendKind, DocumentProfile, DocumentRevision, DocumentSnapshot, DocumentViewId,
     EditError, LoadingLimits, OpenError, OpenPlan, OpenReason, TextEncoding, Transaction,
@@ -16,10 +18,12 @@ use gmark_document_core::{
 use gmark_paged_document::{
     EncodedSavePlan, ExternalChange, FileSource, LineIndex, PagedDocument, PagedDocumentError,
     SearchCancellation, SearchMatch, SearchOptions, ViewportRequest, ViewportSnapshot,
+    file_content_digest_within_budget,
 };
 use thiserror::Error;
 
 mod controller;
+mod external_sync;
 mod recovery;
 mod resident;
 #[path = "lib_parts/save_snapshot.rs"]
@@ -34,6 +38,11 @@ pub use controller::{
     SaveAsReserveOutcome, SaveFailureCode, SaveStateCallbackRegistration, SaveStateNotification,
     TransactionId, WeakDocumentHandle,
 };
+pub use external_sync::{
+    ExternalConflictReason, ExternalSyncResolution, MAX_AUTO_MERGE_BYTES, MAX_AUTO_MERGE_LINES,
+    MAX_BASELINE_DIGEST_BYTES, ThreeWayMergeOutcome, diff_to_source_edits, merge_three_way,
+    normalize_external_text,
+};
 pub use recovery::{
     RecoveredResidentDocument, RecoveredResidentJournal, ResidentFileFingerprint,
     ResidentRecoveryError, ResidentRecoveryJournal, ResidentRecoveryReadStatus,
@@ -44,6 +53,23 @@ pub use recovery::{
 pub use resident::ResidentDocument;
 pub use save_snapshot::DocumentSaveSnapshot;
 use save_snapshot::paged_identity_for_save;
+
+/// 持久化基线的低拷贝只读视图；外部比较/合并需要时再按预算物化文本。
+#[derive(Clone)]
+pub enum DocumentBaselineSnapshot {
+    Snapshot(gmark_document::DocumentSnapshot),
+    Text(Arc<str>),
+}
+
+impl DocumentBaselineSnapshot {
+    /// 物化规范化文本供三方合并或等价比较；只应在外部事件触发且预算内调用。
+    pub fn to_text(&self) -> String {
+        match self {
+            Self::Snapshot(snapshot) => snapshot.text(),
+            Self::Text(text) => text.as_ref().to_owned(),
+        }
+    }
+}
 
 /// 打开时校验过的文件身份。后端类型不属于持久身份，每次打开都必须重新规划。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,8 +235,18 @@ pub struct DocumentSession {
     pub file_identity: FileIdentity,
     pub loading_limits: LoadingLimits,
     persisted_encoding: TextEncoding,
+    /// Resident 持久化基线对应的源格式快照；用于区分仅换行/格式变化的未保存元数据脏态。
+    persisted_source_format: Option<SourceFormatSnapshot>,
+    /// 持久化基线的 O(1) 格式摘要，用于高频元数据脏判断，避免反复扫描/复制 endings。
+    persisted_format_summary: Option<SourceFormatSummary>,
+    /// 显式格式操作（规范化/恢复格式）留下的非正文格式脏标记；普通增删行不设置。
+    format_metadata_dirty: bool,
     resident_growth_reason: Option<OpenReason>,
     allowed_views: Arc<[DocumentViewId]>,
+    /// 持久化基线是否可证明对应上次打开/保存的磁盘内容；崩溃恢复初始脏会话没有该基线。
+    baseline_trusted: bool,
+    /// 基线磁盘原始字节 SHA-256；身份元数据相同或仅时间戳变化时仍可证明内容是否一致。
+    baseline_digest: Option<gmark_paged_document::FileDigest>,
 }
 
 impl DocumentSession {
@@ -237,6 +273,31 @@ impl DocumentSession {
             return Err(OpenError::InitialViewUnavailable(plan.initial_view));
         }
         let persisted_encoding = profile.encoding.clone();
+        let persisted_source_format = match &store {
+            DocumentStore::Resident(document) => Some(document.source_document().source_format()),
+            DocumentStore::Paged(_) => None,
+        };
+        let persisted_format_summary = persisted_source_format.as_ref().map(format_summary);
+        let baseline_digest = if file_identity.canonical_path.as_os_str().is_empty() {
+            match &store {
+                DocumentStore::Resident(document) => document
+                    .encoded_bytes()
+                    .ok()
+                    .map(|bytes| gmark_paged_document::digest_bytes(&bytes)),
+                DocumentStore::Paged(_) => None,
+            }
+        } else if file_identity.len <= MAX_BASELINE_DIGEST_BYTES {
+            // 小文件基线摘要取实际磁盘旧字节；大文件不在打开时无界全量读，
+            // 由监听/后端保守规则与分页源句柄变更检测兜底。
+            file_content_digest_within_budget(
+                &file_identity.canonical_path,
+                MAX_BASELINE_DIGEST_BYTES,
+            )
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
         Ok(Self {
             profile,
             store,
@@ -244,13 +305,99 @@ impl DocumentSession {
             file_identity,
             loading_limits,
             persisted_encoding,
+            persisted_source_format,
+            persisted_format_summary,
+            format_metadata_dirty: false,
             resident_growth_reason: None,
             allowed_views,
+            baseline_trusted: true,
+            baseline_digest,
         })
     }
 
     pub fn allowed_views(&self) -> &[DocumentViewId] {
         &self.allowed_views
+    }
+
+    /// 返回持久化基线是否可靠；恢复会话或无基线 Paged 绑定保守拒绝自动三方合并。
+    pub fn baseline_trusted(&self) -> bool {
+        self.baseline_trusted
+    }
+
+    /// 标记当前持久化基线不可用于自动合并；不改变 dirty 或撤销历史，并丢弃无法代表磁盘
+    /// 旧内容的摘要，防止崩溃恢复正文被当成磁盘基线。
+    pub fn mark_baseline_untrusted(&mut self) {
+        self.baseline_trusted = false;
+        self.baseline_digest = None;
+    }
+
+    /// 判断本地是否存在尚未保存的编码或源格式（换行/BOM）元数据修改；
+    /// 普通增删行只改变 endings 向量长度并沿用邻居/主换行样式，不算格式修改；
+    /// 显式改编码、规范化换行或恢复格式仍必须保留脏态。
+    pub fn metadata_dirty(&self) -> bool {
+        if self.profile.encoding != self.persisted_encoding {
+            return true;
+        }
+        let Some(document) = self.resident_source_document() else {
+            return false;
+        };
+        let Some(persisted) = self.persisted_format_summary else {
+            return false;
+        };
+        let current = document.source_format_summary();
+        if current.utf8_bom != persisted.utf8_bom {
+            return true;
+        }
+        if self.is_pristine() {
+            return current != persisted || self.format_metadata_dirty;
+        }
+        self.format_metadata_dirty || format_style_mismatch(current, persisted)
+    }
+
+    /// 撤销/重做后按变更前后摘要重算显式格式脏标记；普通撤销保留其它格式状态，
+    /// 撤回规范化/恢复格式时清除已不存在的元数据差异。
+    fn refresh_format_metadata_dirty_after_history(
+        &mut self,
+        before_summary: Option<SourceFormatSummary>,
+    ) {
+        let Some(document) = self.resident_source_document() else {
+            self.format_metadata_dirty = false;
+            return;
+        };
+        let Some(persisted) = self.persisted_format_summary else {
+            self.format_metadata_dirty = false;
+            return;
+        };
+        let current = document.source_format_summary();
+        if self.is_pristine() {
+            let full_mismatch = self
+                .resident_source_document()
+                .zip(self.persisted_source_format.as_ref())
+                .is_some_and(|(document, format)| document.source_format() != *format);
+            self.format_metadata_dirty = current != persisted || full_mismatch;
+        } else if before_summary != Some(current) {
+            self.format_metadata_dirty = format_style_mismatch(current, persisted);
+        }
+    }
+
+    /// 返回当前会话按保存编码/格式序列化后的内容摘要；用于 Resident 同内容防错清校验。
+    pub fn serialized_content_digest(&self) -> Option<gmark_paged_document::FileDigest> {
+        self.serialized_bytes()
+            .ok()
+            .map(|bytes| gmark_paged_document::digest_bytes(&bytes))
+    }
+
+    /// 返回当前磁盘原始基线摘要；仅当基线与磁盘内容可证明时存在。
+    pub fn baseline_digest(&self) -> Option<gmark_paged_document::FileDigest> {
+        self.baseline_digest
+    }
+
+    /// 仅在 Resident 后端返回持久化基线视图；Paged 大文件不保留可物化全文基线。
+    pub fn baseline_content(&self) -> Option<DocumentBaselineSnapshot> {
+        match &self.store {
+            DocumentStore::Resident(document) => Some(document.baseline_content()),
+            DocumentStore::Paged(_) => None,
+        }
     }
 
     pub fn resident_source_document(&self) -> Option<&gmark_document::SourceDocument> {
@@ -289,12 +436,37 @@ impl DocumentSession {
     }
 
     pub fn refresh_resident_source_state(&mut self) {
+        let metadata_dirty = self.metadata_dirty();
         if let DocumentStore::Resident(document) = &mut self.store {
             document.refresh_source_state();
-            self.dirty =
-                !document.is_pristine() || self.profile.encoding != self.persisted_encoding;
+            let content_pristine = document.is_pristine();
+            self.dirty = !content_pristine || metadata_dirty;
         }
         self.refresh_resident_profile();
+    }
+}
+
+/// 将完整源格式快照压缩为 O(1) 元数据摘要；调用只发生在打开/保存等低频谱节点。
+fn format_summary(format: &SourceFormatSnapshot) -> SourceFormatSummary {
+    SourceFormatSummary {
+        utf8_bom: format.utf8_bom,
+        dominant: format.dominant,
+        line_endings: format.line_ending_status(),
+    }
+}
+
+/// 正文修改后只按换行风格比较是否发生显式元数据改变；相同 Uniform/None 风格下
+/// 增删行只改变数量，不应触发元数据冲突，Mixed 到 Uniform 的删除由显式脏标记区分。
+fn format_style_mismatch(
+    current: SourceFormatSummary,
+    persisted: SourceFormatSummary,
+) -> bool {
+    match (persisted.line_endings, current.line_endings) {
+        (LineEndingStatus::Uniform(a), LineEndingStatus::Uniform(b)) => a != b,
+        (LineEndingStatus::Uniform(_), LineEndingStatus::Mixed) => true,
+        (LineEndingStatus::Mixed, LineEndingStatus::Uniform(_)) => false,
+        (LineEndingStatus::Mixed, LineEndingStatus::Mixed) => false,
+        (_, _) => current.dominant != persisted.dominant,
     }
 }
 

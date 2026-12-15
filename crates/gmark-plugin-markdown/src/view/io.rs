@@ -8,7 +8,10 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_document_core::{DocumentRevision, LoadingPolicy, TextEncoding};
-use gmark_document_runtime::{ControllerError, SaveFailureCode, same_saved_target_path};
+use gmark_document_runtime::{
+    ControllerError, ExternalConflictReason, ExternalSyncResolution, SaveFailureCode,
+    same_saved_target_path,
+};
 use gmark_paged_document::{
     ExternalChange, PagedDocumentError, ProbeOptions, SearchCancellation, probe_file,
 };
@@ -409,7 +412,9 @@ impl MarkdownView {
             .is_none_or(|path| !same_saved_target_path(path, target_path));
         self.saving = false;
         self.has_external_conflict = false;
+        self.external_conflict_reason = None;
         self.error = None;
+        self.clear_merge_backup_journal();
         self.file_path = Some(target_path.to_path_buf());
         if path_changed && let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
             let _ = shared.rekey_tab(
@@ -566,9 +571,116 @@ impl MarkdownView {
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
         self.document.ensure_no_pending_live_recovery()?;
         self.recovery_debounce_task = None;
+        self.clear_merge_backup_journal();
         self.document
             .recovery_state()
             .discard_current_and_clear(self.file_path.as_deref())
+    }
+
+    /// 监听层上报未解冲突：只保留编辑、停该文档自动保存并记录分类，不弹旧式模态。
+    pub fn apply_external_sync_conflict(
+        &mut self,
+        reason: ExternalConflictReason,
+        cx: &mut Context<Self>,
+    ) {
+        self.has_external_conflict = true;
+        self.external_conflict_reason = Some(reason);
+        cx.notify();
+    }
+
+    /// 监听层完成静默刷新/合并/冲突解除后清理冲突标志并按类型保留位置与恢复副本。
+    pub fn apply_external_sync_resolution(
+        &mut self,
+        _revision: DocumentRevision,
+        _dirty: bool,
+        resolution: ExternalSyncResolution,
+        cx: &mut Context<Self>,
+    ) {
+        self.has_external_conflict = false;
+        self.external_conflict_reason = None;
+        match resolution {
+            ExternalSyncResolution::Reloaded => {
+                let _ = self.sync_from_shared_document(cx);
+                self.schedule_reading_restore_after_reload(cx);
+            }
+            ExternalSyncResolution::AutoMerged => {
+                self.write_merge_backup_journal();
+                let _ = self.sync_from_shared_document(cx);
+                self.schedule_recovery_persist(cx);
+            }
+            ExternalSyncResolution::IdenticalContent => {
+                self.schedule_recovery_persist(cx);
+                let revision = self.document.revision();
+                cx.emit(MarkdownViewEvent::ContentChanged {
+                    revision,
+                    dirty: self.document.is_dirty(),
+                });
+            }
+            ExternalSyncResolution::ContentUnchanged => {
+                self.schedule_recovery_persist(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 将自动合并前本地快照写成独立可重放的恢复日志，使崩溃或重开后仍能找回
+    /// 合并前版本；正文恢复主日志随后继续记录合并后的脏内容。
+    fn write_merge_backup_journal(&mut self) {
+        self.clear_merge_backup_journal();
+        let Some(recovery_dir) = self.recovery_dir.clone() else {
+            return;
+        };
+        let backup = self
+            .document
+            .handle()
+            .lock()
+            .ok()
+            .and_then(|mut controller| controller.take_external_merge_backup());
+        let Some(backup) = backup else {
+            return;
+        };
+        let Some(format) = backup.source_format.clone() else {
+            return;
+        };
+        let Ok(bytes) = backup.read_all() else {
+            return;
+        };
+        let Ok(source) = String::from_utf8(bytes) else {
+            return;
+        };
+        let file_path = self.file_path.clone().or_else(|| {
+            let path = backup.identity.canonical_path.clone();
+            (!path.as_os_str().is_empty()).then_some(path)
+        });
+        match gmark_document_runtime::ResidentRecoveryJournal::create_formatted(
+            &recovery_dir,
+            file_path,
+            source,
+            format,
+        ) {
+            Ok(journal) => {
+                let mut journal = journal.with_format_id("markdown");
+                match journal.persist_initial_base() {
+                    Ok(()) => self.merge_backup_journal = Some(journal.path().to_path_buf()),
+                    Err(error) => {
+                        eprintln!("markdown merge recovery backup write failed: {error}")
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("markdown merge recovery backup create failed: {error}")
+            }
+        }
+    }
+
+    /// 清理已不再需要的合并前恢复副本，避免保存/丢弃后留下陈旧恢复会话。
+    fn clear_merge_backup_journal(&mut self) {
+        if let Some(path) = self.merge_backup_journal.take()
+            && let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("markdown merge recovery backup cleanup failed: {error}");
+        }
     }
 
     /// 主动检测磁盘文件是否相对基线发生外部修改，并更新 `has_external_conflict` 标志。
@@ -579,9 +691,14 @@ impl MarkdownView {
             .unwrap_or(ExternalChange::Unchanged);
         let conflicted = !matches!(change, ExternalChange::Unchanged);
         if conflicted && !self.has_external_conflict {
-            self.notify_external_conflict(cx);
+            self.has_external_conflict = true;
+            self.external_conflict_reason = Some(ExternalConflictReason::DiskChanged);
+            cx.notify();
         } else if self.has_external_conflict != conflicted {
             self.has_external_conflict = conflicted;
+            if !conflicted {
+                self.external_conflict_reason = None;
+            }
             cx.notify();
         }
         change
@@ -618,7 +735,9 @@ impl MarkdownView {
             )?;
             self.probe = probe;
             self.has_external_conflict = false;
+            self.external_conflict_reason = None;
             self.error = None;
+            self.clear_merge_backup_journal();
             self.encoding_read_only_locked =
                 EncodingConversionGate::requires_confirmation(&self.document.encoding());
             self.last_observed_revision = self.document.revision();

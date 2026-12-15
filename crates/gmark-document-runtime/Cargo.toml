@@ -23,6 +23,7 @@ gmark-recovery-codec = { path = "../gmark-recovery-codec" }
 encoding_rs.workspace = true
 regex.workspace = true
 serde.workspace = true
+sha2.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

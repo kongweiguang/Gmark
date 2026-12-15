@@ -55,8 +55,10 @@ impl SourceSurfaceView {
         if recovery.is_discarded()
             || (self.recovery_dir.is_none() && !recovery.has_active_journal())
         {
+            self.clear_merge_backup_journal();
             return Ok(());
         }
+        self.clear_merge_backup_journal();
         recovery
             .discard_and_flush(RECOVERY_FLUSH_TIMEOUT)
             .map_err(|error| anyhow::anyhow!(error))

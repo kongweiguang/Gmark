@@ -30,7 +30,7 @@ pub(crate) fn stream_snapshot_utf8(
         let end = offset.saturating_add(TRANSCODE_BLOCK_BYTES).min(len);
         let bytes = snapshot
             .read_range(offset..end)
-            .map_err(|error| PagedDocumentError::InvalidTransaction(error.to_string()))?;
+            .map_err(map_snapshot_read_error)?;
         offset = end;
         carry.extend_from_slice(&bytes);
         match std::str::from_utf8(&carry) {
@@ -58,6 +58,17 @@ pub(crate) fn stream_snapshot_utf8(
         visit("", true)?;
     }
     Ok(())
+}
+
+/// 将快照底层分页源变更映射回 SourceChanged，让保存/冲突路径能区分陈旧改写与
+/// 普通编码错误，而不是把所有失败都降级成 InvalidTransaction。
+fn map_snapshot_read_error(error: gmark_document_core::SnapshotError) -> PagedDocumentError {
+    let message = error.to_string();
+    if message.contains("the source file changed on disk") {
+        PagedDocumentError::SourceChanged
+    } else {
+        PagedDocumentError::InvalidTransaction(message)
+    }
 }
 
 pub(crate) fn resolve_encoding(

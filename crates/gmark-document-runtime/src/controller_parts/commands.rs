@@ -16,6 +16,11 @@ impl DocumentController {
                 | DocumentCommand::AcceptExternalAppend { .. }
                 | DocumentCommand::ReloadPreparedDocument { .. }
                 | DocumentCommand::ReloadPreparedDocumentAfterConfirmation { .. }
+                | DocumentCommand::AdoptExternalBaselineIdentity { .. }
+                | DocumentCommand::ResolveIdenticalExternalContent { .. }
+                | DocumentCommand::InstallExternalReload { .. }
+                | DocumentCommand::ApplyExternalAutoMerge { .. }
+                | DocumentCommand::RecordExternalBaselineDigest { .. }
                 | DocumentCommand::Undo { .. }
                 | DocumentCommand::Redo { .. }
                 | DocumentCommand::DiscardChanges { .. }
@@ -112,6 +117,57 @@ impl DocumentController {
                 expected_identity,
                 prepared,
             ),
+            DocumentCommand::AdoptExternalBaselineIdentity {
+                expected_revision,
+                expected_identity,
+                backend_identity,
+            } => self.adopt_external_baseline_identity(
+                expected_revision,
+                &expected_identity,
+                backend_identity,
+            ),
+            DocumentCommand::ResolveIdenticalExternalContent {
+                expected_revision,
+                expected_identity,
+                backend_identity,
+                disk_digest,
+            } => self.resolve_external_identical_content(
+                expected_revision,
+                &expected_identity,
+                backend_identity,
+                disk_digest,
+            ),
+            DocumentCommand::InstallExternalReload {
+                expected_revision,
+                expected_identity,
+                prepared,
+            } => self.install_external_reload(expected_revision, expected_identity, prepared),
+            DocumentCommand::ApplyExternalAutoMerge {
+                expected_revision,
+                expected_identity,
+                backend_identity,
+                disk_text,
+                disk_digest,
+                merged_text,
+            } => self.apply_external_auto_merge(
+                expected_revision,
+                &expected_identity,
+                backend_identity,
+                disk_text,
+                disk_digest,
+                merged_text,
+            ),
+            DocumentCommand::RecordExternalBaselineDigest {
+                expected_revision,
+                expected_identity,
+                digest,
+            } => {
+                self.record_external_baseline_digest(expected_revision, &expected_identity, digest)
+            }
+            DocumentCommand::ReportExternalConflict { reason } => {
+                let _ = self.report_external_conflict(reason);
+                Ok(())
+            }
             DocumentCommand::Undo {
                 view_id,
                 transaction_id,
@@ -135,6 +191,7 @@ impl DocumentController {
                 self.fail_save(revision, code).map(|_| ())
             }
             DocumentCommand::ExternalConflict { identity } => {
+                self.external_conflict = Some(ExternalConflictReason::DiskChanged);
                 self.emit_external_conflict(identity);
                 Ok(())
             }

@@ -40,6 +40,12 @@ impl PieceDocument {
         })
     }
 
+    /// 保存前确认基础源句柄未被原位改写；即使当前所有 piece 都在追加缓冲中，
+    /// 也不能把已变化的基础文件当作不可变基线覆盖写盘。
+    pub(crate) fn ensure_base_source_unchanged(&self) -> Result<(), PagedDocumentError> {
+        self.source()?.ensure_unmodified()
+    }
+
     pub fn base_source(&self) -> Result<FileSource, PagedDocumentError> {
         self.source().cloned()
     }

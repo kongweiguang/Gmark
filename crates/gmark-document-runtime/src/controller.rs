@@ -28,7 +28,11 @@ use gmark_paged_document::{FileSource, LineIndex};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::{DocumentSaveSnapshot, DocumentSession, FileIdentity, SessionEditError};
+use crate::{
+    DocumentSaveSnapshot, DocumentSession, DocumentStore, ExternalConflictReason,
+    ExternalSyncResolution, FileIdentity, MAX_AUTO_MERGE_BYTES, SessionEditError,
+    diff_to_source_edits, normalize_external_text,
+};
 
 /// 可写入恢复记录的文档身份。与文件路径解耦，Save As 不会重建正文身份。
 #[derive(
@@ -122,6 +126,45 @@ pub enum DocumentCommand {
         expected_identity: FileIdentity,
         prepared: DocumentSession,
     },
+    /// 外部监听确认仅时间戳/同内容重写后同步磁盘身份基线，不推进 revision 或 dirty。
+    AdoptExternalBaselineIdentity {
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+    },
+    /// 本地未保存内容与磁盘文本一致时解除冲突并回到 clean，保留正文与既有撤销历史。
+    ResolveIdenticalExternalContent {
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        disk_digest: gmark_paged_document::FileDigest,
+    },
+    /// 无本地修改的外部刷新；校验版本/身份后安装磁盘新会话并尽量映射视图选区。
+    InstallExternalReload {
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        prepared: DocumentSession,
+    },
+    /// 基于可靠共同基线安全合并：控制器按当前快照坐标自行生成编辑，单个可撤销事务，
+    /// 基线改为磁盘文本与磁盘原始摘要并保留本地 dirty。
+    ApplyExternalAutoMerge {
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        disk_text: String,
+        disk_digest: gmark_paged_document::FileDigest,
+        merged_text: String,
+    },
+    /// 外部监听已通过身份/内容验证后更新基线原始摘要（追加或格式等价刷新）。
+    RecordExternalBaselineDigest {
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        digest: gmark_paged_document::FileDigest,
+    },
+    /// 外部监听发现无法自动消解的变更；只设置文档级冲突状态，不弹旧式模态。
+    ReportExternalConflict {
+        reason: ExternalConflictReason,
+    },
     Undo {
         view_id: DocumentViewInstanceId,
         transaction_id: TransactionId,
@@ -199,6 +242,23 @@ pub enum DocumentEvent {
         revision: DocumentRevision,
         identity: FileIdentity,
     },
+    /// 监听层发现的未解冲突：视图只更新状态与停自动保存，不请求弹窗。
+    ExternalSyncConflict {
+        sequence: u64,
+        document_id: DocumentId,
+        revision: DocumentRevision,
+        identity: FileIdentity,
+        reason: ExternalConflictReason,
+    },
+    /// 外部同步已结束（忽略/同内容解除/静默刷新/自动合并），视图据此清理冲突标志恢复状态。
+    ExternalSyncResolved {
+        sequence: u64,
+        document_id: DocumentId,
+        revision: DocumentRevision,
+        dirty: bool,
+        identity: FileIdentity,
+        resolution: ExternalSyncResolution,
+    },
 }
 
 impl DocumentEvent {
@@ -208,7 +268,9 @@ impl DocumentEvent {
             | Self::DirtyChanged { sequence, .. }
             | Self::Saved { sequence, .. }
             | Self::IdentityChanged { sequence, .. }
-            | Self::ExternalConflict { sequence, .. } => *sequence,
+            | Self::ExternalConflict { sequence, .. }
+            | Self::ExternalSyncConflict { sequence, .. }
+            | Self::ExternalSyncResolved { sequence, .. } => *sequence,
         }
     }
 }
@@ -234,6 +296,10 @@ pub struct DocumentController {
     next_transaction_id: u64,
     /// Document-wide recovery gate shared by Markdown, Source, and controller save requests.
     save_blocked_reason: Option<String>,
+    /// 文档级外部冲突状态由共享 Controller 持有，避免多视图各自丢失/弹窗。
+    external_conflict: Option<ExternalConflictReason>,
+    /// 自动合并前本地快照，供视图写入独立恢复副本以找回合并前版本。
+    external_merge_backup: Option<DocumentSaveSnapshot>,
 }
 
 const MAX_EVENT_LOG: usize = 4_096;
@@ -372,6 +438,7 @@ pub struct DocumentStateSnapshot {
     pub save_in_flight_revision: Option<DocumentRevision>,
     pub save_pending_revision: Option<DocumentRevision>,
     pub save: DocumentSaveSnapshot,
+    pub external_conflict: Option<ExternalConflictReason>,
 }
 
 /// 订阅游标只会读取创建时序号之后的事件；Controller 的 event log 不在
@@ -517,6 +584,34 @@ fn with_sequence(event: DocumentEvent, sequence: u64) -> DocumentEvent {
             document_id,
             revision,
             identity,
+        },
+        DocumentEvent::ExternalSyncConflict {
+            document_id,
+            revision,
+            identity,
+            reason,
+            ..
+        } => DocumentEvent::ExternalSyncConflict {
+            sequence,
+            document_id,
+            revision,
+            identity,
+            reason,
+        },
+        DocumentEvent::ExternalSyncResolved {
+            document_id,
+            revision,
+            dirty,
+            identity,
+            resolution,
+            ..
+        } => DocumentEvent::ExternalSyncResolved {
+            sequence,
+            document_id,
+            revision,
+            dirty,
+            identity,
+            resolution,
         },
     }
 }

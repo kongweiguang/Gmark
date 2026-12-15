@@ -10,8 +10,15 @@ repository.workspace = true
 license.workspace = true
 publish = false
 
-[lints]
-workspace = true
+# Windows 文件代次查询只在单个经审计的系统调用封装内使用 unsafe。
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 
 [dependencies]
 chardetng.workspace = true
@@ -26,6 +33,7 @@ lru = "0.18.1"
 memchr = "2"
 regex.workspace = true
 regex-automata = "0.4"
+sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -34,3 +42,4 @@ thiserror.workspace = true
 [target.'cfg(windows)'.dependencies]
 atomicwrites = "0.4.4"
 winsafe = { version = "0.0.19", features = ["kernel"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
