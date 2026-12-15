@@ -250,6 +250,7 @@ pub struct DocumentSession {
 }
 
 impl DocumentSession {
+    /// 以打开时的正文建立保存基线，避免并发写入让摘要绑定到未展示的新内容。
     pub fn new(
         profile: DocumentProfile,
         store: DocumentStore,
@@ -278,13 +279,22 @@ impl DocumentSession {
             DocumentStore::Paged(_) => None,
         };
         let persisted_format_summary = persisted_source_format.as_ref().map(format_summary);
-        let baseline_digest = if file_identity.canonical_path.as_os_str().is_empty() {
-            match &store {
-                DocumentStore::Resident(document) => document
-                    .encoded_bytes()
-                    .ok()
-                    .map(|bytes| gmark_paged_document::digest_bytes(&bytes)),
-                DocumentStore::Paged(_) => None,
+        let baseline_digest = if let DocumentStore::Resident(document) = &store {
+            // 摘要必须来自构造正文的同一份数据；重开路径可能读到随后写入的另一代文件。
+            if file_identity.len <= MAX_BASELINE_DIGEST_BYTES {
+                document.encoded_bytes().ok().map(|bytes| {
+                    // 导入时可以预选新的保存编码。原始 UTF-8 输入仍以原有行尾和 BOM
+                    // 计算基线，不能把尚未写出的转换结果当成磁盘内容。
+                    if bytes.len() as u64 != file_identity.len {
+                        let original = document.source_document().serialized_bytes();
+                        if original.len() as u64 == file_identity.len {
+                            return gmark_paged_document::digest_bytes(&original);
+                        }
+                    }
+                    gmark_paged_document::digest_bytes(&bytes)
+                })
+            } else {
+                None
             }
         } else if file_identity.len <= MAX_BASELINE_DIGEST_BYTES {
             // 小文件基线摘要取实际磁盘旧字节；大文件不在打开时无界全量读，
@@ -352,6 +362,25 @@ impl DocumentSession {
             return current != persisted || self.format_metadata_dirty;
         }
         self.format_metadata_dirty || format_style_mismatch(current, persisted)
+    }
+
+    /// 自动合并仅在磁盘格式可证明兼容持久化基线时继续，避免抹去外部格式修改。
+    pub fn external_format_compatible(&self, disk_text: &str) -> bool {
+        let Some(baseline) = self.persisted_source_format.as_ref() else {
+            return false;
+        };
+        let disk = gmark_document::SourceDocument::new(disk_text).source_format();
+        if baseline.utf8_bom != disk.utf8_bom {
+            return false;
+        }
+        let baseline_summary = format_summary(baseline);
+        let disk_summary = format_summary(&disk);
+        if baseline_summary.line_endings == LineEndingStatus::Mixed
+            || disk_summary.line_endings == LineEndingStatus::Mixed
+        {
+            return baseline.endings == disk.endings;
+        }
+        !format_style_mismatch(disk_summary, baseline_summary)
     }
 
     /// 撤销/重做后按变更前后摘要重算显式格式脏标记；普通撤销保留其它格式状态，
@@ -457,10 +486,7 @@ fn format_summary(format: &SourceFormatSnapshot) -> SourceFormatSummary {
 
 /// 正文修改后只按换行风格比较是否发生显式元数据改变；相同 Uniform/None 风格下
 /// 增删行只改变数量，不应触发元数据冲突，Mixed 到 Uniform 的删除由显式脏标记区分。
-fn format_style_mismatch(
-    current: SourceFormatSummary,
-    persisted: SourceFormatSummary,
-) -> bool {
+fn format_style_mismatch(current: SourceFormatSummary, persisted: SourceFormatSummary) -> bool {
     match (persisted.line_endings, current.line_endings) {
         (LineEndingStatus::Uniform(a), LineEndingStatus::Uniform(b)) => a != b,
         (LineEndingStatus::Uniform(_), LineEndingStatus::Mixed) => true,
