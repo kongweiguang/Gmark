@@ -8,7 +8,7 @@ use gmark_application::workflows::{
     CloseWorkflowPhase, EncodingConversionDecision, ExternalConflictDecision,
 };
 use gmark_document_core::TextEncoding;
-use gmark_ui::text::{TextInput, TextInputEvent, TextInputOptions};
+use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 
 use crate::contracts::{AnyPaneItem, CommandDispatchResult, DocumentCommand, NoticeLevel};
@@ -73,9 +73,19 @@ impl Workbench {
                 });
                 let weak = cx.entity().downgrade();
                 cx.subscribe(&input, move |this, _, event: &TextInputEvent, cx| {
-                    if let TextInputEvent::Changed(_) = event {
-                        let _ = this;
-                        cx.notify();
+                    match event {
+                        TextInputEvent::Changed(_) => cx.notify(),
+                        // 单行输入框会消费 Tab 动作而不会冒泡到模态根键盘监听，
+                        // 这里把遍历意图交回统一模态焦点状态，在下一帧修正焦点。
+                        TextInputEvent::HostAction(TextInputHostAction::Tab) => {
+                            this.overlays.request_modal_focus_cycle(false);
+                            cx.notify();
+                        }
+                        TextInputEvent::HostAction(TextInputHostAction::BackTab) => {
+                            this.overlays.request_modal_focus_cycle(true);
+                            cx.notify();
+                        }
+                        _ => {}
                     }
                 })
                 .detach();

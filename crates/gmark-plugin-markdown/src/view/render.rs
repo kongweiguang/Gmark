@@ -40,11 +40,27 @@ impl MarkdownView {
     ) -> AnyElement {
         if self.link_completion.is_some() && self.pending_overlay_requests.is_empty() {
             let stale = self.link_completion.as_ref().is_some_and(|state| {
-                self.view_mode != MarkdownViewMode::Live
+                if self.view_mode != MarkdownViewMode::Live {
+                    return true;
+                }
+                let Some(block) = self.tree.block_entity_by_id(state.block_id) else {
+                    return true;
+                };
+                if block.read(cx).focus_handle.is_focused(window) {
+                    return false;
+                }
+                // 模态弹窗打开时焦点暂存到弹窗控件，不能因此丢掉未失效的补全会话；
+                // 只有焦点切到本视图其它块/表格单元格或视图根时，才按焦点离开原块清理。
+                self.focus_handle.is_focused(window)
                     || self
                         .tree
-                        .block_entity_by_id(state.block_id)
-                        .is_none_or(|block| !block.read(cx).focus_handle.is_focused(window))
+                        .visible_blocks()
+                        .iter()
+                        .any(|visible| visible.entity.read(cx).focus_handle.is_focused(window))
+                    || self
+                        .table_cells
+                        .values()
+                        .any(|binding| binding.cell.read(cx).focus_handle.is_focused(window))
             });
             if stale {
                 self.link_completion = None;
@@ -107,6 +123,10 @@ impl MarkdownView {
             .debug_selector(|| format!("markdown-view-{}", self.view_mode.as_session_str()))
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                if this.pending_context_paste_target.take().is_some() {
+                    cx.propagate();
+                    return;
+                }
                 if this.cancel_workspace_link_completion(cx)
                     || crate::blocks::dismiss_all_transient_block_menus(cx)
                 {
@@ -838,6 +858,12 @@ impl MarkdownView {
                 }
             }))
             .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
+                // 右键菜单目标存在时 Escape 只收起窗口级菜单并保留跨块选区，
+                // 让事件继续冒泡到 Workbench 的 OverlayStack 执行关闭。
+                if this.pending_context_paste_target.take().is_some() {
+                    cx.propagate();
+                    return;
+                }
                 let closed_menus = crate::blocks::dismiss_all_transient_block_menus(cx);
                 if closed_menus {
                     cx.refresh_windows();
@@ -882,7 +908,7 @@ impl MarkdownView {
                         cx.refresh_windows();
                     }
                     cx.stop_propagation();
-                    this.open_editor_context_menu(
+                    this.open_blank_editor_context_menu(
                         f32::from(event.position.x),
                         f32::from(event.position.y),
                         window,

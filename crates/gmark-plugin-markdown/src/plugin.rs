@@ -282,6 +282,12 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
         self.view.read(cx).focus_handle(cx)
     }
 
+    /// 模态/浮层关闭后优先恢复到实际聚焦块，避免只返回视图根导致 Ctrl+V 与输入失效；
+    /// 常规标签打开与模式切换仍使用 `focus_handle` 以保持既有焦点策略。
+    fn restore_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.view.read(cx).restore_focus_handle(cx)
+    }
+
     fn view(&self) -> AnyView {
         self.view.clone().into()
     }

@@ -620,8 +620,22 @@ impl MarkdownView {
             {
                 eprintln!("markdown crash recovery cleanup after reload failed: {error}");
             }
+            let reload_focus = (self.view_mode == super::MarkdownViewMode::Live).then(|| {
+                let previous_focus = self
+                    .active_block_id
+                    .and_then(|entity_id| self.editable_block_by_id(entity_id, cx))
+                    .map(|block| block.read(cx).focus_handle.clone());
+                super::PendingReloadFocusRestore {
+                    document_id: self.document.document_id(),
+                    previous_focus,
+                }
+            });
+            // 新树安装前结束 reloading 只读门禁，否则复用/重建的块会被标记只读，
+            // 模态关闭后即使焦点恢复也无法接受输入。
+            self.reloading = false;
             self.sync_source_surface_from_shared(cx);
             self.rebuild_projection_from_document(cx);
+            self.pending_reload_focus = reload_focus;
             self.schedule_reading_restore_after_reload(cx);
             self.refresh_footnote_registry(cx);
             self.sync_derived_after_tree_ready(cx);

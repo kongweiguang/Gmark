@@ -8,6 +8,7 @@
 //! - 打开模态弹窗时强制自动收起瞬态浮层；模态激活期间拒绝瞬态浮层覆盖其上；
 //! - Escape、失焦收起与原焦点恢复收口在本状态机统一管理。
 
+mod modal_focus;
 mod render;
 mod render_modals;
 mod render_modals_content;
@@ -19,11 +20,12 @@ use std::path::PathBuf;
 use gmark_application::workflows::CloseTargetScope;
 use gmark_document_core::TextEncoding;
 use gmark_document_runtime::DocumentId;
-use gpui::{FocusHandle, SharedString, Window};
+use gpui::{App, FocusHandle, SharedString, Window};
 
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
+pub(crate) use modal_focus::{ModalFocusControl, ModalFocusState};
 pub(crate) use render::resolve_diagram_viewport_size;
 pub use render::{DiagramZoomAction, OverlayRenderCallbacks, render_overlay_stack};
 pub use status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
@@ -380,6 +382,7 @@ pub struct OverlayStack {
     modal: Option<ModalDialogState>,
     transient: Option<TransientOverlayState>,
     saved_focus: Option<FocusHandle>,
+    modal_focus: Option<ModalFocusState>,
 }
 
 impl OverlayStack {
@@ -427,11 +430,56 @@ impl OverlayStack {
 
     /// 打开模态弹窗：自动收起所有瞬态浮层，并仅在首次进入浮层栈时捕获原焦点。
     pub fn open_modal(&mut self, modal: ModalDialogState, focus_to_restore: Option<FocusHandle>) {
+        self.open_modal_with_focus(modal, focus_to_restore, None);
+    }
+
+    /// 打开模态弹窗并绑定本窗口的焦点生命周期句柄表；同模态后台进度刷新可复用原句柄表。
+    pub(crate) fn open_modal_with_focus(
+        &mut self,
+        modal: ModalDialogState,
+        focus_to_restore: Option<FocusHandle>,
+        modal_focus: Option<ModalFocusState>,
+    ) {
         if self.saved_focus.is_none() {
             self.saved_focus = focus_to_restore;
         }
         self.transient = None;
         self.modal = Some(modal);
+        self.modal_focus = modal_focus;
+    }
+
+    /// 返回当前模态焦点状态供渲染层注册控件布局与绑定焦点句柄。
+    #[must_use]
+    pub(crate) fn modal_focus_state(&self) -> Option<&ModalFocusState> {
+        self.modal_focus.as_ref()
+    }
+
+    /// 在每帧渲染结束后修正模态焦点：首次进入默认安全操作，焦点逃逸或当前
+    /// 控件禁用/移除时回退到安全默认；必须由唯一工作台根渲染调用。
+    pub(crate) fn sync_modal_focus(&self, window: &mut Window, cx: &mut App) {
+        if self.modal.is_none() {
+            return;
+        }
+        if let Some(focus) = self.modal_focus.as_ref() {
+            focus.sync(window, cx);
+        }
+    }
+
+    /// 无窗口事件上下文（资源标题输入框 Tab 等）请求下一次渲染执行一次焦点循环。
+    pub(crate) fn request_modal_focus_cycle(&self, backwards: bool) {
+        if let Some(focus) = self.modal_focus.as_ref() {
+            focus.request_cycle(backwards);
+        }
+    }
+
+    /// 返回当前实际持有窗口焦点的模态控件标识，供焦点审计与回归断言使用。
+    #[must_use]
+    pub fn modal_focused_control(&self, window: &Window, cx: &App) -> Option<&'static str> {
+        let focus = self.modal_focus.as_ref()?;
+        let focused = window.focused(cx)?;
+        focus
+            .control_for_handle(&focused)
+            .map(ModalFocusControl::as_str)
     }
 
     /// 打开瞬态浮层：替换旧瞬态实现互斥；若当前存在模态弹窗则拒绝打开并返回 `false`。
@@ -466,6 +514,7 @@ impl OverlayStack {
         cx: &mut gpui::App,
     ) -> Option<ModalDialogState> {
         let closed = self.modal.take()?;
+        self.modal_focus = None;
         self.restore_focus_if_empty(window, cx);
         Some(closed)
     }
@@ -485,6 +534,7 @@ impl OverlayStack {
                 return OverlayDismissOutcome::BlockedByNonDismissibleModal;
             }
             self.modal = None;
+            self.modal_focus = None;
             self.restore_focus_if_empty(window, cx);
             return OverlayDismissOutcome::DismissedModal;
         }
@@ -506,6 +556,7 @@ impl OverlayStack {
     pub fn clear_all(&mut self, window: &mut Window, cx: &mut gpui::App) {
         self.transient = None;
         self.modal = None;
+        self.modal_focus = None;
         self.restore_focus_if_empty(window, cx);
     }
 

@@ -194,6 +194,18 @@ impl MarkdownView {
                 self.remeasure_rendered_entity(entity_id, cx);
                 self.request_typewriter_scroll();
             }
+            BlockEvent::RequestOpenEditorContextMenu {
+                position,
+                clean_offset,
+            } => {
+                self.handle_rendered_block_context_menu(
+                    entity_id,
+                    &block,
+                    *position,
+                    *clean_offset,
+                    cx,
+                );
+            }
             BlockEvent::SelectionChanged => {
                 self.active_block_id = Some(entity_id);
                 if self.pointer_block_drag.is_none() && self.cross_block_selection.is_some() {

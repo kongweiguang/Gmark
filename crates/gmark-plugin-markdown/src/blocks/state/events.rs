@@ -178,6 +178,11 @@ pub enum BlockEvent {
     /// Hosts with their own document model use this to translate the local
     /// block range into a stable source anchor without waiting for an edit.
     SelectionChanged,
+    /// 右键在真实命中的块/单元格上解析出 clean 文本偏移，交由视图保留或重定位选区并打开正文菜单。
+    RequestOpenEditorContextMenu {
+        position: Point<Pixels>,
+        clean_offset: usize,
+    },
     /// Resolve a focus or pointer intent only after the owning native composition ends.
     RequestImeInteraction { interaction: BlockImeInteraction },
     /// Native clipboard rejection is reported before Cut mutates the selection or document.

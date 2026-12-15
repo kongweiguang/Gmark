@@ -1,0 +1,487 @@
+// @author kongweiguang
+
+//! 模态弹窗统一键盘焦点生命周期：进入默认安全操作、Tab 循环、禁用/刷新修复与
+//! 焦点环渲染。
+//!
+//! 本模块只提供窗口级模态管理的焦点状态与按钮原语，不持有业务动作；所有焦点句柄
+//! 在模态打开时一次性分配并在同一模态生命周期内保持稳定，后台结果刷新只重建控件
+//! 布局快照而不重建句柄，避免焦点在加载态与就绪态之间丢失。
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gmark_ui::{
+    controls::{ButtonVariant, button_style},
+    theme::ThemeManager,
+    visual_preferences::VisualPreferencesManager,
+};
+use gpui::*;
+
+/// 模态内可聚焦控件的稳定逻辑标识。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ModalFocusControl {
+    Container,
+    Cancel,
+    Close,
+    Confirm,
+    Discard,
+    Save,
+    Reload,
+    SaveAs,
+    Overwrite,
+    Refresh,
+    PreviousBlock,
+    NextBlock,
+    KeepLocal,
+    KeepIncoming,
+    KeepBoth,
+    ApplyMerge,
+    WriteDisk,
+    EncodingKeepOriginal,
+    EncodingConvertUtf8,
+    DropOpenNewTab,
+    DropReplaceTab,
+    TableRowsDecrease,
+    TableRowsIncrease,
+    TableColsDecrease,
+    TableColsIncrease,
+    ResourceInput,
+    DiagramZoomOut,
+    DiagramZoomReset,
+    DiagramZoomIn,
+    DiagramZoomFit,
+    DiagramSaveSvg,
+}
+
+impl ModalFocusControl {
+    /// 返回供焦点审计与回归断言使用的稳定控件标识。
+    #[must_use]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Container => "container",
+            Self::Cancel => "cancel",
+            Self::Close => "close",
+            Self::Confirm => "confirm",
+            Self::Discard => "discard",
+            Self::Save => "save",
+            Self::Reload => "reload",
+            Self::SaveAs => "save_as",
+            Self::Overwrite => "overwrite",
+            Self::Refresh => "refresh",
+            Self::PreviousBlock => "previous_block",
+            Self::NextBlock => "next_block",
+            Self::KeepLocal => "keep_local",
+            Self::KeepIncoming => "keep_incoming",
+            Self::KeepBoth => "keep_both",
+            Self::ApplyMerge => "apply_merge",
+            Self::WriteDisk => "write_disk",
+            Self::EncodingKeepOriginal => "encoding_keep_original",
+            Self::EncodingConvertUtf8 => "encoding_convert_utf8",
+            Self::DropOpenNewTab => "drop_open_new_tab",
+            Self::DropReplaceTab => "drop_replace_tab",
+            Self::TableRowsDecrease => "table_rows_dec",
+            Self::TableRowsIncrease => "table_rows_inc",
+            Self::TableColsDecrease => "table_cols_dec",
+            Self::TableColsIncrease => "table_cols_inc",
+            Self::ResourceInput => "resource_input",
+            Self::DiagramZoomOut => "diagram_zoom_out",
+            Self::DiagramZoomReset => "diagram_zoom_reset",
+            Self::DiagramZoomIn => "diagram_zoom_in",
+            Self::DiagramZoomFit => "diagram_zoom_fit",
+            Self::DiagramSaveSvg => "diagram_save_svg",
+        }
+    }
+
+    /// 通过 `cx.focus_handle()` 预分配可复用的焦点句柄所需的全部按钮控件。
+    fn focusable_controls() -> &'static [Self] {
+        &[
+            Self::Cancel,
+            Self::Close,
+            Self::Confirm,
+            Self::Discard,
+            Self::Save,
+            Self::Reload,
+            Self::SaveAs,
+            Self::Overwrite,
+            Self::Refresh,
+            Self::PreviousBlock,
+            Self::NextBlock,
+            Self::KeepLocal,
+            Self::KeepIncoming,
+            Self::KeepBoth,
+            Self::ApplyMerge,
+            Self::WriteDisk,
+            Self::EncodingKeepOriginal,
+            Self::EncodingConvertUtf8,
+            Self::DropOpenNewTab,
+            Self::DropReplaceTab,
+            Self::TableRowsDecrease,
+            Self::TableRowsIncrease,
+            Self::TableColsDecrease,
+            Self::TableColsIncrease,
+            Self::DiagramZoomOut,
+            Self::DiagramZoomReset,
+            Self::DiagramZoomIn,
+            Self::DiagramZoomFit,
+            Self::DiagramSaveSvg,
+        ]
+    }
+}
+
+/// 当前帧渲染到的模态控件顺序与可用性快照。
+#[derive(Debug)]
+struct ModalFocusShared {
+    container: FocusHandle,
+    handles: HashMap<ModalFocusControl, FocusHandle>,
+    /// 按视觉顺序记录当前帧控件与是否可用；每帧渲染开始时清空重建。
+    layout: RefCell<Vec<(ModalFocusControl, bool)>>,
+    /// 新模态首次进入时置位，渲染结束由工作台消费并聚焦默认安全操作。
+    pending_initial: Cell<bool>,
+    /// 无窗口上下文（如 ResourceTitle 输入框事件）请求的下一次循环方向。
+    pending_cycle: Cell<Option<bool>>,
+}
+
+impl ModalFocusShared {
+    /// 仅收集当前帧可用控件，Tab 顺序与视觉注册顺序保持一致。
+    fn enabled_controls(&self) -> Vec<ModalFocusControl> {
+        self.layout
+            .borrow()
+            .iter()
+            .filter_map(|(control, enabled)| (*enabled).then_some(*control))
+            .collect()
+    }
+
+    /// 优先选择取消/关闭等安全操作；ResourceTitle 仍优先聚焦文本输入以保持
+    /// 现有输入兼容性。
+    fn safe_default_control(enabled: &[ModalFocusControl]) -> Option<ModalFocusControl> {
+        [
+            ModalFocusControl::ResourceInput,
+            ModalFocusControl::Cancel,
+            ModalFocusControl::Close,
+        ]
+        .into_iter()
+        .find(|control| enabled.contains(control))
+    }
+}
+
+/// 模态焦点状态的共享句柄包装；克隆共享同一句柄表与当帧布局。
+#[derive(Clone, Debug)]
+pub(crate) struct ModalFocusState {
+    shared: Rc<ModalFocusShared>,
+}
+
+impl ModalFocusState {
+    /// 为新打开的模态分配持久焦点句柄；`input_handle` 用于含内置输入框的弹窗。
+    #[must_use]
+    pub(crate) fn new(app: &App, input_handle: Option<FocusHandle>) -> Self {
+        let mut handles = HashMap::with_capacity(ModalFocusControl::focusable_controls().len());
+        for control in ModalFocusControl::focusable_controls() {
+            handles.insert(*control, app.focus_handle());
+        }
+        if let Some(handle) = input_handle {
+            handles.insert(ModalFocusControl::ResourceInput, handle);
+        }
+        Self {
+            shared: Rc::new(ModalFocusShared {
+                container: app.focus_handle(),
+                handles,
+                layout: RefCell::new(Vec::new()),
+                pending_initial: Cell::new(true),
+                pending_cycle: Cell::new(None),
+            }),
+        }
+    }
+
+    /// 返回模态根焦点句柄，供无按钮模态承接键盘事件并阻止焦点落回编辑器。
+    #[must_use]
+    pub(crate) fn container_handle(&self) -> FocusHandle {
+        self.shared.container.clone()
+    }
+
+    /// 返回指定控件的稳定焦点句柄。
+    #[must_use]
+    pub(crate) fn handle(&self, control: ModalFocusControl) -> Option<FocusHandle> {
+        self.shared.handles.get(&control).cloned()
+    }
+
+    /// 清空上一帧的控件布局；在模态开始渲染时调用，避免残留已移除的按钮。
+    pub(crate) fn reset_layout(&self) {
+        self.shared.layout.borrow_mut().clear();
+    }
+
+    /// 当前帧是否存在可用按钮/输入控件；无可用控件时模态根才需要自己承接焦点。
+    #[must_use]
+    pub(crate) fn has_enabled_controls(&self) -> bool {
+        self.shared
+            .layout
+            .borrow()
+            .iter()
+            .any(|(_, enabled)| *enabled)
+    }
+
+    /// 记录当前帧渲染的控件及其可用性，供焦点循环与刷新修复使用。
+    pub(crate) fn register(&self, control: ModalFocusControl, enabled: bool) {
+        if control == ModalFocusControl::Container {
+            return;
+        }
+        let mut layout = self.shared.layout.borrow_mut();
+        if let Some((_, existing_enabled)) = layout.iter_mut().find(|(item, _)| *item == control) {
+            *existing_enabled = enabled;
+        } else {
+            layout.push((control, enabled));
+        }
+    }
+
+    /// 通过事件无窗口上下文请求下一次渲染执行一次焦点循环。
+    pub(crate) fn request_cycle(&self, backwards: bool) {
+        self.shared.pending_cycle.set(Some(backwards));
+    }
+
+    /// 根据焦点句柄反查逻辑控件标识；容器也视为模态内部焦点。
+    #[must_use]
+    pub(crate) fn control_for_handle(&self, handle: &FocusHandle) -> Option<ModalFocusControl> {
+        if handle == &self.shared.container {
+            return Some(ModalFocusControl::Container);
+        }
+        self.shared
+            .handles
+            .iter()
+            .find_map(|(control, candidate)| (candidate == handle).then_some(*control))
+    }
+
+    /// 在可用控件间按 Tab/Shift+Tab 循环；禁用或已卸载控件自动跳过。
+    pub(crate) fn cycle_focus(&self, backwards: bool, window: &mut Window, cx: &mut App) {
+        let enabled = self.shared.enabled_controls();
+        self.cycle_with_enabled(backwards, &enabled, window, cx);
+    }
+
+    /// 打开或后台刷新后的焦点修正：首次进入默认安全操作，焦点逃逸或当前控件
+    /// 被禁用/移除时回到安全默认，避免 Enter/Space 误触危险操作。
+    pub(crate) fn sync(&self, window: &mut Window, cx: &mut App) {
+        let enabled = self.shared.enabled_controls();
+        if self.shared.pending_initial.replace(false) {
+            self.shared.pending_cycle.set(None);
+            self.focus_safe_default_or_container(&enabled, window, cx);
+            return;
+        }
+        if let Some(backwards) = self.shared.pending_cycle.take() {
+            self.cycle_with_enabled(backwards, &enabled, window, cx);
+            return;
+        }
+        let Some(focused) = window.focused(cx) else {
+            self.focus_safe_default_or_container(&enabled, window, cx);
+            return;
+        };
+        let Some(control) = self.control_for_handle(&focused) else {
+            self.focus_safe_default_or_container(&enabled, window, cx);
+            return;
+        };
+        if control == ModalFocusControl::Container {
+            if enabled.is_empty() {
+                return;
+            }
+            self.focus_safe_default_or_container(&enabled, window, cx);
+            return;
+        }
+        if !enabled.contains(&control) {
+            self.focus_safe_default_or_container(&enabled, window, cx);
+        }
+    }
+
+    fn focus_safe_default_or_container(
+        &self,
+        enabled: &[ModalFocusControl],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let target = ModalFocusShared::safe_default_control(enabled)
+            .and_then(|control| self.handle(control));
+        if let Some(handle) = target {
+            window.focus(&handle, cx);
+        } else {
+            window.focus(&self.shared.container, cx);
+        }
+    }
+
+    fn cycle_with_enabled(
+        &self,
+        backwards: bool,
+        enabled: &[ModalFocusControl],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if enabled.is_empty() {
+            window.focus(&self.shared.container, cx);
+            return;
+        }
+        let next_handle = window
+            .focused(cx)
+            .and_then(|handle| self.control_for_handle(&handle))
+            .and_then(|current| {
+                let layout = self.shared.layout.borrow();
+                let current_index = layout.iter().position(|(control, _)| *control == current)?;
+                let len = layout.len();
+                for step in 1..=len {
+                    let index = if backwards {
+                        (current_index + len - (step % len)) % len
+                    } else {
+                        (current_index + step) % len
+                    };
+                    if let Some((control, true)) = layout.get(index) {
+                        return self.handle(*control);
+                    }
+                }
+                None
+            })
+            .or_else(|| {
+                let fallback = if backwards {
+                    enabled.last().copied()
+                } else {
+                    ModalFocusShared::safe_default_control(enabled)
+                        .or_else(|| enabled.first().copied())
+                };
+                fallback.and_then(|control| self.handle(control))
+            });
+        if let Some(handle) = next_handle {
+            window.focus(&handle, cx);
+        } else {
+            window.focus(&self.shared.container, cx);
+        }
+    }
+}
+
+/// 工作台模态按钮元素：复用 `gmark_ui::controls::button_style` 的主题色与语义层级，
+/// 但始终保留固定宽度边框作为焦点环载体，使焦点态只换边框颜色而不改变盒尺寸。
+type ModalActivate = Rc<dyn Fn(&mut Window, &mut App)>;
+
+struct ModalActionButton {
+    id: &'static str,
+    label: SharedString,
+    variant: ButtonVariant,
+    disabled: bool,
+    focus_handle: Option<FocusHandle>,
+    activate: ModalActivate,
+}
+
+/// 手写 `IntoElement` 而不是派生：工作台在 Windows 非测试目标不直接依赖 `gpui_kit`，
+/// 派生宏会按测试依赖生成该路径并导致库构建失败；这里直接经 GPUI 的 `ViewElement` 适配
+/// `RenderOnce` 组件，保持与派生相同的布局、缓存和预绘制语义，不新增依赖清单变更。
+impl IntoElement for ModalActionButton {
+    type Element = ViewElement<Self>;
+
+    fn into_element(self) -> Self::Element {
+        ViewElement::new(self)
+    }
+
+    fn into_any_element(self) -> AnyElement {
+        Element::into_any(self.into_element())
+    }
+}
+
+impl RenderOnce for ModalActionButton {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let preferences = VisualPreferencesManager::resolved_in(cx);
+        let style = button_style(&theme, self.variant, self.disabled, preferences);
+        let dimensions = &theme.dimensions;
+        let typography = &theme.typography;
+        let height = dimensions.dialog_button_height;
+        let padding_x = dimensions.dialog_button_padding_x;
+        let radius = (dimensions.dialog_radius - 6.0).clamp(8.0, 12.0);
+        let text_size = typography.dialog_button_size;
+        let border_width = dimensions.dialog_border_width;
+        let border_base = if style.bordered {
+            style.border
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.0)
+        };
+        let hover_background = style.hover_background;
+        let pressed_background = style.pressed_background;
+        let focus_ring = style.focus_ring;
+        let id = self.id;
+        let label = self.label;
+        let accessibility_label = label.clone();
+        let mut element = div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .role(Role::Button)
+            .aria_label(accessibility_label)
+            .h(px(height))
+            .min_w(px(64.0))
+            .px(px(padding_x))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .line_height(relative(1.0))
+            .rounded(px(radius))
+            .border(px(border_width))
+            .border_color(border_base)
+            .bg(style.background)
+            .text_size(px(text_size))
+            .font_weight(typography.dialog_button_weight.to_font_weight())
+            .text_color(style.text)
+            .child(label);
+        if self.disabled {
+            return element;
+        }
+        let click = Rc::clone(&self.activate);
+        element = element
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_background))
+            .active(move |style| style.bg(pressed_background))
+            .on_click(move |event, window, cx| {
+                // 原生 KeyUp 也会合成键盘点击；键盘激活统一由 on_key_down 处理，
+                // 避免真实桌面按键一次触发两次动作。
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    return;
+                }
+                click(window, cx);
+            });
+        if let Some(handle) = self.focus_handle {
+            let key_activate = self.activate;
+            element = element
+                .tab_index(0)
+                .track_focus(&handle)
+                .focus(move |style| style.border_color(focus_ring))
+                .on_key_down(move |event, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        && !event.keystroke.modifiers.modified()
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        key_activate(window, cx);
+                    }
+                });
+        }
+        element
+    }
+}
+
+/// 构造带统一焦点生命周期与清晰焦点环的模态操作按钮。
+pub(crate) fn modal_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    variant: ButtonVariant,
+    disabled: bool,
+    control: ModalFocusControl,
+    focus: Option<&ModalFocusState>,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    if let Some(focus) = focus {
+        focus.register(control, !disabled);
+    }
+    let focus_handle = focus.and_then(|focus| focus.handle(control));
+    ModalActionButton {
+        id,
+        label: label.into(),
+        variant,
+        disabled,
+        focus_handle,
+        activate: Rc::new(activate),
+    }
+    .into_any_element()
+}

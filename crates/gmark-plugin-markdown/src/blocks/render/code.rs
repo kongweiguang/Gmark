@@ -416,8 +416,27 @@ impl Block {
             let move_block = weak_block.clone();
             let up_block = weak_block.clone();
             let out_block = weak_block.clone();
+            let context_geometry = Rc::clone(&slice_geometry);
+            let context_block = weak_block.clone();
             code_body = code_body
                 .child(element)
+                .on_mouse_down(MouseButton::Right, move |event, _window, cx| {
+                    let Some(geometry) = context_geometry.borrow().clone() else {
+                        return;
+                    };
+                    let Some(offset) = geometry.offset_for_position(event.position) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let position = event.position;
+                    let _ = context_block.update(cx, |block, cx| {
+                        let clean_offset = block.pointer_clean_offset(offset);
+                        cx.emit(BlockEvent::RequestOpenEditorContextMenu {
+                            position,
+                            clean_offset,
+                        });
+                    });
+                })
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     let Some(geometry) = slice_geometry.borrow().clone() else {
                         return;

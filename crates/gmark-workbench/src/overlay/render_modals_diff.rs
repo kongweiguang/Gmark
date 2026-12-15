@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gmark_ui::{
-    controls::{Button, ButtonVariant, Dialog, DialogFooter, DialogHeader},
+    controls::{ButtonVariant, Dialog, DialogFooter, DialogHeader},
     i18n::I18nStrings,
     theme::Theme,
 };
@@ -22,6 +22,7 @@ use crate::document_diff::{
 };
 
 use super::DocumentDiffAction;
+use super::modal_focus::{ModalFocusControl, ModalFocusState, modal_button};
 use super::render::OverlayRenderCallbacks;
 use super::render_modals::ModalActionCallback;
 
@@ -35,21 +36,27 @@ const INLINE_CONTEXT_BREAKPOINT_PX: f32 = 760.0;
 type DiffActionHandler = Rc<dyn Fn(DocumentDiffAction, &mut Window, &mut App)>;
 
 /// 构造差异弹窗统一动作按钮；禁用态仍保留原尺寸，避免状态变化引起布局抖动。
+#[allow(clippy::too_many_arguments)]
 fn diff_button(
     id: &'static str,
+    control: ModalFocusControl,
     label: impl Into<SharedString>,
     variant: ButtonVariant,
     disabled: bool,
     action: DocumentDiffAction,
     handler: &DiffActionHandler,
-) -> Button {
+    focus: Option<&ModalFocusState>,
+) -> AnyElement {
     let handler = Rc::clone(handler);
-    Button::new(id)
-        .debug_selector(id)
-        .label(label)
-        .variant(variant)
-        .disabled(disabled)
-        .on_click(move |_, window, cx| handler(action, window, cx))
+    modal_button(
+        id,
+        label,
+        variant,
+        disabled,
+        control,
+        focus,
+        move |window, cx| handler(action, window, cx),
+    )
 }
 
 /// 将任意场景的差异界面包装为统一模态弹窗；共享冲突与普通文件对比复用同一主体渲染。
@@ -68,6 +75,8 @@ pub(super) fn render_document_diff_dialog(
         } else {
             Rc::new(|_, _, _| {})
         };
+    let focus = callbacks.modal_focus.clone();
+    let focus = focus.as_ref();
     let narrow = callbacks
         .window_viewport_size
         .is_some_and(|(width, _)| width < INLINE_CONTEXT_BREAKPOINT_PX);
@@ -89,11 +98,13 @@ pub(super) fn render_document_diff_dialog(
         );
         footer = footer.child(diff_button(
             "wb-diff-cancel",
+            ModalFocusControl::Cancel,
             strings.external_change_cancel.clone(),
             ButtonVariant::Secondary,
             false,
             DocumentDiffAction::Cancel,
             &handler,
+            focus,
         ));
     } else if let Some(error) = &state.error {
         body = body.child(
@@ -109,45 +120,53 @@ pub(super) fn render_document_diff_dialog(
         );
         footer = footer.child(diff_button(
             "wb-diff-cancel",
+            ModalFocusControl::Cancel,
             strings.external_change_cancel.clone(),
             ButtonVariant::Secondary,
             false,
             DocumentDiffAction::Cancel,
             &handler,
+            focus,
         ));
         if state.scenario != DiffScenario::FileComparison && state.document_id.is_some() {
             footer = footer.child(diff_button(
                 "wb-diff-save-as",
+                ModalFocusControl::SaveAs,
                 strings.external_change_save_as.clone(),
                 ButtonVariant::Secondary,
                 false,
                 DocumentDiffAction::SaveAs,
                 &handler,
+                focus,
             ));
             if state.scenario == DiffScenario::ExternalConflict {
                 footer = footer.child(diff_button(
                     "wb-diff-overwrite",
+                    ModalFocusControl::Overwrite,
                     strings.external_change_overwrite.clone(),
                     ButtonVariant::Danger,
                     false,
                     DocumentDiffAction::Overwrite,
                     &handler,
+                    focus,
                 ));
             }
         }
         footer = footer.child(diff_button(
             "wb-diff-refresh",
+            ModalFocusControl::Refresh,
             crate::i18n::document_diff_refresh_label(strings),
             ButtonVariant::Primary,
             false,
             DocumentDiffAction::Refresh,
             &handler,
+            focus,
         ));
     } else if let Some(review) = state.review() {
         body = body.child(render_review_body(
-            review, narrow, theme, strings, body_size, small_size, &handler,
+            review, narrow, theme, strings, body_size, small_size, &handler, focus,
         ));
-        footer = append_review_actions(footer, review, state.scenario, &handler, strings);
+        footer = append_review_actions(footer, review, state.scenario, &handler, strings, focus);
     } else {
         body = body.child(
             div()
@@ -157,11 +176,13 @@ pub(super) fn render_document_diff_dialog(
         );
         footer = footer.child(diff_button(
             "wb-diff-cancel",
+            ModalFocusControl::Cancel,
             strings.external_change_cancel.clone(),
             ButtonVariant::Secondary,
             false,
             DocumentDiffAction::Cancel,
             &handler,
+            focus,
         ));
     }
 
@@ -190,12 +211,21 @@ pub(super) fn render_document_diff_dialog(
                     )
                 }),
         )
-        .child(body)
+        .child(
+            div()
+                .id("wb-diff-body-scroll")
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_y_scroll()
+                .child(body),
+        )
         .child(footer)
         .into_any_element()
 }
 
 /// 渲染就绪审阅主体：摘要、导航/块选择、活动块高亮、预览或降级摘要。
+#[allow(clippy::too_many_arguments)]
 fn render_review_body(
     review: &DiffReview,
     narrow: bool,
@@ -204,6 +234,7 @@ fn render_review_body(
     body_size: f32,
     small_size: f32,
     handler: &DiffActionHandler,
+    focus: Option<&ModalFocusState>,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let summary_text = crate::i18n::document_diff_summary(review.outcome().summary(), strings);
@@ -255,22 +286,27 @@ fn render_review_body(
             )
             .child(diff_button(
                 "wb-diff-prev",
+                ModalFocusControl::PreviousBlock,
                 crate::i18n::document_diff_previous_label(strings),
                 ButtonVariant::Secondary,
                 prev_disabled,
                 DocumentDiffAction::PreviousBlock,
                 handler,
+                focus,
             ))
             .child(diff_button(
                 "wb-diff-next",
+                ModalFocusControl::NextBlock,
                 crate::i18n::document_diff_next_label(strings),
                 ButtonVariant::Secondary,
                 next_disabled,
                 DocumentDiffAction::NextBlock,
                 handler,
+                focus,
             ))
             .child(diff_button(
                 "wb-diff-keep-local",
+                ModalFocusControl::KeepLocal,
                 crate::i18n::document_diff_choice_label(BlockChoice::KeepLocal, strings),
                 if active_choice == Some(BlockChoice::KeepLocal) {
                     ButtonVariant::Primary
@@ -280,9 +316,11 @@ fn render_review_body(
                 choice_disabled,
                 DocumentDiffAction::SetChoice(BlockChoice::KeepLocal),
                 handler,
+                focus,
             ))
             .child(diff_button(
                 "wb-diff-keep-incoming",
+                ModalFocusControl::KeepIncoming,
                 crate::i18n::document_diff_choice_label(BlockChoice::KeepIncoming, strings),
                 if active_choice == Some(BlockChoice::KeepIncoming) {
                     ButtonVariant::Primary
@@ -292,9 +330,11 @@ fn render_review_body(
                 choice_disabled,
                 DocumentDiffAction::SetChoice(BlockChoice::KeepIncoming),
                 handler,
+                focus,
             ))
             .child(diff_button(
                 "wb-diff-keep-both",
+                ModalFocusControl::KeepBoth,
                 crate::i18n::document_diff_choice_label(BlockChoice::KeepBoth, strings),
                 if active_choice == Some(BlockChoice::KeepBoth) {
                     ButtonVariant::Primary
@@ -304,6 +344,7 @@ fn render_review_body(
                 choice_disabled,
                 DocumentDiffAction::SetChoice(BlockChoice::KeepBoth),
                 handler,
+                focus,
             ));
         controls = controls.when(review.is_applied(), |this| {
             this.child(
@@ -565,7 +606,9 @@ fn render_side_panel(
                     };
                     div()
                         .id(("wb-diff-row", row_index))
+                        .flex_shrink_0()
                         .min_h(px(16.0))
+                        .line_height(relative(1.35))
                         .flex()
                         .flex_wrap()
                         .children(pieces.into_iter().map(move |(content, highlighted)| {
@@ -622,6 +665,8 @@ fn render_preview_panel(
         .child(
             div()
                 .id("wb-diff-preview-scroll")
+                .debug_selector(|| "wb-diff-preview-scroll".to_owned())
+                .flex_shrink_0()
                 .max_h(px(140.0))
                 .overflow_y_scroll()
                 .rounded(px(5.0))
@@ -631,9 +676,13 @@ fn render_preview_panel(
                 .p(px(8.0))
                 .flex()
                 .flex_col()
-                .children(bounded.split('\n').map(|line| {
+                .children(bounded.split('\n').enumerate().map(|(line_index, line)| {
                     div()
+                        .id(("wb-diff-preview-line", line_index))
+                        .debug_selector(move || format!("wb-diff-preview-line-{line_index}"))
+                        .flex_shrink_0()
                         .min_h(px(15.0))
+                        .line_height(relative(1.35))
                         .text_size(px(small_size))
                         .text_color(wb.text_primary)
                         .child(line.trim_end_matches('\r').to_owned())
@@ -694,16 +743,19 @@ fn append_review_actions(
     scenario: DiffScenario,
     handler: &DiffActionHandler,
     strings: &I18nStrings,
+    focus: Option<&ModalFocusState>,
 ) -> DialogFooter {
     let readonly = review.is_readonly();
     let applied = review.is_applied();
     footer = footer.child(diff_button(
         "wb-diff-cancel",
+        ModalFocusControl::Cancel,
         strings.external_change_cancel.clone(),
         ButtonVariant::Secondary,
         false,
         DocumentDiffAction::Cancel,
         handler,
+        focus,
     ));
     if scenario == DiffScenario::FileComparison {
         let can_save = !readonly
@@ -714,39 +766,47 @@ fn append_review_actions(
             && review.has_changes();
         footer = footer.child(diff_button(
             "wb-diff-save-as",
+            ModalFocusControl::SaveAs,
             strings.external_change_save_as.clone(),
             ButtonVariant::Primary,
             !can_save,
             DocumentDiffAction::SaveAs,
             handler,
+            focus,
         ));
     } else {
         if !applied {
             footer = footer.child(diff_button(
                 "wb-diff-reload",
+                ModalFocusControl::Reload,
                 strings.external_change_reload.clone(),
                 ButtonVariant::Secondary,
                 false,
                 DocumentDiffAction::Reload,
                 handler,
+                focus,
             ));
         }
         footer = footer.child(diff_button(
             "wb-diff-save-as",
+            ModalFocusControl::SaveAs,
             strings.external_change_save_as.clone(),
             ButtonVariant::Secondary,
             false,
             DocumentDiffAction::SaveAs,
             handler,
+            focus,
         ));
         if !applied {
             footer = footer.child(diff_button(
                 "wb-diff-overwrite",
+                ModalFocusControl::Overwrite,
                 strings.external_change_overwrite.clone(),
                 ButtonVariant::Danger,
                 false,
                 DocumentDiffAction::Overwrite,
                 handler,
+                focus,
             ));
         }
         if !readonly && !applied {
@@ -757,32 +817,38 @@ fn append_review_actions(
                 && review.has_changes();
             footer = footer.child(diff_button(
                 "wb-diff-apply",
+                ModalFocusControl::ApplyMerge,
                 crate::i18n::document_diff_apply_merge_label(strings),
                 ButtonVariant::Primary,
                 !can_apply,
                 DocumentDiffAction::ApplyMerge,
                 handler,
+                focus,
             ));
         }
         if applied {
             footer = footer.child(diff_button(
                 "wb-diff-write",
+                ModalFocusControl::WriteDisk,
                 crate::i18n::document_diff_write_disk_label(strings),
                 ButtonVariant::Primary,
                 false,
                 DocumentDiffAction::WriteDisk,
                 handler,
+                focus,
             ));
         }
     }
     if review.is_invalidated() || review.draft_error().is_some() {
         footer = footer.child(diff_button(
             "wb-diff-refresh",
+            ModalFocusControl::Refresh,
             crate::i18n::document_diff_refresh_label(strings),
             ButtonVariant::Secondary,
             false,
             DocumentDiffAction::Refresh,
             handler,
+            focus,
         ));
     }
     footer

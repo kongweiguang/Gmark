@@ -162,6 +162,29 @@ impl Block {
         true
     }
 
+    /// 右键由真实命中的块/单元格解析 clean 偏移并上送视图；表格容器让空白冒泡，
+    /// 避免把整张表格误当可写目标或在焦点外回退到其它块。
+    pub fn on_context_menu_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind() == BlockKind::Table && self.table_runtime.is_some() {
+            return;
+        }
+        if crate::blocks::dismiss_all_transient_block_menus(cx) {
+            cx.refresh_windows();
+        }
+        cx.stop_propagation();
+        let display_offset = self.index_for_mouse_position(event.position);
+        let clean_offset = self.pointer_clean_offset(display_offset);
+        cx.emit(BlockEvent::RequestOpenEditorContextMenu {
+            position: event.position,
+            clean_offset,
+        });
+    }
+
     /// Route mouse-down through stable text offsets while leaving explicit
     /// resource and image controls in charge of their own gestures.
     pub fn on_mouse_down(
@@ -397,6 +420,112 @@ impl Block {
         {
             self.open_rendered_link(&link, cx);
         }
+    }
+
+    /// 右键命中链接判定：普通文本复用既有排版几何命中；未聚焦的混合行内视觉块按同帧
+    /// 片段边界核对，只有指针确实落在链接片段内且解析目标非空时返回与 Ctrl+单击一致的目标。
+    pub fn context_link_hit_at(
+        &self,
+        position: Point<Pixels>,
+        clean_offset: usize,
+    ) -> Option<super::InlineLinkHit> {
+        if self.is_source_raw_mode() || self.uses_rendered_html_selection() {
+            return None;
+        }
+        if self.has_mixed_inline_visuals() && !self.has_active_inline_projection() {
+            let segments = self.mixed_inline_segment_bounds.lock().ok()?;
+            let (range, _) = segments.iter().find(|(_, bounds)| {
+                position.x >= bounds.left()
+                    && position.x <= bounds.right()
+                    && position.y >= bounds.top()
+                    && position.y <= bounds.bottom()
+            })?;
+            return self.inline_spans().iter().find_map(|span| {
+                let link = span.link.as_ref()?;
+                (span.range.start <= range.start
+                    && range.end <= span.range.end
+                    && span.range.start <= clean_offset
+                    && clean_offset <= span.range.end
+                    && !link.open_target.trim().is_empty())
+                .then(|| link.clone())
+            });
+        }
+        let link = self.pointer_link_hit(position)?;
+        (!link.open_target.trim().is_empty()).then_some(link)
+    }
+
+    /// 判断指针是否落在给定 clean 选区的可视高亮几何内。
+    /// 右键命中偏移落在选区 start/end 时仅凭字节偏移无法区分选区内与边缘外，
+    /// 必须复用真实排版/混合片段/HTML 流几何复核，避免边缘外右键误保留选区导致粘贴覆盖。
+    pub fn pointer_in_clean_selection(
+        &self,
+        position: Point<Pixels>,
+        clean_range: &Range<usize>,
+    ) -> bool {
+        if clean_range.is_empty() {
+            return false;
+        }
+        let inside = |bounds: &Bounds<Pixels>| {
+            position.x >= bounds.left()
+                && position.x < bounds.right()
+                && position.y >= bounds.top()
+                && position.y < bounds.bottom()
+        };
+        if let (Some(bounds), Some(lines)) = (self.last_bounds, self.last_layout.as_ref()) {
+            let display_text = self.display_text();
+            let display_range = self.clean_to_current_range(clean_range.clone());
+            if display_range.start < display_range.end && display_range.end <= display_text.len() {
+                let segments = crate::blocks::element::range_segment_bounds(
+                    lines,
+                    bounds,
+                    self.last_line_height,
+                    display_text,
+                    display_range,
+                    self.text_align(),
+                );
+                if !segments.is_empty() {
+                    return segments.iter().any(&inside);
+                }
+            }
+        }
+        if let Ok(segments) = self.mixed_inline_segment_bounds.lock()
+            && !segments.is_empty()
+        {
+            return segments.iter().any(|(range, bounds)| {
+                !range.is_empty()
+                    && range.start >= clean_range.start
+                    && range.end <= clean_range.end
+                    && inside(bounds)
+            });
+        }
+        if let Ok(segments) = self.html_flow_segments.lock() {
+            let text = self.selectable_display_text();
+            for segment in segments.iter() {
+                let start = clean_range.start.max(segment.text_range.start);
+                let end = clean_range.end.min(segment.text_range.end);
+                if start >= end {
+                    continue;
+                }
+                let Some(segment_text) = text.get(segment.text_range.clone()) else {
+                    continue;
+                };
+                let local_range =
+                    (start - segment.text_range.start)..(end - segment.text_range.start);
+                for bounds in crate::blocks::element::range_segment_bounds(
+                    &segment.lines,
+                    segment.bounds,
+                    segment.line_height,
+                    segment_text,
+                    local_range,
+                    gpui::TextAlign::Left,
+                ) {
+                    if inside(&bounds) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Resolve an inline link from the last stable layout so menu actions cannot use stale hit data.

@@ -20,7 +20,11 @@ use super::mode::overlay_kind;
 
 impl MarkdownView {
     /// 将待投递的浮层请求排入视图队列，在下一渲染帧经 `window.defer` 安全转发至 `Workbench` `OverlayStack`。
+    /// 收起瞬态浮层时同步清理本次右键目标，防止取消后的旧目标被后续命令误用。
     pub(super) fn queue_overlay_request(&mut self, request: OverlayRequest) {
+        if matches!(request, OverlayRequest::DismissTransient) {
+            self.pending_context_paste_target = None;
+        }
         self.pending_overlay_requests.push(request);
     }
 
@@ -60,6 +64,12 @@ impl MarkdownView {
                 self.emit_notice_deferred(level, message, window, cx);
             }
         }
+        if self.pending_focus_block.is_some() {
+            // 显式导航/命令已登记新焦点目标时，旧的延迟重载恢复不得反盖它。
+            self.pending_reload_focus = None;
+        } else {
+            self.flush_pending_reload_focus(window, cx);
+        }
         if let Some(target_id) = self.pending_focus_block.take() {
             let target_block = self.tree.block_entity_by_id(target_id).or_else(|| {
                 self.table_cells
@@ -98,6 +108,62 @@ impl MarkdownView {
         if std::mem::take(&mut self.pending_insert_resource_prompt) {
             self.prompt_insert_resource(window, cx);
         }
+    }
+
+    /// 在投影安装完成后校验重载焦点意图并恢复 Live 编辑块：
+    /// 仅当文档身份未变、仍为 Live 且窗口焦点仍停在旧块/视图根（或尚未聚焦）时执行，
+    /// 防止切换窗格、打开新模态或视图模式变化后的陈旧恢复抢走用户焦点。
+    fn flush_pending_reload_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(intent) = self.pending_reload_focus.as_ref() else {
+            return;
+        };
+        if self.view_mode != super::MarkdownViewMode::Live
+            || self.document.document_id() != intent.document_id
+        {
+            self.pending_reload_focus = None;
+            return;
+        }
+        if self.projection_runtime.pending_install.is_some() {
+            return;
+        }
+        let Some(intent) = self.pending_reload_focus.take() else {
+            return;
+        };
+        let focused = window.focused(cx);
+        let focus_still_owned = focused.is_none()
+            || focused.as_ref() == Some(&self.focus_handle)
+            || focused == intent.previous_focus;
+        if !focus_still_owned {
+            return;
+        }
+        let target = self
+            .active_block_id
+            .and_then(|entity_id| self.editable_block_by_id(entity_id, cx))
+            .or_else(|| {
+                self.tree
+                    .visible_blocks()
+                    .first()
+                    .map(|visible| visible.entity.clone())
+            });
+        let Some(block) = target else {
+            return;
+        };
+        let handle = block.read(cx).focus_handle.clone();
+        let view_root = self.focus_handle.clone();
+        let previous_focus = intent.previous_focus;
+        window.focus(&handle, cx);
+        window.defer(cx, move |window, cx| {
+            if !handle.is_focused(window) {
+                let focused = window.focused(cx);
+                let still_stale = focused.is_none()
+                    || focused.as_ref() == Some(&view_root)
+                    || focused == previous_focus;
+                if still_stale {
+                    window.focus(&handle, cx);
+                }
+            }
+            window.refresh();
+        });
     }
 
     /// 经 `window.defer` 安全投递一条 `PaneItemEvent` 给宿主 `Workbench`。
@@ -296,8 +362,9 @@ impl MarkdownView {
         true
     }
 
-    /// 通知 `Workbench` 收起当前瞬态浮层。
-    pub fn dismiss_transient_overlay(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 通知 `Workbench` 收起当前瞬态浮层，并清理右键目标避免取消后误开旧链接或旧粘贴目标。
+    pub fn dismiss_transient_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_context_paste_target = None;
         self.emit_pane_event(
             PaneItemEvent::RequestOverlay {
                 item_id: self.item_id,

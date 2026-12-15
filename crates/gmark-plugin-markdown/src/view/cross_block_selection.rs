@@ -425,6 +425,7 @@ impl MarkdownView {
         if event.modifiers.secondary(cx) {
             return;
         }
+        self.pending_context_paste_target = None;
         self.clear_cross_block_selection(cx);
 
         let Some((_, target_entity, clean_offset)) =
@@ -563,14 +564,23 @@ impl MarkdownView {
         self.pointer_block_drag = None;
     }
 
-    /// 清除非当前点击块的局部单块选区，避免 Preview 模式下切换点击后残留多个孤立高亮块。
-    fn clear_other_blocks_local_selection(&self, keep_block: EntityId, cx: &mut Context<Self>) {
-        let blocks: Vec<Entity<Block>> = self
+    /// 清除非当前点击块的局部单块选区，同时覆盖表格单元格，避免 Preview 或右键换块后残留多个高亮块。
+    pub(super) fn clear_other_blocks_local_selection(
+        &self,
+        keep_block: EntityId,
+        cx: &mut Context<Self>,
+    ) {
+        let mut blocks: Vec<Entity<Block>> = self
             .tree
             .visible_blocks()
             .iter()
             .map(|item| item.entity.clone())
             .collect();
+        blocks.extend(
+            self.table_cells
+                .values()
+                .map(|binding| binding.cell.clone()),
+        );
         for block in blocks {
             if block.entity_id() == keep_block {
                 continue;
@@ -584,6 +594,116 @@ impl MarkdownView {
                 });
             }
         }
+    }
+
+    /// 判断右键命中的块、偏移与指针几何是否仍落在既有跨块选区内；边界偏移必须由块内
+    /// 选区高亮几何复核，避免选区左右缘外紧邻右键误保留选区导致粘贴覆盖。
+    pub(super) fn cross_block_selection_contains_hit(
+        &self,
+        selection: &CrossBlockSelection,
+        entity_id: EntityId,
+        position: Point<Pixels>,
+        clean_offset: usize,
+        cx: &App,
+    ) -> bool {
+        if selection.anchor_block == selection.head_block {
+            let range = selection.anchor_offset.min(selection.head_offset)
+                ..selection.anchor_offset.max(selection.head_offset);
+            return entity_id == selection.anchor_block
+                && !range.is_empty()
+                && clean_offset >= range.start
+                && clean_offset <= range.end
+                && self
+                    .editable_block_by_id(entity_id, cx)
+                    .is_some_and(|block| {
+                        block.read(cx).pointer_in_clean_selection(position, &range)
+                    });
+        }
+        let positions: Option<(usize, usize, usize)> = (|| -> Option<(usize, usize, usize)> {
+            if self.tree.is_virtual() {
+                let records = self.virtual_logical_block_records();
+                let key_for = |id: EntityId| -> Option<uuid::Uuid> {
+                    self.tree
+                        .block_entity_by_id(id)
+                        .map(|block| block.read(cx).record.id)
+                        .or_else(|| self.tree.stable_block_record_id(id))
+                };
+                let position = |id: EntityId| -> Option<usize> {
+                    let key = key_for(id)?;
+                    records.iter().position(|(record_id, _)| *record_id == key)
+                };
+                Some((
+                    position(selection.anchor_block)?,
+                    position(selection.head_block)?,
+                    position(entity_id)?,
+                ))
+            } else {
+                let visible = self.visible_blocks_after_folds(cx);
+                let position = |id: EntityId| {
+                    visible
+                        .iter()
+                        .position(|item| item.entity.entity_id() == id)
+                };
+                Some((
+                    position(selection.anchor_block)?,
+                    position(selection.head_block)?,
+                    position(entity_id)?,
+                ))
+            }
+        })();
+        let Some((anchor_idx, head_idx, hit_idx)) = positions else {
+            return false;
+        };
+        let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
+            (
+                anchor_idx,
+                selection.anchor_offset,
+                head_idx,
+                selection.head_offset,
+            )
+        } else {
+            (
+                head_idx,
+                selection.head_offset,
+                anchor_idx,
+                selection.anchor_offset,
+            )
+        };
+        if hit_idx < start_idx || hit_idx > end_idx {
+            return false;
+        }
+        if hit_idx == start_idx {
+            if clean_offset < start_off {
+                return false;
+            }
+            if clean_offset > start_off {
+                return true;
+            }
+            let Some(block) = self.editable_block_by_id(entity_id, cx) else {
+                return false;
+            };
+            let block_len = block.read(cx).selectable_clean_text().len();
+            return start_off < block_len
+                && block
+                    .read(cx)
+                    .pointer_in_clean_selection(position, &(start_off..block_len));
+        }
+        if hit_idx == end_idx {
+            if clean_offset > end_off {
+                return false;
+            }
+            if clean_offset < end_off {
+                return true;
+            }
+            let Some(block) = self.editable_block_by_id(entity_id, cx) else {
+                return false;
+            };
+            return end_off > 0
+                && block
+                    .read(cx)
+                    .pointer_in_clean_selection(position, &(0..end_off));
+        }
+        true
     }
 
     /// 将窗口鼠标坐标命中到渲染列中的最近可见块及其稳定 clean 字节偏移。

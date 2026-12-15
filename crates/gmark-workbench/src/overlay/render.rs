@@ -19,7 +19,7 @@ use gpui::{prelude::FluentBuilder, *};
 
 use super::render_modals::render_modal;
 use super::status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
-use super::{DocumentDiffAction, OverlayStack, TransientOverlayState};
+use super::{DocumentDiffAction, ModalFocusState, OverlayStack, TransientOverlayState};
 use crate::contracts::DocumentCommand;
 use crate::i18n::current_i18n;
 
@@ -91,6 +91,7 @@ pub struct OverlayRenderCallbacks {
     pub status_picker_selected: Option<usize>,
     pub(crate) document_diff: Option<Arc<crate::document_diff::DiffDialogState>>,
     pub(crate) on_document_diff_action: Option<DocumentDiffActionHandler>,
+    pub(crate) modal_focus: Option<ModalFocusState>,
 }
 
 /// 差异弹窗动作回调类型别名，避免渲染回调字段出现嵌套函数 trait 类型。
@@ -111,7 +112,13 @@ pub fn render_overlay_stack(
     let strings = current_i18n(cx);
 
     if let Some(modal) = stack.modal() {
-        return Some(render_modal(modal, &mut callbacks, &theme, &strings));
+        let modal_focus = stack.modal_focus_state().cloned();
+        if let Some(focus) = modal_focus.as_ref() {
+            focus.reset_layout();
+        }
+        callbacks.modal_focus = modal_focus.clone();
+        let content = render_modal(modal, &mut callbacks, &theme, &strings);
+        return Some(wrap_modal_focus(content, modal_focus));
     }
     if let Some(transient) = stack.transient() {
         return Some(render_transient(
@@ -123,6 +130,37 @@ pub fn render_overlay_stack(
         ));
     }
     None
+}
+
+/// 将模态内容包裹在可聚焦的窗口级键盘作用域中，捕获 Tab/Shift+Tab 并阻止焦点
+/// 逃逸到底层编辑器；视觉表面仍由 `Dialog` 完整提供，不额外增加遮罩层。
+fn wrap_modal_focus(content: AnyElement, focus: Option<ModalFocusState>) -> AnyElement {
+    let Some(focus) = focus else {
+        return content;
+    };
+    let container = focus.container_handle();
+    // 有可用按钮/输入框时由具体控件持有焦点，避免点击弹窗空白面板把焦点抢到根节点；
+    // 无可用控件的模态（如不可取消导出进度）才由根容器直接承接键盘焦点。
+    let track_container = !focus.has_enabled_controls();
+    let mut wrapper = div()
+        .id("wb-modal-focus-root")
+        .debug_selector(|| "wb-modal-focus-root".to_owned())
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "tab" {
+                focus.cycle_focus(event.keystroke.modifiers.shift, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        });
+    if track_container {
+        wrapper = wrapper.track_focus(&container);
+    }
+    wrapper.child(content).into_any_element()
 }
 
 fn render_transient(

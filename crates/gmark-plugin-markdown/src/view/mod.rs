@@ -67,6 +67,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gmark_application::workflows::EncodingConversionGate;
+use gmark_document_runtime::DocumentId;
 use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEventSink, PaneItemId, SplitViewHost};
 use gmark_plugin_source::SourceSurfaceView;
@@ -133,6 +134,14 @@ pub struct CrossBlockSelection {
     pub head_offset: usize,
 }
 
+/// 重载后待恢复的 Live 编辑焦点意图：记录重载时的文档身份与原有效焦点句柄，
+/// 仅在实体安装完成且窗口焦点仍属于本视图旧块/根节点时恢复，避免陈旧或切换后抢焦点。
+#[derive(Clone)]
+pub(super) struct PendingReloadFocusRestore {
+    pub(super) document_id: Option<DocumentId>,
+    pub(super) previous_focus: Option<FocusHandle>,
+}
+
 /// 纯净的 Markdown 文档视图实体，直接挂载于 `Workbench` 窗格正文容器内。
 pub struct MarkdownView {
     pub(super) item_id: PaneItemId,
@@ -145,8 +154,12 @@ pub struct MarkdownView {
     pub(super) view_mode: MarkdownViewMode,
     pub(super) split_ratio: f32,
     pub(super) pending_overlay_requests: Vec<OverlayRequest>,
+    /// 本次右键菜单打开时捕获的粘贴目标；菜单命令消费后即清除，过期时拒绝而非回退。
+    pub(super) pending_context_paste_target: Option<context_menu::ContextPasteTarget>,
     pub(super) pending_notices: Vec<(NoticeLevel, SharedString)>,
     pub(super) pending_focus_block: Option<EntityId>,
+    /// 模态关闭后触发重载时，待新实体安装完成再校验恢复的编辑焦点意图。
+    pub(super) pending_reload_focus: Option<PendingReloadFocusRestore>,
     pub(super) pending_open_slash_menu_block: Option<EntityId>,
     pub(super) pending_ime_interactions: Vec<(Entity<Block>, BlockImeInteraction)>,
     pub(super) pending_insert_resource_prompt: bool,
@@ -247,6 +260,22 @@ impl Focusable for MarkdownView {
     }
 }
 
+impl MarkdownView {
+    /// 返回模态/浮层关闭后应恢复的键盘焦点句柄：Live 模式优先保留实际活动块，
+    /// 因为粘贴与输入 action 绑定在块实体上，只恢复视图根会丢失 Ctrl+V 与原块输入；
+    /// 其他模式仍沿用 `Focusable::focus_handle`（Source 源码表面、Preview/Split 视图根）。
+    pub fn restore_focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.view_mode == MarkdownViewMode::Live
+            && let Some(block) = self
+                .active_block_id
+                .and_then(|entity_id| self.editable_block_by_id(entity_id, cx))
+        {
+            return block.read(cx).focus_handle.clone();
+        }
+        <Self as Focusable>::focus_handle(self, cx)
+    }
+}
+
 impl Render for MarkdownView {
     /// 渲染纯净的 Markdown 内容区（不含任何窗口壳或全屏模态遮罩）。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -314,8 +343,10 @@ impl MarkdownView {
             view_mode: config.initial_mode,
             split_ratio: clamped_ratio,
             pending_overlay_requests: Vec::new(),
+            pending_context_paste_target: None,
             pending_notices: Vec::new(),
             pending_focus_block: None,
+            pending_reload_focus: None,
             pending_open_slash_menu_block: None,
             pending_ime_interactions: Vec::new(),
             pending_insert_resource_prompt: false,

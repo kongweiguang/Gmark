@@ -366,23 +366,36 @@ fn materialize_pasted_image(request: PastedImageRequest) -> anyhow::Result<Paste
 }
 
 impl MarkdownView {
-    /// 键盘与菜单粘贴共享的视图分派入口：一次快照、一次决策、一个事务。
+    /// 键盘与菜单粘贴共享的视图分派入口：一次快照、一次决策、一个事务，
+    /// 并在进入前清除可能遗留的右键目标，避免旧菜单目标干扰键盘焦点粘贴。
     pub(crate) fn handle_block_paste_request(
         &mut self,
         entity_id: EntityId,
         intent: PasteIntent,
         cx: &mut Context<Self>,
     ) {
+        // 键盘粘贴有明确焦点目标，清除可能遗留的右键菜单目标。
+        self.pending_context_paste_target = None;
         let _ = self.execute_smart_paste(Some(entity_id), intent, cx);
     }
 
     /// 右键粘贴复用视图分派，并在完成后通知脏状态，避免块内私有决策分叉。
+    /// 菜单目标在执行前复核修订、块身份和选区；空白/过期/IME 明确拒绝，不读取或写入正文。
     pub(crate) fn execute_smart_context_paste(
         &mut self,
+        target: Option<super::ContextPasteTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
-        let result = self.execute_smart_paste(None, PasteIntent::Smart, cx);
+        let explicit_target = match target {
+            None => None,
+            Some(target) => match self.validate_context_target(&target, cx) {
+                Some(super::ResolvedContextTarget::Block(entity_id)) => Some(entity_id),
+                Some(super::ResolvedContextTarget::CrossBlock) => None,
+                None => return CommandDispatchResult::Ignored,
+            },
+        };
+        let result = self.execute_smart_paste(explicit_target, PasteIntent::Smart, cx);
         if matches!(result, CommandDispatchResult::Handled) {
             self.emit_dirty_changed(window, cx);
         }
@@ -391,7 +404,11 @@ impl MarkdownView {
 
     /// Resolves an entity id through table-cell bindings before the visible tree
     /// so keyboard paste works identically inside table cells and paragraphs.
-    fn editable_block_by_id(&self, entity_id: EntityId, _cx: &App) -> Option<Entity<Block>> {
+    pub(in crate::view) fn editable_block_by_id(
+        &self,
+        entity_id: EntityId,
+        _cx: &App,
+    ) -> Option<Entity<Block>> {
         self.table_cells
             .get(&entity_id)
             .map(|binding| binding.cell.clone())
@@ -399,7 +416,8 @@ impl MarkdownView {
     }
 
     /// Executes one unified smart paste decision for keyboard, menu, context menu,
-    /// and cross-block selections without opening the clipboard a second time.
+    /// and cross-block selections without opening the clipboard a second time;
+    /// explicit targets reject stale identities instead of falling back to another block.
     fn execute_smart_paste(
         &mut self,
         target: Option<EntityId>,
@@ -413,16 +431,16 @@ impl MarkdownView {
         let rendered = self.prefers_rendered_block_context();
         let target_block = if crossing || !rendered {
             None
+        } else if let Some(entity_id) = target {
+            // 显式目标（键盘/右键菜单）失效时绝不回退到活动块或首块，避免错写其它段落。
+            self.editable_block_by_id(entity_id, cx)
         } else {
-            target
-                .and_then(|entity_id| self.editable_block_by_id(entity_id, cx))
-                .or_else(|| self.active_editable_block(cx))
-                .or_else(|| {
-                    self.tree
-                        .visible_blocks()
-                        .first()
-                        .map(|visible| visible.entity.clone())
-                })
+            self.active_editable_block(cx).or_else(|| {
+                self.tree
+                    .visible_blocks()
+                    .first()
+                    .map(|visible| visible.entity.clone())
+            })
         };
 
         let (surface, selected_text) = if crossing {

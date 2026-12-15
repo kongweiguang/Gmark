@@ -205,6 +205,12 @@ pub trait PaneItemHandle: Send + Sync {
     /// 返回此项主编辑区域或内容容器的 GPUI 焦点句柄。
     fn focus_handle(&self, cx: &App) -> FocusHandle;
 
+    /// 返回模态/浮层关闭后应恢复的键盘焦点句柄；默认为主焦点句柄，
+    /// 可编辑文档项可覆盖为当前实际聚焦块，避免临时焦点归属导致粘贴与输入落空。
+    fn restore_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.focus_handle(cx)
+    }
+
     /// 返回用于挂载到窗格正文区的 GPUI `AnyView`。
     fn view(&self) -> AnyView;
 
@@ -435,6 +441,13 @@ impl AnyPaneItem {
     #[must_use]
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.0.focus_handle(cx)
+    }
+
+    /// 转发恢复焦点请求：模态/浮层关闭时优先回到条目内实际聚焦的编辑块，
+    /// 未覆盖该能力的工具项经 trait 默认实现回退到主焦点句柄。
+    #[must_use]
+    pub fn restore_focus_handle(&self, cx: &App) -> FocusHandle {
+        self.0.restore_focus_handle(cx)
     }
 
     #[must_use]

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gmark_ui::{
-    controls::{Button, ButtonVariant, Dialog, DialogFooter, DialogHeader},
+    controls::{ButtonVariant, Dialog, DialogFooter, DialogHeader},
     i18n::I18nStrings,
     text::text_input_host,
     theme::Theme,
@@ -13,6 +13,7 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
+use super::modal_focus::{ModalFocusControl, modal_button};
 use super::render::{
     DIAGRAM_MODAL_WIDTH, DiagramZoomAction, OverlayRenderCallbacks, resolve_diagram_viewport_size,
 };
@@ -29,6 +30,7 @@ pub(super) fn render_table_insert_modal(
     theme: &Theme,
     strings: &I18nStrings,
 ) -> AnyElement {
+    let focus = callbacks.modal_focus.clone();
     let wb = &theme.colors.workbench;
     let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let rows = data.rows.clamp(MIN_TABLE_DIM, MAX_TABLE_DIM);
@@ -43,6 +45,21 @@ pub(super) fn render_table_insert_modal(
                        value: usize,
                        row_delta: isize,
                        col_delta: isize| {
+        let (dec_id, inc_id, dec_control, inc_control) = if id_prefix == "wb-table-rows" {
+            (
+                "wb-table-rows-dec",
+                "wb-table-rows-inc",
+                ModalFocusControl::TableRowsDecrease,
+                ModalFocusControl::TableRowsIncrease,
+            )
+        } else {
+            (
+                "wb-table-cols-dec",
+                "wb-table-cols-inc",
+                ModalFocusControl::TableColsDecrease,
+                ModalFocusControl::TableColsIncrease,
+            )
+        };
         let dec = on_adjust.clone();
         let inc = on_adjust.clone();
         div()
@@ -62,18 +79,19 @@ pub(super) fn render_table_insert_modal(
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        Button::new(SharedString::from(format!("{id_prefix}-dec")))
-                            .debug_selector(format!("{id_prefix}-dec"))
-                            .label("−")
-                            .variant(ButtonVariant::Secondary)
-                            .disabled(value <= MIN_TABLE_DIM)
-                            .on_click(move |_, window, cx| {
-                                if let Some(handler) = dec.as_ref() {
-                                    handler(-row_delta, -col_delta, window, cx);
-                                }
-                            }),
-                    )
+                    .child(modal_button(
+                        dec_id,
+                        "−",
+                        ButtonVariant::Secondary,
+                        value <= MIN_TABLE_DIM,
+                        dec_control,
+                        focus.as_ref(),
+                        move |window, cx| {
+                            if let Some(handler) = dec.as_ref() {
+                                handler(-row_delta, -col_delta, window, cx);
+                            }
+                        },
+                    ))
                     .child(
                         div()
                             .id(SharedString::from(format!("{id_prefix}-value")))
@@ -83,39 +101,59 @@ pub(super) fn render_table_insert_modal(
                             .text_color(wb.text_primary)
                             .child(value.to_string()),
                     )
-                    .child(
-                        Button::new(SharedString::from(format!("{id_prefix}-inc")))
-                            .debug_selector(format!("{id_prefix}-inc"))
-                            .label("+")
-                            .variant(ButtonVariant::Secondary)
-                            .disabled(value >= MAX_TABLE_DIM)
-                            .on_click(move |_, window, cx| {
-                                if let Some(handler) = inc.as_ref() {
-                                    handler(row_delta, col_delta, window, cx);
-                                }
-                            }),
-                    ),
+                    .child(modal_button(
+                        inc_id,
+                        "+",
+                        ButtonVariant::Secondary,
+                        value >= MAX_TABLE_DIM,
+                        inc_control,
+                        focus.as_ref(),
+                        move |window, cx| {
+                            if let Some(handler) = inc.as_ref() {
+                                handler(row_delta, col_delta, window, cx);
+                            }
+                        },
+                    )),
             )
+            .into_any_element()
     };
+    let rows_row = stepper_row(
+        "wb-table-rows",
+        strings.table_insert_body_rows.clone(),
+        rows,
+        1,
+        0,
+    );
+    let cols_row = stepper_row(
+        "wb-table-cols",
+        strings.table_insert_columns.clone(),
+        cols,
+        0,
+        1,
+    );
 
     let mut footer = DialogFooter::new();
     if let Some(on_cancel) = dismiss {
-        footer = footer.child(
-            Button::new("wb-modal-table-cancel")
-                .debug_selector("wb-modal-table-cancel")
-                .label(strings.table_insert_cancel.clone())
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| on_cancel(window, cx)),
-        );
+        footer = footer.child(modal_button(
+            "wb-modal-table-cancel",
+            strings.table_insert_cancel.clone(),
+            ButtonVariant::Secondary,
+            false,
+            ModalFocusControl::Cancel,
+            focus.as_ref(),
+            move |window, cx| on_cancel(window, cx),
+        ));
     }
     if let Some(on_confirm) = callbacks.on_table_insert_confirm.take() {
-        footer = footer.child(
-            Button::new("wb-modal-table-confirm")
-                .debug_selector("wb-modal-table-confirm")
-                .label(strings.table_insert_confirm.clone())
-                .variant(ButtonVariant::Primary)
-                .on_click(move |_, window, cx| on_confirm(window, cx)),
-        );
+        footer = footer.child(modal_button(
+            "wb-modal-table-confirm",
+            strings.table_insert_confirm.clone(),
+            ButtonVariant::Primary,
+            false,
+            ModalFocusControl::Confirm,
+            focus.as_ref(),
+            move |window, cx| on_confirm(window, cx),
+        ));
     }
 
     Dialog::new("wb-modal-table-insert")
@@ -132,20 +170,8 @@ pub(super) fn render_table_insert_modal(
                         .text_color(wb.text_secondary)
                         .child(strings.table_insert_description.clone()),
                 )
-                .child(stepper_row(
-                    "wb-table-rows",
-                    strings.table_insert_body_rows.clone(),
-                    rows,
-                    1,
-                    0,
-                ))
-                .child(stepper_row(
-                    "wb-table-cols",
-                    strings.table_insert_columns.clone(),
-                    cols,
-                    0,
-                    1,
-                )),
+                .child(rows_row)
+                .child(cols_row),
         )
         .child(footer)
         .into_any_element()
@@ -159,6 +185,7 @@ pub(super) fn render_table_merge_modal(
     theme: &Theme,
     strings: &I18nStrings,
 ) -> AnyElement {
+    let focus = callbacks.modal_focus.clone();
     let wb = &theme.colors.workbench;
     let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let summary = if data.summary.trim().is_empty() {
@@ -168,22 +195,26 @@ pub(super) fn render_table_merge_modal(
     };
     let mut footer = DialogFooter::new();
     if let Some(on_cancel) = dismiss {
-        footer = footer.child(
-            Button::new("wb-modal-table-merge-cancel")
-                .debug_selector("wb-modal-table-merge-cancel")
-                .label(strings.preferences_cancel.clone())
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| on_cancel(window, cx)),
-        );
+        footer = footer.child(modal_button(
+            "wb-modal-table-merge-cancel",
+            strings.preferences_cancel.clone(),
+            ButtonVariant::Secondary,
+            false,
+            ModalFocusControl::Cancel,
+            focus.as_ref(),
+            move |window, cx| on_cancel(window, cx),
+        ));
     }
     if let Some(on_confirm) = callbacks.on_table_fragment_merge_confirm.take() {
-        footer = footer.child(
-            Button::new("wb-modal-table-merge-confirm")
-                .debug_selector("wb-modal-table-merge-confirm")
-                .label(strings.shell.table_fragment_merge_confirm.clone())
-                .variant(ButtonVariant::Primary)
-                .on_click(move |_, window, cx| on_confirm(window, cx)),
-        );
+        footer = footer.child(modal_button(
+            "wb-modal-table-merge-confirm",
+            strings.shell.table_fragment_merge_confirm.clone(),
+            ButtonVariant::Primary,
+            false,
+            ModalFocusControl::Confirm,
+            focus.as_ref(),
+            move |window, cx| on_confirm(window, cx),
+        ));
     }
     Dialog::new("wb-modal-table-merge")
         .child(DialogHeader::new(
@@ -207,42 +238,52 @@ pub(super) fn render_resource_title_modal(
     theme: &Theme,
     strings: &I18nStrings,
 ) -> AnyElement {
+    let focus = callbacks.modal_focus.clone();
     let wb = &theme.colors.workbench;
     let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
-    let mut footer = DialogFooter::new();
-    if let Some(on_cancel) = dismiss {
-        footer = footer.child(
-            Button::new("wb-modal-resource-cancel")
-                .debug_selector("wb-modal-resource-cancel")
-                .label(strings.preferences_cancel.clone())
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| on_cancel(window, cx)),
-        );
-    }
-    if let Some(on_confirm) = callbacks.on_resource_title_confirm.take() {
-        footer = footer.child(
-            Button::new("wb-modal-resource-confirm")
-                .debug_selector("wb-modal-resource-confirm")
-                .label(strings.shell.resource_title_insert.clone())
-                .variant(ButtonVariant::Primary)
-                .on_click(move |_, window, cx| on_confirm(window, cx)),
-        );
-    }
     let input_area = match callbacks.resource_title_input.take() {
-        Some(input) => div()
-            .id("wb-modal-resource-input")
-            .debug_selector(|| "wb-modal-resource-input".to_owned())
-            .w_full()
-            .flex()
-            .items_center()
-            .child(text_input_host(&input))
-            .into_any_element(),
+        Some(input) => {
+            if let Some(focus) = focus.as_ref() {
+                focus.register(ModalFocusControl::ResourceInput, true);
+            }
+            div()
+                .id("wb-modal-resource-input")
+                .debug_selector(|| "wb-modal-resource-input".to_owned())
+                .w_full()
+                .flex()
+                .items_center()
+                .child(text_input_host(&input))
+                .into_any_element()
+        }
         None => div()
             .text_size(px(body_size))
             .text_color(wb.text_primary)
             .child(data.default_title.clone())
             .into_any_element(),
     };
+    let mut footer = DialogFooter::new();
+    if let Some(on_cancel) = dismiss {
+        footer = footer.child(modal_button(
+            "wb-modal-resource-cancel",
+            strings.preferences_cancel.clone(),
+            ButtonVariant::Secondary,
+            false,
+            ModalFocusControl::Cancel,
+            focus.as_ref(),
+            move |window, cx| on_cancel(window, cx),
+        ));
+    }
+    if let Some(on_confirm) = callbacks.on_resource_title_confirm.take() {
+        footer = footer.child(modal_button(
+            "wb-modal-resource-confirm",
+            strings.shell.resource_title_insert.clone(),
+            ButtonVariant::Primary,
+            false,
+            ModalFocusControl::Confirm,
+            focus.as_ref(),
+            move |window, cx| on_confirm(window, cx),
+        ));
+    }
     Dialog::new("wb-modal-resource-title")
         .width(440.0)
         .child(DialogHeader::new(
@@ -272,6 +313,7 @@ pub(super) fn render_diagram_modal(
     theme: &Theme,
     strings: &I18nStrings,
 ) -> AnyElement {
+    let focus = callbacks.modal_focus.clone();
     let wb = &theme.colors.workbench;
     let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
     let zoom = callbacks.diagram_zoom.clamp(0.25, 4.0);
@@ -314,50 +356,58 @@ pub(super) fn render_diagram_modal(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    Button::new("wb-diagram-zoom-out")
-                        .debug_selector("wb-diagram-zoom-out")
-                        .label("−")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(move |_, window, cx| {
-                            if let Some(cb) = zoom_out.as_ref() {
-                                cb(DiagramZoomAction::ZoomOut, window, cx);
-                            }
-                        }),
-                )
-                .child(
-                    Button::new("wb-diagram-zoom-reset")
-                        .debug_selector("wb-diagram-zoom-reset")
-                        .label(zoom_pct)
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(move |_, window, cx| {
-                            if let Some(cb) = zoom_reset.as_ref() {
-                                cb(DiagramZoomAction::Reset, window, cx);
-                            }
-                        }),
-                )
-                .child(
-                    Button::new("wb-diagram-zoom-in")
-                        .debug_selector("wb-diagram-zoom-in")
-                        .label("+")
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(move |_, window, cx| {
-                            if let Some(cb) = zoom_in.as_ref() {
-                                cb(DiagramZoomAction::ZoomIn, window, cx);
-                            }
-                        }),
-                )
-                .child(
-                    Button::new("wb-diagram-zoom-fit")
-                        .debug_selector("wb-diagram-zoom-fit")
-                        .label(strings.shell.diagram_overlay_fit.clone())
-                        .variant(ButtonVariant::Secondary)
-                        .on_click(move |_, window, cx| {
-                            if let Some(cb) = zoom_fit.as_ref() {
-                                cb(DiagramZoomAction::Fit, window, cx);
-                            }
-                        }),
-                ),
+                .child(modal_button(
+                    "wb-diagram-zoom-out",
+                    "−",
+                    ButtonVariant::Secondary,
+                    false,
+                    ModalFocusControl::DiagramZoomOut,
+                    focus.as_ref(),
+                    move |window, cx| {
+                        if let Some(cb) = zoom_out.as_ref() {
+                            cb(DiagramZoomAction::ZoomOut, window, cx);
+                        }
+                    },
+                ))
+                .child(modal_button(
+                    "wb-diagram-zoom-reset",
+                    zoom_pct,
+                    ButtonVariant::Secondary,
+                    false,
+                    ModalFocusControl::DiagramZoomReset,
+                    focus.as_ref(),
+                    move |window, cx| {
+                        if let Some(cb) = zoom_reset.as_ref() {
+                            cb(DiagramZoomAction::Reset, window, cx);
+                        }
+                    },
+                ))
+                .child(modal_button(
+                    "wb-diagram-zoom-in",
+                    "+",
+                    ButtonVariant::Secondary,
+                    false,
+                    ModalFocusControl::DiagramZoomIn,
+                    focus.as_ref(),
+                    move |window, cx| {
+                        if let Some(cb) = zoom_in.as_ref() {
+                            cb(DiagramZoomAction::ZoomIn, window, cx);
+                        }
+                    },
+                ))
+                .child(modal_button(
+                    "wb-diagram-zoom-fit",
+                    strings.shell.diagram_overlay_fit.clone(),
+                    ButtonVariant::Secondary,
+                    false,
+                    ModalFocusControl::DiagramZoomFit,
+                    focus.as_ref(),
+                    move |window, cx| {
+                        if let Some(cb) = zoom_fit.as_ref() {
+                            cb(DiagramZoomAction::Fit, window, cx);
+                        }
+                    },
+                )),
         );
 
     let canvas_area: AnyElement = if let Some(path) = svg_path {
@@ -436,22 +486,26 @@ pub(super) fn render_diagram_modal(
 
     let mut footer = DialogFooter::new();
     if let Some(save_cb) = on_save {
-        footer = footer.child(
-            Button::new("wb-diagram-save-svg")
-                .debug_selector("wb-diagram-save-svg")
-                .label(strings.mermaid_export_svg.clone())
-                .variant(ButtonVariant::Secondary)
-                .on_click(move |_, window, cx| save_cb(window, cx)),
-        );
+        footer = footer.child(modal_button(
+            "wb-diagram-save-svg",
+            strings.mermaid_export_svg.clone(),
+            ButtonVariant::Secondary,
+            false,
+            ModalFocusControl::DiagramSaveSvg,
+            focus.as_ref(),
+            move |window, cx| save_cb(window, cx),
+        ));
     }
     if let Some(on_close) = dismiss {
-        footer = footer.child(
-            Button::new("wb-diagram-close")
-                .debug_selector("wb-diagram-close")
-                .label(strings.ui_close.clone())
-                .variant(ButtonVariant::Primary)
-                .on_click(move |_, window, cx| on_close(window, cx)),
-        );
+        footer = footer.child(modal_button(
+            "wb-diagram-close",
+            strings.ui_close.clone(),
+            ButtonVariant::Primary,
+            false,
+            ModalFocusControl::Close,
+            focus.as_ref(),
+            move |window, cx| on_close(window, cx),
+        ));
     }
 
     Dialog::new("wb-modal-diagram-overlay")

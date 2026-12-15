@@ -115,6 +115,8 @@ impl Render for Workbench {
         } else {
             None
         };
+        // 模态内容已在本帧完成控件布局注册，此时修正焦点可让首帧即绘制正确的焦点环。
+        self.overlays.sync_modal_focus(window, cx);
 
         let root = div()
             .id("gmark-workbench-root")
@@ -131,69 +133,132 @@ impl Render for Workbench {
                 let _ = this.dismiss_escape(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FindInDocument, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::Find, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ReplaceInDocument, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::Replace, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FindNext, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::FindNext, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FindPrevious, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::FindPrevious, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoToLine, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::GoToLine, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SaveDocument, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::Save, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SaveDocumentAs, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::SaveAs, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::Undo, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::Redo, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::FormatDocument, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FormatSelection, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ =
                     this.dispatch_document_command(DocumentCommand::FormatSelection, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CancelFormatting, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ =
                     this.dispatch_document_command(DocumentCommand::CancelFormatting, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CollapseFold, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::CollapseFold, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ExpandFold, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::ExpandFold, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CollapseAllFolds, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ =
                     this.dispatch_document_command(DocumentCommand::CollapseAllFolds, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ExpandAllFolds, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::ExpandAllFolds, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleViewMode, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.dispatch_document_command(DocumentCommand::ToggleViewMode, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.split_focused(PaneSplitDirection::Right, true, None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.split_focused(PaneSplitDirection::Down, true, None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 this.open_new_untitled_tab_with_notice(None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let pane_id = this.focused_pane_id();
                 if let Some(tab_id) = this
                     .pane_tree
@@ -204,29 +269,53 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.request_close_window(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusPaneLeft, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.focus_adjacent(FocusDirection::Left, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusPaneRight, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.focus_adjacent(FocusDirection::Right, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusPaneUp, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.focus_adjacent(FocusDirection::Up, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusPaneDown, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 let _ = this.focus_adjacent(FocusDirection::Down, window, cx);
             }))
             .on_action(cx.listener(|this, _: &BalancePanes, _window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 this.balance_panes(cx);
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 if this.handle_status_picker_key_down(event, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if this.overlays.has_modal() {
+                    return;
+                }
                 this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }));
 

@@ -460,7 +460,7 @@ impl super::Workbench {
     pub(crate) fn current_restore_focus(&self, cx: &App) -> Option<FocusHandle> {
         self.pane_tree
             .focused_item()
-            .map(|item| item.focus_handle(cx))
+            .map(|item| item.restore_focus_handle(cx))
             .or_else(|| Some(self.focus_handle.clone()))
     }
 

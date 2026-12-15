@@ -3,13 +3,13 @@
 //! `Workbench` 的防重入子视图事件通道、浮层控制转发与无障碍快照桥接。
 
 use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityAction};
-use gpui::{App, Context, SharedString, WeakEntity, Window};
+use gpui::{App, Context, Focusable as _, SharedString, WeakEntity, Window};
 
 use crate::chrome::WorkbenchChromeSlot;
 use crate::contracts::{AnyPaneItem, NoticeLevel, OverlayRequest, PaneItemEvent, PaneItemId};
 use crate::overlay::{
     ContextMenuOverlay, EncodingConversionModal, ExportProgressModal, InfoModal, ModalDialogState,
-    OverlayDismissOutcome, TransientOverlayState,
+    ModalFocusState, OverlayDismissOutcome, TransientOverlayState,
 };
 use crate::pane_tree::{PaneError, PaneId, TabId};
 
@@ -94,9 +94,30 @@ impl Workbench {
             }
             _ => None,
         };
+        // 导出进度刷新沿用同一模态焦点句柄，避免后台进度事件把用户焦点反复重置；
+        // 其余弹窗每次打开都重建焦点生命周期并按默认安全操作重新聚焦。
+        let preserve_focus = matches!(&modal, ModalDialogState::ExportProgress(_))
+            && self
+                .overlays
+                .modal()
+                .is_some_and(|existing| existing.kind_name() == modal.kind_name());
         self.prepare_modal_aux_state(&modal, cx);
         let restore = self.current_restore_focus(cx);
-        self.overlays.open_modal(modal, restore);
+        let modal_focus = if preserve_focus {
+            self.overlays
+                .modal_focus_state()
+                .cloned()
+                .or_else(|| Some(ModalFocusState::new(cx, None)))
+        } else {
+            let input_handle = self
+                .modal_aux
+                .resource_title_input
+                .as_ref()
+                .map(|input| input.read(cx).focus_handle(cx));
+            Some(ModalFocusState::new(cx, input_handle))
+        };
+        self.overlays
+            .open_modal_with_focus(modal, restore, modal_focus);
         if let Some((data, _)) = encoding_snapshot
             && let Some(item) =
                 self.resolve_encoding_target_item(&data, preferred_encoding_item, cx)

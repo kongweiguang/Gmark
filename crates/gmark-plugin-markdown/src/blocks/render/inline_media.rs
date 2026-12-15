@@ -444,6 +444,10 @@ impl Block {
                     MouseButton::Left,
                     cx.listener(Self::on_read_only_mouse_down),
                 )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(Self::on_context_menu_mouse_down),
+                )
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::on_read_only_mouse_up))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_read_only_mouse_up))
                 .on_mouse_move(cx.listener(Self::on_mouse_move));
@@ -482,6 +486,10 @@ impl Block {
             .on_action(cx.listener(Self::on_exit_code_block))
             .on_key_down(cx.listener(Self::on_block_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(Self::on_context_menu_mouse_down),
+            )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move));

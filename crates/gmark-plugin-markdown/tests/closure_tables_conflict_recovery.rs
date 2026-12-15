@@ -485,3 +485,271 @@ fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestApp
         ));
     });
 }
+
+/// 外部冲突弹窗键盘触发 Reload 后，重建/替换块实体仍应把焦点交还有效可编辑块，
+/// 立即可输入且不改写重载后的其它段落。
+#[gpui::test]
+fn conflict_modal_keyboard_reload_restores_new_block_focus_and_typing(cx: &mut TestAppContext) {
+    let (_dir, md_path, _rec, workbench, md_view, vcx) =
+        open_md_in_workbench("Local draft\n\nSecond local\n", false, cx);
+    let draw_frame = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|window, cx| {
+            md_view.update(cx, |_, cx| cx.notify());
+            window.refresh();
+            let _ = window.draw(cx);
+        });
+        vcx.run_until_parked();
+    };
+    draw_frame(vcx);
+    let old_blocks = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .map(|visible| visible.entity.clone())
+            .collect::<Vec<_>>()
+    });
+    vcx.update(|window, cx| {
+        window.activate_window();
+        old_blocks[0].update(cx, |block, cx| {
+            block.focus_handle.focus(window, cx);
+            let end = block.display_text().len();
+            let display = block.clean_to_current_range(end..end).start;
+            block.move_to(display, cx);
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    draw_frame(vcx);
+    std::fs::write(&md_path, "Disk reload\n\nSecond disk\n").expect("rewrite disk");
+    let document_id = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .document()
+            .document_id()
+            .expect("document id")
+    });
+    vcx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::ExternalConflict(gmark_workbench::ExternalConflictModal {
+                    document_id,
+                    target_path: md_path.clone(),
+                    message: "changed on disk".into(),
+                }),
+                cx,
+            );
+        });
+        window.refresh();
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    draw_frame(vcx);
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_keystrokes("space");
+    vcx.run_until_parked();
+    draw_frame(vcx);
+    draw_frame(vcx);
+    vcx.read(|cx| {
+        assert_eq!(
+            md_view.read(cx).markdown_source_snapshot(cx),
+            "Disk reload\n\nSecond disk\n",
+            "reload must install disk content"
+        );
+    });
+    let reloaded_block = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| {
+                visible
+                    .entity
+                    .read(cx)
+                    .selectable_clean_text()
+                    .starts_with("Disk reload")
+            })
+            .expect("reloaded first block")
+            .entity
+            .clone()
+    });
+    vcx.update(|window, cx| {
+        assert!(
+            reloaded_block.read(cx).focus_handle.is_focused(window),
+            "reload modal close must restore focus to the valid reloaded block"
+        );
+    });
+    vcx.update(|window, cx| {
+        assert!(
+            !reloaded_block.read(cx).is_read_only(),
+            "reloaded editor block must be writable"
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Z".to_owned()));
+        window.dispatch_action(Box::new(gmark_ui::actions::Paste), cx);
+    });
+    draw_frame(vcx);
+    vcx.read(|cx| {
+        let source = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            source.contains('Z') && source.ends_with("Second disk\n"),
+            "keyboard input after reload must reach the restored block without touching other paragraphs: {source:?}"
+        );
+        assert!(
+            reloaded_block.read(cx).selectable_clean_text().contains('Z'),
+            "pasted text must land in the restored first block"
+        );
+    });
+}
+
+/// 重载后安装新实体期间若用户已把焦点移到另一有效块，延迟恢复必须丢弃，
+/// 不得把焦点抢回旧活动块或视图根。
+#[gpui::test]
+fn reload_focus_restore_does_not_steal_newer_block_focus(cx: &mut TestAppContext) {
+    let (_dir, md_path, _rec, _workbench, md_view, vcx) =
+        open_md_in_workbench("Old first\n\nSecond old\n", false, cx);
+    let draw_frame = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|window, cx| {
+            md_view.update(cx, |_, cx| cx.notify());
+            window.refresh();
+            let _ = window.draw(cx);
+        });
+        vcx.run_until_parked();
+    };
+    draw_frame(vcx);
+    let old_blocks = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .map(|visible| visible.entity.clone())
+            .collect::<Vec<_>>()
+    });
+    vcx.update(|window, cx| {
+        window.activate_window();
+        old_blocks[0].update(cx, |block, cx| {
+            block.focus_handle.focus(window, cx);
+            let end = block.display_text().len();
+            let display = block.clean_to_current_range(end..end).start;
+            block.move_to(display, cx);
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    draw_frame(vcx);
+    std::fs::write(&md_path, "New first\n\nSecond new\n").expect("rewrite disk");
+    vcx.update(|_window, cx| {
+        md_view
+            .update(cx, |view, cx| view.reload_from_disk(cx))
+            .expect("reload from disk");
+    });
+    let new_blocks = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .map(|visible| visible.entity.clone())
+            .collect::<Vec<_>>()
+    });
+    vcx.update(|window, cx| {
+        let handle = new_blocks[1].read(cx).focus_handle.clone();
+        handle.focus(window, cx);
+    });
+    draw_frame(vcx);
+    draw_frame(vcx);
+    vcx.update(|window, cx| {
+        assert!(
+            new_blocks[1].read(cx).focus_handle.is_focused(window),
+            "newer focus on another block must not be stolen by pending reload restore"
+        );
+        assert!(
+            !new_blocks[0].read(cx).focus_handle.is_focused(window),
+            "stale reload restore must not focus the old active block"
+        );
+    });
+}
+
+/// 大文档重载走分帧投影安装、在后续帧替换根实体时，
+/// 焦点应等新实体安装完成后恢复到有效可编辑块。
+#[gpui::test]
+fn reload_focus_restore_survives_staged_projection_install(cx: &mut TestAppContext) {
+    let make_doc = |prefix: &str| {
+        (0..80)
+            .map(|index| format!("{prefix} {index} {}", "正文内容".repeat(180)))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let old_text = make_doc("Old");
+    let new_text = make_doc("New");
+    let (_dir, md_path, _rec, _workbench, md_view, vcx) =
+        open_md_in_workbench(&old_text, false, cx);
+    let draw_frame = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|window, cx| {
+            md_view.update(cx, |_, cx| cx.notify());
+            window.refresh();
+            let _ = window.draw(cx);
+        });
+        vcx.run_until_parked();
+    };
+    draw_frame(vcx);
+    let old_block = vcx.read(|cx| {
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .first()
+            .expect("first old block")
+            .entity
+            .clone()
+    });
+    vcx.update(|window, cx| {
+        window.activate_window();
+        old_block.update(cx, |block, cx| {
+            block.focus_handle.focus(window, cx);
+            cx.emit(BlockEvent::SelectionChanged);
+        });
+    });
+    draw_frame(vcx);
+    std::fs::write(&md_path, &new_text).expect("rewrite large disk file");
+    vcx.update(|_window, cx| {
+        md_view
+            .update(cx, |view, cx| view.reload_from_disk(cx))
+            .expect("reload large markdown");
+    });
+    for _ in 0..16 {
+        draw_frame(vcx);
+    }
+    let reloaded = vcx.read(|cx| {
+        let source = md_view.read(cx).markdown_source_snapshot(cx);
+        assert!(
+            source.starts_with("New 0 "),
+            "staged reload must install the new revision"
+        );
+        md_view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| {
+                visible
+                    .entity
+                    .read(cx)
+                    .selectable_clean_text()
+                    .starts_with("New 0 ")
+            })
+            .expect("first reloaded block")
+            .entity
+            .clone()
+    });
+    vcx.update(|window, cx| {
+        assert!(
+            !reloaded.read(cx).is_read_only(),
+            "staged reloaded block must remain writable"
+        );
+        assert!(
+            reloaded.read(cx).focus_handle.is_focused(window),
+            "focus must restore to the staged-installed replacement block"
+        );
+    });
+}

@@ -475,6 +475,8 @@ impl Workbench {
                 .or_else(|| snapshot.status_bar.mode_label.clone()),
             active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
             status_picker_selected: self.modal_aux.status_picker_selected,
+            // 模态焦点状态由 OverlayStack 持有，渲染入口在组装回调时统一注入。
+            modal_focus: None,
         }
     }
 }

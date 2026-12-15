@@ -9,14 +9,28 @@
 
 mod common;
 
-use gmark_application::workflows::CloseTargetScope;
-use gmark_document_core::{DocumentCapabilities, FormatId};
-use gmark_workbench::{
-    CommandPaletteOverlay, ContextMenuOverlay, ExportProgressModal, ModalDialogState,
-    OverlayDismissOutcome, PaneSplitDirection, TransientOverlayState, UnsavedChangesModal,
-    Workbench,
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
-use gpui::{Focusable, TestAppContext};
+
+use gmark_application::workflows::CloseTargetScope;
+use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, Transaction};
+use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_workbench::contracts::DocumentDiffHostHandle;
+use gmark_workbench::document_diff::{
+    BoundWriteError, DiffCapture, DiffScenario, DiffSnapshot, DocumentDiffHost, MergeTarget,
+    TargetObservation,
+};
+use gmark_workbench::{
+    CommandPaletteOverlay, ContextMenuOverlay, DocumentCommand, ExportProgressModal,
+    ExternalConflictModal, ModalDialogState, OverlayDismissOutcome, OverlayRequest, PaneItemEvent,
+    PaneSplitDirection, ResourceTitleModal, TableInsertModal, TransientOverlayState,
+    UnsavedChangesModal, Workbench,
+};
+use gpui::{Focusable, TestAppContext, px, size};
+use tempfile::TempDir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
@@ -184,4 +198,745 @@ fn escape_and_blur_dismiss_overlays_and_restore_focus(cx: &mut TestAppContext) {
             assert!(wb.overlays().has_modal());
         });
     });
+}
+
+/// 可脚本化外部冲突宿主：提供固定差异与写盘计数，验证键盘默认操作绝不落盘。
+struct FocusDiffHost {
+    document_id: DocumentId,
+    target_path: PathBuf,
+    base_revision: DocumentRevision,
+    disk_identity: FileIdentity,
+    old_text: String,
+    new_text: String,
+    observed_revision: AtomicU64,
+    capture_calls: AtomicUsize,
+    apply_calls: AtomicUsize,
+    write_calls: AtomicUsize,
+}
+
+impl FocusDiffHost {
+    /// 构造带有可观察修改块和稳定磁盘身份的冲突宿主。
+    fn new(document_id: DocumentId, target_path: PathBuf) -> Self {
+        Self::new_with_texts(document_id, target_path, "alpha\nbeta\n", "alpha\nBETA\n")
+    }
+
+    /// 构造指定两侧文本的冲突宿主，供长行折行预览布局回归使用。
+    fn new_with_texts(
+        document_id: DocumentId,
+        target_path: PathBuf,
+        old_text: &str,
+        new_text: &str,
+    ) -> Self {
+        let disk_identity = FileIdentity {
+            canonical_path: target_path.clone(),
+            len: new_text.len() as u64,
+            modified_nanos: Some(2),
+            platform_id: Some(Arc::from("disk")),
+        };
+        Self {
+            document_id,
+            target_path,
+            base_revision: DocumentRevision(1),
+            disk_identity,
+            old_text: old_text.to_owned(),
+            new_text: new_text.to_owned(),
+            observed_revision: AtomicU64::new(1),
+            capture_calls: AtomicUsize::new(0),
+            apply_calls: AtomicUsize::new(0),
+            write_calls: AtomicUsize::new(0),
+        }
+    }
+
+    /// 生成外部冲突快照，供后台差异计算与焦点刷新回归复用。
+    fn build_capture(&self) -> DiffCapture {
+        let local_identity = FileIdentity {
+            canonical_path: self.target_path.clone(),
+            len: self.old_text.len() as u64,
+            modified_nanos: Some(1),
+            platform_id: Some(Arc::from("local")),
+        };
+        let old = DiffSnapshot::shared(
+            self.document_id,
+            self.base_revision,
+            local_identity,
+            self.old_text.clone(),
+        );
+        let new =
+            DiffSnapshot::plain(self.new_text.clone()).with_identity(self.disk_identity.clone());
+        let target = MergeTarget {
+            document_id: self.document_id,
+            target_path: self.target_path.clone(),
+            base_revision: self.base_revision,
+            disk_identity: self.disk_identity.clone(),
+        };
+        DiffCapture {
+            scenario: DiffScenario::ExternalConflict,
+            document_id: Some(self.document_id),
+            target_path: Some(self.target_path.clone()),
+            old,
+            new,
+            target: Some(target),
+            oversize: None,
+        }
+    }
+}
+
+impl DocumentDiffHost for FocusDiffHost {
+    fn capture_external_conflict(
+        &self,
+        _document_id: DocumentId,
+        _path: &Path,
+    ) -> Result<DiffCapture, String> {
+        self.capture_calls.fetch_add(1, Ordering::AcqRel);
+        Ok(self.build_capture())
+    }
+
+    fn capture_recovery_conflict(
+        &self,
+        _document_id: DocumentId,
+    ) -> Result<Option<DiffCapture>, String> {
+        Ok(None)
+    }
+
+    fn capture_files(&self, _left: &Path, _right: &Path) -> Result<DiffCapture, String> {
+        Err("not used".to_owned())
+    }
+
+    fn observe_target(
+        &self,
+        _document_id: DocumentId,
+        _path: &Path,
+    ) -> Result<TargetObservation, String> {
+        Ok(TargetObservation {
+            document_id: self.document_id,
+            target_path: self.target_path.clone(),
+            local_revision: DocumentRevision(self.observed_revision.load(Ordering::Acquire)),
+            disk_identity: Some(self.disk_identity.clone()),
+        })
+    }
+
+    fn apply_merge_transaction(
+        &self,
+        _document_id: DocumentId,
+        _transaction: &Transaction,
+    ) -> Result<DocumentRevision, String> {
+        self.apply_calls.fetch_add(1, Ordering::AcqRel);
+        let next = self.base_revision.0 + 1;
+        self.observed_revision.store(next, Ordering::Release);
+        Ok(DocumentRevision(next))
+    }
+
+    fn write_bound_overwrite(
+        &self,
+        _document_id: DocumentId,
+        _path: &Path,
+        _expected_revision: DocumentRevision,
+        _expected_disk_identity: &FileIdentity,
+    ) -> Result<(), BoundWriteError> {
+        self.write_calls.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+}
+
+/// 安装隔离差异宿主，仅在当前测试窗口全局生效。
+fn install_focus_diff_host(cx: &mut TestAppContext, host: Arc<FocusDiffHost>) {
+    cx.update(|cx| {
+        cx.set_global(DocumentDiffHostHandle::new(host));
+    });
+}
+
+/// 通过真实插件事件入口打开外部冲突差异弹窗，覆盖加载态到后台结果刷新。
+fn open_focus_conflict_event(
+    workbench: &gpui::Entity<Workbench>,
+    item: &MockPaneItem,
+    visual_cx: &mut gpui::VisualTestContext,
+) {
+    visual_cx.update(|window, cx| {
+        workbench.update(cx, |workbench, cx| {
+            workbench.handle_item_event(
+                PaneItemEvent::RequestOverlay {
+                    item_id: item.item_id,
+                    request: OverlayRequest::OpenCustomModal {
+                        kind: "external_conflict".into(),
+                        title: "Conflict".into(),
+                        detail: "changed on disk".into(),
+                    },
+                },
+                window,
+                cx,
+            );
+        });
+    });
+}
+
+/// 返回当前真正持有窗口焦点的模态控件标识。
+fn focused_modal_control(
+    workbench: &gpui::Entity<Workbench>,
+    visual_cx: &mut gpui::VisualTestContext,
+) -> Option<&'static str> {
+    visual_cx.update(|window, cx| {
+        workbench.read_with(cx, |workbench, cx| {
+            workbench.overlays().modal_focused_control(&*window, cx)
+        })
+    })
+}
+
+/// 强制完成一帧渲染，使模态布局注册与焦点修正生效。
+fn draw_modal_frame(visual_cx: &mut gpui::VisualTestContext) {
+    visual_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// 窄窗深色冲突弹窗：打开即进入默认取消，Tab/Shift+Tab 循环且不惊扰底层编辑器，
+/// Enter/Space 仅激活当前聚焦按钮，Esc 关闭后还原原编辑器焦点。
+#[gpui::test]
+fn conflict_modal_keyboard_focus_traps_keys_and_restores_editor_focus(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual_cx.simulate_resize(size(px(680.0), px(620.0)));
+    let doc = MockDocData::new(
+        "conflict.md",
+        "local marker",
+        Some(PathBuf::from("conflict.md")),
+        true,
+    );
+    let document_id = doc.lock().expect("doc").document_id;
+    let item = visual_cx.update(|_window, cx| {
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            Arc::clone(&doc),
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(item.clone().into_any(), cx)
+                .expect("open item");
+        });
+        item
+    });
+    let editor_focus = visual_cx.update(|window, cx| {
+        let handle = item.view_entity.focus_handle(cx);
+        window.focus(&handle, cx);
+        window.draw(cx).clear(cx);
+        handle
+    });
+
+    let open_conflict = |workbench: &gpui::Entity<Workbench>, cx: &mut gpui::App| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::ExternalConflict(ExternalConflictModal {
+                    document_id,
+                    target_path: PathBuf::from("conflict.md"),
+                    message: "changed on disk".into(),
+                }),
+                cx,
+            );
+        });
+    };
+    visual_cx.update(|window, cx| {
+        open_conflict(&workbench, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    visual_cx.update(|window, _cx| {
+        assert!(
+            !editor_focus.is_focused(window),
+            "opening conflict modal must take focus away from the editor"
+        );
+    });
+
+    let cancel_bounds_focused = visual_cx
+        .debug_bounds("wb-modal-conflict-cancel")
+        .expect("focused cancel bounds");
+    visual_cx.simulate_keystrokes("tab");
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("reload"));
+    draw_modal_frame(visual_cx);
+    let cancel_bounds_blurred = visual_cx
+        .debug_bounds("wb-modal-conflict-cancel")
+        .expect("blurred cancel bounds");
+    assert_eq!(
+        cancel_bounds_focused, cancel_bounds_blurred,
+        "focus ring must not change the button box geometry"
+    );
+    visual_cx.simulate_keystrokes("tab");
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("save_as")
+    );
+    visual_cx.simulate_keystrokes("tab");
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("overwrite")
+    );
+    visual_cx.simulate_keystrokes("tab");
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    visual_cx.simulate_keystrokes("shift-tab");
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("overwrite")
+    );
+    visual_cx.simulate_keystrokes("tab");
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    assert!(
+        item.state
+            .lock()
+            .expect("state")
+            .received_key_downs
+            .is_empty(),
+        "keys sent to the focused modal must never reach the obscured editor"
+    );
+
+    // 默认焦点在取消：Enter 只关闭弹窗，不重新加载也不覆盖磁盘。
+    visual_cx.simulate_keystrokes("enter");
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+    assert_eq!(doc.lock().expect("doc").save_count, 0);
+    assert!(
+        item.state
+            .lock()
+            .expect("state")
+            .received_commands
+            .is_empty()
+    );
+
+    // 只有显式 Tab 到重新加载后 Enter 才触发当前聚焦按钮，且不写盘。
+    visual_cx.update(|window, cx| {
+        open_conflict(&workbench, cx);
+        window.draw(cx).clear(cx);
+    });
+    visual_cx.simulate_keystrokes("tab");
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("reload"));
+    visual_cx.simulate_keystrokes("enter");
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+    let commands = item.state.lock().expect("state").received_commands.clone();
+    assert_eq!(
+        commands,
+        vec![DocumentCommand::Custom(
+            "document:reload_from_disk".to_owned()
+        )]
+    );
+    assert_eq!(doc.lock().expect("doc").save_count, 0);
+
+    // Esc 取消并还原原焦点，仍不触发底层编辑器。
+    visual_cx.update(|window, cx| {
+        open_conflict(&workbench, cx);
+        window.draw(cx).clear(cx);
+    });
+    visual_cx.simulate_keystrokes("escape");
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+    assert_eq!(doc.lock().expect("doc").save_count, 0);
+    assert!(
+        item.state
+            .lock()
+            .expect("state")
+            .received_key_downs
+            .is_empty()
+    );
+}
+
+/// 真实差异弹窗在窄窗加载态与后台结果刷新之间保持安全焦点，Tab 跳过禁用按钮，
+/// Space/Enter 仅执行当前聚焦动作且默认取消不写盘。
+#[gpui::test]
+fn diff_modal_background_refresh_keeps_focus_and_skips_disabled_actions(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let temp = TempDir::new().expect("tempdir");
+    let path = temp.path().join("conflict.md");
+    let doc = MockDocData::new("conflict.md", "alpha\nbeta\n", Some(path.clone()), true);
+    let document_id = doc.lock().expect("doc").document_id;
+    let host = Arc::new(FocusDiffHost::new(document_id, path));
+    install_focus_diff_host(cx, Arc::clone(&host));
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual_cx.simulate_resize(size(px(680.0), px(620.0)));
+    let item = visual_cx.update(|_window, cx| {
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            Arc::clone(&doc),
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(item.clone().into_any(), cx)
+                .expect("open item");
+        });
+        item
+    });
+    let editor_focus = visual_cx.update(|window, cx| {
+        let handle = item.view_entity.focus_handle(cx);
+        window.focus(&handle, cx);
+        window.draw(cx).clear(cx);
+        handle
+    });
+
+    open_focus_conflict_event(&workbench, &item, visual_cx);
+    draw_modal_frame(visual_cx);
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    visual_cx.run_until_parked();
+    draw_modal_frame(visual_cx);
+    assert_eq!(host.capture_calls.load(Ordering::Acquire), 1);
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("cancel"),
+        "background diff result must keep focus on the still-available safe cancel action"
+    );
+    for selector in [
+        "wb-diff-keep-incoming",
+        "wb-diff-cancel",
+        "wb-diff-reload",
+        "wb-diff-save-as",
+        "wb-diff-overwrite",
+    ] {
+        let bounds = visual_cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing diff action {selector}"));
+        assert!(
+            bounds.origin.x >= px(0.0)
+                && bounds.origin.y >= px(0.0)
+                && bounds.right() <= px(680.0)
+                && bounds.bottom() <= px(620.0),
+            "narrow diff modal action {selector} overflows viewport: {bounds:?}"
+        );
+    }
+
+    // 跳过禁用的上一处/下一处/应用合并，仅在可用按钮间循环。
+    for (keys, expected) in [
+        ("tab", "reload"),
+        ("tab", "save_as"),
+        ("tab", "overwrite"),
+        ("tab", "keep_local"),
+        ("tab", "keep_incoming"),
+        ("tab", "keep_both"),
+        ("tab", "cancel"),
+        ("shift-tab", "keep_both"),
+        ("tab", "cancel"),
+    ] {
+        visual_cx.simulate_keystrokes(keys);
+        assert_eq!(
+            focused_modal_control(&workbench, visual_cx),
+            Some(expected),
+            "after {keys} expected {expected}"
+        );
+    }
+    assert!(
+        item.state
+            .lock()
+            .expect("state")
+            .received_key_downs
+            .is_empty(),
+        "diff modal Tab traversal must not leak keys to the editor"
+    );
+    visual_cx.simulate_keystrokes("enter");
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+    assert_eq!(host.write_calls.load(Ordering::Acquire), 0);
+    assert_eq!(host.apply_calls.load(Ordering::Acquire), 0);
+    assert!(
+        item.state
+            .lock()
+            .expect("state")
+            .received_commands
+            .is_empty()
+    );
+
+    // 重新打开，显式聚焦到重新加载后 Space 触发当前控件；绝不覆盖磁盘。
+    open_focus_conflict_event(&workbench, &item, visual_cx);
+    visual_cx.run_until_parked();
+    draw_modal_frame(visual_cx);
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    visual_cx.simulate_keystrokes("tab");
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("reload"));
+    visual_cx.simulate_keystrokes("space");
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+    assert!(
+        item.state
+            .lock()
+            .expect("state")
+            .received_commands
+            .contains(&DocumentCommand::Custom(
+                "document:reload_from_disk".to_owned()
+            ))
+    );
+    assert_eq!(host.write_calls.load(Ordering::Acquire), 0);
+    assert_eq!(host.apply_calls.load(Ordering::Acquire), 0);
+}
+
+/// 禁用步进按钮不进入 Tab 循环；聚焦按钮因状态刷新变为禁用时必须自动回退到安全取消。
+#[gpui::test]
+fn modal_focus_skips_disabled_buttons_and_repairs_after_refresh(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let doc = MockDocData::new("table.md", "", None, false);
+    let item = visual_cx.update(|_window, cx| {
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            Arc::clone(&doc),
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(item.clone().into_any(), cx)
+                .expect("open item");
+        });
+        item
+    });
+    let editor_focus = visual_cx.update(|window, cx| {
+        let handle = item.view_entity.focus_handle(cx);
+        window.focus(&handle, cx);
+        window.draw(cx).clear(cx);
+        handle
+    });
+    visual_cx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::TableInsert(TableInsertModal {
+                    rows: 1,
+                    columns: 1,
+                }),
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    // 行减、列减在 1 时禁用：Shift+Tab 必须跳过列减落到列增。
+    visual_cx.simulate_keystrokes("shift-tab");
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("table_cols_inc")
+    );
+    visual_cx.simulate_keystrokes("enter");
+    visual_cx.update(|_window, cx| {
+        let Some(ModalDialogState::TableInsert(data)) = workbench.read(cx).overlays().modal()
+        else {
+            panic!("missing table modal");
+        };
+        assert_eq!((data.rows, data.columns), (1, 2));
+    });
+    visual_cx.simulate_keystrokes("shift-tab");
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("table_cols_dec")
+    );
+    visual_cx.simulate_keystrokes("space");
+    draw_modal_frame(visual_cx);
+    // 列减回到 1 后禁用，焦点自动回到安全取消，避免留在不可用控件上。
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    visual_cx.update(|_window, cx| {
+        let Some(ModalDialogState::TableInsert(data)) = workbench.read(cx).overlays().modal()
+        else {
+            panic!("missing table modal");
+        };
+        assert_eq!((data.rows, data.columns), (1, 1));
+    });
+    visual_cx.simulate_keystrokes("escape");
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+}
+
+/// 含输入框的资源标题弹窗保持输入焦点、Tab/Shift+Tab 在输入与按钮间循环，
+/// 输入回车仍提交当前输入内容，Esc 取消并还原编辑器焦点。
+#[gpui::test]
+fn resource_title_modal_keeps_input_focus_and_cycles_tab(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let doc = MockDocData::new("title.md", "", None, false);
+    let item = visual_cx.update(|_window, cx| {
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            Arc::clone(&doc),
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(item.clone().into_any(), cx)
+                .expect("open item");
+        });
+        item
+    });
+    let editor_focus = visual_cx.update(|window, cx| {
+        let handle = item.view_entity.focus_handle(cx);
+        window.focus(&handle, cx);
+        window.draw(cx).clear(cx);
+        handle
+    });
+    let open_resource_modal = |workbench: &gpui::Entity<Workbench>, cx: &mut gpui::App| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(
+                ModalDialogState::ResourceTitle(ResourceTitleModal {
+                    source_path: PathBuf::from("assets/flow.png"),
+                    default_title: "Diagram".into(),
+                }),
+                cx,
+            );
+        });
+    };
+    visual_cx.update(|window, cx| {
+        open_resource_modal(&workbench, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("resource_input")
+    );
+    visual_cx.simulate_keystrokes("tab");
+    draw_modal_frame(visual_cx);
+    assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
+    visual_cx.simulate_keystrokes("shift-tab");
+    draw_modal_frame(visual_cx);
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("resource_input")
+    );
+    visual_cx.simulate_keystrokes("shift-tab");
+    draw_modal_frame(visual_cx);
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("confirm")
+    );
+    visual_cx.simulate_keystrokes("tab");
+    draw_modal_frame(visual_cx);
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("resource_input")
+    );
+    visual_cx.simulate_input("x");
+    visual_cx.simulate_keystrokes("enter");
+    visual_cx.run_until_parked();
+    draw_modal_frame(visual_cx);
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+    let commands = item.state.lock().expect("state").received_commands.clone();
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            DocumentCommand::Custom(raw)
+                if raw.starts_with("markdown:insert_resource_with_title:")
+                    && raw.ends_with('x')
+        )),
+        "Enter inside the focused input must submit its text, got {commands:?}"
+    );
+
+    visual_cx.update(|window, cx| {
+        open_resource_modal(&workbench, cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        focused_modal_control(&workbench, visual_cx),
+        Some("resource_input")
+    );
+    visual_cx.simulate_keystrokes("escape");
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        assert!(!workbench.read(cx).overlays().has_modal());
+        assert!(editor_focus.is_focused(window));
+    });
+    assert_eq!(doc.lock().expect("doc").save_count, 0);
+}
+
+/// 窄窗长行合并预览在超过 140px 预览视口时必须保持折行行高与滚动溢出，
+/// 不得因 flex 压缩导致相邻行重叠或贴到边框。
+#[gpui::test]
+fn diff_preview_long_wrapped_lines_keep_line_height_without_overlap(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let temp = TempDir::new().expect("tempdir");
+    let path = temp.path().join("preview-wrap.md");
+    let long_line =
+        "长行折行预览混合 English words 用于验证窄窗内多行换行不重叠也不被压扁。".repeat(14);
+    let old_text = format!("{long_line}\nOLD_TAIL");
+    let new_text = format!("{long_line}\nNEW_TAIL");
+    let doc = MockDocData::new("preview-wrap.md", &old_text, Some(path.clone()), true);
+    let document_id = doc.lock().expect("doc").document_id;
+    let host = Arc::new(FocusDiffHost::new_with_texts(
+        document_id,
+        path,
+        &old_text,
+        &new_text,
+    ));
+    install_focus_diff_host(cx, host);
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual_cx.simulate_resize(size(px(680.0), px(620.0)));
+    let item = visual_cx.update(|_window, cx| {
+        let item = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            Arc::clone(&doc),
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            wb.open_item_in_focused_pane(item.clone().into_any(), cx)
+                .expect("open item");
+        });
+        item
+    });
+    visual_cx.update(|window, cx| {
+        let handle = item.view_entity.focus_handle(cx);
+        window.focus(&handle, cx);
+        window.draw(cx).clear(cx);
+    });
+    open_focus_conflict_event(&workbench, &item, visual_cx);
+    draw_modal_frame(visual_cx);
+    visual_cx.run_until_parked();
+    draw_modal_frame(visual_cx);
+    // Cancel -> Reload -> Save As -> Overwrite -> Keep Local -> Keep Incoming。
+    for _ in 0..5 {
+        visual_cx.simulate_keystrokes("tab");
+    }
+    visual_cx.simulate_keystrokes("space");
+    visual_cx.run_until_parked();
+    draw_modal_frame(visual_cx);
+    visual_cx.run_until_parked();
+    draw_modal_frame(visual_cx);
+
+    let scroll = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview scroll bounds");
+    let first = visual_cx
+        .debug_bounds("wb-diff-preview-line-0")
+        .expect("first preview line bounds");
+    let second = visual_cx
+        .debug_bounds("wb-diff-preview-line-1")
+        .expect("second preview line bounds");
+    assert!(
+        first.size.height > px(140.0),
+        "wrapped long preview line must keep its natural wrapped height instead of flex-shrinking: {first:?}"
+    );
+    assert!(
+        second.top() >= first.bottom(),
+        "wrapped preview lines must not overlap: first={first:?}, second={second:?}"
+    );
+    assert!(
+        first.bottom() > scroll.bottom(),
+        "long preview must overflow and remain scrollable inside the bounded panel: line={first:?}, scroll={scroll:?}"
+    );
 }
