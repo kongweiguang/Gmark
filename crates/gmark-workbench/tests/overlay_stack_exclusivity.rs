@@ -928,15 +928,28 @@ fn open_keep_incoming_preview<'a>(
     (temp, workbench, item, visual_cx)
 }
 
-/// 在指定窗口坐标发送一次像素级纵向滚轮并完成重绘，便于断言精确滚动量。
-fn send_wheel(visual_cx: &mut gpui::VisualTestContext, position: Point<Pixels>, delta_y: f32) {
+/// 在指定窗口坐标发送一次纵向滚轮并完成重绘。
+fn send_scroll(
+    visual_cx: &mut gpui::VisualTestContext,
+    position: Point<Pixels>,
+    delta: ScrollDelta,
+) {
     visual_cx.simulate_event(ScrollEvent {
         position,
-        delta: ScrollDelta::Pixels(point(px(0.0), px(delta_y))),
+        delta,
         modifiers: Modifiers::none(),
         ..Default::default()
     });
     draw_modal_frame(visual_cx);
+}
+
+/// 在指定窗口坐标发送一次像素级纵向滚轮并完成重绘，便于断言精确滚动量。
+fn send_wheel(visual_cx: &mut gpui::VisualTestContext, position: Point<Pixels>, delta_y: f32) {
+    send_scroll(
+        visual_cx,
+        position,
+        ScrollDelta::Pixels(point(px(0.0), px(delta_y))),
+    );
 }
 
 /// 返回预览滚动区与外层 body 可见交集内的稳定悬停点，保证滚轮命中预览而非视口外区域。
@@ -960,6 +973,109 @@ fn visible_preview_point(visual_cx: &mut gpui::VisualTestContext) -> Point<Pixel
 fn send_preview_wheel(visual_cx: &mut gpui::VisualTestContext, delta_y: f32) {
     let point = visible_preview_point(visual_cx);
     send_wheel(visual_cx, point, delta_y);
+}
+
+/// 在当前预览可见交集中心发送任意单位滚轮（标准行或微小像素），保持测试复用。
+fn send_preview_scroll(visual_cx: &mut gpui::VisualTestContext, delta: ScrollDelta) {
+    let point = visible_preview_point(visual_cx);
+    send_scroll(visual_cx, point, delta);
+}
+
+/// 切换测试窗口缩放因子并重绘到稳定状态，用于覆盖 150% DPI 下的像素滚动。
+fn scale_and_redraw(visual_cx: &mut gpui::VisualTestContext, scale: f32) {
+    visual_cx.simulate_scale_factor_change(scale);
+    draw_modal_frame(visual_cx);
+    visual_cx.run_until_parked();
+    draw_modal_frame(visual_cx);
+}
+
+/// 打开长文本溢出预览并处于 150% 缩放因子，供标准/分数步进边界回归复用。
+fn open_standard_boundary_preview<'a>(
+    cx: &'a mut TestAppContext,
+    file_name: &str,
+) -> (
+    TempDir,
+    gpui::Entity<Workbench>,
+    MockPaneItem,
+    &'a mut gpui::VisualTestContext,
+) {
+    let paragraph =
+        "长行折行预览混合 English words 用于验证窄窗内多行换行不重叠也不被压扁。".repeat(6);
+    let trailing = (0..5)
+        .map(|index| format!("共同段落 {index}：{paragraph}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let old_text = format!("旧标题\n{trailing}");
+    let new_text = format!("新标题\n{trailing}");
+    let (temp, workbench, item, visual_cx) =
+        open_keep_incoming_preview(cx, file_name, &old_text, &new_text, 680.0, 570.0);
+    scale_and_redraw(visual_cx, 1.5);
+    (temp, workbench, item, visual_cx)
+}
+
+/// 从预览内层起点按给定步进滚到底部，断言内层滚动期间外层不动，
+/// 到边界后的同一事件只向外层传递一次完整步进量。
+fn assert_preview_boundary_handoff(
+    visual_cx: &mut gpui::VisualTestContext,
+    mut step: impl FnMut() -> ScrollDelta,
+    expected_pixels: f32,
+    max_steps: usize,
+    label: &str,
+) {
+    let preview_start = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview bounds at start");
+    let line_start = visual_cx
+        .debug_bounds("wb-diff-preview-line-0")
+        .expect("line bounds at start");
+    let relative_start = line_start.top() - preview_start.top();
+    send_preview_scroll(visual_cx, step());
+    let preview = visual_cx
+        .debug_bounds("wb-diff-preview-scroll")
+        .expect("preview bounds after first step");
+    let line = visual_cx
+        .debug_bounds("wb-diff-preview-line-0")
+        .expect("line bounds after first step");
+    let mut relative = line.top() - preview.top();
+    assert!(
+        relative < relative_start,
+        "{label}: first step must scroll inner preview"
+    );
+    assert!(
+        (preview.top() - preview_start.top()).abs() < px(0.5),
+        "{label}: outer body moved while inner could scroll"
+    );
+    let mut container_top = preview.top();
+    for _ in 0..max_steps {
+        send_preview_scroll(visual_cx, step());
+        let preview = visual_cx
+            .debug_bounds("wb-diff-preview-scroll")
+            .expect("preview bounds in loop");
+        let line = visual_cx
+            .debug_bounds("wb-diff-preview-line-0")
+            .expect("line bounds in loop");
+        let next_relative = line.top() - preview.top();
+        if (next_relative - relative).abs() < px(0.05) {
+            let outer_shift = f32::from(container_top - preview.top());
+            assert!(
+                (outer_shift - expected_pixels).abs() < 0.75,
+                "{label}: boundary must pass exact {expected_pixels}px to outer once, got {outer_shift}"
+            );
+            return;
+        }
+        assert!(
+            (preview.top() - container_top).abs() < px(0.5),
+            "{label}: outer body moved while preview still had scroll room"
+        );
+        let shift = f32::from(relative - next_relative);
+        assert!(
+            shift > 0.0 && shift <= expected_pixels + 0.75,
+            "{label}: inner scroll step out of range: {shift}"
+        );
+        relative = next_relative;
+        container_top = preview.top();
+    }
+    panic!("{label}: preview never reached its bottom boundary");
 }
 
 /// 窄窗长行合并预览在超过 140px 预览视口时必须保持折行行高与滚动溢出，
@@ -1109,6 +1225,63 @@ fn diff_preview_wheel_is_isolated_then_chains_at_scroll_boundaries(cx: &mut Test
     assert!(
         (preview_restored.top() - preview_before.top()).abs() < px(0.6),
         "outer body should return to original offset after boundary chaining: before={preview_before:?}, restored={preview_restored:?}"
+    );
+}
+
+/// 150% 缩放因子下标准 3 行滚轮（-120 notch）在预览底边必须精确向外层交接一次。
+#[gpui::test]
+fn diff_preview_boundary_handoff_standard_notch_at_fractional_dpi(cx: &mut TestAppContext) {
+    let (_temp, _workbench, _item, visual_cx) =
+        open_standard_boundary_preview(cx, "preview-standard-dpi.md");
+    let line_height = visual_cx.update(|window, _cx| f32::from(window.line_height()));
+    let expected = line_height * 3.0;
+    assert_preview_boundary_handoff(
+        visual_cx,
+        || ScrollDelta::Lines(point(0.0, -3.0)),
+        expected,
+        80,
+        "standard notch at 150% DPI",
+    );
+}
+
+/// 150% 分数像素标准步进（等价缩放到非整数逻辑像素的 -120 notch）在底边不得被浮点残差吞掉。
+#[gpui::test]
+fn diff_preview_boundary_handoff_fractional_standard_step_crosses_boundary(
+    cx: &mut TestAppContext,
+) {
+    let (_temp, _workbench, _item, visual_cx) =
+        open_standard_boundary_preview(cx, "preview-fractional-standard.md");
+    assert_preview_boundary_handoff(
+        visual_cx,
+        || ScrollDelta::Pixels(point(px(0.0), px(-78.3))),
+        78.3,
+        80,
+        "fractional standard step at 150% DPI",
+    );
+}
+
+/// 150% 缩放因子下微小 1px 步进同样保持精确内滚与边界单次交接，不依赖固定步长。
+#[gpui::test]
+fn diff_preview_boundary_handoff_micro_step_at_fractional_dpi(cx: &mut TestAppContext) {
+    let long_line =
+        "长行折行预览混合 English words 用于验证窄窗内多行换行不重叠也不被压扁。".repeat(12);
+    let old_text = format!("{long_line}\nOLD_TAIL");
+    let new_text = format!("{long_line}\nNEW_TAIL");
+    let (_temp, _workbench, _item, visual_cx) = open_keep_incoming_preview(
+        cx,
+        "preview-micro-dpi.md",
+        &old_text,
+        &new_text,
+        680.0,
+        560.0,
+    );
+    scale_and_redraw(visual_cx, 1.5);
+    assert_preview_boundary_handoff(
+        visual_cx,
+        || ScrollDelta::Pixels(point(px(0.0), px(-1.0))),
+        1.0,
+        120,
+        "micro pixel step at 150% DPI",
     );
 }
 

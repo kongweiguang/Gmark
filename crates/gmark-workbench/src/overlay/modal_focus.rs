@@ -129,6 +129,91 @@ impl ModalFocusControl {
     }
 }
 
+/// 模态内嵌套纵向滚动器：持有持久 ScrollHandle 及事件前已提交的真实偏移。
+///
+/// GPUI 内置滚动监听与本元素自定义 `on_scroll` 在冒泡阶段运行，内置先按原始 delta 更新
+/// 偏移、准备阶段才 clamp；事后用偏移反推起点会在像素边界丢精度。本状态在每帧渲染与
+/// 每次事件后记录已夹取的偏移，事件到来时直接以该实际偏移和方向判定内层能否滚动。
+#[derive(Clone, Debug)]
+pub(crate) struct ModalScroll {
+    handle: ScrollHandle,
+    committed_y: Rc<Cell<f32>>,
+}
+
+impl ModalScroll {
+    /// 创建独立嵌套滚动状态；同一模态内克隆共享偏移记录与句柄。
+    fn new() -> Self {
+        Self {
+            handle: ScrollHandle::new(),
+            committed_y: Rc::new(Cell::new(0.0)),
+        }
+    }
+
+    /// 返回底层滚动句柄，供渲染元素 track_scroll。
+    #[must_use]
+    pub(crate) fn handle(&self) -> ScrollHandle {
+        self.handle.clone()
+    }
+
+    /// 渲染入口同步上一帧实际夹取后的偏移作为下一轮事件的真实起点，
+    /// 覆盖内容变化、缩放或其它代码调整边界后的状态变化。
+    pub(crate) fn sync_render_offset(&self) {
+        let max_y = f32::from(self.handle.max_offset().y).max(0.0);
+        let y = f32::from(self.handle.offset().y).clamp(-max_y, 0.0);
+        self.committed_y.set(y);
+    }
+
+    /// 处理一次纵向滚轮：以已提交的实际偏移与事件方向判断内层是否仍有滚动空间，
+    /// 能滚时消费并回写夹取后的新偏移（阻止过量累积），无溢出或到边界时保持内层
+    /// 偏移不变并放行一次给外层；判定不使用浮点 epsilon 猜测边界。
+    pub(crate) fn claim_vertical_scroll(
+        &self,
+        event: &ScrollEvent,
+        line_height: Pixels,
+        cx: &mut App,
+    ) -> bool {
+        let pixel_delta = event.delta.pixel_delta(line_height);
+        // 内层仅纵向滚动，与 GPUI 内置处理一致：纵向分量优先，纯横向分量映射到纵向。
+        let applied_delta_y = if !pixel_delta.y.is_zero() {
+            pixel_delta.y
+        } else {
+            pixel_delta.x
+        };
+        let delta_y = f32::from(applied_delta_y);
+        if delta_y == 0.0 {
+            return false;
+        }
+        let max_y = f32::from(self.handle.max_offset().y).max(0.0);
+        let before_y = self.committed_y.get().clamp(-max_y, 0.0);
+        let at_boundary = if delta_y < 0.0 {
+            before_y <= -max_y
+        } else {
+            before_y >= 0.0
+        };
+        let next_y = (before_y + delta_y).clamp(-max_y, 0.0);
+        let offset = self.handle.offset();
+        // 内置监听已在边界外累加原始 delta；这里回写夹取结果，保证下一次事件前起点准确。
+        self.handle.set_offset(point(
+            offset.x,
+            px(if at_boundary { before_y } else { next_y }),
+        ));
+        if at_boundary {
+            self.committed_y.set(before_y);
+            return false;
+        }
+        self.committed_y.set(next_y);
+        cx.stop_propagation();
+        true
+    }
+}
+
+impl Default for ModalScroll {
+    /// 提供默认空白滚动状态，供渲染回调未注入模态焦点状态的降级路径使用。
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// 当前帧渲染到的模态控件顺序与可用性快照。
 #[derive(Debug)]
 struct ModalFocusShared {
@@ -140,11 +225,10 @@ struct ModalFocusShared {
     pending_initial: Cell<bool>,
     /// 无窗口上下文（如 ResourceTitle 输入框事件）请求的下一次循环方向。
     pending_cycle: Cell<Option<bool>>,
-    /// 差异弹窗内层预览与两侧对比的持久滚动句柄；随模态生命周期复用，
-    /// 供嵌套滚轮在边界判断时读取真实滚动量，避免每帧重建导致偏移丢失。
-    diff_preview_scroll: ScrollHandle,
-    diff_old_scroll: ScrollHandle,
-    diff_new_scroll: ScrollHandle,
+    /// 差异弹窗内层预览与两侧对比的持久滚动状态；随模态生命周期复用。
+    diff_preview_scroll: ModalScroll,
+    diff_old_scroll: ModalScroll,
+    diff_new_scroll: ModalScroll,
 }
 
 impl ModalFocusShared {
@@ -194,22 +278,22 @@ impl ModalFocusState {
                 layout: RefCell::new(Vec::new()),
                 pending_initial: Cell::new(true),
                 pending_cycle: Cell::new(None),
-                diff_preview_scroll: ScrollHandle::new(),
-                diff_old_scroll: ScrollHandle::new(),
-                diff_new_scroll: ScrollHandle::new(),
+                diff_preview_scroll: ModalScroll::new(),
+                diff_old_scroll: ModalScroll::new(),
+                diff_new_scroll: ModalScroll::new(),
             }),
         }
     }
 
-    /// 返回差异合并预览的持久纵向滚动句柄。
+    /// 返回差异合并预览的持久纵向滚动状态。
     #[must_use]
-    pub(crate) fn diff_preview_scroll(&self) -> ScrollHandle {
+    pub(crate) fn diff_preview_scroll(&self) -> ModalScroll {
         self.shared.diff_preview_scroll.clone()
     }
 
-    /// 返回差异对比旧/新侧栏各自的持久纵向滚动句柄，避免双栏共享偏移。
+    /// 返回差异对比旧/新侧栏各自的持久纵向滚动状态，避免双栏共享偏移。
     #[must_use]
-    pub(crate) fn diff_side_scroll(&self, old_side: bool) -> ScrollHandle {
+    pub(crate) fn diff_side_scroll(&self, old_side: bool) -> ModalScroll {
         if old_side {
             self.shared.diff_old_scroll.clone()
         } else {
