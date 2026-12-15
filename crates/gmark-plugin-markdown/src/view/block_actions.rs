@@ -14,6 +14,7 @@ use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gpui::{AppContext as _, Context, Entity, EntityId};
 
 use crate::blocks::{Block, BlockKind, BlockRecord, MermaidSvgExportRequest, PastedImageSource};
+use crate::link_completion::split_normalized_link_target;
 use crate::markdown::image::ImageReferenceDefinitions;
 use crate::markdown::inline::InlineTextTree;
 use crate::markdown::link::LinkReferenceDefinitions;
@@ -28,6 +29,8 @@ use super::table_runtime::TableCellRuntimeContext;
 
 impl MarkdownView {
     /// 打开行内链接或资源链接：外链交系统浏览器、当前文档 `#锚点` 本地跳标题、其他本地文件经工作台事件应用内路由打开。
+    /// 入参 `open_target` 已由行内解析器完成 ASCII 标点反转义，这里只做归一化目标的 `#` 拆分与单次百分号解码，
+    /// 不得再次调用 raw 目标的 `parse_link_destination` 或重复反转义，以免含反斜杠的合法路径改指其它文件。
     pub(super) fn open_rendered_link_target(
         &mut self,
         prompt_target: &str,
@@ -65,10 +68,7 @@ impl MarkdownView {
             return;
         }
 
-        let (raw_path, anchor) = target
-            .split_once('#')
-            .map(|(p, a)| (p, Some(a)))
-            .unwrap_or((target, None));
+        let (raw_path, anchor) = split_normalized_link_target(target);
         let anchor = anchor.map(str::trim).filter(|a| !a.is_empty());
         let resolved = self.resolve_relative_link_path(raw_path);
         if !resolved.exists() {

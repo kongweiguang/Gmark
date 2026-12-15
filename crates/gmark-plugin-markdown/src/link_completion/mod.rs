@@ -324,7 +324,21 @@ pub fn relative_markdown_path(from_dir: &Path, target: &Path) -> Option<String> 
     Some(parts.join("/"))
 }
 
-/// 将候选项格式化为标准 Markdown 链接文本（含空格/括号时用尖括号转义目标）。
+/// 拆分已经过行内解析器 ASCII 标点反转义的 `open_target`，只按首个 `#` 分离路径与锚点。
+///
+/// 与处理 raw Markdown 目标的 `parse_link_destination` 不同，本函数绝不再次反转义 ASCII 标点；
+/// 路径和锚点的百分号解码分别由导航解析路径与锚点时各执行一次，避免 `a\\(1).md`
+/// 这类已保留的反斜杠被二次解码成 `a(1).md`。
+#[must_use]
+pub fn split_normalized_link_target(target: &str) -> (&str, Option<&str>) {
+    target
+        .split_once('#')
+        .map_or((target, None), |(path, anchor)| (path, Some(anchor)))
+}
+
+/// 将候选项格式化为标准 Markdown 链接文本：保留旧 Wiki 的相对路径形态，
+/// 但目标统一经共享 `escape_link_path` 做且仅做一次百分号编码，再交 `format_standard_link` 序列化，
+/// 使中文、空格、括号、`#`、`%` 及字面 `%23` 与跳转解析契约一致且不会重复转义已编码内容。
 #[must_use]
 pub fn format_completed_markdown_link(
     current_file: &Path,
@@ -332,17 +346,10 @@ pub fn format_completed_markdown_link(
 ) -> Option<String> {
     let current_dir = current_file.parent()?;
     let target = relative_markdown_path(current_dir, &candidate.path)?;
-    let escaped_target = if target.contains([' ', '(', ')']) {
-        format!("<{target}>")
-    } else {
-        target
-    };
-    let escaped_title = candidate
-        .title
-        .replace('\\', "\\\\")
-        .replace('[', "\\[")
-        .replace(']', "\\]");
-    Some(format!("[{escaped_title}]({escaped_target})"))
+    // `escape_link_path` 负责唯一一次百分号编码；`format_standard_link` 只做标签与目标定界，
+    // 不再二次编码 `%`，避免把 `%23` 变成 `%2523` 或对已编码目标重复转义。
+    let destination = escape_link_path(&target);
+    Some(format_standard_link(&candidate.title, &destination, false))
 }
 
 fn inside_inline_code(text: &str, offset: usize) -> bool {

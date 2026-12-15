@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex};
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
 use gmark_plugin_markdown::{
-    BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
-    MarkdownView, MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
+    BlockEvent, BlockKind, InlineTextTree, MarkdownEditorSettings, MarkdownOpenOptions,
+    MarkdownPluginFactory, MarkdownView, MarkdownViewMode, SharedMarkdownViewState,
+    SharedRenderAssetManager, WorkspaceLinkCandidate, format_completed_markdown_link,
 };
 use gmark_plugin_sdk::workspace_commands::build_jump_heading_anchor_command;
 use gmark_plugin_sdk::{CommandDispatchResult, NoticeLevel, PaneItemEvent, PaneItemEventSink};
@@ -611,4 +612,140 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &m
             _ => None,
         });
     assert_eq!(literal_event, Some((expected_literal, None)));
+}
+
+/// Wiki 补全生成的转义链接经真实行内解析与链接打开路由后，中文、括号、空格、`#`、`%` 与
+/// 字面 `%23` 目标都解析回原文件；覆盖单次编码与单次解码，避免 `#` 被误拆为锚点或 `%23` 撞名。
+#[gpui::test]
+fn wiki_completed_special_path_links_open_original_files(cx: &mut TestAppContext) {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().to_path_buf();
+    let index_md = root.join("index.md");
+    std::fs::write(&index_md, "# Index\n\nBody\n").expect("write index.md");
+    let target_names = [
+        "中文 指南.md",
+        "notes (draft).md",
+        "a#b.md",
+        "100%.md",
+        "a%23b.md",
+    ];
+    for name in target_names {
+        std::fs::write(root.join(name), "# Target\n").expect("write target file");
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let (workbench, vcx) = build_workbench_capturing_events(Arc::clone(&captured), cx);
+    let view = open_markdown_view(&workbench, index_md.clone(), vcx);
+    let first_block = vcx.read(|cx| view.read(cx).tree().visible_blocks()[0].entity.clone());
+
+    for name in target_names {
+        let target = root.join(name);
+        let title = target
+            .file_stem()
+            .expect("target stem")
+            .to_string_lossy()
+            .to_string();
+        let candidate = WorkspaceLinkCandidate {
+            title,
+            path: target.clone(),
+            relative_workspace_path: name.to_owned(),
+            disambiguate: false,
+        };
+        let markdown = format_completed_markdown_link(&index_md, &candidate).expect("wiki link");
+        let cache = InlineTextTree::from_markdown(&markdown).render_cache();
+        let hit = cache
+            .spans()
+            .iter()
+            .find_map(|span| span.link.as_ref())
+            .expect("parsed wiki link hit");
+
+        captured.lock().expect("lock captured events").clear();
+        vcx.update(|_window, cx| {
+            first_block.update(cx, |_blk, cx| {
+                cx.emit(BlockEvent::RequestOpenLink {
+                    prompt_target: hit.prompt_target.clone(),
+                    open_target: hit.open_target.clone(),
+                });
+            });
+        });
+        vcx.run_until_parked();
+
+        let expected = dunce::canonicalize(&target).unwrap_or(target.clone());
+        let opened = captured
+            .lock()
+            .expect("lock captured events")
+            .iter()
+            .find_map(|event| match event {
+                PaneItemEvent::RequestOpenLocalLink { path, anchor, .. } => {
+                    Some((path.clone(), anchor.clone()))
+                }
+                _ => None,
+            });
+        assert_eq!(
+            opened,
+            Some((expected, None)),
+            "markdown={markdown}, open_target={}",
+            hit.open_target
+        );
+    }
+}
+
+/// 行内解析器把 `a\\(1).md` 反转义为仅含单个反斜杠的 `open_target` 后，导航入口不得再次反转义；
+/// 当旧路径目标与二次反转义候选文件同时存在时，仍打开解析器给定的原路径。
+#[gpui::test]
+fn normalized_open_target_with_backslash_opens_parser_target_when_both_files_exist(
+    cx: &mut TestAppContext,
+) {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().to_path_buf();
+    let index_md = root.join("index.md");
+    std::fs::write(&index_md, "# Index\n\nBody\n").expect("write index.md");
+
+    let expected_target = if cfg!(windows) {
+        root.join("a").join("(1).md")
+    } else {
+        root.join("a\\(1).md")
+    };
+    std::fs::create_dir_all(expected_target.parent().expect("target parent"))
+        .expect("create target parent");
+    std::fs::write(&expected_target, "# Parser target\n").expect("write parser target");
+    let decoy_target = root.join("a(1).md");
+    std::fs::write(&decoy_target, "# Double-unescaped decoy\n").expect("write decoy target");
+
+    let cache = InlineTextTree::from_markdown(r"[x](a\\(1).md)").render_cache();
+    let hit = cache
+        .spans()
+        .iter()
+        .find_map(|span| span.link.as_ref())
+        .expect("parsed inline link hit");
+    assert_eq!(hit.open_target, r"a\(1).md");
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let (workbench, vcx) = build_workbench_capturing_events(Arc::clone(&captured), cx);
+    let view = open_markdown_view(&workbench, index_md, vcx);
+    let first_block = vcx.read(|cx| view.read(cx).tree().visible_blocks()[0].entity.clone());
+    vcx.update(|_window, cx| {
+        first_block.update(cx, |_blk, cx| {
+            cx.emit(BlockEvent::RequestOpenLink {
+                prompt_target: hit.prompt_target.clone(),
+                open_target: hit.open_target.clone(),
+            });
+        });
+    });
+    vcx.run_until_parked();
+
+    let expected = dunce::canonicalize(&expected_target).unwrap_or(expected_target);
+    let decoy = dunce::canonicalize(&decoy_target).unwrap_or(decoy_target);
+    let opened = captured
+        .lock()
+        .expect("lock captured events")
+        .iter()
+        .find_map(|event| match event {
+            PaneItemEvent::RequestOpenLocalLink { path, anchor, .. } => {
+                Some((path.clone(), anchor.clone()))
+            }
+            _ => None,
+        });
+    assert_eq!(opened, Some((expected, None)));
+    assert_ne!(opened, Some((decoy, None)));
 }

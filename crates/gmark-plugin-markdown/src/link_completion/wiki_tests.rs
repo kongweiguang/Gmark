@@ -6,16 +6,19 @@
 
 use std::path::{Path, PathBuf};
 
+use gmark_markdown::percent_decode_link_component;
 use gmark_plugin_sdk::{DocumentCommand, OverlayRequest};
 use gpui::EntityId;
+
+use crate::markdown::inline::InlineTextTree;
 
 use super::{
     LINK_COMPLETE_COMMAND_PREFIX, MarkdownLinkTrigger, StandardLinkCandidate,
     StandardLinkCandidateKind, StandardLinkCompletionKind, StandardLinkCompletionSession,
     WorkspaceLinkCandidate, WorkspaceLinkCompletionState, detect_markdown_link_trigger,
     detect_standard_link_trigger, detect_workspace_link_trigger, format_completed_markdown_link,
-    parse_link_complete_command, rank_workspace_link_candidates, relative_markdown_path,
-    workspace_link_block_kind,
+    parse_link_complete_command, parse_link_destination, rank_workspace_link_candidates,
+    relative_markdown_path, split_normalized_link_target, workspace_link_block_kind,
 };
 
 /// 旧 `[[query` 触发、转义与行内代码排除行为保持原样。
@@ -110,7 +113,7 @@ fn wiki_link_format_relative_path_and_command_parsing_are_unchanged() {
     };
     assert_eq!(
         format_completed_markdown_link(current, &candidate).as_deref(),
-        Some("[A\\[B\\]C](<../my guide (1).md>)")
+        Some("[A\\[B\\]C](../my%20guide%20%281%29.md)")
     );
 
     assert_eq!(
@@ -142,6 +145,108 @@ fn wiki_link_format_relative_path_and_command_parsing_are_unchanged() {
     assert!(!workspace_link_block_kind(
         &crate::blocks::BlockKind::CodeBlock { language: None }
     ));
+}
+
+/// Wiki 补全链接在中文、括号、空格、`#`、`%` 与字面 `%23` 文件名上只编码一次，
+/// 并能经真实行内解析器与导航归一化拆分还原到原目标文件。
+#[test]
+fn wiki_link_path_escaping_roundtrips_special_names_without_double_escaping() {
+    let current = Path::new("/workspace/sub/index.md");
+    let cases = [
+        (
+            "/workspace/中文 指南.md",
+            "中文 指南",
+            "[中文 指南](../中文%20指南.md)",
+            "../中文%20指南.md",
+            "../中文 指南.md",
+        ),
+        (
+            "/workspace/notes (draft).md",
+            "notes (draft)",
+            "[notes (draft)](../notes%20%28draft%29.md)",
+            "../notes%20%28draft%29.md",
+            "../notes (draft).md",
+        ),
+        (
+            "/workspace/a#b.md",
+            "a#b",
+            "[a#b](../a%23b.md)",
+            "../a%23b.md",
+            "../a#b.md",
+        ),
+        (
+            "/workspace/100%.md",
+            "100%",
+            "[100%](../100%25.md)",
+            "../100%25.md",
+            "../100%.md",
+        ),
+        (
+            "/workspace/a%23b.md",
+            "a%23b",
+            "[a%23b](../a%2523b.md)",
+            "../a%2523b.md",
+            "../a%23b.md",
+        ),
+        (
+            "/workspace/sub/plain.md",
+            "plain",
+            "[plain](plain.md)",
+            "plain.md",
+            "plain.md",
+        ),
+    ];
+    for (target, title, expected_markdown, expected_destination, expected_decoded) in cases {
+        let candidate = WorkspaceLinkCandidate {
+            title: title.to_owned(),
+            path: PathBuf::from(target),
+            relative_workspace_path: target.trim_start_matches("/workspace/").to_owned(),
+            disambiguate: false,
+        };
+        let markdown = format_completed_markdown_link(current, &candidate).expect("wiki link");
+        assert_eq!(markdown, expected_markdown, "target={target}");
+        assert!(
+            !markdown.contains("%252523"),
+            "double escaped link: {markdown}"
+        );
+        let tree = InlineTextTree::from_markdown(&markdown);
+        assert_eq!(
+            tree.visible_text().as_str(),
+            title,
+            "parsed label for {target}"
+        );
+        let cache = tree.render_cache();
+        let hit = cache
+            .spans()
+            .iter()
+            .find_map(|span| span.link.as_ref())
+            .expect("parsed inline link");
+        assert_eq!(hit.prompt_target, expected_destination, "target={target}");
+        assert_eq!(hit.open_target, expected_destination, "target={target}");
+        let (raw_path, raw_anchor) = split_normalized_link_target(&hit.open_target);
+        assert_eq!(raw_anchor, None, "encoded hash must stay in path: {target}");
+        assert_eq!(raw_path, expected_destination, "target={target}");
+        assert_eq!(
+            percent_decode_link_component(raw_path),
+            expected_decoded,
+            "path must be percent-decoded exactly once: {target}"
+        );
+    }
+}
+
+/// raw Markdown 目标由 raw 解析器反转义一次；导航归一化拆分不得再次反转义或二次百分号解码。
+#[test]
+fn normalized_link_target_does_not_unescape_or_decode_twice() {
+    let raw = parse_link_destination(r"a\\(1).md");
+    assert_eq!(raw.decoded_path, r"a\(1).md");
+    let (path, anchor) = split_normalized_link_target(&raw.decoded_path);
+    assert_eq!(path, r"a\(1).md");
+    assert_eq!(anchor, None);
+
+    let (path, anchor) = split_normalized_link_target("a%2523b.md#%E6%A0%87%E9%A2%98");
+    assert_eq!(path, "a%2523b.md");
+    assert_eq!(anchor, Some("%E6%A0%87%E9%A2%98"));
+    assert_eq!(percent_decode_link_component(path), "a%23b.md");
 }
 
 /// 标准补全状态复用唯一 OverlayStack 请求通道，但展示标准结果标签与类别标题。

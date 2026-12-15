@@ -819,6 +819,16 @@ fn heading_completion_ranks_current_and_explicit_target_with_duplicates() {
         index.resolve_target_document_path(&current, &encoded_trigger),
         Some(root.join("docs").join("指南 指南.md"))
     );
+    let encoded_candidates = index.complete(&encoded_trigger, &target_context);
+    assert_eq!(
+        encoded_candidates
+            .iter()
+            .find(|candidate| candidate.anchor.as_deref() == Some("详细-说明"))
+            .expect("encoded target heading candidate")
+            .destination,
+        "docs/%E6%8C%87%E5%8D%97%20%E6%8C%87%E5%8D%97.md#详细-说明",
+        "already encoded target must not be percent-escaped twice"
+    );
 
     let trigger = trigger_at_end("[章节](docs/指南 指南.md#详");
     let candidates = index.complete(&trigger, &target_context);
