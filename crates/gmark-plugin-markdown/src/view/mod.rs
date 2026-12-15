@@ -22,6 +22,8 @@ mod derived_info;
 mod find_ops;
 mod focus_modes;
 mod footnote_sync;
+#[cfg(test)]
+mod internal_performance_probe_tests;
 mod io;
 mod layout_cache_wiring;
 mod link_ops;
