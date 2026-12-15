@@ -22,13 +22,12 @@ impl WorkerContext {
 
         let mut target_applied = self.paged_applied.clone();
         let mut target_undone = self.paged_undone.clone();
-        let target_redo_depth: usize;
-        let mut rebuild_journal = false;
-        match &record.action {
+        let mut redo_forward = None;
+        let target_redo_depth = match &record.action {
             RecoveryAction::Transaction(_) => {
                 target_applied.push(vec![record.clone()]);
                 target_undone.clear();
-                target_redo_depth = 0;
+                0
             }
             RecoveryAction::TypingTransaction { group_id, .. } => {
                 let coalesced = target_applied.last_mut().is_some_and(|last| {
@@ -48,58 +47,53 @@ impl WorkerContext {
                     target_applied.push(vec![record.clone()]);
                 }
                 target_undone.clear();
-                target_redo_depth = 0;
+                0
             }
             RecoveryAction::Undo => {
                 let Some(group) = target_applied.pop() else {
                     return Ok(());
                 };
                 target_undone.push(group);
-                target_redo_depth = if self.journal.is_some() {
+                if self.journal.is_some() {
                     self.journal_redo_depth.saturating_add(1)
                 } else {
                     0
-                };
+                }
             }
             RecoveryAction::Redo => {
                 let Some(group) = target_undone.pop() else {
                     return Ok(());
                 };
+                if self.journal_redo_depth == 0 {
+                    // A clean-undo checkpoint removed the old Undo frames. Reapply the
+                    // original forward records to the existing journal instead.
+                    redo_forward = Some(group.clone());
+                }
                 target_applied.push(group);
-                target_redo_depth = 0;
-                // Redo always rebuilds forward records; appending a Redo command is ambiguous
-                // once a clean-undo checkpoint removed the matching Undo frames.
-                rebuild_journal = true;
+                self.journal_redo_depth.saturating_sub(1)
             }
-        }
+        };
 
-        let append_to_current = !rebuild_journal && self.journal.is_some();
+        let append_to_current = self.journal.is_some();
+        let mut records = Vec::new();
         if append_to_current {
-            if let Err(error) = self.write_paged_record(revision, snapshot, record, shared) {
+            if let Some(group) = redo_forward.as_ref() {
+                records.extend(group.iter());
+            } else {
+                records.push(record);
+            }
+        } else {
+            if !self.ensure_journal(snapshot, revision, shared)? {
+                return Ok(());
+            }
+            records.extend(target_applied.iter().flatten());
+        }
+        for next_record in records {
+            if let Err(error) = self.write_paged_record(revision, snapshot, next_record, shared) {
                 return match self.retire_paged_journal(shared) {
                     Ok(()) => Err(error),
                     Err(retire_error) => Err(format!("{error}; {retire_error}")),
                 };
-            }
-        } else {
-            if self.journal.is_some()
-                && let Err(error) = self.retire_paged_journal(shared)
-            {
-                return Err(error);
-            }
-            if !self.ensure_journal(snapshot, revision, shared)? {
-                return Ok(());
-            }
-            for group in &target_applied {
-                for forward in group {
-                    if let Err(error) = self.write_paged_record(revision, snapshot, forward, shared)
-                    {
-                        return match self.retire_paged_journal(shared) {
-                            Ok(()) => Err(error),
-                            Err(retire_error) => Err(format!("{error}; {retire_error}")),
-                        };
-                    }
-                }
             }
         }
 

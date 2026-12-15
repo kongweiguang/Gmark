@@ -138,16 +138,25 @@ fn paged_edit_undo_to_clean_redo_edit_replays_exact_content(cx: &mut TestAppCont
             .is_empty()
     );
 
-    // 2. Redo first edit, redo second edit, then apply a third edit -> simulate crash!
+    // 2. Keep the durable first redo available while subsequent redos are recorded.
     visual.update(|_window, cx| {
         surface.update(cx, |view, cx| {
             assert!(view.perform_redo(cx));
             assert!(view.is_dirty());
+        });
+    });
+    let rebuilt_journal = flush_resident_edit(&surface, visual, &None);
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
             assert!(view.perform_redo(cx));
             assert!(view.replace_document_range(11..16, "THREE", cx));
         });
     });
-    let rebuilt_journal = wait_for_journal_with_min_len(&surface, visual, 1);
+    let latest_journal = flush_resident_edit(&surface, visual, &None);
+    assert_eq!(
+        rebuilt_journal, latest_journal,
+        "recording a later redo must preserve the last durable recovery journal"
+    );
     let expected_text = surface.read_with(visual, |view, _| {
         let len = view.document().len();
         String::from_utf8(view.document().read_range(0..len).expect("read")).expect("utf8")
@@ -172,6 +181,44 @@ fn paged_edit_undo_to_clean_redo_edit_replays_exact_content(cx: &mut TestAppCont
     assert_eq!(
         replayed_text, expected_text,
         "edit -> undo-to-clean -> redo -> edit must replay bit-identically after crash"
+    );
+
+    // Multiple outstanding Undo records must retain their matching Redo frames.
+    visual.update(|_window, cx| {
+        surface.update(cx, |view, cx| {
+            assert!(view.perform_undo(cx));
+            assert!(view.perform_undo(cx));
+            assert!(view.perform_redo(cx));
+            assert!(view.perform_redo(cx));
+        });
+    });
+    assert_eq!(
+        flush_resident_edit(&surface, visual, &None),
+        rebuilt_journal
+    );
+    let mut recovered = replay_paged_recovery(&rebuilt_journal).expect("replay history");
+    assert_eq!(
+        recovered
+            .document
+            .read_range(0..recovered.document.len())
+            .expect("read latest"),
+        expected_text.as_bytes()
+    );
+    assert!(recovered.document.undo());
+    assert_eq!(
+        recovered
+            .document
+            .read_range(0..recovered.document.len())
+            .expect("read undo"),
+        b"ONE_1 TWO2\ngamma delta\n"
+    );
+    assert!(recovered.document.redo());
+    assert_eq!(
+        recovered
+            .document
+            .read_range(0..recovered.document.len())
+            .expect("read redo"),
+        expected_text.as_bytes()
     );
 }
 
