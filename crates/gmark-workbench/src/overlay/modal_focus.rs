@@ -657,6 +657,7 @@ pub(crate) fn modal_button(
 }
 
 /// 构造可带尾部 chevron/左对齐菜单行的模态按钮；保持与普通模态按钮同一焦点与键盘激活语义。
+// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn modal_button_ext(
     id: &'static str,

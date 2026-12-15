@@ -497,6 +497,7 @@ fn format_text_encoding_label(encoding: &gmark_document_core::TextEncoding) -> S
     }
 }
 
+// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
 #[allow(clippy::too_many_arguments)]
 fn render_simple_close_modal(
     id: &'static str,

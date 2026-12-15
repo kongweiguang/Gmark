@@ -305,6 +305,7 @@ fn confirm_copy(
 type ConflictDispatch = Rc<dyn Fn(ConflictChooserAction, &mut Window, &mut App)>;
 
 /// 构造带统一焦点生命周期的小框动作按钮；动作只经调用方处理器派发。
+// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
 #[allow(clippy::too_many_arguments)]
 fn action_button(
     id: &'static str,
@@ -331,6 +332,7 @@ fn action_button(
 }
 
 /// 构造左对齐紧凑菜单行；与普通模态按钮共享焦点句柄、焦点环与 Enter/Space 单次激活。
+// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
 #[allow(clippy::too_many_arguments)]
 fn menu_action_button(
     id: &'static str,
