@@ -15,7 +15,9 @@ use gmark_document_core::{
 use gmark_document_runtime::{
     ControllerError, DocumentSaveSnapshot, FileIdentity, SaveFailureCode, same_saved_target_path,
 };
-use gmark_paged_document::{OpenStrategy, ProbeOptions, SearchCancellation, probe_file};
+use gmark_paged_document::{
+    OpenStrategy, PagedDocumentError, ProbeOptions, SearchCancellation, probe_file,
+};
 use gmark_plugin_sdk::{
     DiscardOutcome, NoticeLevel, OverlayRequest, PaneItemEvent, PreparedSave, SaveMode,
 };
@@ -33,6 +35,28 @@ pub enum SourceSaveMode {
     Normal,
     SaveAs,
     ForceOverwrite,
+}
+
+/// 保存因磁盘身份变化转入外部冲突流程时向上返回的强类型错误。
+///
+/// 冲突警告与恢复弹窗由外部冲突流程唯一排入；保留该类型和原始 `SourceChanged`
+/// 根因，供普通保存命令按类型识别已接管反馈，而不是比较文案或吞掉错误。
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub(super) struct SourceSaveConflictError {
+    message: String,
+    #[source]
+    source: PagedDocumentError,
+}
+
+impl SourceSaveConflictError {
+    /// 构造携带本地化提示的冲突错误，并固定保留 `SourceChanged` 作为类型化根因。
+    fn source_changed(message: String) -> Self {
+        Self {
+            message,
+            source: PagedDocumentError::SourceChanged,
+        }
+    }
 }
 
 impl SourceSurfaceView {
@@ -200,6 +224,15 @@ impl SourceSurfaceView {
                     .fail_save(snapshot.revision, SaveFailureCode::Other);
                 self.saving = false;
                 self.rollback_format_before_save(formatted_before_save, cx);
+                if matches!(&error, PagedDocumentError::SourceChanged) {
+                    // 磁盘身份变化由外部冲突流程统一排入 Warning 与恢复弹窗，清除顶部原始英文错误条；
+                    // 以强类型错误返回失败，避免 handle_save_command 再追加重复 Error 提示。
+                    self.error = None;
+                    self.handle_external_conflict_detected(cx);
+                    let warning = i18n::external_conflict_save_warning(cx).to_string();
+                    cx.notify();
+                    return Err(SourceSaveConflictError::source_changed(warning).into());
+                }
                 self.error = Some(error.to_string().into());
                 cx.notify();
                 return Err(anyhow::anyhow!(error.to_string()));
@@ -344,6 +377,7 @@ impl SourceSurfaceView {
         }
     }
 
+    /// 处理 Source 普通保存命令：外部冲突由保存流程统一反馈，其它错误仍由本命令提示。
     pub(super) fn handle_save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.prepare_save(SaveMode::Save) {
             Ok(PreparedSave::Ready {
@@ -352,7 +386,16 @@ impl SourceSurfaceView {
                 ..
             }) => {
                 if let Err(error) = self.execute_save(&target_path, convert_to_utf8, cx) {
-                    self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
+                    // 冲突流程已排入唯一的 Warning 与恢复弹窗；该强类型 Err 仍保留失败语义，
+                    // 不能在命令层再补发一条 Error Notice。
+                    if error.downcast_ref::<SourceSaveConflictError>().is_none() {
+                        self.emit_notice_deferred(
+                            NoticeLevel::Error,
+                            error.to_string(),
+                            window,
+                            cx,
+                        );
+                    }
                 } else {
                     self.emit_pane_event(
                         PaneItemEvent::DirtyChanged {

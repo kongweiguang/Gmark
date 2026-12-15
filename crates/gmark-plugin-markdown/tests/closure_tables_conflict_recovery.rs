@@ -753,3 +753,91 @@ fn reload_focus_restore_survives_staged_projection_install(cx: &mut TestAppConte
         );
     });
 }
+
+/// 保存遇到磁盘身份变化时，冲突流程接管后不得在编辑器顶部显示原始英文错误条，
+/// 同时保留本地化状态/提示与可恢复的冲突弹窗入口。
+#[gpui::test]
+fn save_external_conflict_suppresses_raw_banner_but_keeps_recovery_flow(cx: &mut TestAppContext) {
+    let (_dir, md_path, _rec, workbench, md_view, vcx) =
+        open_md_in_workbench("Local base\n", false, cx);
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, _cx| {
+            view.document()
+                .replace_range(0..0, "LOCAL ")
+                .expect("make local document dirty");
+        });
+    });
+    std::fs::write(&md_path, "EXTERNAL DISK\n").expect("rewrite disk externally");
+    vcx.update(|window, cx| {
+        assert_eq!(
+            workbench.update(cx, |wb, cx| wb.dispatch_document_command(
+                DocumentCommand::Save,
+                window,
+                cx
+            )),
+            CommandDispatchResult::Handled
+        );
+    });
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let view = md_view.read(cx);
+        assert!(
+            view.has_external_conflict(),
+            "SourceChanged save failure must hand off to the external conflict flow"
+        );
+        assert_eq!(
+            view.accessibility_snapshot(cx).error.as_deref(),
+            None,
+            "raw 'the source file changed on disk' banner must not duplicate the conflict modal"
+        );
+        let notice = workbench.read(cx).last_notice().cloned();
+        let message = notice
+            .as_ref()
+            .map(|(_, message)| message.to_string())
+            .unwrap_or_default();
+        assert!(
+            !message.is_empty() && message.contains("外部"),
+            "localized conflict status must remain visible, got {notice:?}"
+        );
+        assert!(
+            matches!(
+                workbench.read(cx).overlays().modal(),
+                Some(ModalDialogState::ExternalConflict(_) | ModalDialogState::DocumentDiff(_))
+            ),
+            "conflict modal must remain the clear recovery entry"
+        );
+    });
+}
+
+/// 普通落盘 I/O 错误（非外部冲突）仍必须在编辑器顶部错误条中可见。
+#[gpui::test]
+fn ordinary_save_io_error_remains_visible(cx: &mut TestAppContext) {
+    let (dir, _md_path, _rec, _workbench, md_view, vcx) =
+        open_md_in_workbench("Plain\n", false, cx);
+    let target_dir = dir.path().join("target-as-directory");
+    std::fs::create_dir_all(&target_dir).expect("create directory target");
+    vcx.update(|_window, cx| {
+        md_view.update(cx, |view, cx| {
+            view.document()
+                .replace_range(0..0, "DIRTY ")
+                .expect("make document dirty");
+            assert!(
+                view.execute_save(&target_dir, false, cx).is_err(),
+                "writing over a directory must fail"
+            );
+        });
+    });
+    vcx.read(|cx| {
+        let error = md_view.read(cx).accessibility_snapshot(cx).error.clone();
+        assert!(
+            error.as_deref().is_some_and(|message| !message.is_empty()),
+            "ordinary I/O error must stay visible in the error banner"
+        );
+    });
+}

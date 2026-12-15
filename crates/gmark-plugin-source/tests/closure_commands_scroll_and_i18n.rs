@@ -24,8 +24,8 @@ use gmark_workbench::workspace::{
     build_jump_line_command, build_path_deleted_command, build_path_renamed_command,
 };
 use gmark_workbench::{
-    CommandDispatchResult, DocumentCommand, DocumentOpenRequest, OverlayRequest, PaneItemEvent,
-    PaneItemEventSink, PaneItemHandle as _,
+    CommandDispatchResult, DocumentCommand, DocumentOpenRequest, NoticeLevel, OverlayRequest,
+    PaneItemEvent, PaneItemEventSink, PaneItemHandle as _,
 };
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px, size};
 use tempfile::TempDir;
@@ -406,5 +406,218 @@ fn source_plugin_bilingual_localization_and_language_labels(cx: &mut TestAppCont
         assert_eq!(i18n::replace_all_button(cx).as_ref(), "All");
         assert!(i18n::read_only_encoding_banner(cx, "GBK").contains("Read-only"));
         assert!(i18n::external_conflict_banner(cx).contains("externally"));
+    });
+}
+
+/// Source 保存遇到磁盘身份变化时，冲突流程接管后不得保留原始英文错误条，
+/// 必须转入外部冲突状态并保留本地化提示与恢复入口。
+#[gpui::test]
+fn source_save_external_conflict_suppresses_raw_error_banner(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("conflict.txt");
+    std::fs::write(&path, "base\n").expect("write base");
+    let recorded_events: Arc<Mutex<Vec<PaneItemEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&recorded_events);
+    let sink: PaneItemEventSink = Arc::new(move |event, _window, _cx| {
+        if let Ok(mut guard) = sink_events.lock() {
+            guard.push(event);
+        }
+    });
+    let factory = SourcePluginFactory::new(SourceOpenOptions {
+        event_sink: Some(sink),
+        ..SourceOpenOptions::default()
+    });
+    let (_, visual_cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let handle = visual_cx.update(|_window, cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        factory
+            .create_source_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open source handle")
+    });
+    visual_cx.update(|_window, cx| {
+        handle.surface().update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..0, "LOCAL ", cx));
+        });
+    });
+    std::fs::write(&path, "external disk\n").expect("rewrite disk externally");
+    visual_cx.update(|window, cx| {
+        assert_eq!(
+            handle.dispatch_command(DocumentCommand::Save, window, cx),
+            CommandDispatchResult::Handled
+        );
+    });
+    visual_cx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        handle
+            .surface()
+            .update(cx, |view, cx| view.flush_pending_pane_events(window, cx));
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_window, cx| {
+        let view = handle.surface().read(cx);
+        assert_eq!(
+            view.error_message().map(|message| message.as_ref()),
+            None,
+            "raw 'the source file changed on disk' banner must not duplicate conflict flow"
+        );
+        assert_eq!(view.accessibility_snapshot(cx).error, None);
+        assert!(
+            handle.has_external_conflict(cx),
+            "save failure must hand off to external conflict state"
+        );
+        assert!(
+            handle.accessibility_snapshot(cx).status.contains("外部"),
+            "localized conflict status must remain visible, got {:?}",
+            handle.accessibility_snapshot(cx).status
+        );
+        let events = recorded_events.lock().expect("lock events");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                PaneItemEvent::RequestOverlay {
+                    request: OverlayRequest::OpenCustomModal { kind, .. },
+                    ..
+                } if kind.as_ref() == "external_conflict"
+            )),
+            "conflict modal recovery entry must be queued"
+        );
+    });
+}
+
+/// Source 真实保存命令遇到磁盘身份变化时，外部冲突流程是唯一反馈所有者：
+/// 只产生一条 Warning 提示和一个冲突弹窗，不得再追加重复的 Error 提示。
+#[gpui::test]
+fn source_save_command_conflict_emits_single_notice_and_modal(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("conflict-notice.txt");
+    std::fs::write(&path, "base\n").expect("write base");
+    let recorded_events: Arc<Mutex<Vec<PaneItemEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&recorded_events);
+    let sink: PaneItemEventSink = Arc::new(move |event, _window, _cx| {
+        if let Ok(mut guard) = sink_events.lock() {
+            guard.push(event);
+        }
+    });
+    let factory = SourcePluginFactory::new(SourceOpenOptions {
+        event_sink: Some(sink),
+        ..SourceOpenOptions::default()
+    });
+    let (_, visual_cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let handle = visual_cx.update(|_window, cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        factory
+            .create_source_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open source handle")
+    });
+    visual_cx.update(|_window, cx| {
+        handle.surface().update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..0, "LOCAL ", cx));
+        });
+    });
+    recorded_events.lock().expect("lock events").clear();
+    std::fs::write(&path, "external disk\n").expect("rewrite disk externally");
+    visual_cx.update(|window, cx| {
+        assert_eq!(
+            handle.dispatch_command(DocumentCommand::Save, window, cx),
+            CommandDispatchResult::Handled
+        );
+    });
+    visual_cx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        handle
+            .surface()
+            .update(cx, |view, cx| view.flush_pending_pane_events(window, cx));
+    });
+    visual_cx.run_until_parked();
+    let events = recorded_events.lock().expect("lock events");
+    let notices: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            PaneItemEvent::Notice { level, message, .. } => Some((*level, message.clone())),
+            _ => None,
+        })
+        .collect();
+    let modals = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                PaneItemEvent::RequestOverlay {
+                    request: OverlayRequest::OpenCustomModal { kind, .. },
+                    ..
+                } if kind.as_ref() == "external_conflict"
+            )
+        })
+        .count();
+    assert_eq!(
+        notices.len(),
+        1,
+        "conflict feedback must emit exactly one notice, got {notices:?}"
+    );
+    assert_eq!(notices[0].0, NoticeLevel::Warning);
+    assert_eq!(
+        modals, 1,
+        "conflict feedback must request exactly one modal"
+    );
+}
+
+/// Source 普通保存 I/O 错误仍应在编辑器错误条中可见。
+#[gpui::test]
+fn source_ordinary_save_io_error_remains_visible(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("plain.txt");
+    std::fs::write(&path, "plain\n").expect("write plain");
+    let factory = SourcePluginFactory::new(SourceOpenOptions::default());
+    let (_, visual_cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let handle = visual_cx.update(|_window, cx| {
+        factory
+            .create_source_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::PLAIN_TEXT,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open source handle")
+    });
+    let target_dir = dir.path().join("target-as-directory");
+    std::fs::create_dir_all(&target_dir).expect("create directory target");
+    visual_cx.update(|_window, cx| {
+        handle.surface().update(cx, |view, cx| {
+            assert!(view.replace_document_range(0..0, "DIRTY ", cx));
+            assert!(
+                view.execute_save(&target_dir, false, cx).is_err(),
+                "writing over a directory must fail"
+            );
+            assert!(
+                view.error_message()
+                    .is_some_and(|message| !message.as_ref().is_empty()),
+                "ordinary Source I/O error must remain visible"
+            );
+        });
     });
 }

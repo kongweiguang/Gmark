@@ -9,7 +9,9 @@ use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_document_core::{DocumentRevision, LoadingPolicy, TextEncoding};
 use gmark_document_runtime::{ControllerError, SaveFailureCode, same_saved_target_path};
-use gmark_paged_document::{ExternalChange, ProbeOptions, SearchCancellation, probe_file};
+use gmark_paged_document::{
+    ExternalChange, PagedDocumentError, ProbeOptions, SearchCancellation, probe_file,
+};
 use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
 use gpui::{Context, Window};
 
@@ -330,6 +332,14 @@ impl MarkdownView {
                     .document
                     .fail_save(snapshot.revision, SaveFailureCode::Other);
                 self.saving = false;
+                if matches!(error, PagedDocumentError::SourceChanged) {
+                    // 磁盘身份变化由外部冲突流程接管：清除原始英文错误条，
+                    // 保留本地化冲突提示与可恢复模态入口，不挤占正文。
+                    self.error = None;
+                    self.notify_external_conflict(cx);
+                    cx.notify();
+                    return Err(anyhow::anyhow!(markdown_strings(cx).save_external_conflict));
+                }
                 self.error = Some(error.to_string().into());
                 cx.notify();
                 return Err(anyhow::anyhow!(error.to_string()));
