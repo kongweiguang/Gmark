@@ -15,11 +15,13 @@ pub(super) fn sidecar_path(
     )))
 }
 
+/// 流式核验缓存和完整源摘要，避免相同时间戳的改写复用旧偏移。
 pub(super) fn parse_sidecar_stream(
     source: &FileSource,
     file: std::fs::File,
     file_len: u64,
     path: &Path,
+    cancellation: &SearchCancellation,
 ) -> Result<Option<LineIndex>, PagedDocumentError> {
     let payload_len = file_len.saturating_sub(4);
     let mut reader = ChecksummedReader::new(BufReader::new(file).take(payload_len));
@@ -41,7 +43,7 @@ pub(super) fn parse_sidecar_stream(
     let Some(os_file_id) = read_u64(&mut reader) else {
         return Ok(None);
     };
-    let Some(sample) = read_u32(&mut reader) else {
+    let Some(digest) = read_array::<32>(&mut reader) else {
         return Ok(None);
     };
     let identity = source.identity()?;
@@ -52,7 +54,7 @@ pub(super) fn parse_sidecar_stream(
         || modified_nanos != identity.modified_nanos.unwrap_or_default()
         || (has_os_file_id != 0) != current_os_file_id.is_some()
         || current_os_file_id.is_some_and(|current| current != os_file_id)
-        || sample != sampled_hash(source, identity.len)?
+        || digest != source.cache_content_digest(cancellation)?
     {
         return Ok(None);
     }
@@ -137,21 +139,6 @@ fn drain_exact(reader: &mut impl Read, mut len: usize) -> std::io::Result<()> {
         len -= take;
     }
     Ok(())
-}
-
-pub(super) fn sampled_hash(source: &FileSource, len: u64) -> Result<u32, PagedDocumentError> {
-    let mut hasher = crc32fast::Hasher::new();
-    for start in [
-        0,
-        len.saturating_sub(SIDECAR_SAMPLE_BYTES) / 2,
-        len.saturating_sub(SIDECAR_SAMPLE_BYTES),
-    ] {
-        let end = (start + SIDECAR_SAMPLE_BYTES).min(len);
-        if start < end {
-            hasher.update(&source.read_range(start, end)?);
-        }
-    }
-    Ok(hasher.finalize())
 }
 
 fn read_array<const N: usize>(reader: &mut impl Read) -> Option<[u8; N]> {

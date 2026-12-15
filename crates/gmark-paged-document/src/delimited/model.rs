@@ -8,8 +8,7 @@ use super::source::DelimitedSource;
 // 解析器必须拒绝异常大的物理记录，避免带引号换行的 CSV/TSV 把视口或变换任务变成
 // 无界的单条分配；16 MiB 足够覆盖正常表格单元，同时让调用方得到可恢复的格式错误。
 pub const MAX_DELIMITED_RECORD_BYTES: u64 = 16 * 1024 * 1024;
-pub(super) const DELIMITED_SIDECAR_VERSION: u32 = 3;
-pub(super) const DELIMITED_SIDECAR_SAMPLE_BYTES: u64 = 64 * 1024;
+pub(super) const DELIMITED_SIDECAR_VERSION: u32 = 4;
 pub(super) const MAX_DELIMITED_SIDECAR_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const DELIMITED_CACHE_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -18,7 +17,7 @@ pub(super) struct CachedDelimitedPayload {
     pub(super) version: u32,
     pub(super) len: u64,
     pub(super) modified_nanos: Option<u128>,
-    pub(super) sampled_hash: u32,
+    pub(super) content_digest: [u8; 32],
     pub(super) delimiter: u8,
     pub(super) has_headers: bool,
     pub(super) checkpoint_records: u64,

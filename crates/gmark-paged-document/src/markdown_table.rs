@@ -2,7 +2,6 @@
 
 //! 超大 GFM pipe table 的行级索引与按需单元格切分。
 
-use std::fs::File;
 use std::io::{BufRead, BufReader};
 
 use crate::{FileSource, LineIndex, PagedDocumentError, SearchCancellation};
@@ -24,7 +23,7 @@ pub struct MarkdownTableRow {
 
 #[derive(Clone, Debug)]
 pub struct MarkdownTableIndex {
-    path: std::path::PathBuf,
+    source: FileSource,
     lines: LineIndex,
     headers: Vec<String>,
     header_line: u64,
@@ -47,6 +46,7 @@ impl MarkdownTableIndex {
         Self::detect_all_cancellable(source, lines, &SearchCancellation::default())
     }
 
+    /// 保留已打开的源及取消能力，扫描期间不重新解析文件路径。
     pub fn detect_all_cancellable(
         source: &FileSource,
         lines: LineIndex,
@@ -60,8 +60,7 @@ impl MarkdownTableIndex {
             return Err(PagedDocumentError::Cancelled);
         }
 
-        let file = source.try_clone_file()?;
-        let mut reader = BufReader::with_capacity(TABLE_SCAN_BUFFER_BYTES, file);
+        let mut reader = BufReader::with_capacity(TABLE_SCAN_BUFFER_BYTES, source.reader());
         let mut previous = Vec::new();
         if !read_next_line(&mut reader, &mut previous, source)? {
             return Ok(Vec::new());
@@ -122,7 +121,7 @@ impl MarkdownTableIndex {
                 row_line += 1;
             }
             tables.push(Self {
-                path: source.path().to_path_buf(),
+                source: source.clone(),
                 lines: lines.clone(),
                 headers,
                 header_line,
@@ -149,18 +148,18 @@ impl MarkdownTableIndex {
         self.header_line
     }
 
+    /// 行偏移与内容使用同一源句柄，避免路径替换后显示另一份文件。
     pub fn read_rows(
         &self,
         start: u64,
         count: usize,
     ) -> Result<Vec<MarkdownTableRow>, PagedDocumentError> {
-        let source = FileSource::open(&self.path)?;
         let mut rows = Vec::with_capacity(count);
-        for row_index in start..(start + count as u64).min(self.row_count) {
+        for row_index in start..start.saturating_add(count as u64).min(self.row_count) {
             let Some(range) = self.lines.line_range(self.header_line + row_index + 2) else {
                 break;
             };
-            let bytes = source.read_range(range.start, range.end)?;
+            let bytes = self.source.read_range(range.start, range.end)?;
             let mut cells = split_markdown_row(&String::from_utf8_lossy(&bytes));
             cells.resize(self.headers.len(), String::new());
             cells.truncate(self.headers.len());
@@ -209,8 +208,9 @@ fn update_fence_state(line: &[u8], fence: &mut Option<MarkdownFence>) -> bool {
     false
 }
 
+/// 复用经过代次校验的缓冲读流，避免跨平台共享 seek 游标。
 fn read_next_line(
-    reader: &mut BufReader<File>,
+    reader: &mut impl BufRead,
     buffer: &mut Vec<u8>,
     source: &FileSource,
 ) -> Result<bool, PagedDocumentError> {

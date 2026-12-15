@@ -23,13 +23,14 @@ impl DelimitedIndex {
         Self::build_cancellable(source, options, &SearchCancellation::default())
     }
 
+    /// 索引及后续行读取共享打开时的源句柄，避免路径替换后混合代次。
     pub fn build_cancellable(
         source: &FileSource,
         options: DelimitedIndexOptions,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
         Self::build_from_source(
-            DelimitedSource::File(source.path().to_path_buf()),
+            DelimitedSource::File(Arc::new(source.clone())),
             options,
             cancellation,
         )

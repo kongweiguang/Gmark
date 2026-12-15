@@ -4,6 +4,11 @@
 
 use std::fs::{File, Metadata};
 
+#[cfg(windows)]
+mod change_watch;
+#[cfg(windows)]
+pub use change_watch::FileChangeWatch;
+
 /// 获取系统维护的变化时间，用于发现恢复修改时间后的原位改写。
 /// 查询失败返回 None，让调用方保持保守的变更判断。
 #[cfg(windows)]

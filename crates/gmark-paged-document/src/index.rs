@@ -17,8 +17,7 @@ const SCAN_BLOCK_BYTES: usize = 8 * 1024 * 1024;
 const LINES_PER_PAGE: usize = 4_096;
 const MAX_PAGE_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 const SIDECAR_MAGIC: &[u8; 8] = b"GMKLINE\0";
-const SIDECAR_VERSION: u32 = 4;
-const SIDECAR_SAMPLE_BYTES: u64 = 64 * 1024;
+const SIDECAR_VERSION: u32 = 5;
 const MAX_SIDECAR_BYTES: u64 = 128 * 1024 * 1024;
 const SIDECAR_CACHE_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 const DISK_PAGE_CACHE_COUNT: usize = 16;
@@ -429,7 +428,7 @@ impl LineIndex {
         source: &FileSource,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
-        let file_len = source.identity()?.len;
+        let file_len = source.opened_identity().len;
         let mut builder = LineIndexBuilder::new(file_len);
         let mut validator = Utf8StreamValidator::default();
         let mut digest = Sha256::new();
@@ -469,7 +468,7 @@ impl LineIndex {
         let old_len = self
             .line_range(self.line_count.saturating_sub(1))
             .map_or(0, |range| range.end);
-        let new_len = source.identity()?.len;
+        let new_len = source.opened_identity().len;
         if new_len < old_len {
             return Err(PagedDocumentError::SourceChanged);
         }
@@ -506,6 +505,7 @@ impl LineIndex {
         Self::build_cached_cancellable(source, cache_dir, &SearchCancellation::default())
     }
 
+    /// 缓存命中须核验全文摘要，取消时及时终止而不是继续重建。
     pub fn build_cached_cancellable(
         source: &FileSource,
         cache_dir: impl AsRef<Path>,
@@ -515,19 +515,27 @@ impl LineIndex {
         if cancellation.is_cancelled() {
             return Err(PagedDocumentError::Cancelled);
         }
-        if let Ok(Some(index)) = Self::load_sidecar(source, &cache_path) {
-            return Ok(index);
+        match Self::load_sidecar(source, &cache_path, cancellation) {
+            Ok(Some(index)) => return Ok(index),
+            Err(PagedDocumentError::Cancelled) => return Err(PagedDocumentError::Cancelled),
+            _ => {}
         }
         let index = Self::build_cancellable(source, cancellation)?;
         // 缓存不可写不应阻断打开；正文路径仍然完全可用。
-        if index.store_sidecar(source, &cache_path).is_ok() {
+        let stored = index.store_sidecar(source, &cache_path, cancellation);
+        if matches!(stored, Err(PagedDocumentError::Cancelled)) {
+            return Err(PagedDocumentError::Cancelled);
+        }
+        if stored.is_ok() {
             if let Some(cache_dir) = cache_path.parent() {
                 let _ = cleanup_sidecar_cache(cache_dir, &cache_path, SIDECAR_CACHE_BUDGET_BYTES);
             }
             // 首次构建也立即切换到磁盘页目录，避免 sidecar 已存在但当前会话仍把
             // 全部压缩行长常驻到关闭 Tab 为止。
-            if let Ok(Some(disk_index)) = Self::load_sidecar(source, &cache_path) {
-                return Ok(disk_index);
+            match Self::load_sidecar(source, &cache_path, cancellation) {
+                Ok(Some(disk_index)) => return Ok(disk_index),
+                Err(PagedDocumentError::Cancelled) => return Err(PagedDocumentError::Cancelled),
+                _ => {}
             }
         }
         Ok(index)
@@ -653,7 +661,12 @@ impl LineIndex {
         low
     }
 
-    fn load_sidecar(source: &FileSource, path: &Path) -> Result<Option<Self>, PagedDocumentError> {
+    /// 校验缓存结构与源文件完整摘要后才复用磁盘索引。
+    fn load_sidecar(
+        source: &FileSource,
+        path: &Path,
+        cancellation: &SearchCancellation,
+    ) -> Result<Option<Self>, PagedDocumentError> {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata)
                 if metadata.len() >= SIDECAR_MAGIC.len() as u64 + 4
@@ -667,10 +680,16 @@ impl LineIndex {
             path: path.to_path_buf(),
             source,
         })?;
-        parse_sidecar_stream(source, file, metadata.len(), path)
+        parse_sidecar_stream(source, file, metadata.len(), path, cancellation)
     }
 
-    fn store_sidecar(&self, source: &FileSource, path: &Path) -> Result<(), PagedDocumentError> {
+    /// 将完整源摘要与压缩行索引原子写入缓存。
+    fn store_sidecar(
+        &self,
+        source: &FileSource,
+        path: &Path,
+        cancellation: &SearchCancellation,
+    ) -> Result<(), PagedDocumentError> {
         let Some(parent) = path.parent() else {
             return Ok(());
         };
@@ -679,13 +698,13 @@ impl LineIndex {
             source,
         })?;
         let identity = source.identity()?;
-        let sample = sampled_hash(source, identity.len)?;
+        let digest = source.cache_content_digest(cancellation)?;
         let encoded_bytes = (0..self.pages.len()).try_fold(0u64, |total, page| {
             total.checked_add(self.pages.encoded_len(page)? as u64)
         });
         let estimated_len = encoded_bytes
             .and_then(|bytes| bytes.checked_add(self.pages.len() as u64 * 24))
-            .and_then(|bytes| bytes.checked_add(77));
+            .and_then(|bytes| bytes.checked_add(105));
         if estimated_len.is_none_or(|len| len > MAX_SIDECAR_BYTES) {
             return Ok(());
         }
@@ -717,7 +736,7 @@ impl LineIndex {
             )?;
             write_u8(&mut writer, u8::from(os_file_id.is_some()), &temporary_path)?;
             write_u64(&mut writer, os_file_id.unwrap_or_default(), &temporary_path)?;
-            write_u32(&mut writer, sample, &temporary_path)?;
+            write_all(&mut writer, &digest, &temporary_path)?;
             write_u64(&mut writer, self.line_count, &temporary_path)?;
             write_u64(&mut writer, self.max_line_bytes, &temporary_path)?;
             write_u64(&mut writer, self.pages.len() as u64, &temporary_path)?;
@@ -765,8 +784,8 @@ impl LineIndex {
 mod sidecar;
 use sidecar::{
     ChecksummedWriter, LineIndexBuilder, PageSpool, cleanup_sidecar_cache, decode_varint,
-    parse_sidecar_stream, read_u32, read_u64, sampled_hash, sidecar_path, stable_hash, write_all,
-    write_u8, write_u32, write_u64, write_u128,
+    parse_sidecar_stream, read_u32, read_u64, sidecar_path, stable_hash, write_all, write_u8,
+    write_u32, write_u64, write_u128,
 };
 
 #[cfg(test)]

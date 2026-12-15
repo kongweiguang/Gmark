@@ -2,21 +2,6 @@
 
 use super::*;
 
-pub(super) fn json_sampled_hash(source: &FileSource, len: u64) -> Result<u32, PagedDocumentError> {
-    let mut hasher = crc32fast::Hasher::new();
-    for start in [
-        0,
-        len.saturating_sub(JSON_SIDECAR_SAMPLE_BYTES) / 2,
-        len.saturating_sub(JSON_SIDECAR_SAMPLE_BYTES),
-    ] {
-        let end = (start + JSON_SIDECAR_SAMPLE_BYTES).min(len);
-        if start < end {
-            hasher.update(&source.read_range(start, end)?);
-        }
-    }
-    Ok(hasher.finalize())
-}
-
 pub(super) fn json_cache_data_error(path: &Path, message: String) -> PagedDocumentError {
     PagedDocumentError::Io {
         path: path.to_path_buf(),

@@ -8,8 +8,8 @@ use csv::{ByteRecord, Position};
 
 use super::model::{
     CachedDelimitedEnvelope, CachedDelimitedPayload, CachedRecordCheckpoint,
-    DELIMITED_CACHE_BUDGET_BYTES, DELIMITED_SIDECAR_SAMPLE_BYTES, DELIMITED_SIDECAR_VERSION,
-    DelimitedIndex, DelimitedIndexOptions, MAX_DELIMITED_SIDECAR_BYTES, RecordCheckpoint,
+    DELIMITED_CACHE_BUDGET_BYTES, DELIMITED_SIDECAR_VERSION, DelimitedIndex, DelimitedIndexOptions,
+    MAX_DELIMITED_SIDECAR_BYTES, RecordCheckpoint,
 };
 use super::source::{
     DelimitedSource, csv_error, decode_fields, ensure_file_record_size, extend_synthetic_headers,
@@ -27,6 +27,7 @@ impl DelimitedIndex {
         Self::build_cached_cancellable(source, options, cache_dir, &SearchCancellation::default())
     }
 
+    /// 仅在源全文一致时复用缓存，取消请求需向调用方传播。
     pub fn build_cached_cancellable(
         source: &FileSource,
         options: DelimitedIndexOptions,
@@ -37,11 +38,17 @@ impl DelimitedIndex {
             return Err(PagedDocumentError::Cancelled);
         }
         let cache_path = Self::sidecar_path(source, options, cache_dir)?;
-        if let Ok(Some(index)) = Self::load_sidecar(source, options, &cache_path) {
-            return Ok(index);
+        match Self::load_sidecar(source, options, &cache_path, cancellation) {
+            Ok(Some(index)) => return Ok(index),
+            Err(PagedDocumentError::Cancelled) => return Err(PagedDocumentError::Cancelled),
+            _ => {}
         }
         let index = Self::build_cancellable(source, options, cancellation)?;
-        if index.store_sidecar(source, &cache_path).is_ok()
+        let stored = index.store_sidecar(source, &cache_path, cancellation);
+        if matches!(stored, Err(PagedDocumentError::Cancelled)) {
+            return Err(PagedDocumentError::Cancelled);
+        }
+        if stored.is_ok()
             && let Some(cache_dir) = cache_path.parent()
         {
             let _ =
@@ -66,10 +73,12 @@ impl DelimitedIndex {
         )))
     }
 
+    /// 结合源全文摘要校验缓存偏移，避免未抽样改写留下旧记录。
     fn load_sidecar(
         source: &FileSource,
         options: DelimitedIndexOptions,
         path: &Path,
+        cancellation: &SearchCancellation,
     ) -> Result<Option<Self>, PagedDocumentError> {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata) if metadata.len() <= MAX_DELIMITED_SIDECAR_BYTES => metadata,
@@ -95,7 +104,7 @@ impl DelimitedIndex {
             || payload.version != DELIMITED_SIDECAR_VERSION
             || payload.len != identity.len
             || payload.modified_nanos != identity.modified_nanos
-            || payload.sampled_hash != delimited_sampled_hash(source, identity.len)?
+            || payload.content_digest != source.cache_content_digest(cancellation)?
             || payload.delimiter != options.delimiter
             || payload.has_headers != options.has_headers
             || payload.checkpoint_records != options.checkpoint_records
@@ -128,7 +137,7 @@ impl DelimitedIndex {
             })
             .collect();
         Ok(Some(Self {
-            source: DelimitedSource::File(source.path().to_path_buf()),
+            source: DelimitedSource::File(std::sync::Arc::new(source.clone())),
             options,
             headers,
             physical_records: payload.physical_records,
@@ -137,7 +146,13 @@ impl DelimitedIndex {
         }))
     }
 
-    fn store_sidecar(&self, source: &FileSource, path: &Path) -> Result<(), PagedDocumentError> {
+    /// 原子保存索引和完整源摘要，供下次会话校验。
+    fn store_sidecar(
+        &self,
+        source: &FileSource,
+        path: &Path,
+        cancellation: &SearchCancellation,
+    ) -> Result<(), PagedDocumentError> {
         let Some(parent) = path.parent() else {
             return Ok(());
         };
@@ -150,7 +165,7 @@ impl DelimitedIndex {
             version: DELIMITED_SIDECAR_VERSION,
             len: identity.len,
             modified_nanos: identity.modified_nanos,
-            sampled_hash: delimited_sampled_hash(source, identity.len)?,
+            content_digest: source.cache_content_digest(cancellation)?,
             delimiter: self.options.delimiter,
             has_headers: self.options.has_headers,
             checkpoint_records: self.options.checkpoint_records,
@@ -248,21 +263,6 @@ fn valid_cached_checkpoints(
             && checkpoint.byte <= file_len
             && checkpoint.line > 0
     })
-}
-
-fn delimited_sampled_hash(source: &FileSource, len: u64) -> Result<u32, PagedDocumentError> {
-    let mut hasher = crc32fast::Hasher::new();
-    for start in [
-        0,
-        len.saturating_sub(DELIMITED_SIDECAR_SAMPLE_BYTES) / 2,
-        len.saturating_sub(DELIMITED_SIDECAR_SAMPLE_BYTES),
-    ] {
-        let end = (start + DELIMITED_SIDECAR_SAMPLE_BYTES).min(len);
-        if start < end {
-            hasher.update(&source.read_range(start, end)?);
-        }
-    }
-    Ok(hasher.finalize())
 }
 
 fn cache_data_error(path: &Path, message: String) -> PagedDocumentError {

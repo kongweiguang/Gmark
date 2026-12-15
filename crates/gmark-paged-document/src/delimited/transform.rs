@@ -67,7 +67,7 @@ pub fn apply_delimited_column_edit(
             source,
         })?;
     let source = FileSource::open(input.path())?;
-    let source_len = source.identity()?.len;
+    let source_len = source.opened_identity().len;
     let mut reader = reader(&source, options)?;
     let mut output = tempfile::NamedTempFile::new().map_err(|source| PagedDocumentError::Io {
         path: std::env::temp_dir(),

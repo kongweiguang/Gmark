@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 
 const READ_BLOCK_BYTES: u64 = 256 * 1024;
 const MAX_JSON_DEPTH: usize = 65_536;
-const JSON_SIDECAR_VERSION: u32 = 1;
-const JSON_SIDECAR_SAMPLE_BYTES: u64 = 64 * 1024;
+const JSON_SIDECAR_VERSION: u32 = 2;
 const MAX_JSON_SIDECAR_BYTES: u64 = 64 * 1024 * 1024;
 const JSON_CACHE_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -21,7 +20,7 @@ struct CachedJsonPayload {
     version: u32,
     len: u64,
     modified_nanos: Option<u128>,
-    sampled_hash: u32,
+    content_digest: [u8; 32],
     checkpoint_items: u64,
     checkpoint_bytes: u64,
     root_kind: u8,
@@ -76,7 +75,7 @@ struct JsonCheckpoint {
 
 #[derive(Clone, Debug)]
 pub struct JsonIndex {
-    path: std::path::PathBuf,
+    source: FileSource,
     root_kind: JsonRootKind,
     item_count: u64,
     root_range: std::ops::Range<u64>,
@@ -93,6 +92,7 @@ impl JsonIndex {
         Self::build_cached_cancellable(source, options, cache_dir, &SearchCancellation::default())
     }
 
+    /// 全文摘要匹配时复用缓存，取消时停止校验和重建。
     pub fn build_cached_cancellable(
         source: &FileSource,
         options: JsonIndexOptions,
@@ -103,11 +103,17 @@ impl JsonIndex {
             return Err(PagedDocumentError::Cancelled);
         }
         let cache_path = Self::sidecar_path(source, options, cache_dir)?;
-        if let Ok(Some(index)) = Self::load_sidecar(source, options, &cache_path) {
-            return Ok(index);
+        match Self::load_sidecar(source, options, &cache_path, cancellation) {
+            Ok(Some(index)) => return Ok(index),
+            Err(PagedDocumentError::Cancelled) => return Err(PagedDocumentError::Cancelled),
+            _ => {}
         }
         let index = Self::build_cancellable(source, options, cancellation)?;
-        if index.store_sidecar(source, options, &cache_path).is_ok()
+        let stored = index.store_sidecar(source, options, &cache_path, cancellation);
+        if matches!(stored, Err(PagedDocumentError::Cancelled)) {
+            return Err(PagedDocumentError::Cancelled);
+        }
+        if stored.is_ok()
             && let Some(cache_dir) = cache_path.parent()
         {
             let _ = cleanup_json_sidecars(cache_dir, &cache_path, JSON_CACHE_BUDGET_BYTES);
@@ -138,12 +144,13 @@ impl JsonIndex {
         Self::build_cancellable(source, options, &SearchCancellation::default())
     }
 
+    /// 从固定源句柄的打开长度建立 JSON 索引。
     pub fn build_cancellable(
         source: &FileSource,
         options: JsonIndexOptions,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
-        let len = source.identity()?.len;
+        let len = source.opened_identity().len;
         Self::build_range_cancellable(source, 0..len, options, cancellation)
     }
 
@@ -155,13 +162,14 @@ impl JsonIndex {
         Self::build_range_cancellable(source, range, options, &SearchCancellation::default())
     }
 
+    /// 校验范围并绑定源句柄，确保子索引使用同一代次。
     pub fn build_range_cancellable(
         source: &FileSource,
         range: std::ops::Range<u64>,
         options: JsonIndexOptions,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
-        let len = source.identity()?.len;
+        let len = source.opened_identity().len;
         if range.start > range.end || range.end > len {
             return Err(PagedDocumentError::InvalidRange {
                 start: range.start,
@@ -182,7 +190,7 @@ impl JsonIndex {
         };
         if closing.is_none() {
             return Ok(Self {
-                path: source.path().to_path_buf(),
+                source: source.clone(),
                 root_kind,
                 item_count: 1,
                 root_range: trim_range_end(source, root_start..range.end)?,
@@ -263,7 +271,7 @@ impl JsonIndex {
         };
 
         Ok(Self {
-            path: source.path().to_path_buf(),
+            source: source.clone(),
             root_kind,
             item_count,
             root_range: root_start..root_end,
@@ -283,10 +291,12 @@ impl JsonIndex {
         self.checkpoints.len()
     }
 
+    /// 校验完整源摘要后才复用缓存的 JSON 偏移。
     fn load_sidecar(
         source: &FileSource,
         options: JsonIndexOptions,
         path: &Path,
+        cancellation: &SearchCancellation,
     ) -> Result<Option<Self>, PagedDocumentError> {
         let metadata = match std::fs::metadata(path) {
             Ok(metadata) if metadata.len() <= MAX_JSON_SIDECAR_BYTES => metadata,
@@ -314,7 +324,7 @@ impl JsonIndex {
             || payload.version != JSON_SIDECAR_VERSION
             || payload.len != identity.len
             || payload.modified_nanos != identity.modified_nanos
-            || payload.sampled_hash != json_sampled_hash(source, identity.len)?
+            || payload.content_digest != source.cache_content_digest(cancellation)?
             || payload.checkpoint_items != options.checkpoint_items
             || payload.checkpoint_bytes != options.checkpoint_bytes
             || !valid_cached_json_index(&payload, root_kind)
@@ -322,7 +332,7 @@ impl JsonIndex {
             return Ok(None);
         }
         Ok(Some(Self {
-            path: source.path().to_path_buf(),
+            source: source.clone(),
             root_kind,
             item_count: payload.item_count,
             root_range: payload.root_start..payload.root_end,
@@ -337,11 +347,13 @@ impl JsonIndex {
         }))
     }
 
+    /// 原子保存 JSON 索引与完整源摘要。
     fn store_sidecar(
         &self,
         source: &FileSource,
         options: JsonIndexOptions,
         path: &Path,
+        cancellation: &SearchCancellation,
     ) -> Result<(), PagedDocumentError> {
         let Some(parent) = path.parent() else {
             return Ok(());
@@ -355,7 +367,7 @@ impl JsonIndex {
             version: JSON_SIDECAR_VERSION,
             len: identity.len,
             modified_nanos: identity.modified_nanos,
-            sampled_hash: json_sampled_hash(source, identity.len)?,
+            content_digest: source.cache_content_digest(cancellation)?,
             checkpoint_items: options.checkpoint_items,
             checkpoint_bytes: options.checkpoint_bytes,
             root_kind: encode_cached_root_kind(self.root_kind),
@@ -404,6 +416,7 @@ impl JsonIndex {
         Ok(())
     }
 
+    /// 基于建立索引时的源句柄定位子项，避免重开已替换的路径。
     pub fn item_range(
         &self,
         item_index: u64,
@@ -420,7 +433,6 @@ impl JsonIndex {
             .rev()
             .find(|checkpoint| checkpoint.item_index <= item_index)
             .ok_or_else(|| invalid_json(self.root_range.start, "missing root checkpoint"))?;
-        let source = FileSource::open(&self.path)?;
         let closing = match self.root_kind {
             JsonRootKind::Object => b'}',
             JsonRootKind::Array => b']',
@@ -432,7 +444,7 @@ impl JsonIndex {
             }
         };
         scan_item_from_checkpoint(
-            &source,
+            &self.source,
             checkpoint,
             item_index,
             self.root_range.end,
@@ -441,6 +453,7 @@ impl JsonIndex {
         .map(Some)
     }
 
+    /// 在相同文件代次中解析对象键和值的范围。
     pub fn item_key_value_ranges(
         &self,
         item_index: u64,
@@ -451,9 +464,8 @@ impl JsonIndex {
         if self.root_kind != JsonRootKind::Object {
             return Ok(Some((None, range)));
         }
-        let source = FileSource::open(&self.path)?;
-        let key = object_key_range(&source, range.clone())?;
-        let Some(value_start) = object_value_start(&source, range.clone())? else {
+        let key = object_key_range(&self.source, range.clone())?;
+        let Some(value_start) = object_value_start(&self.source, range.clone())? else {
             return Err(invalid_json(range.start, "object item is missing a value"));
         };
         Ok(Some((Some(key), value_start..range.end)))
@@ -467,6 +479,7 @@ impl JsonIndex {
         self.child_index_cancellable(item_index, options, &SearchCancellation::default())
     }
 
+    /// 在父索引的源代次中建立子索引并保留取消能力。
     pub fn child_index_cancellable(
         &self,
         item_index: u64,
@@ -476,22 +489,21 @@ impl JsonIndex {
         let Some(mut range) = self.item_range(item_index)? else {
             return Ok(None);
         };
-        let source = FileSource::open(&self.path)?;
         if self.root_kind == JsonRootKind::Object {
-            let Some(value_start) = object_value_start(&source, range.clone())? else {
+            let Some(value_start) = object_value_start(&self.source, range.clone())? else {
                 return Ok(None);
             };
             range.start = value_start;
         }
         let mut cursor =
-            ByteCursor::new_cancellable(source.clone(), range.start, range.end, cancellation);
+            ByteCursor::new_cancellable(self.source.clone(), range.start, range.end, cancellation);
         let Some((_, first)) = next_non_whitespace(&mut cursor)? else {
             return Ok(None);
         };
         if !matches!(first, b'{' | b'[') {
             return Ok(None);
         }
-        Self::build_range_cancellable(&source, range, options, cancellation).map(Some)
+        Self::build_range_cancellable(&self.source, range, options, cancellation).map(Some)
     }
 }
 
@@ -583,9 +595,9 @@ fn valid_cached_json_index(payload: &CachedJsonPayload, root_kind: JsonRootKind)
 #[path = "json_parts/parser.rs"]
 mod parser;
 use parser::{
-    ByteCursor, cleanup_json_sidecars, invalid_json, json_cache_data_error, json_sampled_hash,
-    maybe_checkpoint, next_non_whitespace, object_key_range, object_value_start,
-    scan_item_from_checkpoint, trim_range_end, validate_json_range,
+    ByteCursor, cleanup_json_sidecars, invalid_json, json_cache_data_error, maybe_checkpoint,
+    next_non_whitespace, object_key_range, object_value_start, scan_item_from_checkpoint,
+    trim_range_end, validate_json_range,
 };
 #[cfg(test)]
 #[path = "../tests/unit/json.rs"]

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use crate::{FileSource, PagedDocumentError};
 
 #[derive(Clone, Debug)]
 pub(super) enum DelimitedSource {
-    File(PathBuf),
+    File(Arc<FileSource>),
     Snapshot(Arc<[u8]>),
 }
 
@@ -25,12 +25,15 @@ impl DelimitedSource {
         Ok(if prefix == [0xef, 0xbb, 0xbf] { 3 } else { 0 })
     }
 
+    /// 从固定源句柄创建可定位读流，防止路径替换改变索引对应内容。
     pub(super) fn reader(
         &self,
         options: DelimitedIndexOptions,
     ) -> Result<csv::Reader<DelimitedReader>, PagedDocumentError> {
         let reader = match self {
-            Self::File(path) => DelimitedReader::File(FileSource::open(path)?.try_clone_file()?),
+            Self::File(source) => {
+                DelimitedReader::File(BufReader::with_capacity(256 * 1024, source.reader()))
+            }
             Self::Snapshot(bytes) => DelimitedReader::Snapshot(Cursor::new(Arc::clone(bytes))),
         };
         Ok(ReaderBuilder::new()
@@ -54,21 +57,18 @@ impl DelimitedSource {
         Ok(reader)
     }
 
+    /// 使用打开时长度，使记录边界与索引属于同一文件代次。
     pub(super) fn len(&self) -> Result<u64, PagedDocumentError> {
         match self {
-            Self::File(path) => std::fs::metadata(path)
-                .map(|metadata| metadata.len())
-                .map_err(|source| PagedDocumentError::Io {
-                    path: path.clone(),
-                    source,
-                }),
+            Self::File(source) => Ok(source.opened_identity().len),
             Self::Snapshot(bytes) => Ok(bytes.len() as u64),
         }
     }
 
+    /// 从索引所绑定的源或不可变快照读取范围。
     pub(super) fn read_range(&self, start: u64, end: u64) -> Result<Vec<u8>, PagedDocumentError> {
         match self {
-            Self::File(path) => FileSource::open(path)?.read_range(start, end),
+            Self::File(source) => source.read_range(start, end),
             Self::Snapshot(bytes) => {
                 let len = bytes.len() as u64;
                 if start > end || end > len {
@@ -82,9 +82,10 @@ impl DelimitedSource {
         }
     }
 
+    /// 保留原路径供诊断，读取仍使用已打开的源。
     fn display_path(&self) -> PathBuf {
         match self {
-            Self::File(path) => path.clone(),
+            Self::File(source) => source.path().to_path_buf(),
             Self::Snapshot(_) => PathBuf::from("<document-snapshot>"),
         }
     }
@@ -118,7 +119,7 @@ impl DelimitedSource {
 }
 
 pub(super) enum DelimitedReader {
-    File(std::fs::File),
+    File(BufReader<crate::source::SourceReader>),
     Snapshot(Cursor<Arc<[u8]>>),
 }
 
@@ -140,8 +141,9 @@ impl Seek for DelimitedReader {
     }
 }
 
+/// 按源句柄的原始长度检测 BOM，避免使用替换后的路径长度。
 pub(super) fn file_utf8_bom_len(source: &FileSource) -> Result<u64, PagedDocumentError> {
-    let len = source.identity()?.len;
+    let len = source.opened_identity().len;
     if len < 3 {
         return Ok(0);
     }
@@ -149,16 +151,16 @@ pub(super) fn file_utf8_bom_len(source: &FileSource) -> Result<u64, PagedDocumen
     Ok(if prefix == [0xef, 0xbb, 0xbf] { 3 } else { 0 })
 }
 
+/// 复用源代次创建 CSV 读流并跳过 UTF-8 BOM。
 pub(super) fn reader(
     source: &FileSource,
     options: DelimitedIndexOptions,
-) -> Result<csv::Reader<std::fs::File>, PagedDocumentError> {
+) -> Result<csv::Reader<BufReader<crate::source::SourceReader>>, PagedDocumentError> {
     let mut rdr = ReaderBuilder::new()
         .delimiter(options.delimiter)
         .has_headers(false)
         .flexible(true)
-        .from_path(source.path())
-        .map_err(|error| csv_error(source, error))?;
+        .from_reader(BufReader::with_capacity(256 * 1024, source.reader()));
     let bom_len = file_utf8_bom_len(source)?;
     if bom_len > 0 {
         let mut start = Position::new();

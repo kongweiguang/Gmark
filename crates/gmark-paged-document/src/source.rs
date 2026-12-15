@@ -185,7 +185,7 @@ struct AtomicReplacementSourceChanged;
 
 const CACHE_PAGE_BYTES: u64 = 256 * 1024;
 const CACHE_PAGE_COUNT: usize = 256;
-/// 预算内小文件使用逐页摘要；大文件依靠句柄的变化时间识别文件代次，避免打开时全量读盘。
+/// 预算内小文件使用逐页摘要；大文件使用平台代次凭据，避免打开时全量读盘。
 const SOURCE_FULL_VERIFY_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +206,9 @@ pub struct FileSource {
     opened_version: SourceVersion,
     /// 预算内小文件的逐页摘要；每页读取前校验当前句柄字节，拒绝同 mtime 原位替换。
     page_hashes: Option<Arc<[FileDigest]>>,
+    /// Windows 文件时间可能延迟更新，以内核写入通知保护大文件的缓存代次。
+    #[cfg(windows)]
+    change_watch: Option<Arc<gmark_file_platform::FileChangeWatch>>,
     /// 索引扫描时顺带计算的全文摘要，供追加前验证旧前缀；未扫描时保持空。
     indexed_digest: Arc<Mutex<Option<FileDigest>>>,
     cache: Arc<Mutex<PageCache>>,
@@ -243,6 +246,7 @@ impl PageCache {
 }
 
 impl FileSource {
+    /// 固定打开句柄的代次，大文件在 Windows 上同时尝试取得写入通知。
     pub fn open(path: impl AsRef<Path>) -> Result<Self, PagedDocumentError> {
         let path = path.as_ref().to_path_buf();
         let file = open_shared(&path).map_err(|source| PagedDocumentError::Io {
@@ -253,6 +257,17 @@ impl FileSource {
             path: path.clone(),
             source,
         })?;
+        #[cfg(windows)]
+        let (metadata, change_watch) = if metadata.len() > SOURCE_FULL_VERIFY_BYTES {
+            let watch = gmark_file_platform::FileChangeWatch::open(&file, &path).map(Arc::new);
+            let metadata = file.metadata().map_err(|source| PagedDocumentError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            (metadata, watch)
+        } else {
+            (metadata, None)
+        };
         if !metadata.is_file() {
             return Err(PagedDocumentError::Io {
                 path,
@@ -291,6 +306,8 @@ impl FileSource {
             opened_identity,
             opened_version,
             page_hashes,
+            #[cfg(windows)]
+            change_watch,
             indexed_digest: Arc::new(Mutex::new(None)),
             cache: Arc::new(Mutex::new(PageCache::default())),
         })
@@ -313,8 +330,24 @@ impl FileSource {
         };
     }
 
-    /// 检查打开句柄的文件代次；大文件缺少可用变化时间时保守拒绝读取。
+    /// 检查打开句柄的文件代次；缺少可靠凭据或写入通知时保守拒绝大文件读取。
     fn ensure_metadata_unmodified(&self) -> Result<(), PagedDocumentError> {
+        #[cfg(windows)]
+        if self.page_hashes.is_none() {
+            let watch = self
+                .change_watch
+                .as_ref()
+                .ok_or_else(|| PagedDocumentError::Io {
+                    path: self.path.clone(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "the filesystem cannot provide a reliable change watch for this large file",
+                    ),
+                })?;
+            if !watch.is_unbroken() {
+                return Err(PagedDocumentError::SourceChanged);
+            }
+        }
         let metadata = self
             .file
             .metadata()
@@ -335,7 +368,7 @@ impl FileSource {
         if current.len != self.opened_version.len
             || current.modified_nanos != self.opened_version.modified_nanos
             || current.change_marker != self.opened_version.change_marker
-            || (self.page_hashes.is_none() && current.change_marker.is_none())
+            || (cfg!(not(windows)) && self.page_hashes.is_none() && current.change_marker.is_none())
         {
             return Err(PagedDocumentError::SourceChanged);
         }
@@ -432,11 +465,6 @@ impl FileSource {
         Ok(())
     }
 
-    /// 保存门禁必须核对捕获时的文件身份，不能把路径上后来出现的文件当作旧句柄。
-    pub fn opened_identity(&self) -> &FileIdentity {
-        &self.opened_identity
-    }
-
     /// 仅在句柄代次前后均稳定时计算正文摘要，供没有预存摘要的大文件保存复核。
     pub fn verified_digest(&self) -> Result<FileDigest, PagedDocumentError> {
         self.prefix_digest(self.opened_len)
@@ -531,16 +559,6 @@ impl FileSource {
 
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// Open an independent sequential reader with the same sharing contract.
-    /// A `File::try_clone` would share the seek cursor on Windows, so scanners
-    /// use a fresh handle while retaining FILE_SHARE_DELETE.
-    pub(crate) fn try_clone_file(&self) -> Result<File, PagedDocumentError> {
-        open_shared(&self.path).map_err(|source| PagedDocumentError::Io {
-            path: self.path.clone(),
-            source,
-        })
     }
 
     pub fn cache_stats(&self) -> FileCacheStats {
@@ -720,6 +738,10 @@ use windows_persist::{
 };
 #[cfg(windows)]
 pub(crate) use windows_persist::{persist_temporary, persist_temporary_with_digest};
+
+mod cache_digest;
+mod reader;
+pub(crate) use reader::SourceReader;
 
 mod atomic_stream;
 pub use atomic_stream::{atomic_write_stream, atomic_write_stream_with_digest};
