@@ -1709,6 +1709,320 @@ fn virtual_projection_install_preserves_active_table_cell_identity(cx: &mut Test
     });
 }
 
+/// 首键普通段落编辑不得在尚未请求大纲时初始化/重建大纲缓存：无标题虚拟文档的
+/// 全量大纲收集曾占去十万行首键绝大部分时间；只有真正读取大纲时才允许构建一次，
+/// 其余派生计数仍走增量，避免把昂贵扫描挪到首帧或测量区外。
+#[gpui::test]
+fn first_ordinary_edit_defers_uninitialized_outline_until_requested(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..600usize {
+        if index > 0 {
+            source.push_str("\n\n");
+        }
+        source.push_str(&format!("Paragraph {index}"));
+    }
+    source.push('\n');
+    let (_dir, view, vcx) = open_view(&source, cx);
+    let paragraph = block_entity_by_text(&view, "Paragraph 0", vcx);
+    let before = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    emit_block_text_change(&paragraph, "Paragraph 0 edited", vcx);
+    let after_edit = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.document().text().starts_with("Paragraph 0 edited"));
+        let metrics = view_ref.derived_info_metrics();
+        assert_eq!(metrics.mutation_batches, before.mutation_batches + 1);
+        assert_eq!(
+            metrics.incremental_char_updates,
+            before.incremental_char_updates + 1
+        );
+        assert_eq!(metrics.full_char_recomputes, before.full_char_recomputes);
+        assert_eq!(
+            metrics.background_char_recomputes,
+            before.background_char_recomputes
+        );
+        assert_eq!(metrics.mutation_fallbacks, before.mutation_fallbacks);
+        assert_eq!(
+            metrics.outline_rebuilds, before.outline_rebuilds,
+            "first ordinary edit must not build an unrequested outline"
+        );
+        metrics
+    });
+
+    let outline = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    assert!(
+        outline.entries.is_empty(),
+        "paragraph-only document has no headings"
+    );
+    let after_demand = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    assert_eq!(
+        after_demand.outline_rebuilds,
+        after_edit.outline_rebuilds + 1,
+        "outline cache may build only when the outline is actually requested"
+    );
+    let _ = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    vcx.read(|cx| {
+        assert_eq!(
+            view.read(cx).derived_info_metrics().outline_rebuilds,
+            after_demand.outline_rebuilds,
+            "repeated outline reads must reuse the cached empty outline"
+        );
+    });
+}
+
+/// 混排文档中普通段落输入只做增量字数/大纲位移，不提前构建未请求的大纲；
+/// 真正读取大纲、新增脚注引用与修改标题时才按依赖更新，且正文/脚注/大纲保持一致。
+#[gpui::test]
+fn mixed_document_derived_caches_stay_consistent_with_lazy_outline(cx: &mut TestAppContext) {
+    let source = "# Heading One\n\nAlpha paragraph.\n\n## Heading Two\n\nBeta paragraph.\n\n[^n]: note body.\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let paragraph = block_entity_by_text(&view, "Alpha paragraph.", vcx);
+    let before = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    assert_eq!(
+        before.outline_rebuilds, 0,
+        "opening a mixed document must not eagerly build an unrequested outline"
+    );
+    emit_block_text_change(&paragraph, "Alpha paragraph edited.", vcx);
+    let after_first = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(
+            view_ref
+                .document()
+                .text()
+                .contains("Alpha paragraph edited.")
+        );
+        let metrics = view_ref.derived_info_metrics();
+        assert_eq!(metrics.mutation_batches, before.mutation_batches + 1);
+        assert_eq!(
+            metrics.incremental_char_updates,
+            before.incremental_char_updates + 1
+        );
+        assert_eq!(metrics.full_char_recomputes, before.full_char_recomputes);
+        assert_eq!(
+            metrics.background_char_recomputes,
+            before.background_char_recomputes
+        );
+        assert_eq!(metrics.mutation_fallbacks, before.mutation_fallbacks);
+        assert_eq!(
+            metrics.footnote_dependency_refreshes,
+            before.footnote_dependency_refreshes
+        );
+        assert_eq!(
+            metrics.outline_rebuilds, before.outline_rebuilds,
+            "ordinary paragraph edit must defer an unrequested outline"
+        );
+        metrics
+    });
+
+    let outline = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let titles: Vec<String> = outline
+        .entries
+        .iter()
+        .map(|entry| entry.title.to_string())
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["Heading One".to_owned(), "Heading Two".to_owned()]
+    );
+    assert_eq!(
+        outline.entries[1].source_line, 5,
+        "heading source line must reflect current document"
+    );
+    let after_demand = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    assert_eq!(
+        after_demand.outline_rebuilds,
+        after_first.outline_rebuilds + 1,
+        "demand builds the lazy outline once"
+    );
+
+    let paragraph = block_entity_by_text(&view, "Alpha paragraph edited.", vcx);
+    let before_second = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    emit_block_text_change(&paragraph, "Alpha paragraph edited2.", vcx);
+    let after_second = vcx.read(|cx| {
+        let metrics = view.read(cx).derived_info_metrics();
+        assert_eq!(
+            metrics.outline_rebuilds, before_second.outline_rebuilds,
+            "initialized outline must shift instead of rebuilding"
+        );
+        assert!(
+            metrics.outline_shift_updates > before_second.outline_shift_updates,
+            "ordinary edit before a heading must shift cached outline entries"
+        );
+        assert_eq!(
+            metrics.footnote_dependency_refreshes,
+            before_second.footnote_dependency_refreshes
+        );
+        metrics
+    });
+    vcx.read(|cx| {
+        let titles: Vec<String> = view
+            .read(cx)
+            .outline_contribution(cx)
+            .entries
+            .into_iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert_eq!(
+            titles,
+            vec!["Heading One".to_owned(), "Heading Two".to_owned()]
+        );
+        assert_eq!(
+            view.read(cx).derived_info_metrics().outline_rebuilds,
+            after_second.outline_rebuilds
+        );
+    });
+
+    let before_note = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    let insert_offset = vcx.read(|cx| {
+        let text = view.read(cx).document().text();
+        (text
+            .find("Alpha paragraph edited2.")
+            .expect("edited paragraph")
+            + "Alpha paragraph edited2.".len()) as u64
+    });
+    replace_document_range(&view, insert_offset..insert_offset, " [^n]", vcx);
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(
+            view_ref
+                .document()
+                .text()
+                .contains("Alpha paragraph edited2. [^n]")
+        );
+        assert!(view_ref.document().text().contains("[^n]: note body."));
+        let metrics = view_ref.derived_info_metrics();
+        assert!(
+            metrics.footnote_dependency_refreshes > before_note.footnote_dependency_refreshes,
+            "new footnote reference must refresh footnote registry"
+        );
+        assert_eq!(metrics.outline_rebuilds, before_note.outline_rebuilds);
+        assert_eq!(view_ref.footnote_registry().ordinal("n"), Some(1));
+    });
+
+    let heading = block_entity_by_text(&view, "Heading Two", vcx);
+    let before_heading = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    emit_block_text_change(&heading, "Heading Two Renamed", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(
+            view_ref
+                .document()
+                .text()
+                .contains("## Heading Two Renamed")
+        );
+        let metrics = view_ref.derived_info_metrics();
+        assert!(
+            metrics.outline_rebuilds > before_heading.outline_rebuilds,
+            "real heading change must update outline"
+        );
+        let titles: Vec<String> = view_ref
+            .outline_contribution(cx)
+            .entries
+            .into_iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert!(
+            titles.contains(&"Heading Two Renamed".to_owned()),
+            "updated outline must expose renamed heading"
+        );
+    });
+}
+
+/// 虚拟混排文档的大纲按需构建必须走持久区域树候选剪枝，并覆盖普通段落位移与
+/// 普通段变标题后的候选集合增量更新，确保不回到全量逻辑根元数据扫描。
+#[gpui::test]
+fn virtual_mixed_document_lazy_outline_tracks_edits_and_new_headings(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..320usize {
+        if index % 80 == 0 {
+            source.push_str(&format!("## Heading {index}\n\n"));
+        } else {
+            source.push_str(&format!("Paragraph {index}\n\n"));
+        }
+    }
+    let heading_lines: Vec<usize> = source
+        .split('\n')
+        .enumerate()
+        .filter_map(|(line, text)| text.starts_with("## Heading ").then_some(line))
+        .collect();
+    let (_dir, view, vcx) = open_view(&source, cx);
+    assert!(vcx.read(|cx| view.read(cx).tree().is_virtual()));
+    let paragraph = block_entity_by_text(&view, "Paragraph 1", vcx);
+    let before = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    emit_block_text_change(&paragraph, "Paragraph 1 edited", vcx);
+    let after = vcx.read(|cx| {
+        let metrics = view.read(cx).derived_info_metrics();
+        assert_eq!(
+            metrics.outline_rebuilds, before.outline_rebuilds,
+            "virtual ordinary edit must defer unrequested outline"
+        );
+        assert_eq!(
+            metrics.incremental_char_updates,
+            before.incremental_char_updates + 1
+        );
+        metrics
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let outline = view_ref.outline_contribution(cx);
+        let titles: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                "Heading 0".to_owned(),
+                "Heading 80".to_owned(),
+                "Heading 160".to_owned(),
+                "Heading 240".to_owned(),
+            ]
+        );
+        let lines: Vec<usize> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.source_line)
+            .collect();
+        let expected_lines: Vec<usize> = heading_lines.iter().map(|line| line + 1).collect();
+        assert_eq!(lines, expected_lines);
+    });
+    let after_demand = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    assert_eq!(after_demand.outline_rebuilds, after.outline_rebuilds + 1);
+
+    let target_offset = vcx.read(|cx| {
+        view.read(cx)
+            .document()
+            .text()
+            .find("Paragraph 319")
+            .expect("tail paragraph") as u64
+    });
+    replace_document_range(
+        &view,
+        target_offset..target_offset + "Paragraph 319".len() as u64,
+        "## Added Heading 319",
+        vcx,
+    );
+    assert!(
+        vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
+    );
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let titles: Vec<String> = view_ref
+            .outline_contribution(cx)
+            .entries
+            .into_iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert!(
+            titles.contains(&"Added Heading 319".to_owned()),
+            "incremental projection update must refresh outline candidate set: {titles:?}"
+        );
+    });
+}
+
 /// 单字符慢样本仍按 4ms 预算先转后台，但后台完成后必须恢复极小编辑的增量探测，
 /// 不能把后续任意单字符永久推入整文解析。
 #[gpui::test]

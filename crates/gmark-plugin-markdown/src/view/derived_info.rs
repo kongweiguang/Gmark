@@ -5,6 +5,7 @@
 //! 所有派生值都只从共享文档快照与已接入的连续 `DocumentMutationMap` 推导，不复制权威正文；
 //! 修订链缺失、字符上下文越界或快照读取失败时保守回退完整重算，并保留计数便于回归。
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
@@ -17,6 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::blocks::BlockKind;
 use crate::markdown::footnote::parse_footnote_definition_head;
 use crate::markdown::inline::InlineTextTree;
+use crate::projection::PreparedBlockNode;
 
 use super::MarkdownView;
 use super::status_metrics::count_characters;
@@ -127,6 +129,87 @@ fn read_snapshot_range(
         .map_err(|_| DerivedFallback::SnapshotRead)
 }
 
+/// 以原始字节读取窗口，用于寻找 ASCII 换行定位上下文边界；预算窗口可能切在中文/emoji
+/// 码点内部，不能用严格字符边界的 `text_for_range` 读整窗，否则实际混排文档会误回退。
+fn read_snapshot_window_bytes(
+    snapshot: &DocumentSnapshot,
+    range: Range<usize>,
+) -> Result<Vec<u8>, DerivedFallback> {
+    snapshot
+        .bytes_for_range(range)
+        .map_err(|_| DerivedFallback::SnapshotRead)
+}
+
+/// 返回窗口内最后一个换行字节的绝对偏移；窗口允许从 UTF-8 码点内部开始。
+fn window_last_newline(
+    snapshot: &DocumentSnapshot,
+    range: Range<usize>,
+) -> Result<Option<usize>, DerivedFallback> {
+    let start = range.start;
+    let bytes = read_snapshot_window_bytes(snapshot, range)?;
+    Ok(bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map(|position| start + position))
+}
+
+/// 返回窗口内第一个换行字节的绝对偏移；窗口末端允许停在 UTF-8 码点内部。
+fn window_first_newline(
+    snapshot: &DocumentSnapshot,
+    range: Range<usize>,
+) -> Result<Option<usize>, DerivedFallback> {
+    let start = range.start;
+    let bytes = read_snapshot_window_bytes(snapshot, range)?;
+    Ok(bytes
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map(|position| start + position))
+}
+
+/// 将可能落在多字节码点内部的偏移向前对齐到下一个合法字符边界，保证截断窗口
+/// 仍可安全构造用于依赖分析的字符串而不丢上下文判定。
+fn char_boundary_at_or_after(snapshot: &DocumentSnapshot, offset: usize) -> usize {
+    let len = snapshot.len();
+    if offset >= len {
+        return len;
+    }
+    let end = offset.saturating_add(4).min(len);
+    let Ok(bytes) = snapshot.bytes_for_range(offset..end) else {
+        return offset;
+    };
+    let advance = bytes
+        .iter()
+        .take_while(|byte| (**byte & 0xC0) == 0x80)
+        .count();
+    offset.saturating_add(advance).min(len)
+}
+
+/// 将可能落在多字节码点内部的偏移向后对齐到当前码点起始边界，避免截断窗口
+/// 作为文本范围端点时触发严格字符边界错误。
+fn char_boundary_at_or_before(snapshot: &DocumentSnapshot, offset: usize) -> usize {
+    let len = snapshot.len();
+    if offset >= len {
+        return len;
+    }
+    let probe_end = offset.saturating_add(1);
+    let Ok(probe) = snapshot.bytes_for_range(offset..probe_end) else {
+        return offset;
+    };
+    if probe.first().is_some_and(|byte| (*byte & 0xC0) != 0x80) {
+        return offset;
+    }
+    let start = offset.saturating_sub(3);
+    let Ok(bytes) = snapshot.bytes_for_range(start..offset) else {
+        return offset;
+    };
+    for (index, byte) in bytes.iter().enumerate().rev() {
+        if (byte & 0xC0) != 0x80 {
+            return start + index;
+        }
+    }
+    offset
+}
+
 /// 在字素边界上增量更新字符总数：向两侧扩展到稳定换行边界，仅统计受影响段。
 ///
 /// 使用换行作为永久字素边界，避免组合音标、ZWJ emoji 或 CRLF 在编辑点两侧被截断；
@@ -153,11 +236,9 @@ pub(crate) fn incremental_grapheme_count(
         0
     } else {
         let window_start = old_start.saturating_sub(MAX_GRAPHEME_CONTEXT_BYTES);
-        let window = read_snapshot_range(old_snapshot, window_start..old_start)?;
-        match window.bytes().rposition(|byte| byte == b'\n') {
-            Some(position) => window_start
-                .checked_add(position)
-                .and_then(|position| position.checked_add(1))
+        match window_last_newline(old_snapshot, window_start..old_start)? {
+            Some(position) => position
+                .checked_add(1)
                 .ok_or(DerivedFallback::ContextTooLarge)?,
             None if window_start == 0 => 0,
             None => return Err(DerivedFallback::ContextTooLarge),
@@ -167,11 +248,9 @@ pub(crate) fn incremental_grapheme_count(
         let window_end = old_end
             .saturating_add(MAX_GRAPHEME_CONTEXT_BYTES)
             .min(old_len);
-        let window = read_snapshot_range(old_snapshot, old_end..window_end)?;
-        match window.bytes().position(|byte| byte == b'\n') {
-            Some(position) => old_end
-                .checked_add(position)
-                .and_then(|position| position.checked_add(1))
+        match window_first_newline(old_snapshot, old_end..window_end)? {
+            Some(position) => position
+                .checked_add(1)
                 .ok_or(DerivedFallback::ContextTooLarge)?,
             None if window_end == old_len => old_len,
             None => return Err(DerivedFallback::ContextTooLarge),
@@ -216,26 +295,43 @@ fn read_line_context(
     let start = range.start.min(len);
     let end = range.end.min(len).max(start);
     let left_window = start.saturating_sub(MAX_IMPACT_CONTEXT_BYTES);
-    let left_text = read_snapshot_range(snapshot, left_window..start)?;
-    let left_boundary = match left_text.bytes().rposition(|byte| byte == b'\n') {
-        Some(position) => left_window + position + 1,
+    let left_boundary = match window_last_newline(snapshot, left_window..start)? {
+        Some(position) => position
+            .checked_add(1)
+            .ok_or(DerivedFallback::ContextTooLarge)?,
         None if left_window == 0 => 0,
         None => left_window,
     };
-    let right_window = end.saturating_add(MAX_IMPACT_CONTEXT_BYTES).min(len);
-    let right_text = read_snapshot_range(snapshot, end..right_window)?;
-    let newline_position = right_text.bytes().position(|byte| byte == b'\n');
-    let right_boundary = match newline_position {
-        Some(position) => end + position,
-        None => right_window,
+    let left_truncated = left_boundary == left_window && left_window > 0;
+    let left_boundary = if left_truncated {
+        char_boundary_at_or_after(snapshot, left_boundary)
+    } else {
+        left_boundary
     };
-    let mut truncated = (left_boundary == left_window && left_window > 0)
-        || (newline_position.is_none() && right_window < len);
+    let right_window = end.saturating_add(MAX_IMPACT_CONTEXT_BYTES).min(len);
+    let right_bytes = read_snapshot_window_bytes(snapshot, end..right_window)?;
+    let newline_position = right_bytes.iter().position(|byte| *byte == b'\n');
+    let right_boundary = match newline_position {
+        Some(position) => end
+            .checked_add(position)
+            .ok_or(DerivedFallback::ContextTooLarge)?,
+        None if right_window == len => len,
+        None => char_boundary_at_or_before(snapshot, right_window),
+    };
+    let mut truncated = left_truncated || (newline_position.is_none() && right_window < len);
     let next_line = if let Some(position) = newline_position {
-        let following = &right_text[position + 1..];
-        match following.bytes().position(|byte| byte == b'\n') {
-            Some(next_end) => Some(following[..next_end].to_owned()),
-            None if right_window == len => Some(following.to_owned()),
+        let following = &right_bytes[position + 1..];
+        match following.iter().position(|byte| *byte == b'\n') {
+            Some(next_end) => Some(
+                std::str::from_utf8(&following[..next_end])
+                    .map_err(|_| DerivedFallback::SnapshotRead)?
+                    .to_owned(),
+            ),
+            None if right_window == len => Some(
+                std::str::from_utf8(following)
+                    .map_err(|_| DerivedFallback::SnapshotRead)?
+                    .to_owned(),
+            ),
             None => {
                 truncated = true;
                 None
@@ -505,11 +601,9 @@ fn incremental_chain_update(
         0
     } else {
         let window_start = base_start.saturating_sub(MAX_GRAPHEME_CONTEXT_BYTES);
-        let window = read_snapshot_range(old_snapshot, window_start..base_start)?;
-        match window.bytes().rposition(|byte| byte == b'\n') {
-            Some(position) => window_start
-                .checked_add(position)
-                .and_then(|position| position.checked_add(1))
+        match window_last_newline(old_snapshot, window_start..base_start)? {
+            Some(position) => position
+                .checked_add(1)
                 .ok_or(DerivedFallback::ContextTooLarge)?,
             None if window_start == 0 => 0,
             None => return Err(DerivedFallback::ContextTooLarge),
@@ -519,11 +613,9 @@ fn incremental_chain_update(
         let window_end = base_end
             .saturating_add(MAX_GRAPHEME_CONTEXT_BYTES)
             .min(old_len);
-        let window = read_snapshot_range(old_snapshot, base_end..window_end)?;
-        match window.bytes().position(|byte| byte == b'\n') {
-            Some(position) => base_end
-                .checked_add(position)
-                .and_then(|position| position.checked_add(1))
+        match window_first_newline(old_snapshot, base_end..window_end)? {
+            Some(position) => position
+                .checked_add(1)
                 .ok_or(DerivedFallback::ContextTooLarge)?,
             None if window_end == old_len => old_len,
             None => return Err(DerivedFallback::ContextTooLarge),
@@ -595,17 +687,26 @@ struct CachedOutlineEntry {
     source_line: usize,
 }
 
+/// 大纲缓存用内部可变性支持 `outline_contribution(&self)` 真正按需构建；
+/// 未请求时不扫描，首次读取后按修订缓存并在普通编辑时只做既有条目位移。
+#[derive(Default)]
+struct OutlineCache {
+    entries: Vec<CachedOutlineEntry>,
+    revision: u64,
+    initialized: bool,
+}
+
 pub(crate) struct DerivedViewState {
     revision: u64,
     char_count: usize,
     last_snapshot: Option<DocumentSnapshot>,
-    outline: Vec<CachedOutlineEntry>,
-    outline_revision: u64,
-    outline_initialized: bool,
+    outline: RefCell<OutlineCache>,
     footnote_due: bool,
     spellcheck_checked: HashMap<EntityId, String>,
     _char_count_task: Option<Task<()>>,
     char_count_generation: u64,
+    /// 按需构建大纲发生在 `&self` 的贡献读取中，单独累计后再并入公开指标。
+    lazy_outline_rebuilds: Cell<u64>,
     pub(super) metrics: DerivedInfoMetrics,
 }
 
@@ -624,15 +725,45 @@ impl DerivedViewState {
             revision,
             char_count,
             last_snapshot: snapshot,
-            outline: Vec::new(),
-            outline_revision: u64::MAX,
-            outline_initialized: false,
+            outline: RefCell::new(OutlineCache {
+                entries: Vec::new(),
+                revision: u64::MAX,
+                initialized: false,
+            }),
             footnote_due: false,
             spellcheck_checked: HashMap::new(),
             _char_count_task: None,
             char_count_generation: 0,
+            lazy_outline_rebuilds: Cell::new(0),
             metrics: DerivedInfoMetrics::default(),
         }
+    }
+
+    /// 大纲仅在实际读取或标题语义变化时初始化；普通输入不再触发全量扫描。
+    fn outline_is_initialized(&self) -> bool {
+        self.outline.borrow().initialized
+    }
+
+    /// 读取已缓存大纲修订时先确认缓存已构建，避免把默认 u64::MAX 当成有效修订。
+    fn outline_revision(&self) -> Option<u64> {
+        let cache = self.outline.borrow();
+        cache.initialized.then_some(cache.revision)
+    }
+
+    /// 已初始化大纲随同修订推进时只更新标记，不重新扫描。
+    fn set_outline_revision(&self, revision: u64) {
+        let mut cache = self.outline.borrow_mut();
+        if cache.initialized {
+            cache.revision = revision;
+        }
+    }
+
+    /// 写入完整重建/按需构建结果；初始化状态由缓存自身持有，供后续位移复用。
+    fn store_outline(&self, entries: Vec<CachedOutlineEntry>, revision: u64) {
+        let mut cache = self.outline.borrow_mut();
+        cache.entries = entries;
+        cache.revision = revision;
+        cache.initialized = true;
     }
 
     pub(super) fn initial_character_count(&self) -> (u64, usize) {
@@ -668,96 +799,127 @@ impl DerivedViewState {
     /// 只在编辑完全位于标题行之前时平移缓存；标题行触达由分析结果直接触发重建。
     fn apply_outline_shift(&mut self, analysis: &MutationAnalysis) -> bool {
         let mut shifted = 0usize;
-        for entry in &mut self.outline {
-            let mut byte_delta = 0i128;
-            let mut line_delta = 0i128;
-            for edit in &analysis.edits {
-                if edit.old_range.end <= entry.source_byte_start {
-                    byte_delta += edit.byte_delta as i128;
-                    line_delta += edit.line_delta as i128;
-                } else if edit.old_range.start < entry.source_byte_end
-                    && edit.old_range.end > entry.source_byte_start
-                {
-                    return false;
+        {
+            let mut cache = self.outline.borrow_mut();
+            if !cache.initialized {
+                return false;
+            }
+            for entry in &mut cache.entries {
+                let mut byte_delta = 0i128;
+                let mut line_delta = 0i128;
+                for edit in &analysis.edits {
+                    if edit.old_range.end <= entry.source_byte_start {
+                        byte_delta += edit.byte_delta as i128;
+                        line_delta += edit.line_delta as i128;
+                    } else if edit.old_range.start < entry.source_byte_end
+                        && edit.old_range.end > entry.source_byte_start
+                    {
+                        return false;
+                    }
                 }
+                let shift = |value: usize, delta: i128| -> Option<usize> {
+                    usize::try_from(value as i128 + delta).ok()
+                };
+                let Some(start) = shift(entry.source_byte_start, byte_delta) else {
+                    return false;
+                };
+                let Some(end) = shift(entry.source_byte_end, byte_delta) else {
+                    return false;
+                };
+                let Some(line) = shift(entry.source_line, line_delta) else {
+                    return false;
+                };
+                if start != entry.source_byte_start
+                    || end != entry.source_byte_end
+                    || line != entry.source_line
+                {
+                    shifted = shifted.saturating_add(1);
+                }
+                entry.source_byte_start = start;
+                entry.source_byte_end = end;
+                entry.source_line = line;
             }
-            let shift = |value: usize, delta: i128| -> Option<usize> {
-                usize::try_from(value as i128 + delta).ok()
-            };
-            let Some(start) = shift(entry.source_byte_start, byte_delta) else {
-                return false;
-            };
-            let Some(end) = shift(entry.source_byte_end, byte_delta) else {
-                return false;
-            };
-            let Some(line) = shift(entry.source_line, line_delta) else {
-                return false;
-            };
-            if start != entry.source_byte_start
-                || end != entry.source_byte_end
-                || line != entry.source_line
-            {
-                shifted = shifted.saturating_add(1);
-            }
-            entry.source_byte_start = start;
-            entry.source_byte_end = end;
-            entry.source_line = line;
         }
         self.metrics.outline_shift_updates += u64::from(shifted > 0);
         true
     }
 }
 
-/// 用 C4 根块源码行接口收集标题，不物化全文行数组；重排后仍由当前树和共享行索引校准。
+/// 用 C4 根块源码行接口收集标题，不物化全文行数组；虚拟文档只访问持久区域树中
+/// 可能产出标题的子树与节点，纯段落/空白文档可在根汇总处直接判定为空，不遍历十万根。
 fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEntry> {
     if view.tree.is_virtual() {
         use crate::view_state::heading_view_key;
+        let Some(projection) = view.tree.virtual_projection_arc() else {
+            return Vec::new();
+        };
         let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
         let mut entries = Vec::new();
-        for (index, meta) in view
-            .tree
-            .virtual_visible_block_metas(None)
-            .into_iter()
-            .enumerate()
-        {
-            let BlockKind::Heading { level } = meta.kind else {
-                continue;
+        projection.visit_outline_candidates(&mut |candidate, first_root_ordinal| {
+            let Some(nodes) = candidate.node else {
+                return;
             };
-            let title = meta.fold_text.unwrap_or_default();
-            let count = heading_counts.entry((level, title.clone())).or_insert(0);
-            let occurrence = *count;
-            *count += 1;
-            let level_tag = format!("h{level}");
-            let entry_id = heading_view_key(&[level_tag.as_str()], &title, occurrence);
-            let zero_based_line = view
-                .document
-                .line_for_offset(meta.source_byte_start)
-                .map(|line| line as usize)
-                .unwrap_or(meta.source_line as usize);
-            let (source_byte_start, source_byte_end) = view
-                .document
-                .line_range(zero_based_line as u64)
-                .map(|range| (range.start as usize, range.end as usize))
-                .unwrap_or((
-                    meta.source_byte_start as usize,
-                    meta.source_byte_start as usize,
-                ));
-            let entity_id = view
-                .tree
-                .block_entity_by_record_id(meta.record_id)
-                .map(|entity| entity.entity_id())
-                .unwrap_or_else(|| EntityId::from(0));
-            entries.push(CachedOutlineEntry {
-                entity_id,
-                id: entry_id,
-                title: title.trim().to_owned(),
-                level,
-                source_byte_start,
-                source_byte_end,
-                source_line: zero_based_line.saturating_add(1),
-            });
-            let _ = index;
-        }
+            for (local_index, root_node) in nodes.iter().enumerate() {
+                let ordinal = first_root_ordinal.saturating_add(local_index);
+                let root_line = candidate.region.lines.start;
+                let root_id = view
+                    .tree
+                    .live_root_bindings()
+                    .get(ordinal)
+                    .map(|binding| uuid::Uuid::from_u128(binding.block_id))
+                    .unwrap_or(root_node.record.id);
+                let mut root_byte_start: Option<usize> = None;
+                let mut stack: Vec<(&PreparedBlockNode, uuid::Uuid)> = vec![(root_node, root_id)];
+                while let Some((node, node_id)) = stack.pop() {
+                    if let BlockKind::Heading { level } = node.record.kind {
+                        let root_byte_start = *root_byte_start.get_or_insert_with(|| {
+                            if nodes.len() <= 1 {
+                                candidate.region.bytes.start
+                            } else {
+                                projection
+                                    .root_range(ordinal)
+                                    .map(|range| range.start as usize)
+                                    .unwrap_or(candidate.region.bytes.start)
+                            }
+                        });
+                        let title = node.record.title.visible_text();
+                        let count = heading_counts.entry((level, title.clone())).or_insert(0);
+                        let occurrence = *count;
+                        *count += 1;
+                        let level_tag = format!("h{level}");
+                        let entry_id = heading_view_key(&[level_tag.as_str()], &title, occurrence);
+                        let zero_based_line = view
+                            .document
+                            .line_for_offset(root_byte_start as u64)
+                            .map(|line| line as usize)
+                            .unwrap_or(root_line);
+                        let (source_byte_start, source_byte_end) = view
+                            .document
+                            .line_range(zero_based_line as u64)
+                            .map(|range| (range.start as usize, range.end as usize))
+                            .unwrap_or((root_byte_start, root_byte_start));
+                        let entity_id = view
+                            .tree
+                            .block_entity_by_record_id(node_id)
+                            .map(|entity| entity.entity_id())
+                            .unwrap_or_else(|| EntityId::from(0));
+                        entries.push(CachedOutlineEntry {
+                            entity_id,
+                            id: entry_id,
+                            title: title.trim().to_owned(),
+                            level,
+                            source_byte_start,
+                            source_byte_end,
+                            source_line: zero_based_line.saturating_add(1),
+                        });
+                    }
+                    for (child_index, child) in node.children.iter().enumerate().rev() {
+                        let child_id = crate::tree::derived_child_block_id(node_id, child_index);
+                        stack.push((child, child_id));
+                    }
+                }
+            }
+        });
         return entries;
     }
     let mut entries = Vec::new();
@@ -792,10 +954,15 @@ fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEn
 }
 
 impl MarkdownView {
-    /// 返回派生缓存工作量计数（供回归验证增量路径确实跳过全文/整树处理）。
+    /// 返回派生缓存工作量计数（供回归验证增量路径确实跳过全文/整树处理）；
+    /// 其中大纲构建次数合并按需贡献读取中发生的延迟构建，避免隐藏实际工作量。
     #[must_use]
     pub fn derived_info_metrics(&self) -> DerivedInfoMetrics {
-        self.derived.metrics
+        let mut metrics = self.derived.metrics;
+        metrics.outline_rebuilds = metrics
+            .outline_rebuilds
+            .saturating_add(self.derived.lazy_outline_rebuilds.get());
+        metrics
     }
 
     /// 读状态栏字数：命中缓存时直接返回；跨修订时若当前快照与连续 mutation 链可证明，
@@ -869,13 +1036,7 @@ impl MarkdownView {
             return self.schedule_derived_background_refresh(current_snapshot, cx);
         }
         if current_revision == self.derived.revision {
-            if !self.derived.outline_initialized {
-                let outline = collect_outline_entries(self, cx);
-                self.derived.outline = outline;
-                self.derived.outline_revision = current_revision;
-                self.derived.outline_initialized = true;
-                self.derived.metrics.outline_rebuilds += 1;
-            }
+            // 大纲缓存保持按需：打开/同步/拼写首帧不得为了清零计数提前全量构建。
             return;
         }
 
@@ -965,17 +1126,17 @@ impl MarkdownView {
         self.cached_char_count_revision
             .store(current_revision, Ordering::Release);
         self.derived.metrics.incremental_char_updates += 1;
+        let outline_initialized = self.derived.outline_is_initialized();
         let rebuild_outline = analysis.headings
-            || !self.derived.outline_initialized
-            || (!analysis.edits.is_empty() && !self.derived.apply_outline_shift(&analysis));
+            || (outline_initialized
+                && !analysis.edits.is_empty()
+                && !self.derived.apply_outline_shift(&analysis));
         if rebuild_outline {
             let outline = collect_outline_entries(self, cx);
-            self.derived.outline = outline;
-            self.derived.outline_revision = current_revision;
-            self.derived.outline_initialized = true;
+            self.derived.store_outline(outline, current_revision);
             self.derived.metrics.outline_rebuilds += 1;
-        } else if self.derived.outline_revision != current_revision {
-            self.derived.outline_revision = current_revision;
+        } else if outline_initialized && self.derived.outline_revision() != Some(current_revision) {
+            self.derived.set_outline_revision(current_revision);
         }
         if analysis.footnotes {
             self.rebuild_footnote_registry_now(cx);
@@ -1028,11 +1189,11 @@ impl MarkdownView {
                     .fetch_add(1, Ordering::Relaxed);
                 this.derived.metrics.background_char_recomputes += 1;
                 this.derived.metrics.mutation_fallbacks += 1;
-                let outline = collect_outline_entries(this, cx);
-                this.derived.outline = outline;
-                this.derived.outline_revision = revision;
-                this.derived.outline_initialized = true;
-                this.derived.metrics.outline_rebuilds += 1;
+                if this.derived.outline_is_initialized() {
+                    let outline = collect_outline_entries(this, cx);
+                    this.derived.store_outline(outline, revision);
+                    this.derived.metrics.outline_rebuilds += 1;
+                }
                 this.rebuild_footnote_registry_now(cx);
                 this.derived.footnote_due = false;
                 this.derived.revision = revision;
@@ -1065,11 +1226,11 @@ impl MarkdownView {
             .fetch_add(1, Ordering::Relaxed);
         self.derived.metrics.full_char_recomputes += 1;
         self.derived.metrics.mutation_fallbacks += 1;
-        let outline = collect_outline_entries(self, cx);
-        self.derived.outline = outline;
-        self.derived.outline_revision = revision;
-        self.derived.outline_initialized = true;
-        self.derived.metrics.outline_rebuilds += 1;
+        if self.derived.outline_is_initialized() {
+            let outline = collect_outline_entries(self, cx);
+            self.derived.store_outline(outline, revision);
+            self.derived.metrics.outline_rebuilds += 1;
+        }
         if self.derived.footnote_due {
             self.rebuild_footnote_registry_now(cx);
             self.derived.metrics.footnote_dependency_refreshes += 1;
@@ -1090,23 +1251,26 @@ impl MarkdownView {
         }
     }
 
-    /// 由缓存生成当前大纲；缓存与当前修订不一致时以当前树和行接口无副作用重算。
+    /// 按需生成当前大纲：仅在真正读取贡献时扫描一次并按当前修订缓存；
+    /// 未变化或已加载后的后续读取直接复用缓存，不再重复扫描整树/逻辑根。
     pub(super) fn derived_outline_contribution(
         &self,
         cx: &App,
     ) -> gmark_plugin_sdk::OutlineContribution {
         let revision = self.document.revision();
-        let outline =
-            if self.derived.outline_initialized && self.derived.outline_revision == revision {
-                self.derived.outline.as_slice()
-            } else {
-                // 这里只生成临时视图，不写入派生缓存，保持 `&self` 调用契约。
-                return contribution_from_entries(
-                    collect_outline_entries(self, cx),
-                    self.active_block_id,
-                );
-            };
-        contribution_from_entries(outline.to_vec(), self.active_block_id)
+        let needs_build = {
+            let cache = self.derived.outline.borrow();
+            !cache.initialized || cache.revision != revision
+        };
+        if needs_build {
+            let entries = collect_outline_entries(self, cx);
+            self.derived.store_outline(entries, revision);
+            self.derived
+                .lazy_outline_rebuilds
+                .set(self.derived.lazy_outline_rebuilds.get().saturating_add(1));
+        }
+        let cache = self.derived.outline.borrow();
+        contribution_from_entries(&cache.entries, self.active_block_id)
     }
 
     pub(super) fn clear_spellcheck_derived_cache(&mut self) {
@@ -1131,7 +1295,7 @@ impl MarkdownView {
 }
 
 fn contribution_from_entries(
-    entries: Vec<CachedOutlineEntry>,
+    entries: &[CachedOutlineEntry],
     active_block_id: Option<EntityId>,
 ) -> gmark_plugin_sdk::OutlineContribution {
     let mut contribution_entries = Vec::with_capacity(entries.len());
@@ -1141,8 +1305,8 @@ fn contribution_from_entries(
             active_entry_id = Some(SharedString::from(entry.id.clone()));
         }
         contribution_entries.push(gmark_plugin_sdk::OutlineEntryContribution {
-            id: SharedString::from(entry.id),
-            title: SharedString::from(entry.title),
+            id: SharedString::from(entry.id.clone()),
+            title: SharedString::from(entry.title.clone()),
             level: entry.level,
             source_line: entry.source_line,
         });
@@ -1307,6 +1471,32 @@ mod tests {
         assert!(analysis.references);
     }
 
+    /// 实际混排文档的 16 KiB/256 KiB 上下文窗口可能在中文/emoji 码点内部截断；
+    /// 派生分析与增量字素计数必须按原始字节寻找换行边界，不能把合法 UTF-8 编辑误回退到后台。
+    #[test]
+    fn unicode_context_windows_do_not_fall_back_inside_multibyte_characters() {
+        let mut source = String::new();
+        for _ in 0..3000 {
+            source.push_str(&"中".repeat(30));
+            source.push('\n');
+        }
+        let start = source.len() - 1;
+        let (old_snapshot, new_snapshot, mutation) = apply_single_edit(&source, start..start, "x");
+        let count = incremental_grapheme_count(
+            &old_snapshot,
+            &new_snapshot,
+            count_characters(&source),
+            &mutation,
+        )
+        .expect("multibyte context window must not fail strict text range checks");
+        assert_eq!(count, count_characters(&new_snapshot.text()));
+        let analysis = analyze_mutation(&old_snapshot, &new_snapshot, &mutation)
+            .expect("line context window must not fail inside a multibyte character");
+        assert_eq!(analysis.edits.len(), 1);
+        assert!(!analysis.headings);
+        assert!(!analysis.footnotes);
+    }
+
     /// 普通同行输入不应因既有脚注引用/邻近标题与分隔线重建；真实标题、Setext、
     /// 脚注定义/引用变化与代码围栏/跨行不确定边界必须触发保守刷新。
     #[test]
@@ -1398,13 +1588,16 @@ mod tests {
             revision: 0,
             char_count: 0,
             last_snapshot: None,
-            outline: vec![entry(1, 0, 1), entry(2, 20, 3)],
-            outline_revision: 0,
-            outline_initialized: true,
+            outline: RefCell::new(OutlineCache {
+                entries: vec![entry(1, 0, 1), entry(2, 20, 3)],
+                revision: 0,
+                initialized: true,
+            }),
             footnote_due: false,
             spellcheck_checked: HashMap::new(),
             _char_count_task: None,
             char_count_generation: 0,
+            lazy_outline_rebuilds: Cell::new(0),
             metrics: DerivedInfoMetrics::default(),
         };
         let shift = MutationAnalysis {
@@ -1416,9 +1609,9 @@ mod tests {
             ..MutationAnalysis::default()
         };
         assert!(state.apply_outline_shift(&shift));
-        assert_eq!(state.outline[0].source_line, 1);
-        assert_eq!(state.outline[1].source_line, 4);
-        assert_eq!(state.outline[1].source_byte_start, 23);
+        assert_eq!(state.outline.borrow().entries[0].source_line, 1);
+        assert_eq!(state.outline.borrow().entries[1].source_line, 4);
+        assert_eq!(state.outline.borrow().entries[1].source_byte_start, 23);
         assert_eq!(state.metrics.outline_shift_updates, 1);
 
         let overlap = MutationAnalysis {

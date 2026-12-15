@@ -65,6 +65,21 @@ impl RegionEntry {
     pub(crate) fn byte_advance(&self) -> usize {
         self.bytes_len.saturating_add(1)
     }
+
+    /// 判断区域是否可能产出大纲标题节点；仅标题区域与少数需解析子块的容器保守计入，
+    /// 让大纲按需构建时可跳过纯段落/空白子树而不遍历整篇逻辑根。
+    pub(crate) fn is_outline_candidate(&self) -> bool {
+        matches!(
+            self.kind,
+            ProjectionRegionKind::AtxHeading
+                | ProjectionRegionKind::SetextHeading
+                | ProjectionRegionKind::List
+                | ProjectionRegionKind::Quote
+                | ProjectionRegionKind::RootTableCandidate
+                | ProjectionRegionKind::PipelessTable
+                | ProjectionRegionKind::StandaloneResource
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +88,7 @@ pub(crate) struct TreeMetrics {
     pub(crate) lines: usize,
     pub(crate) byte_advance: usize,
     pub(crate) roots: usize,
+    pub(crate) outline_candidates: usize,
     pub(crate) has_forward_dependency: bool,
 }
 
@@ -84,6 +100,9 @@ impl TreeMetrics {
             metrics.lines = metrics.lines.saturating_add(entry.line_count);
             metrics.byte_advance = metrics.byte_advance.saturating_add(entry.byte_advance());
             metrics.roots = metrics.roots.saturating_add(entry.root_count);
+            metrics.outline_candidates = metrics
+                .outline_candidates
+                .saturating_add(usize::from(entry.is_outline_candidate()));
             metrics.has_forward_dependency |= entry.forward_dependency;
         }
         metrics
@@ -95,6 +114,9 @@ impl TreeMetrics {
             lines: left.lines.saturating_add(right.lines),
             byte_advance: left.byte_advance.saturating_add(right.byte_advance),
             roots: left.roots.saturating_add(right.roots),
+            outline_candidates: left
+                .outline_candidates
+                .saturating_add(right.outline_candidates),
             has_forward_dependency: left.has_forward_dependency || right.has_forward_dependency,
         }
     }
@@ -631,6 +653,60 @@ pub(crate) fn lookup_byte<'a>(
                     target_byte,
                 )
             }
+        }
+    }
+}
+
+/// 按文档顺序访问可能产出大纲标题的区域条目，并按持久树累计量带出首个根序号。
+/// 只下钻 `outline_candidates > 0` 的分支，纯段落十万行文档可在根节点 O(1) 跳过。
+pub(crate) fn visit_outline_candidates<'a>(
+    node: &'a TreeNode,
+    base_index: usize,
+    base_line: usize,
+    base_byte: usize,
+    base_root: usize,
+    visit: &mut impl FnMut(usize, ProjectionRegion, &'a RegionEntry, usize),
+) {
+    if node.metrics().outline_candidates == 0 {
+        return;
+    }
+    match node {
+        TreeNode::Leaf(leaf) => {
+            let mut line = base_line;
+            let mut byte = base_byte;
+            let mut root = base_root;
+            for (offset, entry) in leaf.entries.iter().enumerate() {
+                if entry.is_outline_candidate() {
+                    visit(
+                        base_index + offset,
+                        entry.region_at(line, byte),
+                        entry,
+                        root,
+                    );
+                }
+                line = line.saturating_add(entry.line_count);
+                byte = byte.saturating_add(entry.byte_advance());
+                root = root.saturating_add(entry.root_count);
+            }
+        }
+        TreeNode::Branch(branch) => {
+            let left = branch.left.metrics();
+            visit_outline_candidates(
+                branch.left.as_ref(),
+                base_index,
+                base_line,
+                base_byte,
+                base_root,
+                visit,
+            );
+            visit_outline_candidates(
+                branch.right.as_ref(),
+                base_index.saturating_add(left.regions),
+                base_line.saturating_add(left.lines),
+                base_byte.saturating_add(left.byte_advance),
+                base_root.saturating_add(left.roots),
+                visit,
+            );
         }
     }
 }

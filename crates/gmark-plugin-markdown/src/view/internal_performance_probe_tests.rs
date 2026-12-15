@@ -122,6 +122,76 @@ fn build_mixed_paragraph_fixture(paragraph_count: usize) -> String {
     source
 }
 
+/// 生成实际混排文档（标题、长短段落、嵌套列表、引用、表格、公式、代码、任务与脚注）：
+/// 周期块保证标题/脚注稳定分布，返回普通段落目标行与期望大纲条目数供同口径复验。
+fn build_mixed_rich_fixture(target_lines: usize) -> (String, Vec<usize>, usize) {
+    fn cycle_lines(cycle: usize) -> Vec<String> {
+        let long_line = "这是一段用于测量长行折行与局部重排的基准文字，包含中文、English words、数字 0123456789 与标点符号；".repeat(4);
+        vec![
+            format!("# 章节 {cycle}"),
+            String::new(),
+            format!("## 小节 {cycle}"),
+            String::new(),
+            format!("Plain paragraph {cycle} for local typing checks."),
+            String::new(),
+            long_line,
+            String::new(),
+            format!("- 一级列表项 {cycle}"),
+            format!("  - 二级嵌套项 {cycle}-a"),
+            format!("    - 三级嵌套项 {cycle}-b"),
+            format!("- 同级续项 {cycle}"),
+            String::new(),
+            format!("> 引用块 {cycle}：用于评估引用与段落布局。"),
+            String::new(),
+            "| 列 A | 列 B | 列 C |".to_owned(),
+            "| --- | --- | --- |".to_owned(),
+            format!("| row-{cycle} | value-{cycle} | 说明 {cycle} |"),
+            format!("| row-{cycle}-b | value-{cycle}-b | 补充 {cycle} |"),
+            String::new(),
+            format!("行内公式 $E = mc^2 + a_{{{cycle}}}^2$ 与独立公式："),
+            String::new(),
+            "$$".to_owned(),
+            format!("\\int_0^1 x^{{{cycle}}} \\, dx = \\frac{{1}}{{{cycle} + 1}}"),
+            "$$".to_owned(),
+            String::new(),
+            "```rust".to_owned(),
+            format!("let value_{cycle} = {cycle};"),
+            "```".to_owned(),
+            String::new(),
+            format!("- [x] 已完成任务 {cycle}"),
+            format!("- [ ] 待办任务 {cycle}"),
+            String::new(),
+            format!("脚注引用[^fn-{cycle}]。"),
+            String::new(),
+            format!("[^fn-{cycle}]: 脚注内容 {cycle}。"),
+            String::new(),
+            format!("> [!NOTE] 提示块 {cycle}"),
+            format!("> 提示正文 {cycle}"),
+            String::new(),
+        ]
+    }
+
+    let cycle_len = cycle_lines(0).len();
+    let target_content_lines = target_lines.saturating_sub(1);
+    let max_cycles = target_content_lines / cycle_len;
+    let mut lines: Vec<String> = Vec::with_capacity(target_content_lines);
+    let mut paragraph_lines = Vec::with_capacity(max_cycles);
+    for cycle in 1..=max_cycles {
+        paragraph_lines.push(lines.len() + 4);
+        lines.extend(cycle_lines(cycle));
+    }
+    let mut outline_entries = max_cycles * 2;
+    let mut fill = 1usize;
+    while lines.len() < target_content_lines {
+        lines.push(format!("## 基准填充行 {fill}"));
+        outline_entries += 1;
+        fill += 1;
+    }
+    let mut source = lines.join("\n");
+    source.push('\n');
+    (source, paragraph_lines, outline_entries)
+}
+
 /// 打开真实磁盘 Markdown 视图并挂载最小窗口宿主；TempDir 随返回值保活直到本场景结束。
 fn open_probe_view<'a>(
     file_name: &str,
@@ -265,7 +335,6 @@ struct PositionReport<'a> {
     fixture: &'a str,
     position: &'a str,
     target_line: usize,
-    target_paragraph: usize,
     before_text: &'a str,
     after_text: &'a str,
     handler_wall_us: u64,
@@ -284,7 +353,6 @@ fn print_position_report(report: &PositionReport<'_>) {
         fixture,
         position,
         target_line,
-        target_paragraph,
         before_text,
         after_text,
         handler_wall_us,
@@ -300,7 +368,7 @@ fn print_position_report(report: &PositionReport<'_>) {
     let layout_before = &before.layout;
     let layout_after = &after.layout;
     println!(
-        "M9PROBE_POSITION fixture={fixture} position={position} target_line={target_line} target_paragraph={target_paragraph} \
+        "M9PROBE_POSITION fixture={fixture} position={position} target_line={target_line} \
          before_text_bytes={} after_text_bytes={} \
          doc_revision={} doc_prev_revision={} doc_lines={} doc_prev_lines={} doc_bytes={} doc_prev_bytes={} \
          sync_updates={} sync_delta={} fallbacks={} fallbacks_delta={} installs_delta={} tasks_started_delta={} \
@@ -424,17 +492,17 @@ fn print_position_report(report: &PositionReport<'_>) {
 fn run_fixture_probe(
     cx: &mut TestAppContext,
     fixture: &str,
-    paragraph_count: usize,
+    content: &str,
+    expected_lines: usize,
     positions: &[(&str, usize)],
+    expected_outline_entries: usize,
 ) {
-    let content = build_mixed_paragraph_fixture(paragraph_count);
-    let expected_lines = paragraph_count * 2;
-    let (_dir, view, vcx) = open_probe_view(&format!("{fixture}.md"), &content, cx);
+    let (_dir, view, vcx) = open_probe_view(&format!("{fixture}.md"), content, cx);
     let open_bytes = content.len();
     render_frames(vcx, &view, 3);
     let open_snapshot = vcx.read(|cx| collect_snapshot(view.read(cx), cx));
     println!(
-        "M9PROBE_FIXTURE fixture={fixture} paragraphs={paragraph_count} expected_lines={expected_lines} \
+        "M9PROBE_FIXTURE fixture={fixture} expected_lines={expected_lines} \
          actual_lines={} bytes={open_bytes} virtual={} logical_roots={} materialized={} rows={} \
          subscriptions={} creations={} releases={} layout_budget={:?} layout={:?} assets_resident={}",
         open_snapshot.doc_lines,
@@ -464,8 +532,7 @@ fn run_fixture_probe(
     );
 
     let mut final_lines: Vec<(usize, String)> = Vec::new();
-    for &(position, paragraph_index) in positions {
-        let target_line = paragraph_index * 2;
+    for &(position, target_line) in positions {
         vcx.update(|_window, cx| {
             view.update(cx, |view, cx| {
                 view.jump_to_source_line(target_line, None, cx);
@@ -618,15 +685,18 @@ fn run_fixture_probe(
         );
         assert_eq!(
             after.derived.full_char_recomputes, before.derived.full_char_recomputes,
-            "{fixture}/{position}: ordinary typing must not full-recompute chars on UI thread"
+            "{fixture}/{position}: ordinary typing must not full-recompute chars on UI thread; before={:?} after={:?}",
+            before.derived, after.derived
         );
         assert_eq!(
             after.derived.background_char_recomputes, before.derived.background_char_recomputes,
-            "{fixture}/{position}: ordinary typing must keep derived updates incremental"
+            "{fixture}/{position}: ordinary typing must keep derived updates incremental; before={:?} after={:?}",
+            before.derived, after.derived
         );
         assert_eq!(
             after.derived.mutation_fallbacks, before.derived.mutation_fallbacks,
-            "{fixture}/{position}: ordinary typing must not take derived fallback"
+            "{fixture}/{position}: ordinary typing must not take derived fallback; before={:?} after={:?}",
+            before.derived, after.derived
         );
         assert!(
             after.derived.mutation_batches > before.derived.mutation_batches,
@@ -635,6 +705,10 @@ fn run_fixture_probe(
         assert!(
             after.derived.incremental_char_updates > before.derived.incremental_char_updates,
             "{fixture}/{position}: derived char count must update incrementally"
+        );
+        assert_eq!(
+            after.derived.outline_rebuilds, before.derived.outline_rebuilds,
+            "{fixture}/{position}: ordinary paragraph keypress must not rebuild an unrequested outline"
         );
         assert_eq!(
             after.rows, before.rows,
@@ -667,7 +741,6 @@ fn run_fixture_probe(
             fixture,
             position,
             target_line,
-            target_paragraph: paragraph_index,
             before_text: &before_text,
             after_text: &after_text,
             handler_wall_us,
@@ -702,6 +775,36 @@ fn run_fixture_probe(
         );
         assert!(!view_ref.has_pending_recovery_input());
     });
+
+    let before_outline = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    let outline_started = Instant::now();
+    let outline = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let outline_wall_us = u64::try_from(outline_started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let after_outline = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    assert_eq!(
+        outline.entries.len(),
+        expected_outline_entries,
+        "{fixture}: outline must reflect actual mixed document content"
+    );
+    assert_eq!(
+        after_outline.outline_rebuilds,
+        before_outline.outline_rebuilds + 1,
+        "{fixture}: outline builds once only when explicitly requested"
+    );
+    let _ = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    vcx.read(|cx| {
+        assert_eq!(
+            view.read(cx).derived_info_metrics().outline_rebuilds,
+            after_outline.outline_rebuilds,
+            "{fixture}: subsequent outline reads reuse the cache"
+        );
+    });
+    println!(
+        "M10PROBE_OUTLINE fixture={fixture} entries={} outline_rebuilds_before={} outline_rebuilds_after={} wall_us={outline_wall_us} boundary=on_demand_informational_not_asserted",
+        outline.entries.len(),
+        before_outline.outline_rebuilds,
+        after_outline.outline_rebuilds,
+    );
 }
 
 /// 独立旧结果拒绝场景：用真实共享文档先触发后台投影，在首个结果完成前继续修订，
@@ -837,17 +940,51 @@ fn internal_performance_probe_paragraph_typing_reports_existing_counters(cx: &mu
     );
     println!("{limits}");
 
+    let plain_1k = build_mixed_paragraph_fixture(500);
     run_fixture_probe(
         cx,
         "1k_lines",
-        500,
-        &[("head", 0), ("mid", 250), ("end", 499)],
+        &plain_1k,
+        1_000,
+        &[("head", 0), ("mid", 500), ("end", 998)],
+        0,
     );
+    let plain_100k = build_mixed_paragraph_fixture(50_000);
     run_fixture_probe(
         cx,
         "100k_lines",
-        50_000,
-        &[("head", 0), ("mid", 25_000), ("end", 49_999)],
+        &plain_100k,
+        100_000,
+        &[("head", 0), ("mid", 50_000), ("end", 99_998)],
+        0,
+    );
+    let (rich_1k, rich_1k_lines, rich_1k_outline) = build_mixed_rich_fixture(1_000);
+    let rich_1k_positions = [
+        ("head", rich_1k_lines[0]),
+        ("mid", rich_1k_lines[rich_1k_lines.len() / 2]),
+        ("end", *rich_1k_lines.last().expect("mixed end paragraph")),
+    ];
+    run_fixture_probe(
+        cx,
+        "mixed_1k_lines",
+        &rich_1k,
+        1_000,
+        &rich_1k_positions,
+        rich_1k_outline,
+    );
+    let (rich_100k, rich_100k_lines, rich_100k_outline) = build_mixed_rich_fixture(100_000);
+    let rich_100k_positions = [
+        ("head", rich_100k_lines[0]),
+        ("mid", rich_100k_lines[rich_100k_lines.len() / 2]),
+        ("end", *rich_100k_lines.last().expect("mixed end paragraph")),
+    ];
+    run_fixture_probe(
+        cx,
+        "mixed_100k_lines",
+        &rich_100k,
+        100_000,
+        &rich_100k_positions,
+        rich_100k_outline,
     );
     run_stale_rejection_probe(cx);
 }

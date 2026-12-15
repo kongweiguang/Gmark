@@ -664,6 +664,35 @@ impl PreparedProjection {
         }
     }
 
+    /// 按需大纲构建入口：仅访问可能产出标题的区域，并跳过无候选的持久子树；
+    /// 回调同时给出该区域首个根序号，保持虚拟逻辑根身份与源码行/字节定位一致。
+    pub(crate) fn visit_outline_candidates<'a>(
+        &'a self,
+        visit: &mut impl FnMut(ProjectionEntryRef<'a>, usize),
+    ) {
+        if self.tree.metrics().outline_candidates == 0 {
+            return;
+        }
+        region_tree::visit_outline_candidates(
+            self.tree.as_ref(),
+            0,
+            0,
+            0,
+            0,
+            &mut |index, region, entry, first_root_ordinal| {
+                visit(
+                    ProjectionEntryRef {
+                        index,
+                        region,
+                        node: entry.node.as_ref(),
+                        forward_dependency: entry.forward_dependency,
+                    },
+                    first_root_ordinal,
+                );
+            },
+        );
+    }
+
     /// 显式范围读取入口；调用方仍可只读快照做局部检查，不需要整文复制。
     pub fn read_text_range(&self, range: Range<usize>) -> Result<String, DocumentError> {
         self.snapshot.text_for_range(range)
