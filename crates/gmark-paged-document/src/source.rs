@@ -465,9 +465,9 @@ impl FileSource {
         })
     }
 
+    /// 逐页摘要覆盖的读取始终按打开长度校验原始字节，允许追加及原子替换后的旧句柄。
+    /// 无逐页摘要时严格检查代次，避免缓存与后续写入的字节混合。
     pub fn read_range(&self, start: u64, end: u64) -> Result<Vec<u8>, PagedDocumentError> {
-        // 读取绑定打开时的稳定句柄与长度；原位改写时拒绝混合旧页/新字节。
-        self.ensure_metadata_unmodified()?;
         if start > end || end > self.opened_len {
             return Err(PagedDocumentError::InvalidRange {
                 start,
@@ -490,7 +490,9 @@ impl FileSource {
             output.extend_from_slice(&page[relative_start..relative_start + take]);
             cursor += take as u64;
         }
-        self.ensure_metadata_unmodified()?;
+        if self.page_hashes.is_none() {
+            self.ensure_metadata_unmodified()?;
+        }
         Ok(output)
     }
 
@@ -574,13 +576,13 @@ impl FileSource {
         Ok(hasher.finalize())
     }
 
+    /// 小文件从句柄复读并比对打开时的页摘要，只有依赖缓存的大文件需要先核对代次。
     fn page(
         &self,
         page_number: u64,
         page_start: u64,
         file_len: u64,
     ) -> Result<Arc<[u8]>, PagedDocumentError> {
-        self.ensure_metadata_unmodified()?;
         let page_len = usize::try_from((file_len - page_start).min(CACHE_PAGE_BYTES))
             .map_err(|_| PagedDocumentError::RangeTooLarge)?;
         if let Some(hashes) = self.page_hashes.as_deref() {
@@ -599,6 +601,7 @@ impl FileSource {
             cache.insert(page_number, Arc::clone(&page));
             return Ok(page);
         }
+        self.ensure_metadata_unmodified()?;
         {
             let mut cache = self
                 .cache
@@ -669,41 +672,7 @@ fn compute_page_hashes(
     Ok(hashes)
 }
 
-/// Windows 的 ChangeTime 由系统维护，独立于可由写入者恢复的 LastWriteTime。
-/// 系统不提供变化时间时返回 None，调用者不能据此把大文件判为未变。
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn file_change_marker(file: &File, _metadata: &std::fs::Metadata) -> Option<i128> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
-    };
-
-    let mut info = FILE_BASIC_INFO::default();
-    // SAFETY: 句柄由借用的 File 持有且在调用期间有效，缓冲区大小与 FileBasicInfo 类型一致。
-    let ok = unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle() as _,
-            FileBasicInfo,
-            &mut info as *mut _ as _,
-            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
-        )
-    };
-    (ok != 0 && info.ChangeTime > 0).then_some(info.ChangeTime as i128)
-}
-
-/// Unix ctime 记录 inode 内容或元数据变化，不受单独恢复 mtime 的影响。
-#[cfg(unix)]
-fn file_change_marker(_file: &File, metadata: &std::fs::Metadata) -> Option<i128> {
-    use std::os::unix::fs::MetadataExt;
-    Some(i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()))
-}
-
-/// 缺少可靠系统代次的平台不允许把大文件固定抽样视为完整内容证明。
-#[cfg(not(any(windows, unix)))]
-fn file_change_marker(_file: &File, _metadata: &std::fs::Metadata) -> Option<i128> {
-    None
-}
+use gmark_file_platform::file_change_marker;
 
 #[cfg(windows)]
 fn open_shared(path: &Path) -> std::io::Result<File> {
@@ -740,413 +709,20 @@ pub(crate) fn sync_parent_directory(_parent: &Path) -> Result<(), PagedDocumentE
     Ok(())
 }
 
-/// 把同目录、已 fsync 的临时文件原子替换为目标文件。
-///
-/// Windows 的通用 rename/persist 在目标仍被另一个编辑快照持有时会返回 AccessDenied；
-/// 已有目标改用安全的 ReplaceFileW 封装，Save As 新目标再回退到 MoveFileExW。取消令牌覆盖
-/// 有界重试等待，放弃前仍由 TempPath 清理未提交的暂存文件。无摘要的调用方保留原有语义。
 #[cfg(windows)]
-pub(crate) fn persist_temporary(
-    temporary: tempfile::NamedTempFile,
-    path: &Path,
-    cancellation: &crate::SearchCancellation,
-) -> Result<(), PagedDocumentError> {
-    persist_temporary_with_digest(temporary, path, None, cancellation)
-}
-
-/// 将已在暂存前和提交前校验的摘要传入 Windows 重试，避免退避期间同身份改写被覆盖。
+mod windows_persist;
+#[cfg(all(test, windows))]
+use windows_persist::windows_persist_error;
+#[cfg(all(test, windows))]
+use windows_persist::{
+    WINDOWS_REPLACE_RETRY_DELAYS, replace_existing_windows, replace_existing_windows_once,
+    replace_existing_windows_with_retry,
+};
 #[cfg(windows)]
-pub(crate) fn persist_temporary_with_digest(
-    temporary: tempfile::NamedTempFile,
-    path: &Path,
-    expected_digest: Option<&FileDigest>,
-    cancellation: &crate::SearchCancellation,
-) -> Result<(), PagedDocumentError> {
-    let temporary_path = temporary.into_temp_path();
-    if cancellation.is_cancelled() {
-        return Err(PagedDocumentError::Cancelled);
-    }
-    match replace_existing_windows(&temporary_path, path, expected_digest, cancellation) {
-        Ok(()) => Ok(()),
-        Err(source) => Err(windows_persist_error(path, source)),
-    }
-}
+pub(crate) use windows_persist::{persist_temporary, persist_temporary_with_digest};
 
-/// 保留 ReplaceFile 的不确定错误，并把经私有标记确认的取消与外部改写送入对应领域流程。
-#[cfg(windows)]
-fn windows_persist_error(path: &Path, source: std::io::Error) -> PagedDocumentError {
-    match source.get_ref() {
-        Some(cause) if cause.downcast_ref::<AtomicReplacementCancelled>().is_some() => {
-            PagedDocumentError::Cancelled
-        }
-        Some(cause)
-            if cause
-                .downcast_ref::<AtomicReplacementSourceChanged>()
-                .is_some() =>
-        {
-            PagedDocumentError::SourceChanged
-        }
-        _ => PagedDocumentError::Persist {
-            path: path.to_path_buf(),
-            source,
-        },
-    }
-}
-
-/// 已有目标通过 ReplaceFileW 原子替换，并对短暂锁定做有界重试；每次重试前复核原目标、
-/// 暂存文件及可选摘要。新目标或无法传入 winsafe 字符串接口的路径继续使用 Save As 原子回退。
-#[cfg(windows)]
-fn replace_existing_windows(
-    source: &Path,
-    destination: &Path,
-    expected_digest: Option<&FileDigest>,
-    cancellation: &crate::SearchCancellation,
-) -> std::io::Result<()> {
-    let source_path = source;
-    let destination_path = destination;
-    if cancellation.is_cancelled() {
-        return Err(windows_replace_cancelled());
-    }
-    let destination_exists = match std::fs::metadata(destination) {
-        Ok(_) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(error),
-    };
-    if source_path.to_str().is_none() || destination_path.to_str().is_none() {
-        if cancellation.is_cancelled() {
-            return Err(windows_replace_cancelled());
-        }
-        return atomicwrites::replace_atomic(source_path, destination_path);
-    }
-    if !destination_exists {
-        if cancellation.is_cancelled() {
-            return Err(windows_replace_cancelled());
-        }
-        return atomicwrites::replace_atomic(source_path, destination_path);
-    }
-
-    let original_identity = windows_file_identity(destination_path)?;
-    replace_existing_windows_with_retry(
-        source_path,
-        destination_path,
-        &original_identity,
-        expected_digest,
-        cancellation,
-        replace_existing_windows_once,
-        std::thread::sleep,
-    )
-}
-
-#[cfg(windows)]
-const WINDOWS_REPLACE_RETRY_DELAYS: [std::time::Duration; 3] = [
-    std::time::Duration::from_millis(20),
-    std::time::Duration::from_millis(40),
-    std::time::Duration::from_millis(80),
-];
-
-#[cfg(windows)]
-const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
-#[cfg(windows)]
-const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
-#[cfg(windows)]
-const WINDOWS_ERROR_UNABLE_TO_REMOVE_REPLACED: i32 = 1175;
-
-/// identity 查询失败时保留底层 OS 错误，便于区分共享冲突与权限等不可重试原因。
-#[cfg(windows)]
-fn windows_file_identity(path: &Path) -> std::io::Result<FileIdentity> {
-    FileSource::open(path)
-        .and_then(|source| source.identity())
-        .map_err(|error| match error {
-            PagedDocumentError::Io { source, .. } => source,
-            error => std::io::Error::other(error),
-        })
-}
-
-/// 仅对仍可安全再次原子尝试的 Win32 错误重试；次数与退避总时长固定，并在尝试前检查取消。
-/// 预期摘要用于退避后和预算耗尽时的状态复核，初次尝试不重复哈希。
-#[cfg(windows)]
-fn replace_existing_windows_with_retry(
-    source: &Path,
-    destination: &Path,
-    original_identity: &FileIdentity,
-    expected_digest: Option<&FileDigest>,
-    cancellation: &crate::SearchCancellation,
-    mut replace: impl FnMut(&Path, &Path) -> std::io::Result<()>,
-    mut wait: impl FnMut(std::time::Duration),
-) -> std::io::Result<()> {
-    let mut retries = 0;
-    loop {
-        if cancellation.is_cancelled() {
-            return Err(windows_replace_cancelled());
-        }
-        match replace(source, destination) {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                if !is_retryable_windows_replace_error(&error) {
-                    return Err(error);
-                }
-                if cancellation.is_cancelled() {
-                    return Err(windows_replace_cancelled());
-                }
-                if retries >= WINDOWS_REPLACE_RETRY_DELAYS.len() {
-                    verify_windows_replace_retry_state(
-                        source,
-                        destination,
-                        original_identity,
-                        expected_digest,
-                    )?;
-                    return Err(std::io::Error::new(
-                        error.kind(),
-                        AtomicReplacementNotCommitted(error),
-                    ));
-                }
-                wait(WINDOWS_REPLACE_RETRY_DELAYS[retries]);
-                if cancellation.is_cancelled() {
-                    return Err(windows_replace_cancelled());
-                }
-                verify_windows_replace_retry_state(
-                    source,
-                    destination,
-                    original_identity,
-                    expected_digest,
-                )?;
-                retries += 1;
-            }
-        }
-    }
-}
-
-/// 每次退避后同时核对目标身份、暂存文件和可选摘要，防止同身份改写或暂存丢失演变为覆盖。
-#[cfg(windows)]
-fn verify_windows_replace_retry_state(
-    source: &Path,
-    destination: &Path,
-    original_identity: &FileIdentity,
-    expected_digest: Option<&FileDigest>,
-) -> std::io::Result<()> {
-    let current_identity = match windows_file_identity(destination) {
-        Ok(identity) => identity,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(windows_replace_source_changed());
-        }
-        Err(error) => return Err(error),
-    };
-    if current_identity != *original_identity {
-        return Err(windows_replace_source_changed());
-    }
-    let source_metadata = std::fs::metadata(source)?;
-    if !source_metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "temporary replacement source is no longer a file",
-        ));
-    }
-    verify_windows_replace_digest(destination, expected_digest)?;
-    Ok(())
-}
-
-/// 有基线摘要时才读取目标；内容变化或目标消失进入冲突流程，其他 I/O 错误保持原样。
-#[cfg(windows)]
-fn verify_windows_replace_digest(
-    destination: &Path,
-    expected_digest: Option<&FileDigest>,
-) -> std::io::Result<()> {
-    let Some(expected) = expected_digest else {
-        return Ok(());
-    };
-    match verify_file_digest(destination, expected) {
-        Ok(()) => Ok(()),
-        Err(PagedDocumentError::SourceChanged) => Err(windows_replace_source_changed()),
-        Err(PagedDocumentError::Io { source, .. })
-            if source.kind() == std::io::ErrorKind::NotFound =>
-        {
-            Err(windows_replace_source_changed())
-        }
-        Err(PagedDocumentError::Io { source, .. }) => Err(source),
-        Err(error) => Err(std::io::Error::other(error)),
-    }
-}
-
-/// 仅将共享/锁定冲突和 ReplaceFile 无法删除旧目标视为可重试；其它错误可能已越过部分替换边界。
-#[cfg(windows)]
-fn is_retryable_windows_replace_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.raw_os_error(),
-        Some(
-            WINDOWS_ERROR_SHARING_VIOLATION
-                | WINDOWS_ERROR_LOCK_VIOLATION
-                | WINDOWS_ERROR_UNABLE_TO_REMOVE_REPLACED
-        )
-    )
-}
-
-/// 隔离真实原子 API，使测试能注入首轮失败并让后续尝试仍走同一 Windows 替换接口。
-#[cfg(windows)]
-fn replace_existing_windows_once(source: &Path, destination: &Path) -> std::io::Result<()> {
-    let (Some(source_name), Some(destination_name)) = (source.to_str(), destination.to_str())
-    else {
-        return atomicwrites::replace_atomic(source, destination);
-    };
-    winsafe::ReplaceFile(
-        destination_name,
-        source_name,
-        None,
-        winsafe::co::REPLACEFILE::WRITE_THROUGH,
-    )
-    .map_err(|error| std::io::Error::from_raw_os_error(error.raw() as i32))
-}
-
-/// 用 Interrupted 表示取消的替换尝试；持久化边界再映射为领域取消错误并清理暂存文件。
-#[cfg(windows)]
-fn windows_replace_cancelled() -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::Interrupted, AtomicReplacementCancelled)
-}
-
-/// 用私有原因标记身份变化，使持久化边界返回 SourceChanged 并进入既有冲突恢复流程。
-#[cfg(windows)]
-fn windows_replace_source_changed() -> std::io::Error {
-    std::io::Error::other(AtomicReplacementSourceChanged)
-}
-
-/// Stream an immutable snapshot into an atomic replacement without retaining
-/// the complete encoded output in memory.  The optional identity is checked
-/// both before staging and immediately before replacement; a missing file or
-/// identity mismatch leaves the existing target untouched.
-pub fn atomic_write_stream(
-    path: impl AsRef<Path>,
-    expected_identity: Option<&FileIdentity>,
-    cancellation: &crate::SearchCancellation,
-    writer: impl FnOnce(&mut dyn Write, &crate::SearchCancellation) -> Result<(), PagedDocumentError>,
-) -> Result<FileIdentity, PagedDocumentError> {
-    atomic_write_stream_with_digest(path, expected_identity, None, cancellation, writer)
-        .map(|(identity, _)| identity)
-}
-
-/// 统一个流式原子写入入口：同时校验预期磁盘身份与原始内容摘要，返回新身份与实际写入字节摘要。
-/// 摘要在写入暂存文件时同步流式计算，不额外读取暂存内容，也不保留整份编码输出；Windows 重试沿用预期摘要。
-pub fn atomic_write_stream_with_digest(
-    path: impl AsRef<Path>,
-    expected_identity: Option<&FileIdentity>,
-    expected_digest: Option<&FileDigest>,
-    cancellation: &crate::SearchCancellation,
-    writer: impl FnOnce(&mut dyn Write, &crate::SearchCancellation) -> Result<(), PagedDocumentError>,
-) -> Result<(FileIdentity, FileDigest), PagedDocumentError> {
-    let path = path.as_ref();
-    if cancellation.is_cancelled() {
-        return Err(PagedDocumentError::Cancelled);
-    }
-    if let Some(expected) = expected_identity {
-        let current = FileSource::open(path)?.identity()?;
-        if !identity_matches(expected, &current) {
-            return Err(PagedDocumentError::SourceChanged);
-        }
-    }
-    if let Some(expected) = expected_digest {
-        verify_file_digest(path, expected)?;
-    }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|source| PagedDocumentError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    let digest = {
-        let mut hashing = HashingWriter::new(&mut temporary);
-        writer(&mut hashing, cancellation)?;
-        hashing.finalize()
-    };
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|source| PagedDocumentError::Io {
-            path: temporary.path().to_path_buf(),
-            source,
-        })?;
-    if let Ok(metadata) = std::fs::metadata(path) {
-        temporary
-            .as_file()
-            .set_permissions(metadata.permissions())
-            .map_err(|source| PagedDocumentError::Io {
-                path: temporary.path().to_path_buf(),
-                source,
-            })?;
-    }
-    if let Some(expected) = expected_identity {
-        let current = FileSource::open(path)?.identity()?;
-        if !identity_matches(expected, &current) {
-            return Err(PagedDocumentError::SourceChanged);
-        }
-    }
-    if let Some(expected) = expected_digest {
-        verify_file_digest(path, expected)?;
-    }
-    if cancellation.is_cancelled() {
-        return Err(PagedDocumentError::Cancelled);
-    }
-    persist_temporary_with_digest(temporary, path, expected_digest, cancellation)?;
-    sync_parent_directory(parent).map_err(|error| post_persist_error(path, error))?;
-    let identity = FileSource::open(path)
-        .and_then(|source| source.identity())
-        .map_err(|error| post_persist_error(path, error))?;
-    Ok((identity, digest))
-}
-
-/// 写入时同步累计 SHA-256，避免为获取落盘内容摘要再次读取整份文件。
-struct HashingWriter<'a> {
-    inner: &'a mut dyn Write,
-    hasher: Sha256,
-}
-
-impl<'a> HashingWriter<'a> {
-    /// 绑定临时文件输出流并初始化摘要器。
-    fn new(inner: &'a mut dyn Write) -> Self {
-        Self {
-            inner,
-            hasher: Sha256::new(),
-        }
-    }
-
-    /// 返回已写入字节的摘要，调用方只能在 writer 完整结束后读取。
-    fn finalize(self) -> FileDigest {
-        self.hasher.finalize().into()
-    }
-}
-
-impl Write for HashingWriter<'_> {
-    /// 仅摘要实际写入的字节片段，短写也保持与落盘内容一致。
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        let written = self.inner.write(buffer)?;
-        self.hasher.update(&buffer[..written]);
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-fn post_persist_error(path: &Path, error: PagedDocumentError) -> PagedDocumentError {
-    let source = match error {
-        PagedDocumentError::Io { source, .. } | PagedDocumentError::Persist { source, .. } => {
-            source
-        }
-        error => std::io::Error::other(error.to_string()),
-    };
-    PagedDocumentError::Persist {
-        path: path.to_path_buf(),
-        source,
-    }
-}
-
-fn identity_matches(expected: &FileIdentity, current: &FileIdentity) -> bool {
-    expected.path == current.path
-        && expected.len == current.len
-        && expected.modified_nanos == current.modified_nanos
-        && expected
-            .os_file_id
-            .as_ref()
-            .is_none_or(|file_id| current.os_file_id.as_ref() == Some(file_id))
-}
+mod atomic_stream;
+pub use atomic_stream::{atomic_write_stream, atomic_write_stream_with_digest};
 
 #[cfg(not(windows))]
 /// 调用平台原子持久化前响应取消，避免提交已过期的暂存内容。

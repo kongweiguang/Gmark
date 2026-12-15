@@ -10,7 +10,6 @@ repository.workspace = true
 license.workspace = true
 publish = false
 
-# Windows 文件代次查询只在单个经审计的系统调用封装内使用 unsafe。
 [lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
@@ -27,6 +26,7 @@ csv.workspace = true
 encoding_rs.workspace = true
 file-id = "0.2"
 gmark-document-core = { path = "../gmark-document-core" }
+gmark-file-platform = { path = "../gmark-file-platform" }
 gmark-recovery-codec = { path = "../gmark-recovery-codec" }
 gpui_sum_tree = { package = "gpui-pre-sum-tree", version = "=0.3.14" }
 lru = "0.18.1"
@@ -42,4 +42,3 @@ thiserror.workspace = true
 [target.'cfg(windows)'.dependencies]
 atomicwrites = "0.4.4"
 winsafe = { version = "0.0.19", features = ["kernel"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

@@ -18,6 +18,7 @@ members = [
     "crates/gmark-document-runtime",
     "crates/gmark-config",
     "crates/gmark-export",
+    "crates/gmark-file-platform",
     "crates/gmark-fuzz-support",
     "crates/gmark-i18n",
     "crates/gmark-infrastructure",

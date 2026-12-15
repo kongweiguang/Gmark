@@ -4493,6 +4493,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmark-file-platform"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "gmark-fuzz-support"
 version = "0.1.0"
 dependencies = [
@@ -4586,6 +4593,7 @@ dependencies = [
  "encoding_rs",
  "file-id",
  "gmark-document-core",
+ "gmark-file-platform",
  "gmark-recovery-codec",
  "gpui-pre-sum-tree",
  "lru",
@@ -4597,7 +4605,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.19",
- "windows-sys 0.61.2",
  "winsafe",
 ]
 
