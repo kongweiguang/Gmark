@@ -132,4 +132,5 @@ impl StandardLinkCandidate {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/unit/link_completion/standard.rs"]
 mod tests;

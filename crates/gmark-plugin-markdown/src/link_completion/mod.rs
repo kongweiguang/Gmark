@@ -404,4 +404,5 @@ fn component_eq(left: Component<'_>, right: Component<'_>) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/link_completion/wiki.rs"]
 mod wiki_tests;

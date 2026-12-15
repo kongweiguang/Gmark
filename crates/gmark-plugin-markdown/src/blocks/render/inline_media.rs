@@ -404,6 +404,7 @@ impl Block {
 
     /// 渲染块交互外壳；参数覆盖布局、只读、交互与焦点路由多类契约，保留显式参数
     /// 便于所有块渲染路径共用同一外壳而不隐式依赖上下文状态。
+    // 原因：各参数分别控制布局和输入路由；当外壳使用稳定的配置类型时移除此例外。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_shell(
         &self,

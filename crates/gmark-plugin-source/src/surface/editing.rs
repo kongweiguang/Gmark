@@ -293,7 +293,7 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 监听层完成静默刷新/合并/冲突解除后清理状态并按类型同步内容与恢复副本。
+    /// 监听层完成静默刷新/合并/冲突解除后清理状态并在磁盘已接纳正文时清理旧副本，按类型同步内容与恢复副本。
     pub fn apply_external_sync_resolution(
         &mut self,
         _revision: DocumentRevision,
@@ -304,6 +304,11 @@ impl SourceSurfaceView {
         self.set_external_conflict_reason(None);
         if matches!(resolution, ExternalSyncResolution::AutoMerged) {
             self.write_merge_backup_journal();
+        } else if matches!(
+            resolution,
+            ExternalSyncResolution::IdenticalContent | ExternalSyncResolution::Reloaded
+        ) {
+            self.clear_merge_backup_journal();
         }
         if matches!(
             resolution,

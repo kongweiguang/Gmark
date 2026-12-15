@@ -13,6 +13,7 @@ mod html_markdown;
 mod tsv;
 
 #[cfg(test)]
+#[path = "../../../../../tests/unit/blocks/interactions/deletion_clipboard/smart_paste.rs"]
 mod tests;
 
 use cf_html::CfHtmlError;

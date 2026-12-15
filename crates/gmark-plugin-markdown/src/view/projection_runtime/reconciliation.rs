@@ -1,0 +1,508 @@
+// @author kongweiguang
+
+use super::*;
+
+impl MarkdownView {
+    /// 原子替换根块并保持表格运行态、源码绑定、订阅、折叠、选区、IME 与查找状态。
+    // 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn install_roots_into_tree(
+        &mut self,
+        roots: Vec<Entity<Block>>,
+        projection: &PreparedProjection,
+        refs: &[PreparedRootRef],
+        preserve_cache_ids: &HashSet<EntityId>,
+        changed_roots: &[Entity<Block>],
+        removed_entities: &[EntityId],
+        footnote_dirty: bool,
+        presentation_full: bool,
+        heading_presentation_dirty: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let revision = Revision::from_u64(self.document.revision());
+        let image_defs = Arc::new(projection.image_reference_definitions().clone());
+        let link_defs = Arc::new(projection.link_reference_definitions().clone());
+        let defs_changed = self.prepared_projection.as_ref().is_none_or(|old| {
+            old.image_reference_definitions() != image_defs.as_ref()
+                || old.link_reference_definitions() != link_defs.as_ref()
+        });
+        let previous_read_only = self
+            .tree
+            .root_blocks()
+            .first()
+            .map(|block| block.read(cx).is_read_only());
+        let previous_footnote_registry = Arc::clone(&self.footnote_registry);
+        self.tree
+            .replace_roots_preserving_cache(roots, preserve_cache_ids, cx);
+
+        let active_table_ids: HashSet<EntityId> = self
+            .tree
+            .visible_blocks()
+            .iter()
+            .filter_map(|visible| {
+                let block = visible.entity.read(cx);
+                (block.kind() == BlockKind::Table).then_some(visible.entity.entity_id())
+            })
+            .collect();
+        let mut removed_subscriptions = removed_entities.to_vec();
+        self.table_cells.retain(|cell_id, binding| {
+            let keep = active_table_ids.contains(&binding.table_block.entity_id());
+            if !keep {
+                removed_subscriptions.push(*cell_id);
+            }
+            keep
+        });
+        self.live_observed_table_cell_count = self.table_cells.len();
+
+        let spans: Option<Vec<DerivedRootSpan>> = refs
+            .iter()
+            .map(|root| root.span.clone())
+            .collect::<Option<Vec<_>>>();
+        if let Some(spans) = spans
+            && spans.len() == self.tree.root_count()
+        {
+            self.tree
+                .install_live_root_bindings(revision.get(), &spans, cx);
+        } else {
+            self.tree.clear_live_root_bindings();
+        }
+
+        let base_dir = self
+            .file_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(std::path::Path::to_path_buf);
+        let read_only = self.is_rendered_read_only();
+        let footnote_registry = if footnote_dirty {
+            super::super::footnote_sync::build_footnote_registry(&self.tree, cx)
+        } else {
+            Arc::clone(&previous_footnote_registry)
+        };
+        self.footnote_registry = Arc::clone(&footnote_registry);
+        let context_changed = defs_changed
+            || footnote_dirty
+            || previous_read_only.is_some_and(|previous| previous != read_only);
+        if context_changed {
+            for visible in self.tree.visible_blocks() {
+                Self::update_block_runtime_context(
+                    &visible.entity,
+                    base_dir.clone(),
+                    &image_defs,
+                    &link_defs,
+                    &footnote_registry,
+                    read_only,
+                    revision,
+                    cx,
+                );
+            }
+            self.sync_table_cell_runtime_contexts(
+                TableCellRuntimeContext {
+                    base_dir: base_dir.as_ref(),
+                    image_defs: &image_defs,
+                    link_defs: &link_defs,
+                    footnote_registry: &footnote_registry,
+                    read_only,
+                    revision,
+                },
+                cx,
+            );
+        } else {
+            let mut changed_table_ids = HashSet::new();
+            for root in changed_roots {
+                // 递归刷新新增/替换子树，未变块保留既有运行时上下文与实体订阅。
+                changed_table_ids.insert(root.entity_id());
+                Self::update_block_runtime_context(
+                    root,
+                    base_dir.clone(),
+                    &image_defs,
+                    &link_defs,
+                    &footnote_registry,
+                    read_only,
+                    revision,
+                    cx,
+                );
+            }
+            for binding in self.table_cells.values() {
+                if changed_table_ids.contains(&binding.table_block.entity_id()) {
+                    binding.cell.update(cx, |block, cx| {
+                        block.set_read_only(read_only);
+                        block.set_document_revision(revision);
+                        block.set_runtime_context_with_probe(
+                            base_dir.clone(),
+                            Arc::clone(&image_defs),
+                            Arc::clone(&link_defs),
+                            Arc::clone(&footnote_registry),
+                            cx,
+                        );
+                    });
+                }
+            }
+            if let Some(active_id) = self.active_block_id
+                && let Some(active) = self.tree.block_entity_by_id(active_id)
+                && !changed_roots
+                    .iter()
+                    .any(|root| root.entity_id() == active_id)
+            {
+                active.update(cx, |block, _| block.set_document_revision(revision));
+            }
+        }
+        if !self.active_block_identity_is_live() {
+            self.active_block_id = self
+                .tree
+                .visible_blocks()
+                .first()
+                .map(|visible| visible.entity.entity_id());
+        }
+        if presentation_full {
+            self.apply_presentation_state_to_blocks(cx);
+        } else if heading_presentation_dirty {
+            let visibility_changed = self.refresh_visible_heading_presentation(cx);
+            if visibility_changed {
+                self.rendered_plan_dirty = true;
+                self.visible_render_cache_dirty = true;
+            }
+        }
+        self.resubscribe_blocks_incremental(&removed_subscriptions, changed_roots, cx);
+        self.sync_live_cursor_and_selection(cx);
+        self.sync_spellcheck_after_roots_change(changed_roots, &removed_subscriptions, cx);
+        true
+    }
+
+    /// 递归刷新根及子块的运行时上下文；仅作用于变更子树，避免尾帧遍历整棵树。
+    // 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn update_block_runtime_context(
+        entity: &Entity<Block>,
+        base_dir: Option<std::path::PathBuf>,
+        image_defs: &Arc<ImageReferenceDefinitions>,
+        link_defs: &Arc<LinkReferenceDefinitions>,
+        footnote_registry: &Arc<FootnoteRegistry>,
+        read_only: bool,
+        revision: Revision,
+        cx: &mut Context<Self>,
+    ) {
+        let children = entity.read(cx).children.clone();
+        entity.update(cx, |block, cx| {
+            block.set_read_only(read_only);
+            block.set_document_revision(revision);
+            block.set_runtime_context_with_probe(
+                base_dir.clone(),
+                Arc::clone(image_defs),
+                Arc::clone(link_defs),
+                Arc::clone(footnote_registry),
+                cx,
+            );
+        });
+        for child in &children {
+            Self::update_block_runtime_context(
+                child,
+                base_dir.clone(),
+                image_defs,
+                link_defs,
+                footnote_registry,
+                read_only,
+                revision,
+                cx,
+            );
+        }
+    }
+
+    /// 轮询入口推进一个时间预算批次；返回本次是否刚好完成安装，供调用方统一刷新 UI。
+    pub(in super::super) fn poll_staged_projection_install(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.projection_runtime.pending_install.is_none() {
+            return false;
+        }
+        let pending_after = self.advance_staged_projection_install(cx);
+        if pending_after {
+            let blocked = self
+                .projection_runtime
+                .pending_install
+                .as_ref()
+                .is_some_and(|pending| {
+                    self.composing_root_conflict(
+                        &pending.old_roots,
+                        &pending.refs,
+                        &pending.mapping,
+                        cx,
+                    )
+                });
+            if !blocked {
+                self.schedule_next_staged_projection_batch(cx);
+            }
+            return false;
+        }
+        let current = self.document.revision();
+        self.prepared_projection_revision() == Some(current)
+    }
+
+    /// 取旧树基线到目标修订的连续 mutation 链供源码范围配对；缺链时返回 None 保守禁止复用。
+    pub(super) fn alignment_mutations_for_revision(
+        &self,
+        target_revision: u64,
+    ) -> Option<Vec<DocumentMutationMap>> {
+        let base = self.tree.live_baseline_revision()?;
+        self.document
+            .mutation_chain_for_revisions(base, target_revision)
+    }
+
+    /// 共享结果到达但本视图尚未安装时，从缓存直接复用并尝试启动/继续文档级任务。
+    pub(in super::super) fn poll_shared_projection_result(&mut self, cx: &mut Context<Self>) {
+        if self.pending_live_recovery.is_some() {
+            return;
+        }
+        let Some(document_id) = self.document.document_id() else {
+            return;
+        };
+        let current_revision = self.document.revision();
+        if let Some(outcome) = self
+            .document
+            .projection_coordinator
+            .cached_for_revision(document_id, current_revision)
+            && self.prepared_projection_revision() != Some(current_revision)
+            && self.projection_runtime.pending_install.is_none()
+            && self.install_cached_projection_outcome(outcome, true, cx)
+        {
+            return;
+        }
+        self.continue_projection_scheduling(cx);
+    }
+
+    /// 复用旧块实体并递归对齐子块，只在该块语义变化时更新记录，保留选区/IME/折叠与运行态。
+    pub(super) fn reconcile_existing_block(
+        &mut self,
+        entity: &Entity<Block>,
+        node: &PreparedBlockNode,
+        cx: &mut Context<Self>,
+    ) {
+        let old_children = entity.read(cx).children.clone();
+        let child_mapping = align_entity_children(&old_children, &node.children, cx);
+        let mut new_children = Vec::with_capacity(node.children.len());
+        for (child_index, child_node) in node.children.iter().enumerate() {
+            let child_entity = if let Some(old_index) = child_mapping[child_index] {
+                let old_child = old_children[old_index].clone();
+                self.reconcile_existing_block(&old_child, child_node, cx);
+                old_child
+            } else {
+                self.create_block_from_prepared(child_node, cx)
+            };
+            new_children.push(child_entity);
+        }
+        let old_record = entity.read(cx).record.clone();
+        let old_children_ids: Vec<EntityId> = old_children.iter().map(Entity::entity_id).collect();
+        let new_children_ids: Vec<EntityId> = new_children.iter().map(Entity::entity_id).collect();
+        let children_changed = old_children_ids != new_children_ids;
+        let record_changed = !block_record_equiv(&old_record, &node.record);
+        if record_changed || children_changed {
+            let read_only = self.is_rendered_read_only();
+            let revision = Revision::from_u64(self.document.revision());
+            let new_record = node.record.clone();
+            let new_children_for_update = new_children.clone();
+            entity.update(cx, move |block, cx| {
+                if record_changed {
+                    let id = block.record.id;
+                    let old_selection = block.selected_range.clone();
+                    let reversed = block.selection_reversed;
+                    let mut record = new_record;
+                    record.id = id;
+                    block.record = record;
+                    block.sync_edit_mode_from_kind();
+                    block.clear_inline_projection();
+                    block.sync_render_cache();
+                    let display = block.display_text().to_owned();
+                    let start = clamp_utf8_offset(&display, old_selection.start);
+                    let end = clamp_utf8_offset(&display, old_selection.end).max(start);
+                    block.selected_range = start..end;
+                    block.selection_reversed = reversed;
+                    block.sync_collapsed_caret_affinity();
+                    block.set_read_only(read_only);
+                    block.set_document_revision(revision);
+                }
+                if children_changed {
+                    block.children = new_children_for_update;
+                }
+                cx.notify();
+            });
+        }
+        if old_record.kind == BlockKind::Table || node.record.kind == BlockKind::Table {
+            let new_table = node.record.table.as_ref();
+            self.reconcile_table_runtime(entity, old_record.table.as_ref(), new_table, cx);
+        }
+    }
+
+    /// 创建影子替换实体并继承旧块稳定 UUID/选区，不在安装完成前触碰旧树。
+    pub(super) fn create_shadow_replacement(
+        &mut self,
+        old_entity: &Entity<Block>,
+        node: &PreparedBlockNode,
+        cx: &mut Context<Self>,
+    ) -> Entity<Block> {
+        let (record_id, selection, reversed, old_table, old_kind, presentation_state) = {
+            let block = old_entity.read(cx);
+            (
+                block.record.id,
+                block.selected_range.clone(),
+                block.selection_reversed,
+                block.record.table.clone(),
+                block.kind(),
+                (
+                    block.presentation_fold_key.clone(),
+                    block.presentation_fold_heading,
+                    block.presentation_collapsed,
+                ),
+            )
+        };
+        let preserve_heading_presentation = matches!(
+            (&old_kind, &node.record.kind),
+            (BlockKind::Heading { level: old_level }, BlockKind::Heading { level: new_level })
+                if old_level == new_level
+        );
+        let children = node
+            .children
+            .iter()
+            .map(|child| self.create_block_from_prepared(child, cx))
+            .collect::<Vec<_>>();
+        let read_only = self.is_rendered_read_only();
+        let revision = Revision::from_u64(self.document.revision());
+        let mut record = node.record.clone();
+        record.id = record_id;
+        let entity = cx.new(|cx| {
+            let mut block = Block::with_record(cx, record);
+            block.children = children;
+            if preserve_heading_presentation {
+                block.presentation_fold_key = presentation_state.0;
+                block.presentation_fold_heading = presentation_state.1;
+                block.presentation_collapsed = presentation_state.2;
+            }
+            block.set_read_only(read_only);
+            block.set_document_revision(revision);
+            let display = block.display_text().to_owned();
+            let start = clamp_utf8_offset(&display, selection.start);
+            let end = clamp_utf8_offset(&display, selection.end).max(start);
+            block.selected_range = start..end;
+            block.selection_reversed = reversed;
+            block.sync_collapsed_caret_affinity();
+            block
+        });
+        if old_kind == BlockKind::Table || node.record.kind == BlockKind::Table {
+            if self.tree.is_virtual() {
+                self.initialize_virtual_table_runtime(&entity, node.record.table.as_ref(), cx);
+            } else {
+                self.reconcile_table_runtime(
+                    &entity,
+                    old_table.as_ref(),
+                    node.record.table.as_ref(),
+                    cx,
+                );
+            }
+        }
+        entity
+    }
+
+    /// 创建新块实体并按稳定递归结构装配子块与表格运行态。
+    pub(super) fn create_block_from_prepared(
+        &mut self,
+        node: &PreparedBlockNode,
+        cx: &mut Context<Self>,
+    ) -> Entity<Block> {
+        let children = node
+            .children
+            .iter()
+            .map(|child| self.create_block_from_prepared(child, cx))
+            .collect::<Vec<_>>();
+        let read_only = self.is_rendered_read_only();
+        let revision = Revision::from_u64(self.document.revision());
+        let record = node.record.clone();
+        let entity = cx.new(|cx| {
+            let mut block = Block::with_record(cx, record);
+            block.children = children;
+            block.set_read_only(read_only);
+            block.set_document_revision(revision);
+            block
+        });
+        if node.record.kind == BlockKind::Table {
+            let new_table = node.record.table.as_ref();
+            if self.tree.is_virtual() {
+                self.initialize_virtual_table_runtime(&entity, new_table, cx);
+            } else {
+                self.reconcile_table_runtime(&entity, None, new_table, cx);
+            }
+        }
+        entity
+    }
+
+    /// 虚拟表格只创建表头单元格与空行占位：表体单元格由实际渲染切片按需创建，
+    /// 避免首帧为巨型表格一次性创建全部 `Entity<Block>`/订阅/脚注绑定。
+    pub(super) fn initialize_virtual_table_runtime(
+        &mut self,
+        table_block: &Entity<Block>,
+        table: Option<&TableData>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(table) = table else {
+            table_block.update(cx, |block, _cx| block.clear_table_runtime());
+            return;
+        };
+        let columns = table
+            .header
+            .len()
+            .max(table.alignments.len())
+            .max(table.rows.iter().map(Vec::len).max().unwrap_or(0))
+            .max(1);
+        let header = (0..columns)
+            .map(|column| {
+                let title = table.header.get(column).cloned().unwrap_or_default();
+                let alignment = table
+                    .alignments
+                    .get(column)
+                    .copied()
+                    .unwrap_or(TableColumnAlignment::Default);
+                self.create_virtual_table_cell(
+                    table_block,
+                    title,
+                    TableCellPosition { row: 0, column },
+                    alignment,
+                    cx,
+                )
+            })
+            .collect();
+        let rows = vec![Vec::new(); table.rows.len()];
+        table_block.update(cx, |block, _cx| {
+            block.set_table_runtime(TableRuntime { header, rows });
+        });
+    }
+
+    /// 创建单个虚拟表格单元格并使用稳定记录身份，与投影脚注索引保持一一对应。
+    pub(super) fn create_virtual_table_cell(
+        &mut self,
+        table_block: &Entity<Block>,
+        title: crate::markdown::inline::InlineTextTree,
+        position: TableCellPosition,
+        alignment: TableColumnAlignment,
+        cx: &mut Context<Self>,
+    ) -> Entity<Block> {
+        let table_record_id = table_block.read(cx).record.id;
+        let cell_record_id = crate::tree::virtual_table_cell_id(table_record_id, position);
+        let read_only = self.is_rendered_read_only();
+        let revision = Revision::from_u64(self.document.revision());
+        let cell = cx.new(|cx| {
+            let mut block = Block::with_record(cx, BlockRecord::new(BlockKind::Paragraph, title));
+            block.record.id = cell_record_id;
+            block.set_table_cell_mode(position, alignment);
+            block.set_read_only(read_only);
+            block.set_document_revision(revision);
+            block
+        });
+        self.table_cells.insert(
+            cell.entity_id(),
+            TableCellBinding {
+                table_block: table_block.clone(),
+                cell: cell.clone(),
+                position,
+            },
+        );
+        cell
+    }
+}

@@ -588,7 +588,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 监听层完成静默刷新/合并/冲突解除后清理冲突标志并按类型保留位置与恢复副本。
+    /// 监听层完成静默刷新/合并/冲突解除后清理冲突标志并在磁盘已接纳正文时清理旧副本，按类型保留位置与恢复副本。
     pub fn apply_external_sync_resolution(
         &mut self,
         _revision: DocumentRevision,
@@ -600,6 +600,7 @@ impl MarkdownView {
         self.external_conflict_reason = None;
         match resolution {
             ExternalSyncResolution::Reloaded => {
+                self.clear_merge_backup_journal();
                 let _ = self.sync_from_shared_document(cx);
                 self.schedule_reading_restore_after_reload(cx);
             }
@@ -609,6 +610,7 @@ impl MarkdownView {
                 self.schedule_recovery_persist(cx);
             }
             ExternalSyncResolution::IdenticalContent => {
+                self.clear_merge_backup_journal();
                 self.schedule_recovery_persist(cx);
                 let revision = self.document.revision();
                 cx.emit(MarkdownViewEvent::ContentChanged {
