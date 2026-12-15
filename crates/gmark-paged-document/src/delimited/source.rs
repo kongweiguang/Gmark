@@ -16,6 +16,18 @@ pub(super) enum DelimitedSource {
 }
 
 impl DelimitedSource {
+    /// 对可取消扫描先建立文件基线，快照仅检查取消状态。
+    pub(super) fn prepare_verified_read(
+        &self,
+        cancellation: &crate::SearchCancellation,
+    ) -> Result<(), PagedDocumentError> {
+        match self {
+            Self::File(source) => source.prepare_verified_read(cancellation),
+            Self::Snapshot(_) if cancellation.is_cancelled() => Err(PagedDocumentError::Cancelled),
+            Self::Snapshot(_) => Ok(()),
+        }
+    }
+
     pub(super) fn utf8_bom_len(&self) -> Result<u64, PagedDocumentError> {
         let len = self.len()?;
         if len < 3 {

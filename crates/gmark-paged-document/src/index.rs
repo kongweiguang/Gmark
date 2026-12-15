@@ -428,6 +428,7 @@ impl LineIndex {
         source: &FileSource,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
+        source.prepare_verified_read(cancellation)?;
         let file_len = source.opened_identity().len;
         let mut builder = LineIndexBuilder::new(file_len);
         let mut validator = Utf8StreamValidator::default();
@@ -465,6 +466,7 @@ impl LineIndex {
         source: &FileSource,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
+        source.prepare_verified_read(cancellation)?;
         let old_len = self
             .line_range(self.line_count.saturating_sub(1))
             .map_or(0, |range| range.end);

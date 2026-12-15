@@ -59,6 +59,7 @@ impl MarkdownTableIndex {
         if cancellation.is_cancelled() {
             return Err(PagedDocumentError::Cancelled);
         }
+        source.prepare_verified_read(cancellation)?;
 
         let mut reader = BufReader::with_capacity(TABLE_SCAN_BUFFER_BYTES, source.reader());
         let mut previous = Vec::new();

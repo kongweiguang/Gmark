@@ -50,6 +50,7 @@ impl DelimitedIndex {
         options: DelimitedIndexOptions,
         cancellation: &SearchCancellation,
     ) -> Result<Self, PagedDocumentError> {
+        source.prepare_verified_read(cancellation)?;
         let mut reader = source.reader_skipping_bom(options)?;
         let mut record = ByteRecord::new();
         let mut physical_records = 0u64;
@@ -234,6 +235,7 @@ impl DelimitedIndex {
                 len: self.headers.len() as u64,
             });
         }
+        self.source.prepare_verified_read(cancellation)?;
         let mut reader = self.source.reader_skipping_bom(self.options)?;
         let mut record = ByteRecord::new();
         let mut physical = 0u64;

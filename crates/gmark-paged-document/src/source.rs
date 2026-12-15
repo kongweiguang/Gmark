@@ -209,6 +209,9 @@ pub struct FileSource {
     /// Windows 文件时间可能延迟更新，以内核写入通知保护大文件的缓存代次。
     #[cfg(windows)]
     change_watch: Option<Arc<gmark_file_platform::FileChangeWatch>>,
+    /// 无 oplock 时延迟建立逐页基线，期间以临时只读共享防止写入。
+    #[cfg(windows)]
+    fallback: Option<Arc<fallback::FallbackState>>,
     /// 索引扫描时顺带计算的全文摘要，供追加前验证旧前缀；未扫描时保持空。
     indexed_digest: Arc<Mutex<Option<FileDigest>>>,
     cache: Arc<Mutex<PageCache>>,
@@ -246,73 +249,6 @@ impl PageCache {
 }
 
 impl FileSource {
-    /// 固定打开句柄的代次，大文件在 Windows 上同时尝试取得写入通知。
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, PagedDocumentError> {
-        let path = path.as_ref().to_path_buf();
-        let file = open_shared(&path).map_err(|source| PagedDocumentError::Io {
-            path: path.clone(),
-            source,
-        })?;
-        let metadata = file.metadata().map_err(|source| PagedDocumentError::Io {
-            path: path.clone(),
-            source,
-        })?;
-        #[cfg(windows)]
-        let (metadata, change_watch) = if metadata.len() > SOURCE_FULL_VERIFY_BYTES {
-            let watch = gmark_file_platform::FileChangeWatch::open(&file, &path).map(Arc::new);
-            let metadata = file.metadata().map_err(|source| PagedDocumentError::Io {
-                path: path.clone(),
-                source,
-            })?;
-            (metadata, watch)
-        } else {
-            (metadata, None)
-        };
-        if !metadata.is_file() {
-            return Err(PagedDocumentError::Io {
-                path,
-                source: std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "path is not a regular file",
-                ),
-            });
-        }
-        let opened_modified_nanos = metadata
-            .modified()
-            .ok()
-            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|value| value.as_nanos());
-        let len = metadata.len();
-        let opened_version = SourceVersion {
-            len,
-            modified_nanos: opened_modified_nanos,
-            change_marker: file_change_marker(&file, &metadata),
-        };
-        let page_hashes = if len <= SOURCE_FULL_VERIFY_BYTES {
-            Some(Arc::from(compute_page_hashes(&file, &path, len)?))
-        } else {
-            None
-        };
-        let opened_identity = FileIdentity {
-            path: std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()),
-            len,
-            modified_nanos: opened_modified_nanos,
-            os_file_id: file_id::get_file_id(&path).ok(),
-        };
-        Ok(Self {
-            path,
-            file: Arc::new(file),
-            opened_len: len,
-            opened_identity,
-            opened_version,
-            page_hashes,
-            #[cfg(windows)]
-            change_watch,
-            indexed_digest: Arc::new(Mutex::new(None)),
-            cache: Arc::new(Mutex::new(PageCache::default())),
-        })
-    }
-
     /// 仅在调用方已独立证明内容未变时同步句柄版本；内容凭据保持不变。
     pub(crate) fn adopt_current_metadata_version(&mut self) {
         let Ok(metadata) = self.file.metadata() else {
@@ -334,18 +270,22 @@ impl FileSource {
     fn ensure_metadata_unmodified(&self) -> Result<(), PagedDocumentError> {
         #[cfg(windows)]
         if self.page_hashes.is_none() {
-            let watch = self
-                .change_watch
-                .as_ref()
-                .ok_or_else(|| PagedDocumentError::Io {
+            if let Some(watch) = &self.change_watch {
+                if !watch.is_unbroken() {
+                    return Err(PagedDocumentError::SourceChanged);
+                }
+            } else if let Some(fallback) = &self.fallback {
+                if fallback.failed() {
+                    return Err(PagedDocumentError::SourceChanged);
+                }
+            } else {
+                return Err(PagedDocumentError::Io {
                     path: self.path.clone(),
                     source: std::io::Error::new(
                         std::io::ErrorKind::Unsupported,
                         "the filesystem cannot provide a reliable change watch for this large file",
                     ),
-                })?;
-            if !watch.is_unbroken() {
-                return Err(PagedDocumentError::SourceChanged);
+                });
             }
         }
         let metadata = self
@@ -378,7 +318,7 @@ impl FileSource {
     /// 核对打开代次；小文件额外逐页核对，避免依赖缺失的系统变化时间。
     pub fn ensure_unmodified(&self) -> Result<(), PagedDocumentError> {
         self.ensure_metadata_unmodified()?;
-        if let Some(hashes) = self.page_hashes.as_deref() {
+        if let Some(hashes) = self.verified_page_hashes()?.as_deref() {
             let mut page_number = 0usize;
             let mut page_start = 0u64;
             while page_start < self.opened_len {
@@ -518,13 +458,26 @@ impl FileSource {
             output.extend_from_slice(&page[relative_start..relative_start + take]);
             cursor += take as u64;
         }
-        if self.page_hashes.is_none() {
+        #[cfg(windows)]
+        let has_page_baseline = self.page_hashes.is_some() || self.fallback.is_some();
+        #[cfg(not(windows))]
+        let has_page_baseline = self.page_hashes.is_some();
+        if !has_page_baseline || start == end {
             self.ensure_metadata_unmodified()?;
         }
         Ok(output)
     }
 
     pub fn read_exact_at(&self, offset: u64, buffer: &mut [u8]) -> Result<(), PagedDocumentError> {
+        if self.verified_page_hashes()?.is_some() {
+            self.ensure_metadata_unmodified()?;
+            let end = offset
+                .checked_add(buffer.len() as u64)
+                .ok_or(PagedDocumentError::RangeTooLarge)?;
+            let bytes = self.read_range(offset, end)?;
+            buffer.copy_from_slice(&bytes);
+            return self.ensure_metadata_unmodified();
+        }
         self.ensure_unmodified()?;
         self.read_exact_at_unchecked(offset, buffer)?;
         self.ensure_metadata_unmodified()
@@ -603,7 +556,7 @@ impl FileSource {
     ) -> Result<Arc<[u8]>, PagedDocumentError> {
         let page_len = usize::try_from((file_len - page_start).min(CACHE_PAGE_BYTES))
             .map_err(|_| PagedDocumentError::RangeTooLarge)?;
-        if let Some(hashes) = self.page_hashes.as_deref() {
+        if let Some(hashes) = self.verified_page_hashes()?.as_deref() {
             let expected = hashes
                 .get(page_number as usize)
                 .ok_or(PagedDocumentError::SourceChanged)?;
@@ -673,15 +626,27 @@ fn read_file_range(
     Ok(bytes)
 }
 
-/// 为预算内小文件计算逐页摘要（最多 16 页），让页读取能发现同 mtime 原位改写。
+/// 按 256 KiB 页建立内容摘要；小文件及不支持 oplock 的存储使用该基线。
 fn compute_page_hashes(
     file: &File,
     path: &Path,
     len: u64,
+    cancellation: Option<&crate::SearchCancellation>,
 ) -> Result<Vec<FileDigest>, PagedDocumentError> {
+    if cancellation.is_some_and(crate::SearchCancellation::is_cancelled) {
+        return Err(PagedDocumentError::Cancelled);
+    }
+    let page_count = usize::try_from(len.div_ceil(CACHE_PAGE_BYTES))
+        .map_err(|_| PagedDocumentError::RangeTooLarge)?;
     let mut hashes = Vec::new();
+    hashes
+        .try_reserve_exact(page_count)
+        .map_err(|_| PagedDocumentError::RangeTooLarge)?;
     let mut page_start = 0u64;
     while page_start < len {
+        if cancellation.is_some_and(crate::SearchCancellation::is_cancelled) {
+            return Err(PagedDocumentError::Cancelled);
+        }
         let page_len = (len - page_start).min(CACHE_PAGE_BYTES);
         let bytes = read_file_range(file, path, page_start, page_len)?;
         hashes.push(digest_bytes(&bytes));
@@ -740,6 +705,8 @@ use windows_persist::{
 pub(crate) use windows_persist::{persist_temporary, persist_temporary_with_digest};
 
 mod cache_digest;
+mod fallback;
+mod open;
 mod reader;
 pub(crate) use reader::SourceReader;
 

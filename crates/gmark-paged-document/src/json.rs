@@ -177,6 +177,7 @@ impl JsonIndex {
                 len,
             });
         }
+        source.prepare_verified_read(cancellation)?;
         validate_json_range(source, range.clone(), cancellation)?;
         let mut cursor =
             ByteCursor::new_cancellable(source.clone(), range.start, range.end, cancellation);

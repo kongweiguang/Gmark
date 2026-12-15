@@ -42,6 +42,16 @@ unsafe impl Send for FileChangeWatch {}
 unsafe impl Sync for FileChangeWatch {}
 
 impl FileChangeWatch {
+    /// Temporarily exclude writers while building a content baseline when oplocks are unavailable.
+    pub fn read_fence(file: &File, path: &Path) -> Option<File> {
+        let fence = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .ok()?;
+        (file_identity(file)? == file_identity(&fence)?).then_some(fence)
+    }
+
     /// Acquires an advisory read oplock on the same file object without blocking other writers.
     /// Unsupported filesystems or an unprovable file identity return None for conservative fallback.
     pub fn open(file: &File, path: &Path) -> Option<Self> {

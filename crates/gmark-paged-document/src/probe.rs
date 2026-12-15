@@ -68,11 +68,11 @@ pub fn probe_file(
     let source = FileSource::open(path)?;
     let identity = source.identity()?;
     let sample_len = identity.len.min(options.sample_bytes as u64) as usize;
-    let head = source.read_range(0, sample_len as u64)?;
+    let head = source.probe_range(0, sample_len as u64)?;
     let head_is_prefix = identity.len > head.len() as u64;
     let tail_start = identity.len.saturating_sub(options.sample_bytes as u64);
     let tail = if tail_start > sample_len as u64 {
-        source.read_range(tail_start, identity.len)?
+        source.probe_range(tail_start, identity.len)?
     } else {
         Vec::new()
     };

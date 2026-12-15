@@ -11,9 +11,7 @@ impl FileSource {
         &self,
         cancellation: &crate::SearchCancellation,
     ) -> Result<FileDigest, PagedDocumentError> {
-        if cancellation.is_cancelled() {
-            return Err(PagedDocumentError::Cancelled);
-        }
+        self.prepare_verified_read(cancellation)?;
         self.ensure_unmodified()?;
         if let Some(digest) = self.indexed_digest() {
             return Ok(digest);
