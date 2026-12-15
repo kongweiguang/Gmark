@@ -43,6 +43,37 @@ pub(super) fn encoding_confirmation_notice(cx: &App, chinese: &str, english: &st
 const MIN_TABLE_DIM: usize = 1;
 const MAX_TABLE_DIM: usize = 20;
 
+/// 旧式外部冲突弹窗可触发的动作，用于生成与按钮语义一致的中英文拒绝提示。
+#[derive(Clone, Copy)]
+enum ExternalConflictAction {
+    Reload,
+    Overwrite,
+    SaveAs,
+}
+
+impl ExternalConflictAction {
+    /// 按动作提供完整双语提示，避免把英文动作名拼进中文句式。
+    fn unavailable_message(self, cx: &App) -> SharedString {
+        match self {
+            Self::Reload => encoding_confirmation_notice(
+                cx,
+                "找不到冲突所属文档视图，无法重新加载",
+                "Conflict target document view is unavailable; cannot reload",
+            ),
+            Self::Overwrite => encoding_confirmation_notice(
+                cx,
+                "找不到冲突所属文档视图，无法覆盖保存到磁盘",
+                "Conflict target document view is unavailable; cannot overwrite the file on disk",
+            ),
+            Self::SaveAs => encoding_confirmation_notice(
+                cx,
+                "找不到冲突所属文档视图，无法另存为",
+                "Conflict target document view is unavailable; cannot Save As",
+            ),
+        }
+    }
+}
+
 impl Workbench {
     /// 打开模态弹窗时同步初始化对应交互控件（如资源标题 `TextInput`、Mermaid SVG 预览源）。
     pub(super) fn prepare_modal_aux_state(
@@ -180,25 +211,102 @@ impl Workbench {
         }
     }
 
+    /// 解析旧式外部冲突弹窗绑定的稳定目标条目：文档 ID 与目标路径共同约束，
+    /// 找不到、路径与文档冲突或仅路径不唯一时返回 None，绝不回退到当前焦点项。
+    fn resolve_external_conflict_target_item(
+        &self,
+        modal: &ExternalConflictModal,
+        cx: &App,
+    ) -> Option<AnyPaneItem> {
+        let tabs = self.pane_tree.all_tabs();
+        let has_target_path = !modal.target_path.as_os_str().is_empty();
+        let doc_matches: Vec<AnyPaneItem> = tabs
+            .iter()
+            .filter(|(_, entry)| entry.item.shared_document_id(cx) == Some(modal.document_id))
+            .map(|(_, entry)| entry.item.clone())
+            .collect();
+        let path_matches: Vec<AnyPaneItem> = if has_target_path {
+            tabs.iter()
+                .filter(|(_, entry)| {
+                    entry
+                        .item
+                        .file_path(cx)
+                        .is_some_and(|path| path.as_path() == modal.target_path.as_path())
+                })
+                .map(|(_, entry)| entry.item.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let focused_id = self.focused_item().map(|item| item.item_id());
+        let pick = |mut matches: Vec<AnyPaneItem>| -> Option<AnyPaneItem> {
+            if let Some(index) = matches
+                .iter()
+                .position(|item| Some(item.item_id()) == focused_id)
+            {
+                return Some(matches.swap_remove(index));
+            }
+            matches.into_iter().next()
+        };
+        if !doc_matches.is_empty() {
+            if has_target_path {
+                let intersections: Vec<AnyPaneItem> = doc_matches
+                    .into_iter()
+                    .filter(|doc_item| {
+                        path_matches
+                            .iter()
+                            .any(|path_item| path_item.item_id() == doc_item.item_id())
+                    })
+                    .collect();
+                return pick(intersections);
+            }
+            return pick(doc_matches);
+        }
+        if path_matches.len() == 1 {
+            return path_matches.into_iter().next();
+        }
+        None
+    }
+
+    /// 旧式冲突弹窗无法解析稳定目标时的安全拒绝提示，不向焦点项派发操作。
+    fn refuse_missing_external_conflict_target(
+        &mut self,
+        action: ExternalConflictAction,
+        cx: &mut Context<Self>,
+    ) {
+        let message = action.unavailable_message(cx);
+        self.push_notice(NoticeLevel::Error, message, cx);
+    }
+
     /// 外部文件冲突弹窗：「从磁盘重载」。
     pub fn handle_external_conflict_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_aux.document_diff.is_some() {
             self.handle_document_diff_action(DocumentDiffAction::Reload, window, cx);
             return;
         }
+        let conflict = match self.overlays.modal() {
+            Some(ModalDialogState::ExternalConflict(data)) => Some(data.clone()),
+            _ => None,
+        };
+        let target_item = conflict
+            .as_ref()
+            .and_then(|data| self.resolve_external_conflict_target_item(data, cx));
         let was_close = self.active_close.is_some();
         if was_close {
             self.cancel_close_workflow(window, cx);
         } else {
             self.close_modal_and_cleanup(window, cx);
         }
-        let dispatched = self.dispatch_document_command(
+        let Some(item) = target_item else {
+            self.refuse_missing_external_conflict_target(ExternalConflictAction::Reload, cx);
+            return;
+        };
+        let dispatched = item.dispatch_command(
             DocumentCommand::Custom("document:reload_from_disk".to_owned()),
             window,
             cx,
         );
         if matches!(dispatched, CommandDispatchResult::Unsupported(_))
-            && let Some(item) = self.focused_item()
             && let Err(error) = item.reload_from_disk(cx)
         {
             self.push_notice(
@@ -231,18 +339,28 @@ impl Workbench {
             );
             return;
         }
-        let target_path = match self.overlays.modal() {
-            Some(ModalDialogState::ExternalConflict(data)) => Some(data.target_path.clone()),
+        let conflict = match self.overlays.modal() {
+            Some(ModalDialogState::ExternalConflict(data)) => Some(data.clone()),
             _ => None,
         };
+        let target_path = conflict
+            .as_ref()
+            .map(|data| data.target_path.clone())
+            .filter(|path| !path.as_os_str().is_empty());
+        let target_item = conflict
+            .as_ref()
+            .and_then(|data| self.resolve_external_conflict_target_item(data, cx));
         self.close_modal_and_cleanup(window, cx);
-        let dispatched = self.dispatch_document_command(
+        let (Some(item), Some(path)) = (target_item, target_path) else {
+            self.refuse_missing_external_conflict_target(ExternalConflictAction::Overwrite, cx);
+            return;
+        };
+        let dispatched = item.dispatch_command(
             DocumentCommand::Custom("document:overwrite_disk".to_owned()),
             window,
             cx,
         );
         if matches!(dispatched, CommandDispatchResult::Unsupported(_))
-            && let (Some(item), Some(path)) = (self.focused_item(), target_path)
             && let Err(error) = item.execute_save(&path, false, window, cx)
         {
             self.push_notice(
@@ -271,12 +389,52 @@ impl Workbench {
             );
             return;
         }
-        let document_id = match self.overlays.modal() {
-            Some(ModalDialogState::ExternalConflict(data)) => Some(data.document_id),
+        let conflict = match self.overlays.modal() {
+            Some(ModalDialogState::ExternalConflict(data)) => Some(data.clone()),
             _ => None,
         };
+        let target_item = conflict
+            .as_ref()
+            .and_then(|data| self.resolve_external_conflict_target_item(data, cx));
+        let document_id = target_item
+            .as_ref()
+            .and_then(|item| item.shared_document_id(cx))
+            .or_else(|| conflict.as_ref().map(|data| data.document_id));
         self.close_modal_and_cleanup(window, cx);
-        self.request_conflict_save_as(document_id, window, cx);
+        let Some(item) = target_item else {
+            self.refuse_missing_external_conflict_target(ExternalConflictAction::SaveAs, cx);
+            return;
+        };
+        if self.host_hooks.on_save_as_request.is_some() {
+            if !self.trigger_host_save_as_for_item(&item, false, document_id, window, cx) {
+                self.push_notice(
+                    NoticeLevel::Error,
+                    encoding_confirmation_notice(
+                        cx,
+                        "找不到冲突所属文档视图，无法另存为",
+                        "Conflict target document view is unavailable; cannot Save As",
+                    ),
+                    cx,
+                );
+            }
+            return;
+        }
+        if self
+            .focused_item()
+            .is_some_and(|focused| focused.item_id() == item.item_id())
+        {
+            let _ = self.dispatch_document_command(DocumentCommand::SaveAs, window, cx);
+        } else {
+            self.push_notice(
+                NoticeLevel::Error,
+                encoding_confirmation_notice(
+                    cx,
+                    "后台冲突文档另存为需要宿主文件对话框",
+                    "Save As for a background conflict requires the host file dialog",
+                ),
+                cx,
+            );
+        }
     }
 
     /// 非 UTF-8 编码转换弹窗：「转为 UTF-8 并保存」。

@@ -430,3 +430,189 @@ fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestA
     ))));
     assert!(commands.contains(&DocumentCommand::CollapseFold));
 }
+
+/// 旧式无 document_diff 外部冲突弹窗必须绑定到弹窗记录的文档/路径，
+/// 焦点切到另一文档后不得向焦点项派发重载/覆盖/另存或把 B 内容写入 A 文件。
+#[gpui::test]
+fn legacy_external_conflict_actions_bind_modal_target_not_focused_item(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = tempdir().expect("tempdir");
+    let path_a = dir.path().join("a.md");
+    let path_b = dir.path().join("b.md");
+    std::fs::write(&path_a, "ORIGINAL_A").expect("write a");
+    std::fs::write(&path_b, "ORIGINAL_B").expect("write b");
+    let doc_a = MockDocData::new("a.md", "content A", Some(path_a.clone()), true);
+    let doc_b = MockDocData::new("b.md", "content B", Some(path_b.clone()), true);
+    let doc_a_id = doc_a.lock().expect("doc_a").document_id;
+    let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let (item_a, item_b) = visual_cx.update(|_window, cx| {
+        let item_a = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            Arc::clone(&doc_a),
+            "live",
+            None,
+            cx,
+        );
+        let item_b = MockPaneItem::create(
+            FormatId::MARKDOWN,
+            DocumentCapabilities::markdown(),
+            Arc::clone(&doc_b),
+            "live",
+            None,
+            cx,
+        );
+        workbench.update(cx, |wb, cx| {
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, item_a.clone().into_any(), true, cx)
+                .expect("open a");
+            wb.open_item_in_pane(pane, item_b.clone().into_any(), true, cx)
+                .expect("open b");
+            assert_eq!(
+                wb.focused_item().map(|item| item.item_id()),
+                Some(item_b.item_id),
+                "fixture must keep focus on B while modal targets A"
+            );
+        });
+        (item_a, item_b)
+    });
+    let conflict_modal_a = |project: bool| {
+        ModalDialogState::ExternalConflict(ExternalConflictModal {
+            document_id: if project { doc_a_id } else { DocumentId::new() },
+            target_path: path_a.clone(),
+            message: "changed on disk".into(),
+        })
+    };
+
+    // 1. 重载：只向 A 派发，焦点 B 不得收到命令。
+    visual_cx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(conflict_modal_a(true), cx);
+            wb.handle_external_conflict_reload(window, cx);
+        });
+    });
+    assert!(
+        item_a
+            .state
+            .lock()
+            .expect("a state")
+            .received_commands
+            .contains(&DocumentCommand::Custom(
+                "document:reload_from_disk".to_owned()
+            )),
+        "reload must route to modal target A"
+    );
+    assert!(
+        item_b
+            .state
+            .lock()
+            .expect("b state")
+            .received_commands
+            .is_empty(),
+        "focused B must not receive A's reload command"
+    );
+
+    // 2. 覆盖：即使 B 拒绝命令走回退，也不能执行 B 的保存写入 A 路径。
+    item_b
+        .state
+        .lock()
+        .expect("b state")
+        .unsupported_commands
+        .push(DocumentCommand::Custom(
+            "document:overwrite_disk".to_owned(),
+        ));
+    visual_cx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            wb.open_modal(conflict_modal_a(true), cx);
+            wb.handle_external_conflict_overwrite(window, cx);
+        });
+    });
+    assert!(
+        item_a
+            .state
+            .lock()
+            .expect("a state")
+            .received_commands
+            .contains(&DocumentCommand::Custom(
+                "document:overwrite_disk".to_owned()
+            )),
+        "overwrite must route to modal target A"
+    );
+    assert_eq!(item_b.doc.lock().expect("doc_b").save_count, 0);
+    assert_eq!(
+        std::fs::read_to_string(&path_a).expect("read a"),
+        "ORIGINAL_A",
+        "focused B must never overwrite A's disk file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path_b).expect("read b"),
+        "ORIGINAL_B"
+    );
+
+    // 3. 另存为：稳定文档身份与仅路径匹配（旧式默认/过期 ID）都绑定 A 而非焦点 B。
+    let requests = Arc::new(Mutex::new(Vec::<SaveAsPromptRequest>::new()));
+    let log = Arc::clone(&requests);
+    visual_cx.update(|_window, cx| {
+        workbench.update(cx, |wb, _cx| {
+            wb.set_on_save_as_request(Arc::new(move |request, _, _| {
+                log.lock().expect("save_as requests").push(request);
+            }));
+        });
+    });
+    for project_doc_id in [true, false] {
+        visual_cx.update(|window, cx| {
+            workbench.update(cx, |wb, cx| {
+                wb.open_modal(conflict_modal_a(project_doc_id), cx);
+                wb.handle_external_conflict_save_as(window, cx);
+            });
+        });
+        visual_cx.run_until_parked();
+    }
+    let requests = requests.lock().expect("save_as requests");
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        assert_eq!(request.target_item, item_a.item_id);
+        assert_eq!(request.document_id, Some(doc_a_id));
+        assert_ne!(request.target_item, item_b.item_id);
+    }
+
+    // 4. 找不到目标文档时必须安全拒绝，不得回退到焦点 B。
+    let stale_path = dir.path().join("missing.md");
+    visual_cx.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            let before = item_b
+                .state
+                .lock()
+                .expect("b state")
+                .received_commands
+                .len();
+            for action in 0..3 {
+                wb.open_modal(
+                    ModalDialogState::ExternalConflict(ExternalConflictModal {
+                        document_id: DocumentId::new(),
+                        target_path: stale_path.clone(),
+                        message: "missing target".into(),
+                    }),
+                    cx,
+                );
+                match action {
+                    0 => wb.handle_external_conflict_reload(window, cx),
+                    1 => wb.handle_external_conflict_overwrite(window, cx),
+                    _ => wb.handle_external_conflict_save_as(window, cx),
+                }
+            }
+            assert_eq!(
+                item_b
+                    .state
+                    .lock()
+                    .expect("b state")
+                    .received_commands
+                    .len(),
+                before,
+                "unresolvable modal target must not operate on focused B"
+            );
+        });
+    });
+    visual_cx.run_until_parked();
+    assert_eq!(item_b.doc.lock().expect("doc_b").save_count, 0);
+}
