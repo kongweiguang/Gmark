@@ -18,7 +18,10 @@ use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gmark_workbench::{DocumentOpenRequest, PaneItemEventSink, PluginFactoryRegistry, Workbench};
-use gpui::{App, Entity, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    App, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
+};
 use tempfile::TempDir;
 
 fn init_globals(cx: &mut App) {
@@ -144,6 +147,107 @@ fn scroll_rendered_to(vcx: &mut VisualTestContext, md_view: &Entity<MarkdownView
             .set_offset(point(px(0.0), px(offset_y)));
     });
     render_frames(vcx, md_view, 4);
+}
+
+/// 同一渲染列在三种宿主中都必须能从静止状态直接定位，滚动条不能抢走列表滚轮。
+#[gpui::test]
+fn rendered_scrollbar_follows_the_active_column(cx: &mut TestAppContext) {
+    let (_dir, _workbench, view, vcx) =
+        open_markdown_in_workbench("scroll.md", &long_markdown_fixture(), cx);
+    for mode in [
+        MarkdownViewMode::Live,
+        MarkdownViewMode::Preview,
+        MarkdownViewMode::Split,
+    ] {
+        vcx.update(|_, cx| view.update(cx, |view, cx| view.set_view_mode(mode, cx)));
+        render_frames(vcx, &view, 4);
+        let bounds = vcx.read(|cx| view.read(cx).rendered_viewport_bounds());
+        let track = point(bounds.right() - px(7.), bounds.center().y);
+        let initial = vcx
+            .debug_bounds("markdown-rendered-scrollbar-thumb")
+            .expect("visible thumb");
+        assert!(
+            initial.bottom() < track.y,
+            "{mode:?} thumb must include offscreen rows: {initial:?}"
+        );
+        vcx.simulate_mouse_move(track, None, Modifiers::none());
+        vcx.simulate_click(track, Modifiers::none());
+        render_frames(vcx, &view, 3);
+        let offset = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
+        assert!(offset < -100., "{mode:?} track should scroll, got {offset}");
+        let thumb = vcx
+            .debug_bounds("markdown-rendered-scrollbar-thumb")
+            .expect("visible thumb");
+        assert!(bounds.contains(&thumb.center()));
+        vcx.simulate_event(ScrollEvent {
+            position: thumb.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            ..Default::default()
+        });
+        render_frames(vcx, &view, 3);
+        assert!(vcx.read(|cx| view.read(cx).rendered_scroll_offset_y()) < offset - 10.);
+        let thumb = vcx
+            .debug_bounds("markdown-rendered-scrollbar-thumb")
+            .expect("scrolled thumb");
+        let end = point(bounds.center().x, bounds.bottom() + px(20.));
+        vcx.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        render_frames(vcx, &view, 4);
+        vcx.read(|cx| {
+            let view = view.read(cx);
+            assert_eq!(
+                view.rendered_list_state().is_scrolled_to_end(),
+                Some(true),
+                "{mode:?}"
+            );
+            assert!(!view.rendered_list_state().is_scrollbar_dragging());
+            assert!(
+                (view.rendered_scroll_offset_y() + view.rendered_max_scroll_offset_y()).abs() < 1.
+            );
+        });
+        scroll_rendered_to(vcx, &view, 0.);
+    }
+}
+
+/// 标签页隐藏期间可能错过抬起事件，恢复后的普通鼠标移动必须结束拖动且保留阅读位置。
+#[gpui::test]
+fn rendered_scrollbar_recovers_from_missing_mouse_up(cx: &mut TestAppContext) {
+    let (_dir, _workbench, view, vcx) =
+        open_markdown_in_workbench("missing-up.md", &long_markdown_fixture(), cx);
+    let thumb = vcx
+        .debug_bounds("markdown-rendered-scrollbar-thumb")
+        .expect("visible thumb");
+    vcx.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::none());
+    assert!(vcx.read(|cx| view.read(cx).rendered_list_state().is_scrollbar_dragging()));
+    let bounds = vcx.read(|cx| view.read(cx).rendered_viewport_bounds());
+    vcx.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+    render_frames(vcx, &view, 2);
+    vcx.read(|cx| {
+        let view = view.read(cx);
+        assert!(!view.rendered_list_state().is_scrollbar_dragging());
+        assert!(view.rendered_scroll_offset_y().abs() < 1.0);
+    });
+}
+
+/// 按住滑块切换到源码时渲染列会卸载，不能依赖原有命中区继续收到鼠标抬起。
+#[gpui::test]
+fn rendered_scrollbar_releases_drag_on_mode_change(cx: &mut TestAppContext) {
+    let (_dir, _workbench, view, vcx) =
+        open_markdown_in_workbench("drag.md", &long_markdown_fixture(), cx);
+    let thumb = vcx
+        .debug_bounds("markdown-rendered-scrollbar-thumb")
+        .expect("visible thumb");
+    vcx.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::none());
+    assert!(vcx.read(|cx| view.read(cx).rendered_list_state().is_scrollbar_dragging()));
+    vcx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_view_mode(MarkdownViewMode::Source, cx)
+        })
+    });
+    render_frames(vcx, &view, 2);
+    vcx.simulate_mouse_up(thumb.center(), MouseButton::Left, Modifiers::none());
+    assert!(!vcx.read(|cx| view.read(cx).rendered_list_state().is_scrollbar_dragging()));
 }
 
 #[gpui::test]

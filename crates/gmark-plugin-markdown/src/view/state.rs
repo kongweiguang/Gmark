@@ -81,11 +81,12 @@ impl MarkdownView {
         self.view_mode
     }
 
-    /// 切换模式前结束表格手势，避免隐藏表格错过鼠标释放后恢复旧拖拽；待恢复输入未备份前冻结模式切换。
+    /// 切换模式前结束渲染列和表格手势，避免卸载后错过鼠标释放并沿用冻结的滚动范围。
     pub fn set_view_mode(&mut self, mode: MarkdownViewMode, cx: &mut Context<Self>) {
         if self.view_mode == mode || self.has_pending_recovery_input() {
             return;
         }
+        self.end_rendered_scrollbar_drag();
         self.before_reading_mode_change(cx);
         for entry in self.tree.visible_blocks() {
             entry.entity.update(cx, |block, cx| {
