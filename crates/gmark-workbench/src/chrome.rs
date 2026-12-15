@@ -83,6 +83,17 @@ pub use update_panel::{
     update_panel_surface_style,
 };
 
+/// 状态栏冲突入口的只读快照；渲染时绑定原文档，不随点击瞬间焦点漂移。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictIndicator {
+    pub document_id: gmark_document_runtime::DocumentId,
+    pub item_id: Option<crate::contracts::PaneItemId>,
+    pub pane_id: Option<PaneId>,
+    pub tab_id: Option<TabId>,
+    pub path: std::path::PathBuf,
+    pub kind: crate::overlay::ConflictChooserKind,
+}
+
 /// 每一帧从当前焦点窗格汇聚出的只读 Chrome 视图模型。
 #[derive(Clone, Debug, Default)]
 pub struct ChromeSnapshot {
@@ -109,6 +120,8 @@ pub struct ChromeSnapshot {
     pub effective_workspace_sidebar_open: Option<bool>,
     /// 当前帧右侧文档大纲侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
     pub effective_document_sidebar_open: Option<bool>,
+    /// 当前焦点文档在冲突宿主内存状态中的外部冲突指示；无冲突或未安装宿主为 None。
+    pub focused_conflict: Option<ConflictIndicator>,
 }
 
 /// 窗口级 Chrome 插槽，向 `Workbench` 注入标题栏、底部状态栏与右侧文档大纲侧栏。

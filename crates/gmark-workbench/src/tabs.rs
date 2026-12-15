@@ -28,6 +28,7 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::i18n::current_i18n;
+use crate::overlay::ConflictChooserKind;
 use crate::pane_tree::{PaneId, PaneLeafState, TabId};
 use crate::tabs_drag::{TabDragPayload, TabDragPreview};
 
@@ -42,6 +43,8 @@ const TAB_SPLIT_ICON: &str = "icon/ui/split.svg";
 const TAB_QUICK_OPEN_ICON: &str = "icon/ui/search.svg";
 const TAB_FIND_ICON: &str = "icon/ui/sliders.svg";
 const TAB_COMMAND_PALETTE_ICON: &str = "icon/ui/code.svg";
+/// 标题尾部固定指示位宽度：冲突琥珀点与未保存圆点共用位置，避免状态切换引起标题跳动。
+const TAB_INDICATOR_SLOT_WIDTH: f32 = 14.0;
 
 /// 供布局不变量与视觉断言消费的标签栏几何摘要。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +102,7 @@ pub type PaneAction = Rc<dyn Fn(PaneId, &mut Window, &mut App) + 'static>;
 /// 窗格标签栏交互回调。
 pub struct PaneTabStripCallbacks {
     pub on_select_tab: PaneTabAction,
+    pub on_open_conflict: Option<PaneTabAction>,
     pub on_close_tab: PaneTabAction,
     pub on_tab_context_menu: Option<PaneTabContextMenuAction>,
     pub on_drop_tab: Option<PaneTabDropAction>,
@@ -139,6 +143,8 @@ pub fn render_pane_tab_strip(
         let title = entry.item.title(cx);
         let tooltip_title = title.clone();
         let dirty = entry.item.is_dirty(cx);
+        let conflict = crate::workbench::conflict_entry::observe_item_conflict(&entry.item, cx);
+        let conflict_kind = conflict.as_ref().map(|snapshot| snapshot.kind);
         let icon = entry.item.icon_path(cx);
         let active = index == active_index;
         let show_separator = should_render_inactive_tab_separator(index, active_index);
@@ -149,8 +155,9 @@ pub fn render_pane_tab_strip(
         } else {
             style.icon
         };
-        let tab_width = estimate_tab_width(title.as_ref(), icon.is_some(), dirty, text_size);
+        let tab_width = estimate_tab_width(title.as_ref(), icon.is_some(), text_size);
         let on_select = callbacks.on_select_tab.clone();
+        let on_open_conflict = callbacks.on_open_conflict.clone();
         let on_close = callbacks.on_close_tab.clone();
         let on_middle_close = callbacks.on_close_tab.clone();
         let on_context = callbacks.on_tab_context_menu.clone();
@@ -266,14 +273,60 @@ pub fn render_pane_tab_strip(
                     })
                     .child(title),
             )
-            .when(dirty, |this| {
-                this.child(
-                    div()
-                        .size(px(6.0))
+            .child({
+                let slot_selector = format!("ui-tab-conflict-{index}");
+                let dot_selector = format!("ui-tab-conflict-dot-{index}");
+                if let Some(kind) = conflict_kind {
+                    let tip = SharedString::from(match kind {
+                        ConflictChooserKind::Modified => {
+                            strings.shell.conflict_tab_modified_tooltip.clone()
+                        }
+                        ConflictChooserKind::Deleted => {
+                            strings.shell.conflict_tab_deleted_tooltip.clone()
+                        }
+                    });
+                    let tooltip = tip.clone();
+                    let aria = tip.clone();
+                    let mut slot = div()
+                        .id(("ui-tab-conflict", index))
+                        .debug_selector(move || slot_selector.clone())
+                        .role(Role::Button)
+                        .aria_label(aria)
+                        .size(px(TAB_INDICATOR_SLOT_WIDTH))
                         .flex_shrink_0()
-                        .rounded_full()
-                        .bg(style.accent),
-                )
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(style.inactive_hover))
+                        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx));
+                    if let Some(on_open) = on_open_conflict {
+                        slot = slot.on_click(move |_, window, cx| {
+                            on_open(pane_id, tab_id, window, cx);
+                            cx.stop_propagation();
+                        });
+                    }
+                    slot.child(
+                        div()
+                            .debug_selector(move || dot_selector.clone())
+                            .size(px(6.0))
+                            .rounded_full()
+                            .bg(theme.colors.workbench.warning),
+                    )
+                    .into_any_element()
+                } else {
+                    div()
+                        .size(px(TAB_INDICATOR_SLOT_WIDTH))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(dirty, |this| {
+                            this.child(div().size(px(6.0)).rounded_full().bg(style.accent))
+                        })
+                        .into_any_element()
+                }
             })
             .child(
                 div()
@@ -442,7 +495,7 @@ pub fn render_pane_tab_strip(
 
 /// 为标签估算确定宽度并钳制到 `[TAB_MIN_WIDTH, TAB_MAX_WIDTH]`，
 /// 使 GPUI 在首轮布局即获得明确可用宽度以触发像素级省略号截断。
-fn estimate_tab_width(title: &str, has_icon: bool, dirty: bool, text_size: f32) -> f32 {
+fn estimate_tab_width(title: &str, has_icon: bool, text_size: f32) -> f32 {
     let char_width = title
         .chars()
         .map(|ch| {
@@ -454,7 +507,7 @@ fn estimate_tab_width(title: &str, has_icon: bool, dirty: bool, text_size: f32) 
         })
         .sum::<f32>();
     let chrome_width =
-        20.0 + if has_icon { 23.0 } else { 0.0 } + if dirty { 13.0 } else { 0.0 } + 25.0 + 8.0;
+        20.0 + if has_icon { 23.0 } else { 0.0 } + TAB_INDICATOR_SLOT_WIDTH + 25.0 + 8.0;
     (char_width + chrome_width).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
 }
 

@@ -71,6 +71,56 @@ pub fn render_status_bar(
         }
     }
 
+    if let (Some(label), Some(conflict)) = (
+        summary.conflict_label.clone(),
+        snapshot.focused_conflict.clone(),
+    ) {
+        let tooltip = label.clone();
+        let on_open = callbacks.on_open_conflict.clone();
+        let indicator = conflict.clone();
+        left_items.push(
+            div()
+                .id("wb-status-conflict")
+                .debug_selector(|| "wb-status-conflict".to_owned())
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .h(px(d.status_bar_height))
+                .px(px(6.0))
+                .flex()
+                .min_w(px(0.0))
+                .max_w(px(280.0))
+                .items_center()
+                .gap(px(5.0))
+                .rounded(px(4.0))
+                .overflow_hidden()
+                .truncate()
+                .cursor_pointer()
+                .hover(move |s| s.bg(style.hover_bg))
+                .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
+                .on_click(move |_, window, cx| {
+                    if let Some(callback) = &on_open {
+                        callback(&indicator, window, cx);
+                    }
+                })
+                .child(
+                    svg()
+                        .path("icon/ui/triangle-alert.svg")
+                        .size(px(13.0))
+                        .text_color(style.warning),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .whitespace_nowrap()
+                        .text_size(px(d.status_bar_text_size))
+                        .text_color(style.text_secondary)
+                        .child(label),
+                )
+                .into_any_element(),
+        );
+    }
+
     if let Some(shared_label) = summary.shared_views_label.clone() {
         let tooltip = shared_label.clone();
         left_items.push(

@@ -126,6 +126,12 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) document_diff: Option<Arc<ActiveDocumentDiff>>,
     pub(super) next_diff_generation: u64,
     pub(super) encoding_confirmation: Option<EncodingConfirmationBinding>,
+    /// 手动保存触发的外部冲突事件有效窗口；自动保存无此资格，不弹窗抢焦点。
+    pub(super) pending_manual_saves: HashMap<PaneItemId, std::time::Instant>,
+    /// 打开中的独立 Diff 标签跟踪的原文档修订/冲突观测；只读内存状态，不触发磁盘 IO。
+    pub(super) conflict_diff_watch: HashMap<DocumentId, super::conflict_entry::ConflictDiffWatch>,
+    /// 冲突小框代次：后台准备/写盘回调只回收仍匹配当前小框的结果，防窗口/标签切换串写。
+    pub(super) conflict_modal_generation: u64,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -147,6 +153,9 @@ impl Default for WorkbenchModalAuxState {
             document_diff: None,
             next_diff_generation: 0,
             encoding_confirmation: None,
+            pending_manual_saves: HashMap::new(),
+            conflict_diff_watch: HashMap::new(),
+            conflict_modal_generation: 0,
         }
     }
 }
@@ -384,6 +393,18 @@ impl super::Workbench {
                 ..ChromeSnapshot::default()
             };
         };
+        let focused_conflict = item.shared_document_id(cx).and_then(|document_id| {
+            crate::workbench::conflict_entry::observe_item_conflict(&item, cx).map(|observation| {
+                crate::chrome::ConflictIndicator {
+                    document_id,
+                    item_id: Some(item.item_id()),
+                    pane_id: focused_pane,
+                    tab_id: focused_tab,
+                    path: observation.path,
+                    kind: observation.kind,
+                }
+            })
+        });
         let shared_views = item
             .shared_document_id(cx)
             .map(|doc_id| self.pane_tree.items_for_document(doc_id, cx).len())
@@ -405,6 +426,7 @@ impl super::Workbench {
             mode_picker_open,
             effective_workspace_sidebar_open: None,
             effective_document_sidebar_open: None,
+            focused_conflict,
         }
     }
 

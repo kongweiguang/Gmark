@@ -26,7 +26,7 @@ use gmark_workbench::document_diff::{
 };
 
 /// 差异输入单侧最大字节数；超过后仅生成有界只读摘要，不把整份文本读入内存。
-const MAX_DIFF_BYTES: u64 = DEFAULT_DIFF_BUDGET.max_input_bytes_per_side as u64;
+pub(super) const MAX_DIFF_BYTES: u64 = DEFAULT_DIFF_BUDGET.max_input_bytes_per_side as u64;
 /// 超限摘要流式统计时的读取块大小，保证内存占用恒定。
 const SUMMARY_CHUNK_BYTES: u64 = 256 * 1024;
 /// 超限摘要截取文件首部样本的最大字节数。
@@ -736,7 +736,7 @@ impl RawLineEnding {
 ///
 /// 差异引擎使用规范 LF 坐标，而 Paged 后端保持原始 UTF-8 影子字节和行尾；
 /// 此映射把合并事务的 LF 范围换算回原始字节范围，未编辑区不进入事务、原样保留。
-struct PagedRawSourceMap<'a> {
+pub(super) struct PagedRawSourceMap<'a> {
     raw: &'a str,
     normalized_to_raw: Vec<usize>,
     newline_offsets: Vec<usize>,
@@ -747,7 +747,7 @@ struct PagedRawSourceMap<'a> {
 impl<'a> PagedRawSourceMap<'a> {
     /// 扫描原始快照一次，建立规范 LF 边界到原始 UTF-8 字节偏移的映射；
     /// BOM 仅映射前跳过，不进入事务范围，从而在保存时保持原样。
-    fn new(raw: &'a str) -> Self {
+    pub(super) fn new(raw: &'a str) -> Self {
         let body = raw.strip_prefix('\u{feff}').unwrap_or(raw);
         let body_offset = raw.len().saturating_sub(body.len());
         let mut normalized_to_raw = Vec::with_capacity(body.len().saturating_add(1));
@@ -886,7 +886,7 @@ impl<'a> PagedRawSourceMap<'a> {
     }
 
     /// 将差异步长事务映射成原始字节范围事务，保留基线修订和全部未触及区域。
-    fn map_transaction(&self, transaction: &Transaction) -> Result<Transaction, String> {
+    pub(super) fn map_transaction(&self, transaction: &Transaction) -> Result<Transaction, String> {
         let mut edits = Vec::with_capacity(transaction.edits.len());
         for edit in &transaction.edits {
             let range = self.raw_range(&edit.range)?;

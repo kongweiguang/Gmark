@@ -802,6 +802,42 @@ impl Workbench {
             (M::UnsavedChanges(_) | M::ExternalConflict(_) | M::EncodingConversion(_), 0) => {
                 self.cancel_close_workflow(window, cx);
             }
+            (M::ConflictChooser(_), 0) => {
+                self.handle_conflict_chooser_action(
+                    crate::overlay::ConflictChooserAction::Cancel,
+                    window,
+                    cx,
+                );
+            }
+            (M::ConflictChooser(chooser), 1) => {
+                let action = if chooser.is_deleted() {
+                    crate::overlay::ConflictChooserAction::SaveCopy
+                } else {
+                    crate::overlay::ConflictChooserAction::ViewDiff
+                };
+                self.handle_conflict_chooser_action(action, window, cx);
+            }
+            (M::ConflictChooser(_), 2) => {
+                self.handle_conflict_chooser_action(
+                    crate::overlay::ConflictChooserAction::ToggleMore,
+                    window,
+                    cx,
+                );
+            }
+            (M::ConflictDraftClose(_), 0) => {
+                self.handle_conflict_chooser_action(
+                    crate::overlay::ConflictChooserAction::Cancel,
+                    window,
+                    cx,
+                );
+            }
+            (M::ConflictDraftClose(_), 1) => {
+                self.handle_conflict_chooser_action(
+                    crate::overlay::ConflictChooserAction::Confirm,
+                    window,
+                    cx,
+                );
+            }
             (M::UnsavedChanges(_), 1) => {
                 let _ = self.confirm_close_discard(window, cx);
             }

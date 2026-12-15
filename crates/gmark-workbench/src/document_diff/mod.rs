@@ -20,11 +20,23 @@ use gmark_document_core::{
 use gmark_document_runtime::{DocumentId, FileIdentity};
 
 mod review;
+mod tab;
+mod tab_save;
+mod tab_view;
 
 pub(crate) use review::DiffDialogState;
 pub use review::{
     BoundWriteError, DiffCapture, DiffReview, DiffScenario, DocumentDiffHost, OversizeSummary,
     degraded_oversize_outcome,
+};
+pub use tab::ConflictDiffRequest;
+pub use tab_save::{
+    ConflictDiffPort, ConflictDiffPortHandle, ConflictSaveError, ConflictSaveOutcome,
+    ConflictSaveRequest,
+};
+pub use tab_view::{
+    conflict_diff_origin_document_id, has_unsaved_draft, is_conflict_diff_item,
+    mark_conflict_diff_stale, open_or_focus_conflict_diff,
 };
 
 /// 默认差异预算：限制输入规模、搜索距离、工作量和输出摘要，避免大文件或无界

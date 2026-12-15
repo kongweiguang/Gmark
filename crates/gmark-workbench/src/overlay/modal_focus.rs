@@ -16,6 +16,7 @@ use gmark_ui::{
     theme::ThemeManager,
     visual_preferences::VisualPreferencesManager,
 };
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
 /// 模态内可聚焦控件的稳定逻辑标识。
@@ -38,6 +39,12 @@ pub(crate) enum ModalFocusControl {
     KeepBoth,
     ApplyMerge,
     WriteDisk,
+    ConflictMoreOptions,
+    ConflictViewDiff,
+    ConflictUseDisk,
+    ConflictOverwrite,
+    ConflictSaveCopy,
+    ConflictSafeClose,
     EncodingKeepOriginal,
     EncodingConvertUtf8,
     DropOpenNewTab,
@@ -76,6 +83,12 @@ impl ModalFocusControl {
             Self::KeepBoth => "keep_both",
             Self::ApplyMerge => "apply_merge",
             Self::WriteDisk => "write_disk",
+            Self::ConflictMoreOptions => "conflict_more_options",
+            Self::ConflictViewDiff => "conflict_view_diff",
+            Self::ConflictUseDisk => "conflict_use_disk",
+            Self::ConflictOverwrite => "conflict_overwrite",
+            Self::ConflictSaveCopy => "conflict_save_copy",
+            Self::ConflictSafeClose => "conflict_safe_close",
             Self::EncodingKeepOriginal => "encoding_keep_original",
             Self::EncodingConvertUtf8 => "encoding_convert_utf8",
             Self::DropOpenNewTab => "drop_open_new_tab",
@@ -112,6 +125,12 @@ impl ModalFocusControl {
             Self::KeepBoth,
             Self::ApplyMerge,
             Self::WriteDisk,
+            Self::ConflictMoreOptions,
+            Self::ConflictViewDiff,
+            Self::ConflictUseDisk,
+            Self::ConflictOverwrite,
+            Self::ConflictSaveCopy,
+            Self::ConflictSafeClose,
             Self::EncodingKeepOriginal,
             Self::EncodingConvertUtf8,
             Self::DropOpenNewTab,
@@ -219,6 +238,8 @@ impl Default for ModalScroll {
 struct ModalFocusShared {
     container: FocusHandle,
     handles: HashMap<ModalFocusControl, FocusHandle>,
+    /// 当前模态显式首选默认动作（如冲突小框默认“查看差异”）；缺失时回落安全取消。
+    preferred_default: Option<ModalFocusControl>,
     /// 按视觉顺序记录当前帧控件与是否可用；每帧渲染开始时清空重建。
     layout: RefCell<Vec<(ModalFocusControl, bool)>>,
     /// 新模态首次进入时置位，渲染结束由工作台消费并聚焦默认安全操作。
@@ -241,16 +262,21 @@ impl ModalFocusShared {
             .collect()
     }
 
-    /// 优先选择取消/关闭等安全操作；ResourceTitle 仍优先聚焦文本输入以保持
-    /// 现有输入兼容性。
-    fn safe_default_control(enabled: &[ModalFocusControl]) -> Option<ModalFocusControl> {
-        [
-            ModalFocusControl::ResourceInput,
-            ModalFocusControl::Cancel,
-            ModalFocusControl::Close,
-        ]
-        .into_iter()
-        .find(|control| enabled.contains(control))
+    /// 优先使用模态指定的默认动作；未指定或该动作不可用时回落取消/关闭等安全操作。
+    fn safe_default_control(
+        preferred: Option<ModalFocusControl>,
+        enabled: &[ModalFocusControl],
+    ) -> Option<ModalFocusControl> {
+        let candidates = [
+            preferred,
+            Some(ModalFocusControl::ResourceInput),
+            Some(ModalFocusControl::Cancel),
+            Some(ModalFocusControl::Close),
+        ];
+        candidates
+            .into_iter()
+            .flatten()
+            .find(|control| enabled.contains(control))
     }
 }
 
@@ -264,6 +290,16 @@ impl ModalFocusState {
     /// 为新打开的模态分配持久焦点句柄；`input_handle` 用于含内置输入框的弹窗。
     #[must_use]
     pub(crate) fn new(app: &App, input_handle: Option<FocusHandle>) -> Self {
+        Self::new_with_default(app, input_handle, None)
+    }
+
+    /// 创建模态焦点状态并允许指定默认动作；冲突小框需要默认聚焦“查看差异”。
+    #[must_use]
+    pub(crate) fn new_with_default(
+        app: &App,
+        input_handle: Option<FocusHandle>,
+        preferred_default: Option<ModalFocusControl>,
+    ) -> Self {
         let mut handles = HashMap::with_capacity(ModalFocusControl::focusable_controls().len());
         for control in ModalFocusControl::focusable_controls() {
             handles.insert(*control, app.focus_handle());
@@ -275,6 +311,7 @@ impl ModalFocusState {
             shared: Rc::new(ModalFocusShared {
                 container: app.focus_handle(),
                 handles,
+                preferred_default,
                 layout: RefCell::new(Vec::new()),
                 pending_initial: Cell::new(true),
                 pending_cycle: Cell::new(None),
@@ -346,6 +383,11 @@ impl ModalFocusState {
         self.shared.pending_cycle.set(Some(backwards));
     }
 
+    /// 后台准备完成后请求下一帧重新聚焦模态默认动作，避免停在临时取消焦点。
+    pub(crate) fn request_default_focus(&self) {
+        self.shared.pending_initial.set(true);
+    }
+
     /// 根据焦点句柄反查逻辑控件标识；容器也视为模态内部焦点。
     #[must_use]
     pub(crate) fn control_for_handle(&self, handle: &FocusHandle) -> Option<ModalFocusControl> {
@@ -403,7 +445,7 @@ impl ModalFocusState {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let target = ModalFocusShared::safe_default_control(enabled)
+        let target = ModalFocusShared::safe_default_control(self.shared.preferred_default, enabled)
             .and_then(|control| self.handle(control));
         if let Some(handle) = target {
             window.focus(&handle, cx);
@@ -446,7 +488,7 @@ impl ModalFocusState {
                 let fallback = if backwards {
                     enabled.last().copied()
                 } else {
-                    ModalFocusShared::safe_default_control(enabled)
+                    ModalFocusShared::safe_default_control(self.shared.preferred_default, enabled)
                         .or_else(|| enabled.first().copied())
                 };
                 fallback.and_then(|control| self.handle(control))
@@ -470,6 +512,9 @@ struct ModalActionButton {
     disabled: bool,
     focus_handle: Option<FocusHandle>,
     activate: ModalActivate,
+    trailing_icon: Option<&'static str>,
+    align_start: bool,
+    compact_row: bool,
 }
 
 /// 手写 `IntoElement` 而不是派生：工作台在 Windows 非测试目标不直接依赖 `gpui_kit`，
@@ -494,11 +539,28 @@ impl RenderOnce for ModalActionButton {
         let style = button_style(&theme, self.variant, self.disabled, preferences);
         let dimensions = &theme.dimensions;
         let typography = &theme.typography;
-        let height = dimensions.dialog_button_height;
-        let padding_x = dimensions.dialog_button_padding_x;
-        let radius = (dimensions.dialog_radius - 6.0).clamp(8.0, 12.0);
-        let text_size = typography.dialog_button_size;
+        let height = if self.compact_row {
+            30.0
+        } else {
+            dimensions.dialog_button_height
+        };
+        let padding_x = if self.compact_row {
+            10.0
+        } else {
+            dimensions.dialog_button_padding_x
+        };
+        let radius = if self.compact_row {
+            dimensions.menu_item_radius.clamp(5.0, 8.0)
+        } else {
+            (dimensions.dialog_radius - 6.0).clamp(8.0, 12.0)
+        };
+        let text_size = if self.compact_row {
+            (typography.dialog_button_size - 1.0).max(11.0)
+        } else {
+            typography.dialog_button_size
+        };
         let border_width = dimensions.dialog_border_width;
+        let trailing_icon_color = style.icon;
         let border_base = if style.bordered {
             style.border
         } else {
@@ -516,11 +578,13 @@ impl RenderOnce for ModalActionButton {
             .role(Role::Button)
             .aria_label(accessibility_label)
             .h(px(height))
-            .min_w(px(64.0))
+            .min_w(px(if self.compact_row { 0.0 } else { 64.0 }))
+            .when(self.compact_row, |this| this.w_full())
             .px(px(padding_x))
             .flex()
             .items_center()
-            .justify_center()
+            .when(self.align_start, |this| this.justify_start())
+            .when(!self.align_start, |this| this.justify_center())
             .gap(px(6.0))
             .flex_shrink_0()
             .whitespace_nowrap()
@@ -532,7 +596,15 @@ impl RenderOnce for ModalActionButton {
             .text_size(px(text_size))
             .font_weight(typography.dialog_button_weight.to_font_weight())
             .text_color(style.text)
-            .child(label);
+            .child(label)
+            .when_some(self.trailing_icon, |this, path| {
+                this.child(
+                    svg()
+                        .path(path)
+                        .size(px(12.0))
+                        .text_color(trailing_icon_color),
+                )
+            });
         if self.disabled {
             return element;
         }
@@ -579,6 +651,25 @@ pub(crate) fn modal_button(
     focus: Option<&ModalFocusState>,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    modal_button_ext(
+        id, label, variant, disabled, control, focus, None, false, false, activate,
+    )
+}
+
+/// 构造可带尾部 chevron/左对齐菜单行的模态按钮；保持与普通模态按钮同一焦点与键盘激活语义。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn modal_button_ext(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    variant: ButtonVariant,
+    disabled: bool,
+    control: ModalFocusControl,
+    focus: Option<&ModalFocusState>,
+    trailing_icon: Option<&'static str>,
+    align_start: bool,
+    compact_row: bool,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     if let Some(focus) = focus {
         focus.register(control, !disabled);
     }
@@ -590,6 +681,9 @@ pub(crate) fn modal_button(
         disabled,
         focus_handle,
         activate: Rc::new(activate),
+        trailing_icon,
+        align_start,
+        compact_row,
     }
     .into_any_element()
 }

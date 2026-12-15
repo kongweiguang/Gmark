@@ -8,6 +8,7 @@
 //! - 打开模态弹窗时强制自动收起瞬态浮层；模态激活期间拒绝瞬态浮层覆盖其上；
 //! - Escape、失焦收起与原焦点恢复收口在本状态机统一管理。
 
+mod conflict_chooser;
 mod modal_focus;
 mod render;
 mod render_modals;
@@ -25,6 +26,10 @@ use gpui::{App, FocusHandle, SharedString, Window};
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
+pub use conflict_chooser::{
+    ConflictChooserAction, ConflictChooserActivity, ConflictChooserKind, ConflictChooserModal,
+    ConflictChooserTarget, ConflictConfirmKind, ConflictDraftCloseModal,
+};
 pub(crate) use modal_focus::{ModalFocusControl, ModalFocusState};
 pub(crate) use render::resolve_diagram_viewport_size;
 pub use render::{DiagramZoomAction, OverlayRenderCallbacks, render_overlay_stack};
@@ -161,6 +166,8 @@ pub enum ModalDialogState {
     TableInsert(TableInsertModal),
     TableFragmentMerge(TableFragmentMergeModal),
     DiagramOverlay(DiagramOverlayModal),
+    ConflictChooser(ConflictChooserModal),
+    ConflictDraftClose(ConflictDraftCloseModal),
     Custom(CustomModal),
 }
 
@@ -170,6 +177,10 @@ impl ModalDialogState {
     pub const fn is_escape_dismissible(&self) -> bool {
         match self {
             Self::ExportProgress(progress) => progress.cancellable,
+            Self::ConflictChooser(chooser) => !matches!(
+                chooser.activity,
+                conflict_chooser::ConflictChooserActivity::Working
+            ),
             _ => true,
         }
     }
@@ -190,6 +201,8 @@ impl ModalDialogState {
             Self::TableInsert(_) => "table_insert",
             Self::TableFragmentMerge(_) => "table_fragment_merge",
             Self::DiagramOverlay(_) => "diagram_overlay",
+            Self::ConflictChooser(_) => "conflict_chooser",
+            Self::ConflictDraftClose(_) => "conflict_draft_close",
             Self::Custom(_) => "custom",
         }
     }
@@ -211,6 +224,11 @@ impl ModalDialogState {
             Self::TableInsert(_) | Self::TableFragmentMerge(_) | Self::ResourceTitle(_) => {
                 &["Cancel", "Confirm"]
             }
+            Self::ConflictChooser(modal) if modal.is_deleted() => {
+                &["Cancel", "Save as Copy", "More Options"]
+            }
+            Self::ConflictChooser(_) => &["Cancel", "View Diff", "More Options"],
+            Self::ConflictDraftClose(_) => &["Cancel", "Discard"],
         };
         labels.iter().map(|label| (*label).to_owned()).collect()
     }
@@ -469,6 +487,13 @@ impl OverlayStack {
     pub(crate) fn request_modal_focus_cycle(&self, backwards: bool) {
         if let Some(focus) = self.modal_focus.as_ref() {
             focus.request_cycle(backwards);
+        }
+    }
+
+    /// 后台准备完成、小框恢复可操作时，请求下一帧聚焦该模态的默认安全动作。
+    pub(crate) fn request_modal_default_focus(&self) {
+        if let Some(focus) = self.modal_focus.as_ref() {
+            focus.request_default_focus();
         }
     }
 

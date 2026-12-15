@@ -11,15 +11,15 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gmark_application::workflows::{
-    CloseTargetScope, CloseWorkflowState, CloseWorkflowStep, EncodingConversionDecision,
-    ExternalConflictDecision,
+    CloseTargetScope, CloseWorkflowState, CloseWorkflowStep, DirtyDocumentCandidate,
+    EncodingConversionDecision, ExternalConflictDecision,
 };
 use gmark_document_runtime::DocumentId;
 use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{DetachGuard, NoticeLevel};
 use crate::i18n::current_i18n;
-use crate::overlay::{ModalDialogState, UnsavedChangesModal};
+use crate::overlay::{ConflictDraftCloseModal, ModalDialogState, UnsavedChangesModal};
 use crate::pane_tree::{PaneId, TabId};
 
 use super::document_diff_actions::PendingDiffWrite;
@@ -85,8 +85,134 @@ impl Workbench {
         Some(CloseRequestOutcome::Blocked(DetachGuard::Saving))
     }
 
+    /// 统计关闭范围内未保存的独立 Diff 草稿数量；只读内存模型状态不触发磁盘查询。
+    fn conflict_draft_count_in_scope(
+        &self,
+        scope: CloseTargetScope,
+        target: Option<(PaneId, TabId)>,
+        pane_target: Option<PaneId>,
+        cx: &Context<Self>,
+    ) -> usize {
+        let mut count = 0usize;
+        let mut check = |item: &crate::contracts::AnyPaneItem| {
+            if crate::document_diff::has_unsaved_draft(item, cx) {
+                count += 1;
+            }
+        };
+        match scope {
+            CloseTargetScope::SingleTab { .. } => {
+                if let Some((pane, tab)) = target
+                    && let Some(entry) = self.pane_tree.tab(pane, tab)
+                {
+                    check(&entry.item);
+                }
+            }
+            CloseTargetScope::Pane { .. } => {
+                if let Some(pane) = pane_target
+                    && let Some(leaf) = self.pane_tree.pane(pane)
+                {
+                    for entry in leaf.tabs() {
+                        check(&entry.item);
+                    }
+                }
+            }
+            CloseTargetScope::Window => {
+                for (_, entry) in self.pane_tree.all_tabs() {
+                    check(&entry.item);
+                }
+            }
+        }
+        count
+    }
+
+    /// 关闭范围含手改 Diff 草稿时先弹轻确认；取消中止关闭，确认后继续原关闭门禁。
+    fn prompt_conflict_draft_close_if_needed(
+        &mut self,
+        scope: CloseTargetScope,
+        target: Option<(PaneId, TabId)>,
+        pane_target: Option<PaneId>,
+        cx: &mut Context<Self>,
+    ) -> Option<CloseRequestOutcome> {
+        let draft_count = self.conflict_draft_count_in_scope(scope, target, pane_target, cx);
+        if draft_count == 0 {
+            return None;
+        }
+        self.open_modal(
+            ModalDialogState::ConflictDraftClose(ConflictDraftCloseModal {
+                scope,
+                pane_id: pane_target,
+                pane_tab: target,
+                draft_count,
+            }),
+            cx,
+        );
+        Some(CloseRequestOutcome::PromptingUser {
+            dirty_count: draft_count,
+        })
+    }
+
+    /// 过滤独立 Diff 标签的脏候选：其关闭防丢由上方草稿确认单一负责，避免二次未保存弹窗。
+    fn filter_conflict_diff_candidates(
+        &self,
+        candidates: Vec<DirtyDocumentCandidate>,
+        cx: &Context<Self>,
+    ) -> Vec<DirtyDocumentCandidate> {
+        candidates
+            .into_iter()
+            .filter(|candidate| {
+                !self.pane_tree.all_tabs().into_iter().any(|(pane, entry)| {
+                    pane.short_u64() == candidate.pane_id
+                        && entry.tab_id.short_u64() == candidate.tab_id
+                        && crate::document_diff::is_conflict_diff_item(&entry.item, cx)
+                })
+            })
+            .collect()
+    }
+
+    /// 独立冲突小框或草稿确认已打开时保留当前交互，避免新关闭请求覆盖模态状态。
+    fn close_blocked_by_conflict_modal(&self) -> bool {
+        matches!(
+            self.overlays.modal(),
+            Some(ModalDialogState::ConflictChooser(_) | ModalDialogState::ConflictDraftClose(_))
+        )
+    }
+
     /// 请求关闭指定 `(pane_id, tab_id)`；严格锁定目标标签，绝不引用活动标签（根治 BUG-01）。
     pub fn request_close_tab(
+        &mut self,
+        pane_id: PaneId,
+        tab_id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        if self.pane_tree.tab(pane_id, tab_id).is_none() {
+            return CloseRequestOutcome::NotFound;
+        }
+        if self.close_blocked_by_conflict_modal() {
+            return CloseRequestOutcome::PromptingUser { dirty_count: 0 };
+        }
+        // 附着门禁先于草稿确认：保存中/IME 组合中的 Diff 标签直接明确阻止，不先弹丢弃框。
+        if let Some(entry) = self.pane_tree.tab(pane_id, tab_id) {
+            let guard = entry.item.can_detach(cx);
+            if !guard.is_allowed() {
+                self.push_notice(NoticeLevel::Warning, SharedString::from(guard.reason()), cx);
+                return CloseRequestOutcome::Blocked(guard);
+            }
+        }
+        let scope = CloseTargetScope::SingleTab {
+            pane_id: pane_id.short_u64(),
+            tab_id: tab_id.short_u64(),
+        };
+        if let Some(outcome) =
+            self.prompt_conflict_draft_close_if_needed(scope, Some((pane_id, tab_id)), None, cx)
+        {
+            return outcome;
+        }
+        self.request_close_tab_inner(pane_id, tab_id, window, cx)
+    }
+
+    /// 草稿确认后继续单标签关闭；仍走旧差异模态与附着门禁，不再重复草稿确认。
+    pub(super) fn request_close_tab_inner(
         &mut self,
         pane_id: PaneId,
         tab_id: TabId,
@@ -112,9 +238,11 @@ impl Workbench {
             pane_id: pane_id.short_u64(),
             tab_id: tab_id.short_u64(),
         };
-        let candidates =
+        let candidates = self.filter_conflict_diff_candidates(
             self.pane_tree
-                .collect_dirty_candidates(scope, Some((pane_id, tab_id)), cx);
+                .collect_dirty_candidates(scope, Some((pane_id, tab_id)), cx),
+            cx,
+        );
         let needs_prompt = candidates
             .iter()
             .any(|candidate| candidate.owned_leases >= candidate.total_leases);
@@ -129,6 +257,39 @@ impl Workbench {
 
     /// 请求关闭指定非根窗格及其全部标签。
     pub fn request_close_pane(
+        &mut self,
+        pane_id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        if self.pane_tree.pane(pane_id).is_none() {
+            return CloseRequestOutcome::NotFound;
+        }
+        if self.close_blocked_by_conflict_modal() {
+            return CloseRequestOutcome::PromptingUser { dirty_count: 0 };
+        }
+        if let Some(leaf) = self.pane_tree.pane(pane_id) {
+            for entry in leaf.tabs() {
+                let guard = entry.item.can_detach(cx);
+                if !guard.is_allowed() {
+                    self.push_notice(NoticeLevel::Warning, SharedString::from(guard.reason()), cx);
+                    return CloseRequestOutcome::Blocked(guard);
+                }
+            }
+        }
+        let scope = CloseTargetScope::Pane {
+            pane_id: pane_id.short_u64(),
+        };
+        if let Some(outcome) =
+            self.prompt_conflict_draft_close_if_needed(scope, None, Some(pane_id), cx)
+        {
+            return outcome;
+        }
+        self.request_close_pane_inner(pane_id, window, cx)
+    }
+
+    /// 草稿确认后继续窗格关闭；原有附着门禁与脏文档保存流程保持不变。
+    pub(super) fn request_close_pane_inner(
         &mut self,
         pane_id: PaneId,
         window: &mut Window,
@@ -153,7 +314,10 @@ impl Workbench {
         let scope = CloseTargetScope::Pane {
             pane_id: pane_id.short_u64(),
         };
-        let candidates = self.pane_tree.collect_dirty_candidates(scope, None, cx);
+        let candidates = self.filter_conflict_diff_candidates(
+            self.pane_tree.collect_dirty_candidates(scope, None, cx),
+            cx,
+        );
         // 先按 DocumentId 聚合本窗格内持有的全部租约，再与整棵树的 total_leases 比较；
         // 避免同窗格内含同一脏文档的 2+ 视图时，在聚合前因单条 1 < 2 被误过滤而静默丢数据。
         let mut pane_owned_by_doc: HashMap<DocumentId, usize> = HashMap::new();
@@ -184,6 +348,30 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseRequestOutcome {
+        if self.close_blocked_by_conflict_modal() {
+            return CloseRequestOutcome::PromptingUser { dirty_count: 0 };
+        }
+        for (_, entry) in self.pane_tree.all_tabs() {
+            let guard = entry.item.can_detach(cx);
+            if !guard.is_allowed() {
+                self.push_notice(NoticeLevel::Warning, SharedString::from(guard.reason()), cx);
+                return CloseRequestOutcome::Blocked(guard);
+            }
+        }
+        if let Some(outcome) =
+            self.prompt_conflict_draft_close_if_needed(CloseTargetScope::Window, None, None, cx)
+        {
+            return outcome;
+        }
+        self.request_close_window_inner(window, cx)
+    }
+
+    /// 草稿确认后继续整窗关闭；独立 Diff 脏候选由草稿确认负责，其余脏文档照常提示。
+    pub(super) fn request_close_window_inner(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
         if let Some(outcome) = self.block_close_during_open_diff(cx) {
             return outcome;
         }
@@ -195,7 +383,10 @@ impl Workbench {
             }
         }
         let scope = CloseTargetScope::Window;
-        let candidates = self.pane_tree.collect_dirty_candidates(scope, None, cx);
+        let candidates = self.filter_conflict_diff_candidates(
+            self.pane_tree.collect_dirty_candidates(scope, None, cx),
+            cx,
+        );
         let workflow = CloseWorkflowState::begin(scope, candidates);
         self.begin_close_workflow(workflow, None, None, window, cx)
     }

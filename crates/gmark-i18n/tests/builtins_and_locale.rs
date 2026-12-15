@@ -4,7 +4,17 @@ use gmark_i18n::{
     BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, DEFAULT_LANGUAGE_ID, I18nCatalog,
     LanguageSelection, language_id_for_locale_preferences, normalize_locale,
 };
+use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// 提取模板占位符并去重排序，用于核对中英文文案的插值参数契约；只处理 `{name}` 形式，避免引入额外正则依赖。
+fn template_placeholders(template: &str) -> BTreeSet<&str> {
+    template
+        .split('{')
+        .skip(1)
+        .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+        .collect()
+}
 
 /// 固定完整语言键集合及关键文案；新增导出阶段与恢复提示时，中英文必须同步扩展。
 #[test]
@@ -12,8 +22,8 @@ fn builtins_preserve_the_complete_ui_key_set() {
     let english = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_clone();
     let chinese = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_clone();
 
-    assert_eq!(english.scalars().len(), 510);
-    assert_eq!(chinese.scalars().len(), 510);
+    assert_eq!(english.scalars().len(), 547);
+    assert_eq!(chinese.scalars().len(), 547);
     assert_eq!(
         english.scalars().keys().collect::<Vec<_>>(),
         chinese.scalars().keys().collect::<Vec<_>>()
@@ -245,6 +255,87 @@ fn builtins_preserve_the_complete_ui_key_set() {
     assert_eq!(
         chinese.get("status_bar_shared_views_template"),
         Some("{count} 个视图")
+    );
+
+    let conflict_keys = english
+        .scalars()
+        .keys()
+        .filter(|key| key.starts_with("conflict_"))
+        .collect::<Vec<_>>();
+    assert_eq!(conflict_keys.len(), 37);
+    for key in &conflict_keys {
+        let english_value = english.get(key).expect("English conflict key must exist");
+        let chinese_value = chinese.get(key).expect("Chinese conflict key must exist");
+        assert!(
+            !english_value.trim().is_empty(),
+            "English conflict value must not be blank: {key}"
+        );
+        assert!(
+            !chinese_value.trim().is_empty(),
+            "Chinese conflict value must not be blank: {key}"
+        );
+        assert_eq!(
+            template_placeholders(english_value),
+            template_placeholders(chinese_value),
+            "conflict template placeholders must match across languages: {key}"
+        );
+    }
+    assert_eq!(
+        english.get("conflict_chooser_modified_title"),
+        Some("File Changed on Disk")
+    );
+    assert_eq!(
+        chinese.get("conflict_chooser_modified_title"),
+        Some("文件已在外部修改")
+    );
+    assert_eq!(
+        english.get("conflict_chooser_modified_body"),
+        Some(
+            "\"{name}\" changed in another app. Your edits are preserved; compare the versions before deciding how to save."
+        )
+    );
+    assert_eq!(
+        chinese.get("conflict_chooser_modified_body"),
+        Some("“{name}”在其他应用中发生了变化。你的编辑已保留，可以比较后再决定如何保存。")
+    );
+    assert_eq!(english.get("conflict_chooser_view_diff"), Some("View Diff"));
+    assert_eq!(chinese.get("conflict_chooser_view_diff"), Some("查看差异"));
+    assert_eq!(
+        english.get("conflict_chooser_saved_copy"),
+        Some("Saved a copy to {path}")
+    );
+    assert_eq!(
+        chinese.get("conflict_chooser_saved_copy"),
+        Some("已另存副本到 {path}")
+    );
+    assert_eq!(
+        english.get("conflict_chooser_write_failed"),
+        Some("The action could not be completed: {error}")
+    );
+    assert_eq!(
+        chinese.get("conflict_chooser_write_failed"),
+        Some("操作未完成：{error}")
+    );
+    assert_eq!(
+        english.get("conflict_diff_unavailable"),
+        Some("Could not open the comparison: {error}")
+    );
+    assert_eq!(
+        chinese.get("conflict_diff_unavailable"),
+        Some("无法打开差异比较：{error}")
+    );
+    assert_eq!(
+        english.get("conflict_close_draft_keep"),
+        Some("Keep Editing")
+    );
+    assert_eq!(chinese.get("conflict_close_draft_keep"), Some("继续编辑"));
+    assert_eq!(
+        english.get("conflict_close_draft_discard"),
+        Some("Discard Draft and Close")
+    );
+    assert_eq!(
+        chinese.get("conflict_close_draft_discard"),
+        Some("放弃草稿并关闭")
     );
 
     let editing_shortcuts = [

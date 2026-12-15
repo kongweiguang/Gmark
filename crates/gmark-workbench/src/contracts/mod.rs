@@ -43,3 +43,10 @@ impl DocumentDiffHostHandle {
 }
 
 impl gpui::Global for DocumentDiffHostHandle {}
+
+mod conflict;
+
+pub use conflict::{
+    ConflictExpected, ConflictHost, ConflictHostHandle, ConflictKind, ConflictObservation,
+    ConflictWriteError,
+};

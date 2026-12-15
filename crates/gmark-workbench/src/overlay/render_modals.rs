@@ -10,6 +10,7 @@ use gmark_ui::{
 use gpui::*;
 
 use super::ModalDialogState;
+use super::conflict_chooser::{render_conflict_chooser_dialog, render_conflict_draft_close_dialog};
 use super::modal_focus::{ModalFocusControl, modal_button};
 use super::render::OverlayRenderCallbacks;
 use super::render_modals_content::{
@@ -103,6 +104,12 @@ pub(super) fn render_modal(
         }
         ModalDialogState::ExportProgress(data) => {
             render_export_progress_modal(data, callbacks, dismiss, theme, strings)
+        }
+        ModalDialogState::ConflictChooser(data) => {
+            render_conflict_chooser_dialog(data, callbacks, dismiss, theme, strings)
+        }
+        ModalDialogState::ConflictDraftClose(data) => {
+            render_conflict_draft_close_dialog(data, callbacks, dismiss, theme, strings)
         }
         ModalDialogState::Info(data) => {
             let focus = callbacks.modal_focus.clone();

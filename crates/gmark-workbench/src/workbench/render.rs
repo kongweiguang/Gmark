@@ -35,6 +35,9 @@ impl Render for Workbench {
     /// Linux 客户端装饰复用框架边框以保持贴靠、缩放命中区及平台 inset 一致。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_tab_scroll_handles();
+        // 比较标签的陈旧检测只读内存状态：原文档修订/冲突观测变化时通知 C 保留草稿，
+        // 不在渲染路径做任何磁盘查询或全文摘要。
+        self.sync_conflict_diff_staleness(cx);
         if self.pane_tree.pane_count() == 1 && self.pane_tree.focused_item().is_none() {
             self.refresh_recent_files_after_render(window, cx);
         }
@@ -470,6 +473,7 @@ impl Workbench {
         let is_focused = self.pane_tree.focused_pane() == pane_id;
         let wb = &theme.colors.workbench;
         let weak_select = cx.entity().downgrade();
+        let weak_conflict = cx.entity().downgrade();
         let weak_close = cx.entity().downgrade();
         let weak_tab_ctx = cx.entity().downgrade();
         let weak_tab_drop = cx.entity().downgrade();
@@ -488,6 +492,11 @@ impl Workbench {
                     let _ = this.set_active_tab(pid, tid, window, cx);
                 });
             }),
+            on_open_conflict: Some(Rc::new(move |pid, tid, window, cx| {
+                let _ = weak_conflict.update(cx, |this, cx| {
+                    let _ = this.open_conflict_diff_for_tab(pid, tid, window, cx);
+                });
+            })),
             on_close_tab: Rc::new(move |pid, tid, window, cx| {
                 let _ = weak_close.update(cx, |this, cx| {
                     let _ = this.request_close_tab(pid, tid, window, cx);

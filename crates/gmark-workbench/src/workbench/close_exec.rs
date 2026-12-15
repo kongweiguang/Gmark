@@ -150,15 +150,45 @@ impl Workbench {
                     document_id,
                     target_path,
                 } => {
+                    let target_item_id = self
+                        .find_representative_item(document_id, workflow.single_target, cx)
+                        .map(|item| item.item_id());
+                    self.active_close = Some(workflow);
+                    if cx
+                        .try_global::<crate::contracts::ConflictHostHandle>()
+                        .is_some()
+                    {
+                        if self.open_conflict_chooser_for_close(
+                            document_id,
+                            target_path,
+                            window,
+                            cx,
+                        ) {
+                            return CloseStepOutcome::AwaitingUserInput;
+                        }
+                        // 新冲突宿主已安装时禁止回流旧差异模态；无法冻结绑定时中止关闭并提示。
+                        let message = crate::workbench::conflict_entry::notice_text(
+                            cx,
+                            "无法建立冲突绑定，请重新保存或查看差异",
+                            "Could not bind the conflict; save again or view the differences",
+                        );
+                        if let Some(mut workflow) = self.active_close.take() {
+                            let is_window = workflow.state.scope() == CloseTargetScope::Window;
+                            let _ = workflow.state.choose_cancel();
+                            if is_window {
+                                cx.emit(WorkbenchEvent::WindowCloseAborted);
+                            }
+                        }
+                        let _ = self.overlays.close_modal(window, cx);
+                        self.push_notice(NoticeLevel::Warning, message, cx);
+                        return CloseStepOutcome::AwaitingUserInput;
+                    }
+                    // 无冲突宿主的旧回退：保持旧安全差异弹窗与既有回归行为。
                     let strings = current_i18n(cx);
                     let message = strings
                         .shell
                         .external_change_disk_modified_template
                         .replace("{path}", &target_path.display().to_string());
-                    let target_item_id = self
-                        .find_representative_item(document_id, workflow.single_target, cx)
-                        .map(|item| item.item_id());
-                    self.active_close = Some(workflow);
                     self.open_external_conflict_with_diff(
                         document_id,
                         target_path,
@@ -319,6 +349,18 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let origin_documents = self
+            .pane_tree
+            .pane(pane_id)
+            .map(|leaf| {
+                leaf.tabs()
+                    .iter()
+                    .filter_map(|entry| {
+                        crate::document_diff::conflict_diff_origin_document_id(&entry.item, cx)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let (tab_ids, document_ids): (Vec<TabId>, Vec<DocumentId>) = self
             .pane_tree
             .pane(pane_id)
@@ -347,7 +389,9 @@ impl Workbench {
         for document_id in document_ids {
             self.forget_diff_document_if_unmounted(document_id, cx);
         }
-        self.restore_focus_after_tab_close(window, cx);
+        if !self.focus_first_conflict_origin(&origin_documents, window, cx) {
+            self.restore_focus_after_tab_close(window, cx);
+        }
         cx.notify();
     }
 
@@ -358,18 +402,55 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let document_id = self
-            .pane_tree
-            .tab(pane_id, tab_id)
-            .and_then(|entry| entry.item.shared_document_id(cx));
+        let closed_entry = self.pane_tree.tab(pane_id, tab_id);
+        let document_id = closed_entry.and_then(|entry| entry.item.shared_document_id(cx));
+        let origin = closed_entry.and_then(|entry| {
+            crate::document_diff::conflict_diff_origin_document_id(&entry.item, cx)
+        });
         if let Ok(removed) = self.pane_tree.close_tab_entry(pane_id, tab_id) {
             self.record_closed_tab(pane_id, &removed, cx);
         }
         if let Some(document_id) = document_id {
             self.forget_diff_document_if_unmounted(document_id, cx);
         }
-        self.restore_focus_after_tab_close(window, cx);
+        if !origin
+            .map(|document_id| self.focus_first_conflict_origin(&[document_id], window, cx))
+            .unwrap_or(false)
+        {
+            self.restore_focus_after_tab_close(window, cx);
+        }
         cx.notify();
+    }
+
+    /// 关闭独立 Diff 标签后优先回到仍挂载的原稿标签，符合“关闭比较不丢原稿”的焦点预期。
+    fn focus_first_conflict_origin(
+        &mut self,
+        origins: &[DocumentId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let focused_pane = self.focused_pane_id();
+        let mut fallback = None;
+        for origin in origins {
+            for (pane_id, tab_id, _item) in self.pane_tree.items_for_document(*origin, cx) {
+                if pane_id == focused_pane {
+                    fallback = Some((pane_id, tab_id));
+                    break;
+                }
+                if fallback.is_none() {
+                    fallback = Some((pane_id, tab_id));
+                }
+            }
+            if fallback.is_some() {
+                break;
+            }
+        }
+        if let Some((pane_id, tab_id)) = fallback {
+            let _ = self.set_active_tab(pane_id, tab_id, window, cx);
+            true
+        } else {
+            false
+        }
     }
 
     /// 关闭标签或窗格后同步焦点：仍有焦点文档时聚焦该文档，无标签时立即切回 `self.focus_handle` 保障空态快捷键可用。

@@ -76,6 +76,7 @@ impl StandardChromeSlot {
         let eol_wb = workbench.clone();
         let custom_wb = workbench.clone();
         let overflow_wb = workbench.clone();
+        let conflict_wb = workbench.clone();
         let status_bar_callbacks = StatusBarCallbacks {
             on_open_mode_picker: Some(Rc::new(move |window, cx| {
                 let _ = mode_wb.update(cx, |wb, cx| {
@@ -120,6 +121,19 @@ impl StandardChromeSlot {
                     } else {
                         let _ = open_status_overflow_picker(wb, options, cx);
                     }
+                });
+            })),
+            on_open_conflict: Some(Rc::new(move |indicator, window, cx| {
+                let _ = conflict_wb.update(cx, |wb, cx| {
+                    let _ = wb.open_conflict_diff_for_indicator(
+                        indicator.document_id,
+                        indicator.item_id,
+                        indicator.pane_id,
+                        indicator.tab_id,
+                        &indicator.path,
+                        window,
+                        cx,
+                    );
                 });
             })),
             ..StatusBarCallbacks::default()

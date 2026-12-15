@@ -19,8 +19,8 @@ use gmark_ui::{
 };
 use gpui::{App, Context, Hsla, SharedString, Window};
 
-use crate::chrome::ChromeSnapshot;
 use crate::chrome::command_palette_catalog::typst_export_i18n;
+use crate::chrome::{ChromeSnapshot, ConflictIndicator};
 use crate::contracts::{DocumentCommand, NoticeLevel, OverlayMenuEntry};
 use crate::i18n::{current_i18n, is_chinese_strings, localize_mode_label};
 use crate::overlay::{StatusPickerOverlay, TransientOverlayState};
@@ -104,6 +104,9 @@ pub type StatusBarCustomActionCallback = Rc<dyn Fn(&str, &mut Window, &mut App) 
 /// 状态栏窄屏溢出菜单展开回调，接收当帧被折叠的溢出条目列表。
 pub type StatusBarOverflowCallback =
     Rc<dyn Fn(Vec<OverlayMenuEntry>, &mut Window, &mut App) + 'static>;
+/// 状态栏冲突入口回调，渲染时冻结原文档指示，避免点击时误用当前焦点标签。
+pub type StatusBarConflictCallback =
+    Rc<dyn Fn(&ConflictIndicator, &mut Window, &mut App) + 'static>;
 
 /// 注入到状态栏渲染器的宿主交互回调。
 ///
@@ -118,6 +121,7 @@ pub struct StatusBarCallbacks {
     pub on_open_line_ending_picker: Option<StatusBarActionCallback>,
     pub on_custom_button: Option<StatusBarCustomActionCallback>,
     pub on_open_overflow_picker: Option<StatusBarOverflowCallback>,
+    pub on_open_conflict: Option<StatusBarConflictCallback>,
     pub workspace_sidebar_open: bool,
     pub workspace_search_active: bool,
     pub document_sidebar_open: bool,
@@ -161,6 +165,7 @@ pub struct StatusBarDisplaySummary {
     pub cursor_text: Option<SharedString>,
     pub word_count_text: Option<SharedString>,
     pub shared_views_label: Option<SharedString>,
+    pub conflict_label: Option<SharedString>,
     pub read_only: bool,
     pub notice: Option<(NoticeLevel, SharedString)>,
     pub custom_segment_labels: Vec<SharedString>,
@@ -237,6 +242,16 @@ pub fn summarize_status_bar_localized(
             SharedString::from(format!("Shared · {count} views"))
         }
     });
+    let conflict_label = snapshot.focused_conflict.as_ref().map(|indicator| {
+        SharedString::from(match indicator.kind {
+            crate::overlay::ConflictChooserKind::Modified => {
+                strings.shell.conflict_status_modified.clone()
+            }
+            crate::overlay::ConflictChooserKind::Deleted => {
+                strings.shell.conflict_status_deleted.clone()
+            }
+        })
+    });
     let read_only = contrib.read_only || snapshot.capabilities.read_only_forced;
     let is_paged_source = is_paged_source_snapshot(snapshot);
     let mode_picker_enabled = supports_canonical_mode_picker(snapshot);
@@ -273,6 +288,7 @@ pub fn summarize_status_bar_localized(
         cursor_text,
         word_count_text,
         shared_views_label,
+        conflict_label,
         read_only,
         notice: snapshot.notice.clone(),
         custom_segment_labels: contrib

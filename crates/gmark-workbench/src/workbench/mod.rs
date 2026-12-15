@@ -13,6 +13,7 @@
 mod client_window_decoration;
 mod close;
 mod close_exec;
+pub(crate) mod conflict_entry;
 mod document_diff_actions;
 mod empty_state;
 mod events;
@@ -488,6 +489,18 @@ impl Workbench {
         let Some(item) = self.pane_tree.focused_item() else {
             return CommandDispatchResult::Ignored;
         };
+        if matches!(command, DocumentCommand::Save)
+            && self.intercept_conflicted_save(&item, window, cx)
+        {
+            cx.notify();
+            return CommandDispatchResult::Handled;
+        }
+        if matches!(command, DocumentCommand::SaveAs)
+            && self.intercept_conflicted_save_as(&item, window, cx)
+        {
+            cx.notify();
+            return CommandDispatchResult::Handled;
+        }
         match &command {
             DocumentCommand::SaveAs if item.capabilities(cx).saveable => {
                 if self.trigger_host_save_as(false, None, window, cx) {
@@ -523,6 +536,11 @@ impl Workbench {
             DocumentCommand::SetViewMode(m) => Some(m.clone()),
             _ => None,
         };
+        if matches!(command, DocumentCommand::Save) {
+            // 仅普通手动保存派发到插件：若首次保存才发现磁盘冲突，插件回传事件需凭此资格弹小框；
+            // 自动保存与后台监听不经过本入口，因此不会抢焦点或弹窗。
+            self.note_manual_save_pending(item.item_id());
+        }
         let result = item.dispatch_command(command, window, cx);
         if is_doc_info && matches!(result, CommandDispatchResult::Unsupported(_)) {
             self.open_fallback_document_info_modal(&item, cx);

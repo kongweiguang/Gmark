@@ -6,10 +6,12 @@ use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityActi
 use gpui::{App, Context, Focusable as _, SharedString, WeakEntity, Window};
 
 use crate::chrome::WorkbenchChromeSlot;
-use crate::contracts::{AnyPaneItem, NoticeLevel, OverlayRequest, PaneItemEvent, PaneItemId};
+use crate::contracts::{
+    AnyPaneItem, DocumentCommand, NoticeLevel, OverlayRequest, PaneItemEvent, PaneItemId,
+};
 use crate::overlay::{
     ContextMenuOverlay, EncodingConversionModal, ExportProgressModal, InfoModal, ModalDialogState,
-    ModalFocusState, OverlayDismissOutcome, TransientOverlayState,
+    ModalFocusControl, ModalFocusState, OverlayDismissOutcome, TransientOverlayState,
 };
 use crate::pane_tree::{PaneError, PaneId, TabId};
 
@@ -57,12 +59,23 @@ impl Workbench {
     }
 
     /// 将无障碍语义动作路由至当前焦点窗格项。
+    ///
+    /// UIA `Save` 必须走与 Ctrl+S/文件菜单相同的壳层命令入口，才能命中已知冲突小框与
+    /// 首次保存事件资格；直接下发给插件会绕过 B 的冲突拦截。
     pub fn dispatch_accessibility_action(
         &mut self,
         action: PaneAccessibilityAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if matches!(action, PaneAccessibilityAction::ActivateSave) {
+            let result = self.dispatch_document_command(DocumentCommand::Save, window, cx);
+            let handled = !matches!(result, crate::contracts::CommandDispatchResult::Ignored);
+            if handled {
+                cx.notify();
+            }
+            return handled;
+        }
         let Some(item) = self.pane_tree.focused_item() else {
             return false;
         };
@@ -103,6 +116,16 @@ impl Workbench {
                 .is_some_and(|existing| existing.kind_name() == modal.kind_name());
         self.prepare_modal_aux_state(&modal, cx);
         let restore = self.current_restore_focus(cx);
+        let preferred_default = match &modal {
+            ModalDialogState::ConflictChooser(data) if data.confirm.is_none() => {
+                if data.is_deleted() {
+                    Some(ModalFocusControl::ConflictSaveCopy)
+                } else {
+                    Some(ModalFocusControl::ConflictViewDiff)
+                }
+            }
+            _ => None,
+        };
         let modal_focus = if preserve_focus {
             self.overlays
                 .modal_focus_state()
@@ -114,7 +137,11 @@ impl Workbench {
                 .resource_title_input
                 .as_ref()
                 .map(|input| input.read(cx).focus_handle(cx));
-            Some(ModalFocusState::new(cx, input_handle))
+            Some(ModalFocusState::new_with_default(
+                cx,
+                input_handle,
+                preferred_default,
+            ))
         };
         self.overlays
             .open_modal_with_focus(modal, restore, modal_focus);
@@ -292,6 +319,7 @@ impl Workbench {
     ) {
         match event {
             PaneItemEvent::DirtyChanged { item_id, dirty } => {
+                self.clear_manual_save_pending(item_id);
                 if !dirty
                     && let Some(document_id) = self
                         .pane_tree
@@ -365,8 +393,24 @@ impl Workbench {
                     });
                 }
             }
-            PaneItemEvent::Notice { level, message, .. } => {
-                self.push_notice(level, message, cx);
+            PaneItemEvent::Notice {
+                item_id,
+                level,
+                message,
+            } => {
+                // 外部冲突期间插件旧警告不再挤占底栏：冲突入口统一由可点击冲突提示表达，
+                // 避免用户同时看到旧“请重新加载/覆盖”通知与新入口两条文案。
+                let item_in_conflict = cx
+                    .try_global::<crate::contracts::ConflictHostHandle>()
+                    .is_some()
+                    && self
+                        .pane_tree
+                        .find_item(item_id)
+                        .and_then(|(pane_id, tab_id)| self.pane_tree.tab(pane_id, tab_id))
+                        .is_some_and(|entry| entry.item.has_external_conflict(cx));
+                if !item_in_conflict {
+                    self.push_notice(level, message, cx);
+                }
             }
         }
     }
@@ -443,6 +487,15 @@ impl Workbench {
                     });
                     self.open_modal_bound(modal, Some(item.item_id()), cx);
                 } else if kind.as_ref() == "external_conflict" {
+                    if cx
+                        .try_global::<crate::contracts::ConflictHostHandle>()
+                        .is_some()
+                    {
+                        // 新交互禁止回流旧差异模态：手动保存触发的首次冲突开轻量小框，
+                        // 自动保存/后台检测只刷新状态重绘。
+                        self.handle_external_conflict_overlay_event(item_id, window, cx);
+                        return;
+                    }
                     let item = item_id
                         .and_then(|id| self.pane_tree.find_item(id))
                         .and_then(|(pane_id, tab_id)| {

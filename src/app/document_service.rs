@@ -28,6 +28,8 @@ use gpui::{App, Global};
 pub(crate) use gmark_application::DocumentServiceError;
 use gmark_application::{DocumentProbePort, FileWatchHandle, FileWatchSignal, FileWatcherPort};
 
+mod conflict_diff_port;
+mod conflict_host;
 mod diff_host;
 #[path = "document_service_types.rs"]
 mod types;
@@ -109,16 +111,29 @@ impl DocumentService {
         }
     }
 
-    /// 在 GPUI 应用上下文中安装全局文档服务与差异桥接句柄，供工作台读写共享快照与事务。
+    /// 在 GPUI 应用上下文中安装全局文档服务、差异桥接与冲突安全端口句柄。
     pub(crate) fn init(cx: &mut App) {
         let service = Self::new();
-        let host = diff_host::RootDocumentDiffHost::new(
+        let diff_host: Arc<dyn gmark_workbench::document_diff::DocumentDiffHost> =
+            Arc::new(diff_host::RootDocumentDiffHost::new(
+                service.inner.clone(),
+                Arc::clone(&service.diff_state),
+            ));
+        let conflict_host = Arc::new(conflict_host::RootConflictHost::new(
             service.inner.clone(),
-            Arc::clone(&service.diff_state),
-        );
+            Arc::clone(&diff_host),
+        ));
         cx.set_global(service);
         cx.set_global(gmark_workbench::contracts::DocumentDiffHostHandle::new(
-            Arc::new(host),
+            Arc::clone(&diff_host),
+        ));
+        let conflict_trait_host: Arc<dyn gmark_workbench::contracts::ConflictHost> =
+            Arc::clone(&conflict_host) as Arc<dyn gmark_workbench::contracts::ConflictHost>;
+        cx.set_global(gmark_workbench::contracts::ConflictHostHandle::new(
+            conflict_trait_host,
+        ));
+        cx.set_global(gmark_workbench::document_diff::ConflictDiffPortHandle::new(
+            conflict_diff_port::installable_port(conflict_host),
         ));
     }
 
