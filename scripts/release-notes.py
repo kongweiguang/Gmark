@@ -70,10 +70,6 @@ PRERELEASE_NOTICE_ITEMS = (
     "Gmark 以 GPL-3.0-or-later 开源。",
 )
 
-STABLE_INTRO = "这是 Gmark 正式版。"
-PRERELEASE_INTRO = "这是 Gmark 预发布版，用于验证安装与更新流程；重要文档请先备份。"
-
-
 def classify(subject: str) -> tuple[str, str] | None:
     """把单条提交标题映射为（分节，说明）；返回 None 表示不进入发布说明。
 
@@ -119,18 +115,16 @@ def render(
     intro: str | None = None,
     notices: tuple[str, ...] | list[str] | None = None,
 ) -> str:
-    """渲染统一发布说明；默认推断预发布状态，历史重建可覆盖简介与注意事项。
+    """渲染统一发布说明；默认直接进入变更分节，历史重建可补充特殊简介与注意事项。
 
-    固定顺序让读者先看这版改了什么，再看下载方式与限制。历史版本存在专属迁移或验证
-    边界，因此保留可选的 intro/notices 覆盖，但分节顺序、空分节省略与提交行始终一致。
+    版本号、正式版或预发布状态已经由标题和注意事项说明，不再重复输出“这是正式版”一类
+    套话；固定顺序让读者先看这版改了什么，再看下载方式与限制。历史版本存在专属迁移或
+    验证边界，因此保留可选的 intro/notices 覆盖，但分节顺序、空分节省略与提交行始终一致。
     """
     is_prerelease = ("-" in version) if prerelease is None else prerelease
-    lines = [f"**Gmark {version}**", ""]
-    lines.append(
-        intro
-        if intro is not None
-        else (PRERELEASE_INTRO if is_prerelease else STABLE_INTRO)
-    )
+    lines = [f"**Gmark {version}**"]
+    if intro:
+        lines.extend(["", intro])
 
     populated = [section for section in SECTION_ORDER if sections.get(section)]
     if populated:

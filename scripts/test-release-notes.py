@@ -104,21 +104,22 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("提交：`abc123`", rendered)
 
     def test_stable_notes_describe_gmark_installers_and_updater_notices(self) -> None:
-        """正式版必须保留 Gmark 自己的签名更新、未签名警告与许可证说明。"""
+        """正式版必须保留专属更新边界，但不应重复输出“这是正式版”的套话。"""
         rendered = release_notes.render("0.2.22", {}, "abc123")
 
-        self.assertIn("这是 Gmark 正式版。", rendered)
+        self.assertNotIn("这是 Gmark 正式版。", rendered)
         self.assertIn("签名更新清单", rendered)
         self.assertIn("checksums-gmark-installers.txt", rendered)
         self.assertIn("Velopack", rendered)
         self.assertIn("GPL-3.0-or-later", rendered)
         self.assertNotIn("预发布", rendered)
 
-    def test_prerelease_notes_use_prerelease_intro_and_notices(self) -> None:
-        """预发布版本要说明验证用途，不能复用正式版的完整更新承诺。"""
+    def test_prerelease_notes_use_prerelease_notices(self) -> None:
+        """预发布版本要在注意项中说明备份要求，且不复用正式版更新承诺。"""
         rendered = release_notes.render("0.2.22-rc.1", {}, "abc123")
 
-        self.assertIn("预发布版", rendered)
+        self.assertNotIn("这是 Gmark 预发布版", rendered)
+        self.assertIn("预发布测试版", rendered)
         self.assertIn("备份", rendered)
         self.assertNotIn("从修复版本开始", rendered)
 
