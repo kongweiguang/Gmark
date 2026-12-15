@@ -299,6 +299,23 @@ try {
     Assert-TestCondition ([int]$parsedSummary.groups.g.metrics.elapsed_ms.n -eq 2) 'written summary valid n mismatch'
     Assert-TestCondition ([int]$parsedInvalid.count -eq 3 -and @($parsedInvalid.invalid_samples).Count -eq 3) 'invalid-samples file count mismatch'
     Assert-TestCondition (Assert-BenchSummaryConsistency -Summary $parsedSummary) 'JSON-deserialized summary must remain consistent'
+    Assert-TestCondition ([int]$summary.p95_stable_min_samples -eq 10) 'P95 stability threshold must be 10 samples'
+    Assert-TestCondition (-not [bool]$g.metrics['elapsed_ms'].p95_stable) 'n=2 P95 must be marked descriptive, not stable'
+    Assert-TestCondition ([double]$g.metrics['elapsed_ms'].p95 -eq 20.0) 'legacy descriptive P95 numeric value stays backward-compatible'
+
+    $singleSummary = New-BenchSummary -Records @(
+        [ordered]@{ scenario = 'demo'; group = 'single'; status = 'ok'; metrics = [ordered]@{ elapsed_ms = 42.0; typing_phase = 'first' } }
+    )
+    $singleMetric = $singleSummary.groups['single'].metrics['elapsed_ms']
+    Assert-TestCondition ([int]$singleMetric.n -eq 1 -and [double]$singleMetric.p95 -eq 42.0) 'n=1 descriptive P95 stays readable for old data'
+    Assert-TestCondition (-not [bool]$singleMetric.p95_stable) 'n=1 P95 must never be marked stable'
+    Assert-TestCondition ([string]$singleMetric.p95_note -like '*n=1 p95=max*') 'n=1 P95 note must explain misuse boundary'
+    $stableRecords = @(1..10 | ForEach-Object {
+        [ordered]@{ scenario = 'demo'; group = 'stable'; status = 'ok'; metrics = [ordered]@{ elapsed_ms = [double]$_; typing_phase = if ($_ -eq 1) { 'first' } else { 'steady' } } }
+    })
+    $stableSummary = New-BenchSummary -Records $stableRecords
+    Assert-TestCondition ([bool]$stableSummary.groups['stable'].metrics['elapsed_ms'].p95_stable) 'n=10 P95 must be marked stable'
+    Assert-TestCondition (-not $stableSummary.groups['stable'].metrics.Contains('typing_phase')) 'non-numeric typing_phase must stay raw-only, not a metric'
 
     $corrupt = $summary | ConvertTo-Json -Depth 14 | ConvertFrom-Json
     $corrupt.groups.g.metrics.elapsed_ms.n = 3

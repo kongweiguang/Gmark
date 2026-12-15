@@ -436,6 +436,8 @@ function Get-BenchPercentile {
     return $sorted[[Math]::Max(0, [Math]::Min($index, $sorted.Count - 1))]
 }
 
+$script:BenchStableP95MinSamples = 10
+
 function New-BenchSummary {
     param(
         [Parameter(Mandatory = $true)][object[]]$Records,
@@ -444,6 +446,8 @@ function New-BenchSummary {
     # Successful latency percentiles include status=ok samples only. Timeout,
     # failed, error, and meta records are counted separately and invalid records
     # are copied into an independent invalid_samples array for reporting.
+    # Percentile numbers stay backward-compatible for old summaries, but P95
+    # target conclusions require n>=10 (n=1 p95=max is descriptive, not stable).
     $groups = @{}
     $invalidSamples = [Collections.Generic.List[object]]::new()
     $statusCounts = [ordered]@{ ok = 0; meta = 0; invalid = 0; timeout = 0; failed = 0; error = 0; other = 0 }
@@ -525,6 +529,7 @@ function New-BenchSummary {
         foreach ($metricName in ($entry.values.Keys | Sort-Object)) {
             $values = $entry.values[$metricName].ToArray()
             $sorted = @($values | Sort-Object)
+            $stableP95 = ($values.Count -ge $script:BenchStableP95MinSamples)
             $metricsSummary[$metricName] = [ordered]@{
                 n = $values.Count
                 min = [Math]::Round($sorted[0], 3)
@@ -533,6 +538,8 @@ function New-BenchSummary {
                 p99 = [Math]::Round((Get-BenchPercentile $values 0.99), 3)
                 max = [Math]::Round($sorted[$sorted.Count - 1], 3)
                 mean = [Math]::Round((($values | Measure-Object -Average).Average), 3)
+                p95_stable = $stableP95
+                p95_note = if ($stableP95) { 'stable: n>=10' } else { 'descriptive only: n<10; n=1 p95=max must not be reported as a stable P95' }
             }
         }
         $summaryGroups[$key] = [ordered]@{
@@ -554,6 +561,8 @@ function New-BenchSummary {
     foreach ($key in $Metadata.Keys) { $summary[$key] = $Metadata[$key] }
     $summary['percentile_method'] = 'nearest-rank ceil(p*n)-1'
     $summary['metric_sample_policy'] = 'ok_only; meta, timeout, failed, error, and other statuses are excluded from latency percentiles'
+    $summary['p95_stable_min_samples'] = $script:BenchStableP95MinSamples
+    $summary['p95_policy'] = 'p50/p95/p99 remain descriptive actual-n values; stable P95 target conclusions require n>=10 (p95_stable=true); n=1 p95=max is not a stable P95'
     $summary['records_total'] = $considered
     $summary['status_counts'] = $statusCounts
     $summary['groups'] = $summaryGroups

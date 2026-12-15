@@ -2,10 +2,12 @@
 
 """Generate deterministic, repeatable GMark editor benchmark fixtures.
 
-The fixtures deliberately stay outside gmark-docs and the repository so large
-files never pollute user-authored samples. Every size target is exact in bytes
-(or exact in physical lines for the 100k-line fixture); a manifest records the
-SHA-256, line count, and generation parameters needed to reproduce a run.
+The mixed fixtures deliberately stay outside gmark-docs and the repository so
+large files never pollute user-authored samples. Every size target is exact in
+bytes (or exact in physical lines for the 100k-line fixture); a manifest records
+the SHA-256, line count, and generation parameters needed to reproduce a run.
+Two small ordinary-prose fixtures (short/long alternating paragraphs) mirror
+the internal probe model for exact head/mid/end line checks.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import sys
 from pathlib import Path
 
 AUTHOR = "kongweiguang"
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 
 ASSET_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120" viewBox="0 0 320 120">
   <rect width="320" height="120" rx="8" fill="#f4f1ea"/>
@@ -197,6 +199,47 @@ def write_exact_lines(path: Path, target_lines: int) -> dict[str, object]:
     }
 
 
+def build_plain_paragraph_fixture(paragraph_count: int) -> str:
+    """Build ordinary alternating short/long paragraphs without rich Markdown.
+
+    Short paragraphs use even indices and long paragraphs odd indices; each is
+    one physical line, separated by one blank line, with a trailing newline.
+    This matches internal_performance_probe_tests.rs build_mixed_paragraph_fixture
+    so typing_plain/proof_plain can target real prose lines (1/501/999 and
+    1/50001/99999) instead of headings or tables from the mixed fixture.
+    """
+    parts: list[str] = []
+    for index in range(paragraph_count):
+        if index > 0:
+            parts.append("\n\n")
+        if index % 2 == 0:
+            parts.append(f"Paragraph {index} short line.")
+        else:
+            parts.append(f"Paragraph {index} long line")
+            parts.append(
+                " with ordinary words and phrases for local typing checks; "
+                "repeated mixed short and long paragraph text."
+            )
+    parts.append("\n")
+    return "".join(parts)
+
+
+def write_plain_paragraph_fixture(path: Path, paragraph_count: int) -> dict[str, object]:
+    """Write the exact UTF-8 LF plain fixture and verify probe-identical bytes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = build_plain_paragraph_fixture(paragraph_count).encode("utf-8")
+    expected_size = 38639 if paragraph_count == 500 else 3963889
+    if len(data) != expected_size:
+        raise SystemExit(f"Unexpected plain fixture size for {path}: {len(data)} != {expected_size}")
+    path.write_bytes(data)
+    return {
+        "size_bytes": len(data),
+        "lines": len(data.decode("utf-8").split("\n")),
+        "paragraphs": paragraph_count,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
 def main() -> int:
     """Create the complete fixture matrix plus a reproducible manifest."""
     parser = argparse.ArgumentParser()
@@ -291,6 +334,40 @@ def main() -> int:
                 "label": label,
                 "path": str(lines_path),
                 "target_lines": target_lines,
+                **info,
+            }
+        )
+
+    for name, paragraph_count, label, target_zero, target_one in [
+        ("plain-1k-lines.md", 500, "1k ordinary paragraphs", [0, 500, 998], [1, 501, 999]),
+        ("plain-100k-lines.md", 50000, "100k ordinary paragraphs", [0, 50000, 99998], [1, 50001, 99999]),
+    ]:
+        plain_path = out / name
+        expected_data = build_plain_paragraph_fixture(paragraph_count).encode("utf-8")
+        if args.verify_only:
+            if not plain_path.is_file():
+                raise SystemExit(f"Missing fixture: {plain_path}")
+            actual_data = plain_path.read_bytes()
+            if actual_data != expected_data:
+                raise SystemExit(f"Plain fixture content mismatch: {plain_path}")
+            info = {
+                "size_bytes": len(actual_data),
+                "lines": len(actual_data.decode("utf-8").split("\n")),
+                "paragraphs": paragraph_count,
+                "sha256": hashlib.sha256(actual_data).hexdigest(),
+            }
+        else:
+            print(f"generating {name} ({label})...", flush=True)
+            info = write_plain_paragraph_fixture(plain_path, paragraph_count)
+        manifest["fixtures"].append(
+            {
+                "name": name,
+                "label": label,
+                "path": str(plain_path),
+                "fixture_kind": "ordinary_alternating_paragraphs",
+                "target_source_lines_zero_based": target_zero,
+                "target_lines_one_based": target_one,
+                "rich_markdown_constructs": False,
                 **info,
             }
         )

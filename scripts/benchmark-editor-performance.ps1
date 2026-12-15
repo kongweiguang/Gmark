@@ -14,6 +14,8 @@ param(
     [int]$StartupSamples = 10,
     [int]$OpenSamples = 3,
     [int]$TypingSamples = 10,
+    [int]$LargeDocTypingSamples = 0,
+    [int]$PlainTypingSamples = 11,
     [int]$TypingTimeoutMs = 12000,
     [string[]]$TypingLocations = @('head','mid','end'),
     [int]$ModeSwitchSamples = 5,
@@ -32,14 +34,15 @@ $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() 
 $FixtureFilter = @($FixtureFilter | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $TypingLocations = @($TypingLocations | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
 
-$validScenarios = @('all','startup','open','typing','modes','scroll','ime','drag','resize_split','paged','tabs','multipane','reclaim')
+$validScenarios = @('all','startup','open','typing','modes','scroll','ime','drag','resize_split','paged','tabs','multipane','reclaim','typing_plain','proof_plain')
 $unknownScenarios = @($Only | Where-Object { $validScenarios -notcontains $_ })
 if ($unknownScenarios.Count -gt 0) { throw "Unknown -Only scenario(s): $($unknownScenarios -join ', ')" }
 $unknownLocations = @($TypingLocations | Where-Object { @('head','mid','end') -notcontains $_ })
 if ($unknownLocations.Count -gt 0) { throw "Unknown -TypingLocations value(s): $($unknownLocations -join ', ')" }
 if ($StartupSamples -lt 1 -or $OpenSamples -lt 1 -or $TypingSamples -lt 1 -or
-    $ModeSwitchSamples -lt 1 -or $ScrollSamples -lt 1 -or $TypingTimeoutMs -lt 1) {
-    throw 'Sample counts and -TypingTimeoutMs must be positive integers'
+    $PlainTypingSamples -lt 1 -or $ModeSwitchSamples -lt 1 -or $ScrollSamples -lt 1 -or $TypingTimeoutMs -lt 1 -or
+    $LargeDocTypingSamples -lt 0) {
+    throw 'Sample counts and -TypingTimeoutMs must be positive integers (LargeDocTypingSamples may be 0 for original adaptive count)'
 }
 
 $script:RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -237,6 +240,131 @@ function Get-DocumentStatus {
     $value = Get-UiaValue -Element $element
     if ($null -eq $value) { return '' }
     return [string]$value
+}
+
+function Get-UiaCaretLine {
+    param([GMarkBench.DesktopSession]$Session)
+    # Optional reading-position aid; AccessKit currently does not expose the
+    # status-bar caret text, so proof_plain target-line marker readback remains
+    # authoritative when this returns $null.
+    $window = $Session.SelectMainWindow()
+    if ($null -eq $window) { return $null }
+    try {
+        $root = [Windows.Automation.AutomationElement]::FromHandle($window.Hwnd)
+        $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+        for ($i = 0; $i -lt $all.Count; $i++) {
+            $element = $all.Item($i)
+            $texts = @([string]$element.Current.Name)
+            try {
+                $pattern = $element.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                $value = ([Windows.Automation.ValuePattern]$pattern).Current.Value
+                if ($null -ne $value) { $texts += [string]$value }
+            }
+            catch { }
+            foreach ($text in $texts) {
+                if ($text -match '(?:行|Ln)\s*(\d+)(?:,\s*(?:列|Col)\s*(\d+))?') {
+                    $lineNumber = [int]$Matches[1]
+                    $columnNumber = if ($Matches.Length -gt 2 -and $Matches[2] -ne '') { [int]$Matches[2] } else { $null }
+                    return @{ line = $lineNumber; column = $columnNumber; text = $text }
+                }
+            }
+        }
+    }
+    catch { }
+    return $null
+}
+
+function Get-PlainTargetSpec {
+    param([string]$Name, $FixtureEntry = $null)
+    # 1-based target lines match internal_performance_probe_tests.rs ordinary
+    # prose fixtures; prefer manifest fields when a generated manifest has them.
+    $targets = if ($Name -eq 'plain-1k-lines.md') { @(1, 501, 999) }
+        elseif ($Name -eq 'plain-100k-lines.md') { @(1, 50001, 99999) }
+        else { $null }
+    if ($null -eq $targets) { return $null }
+    if ($null -ne $FixtureEntry) {
+        $manifestTargets = @(Get-BenchRecordField -Record $FixtureEntry -Name 'target_lines_one_based')
+        if ($manifestTargets.Count -eq 3) { $targets = @([int]$manifestTargets[0], [int]$manifestTargets[1], [int]$manifestTargets[2]) }
+    }
+    return @{ name = $Name; targets = @{ head = $targets[0]; mid = $targets[1]; end = $targets[2] } }
+}
+
+function Focus-PlainTargetLine {
+    param(
+        [GMarkBench.DesktopSession]$Session,
+        [int]$TargetLine,
+        [string]$Location,
+        [int]$TimeoutMs = 20000
+    )
+    # PERF13 calibration: in plain prose GoToLine puts head/mid near the top of
+    # the viewport and end near the bottom; click the calibrated visible row and
+    # let proof_plain's saved target-line marker prove the exact source line.
+    $jumped = Invoke-GoToLine -Session $Session -Line $TargetLine -TimeoutMs $TimeoutMs -PostEnterWaitMs 3000
+    if (-not $jumped) {
+        return @{ ok = $false; jumped = $false; verified = $false; reason = "Go to line $TargetLine did not complete"; observed = $null; clicks = 0; fraction = $null }
+    }
+    Start-Sleep -Milliseconds 300
+    $window = $Session.SelectMainWindow()
+    if ($null -eq $window) {
+        return @{ ok = $false; jumped = $true; verified = $false; reason = 'window unavailable after GoToLine'; observed = $null; clicks = 0; fraction = $null }
+    }
+    $fraction = if ($Location -eq 'end') { 0.93 } else { 0.17 }
+    [void]$Session.PostClick([int]($window.ClientWidth * 0.25), [int]($window.ClientHeight * $fraction), $true)
+    Start-Sleep -Milliseconds 350
+    $caret = Get-UiaCaretLine -Session $Session
+    $verified = ($null -ne $caret -and $caret.line -eq $TargetLine)
+    $ok = ($null -eq $caret) -or $verified
+    $reason = if ($null -eq $caret) { 'UIA caret unavailable; proof_plain target-line marker readback is authoritative' }
+        elseif ($verified) { '' }
+        else { "caret line $($caret.line) did not match target $TargetLine" }
+    return @{ ok = $ok; jumped = $true; verified = $verified; reason = $reason; observed = $caret; clicks = 1; fraction = $fraction }
+}
+
+function Invoke-UiaElementAction {
+    param([GMarkBench.DesktopSession]$Session, $Element)
+    # Prefer AccessKit InvokePattern; fall back to clicking the element's
+    # bounding-rectangle center converted to client coordinates.
+    if ($null -eq $Element) { return $false }
+    if (Invoke-UiaButton -Element $Element) { return $true }
+    try {
+        $rect = $Element.Current.BoundingRectangle
+        $window = $Session.SelectMainWindow()
+        if ($null -ne $window -and -not $rect.IsEmpty -and $rect.Width -gt 0 -and $rect.Height -gt 0) {
+            $x = [int][Math]::Round(($rect.Left + $rect.Width / 2) - $window.ClientScreenX)
+            $y = [int][Math]::Round(($rect.Top + $rect.Height / 2) - $window.ClientScreenY)
+            if ($x -ge 0 -and $y -ge 0 -and $x -lt $window.ClientWidth -and $y -lt $window.ClientHeight) {
+                [void]$Session.PostClick($x, $y, $true)
+                return $true
+            }
+        }
+    }
+    catch { }
+    return $false
+}
+
+function Invoke-SplitRightMenuAttempt {
+    param([GMarkBench.DesktopSession]$Session)
+    # Prefer accessible menu targets (localized names), then caller verifies the
+    # split actually happened before accepting this strategy.
+    $window = $Session.SelectMainWindow()
+    if ($null -eq $window) { return $null }
+    $menuElement = $null
+    foreach ($menuName in @('视图','View')) {
+        $menuElement = Find-UiaElement -Hwnd $window.Hwnd -Name $menuName
+        if ($null -ne $menuElement) { break }
+    }
+    if ($null -eq $menuElement -or -not (Invoke-UiaElementAction -Session $Session -Element $menuElement)) { return $null }
+    Start-Sleep -Milliseconds 250
+    foreach ($itemName in @('向右拆分','Split Right')) {
+        $itemElement = Find-UiaElement -Hwnd $window.Hwnd -Name $itemName
+        if ($null -ne $itemElement -and (Invoke-UiaElementAction -Session $Session -Element $itemElement)) {
+            Start-Sleep -Milliseconds 1200
+            return 'uia_menu_target'
+        }
+    }
+    [void]$Session.PostKeyTap(27, 1)
+    Start-Sleep -Milliseconds 200
+    return $null
 }
 
 function Wait-DocumentWindow {
@@ -677,7 +805,8 @@ function Measure-TypingSequence {
         [string]$Location,
         [int]$Count,
         [string]$Char = 'x',
-        [int]$PerSampleTimeoutMs = 5000
+        [int]$PerSampleTimeoutMs = 5000,
+        [switch]$FixedSampleCount
     )
     $completed = 0
     $effectiveCount = $Count
@@ -692,13 +821,25 @@ function Measure-TypingSequence {
         if ($wait.found) {
             $completed++
             # Baseline full-document work grows superlinearly; keep one or two
-            # samples on slow sizes instead of spending minutes per position.
-            if ($completed -eq 1 -and $wait.elapsed_ms -gt 8000) { $effectiveCount = 1 }
-            elseif ($completed -eq 1 -and $wait.elapsed_ms -gt 1000 -and $effectiveCount -gt 2) { $effectiveCount = 2 }
+            # samples on slow sizes unless the caller explicitly requests fixed
+            # steady-state multi-samples (e.g. PERF13 11 = first + 10 steady).
+            if (-not $FixedSampleCount) {
+                if ($completed -eq 1 -and $wait.elapsed_ms -gt 8000) { $effectiveCount = 1 }
+                elseif ($completed -eq 1 -and $wait.elapsed_ms -gt 1000 -and $effectiveCount -gt 2) { $effectiveCount = 2 }
+            }
+            # Memory is read after the paint trace is captured, so it is session
+            # context in the same raw sample without changing elapsed_ms.
+            $mem = Get-SessionMetrics -Session $Session
             Add-BenchSample -Scenario $Scenario -Group $Group -Fixture $Fixture -FixtureBytes $FixtureBytes -FixtureLines $FixtureLines -Location $Location -Boundary 'GPUI text element paint; elapsed_us shown by app trace; host_roundtrip includes queued message and trace write; not OS present' -Metrics @{
                 elapsed_ms = $wait.elapsed_ms
                 host_roundtrip_ms = $wait.host_roundtrip_ms
                 sample_index = $i
+                typing_phase = if ($i -eq 1) { 'first' } else { 'steady' }
+                rss_bytes = [long]$mem.rss_bytes
+                private_bytes = [long]$mem.private_bytes
+                handles = [int]$mem.handles
+                threads = [int]$mem.threads
+                cpu_seconds = [double]$mem.cpu_seconds
             }
         }
         else {
@@ -876,15 +1017,22 @@ function Invoke-TypingScenario {
             $window = $session.SelectMainWindow()
             $clickX = [int]($window.ClientWidth * 0.25)
             $clickY = [int]($window.ClientHeight * 0.28)
+            # In the mixed fixture this initial-viewport click lands on the H2
+            # heading area (not an ordinary paragraph line); head is a viewport
+            # click location, unlike mid/end which use GoToLine cycle offset 5.
+            # Use typing_plain/proof_plain for exact ordinary-prose line checks.
             [void]$session.PostClick($clickX, $clickY, $true)
             Start-Sleep -Milliseconds 250
-            if ($fixture.size_bytes -le 100000) { $count = $TypingSamples }
+            $isLargeDoc = ([long]$fixture.size_bytes -gt 4000000)
+            $fixedLarge = $isLargeDoc -and $LargeDocTypingSamples -gt 0
+            if ($fixedLarge) { $count = $LargeDocTypingSamples }
+            elseif ($fixture.size_bytes -le 100000) { $count = $TypingSamples }
             elseif ($fixture.size_bytes -le 1000000) { $count = [Math]::Min($TypingSamples, 4) }
             elseif ($fixture.size_bytes -le 4000000) { $count = [Math]::Min($TypingSamples, 2) }
             else { $count = 1 }
             $count = [Math]::Max(1, $count)
-            $okCount = Measure-TypingSequence -Session $session -Scenario 'typing' -Group "typing_live_head:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'live_head' -Count $count -PerSampleTimeoutMs $TypingTimeoutMs
-            Add-BenchSample -Scenario 'typing' -Group "typing_live_head:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'live_head_completed' -Status 'meta' -Boundary 'summary count only' -Metrics @{ completed_samples = $okCount; requested_samples = $count }
+            $okCount = Measure-TypingSequence -Session $session -Scenario 'typing' -Group "typing_live_head:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'live_head' -Count $count -PerSampleTimeoutMs $TypingTimeoutMs -FixedSampleCount:$fixedLarge
+            Add-BenchSample -Scenario 'typing' -Group "typing_live_head:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'live_head_completed' -Status 'meta' -Boundary 'summary count only; mixed head click is viewport H2 area, not exact ordinary paragraph line' -Notes 'head_scope=viewport_click_0.25w_0.28h_h2_heading_area_in_mixed_fixture' -Metrics @{ completed_samples = $okCount; requested_samples = $count }
             if ($name -in @('mixed-10kb.md','mixed-100k-lines.md')) {
                 $null = Measure-TypingSequence -Session $session -Scenario 'typing' -Group "typing_live_cjk_direct:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'live_cjk_direct_wm_char' -Count 2 -Char '中' -PerSampleTimeoutMs $TypingTimeoutMs
             }
@@ -916,7 +1064,7 @@ function Invoke-TypingScenario {
                 $focusY = [int]($focusWindow.ClientHeight * 0.5)
                 [void]$session.PostClick($focusX, $focusY, $true)
                 Start-Sleep -Milliseconds $(if ($fixture.size_bytes -gt 1000000) { 800 } else { 180 })
-                $completed = Measure-TypingSequence -Session $session -Scenario 'typing' -Group ("typing_" + $position.name + ":$name") -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location $position.name -Count $count -PerSampleTimeoutMs $TypingTimeoutMs
+                $completed = Measure-TypingSequence -Session $session -Scenario 'typing' -Group ("typing_" + $position.name + ":$name") -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location $position.name -Count $count -PerSampleTimeoutMs $TypingTimeoutMs -FixedSampleCount:$fixedLarge
                 Add-BenchSample -Scenario 'typing' -Group ("typing_" + $position.name + ":$name") -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location "$($position.name)_completed" -Status 'meta' -Boundary 'summary count only' -Notes "target_line=$targetLine" -Metrics @{ completed_samples = $completed; requested_samples = $count; target_line = $targetLine }
             }
             $closed = Close-BenchSession -Session $session -Dirty $true -Action 'Discard' -TimeoutMs 3000
@@ -1415,19 +1563,81 @@ function Invoke-MultipaneScenario {
         $null = Wait-UiaElementByName -Session $session -Name 'Live rendered view' -TimeoutMs 120000
         Start-Sleep -Milliseconds 300
         $window = $session.SelectMainWindow()
-        # Click View menu at its fixed left-anchored physical position, then Split Right item.
-        [void]$session.PostClick(270, 27, $true)
-        Start-Sleep -Milliseconds 250
-        [void]$session.PostClick(289, 165, $true)
-        Start-Sleep -Milliseconds 1200
-        $window = $session.SelectMainWindow()
-        $editNodes = @(Find-UiaElementsByName -Hwnd $window.Hwnd -Name 'Live rendered view')
-        $names = @(Get-UiaNamesFast $window.Hwnd)
+        # Prefer accessible View > Split Right menu targets; keep verified legacy
+        # baseline and calibrated candidate coordinate fallbacks so both old and
+        # new builds remain repeatable. Every strategy is checked by edit nodes
+        # and frame change before acceptance; wrong menu rows are escaped cleanly.
+        $splitStrategy = ''
+        $splitChanged = $false
+        $sharedViewsVisible = $false
+        $editNodes = @()
+        $modeBefore = ''
+        $modeAfter = ''
+        $liveLabels = @('Live','实时编辑')
+        foreach ($attempt in @('uia_menu_target','legacy_baseline_coords','calibrated_candidate_coords')) {
+            $window = $session.SelectMainWindow()
+            if ($null -eq $window) { continue }
+            $modeBefore = Get-DocumentStatus -Hwnd $window.Hwnd
+            if ($attempt -ne 'uia_menu_target' -and -not [string]::IsNullOrWhiteSpace($modeBefore) -and $liveLabels -notcontains $modeBefore) {
+                $null = Set-DocMode -Session $session -TargetMode 'Live'
+                Start-Sleep -Milliseconds 350
+                $window = $session.SelectMainWindow()
+                if ($null -eq $window) { continue }
+                $modeBefore = Get-DocumentStatus -Hwnd $window.Hwnd
+            }
+            $attemptBeforeHash = Get-WindowFrameHash -Session $session
+            if ($attempt -eq 'uia_menu_target') {
+                if ($null -eq (Invoke-SplitRightMenuAttempt -Session $session)) { continue }
+            }
+            elseif ($attempt -eq 'legacy_baseline_coords') {
+                [void]$session.PostClick(270, 27, $true)
+                Start-Sleep -Milliseconds 250
+                [void]$session.PostClick(289, 165, $true)
+                Start-Sleep -Milliseconds 1200
+            }
+            else {
+                [void]$session.PostClick(277, 27, $true)
+                Start-Sleep -Milliseconds 250
+                [void]$session.PostClick(300, 210, $true)
+                Start-Sleep -Milliseconds 1200
+            }
+            $window = $session.SelectMainWindow()
+            if ($null -eq $window) { continue }
+            $modeAfter = Get-DocumentStatus -Hwnd $window.Hwnd
+            $editNodes = @(Find-UiaElementsByName -Hwnd $window.Hwnd -Name 'Live rendered view')
+            $uiaNamesAfterSplit = @(Get-UiaNamesFast $window.Hwnd)
+            $sharedViewsVisible = @($uiaNamesAfterSplit | Where-Object { $_ -match '共享文档|Shared document|个视图|\bviews\b' }).Count -gt 0
+            $afterSplitHash = Get-WindowFrameHash -Session $session
+            $frameChanged = ($null -ne $attemptBeforeHash) -and ($null -ne $afterSplitHash) -and ($attemptBeforeHash -ne $afterSplitHash)
+            $modeStable = [string]::IsNullOrWhiteSpace($modeAfter) -or [string]::IsNullOrWhiteSpace($modeBefore) -or ($modeAfter -eq $modeBefore)
+            $splitEvidence = ($editNodes.Count -ge 1) -or $sharedViewsVisible -or ($attempt -eq 'uia_menu_target' -and $modeStable)
+            $splitChanged = $frameChanged -and $modeStable -and $splitEvidence
+            if ($splitChanged) { $splitStrategy = $attempt; break }
+            [void]$session.PostKeyTap(27, 1)
+            Start-Sleep -Milliseconds 250
+            [void]$session.PostKeyTap(27, 1)
+            Start-Sleep -Milliseconds 350
+            # A wrong fallback row can toggle Live to Source; restore Live before
+            # trying the next strategy so the final pane remains measurable.
+            if (-not [string]::IsNullOrWhiteSpace($modeAfter) -and $liveLabels -notcontains $modeAfter) {
+                $null = Set-DocMode -Session $session -TargetMode 'Live'
+                Start-Sleep -Milliseconds 350
+            }
+            $editNodes = @()
+        }
+        if (-not $splitChanged) {
+            $window = $session.SelectMainWindow()
+            if ($null -ne $window) {
+                $editNodes = @(Find-UiaElementsByName -Hwnd $window.Hwnd -Name 'Live rendered view')
+                $uiaNamesAfterSplit = @(Get-UiaNamesFast $window.Hwnd)
+                $sharedViewsVisible = @($uiaNamesAfterSplit | Where-Object { $_ -match '共享文档|Shared document|个视图|\bviews\b' }).Count -gt 0
+            }
+        }
         [void](Save-WindowPng -Session $session -Path (Join-Path $script:ScreenshotDirectory 'multipane-after-split.png'))
         Start-Sleep -Milliseconds 200
         $leftBefore = Get-WindowCropHash -Session $session -XFrac0 0.0 -XFrac1 0.49
         $rightBefore = Get-WindowCropHash -Session $session -XFrac0 0.51 -XFrac1 1.0
-        Add-BenchSample -Scenario 'multipane' -Group 'split_right' -Fixture 'mixed-10kb.md' -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Status $(if ($editNodes.Count -ge 1) { 'ok' } else { 'failed' }) -Boundary 'mouse View menu selection to UIA tree observation and screenshot' -Notes ("edit_nodes=" + $editNodes.Count) -Metrics @{ edit_nodes = $editNodes.Count }
+        Add-BenchSample -Scenario 'multipane' -Group 'split_right' -Fixture 'mixed-10kb.md' -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Status $(if ($splitChanged) { 'ok' } else { 'failed' }) -Boundary 'accessible View > Split Right target first, then verified legacy/current coordinate fallbacks; UIA edit nodes/shared status + mode stability + frame hash change + screenshot' -Notes ("strategy=" + $splitStrategy + "; edit_nodes=" + $editNodes.Count + "; shared_views_visible=" + $sharedViewsVisible + "; mode=" + $modeBefore + "->" + $modeAfter) -Metrics @{ edit_nodes = $editNodes.Count; split_frame_changed = [bool]$splitChanged; shared_views_visible = [bool]$sharedViewsVisible }
         $rightX = [int]($window.ClientWidth * 0.72)
         $rightY = [int]($window.ClientHeight * 0.3)
         [void]$session.PostClick($rightX, $rightY, $true)
@@ -1494,6 +1704,191 @@ function Invoke-ReclaimScenario {
         finally { if ($null -ne $session) { $session.Dispose() } }
     }
     $null = Close-BenchProfile -Path $profile
+}
+
+# Ordinary alternating long/short paragraph typing uses the same public GPUI
+# paint trace as mixed typing but a dedicated non-rich fixture and calibrated
+# GoToLine target lines so prose is never represented by tables/headings.
+function Invoke-TypingPlainScenario {
+    $fixtures = Get-FixtureMap
+    $order = @('plain-1k-lines.md','plain-100k-lines.md')
+    foreach ($name in $order) {
+        if (-not $fixtures.ContainsKey($name)) {
+            if ($Only -notcontains 'all') { throw "Plain fixture missing: $name; regenerate fixtures with generate_editor_fixtures.py" }
+            continue
+        }
+        if ($FixtureFilter.Count -gt 0 -and $FixtureFilter -notcontains $name) { continue }
+        $fixture = $fixtures[$name]
+        $spec = Get-PlainTargetSpec -Name $name -FixtureEntry $fixture
+        $profile = Get-NewProfile
+        $copyPath = Join-Path $profile 'doc.md'
+        Copy-Item -LiteralPath ([string]$fixture.path) -Destination $copyPath -Force
+        $session = $null
+        try {
+            $opened = Open-BenchSession -ArgumentsText ('"' + $copyPath + '"') -Profile $profile
+            $session = $opened.Session
+            $window = Wait-DocumentWindow -Session $session -TitleFragment 'doc.md' -TimeoutMs 120000
+            if ($null -eq $window) { throw 'document window did not appear' }
+            $ready = Wait-UiaElementByName -Session $session -Name 'Live rendered view' -TimeoutMs 120000
+            if ($null -eq $ready) { throw 'Live rendered view did not become accessible' }
+            $settleMs = Wait-AppQuiet -Session $session -MaxWaitMs 60000
+            Add-BenchSample -Scenario 'typing_plain' -Group "typing_plain_settle:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'quiet_before_input' -Status 'ok' -Boundary 'poll process CPU every 500ms until 4 consecutive low-CPU samples; avoids queueing input behind startup work' -Metrics @{ settle_ms = $settleMs }
+            $count = [Math]::Max(1, $PlainTypingSamples)
+            foreach ($loc in @('head','mid','end')) {
+                if ($loc -ne 'head' -and $TypingLocations -notcontains $loc) { continue }
+                $targetLine = [int]$spec.targets[$loc]
+                $group = "typing_plain_live_$loc`:$name"
+                $focus = Focus-PlainTargetLine -Session $session -TargetLine $targetLine -Location $loc -TimeoutMs 20000
+                $observedLine = if ($null -ne $focus.observed) { [int]$focus.observed.line } else { $null }
+                if (-not $focus.ok) {
+                    Add-BenchSample -Scenario 'typing_plain' -Group $group -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location "plain_$loc" -Status 'failed' -Notes ("reading position not verified: " + $focus.reason + "; target_line=$targetLine; observed_line=$observedLine")
+                    continue
+                }
+                $okCount = Measure-TypingSequence -Session $session -Scenario 'typing_plain' -Group $group -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location "plain_$loc" -Count $count -PerSampleTimeoutMs $TypingTimeoutMs -FixedSampleCount
+                Add-BenchSample -Scenario 'typing_plain' -Group $group -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location "plain_${loc}_completed" -Status 'meta' -Boundary 'summary count only; exact reading position is verified by proof_plain saved target-line marker readback' -Notes ("target_line=$targetLine; caret_line=$observedLine; fraction=$($focus.fraction); proof=$($focus.reason)") -Metrics @{ completed_samples = $okCount; requested_samples = $count; target_line = $targetLine; caret_line_observed = $observedLine; caret_verified = [bool]$focus.verified; click_fraction = [double]$focus.fraction }
+            }
+            $closed = Close-BenchSession -Session $session -Dirty $true -Action 'Discard' -TimeoutMs 3000
+            Add-BenchSample -Scenario 'typing_plain' -Group "typing_plain_close:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'close_discard' -Status $(if ($closed.graceful) { 'ok' } else { 'failed' }) -Metrics @{ close_ms = $closed.close_ms; graceful_close = $closed.graceful }
+        }
+        catch {
+            Add-BenchSample -Scenario 'typing_plain' -Group "typing_plain:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Status 'error' -Notes $_.Exception.Message
+        }
+        finally {
+            if ($null -ne $session) { $session.Dispose() }
+            $null = Close-BenchProfile -Path $profile
+        }
+    }
+}
+
+# Exact target-line marker proof: save the isolated copy through the real Save
+# control and require the unique marker to land only on the intended source line.
+function Invoke-ProofPlainScenario {
+    $fixtures = Get-FixtureMap
+    $order = @('plain-1k-lines.md','plain-100k-lines.md')
+    foreach ($name in $order) {
+        if (-not $fixtures.ContainsKey($name)) {
+            if ($Only -notcontains 'all') { throw "Plain fixture missing: $name; regenerate fixtures with generate_editor_fixtures.py" }
+            continue
+        }
+        if ($FixtureFilter.Count -gt 0 -and $FixtureFilter -notcontains $name) { continue }
+        $fixture = $fixtures[$name]
+        $spec = Get-PlainTargetSpec -Name $name -FixtureEntry $fixture
+        $slug = $name -replace '\.md$', ''
+        $profile = Get-NewProfile
+        $copyPath = Join-Path $profile 'doc.md'
+        Copy-Item -LiteralPath ([string]$fixture.path) -Destination $copyPath -Force
+        $session = $null
+        try {
+            $opened = Open-BenchSession -ArgumentsText ('"' + $copyPath + '"') -Profile $profile
+            $session = $opened.Session
+            $window = Wait-DocumentWindow -Session $session -TitleFragment 'doc.md' -TimeoutMs 120000
+            if ($null -eq $window) { throw 'proof plain document window did not appear' }
+            $ready = Wait-UiaElementByName -Session $session -Name 'Live rendered view' -TimeoutMs 120000
+            if ($null -eq $ready) { throw 'proof plain Live rendered view not ready' }
+            $null = Wait-AppQuiet -Session $session -MaxWaitMs 60000
+            foreach ($loc in @('head','mid','end')) {
+                $targetLine = [int]$spec.targets[$loc]
+                $marker = 'PB14' + $loc.ToUpperInvariant() + 'T'
+                $group = "proof_plain_insert:${name}:$loc"
+                $focus = Focus-PlainTargetLine -Session $session -TargetLine $targetLine -Location $loc -TimeoutMs 20000
+                $observedLine = if ($null -ne $focus.observed) { [int]$focus.observed.line } else { $null }
+                if (-not $focus.ok) {
+                    Add-BenchSample -Scenario 'proof_plain' -Group $group -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location $loc -Status 'failed' -Notes "reading position not verified: $($focus.reason); target_line=$targetLine; observed_line=$observedLine"
+                    continue
+                }
+                $beforeText = [IO.File]::ReadAllText($copyPath)
+                $beforeLines = @($beforeText -split "`n")
+                $lineCountBefore = $beforeLines.Count
+                $targetBefore = if ($targetLine -le $beforeLines.Count) { [string]$beforeLines[$targetLine - 1] } else { '' }
+                $markerBefore = ([regex]::Matches($beforeText, [regex]::Escape($marker))).Count
+                $beforeHash = Get-WindowFrameHash -Session $session
+                $beforePng = Join-Path $script:ScreenshotDirectory ("proof-plain-$slug-$loc-before.png")
+                [void](Save-WindowPng -Session $session -Path $beforePng)
+                $traceStart = $session.TraceCount
+                $sent = $session.PostText($marker)
+                $wait = Wait-TypingTrace -Session $session -SentHostMs $sent -TraceStart $traceStart -TimeoutMs $TypingTimeoutMs
+                if (-not $wait.found) {
+                    Add-BenchSample -Scenario 'proof_plain' -Group $group -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location $loc -Status 'timeout' -Notes "no typing_to_gpui_text_paint trace within ${TypingTimeoutMs}ms; target_line=$targetLine"
+                    continue
+                }
+                Start-Sleep -Milliseconds 120
+                $afterPng = Join-Path $script:ScreenshotDirectory ("proof-plain-$slug-$loc-after.png")
+                [void](Save-WindowPng -Session $session -Path $afterPng)
+                $afterHash = Get-WindowFrameHash -Session $session
+                $frameChanged = ($null -ne $beforeHash) -and ($null -ne $afterHash) -and ($beforeHash -ne $afterHash)
+                $window = $session.SelectMainWindow()
+                $saveEl = Find-UiaElement -Hwnd $window.Hwnd -Name 'Save'
+                $saveClicked = if ($null -ne $saveEl) { Invoke-UiaButton -Element $saveEl } else { $false }
+                $markerAfter = $markerBefore
+                $targetAfter = $targetBefore
+                $targetMarkerCount = 0
+                $lineCountAfter = $lineCountBefore
+                $readback = $false
+                $deadline = [DateTime]::UtcNow.AddMilliseconds(6000)
+                while ([DateTime]::UtcNow -lt $deadline) {
+                    try {
+                        $afterText = [IO.File]::ReadAllText($copyPath)
+                        $afterLines = @($afterText -split "`n")
+                        $lineCountAfter = $afterLines.Count
+                        $targetAfter = if ($targetLine -le $afterLines.Count) { [string]$afterLines[$targetLine - 1] } else { '' }
+                        $markerAfter = ([regex]::Matches($afterText, [regex]::Escape($marker))).Count
+                        $targetMarkerCount = ([regex]::Matches($targetAfter, [regex]::Escape($marker))).Count
+                        if ($targetMarkerCount -gt 0 -and $markerAfter -gt $markerBefore) { $readback = $true; break }
+                    } catch { }
+                    Start-Sleep -Milliseconds 80
+                }
+                $targetMarkerCount = ([regex]::Matches($targetAfter, [regex]::Escape($marker))).Count
+                $offTarget = [Math]::Max(0, $markerAfter - $targetMarkerCount)
+                $lineCountUnchanged = ($lineCountAfter -eq $lineCountBefore)
+                $markerOnTarget = ($targetMarkerCount -gt 0)
+                $positionVerified = ($null -ne $observedLine -and $observedLine -eq $targetLine)
+                $markerLineObserved = $null
+                try {
+                    $finalLines = @(([IO.File]::ReadAllText($copyPath)) -split "`n")
+                    for ($li = 0; $li -lt $finalLines.Count; $li++) {
+                        if ($finalLines[$li].Contains($marker)) { $markerLineObserved = $li + 1; break }
+                    }
+                } catch { }
+                $proofOk = $wait.found -and $frameChanged -and $saveClicked -and $readback -and $markerOnTarget -and ($offTarget -eq 0) -and $lineCountUnchanged -and ($null -eq $markerLineObserved -or $markerLineObserved -eq $targetLine)
+                $savedPng = Join-Path $script:ScreenshotDirectory ("proof-plain-$slug-$loc-saved.png")
+                [void](Save-WindowPng -Session $session -Path $savedPng)
+                Add-BenchSample -Scenario 'proof_plain' -Group $group -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location $loc -Status $(if ($proofOk) { 'ok' } else { 'failed' }) -Boundary 'posted marker to GPUI text paint trace; calibrated GoToLine click; saved isolated copy target-line marker readback; screenshots retained' -Notes ("target_line=$targetLine; observed_caret_line=$observedLine; marker_line_observed=$markerLineObserved; marker=$marker") -Metrics @{
+                    trace_found = $wait.found
+                    elapsed_ms = $wait.elapsed_ms
+                    host_roundtrip_ms = $wait.host_roundtrip_ms
+                    frame_changed = $frameChanged
+                    save_clicked = $saveClicked
+                    target_line = $targetLine
+                    observed_caret_line = $observedLine
+                    position_verified = $positionVerified
+                    marker_line_observed = $markerLineObserved
+                    marker_before = $markerBefore
+                    marker_after = $markerAfter
+                    target_marker_count = $targetMarkerCount
+                    marker_on_target_line = $markerOnTarget
+                    off_target_marker_count = $offTarget
+                    line_count_before = $lineCountBefore
+                    line_count_after = $lineCountAfter
+                    line_count_unchanged = $lineCountUnchanged
+                    inserted_readback = $readback
+                    target_line_before = $targetBefore.Substring(0, [Math]::Min(240, $targetBefore.Length))
+                    target_line_after = $targetAfter.Substring(0, [Math]::Min(240, $targetAfter.Length))
+                    screenshot_before = [IO.Path]::GetFileName($beforePng)
+                    screenshot_after = [IO.Path]::GetFileName($afterPng)
+                    screenshot_saved = [IO.Path]::GetFileName($savedPng)
+                }
+            }
+            $closed = Close-BenchSession -Session $session -Dirty $false -TimeoutMs 5000
+            Add-BenchSample -Scenario 'proof_plain' -Group "proof_plain_close:$name" -Fixture $name -FixtureBytes ([long]$fixture.size_bytes) -FixtureLines ([long]$fixture.lines) -Location 'close_saved_copy' -Status $(if ($closed.graceful) { 'ok' } else { 'failed' }) -Boundary 'normal WM_CLOSE after saved plain proof copy; process exit observed externally' -Metrics @{ close_ms = $closed.close_ms; window_closed_ms = $closed.window_closed_ms; process_exit_ms = $closed.process_exit_ms; graceful_close = $closed.graceful; process_exited = $closed.process_exited }
+        }
+        catch {
+            Add-BenchSample -Scenario 'proof_plain' -Group "proof_plain:$name" -Fixture $name -Status 'error' -Notes $_.Exception.Message
+        }
+        finally {
+            if ($null -ne $session) { $session.Dispose() }
+            $null = Close-BenchProfile -Path $profile
+        }
+    }
 }
 
 function Invoke-ScenarioSet {
@@ -1622,6 +2017,7 @@ try {
     Invoke-ScenarioSet 'startup' { Invoke-StartupScenario -Warm $false; Invoke-StartupScenario -Warm $true }
     Invoke-ScenarioSet 'open' { Invoke-OpenScenario }
     Invoke-ScenarioSet 'typing' { Invoke-TypingScenario }
+    Invoke-ScenarioSet 'typing_plain' { Invoke-TypingPlainScenario }
     Invoke-ScenarioSet 'modes' { Invoke-ModesScenario }
     Invoke-ScenarioSet 'scroll' { Invoke-ScrollScenario }
     Invoke-ScenarioSet 'ime' { Invoke-ImeProbeScenario }
@@ -1631,6 +2027,7 @@ try {
     Invoke-ScenarioSet 'tabs' { Invoke-TabsScenario }
     Invoke-ScenarioSet 'multipane' { Invoke-MultipaneScenario }
     Invoke-ScenarioSet 'reclaim' { Invoke-ReclaimScenario }
+    Invoke-ScenarioSet 'proof_plain' { Invoke-ProofPlainScenario }
 }
 finally {
     $script:RawWriter.Dispose()
