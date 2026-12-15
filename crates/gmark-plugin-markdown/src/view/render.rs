@@ -595,12 +595,8 @@ impl MarkdownView {
             let focused_handle = focused_row.and_then(|(row, _)| {
                 self.focused_virtual_row_handle(&plan, row, focused_entity_id, cx)
             });
-            self.rendered_virtual.reconcile(
-                plan,
-                focused_row,
-                |_| focused_handle.clone(),
-                virtual_mode,
-            );
+            self.rendered_virtual
+                .reconcile(plan, focused_row, |_| focused_handle.clone());
         } else {
             let focused_row =
                 self.focused_virtual_row(self.rendered_virtual.plan(), focused_entity_id, cx);
@@ -819,6 +815,8 @@ impl MarkdownView {
         .pb(px(bottom_padding))
         .when_some(editor_font, |this, family| this.font_family(family));
 
+        let scrollbar = self.render_rendered_scrollbar(cx);
+
         div()
             .id(id)
             .debug_selector(move || id.to_owned())
@@ -917,6 +915,7 @@ impl MarkdownView {
                 }),
             )
             .child(list)
+            .children(scrollbar)
             .into_any_element()
     }
 }

@@ -43,6 +43,7 @@ mod reading_anchor_host;
 mod render;
 mod render_rows;
 mod render_virtual;
+mod rendered_scrollbar;
 mod session_and_a11y;
 mod shared_doc;
 mod shared_doc_live;

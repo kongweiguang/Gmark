@@ -1,3 +1,5 @@
+// @author kongweiguang
+
 //! A list element that can be used to render a large number of differently sized elements
 //! efficiently. Clients of this API need to ensure that elements outside of the scrolled
 //! area do not change their height for this element to function correctly. If your elements
@@ -63,6 +65,7 @@ struct StateInner {
     last_layout_bounds: Option<Bounds<Pixels>>,
     last_padding: Option<Edges<Pixels>>,
     items: SumTree<ListItem>,
+    default_item_height_hint: Option<Pixels>,
     scroll_anchor: Option<ScrollAnchor>,
     alignment: ListAlignment,
     overdraw: Pixels,
@@ -315,6 +318,7 @@ impl ListState {
             last_layout_bounds: None,
             last_padding: None,
             items: SumTree::default(),
+            default_item_height_hint: None,
             scroll_anchor: None,
             alignment,
             overdraw,
@@ -343,6 +347,7 @@ impl ListState {
     /// As items are actually rendered their real heights replace the hint, so the scrollbar
     /// converges to the exact size over time. This is a cheaper alternative to [`Self::measure_all`]
     /// for lists where items have roughly uniform heights (e.g. table rows).
+    /// The estimate is also retained for later insertions so off-screen additions remain reachable.
     pub fn with_uniform_item_height(self, height: Pixels) -> Self {
         self.apply_uniform_item_height(height);
         self
@@ -366,18 +371,20 @@ impl ListState {
 
     /// Reset the list to `element_count` items, pre-populating every item with a
     /// uniform height hint so the scrollbar thumb is correctly sized from the first
-    /// frame even for off-screen items.
+    /// frame even for off-screen items. Set the new estimate before creating items to avoid retaining the old estimate.
     pub fn reset_with_uniform_height(&self, element_count: usize, height: Pixels) {
+        self.0.borrow_mut().default_item_height_hint = Some(height);
         self.reset(element_count);
-        self.apply_uniform_item_height(height);
     }
 
+    /// 保留已知尺寸作为估算，并让后续插入项继承同一默认高度。
     fn apply_uniform_item_height(&self, height: Pixels) {
         let size_hint = Size {
             width: px(0.),
             height,
         };
         let mut state = self.0.borrow_mut();
+        state.default_item_height_hint = Some(height);
         let new_items = state
             .items
             .iter()
@@ -494,6 +501,7 @@ impl ListState {
     /// by new items. As opposed to [`Self::splice`], this method allows an iterator of optional focus handles
     /// to be supplied to properly integrate with items in the list that can be focused. If a focused item
     /// is scrolled out of view, the list will continue to render it to allow keyboard interaction.
+    /// New items inherit the configured estimate without rebuilding unchanged list entries.
     pub fn splice_focusable(
         &self,
         old_range: Range<usize>,
@@ -506,11 +514,15 @@ impl ListState {
         old_items.seek_forward(&Count(old_range.end), Bias::Right);
 
         let mut spliced_count = 0;
+        let size_hint = state.default_item_height_hint.map(|height| Size {
+            width: px(0.),
+            height,
+        });
         new_items.extend(
             focus_handles.into_iter().map(|focus_handle| {
                 spliced_count += 1;
                 ListItem::Unmeasured {
-                    size_hint: None,
+                    size_hint,
                     focus_handle,
                 }
             }),
@@ -844,12 +856,14 @@ impl ListState {
 }
 
 impl StateInner {
+    /// 与滚动命中和末尾判断使用同一内容边界，包含视口的上下内边距。
     fn max_scroll_offset(&self) -> Pixels {
         let bounds = self.last_layout_bounds.unwrap_or_default();
         let height = self
             .scrollbar_drag_start_height
             .unwrap_or_else(|| self.items.summary().height);
-        (height - bounds.size.height).max(px(0.))
+        let padding = self.last_padding.unwrap_or_default();
+        (height + padding.top + padding.bottom - bounds.size.height).max(px(0.))
     }
 
     fn visible_range(
@@ -1539,6 +1553,7 @@ impl Element for List {
         (layout_id, ())
     }
 
+    /// 宽度变化会重测行，但保留旧尺寸供离屏项在重测前参与滚动条估算。
     fn prepaint(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1572,7 +1587,8 @@ impl Element for List {
         {
             let new_items = SumTree::from_iter(
                 state.items.iter().map(|item| ListItem::Unmeasured {
-                    size_hint: None,
+                    // 宽度变化后仍重测真实高度，旧尺寸用于滚动条估算直到新值到达。
+                    size_hint: item.size_hint(),
                     focus_handle: item.focus_handle(),
                 }),
                 (),

@@ -151,6 +151,9 @@ pub(crate) struct RenderedVirtualState {
     /// 行级重测诊断计数；只统计实际调用 remeasure_items 的行数。
     remeasure_row_requests: Rc<Cell<u64>>,
     focused_row: Option<(usize, u64)>,
+    pub(super) scrollbar_drag_offset: Option<f32>,
+    pub(super) scrollbar_hovered: bool,
+    pub(super) scrollbar_activation_subscription: Option<gpui::Subscription>,
 }
 
 impl Default for RenderedVirtualState {
@@ -162,7 +165,8 @@ impl Default for RenderedVirtualState {
 impl RenderedVirtualState {
     /// 列表状态只初始化一次；行数由首次 `reconcile` 写入，避免初始占位行参与布局。
     pub(super) fn new() -> Self {
-        let list_state = ListState::new(0, ListAlignment::Top, px(VIRTUAL_VIEWPORT_OVERDRAW_PX));
+        let list_state = ListState::new(0, ListAlignment::Top, px(VIRTUAL_VIEWPORT_OVERDRAW_PX))
+            .with_uniform_item_height(px(32.0));
         let rendered_rows = Rc::new(RefCell::new(HashSet::new()));
         let viewport_rows = Rc::new(RefCell::new(0..0));
         let active_table_chunks = Rc::new(RefCell::new(HashMap::new()));
@@ -184,6 +188,9 @@ impl RenderedVirtualState {
             retained_table_geometry: RefCell::new(HashMap::new()),
             remeasure_row_requests,
             focused_row: None,
+            scrollbar_drag_offset: None,
+            scrollbar_hovered: false,
+            scrollbar_activation_subscription: None,
         }
     }
 
@@ -342,6 +349,11 @@ impl RenderedVirtualState {
         self.pending_mirror_attempts = 0;
     }
 
+    /// 显式用户操作必须压过尚未完成的阅读锚点恢复和旧跳转。
+    pub(super) fn note_user_scroll(&mut self) {
+        self.external_scroll_generation = self.external_scroll_generation.wrapping_add(1);
+    }
+
     /// 同步兼容滚动句柄并识别外部显式滚动请求。
     ///
     /// `ScrollHandle::set_offset` 仍被会话恢复、脚注跳转和旧集成测试直接调用；
@@ -465,7 +477,6 @@ impl RenderedVirtualState {
         plan: VirtualRowPlan,
         focused: Option<(usize, u64)>,
         mut focus_handle_for_row: impl FnMut(usize) -> Option<FocusHandle>,
-        virtual_mode: bool,
     ) {
         let old_plan = std::mem::replace(&mut self.plan, Rc::new(plan));
         let old_count = self.list_state.item_count();
@@ -514,11 +525,6 @@ impl RenderedVirtualState {
             }
             self.list_state
                 .splice_focusable(prefix..old_count.saturating_sub(suffix), handles);
-            // 仅虚拟模式的未物化离屏行需要统一高度提示；完整树保留已测行高，
-            // 避免结构变更后多帧重测导致阅读锚点像素偏移漂移。
-            if virtual_mode {
-                let _ = self.list_state.clone().with_uniform_item_height(px(32.0));
-            }
             *self.viewport_rows.borrow_mut() = 0..0;
             if let Some(old_scroll_top) = old_scroll_top {
                 let preferred_id = self

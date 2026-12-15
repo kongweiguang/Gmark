@@ -75,6 +75,108 @@ fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frame
     }
 }
 
+/// 重置与后续增删沿用新的估算高度，避免滚动条继续引用上一次文档的范围。
+#[test]
+fn list_height_hint_survives_splice_and_changes_on_reset() {
+    let state = gpui::ListState::new(0, gpui::ListAlignment::Top, px(0.0))
+        .with_uniform_item_height(px(32.0));
+    state.splice(0..0, 10);
+    assert_eq!(state.max_offset_for_scrollbar().y, px(320.0));
+    state.reset_with_uniform_height(3, px(50.0));
+    assert_eq!(state.max_offset_for_scrollbar().y, px(150.0));
+    state.splice(3..3, 1);
+    assert_eq!(state.max_offset_for_scrollbar().y, px(200.0));
+}
+
+/// 渲染列使用虚拟列表，真实溢出时仍须向用户暴露可发现的滚动位置。
+#[gpui::test]
+fn rendered_scrollbar_appears_only_when_content_overflows(cx: &mut TestAppContext) {
+    let long_content = (0..160)
+        .map(|index| format!("Paragraph {index} keeps the document tall enough.\n\n"))
+        .collect::<String>();
+    let (_dir, view, vcx) = open_markdown(&long_content, cx);
+    render_frames(vcx, &view, 4);
+    assert!(
+        vcx.debug_bounds("markdown-rendered-scrollbar-thumb")
+            .is_some()
+    );
+}
+
+/// 长文需要覆盖滚轮、轨道与拖动路径，避免仅有可见外观而无法控制虚拟列表。
+#[gpui::test]
+fn rendered_scrollbar_controls_virtual_content(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, point};
+
+    let content = (0..600)
+        .map(|index| format!("Paragraph {index} keeps the document tall enough.\n\n"))
+        .collect::<String>();
+    let (_dir, view, vcx) = open_markdown(&content, cx);
+    render_frames(vcx, &view, 4);
+    let track = vcx
+        .debug_bounds("markdown-rendered-scrollbar")
+        .expect("track");
+    let thumb = vcx
+        .debug_bounds("markdown-rendered-scrollbar-thumb")
+        .expect("thumb");
+    let center_x = track.center().x;
+    vcx.simulate_event(ScrollEvent {
+        position: point(center_x, thumb.center().y),
+        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+        ..Default::default()
+    });
+    render_frames(vcx, &view, 2);
+    assert!(
+        vcx.read(|cx| view.read(cx).rendered_scroll_offset_y()) < 0.0,
+        "wheel over track scrolls"
+    );
+    let thumb = vcx
+        .debug_bounds("markdown-rendered-scrollbar-thumb")
+        .expect("thumb after wheel");
+    vcx.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_move(
+        point(center_x, track.bottom() - px(1.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    vcx.simulate_mouse_up(
+        point(center_x, track.bottom() - px(1.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    render_frames(vcx, &view, 5);
+    vcx.read(|cx| {
+        let view = view.read(cx);
+        assert!(!view.rendered_list_state().is_scrollbar_dragging());
+        assert!(
+            view.rendered_list_state().logical_scroll_top().item_ix > 500,
+            "drag reaches last rows, got {}",
+            view.rendered_list_state().logical_scroll_top().item_ix
+        );
+    });
+    vcx.simulate_click(point(center_x, track.top() + px(1.0)), Modifiers::default());
+    render_frames(vcx, &view, 3);
+    assert!(
+        vcx.read(|cx| view
+            .read(cx)
+            .rendered_list_state()
+            .logical_scroll_top()
+            .item_ix)
+            < 5,
+        "track click reaches first rows"
+    );
+}
+
+/// 短文不应显示没有可滚动范围的装饰滑块。
+#[gpui::test]
+fn rendered_scrollbar_is_absent_without_overflow(cx: &mut TestAppContext) {
+    let (_dir, view, vcx) = open_markdown("# short\n", cx);
+    render_frames(vcx, &view, 4);
+    assert!(
+        vcx.debug_bounds("markdown-rendered-scrollbar-thumb")
+            .is_none()
+    );
+}
+
 #[gpui::test]
 fn giant_table_and_code_use_bounded_rows_without_changing_root_identity(cx: &mut TestAppContext) {
     let mut source = String::new();
